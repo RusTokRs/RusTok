@@ -134,13 +134,14 @@ for (const marker of [
   "PageCacheGenerationSnapshot::default()"
 ]) need(outboxTest, marker, "outbox profile test");
 ordered(outboxTest, [
+  "dispatcher.start_with_contract_delivery()?",
   "fixture.runtime.transport.publish(envelope.clone()).await?",
   "SysEvents::find_by_id(envelope.id)",
   "SysEventStatus::Pending",
   "PageCacheGenerationSnapshot::default()",
   "listener.try_recv()",
   "relay.process_pending_once(Some(1)).await?",
-  "listener.recv()",
+  "let delivered = listener.try_recv()?",
   "PageCacheGenerationSnapshot::default()",
   "SysEventStatus::Dispatched"
 ], "outbox profile ordering");

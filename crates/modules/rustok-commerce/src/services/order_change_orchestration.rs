@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_order::{
     ApplyOrderChangeInput, ApplyOrderChangeRequest, OrderPostOrderCommandPort, OrderReadPort,
     OrderService, ReadOrderChangeProjectionRequest, in_process_order_post_order_command_port,
     in_process_order_read_port,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::providers::PaymentProviderRegistry;
 use rustok_payment::{CreateRefundInput, ListPaymentCollectionsInput, PaymentService};
 use sea_orm::DatabaseConnection;

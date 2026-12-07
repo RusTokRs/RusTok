@@ -1,8 +1,8 @@
 use std::{str::FromStr, sync::Arc};
 
 use rust_decimal::Decimal;
+use rustok_core::events::TransactionalEventBus;
 use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::{PROVIDER_EVENT_PROCESSED, PaymentProviderEventSnapshot, PaymentService};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;

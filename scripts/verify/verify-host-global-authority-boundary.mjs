@@ -138,7 +138,7 @@ requireOrder(
   middlewareResolve,
   [
     'take_host_authority(&mut parts.headers)',
-    'resolve_current_user(&mut parts, &ctx).await',
+    'resolve_current_user_with_admission(&mut parts, &ctx).await',
     'parts.extensions.insert(AuthContextExtension(AuthContext {',
     'parts.extensions.insert(host_authority);',
     'with_host_authority_scope(',

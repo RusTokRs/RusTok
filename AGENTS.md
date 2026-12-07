@@ -153,9 +153,11 @@ Do not patch the first visible caller until the owning contract and affected sur
 
 ### 2.2 Optional codebase intelligence tooling (CodeGraph and GitNexus)
 
-In environments where CodeGraph is available (as an MCP tool `codegraph_explore` or CLI `codegraph`), contributors and agents SHOULD prioritize it for codebase exploration, cross-module call flow discovery, and blast radius analysis before falling back to manual grep/read loops over indexed code. When CodeGraph is not present in the runtime environment (e.g. CI or environments without local CodeGraph indexes), agents MUST transparently fall back to standard repository search and inspection tools without failing or attempting to force CodeGraph initialization.
+For ordinary codebase exploration, call tracing, and impact analysis, contributors and agents SHOULD prefer CodeGraph (`codegraph_explore` or the `codegraph` CLI). GitNexus (MCP or CLI) can cover the same workflow with its own graph. A tool is usable when its index covers the relevant checkout and can answer the required query. If either tool is unavailable, its index is missing or stale for the affected scope, or the required query fails, contributors and agents MUST use the other tool when it can cover the check. One usable tool is sufficient for the shared workflow.
 
-GitNexus graph-specific requirements apply only when a usable MCP service or local CLI/index is available in the current environment. When unavailable (including GitHub connector-only environments), ordinary development and non-GitNexus audits MUST continue with manual source, reference, dependency and diff inspection. Report unavailable graph checks and any unresolved impact explicitly; never claim graph evidence that was not obtained. No installation or index bootstrap is mandatory solely to unblock ordinary work. This fallback does not waive domain invariants, concurrency safeguards or other applicable verification, and does not authorize advancing the specialized GitNexus audit ledger (§2.1.3) without its required evidence. This section governs the GitNexus guidance below, including any regenerated guidance.
+Before editing shared symbols, inspect their callers and dependencies with the selected tool. Before committing, review the full diff and assess the impact of the changed files and symbols. With GitNexus, use `impact` and `detect_changes`. With CodeGraph, use `impact` or `callers` on the affected symbols and use the diff to identify the scope of the review. When neither graph covers a required check, continue through source, reference, dependency, and diff inspection. Record gaps in coverage and any unresolved impact. Installing a tool or rebuilding a failed index is optional for ordinary work.
+
+The specialized audit protocols in §2.1.1 and §2.1.3 retain their own evidence requirements. The fallback tools may help investigate a finding, but evidence such as GitNexus PDG results must come from the capability required by the audit. Verify cross-service and event chains against their transport or registration code when the graph leaves a gap. This section governs all tool-specific instructions and skills for ordinary work, including generated GitNexus instructions in `AGENTS.md` and `CLAUDE.md`.
 
 ## 3. Multi-agent and Git concurrency protocol
 
@@ -898,13 +900,11 @@ All automated agents MUST follow the complete repository governance above and ad
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **RusTok** (878737 symbols, 1958008 relationships, 622 execution flows).
-
-> Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
+GitNexus commands below apply when its **RusTok** index is usable for the required check. Follow §2.2 to select a tool and handle unavailable or stale indexes.
 
 ## Always Do
 
-The graph-specific instructions in this section are conditional on GitNexus availability under §2.2. Otherwise perform manual impact analysis before editing and review the complete affected diff before committing.
+Use these graph-specific instructions when working with GitNexus. Section 2.2 defines the equivalent review with CodeGraph and the manual inspection path.
 
 - **When available, MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Do not substitute grep for available graph analysis; use manual inspection when the graph is unavailable under §2.2. For unified PDG impact, add `mode: "pdg"` with optional `line: <N>` — it returns statement-level `affectedStatements` over CDG + REACHING_DEF and inter-procedural symbols in `interproceduralByDepth`/`byDepth`; no-layer/degraded PDG results are UNKNOWN-risk notes (`--pdg` layer). CLI equivalent: `node .gitnexus/run.cjs impact "symbolName" --direction upstream --mode pdg --line <N> --repo .`.
 - **When available, MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.

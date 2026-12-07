@@ -3,8 +3,8 @@ use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use rustok_api::{Action, PortContext, PortError, Resource, TenantLocale, sha256_digest};
-use rustok_core::{PermissionScope, SecurityContext};
 use rustok_core::events::TransactionalEventBus;
+use rustok_core::{PermissionScope, SecurityContext};
 use rustok_seo_targets::{SeoTargetRegistry, SeoTargetSlug};
 use rustok_translation_targets::provider_support::{
     contract_validation_error, field_hash, merged_patch_values, normalize_optional_target_value,

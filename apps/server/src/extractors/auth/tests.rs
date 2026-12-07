@@ -894,7 +894,6 @@ async fn delegated_user_admin_rejects_revoked_registration_and_consent_epoch() {
     use rustok_auth::{
         AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, UserAdminMutationPort,
     };
-    use sea_orm::EntityTrait;
 
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let runtime = test_auth_runtime(db.clone());
@@ -2589,7 +2588,7 @@ async fn rbac_transaction_rejects_loss_of_admitted_email_verification() {
     use crate::services::auth_admin_mutation_provider::ServerAuthAdminMutationProvider;
     use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
     use rustok_rbac::graphql::{RbacGraphqlRoleWriteError, RbacMutationAuthority};
-    use sea_orm::{EntityTrait, TransactionTrait};
+    use sea_orm::TransactionTrait;
 
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let mut settings = RustokSettings::default();

@@ -56,6 +56,17 @@ async fn postgres_installer_schema_preserves_the_owner_boundary()
     create_database(&admin, &name).await?;
     let result = async {
         let db = connect_postgres(&url).await?;
+        if !apply_installer_remaining_schema(&db)
+            .await
+            .is_err_and(|error| {
+                error
+                    .to_string()
+                    .contains("owner schema must be applied first")
+            })
+        {
+            return Err("remaining-schema phase must require owner bootstrap".into());
+        }
+        assert_table_missing(&db, "seaql_migrations").await?;
         let owner_plan = [
             "m20250101_000001_create_tenants",
             "m20260403_000061_create_registry_publish_tables",
@@ -83,19 +94,60 @@ async fn postgres_installer_schema_preserves_the_owner_boundary()
         }
         assert_table_missing(&db, "users").await?;
         assert_table_missing(&db, "blog_posts").await?;
+        assert_table_missing(&db, "sys_events").await?;
+        assert_table_missing(&db, "owner_operation_receipts").await?;
 
+        db.execute_unprepared(
+            "CREATE TABLE installer_step_fault (id integer);
+             CREATE INDEX idx_builds_status ON installer_step_fault (id);",
+        )
+        .await?;
+        if !apply_installer_remaining_schema(&db)
+            .await
+            .is_err_and(|error| error.to_string().contains("idx_builds_status"))
+        {
+            return Err("remaining-schema fixture must interrupt the Builds step".into());
+        }
+        assert_table_missing(&db, "builds").await?;
+        let partial = Migrator::get_applied_migrations_read_only(&db).await?;
+        if !partial
+            .iter()
+            .any(|step| step.name() == "m20250101_000002_create_users")
+            || partial
+                .iter()
+                .any(|step| step.name() == "m20250212_000001_create_builds")
+        {
+            return Err("remaining-schema failure must preserve committed steps only".into());
+        }
+        db.execute_unprepared("DROP TABLE installer_step_fault")
+            .await?;
         apply_installer_remaining_schema(&db).await?;
         let complete_plan = Migrator::inventory()?;
         assert_migration_journal(&db, complete_plan.migrations()).await?;
+        for table in [
+            "sys_events",
+            "owner_operation_receipts",
+            "iggy_journal_checkpoint",
+        ] {
+            if !manager.has_table(table).await? {
+                return Err(format!("remaining installer schema is missing {table}").into());
+            }
+        }
         if !manager.has_table("blog_posts").await? {
             return Err("remaining installer schema did not include Blog".into());
         }
 
         let runner = StepRunner::connect(&url, Migrator::migrations()).await?;
-        let blocked = apply_installer_owner_schema(&db).await;
+        let blocked_owner = apply_installer_owner_schema(&db).await;
+        let blocked_remaining = apply_installer_remaining_schema(&db).await;
         runner.close().await?;
-        if !blocked.is_err_and(|error| error.to_string().contains("migration writer")) {
-            return Err("installer bootstrap must respect the shared migration lock".into());
+        if [blocked_owner, blocked_remaining]
+            .into_iter()
+            .any(|result| {
+                !result.is_err_and(|error| error.to_string().contains("migration writer"))
+            })
+        {
+            return Err("both installer phases must respect the shared migration lock".into());
         }
 
         // Exercise the production rollback for fencing while retaining the other

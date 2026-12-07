@@ -5,10 +5,10 @@ use rustok_pricing_storefront::{
     StorefrontPricingQueryError, parse_optional_currency_code, parse_optional_uuid_string,
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
-use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 #[cfg(feature = "ssr")]
 use rustok_ui_core::normalize_optional_ui_text;
 use rustok_ui_core::normalize_ui_text;
+use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 
 use rustok_grid::facet_panel::{FacetPanel, count_label as grid_count_label};
 use rustok_grid::{FacetDomain, FacetValue, GridFacet};
@@ -64,7 +64,11 @@ pub(crate) fn resolve_catalog_preview_selector(
     if let Some(id) = request.product_id {
         return Ok(Some(CatalogPreviewSelector::ProductId(id)));
     }
-    if let Some(handle) = request.selected_handle.as_deref().and_then(normalize_ui_text) {
+    if let Some(handle) = request
+        .selected_handle
+        .as_deref()
+        .and_then(normalize_ui_text)
+    {
         return Ok(Some(CatalogPreviewSelector::Handle(handle)));
     }
     first
@@ -73,7 +77,9 @@ pub(crate) fn resolve_catalog_preview_selector(
                 .ok()
                 .filter(|id| !id.is_nil())
                 .map(CatalogPreviewSelector::ProductId)
-                .ok_or(StorefrontPricingQueryError::InvalidUuid { field_name: "product_id" })
+                .ok_or(StorefrontPricingQueryError::InvalidUuid {
+                    field_name: "product_id",
+                })
         })
         .transpose()
 }
@@ -128,8 +134,14 @@ pub fn build_route_input(
 ) -> Result<RouteInput, StorefrontPricingQueryError> {
     let quantity = parse_pricing_route_quantity(quantity.as_deref())?;
     let product_id = product_id
-        .map(|id| uuid::Uuid::parse_str(id.trim()).ok().filter(|id| !id.is_nil())
-            .ok_or(StorefrontPricingQueryError::InvalidUuid { field_name: "product_id" }))
+        .map(|id| {
+            uuid::Uuid::parse_str(id.trim())
+                .ok()
+                .filter(|id| !id.is_nil())
+                .ok_or(StorefrontPricingQueryError::InvalidUuid {
+                    field_name: "product_id",
+                })
+        })
         .transpose()?;
     let request = FetchRequest {
         product_id,
@@ -692,6 +704,28 @@ pub fn catalog_page_href(route: &UiRouteContext, base: &str, page: u64) -> Strin
     format!("{base}?{}", encode_ui_query_pairs(&pairs))
 }
 
+pub(crate) struct CatalogPaginationLabels {
+    pub first_page: String,
+    pub empty_page: String,
+    pub previous_page: String,
+    pub next_page: String,
+    pub navigation: String,
+}
+
+pub(crate) fn catalog_pagination_labels(locale: Option<&str>) -> CatalogPaginationLabels {
+    CatalogPaginationLabels {
+        first_page: t(locale, "product-list-firstPage", "Back to the first page"),
+        empty_page: t(
+            locale,
+            "product-list-pageEmpty",
+            "No products on this page.",
+        ),
+        previous_page: t(locale, "product-list-previousPage", "Previous page"),
+        next_page: t(locale, "product-list-nextPage", "Next page"),
+        navigation: t(locale, "product-list-pagination", "Catalog pages"),
+    }
+}
+
 /// Owner counts and has_next bound links; an emptied page has a single recovery link.
 pub fn catalog_page_targets(
     page: u64,
@@ -984,9 +1018,18 @@ mod tests {
         assert_eq!(parse_catalog_page(None), 1);
         assert_eq!(parse_catalog_page(Some("002")), 2);
         assert_eq!(parse_catalog_page(Some("2147483647")), MAX_CATALOG_PAGE);
-        assert_eq!(catalog_page_targets(1, 12, 25, true, false), (None, Some(2)));
-        assert_eq!(catalog_page_targets(2, 12, 25, false, false), (Some(1), None));
-        assert_eq!(catalog_page_targets(5, 12, 25, false, true), (Some(1), None));
+        assert_eq!(
+            catalog_page_targets(1, 12, 25, true, false),
+            (None, Some(2))
+        );
+        assert_eq!(
+            catalog_page_targets(2, 12, 25, false, false),
+            (Some(1), None)
+        );
+        assert_eq!(
+            catalog_page_targets(5, 12, 25, false, true),
+            (Some(1), None)
+        );
         assert_eq!(catalog_page_targets(1, 12, 0, false, true), (None, None));
     }
 
@@ -998,7 +1041,9 @@ mod tests {
                 ("cart_id".into(), "cart".into()),
                 ("attribute_filters".into(), "color=blue".into()),
                 ("quantity".into(), "".into()),
-            ].into_iter().collect(),
+            ]
+            .into_iter()
+            .collect(),
             ..UiRouteContext::default()
         };
         let base = "/en/modules/products";
@@ -1179,8 +1224,18 @@ mod tests {
         assert_eq!(input.handle.as_deref(), Some("boot"));
         assert_eq!(input.quantity, Some(3));
         assert!(
-            build_route_input(None, None, None, None, None, None, None, None, Some("bad".into()))
-                .is_err()
+            build_route_input(
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some("bad".into())
+            )
+            .is_err()
         );
         assert!(
             build_route_input(
@@ -1297,7 +1352,8 @@ mod tests {
         let other_id = uuid::Uuid::from_u128(2);
         let mut other = item.clone();
         other.id = other_id.to_string();
-        let route = build_route_input(None, None, None, None, None, None, None, None, None).unwrap();
+        let route =
+            build_route_input(None, None, None, None, None, None, None, None, None).unwrap();
         let mut request = build_fetch_request(&route);
         assert_eq!(
             resolve_catalog_preview_selector(&request, Some(&item)).unwrap(),

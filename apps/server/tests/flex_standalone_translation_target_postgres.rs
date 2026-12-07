@@ -117,6 +117,7 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
         listener_bus: MemoryTransport::new().event_bus(),
         relay_config: None,
         outbox_retention: None,
+        owner_receipt_retention: None,
         channel_capacity: 16,
         relay_fallback_active: false,
     }));

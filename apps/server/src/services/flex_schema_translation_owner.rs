@@ -690,7 +690,7 @@ fn hash_json(hasher: &mut Sha256, value: &JsonValue) {
         JsonValue::Object(values) => {
             hash_str(hasher, "object");
             let mut entries = values.iter().collect::<Vec<_>>();
-            entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+            entries.sort_by_key(|(left, _)| *left);
             hash_len(hasher, entries.len());
             for (key, value) in entries {
                 hash_str(hasher, key);

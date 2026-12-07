@@ -233,7 +233,6 @@ impl AuthLifecycleService {
         let ttl_seconds = i64::try_from(EMAIL_CHANGE_TOKEN_TTL_SECS)
             .map_err(|_| AuthLifecycleError::Internal(crate::error::Error::InternalServerError))?;
         let expires_at = now
-            .clone()
             .checked_add_signed(Duration::seconds(ttl_seconds))
             .ok_or(AuthLifecycleError::Internal(
                 crate::error::Error::InternalServerError,
@@ -428,8 +427,8 @@ impl AuthLifecycleService {
         let new_email = request.new_email.clone();
         let mut active: users::ActiveModel = user.clone().into();
         active.email = Set(new_email.clone());
-        let updated_at: chrono::DateTime<chrono::FixedOffset> = transition_at.clone().into();
-        active.email_verified_at = Set(Some(updated_at.clone()));
+        let updated_at: chrono::DateTime<chrono::FixedOffset> = transition_at.into();
+        active.email_verified_at = Set(Some(updated_at));
         active.updated_at = Set(updated_at);
         // PostgreSQL aborts the current transaction on a constraint error.
         // Isolate the mailbox write in a savepoint so a competing claim can
@@ -942,7 +941,7 @@ mod tests {
             user_id: Set(user.id),
             current_email: Set(user.email.clone()),
             new_email: Set(new_email.to_string()),
-            password_changed_at: Set(user.password_changed_at.clone()),
+            password_changed_at: Set(user.password_changed_at),
             recovery_revision: Set(Some(user.recovery_revision)),
             token_hash: Set(token_hash.to_string()),
             expires_at: Set((Utc::now() + Duration::minutes(30)).into()),

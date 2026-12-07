@@ -22,6 +22,8 @@ method.
 - `pub struct BundledConnectorConfig`, `ExternalConnectorConfig`, `ConnectorConfig`
 - `pub enum TopicDurability { Replicated, Persisted }` selects the broker message/consumer-offset durability mode.
 - `pub struct TopicTopologyOptions` carries per-topic message expiry, maximum topic size, message durability, and consumer-offset durability.
+- `connect_broker` starts or connects to the configured broker and returns an `IggyConnector`.
+- `BrokerSession` connects to an existing broker. With the `iggy` feature it supplies read-only group positions, manual-commit explicit-offset polling and direct publication to an existing partition.
 - `pub trait IggyConnector`
 - `pub trait IggyConnectorControl`
 - `pub struct IggyConnectorConfigurationSnapshot`, `IggyConnectorSettingsInput`
@@ -78,6 +80,7 @@ method.
 - `Bundled` accepts exactly one loopback TCP address matching its configured TCP port and launches the configured executable directly, without a shell.
 - `Bundled` is unavailable on Windows because upstream `iggy-server` does not support that operating system; Windows deployments use `External`.
 - Persistent consumer groups require TCP. `External` supports SDK TLS options; `Bundled` keeps broker/client loopback-only and rejects TLS bootstrap.
+- Initial TCP connection attempts follow configured address order with a three-second limit per address. The admitted client keeps its SDK reconnect policy.
 - A persistent cursor commits the SDK checkpoint associated with the exact token issued for its outstanding delivery. Redelivery at the same partition and offset issues a fresh token. Durable owner receipts continue to use the stable broker position and event identity.
 - Persisted external credentials are resolver/key references; plaintext passwords are resolved only inside server runtime.
 - Poison receipt source coordinates are unique. Reuse with another deterministic delivery UUID or exact payload fails closed as an identity conflict. The UUID itself is also globally bound to one set of source coordinates and bytes.

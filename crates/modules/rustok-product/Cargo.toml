@@ -20,7 +20,7 @@ required-features = ["service"]
 
 [features]
 default = []
-service = ["dep:rustok-iggy", "dep:rustok-telemetry", "dep:tokio-stream", "dep:tonic", "rustok-product-ports/grpc-server", "flex-ports/grpc-client", "rustok-channel-ports/grpc-client", "rustok-taxonomy-ports/grpc-client"]
+service = ["dep:rustok-events-module", "dep:rustok-telemetry", "dep:tokio-stream", "dep:tonic", "rustok-product-ports/grpc-server", "flex-ports/grpc-client", "rustok-channel-ports/grpc-client", "rustok-taxonomy-ports/grpc-client"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -41,7 +41,7 @@ chrono.workspace = true
 rustok-core.workspace = true
 rustok-api.workspace = true
 rustok-events.workspace = true
-rustok-iggy = { workspace = true, optional = true }
+rustok-events-module = { workspace = true, features = ["database-publisher"], optional = true }
 rustok-outbox-storage.workspace = true
 rustok-seo-targets = { workspace = true, features = ["server"] }
 rustok-translation-targets.workspace = true

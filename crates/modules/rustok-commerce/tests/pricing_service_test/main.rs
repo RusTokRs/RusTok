@@ -5,8 +5,8 @@
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 use rustok_commerce::CommerceError;
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 use rustok_pricing::entities;
 use rustok_pricing::{PriceAdjustmentKind, PricingService};
 use rustok_product::CatalogService;

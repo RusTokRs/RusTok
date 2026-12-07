@@ -93,7 +93,7 @@ impl EventForwarderHandle {
     pub(crate) fn for_shutdown_test() -> (Self, Vec<tokio::task::AbortHandle>) {
         let (stop_tx, mut stop_rx) = watch::channel(false);
         let task = tokio::spawn(async move {
-            let _ = stop_rx.changed().await;
+            drop(stop_rx.changed().await);
         });
         let tasks = vec![task.abort_handle()];
         (Self::new(task, stop_tx), tasks)
@@ -308,7 +308,9 @@ async fn wait_for_forwarder_restart(stop_rx: &mut watch::Receiver<bool>, delay: 
 /// releases slots; a failed primary claim refuses startup.
 #[derive(Clone)]
 enum SlotRelease {
+    #[cfg_attr(not(test), allow(dead_code))]
     None,
+    #[cfg_attr(not(test), allow(dead_code))]
     Legacy(Arc<BackpressureController>),
     Owned(Arc<BackpressureOwnership>),
 }
@@ -480,6 +482,7 @@ async fn publish_event_with_retry(
     }
 }
 
+#[cfg(test)]
 async fn run_event_forwarder(
     mut receiver: EventForwarderReceiver,
     transport: Arc<dyn EventTransport>,

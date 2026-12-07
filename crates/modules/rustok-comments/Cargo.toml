@@ -24,7 +24,7 @@ server = [
   "dep:rustok-content",
   "dep:rustok-core",
   "dep:rustok-events",
-  "dep:rustok-outbox",
+  "dep:rustok-outbox-storage",
   "dep:rustok-telemetry",
   "dep:sea-orm",
   "dep:sea-orm-migration",
@@ -40,7 +40,7 @@ chrono = { workspace = true, optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
 rustok-api.workspace = true
 rustok-telemetry = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
@@ -53,4 +53,5 @@ tracing = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio.workspace = true

@@ -291,8 +291,6 @@ fn encoded_page_route_path(locale: &str, slug: &str) -> String {
 
 #[cfg(feature = "ssr")]
 fn form_urlencode_component(value: &str) -> String {
-    use std::fmt::Write as _;
-
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {

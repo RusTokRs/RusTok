@@ -23,13 +23,11 @@ pub use schema_diff::{
 #[path = "."]
 mod composition {
 
+    use sea_orm_migration::Migration;
     use sea_orm_migration::prelude::{ConnectionTrait, DbErr, MigrationTrait, MigratorTrait};
-    use sea_orm_migration::sea_orm::{
-        DatabaseConnection, DbBackend, Statement, TransactionError, TransactionTrait,
-    };
-    use sea_orm_migration::{Migration, MigrationName, MigrationStatus};
+    use sea_orm_migration::sea_orm::{DatabaseConnection, DbBackend};
 
-    use super::execution::Step;
+    use super::execution::{CheckedMigrationPlan, InstallerSchemaPhase};
 
     // Platform-core migrations — tables that are always present regardless of which
     // optional modules are installed: tenants, users, sessions, roles, permissions,
@@ -198,8 +196,7 @@ mod composition {
     impl SqliteTestMigrator {
         fn checked_plan() -> Result<CheckedMigrationPlan, DbErr> {
             let mut plan = Migrator::checked_plan()?;
-            plan.0
-                .retain(|migration| sqlite_test_migration_is_compatible(migration.name()));
+            plan.retain(sqlite_test_migration_is_compatible);
             Ok(plan)
         }
     }
@@ -279,79 +276,31 @@ mod composition {
         Ok(())
     }
 
-    struct InstallerOwnerMigrator;
-
-    #[async_trait::async_trait]
-    impl MigratorTrait for InstallerOwnerMigrator {
-        fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-            Migrator::migrations()
-                .into_iter()
-                .filter(|migration| INSTALLER_OWNER_SCHEMA.contains(&migration.name()))
-                .collect()
-        }
-
-        async fn get_pending_migrations<C: ConnectionTrait>(
-            db: &C,
-        ) -> Result<Vec<Migration>, DbErr> {
-            // The journal is shared with the full migrator. Validate every applied
-            // identity against that composition before restricting the write set.
-            Ok(Migrator::get_migration_with_status_read_only(db)
-                .await?
-                .into_iter()
-                .filter(|migration| {
-                    migration.status() == MigrationStatus::Pending
-                        && INSTALLER_OWNER_SCHEMA.contains(&migration.name())
-                })
-                .collect())
-        }
-    }
-
     /// Applies the installer journal and static-distribution owner migrations
     /// required before importing a signed base distribution.
     pub async fn apply_installer_owner_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
-        let inventory =
-            Migrator::inventory().map_err(|error| DbErr::Migration(error.to_string()))?;
-        validate_installer_owner_schema(&inventory)?;
-        db.transaction(|transaction| {
-            Box::pin(async move {
-                if transaction.get_database_backend() == DbBackend::Postgres {
-                    let lock_key = super::execution::MIGRATION_LOCK_KEY;
-                    let row = transaction
-                        .query_one_raw(Statement::from_string(
-                            DbBackend::Postgres,
-                            format!("SELECT pg_try_advisory_xact_lock({lock_key}) AS acquired"),
-                        ))
-                        .await?
-                        .ok_or_else(|| {
-                            DbErr::Migration("migration lock result is missing".into())
-                        })?;
-                    if !row.try_get::<bool>("", "acquired")? {
-                        return Err(DbErr::Migration(
-                            super::execution::ExecutionError::ConcurrentWriter.to_string(),
-                        ));
-                    }
-                }
-                if InstallerOwnerMigrator::get_pending_migrations(transaction)
-                    .await?
-                    .is_empty()
-                {
-                    return Ok(());
-                }
-                InstallerOwnerMigrator::up(transaction, None).await
-            })
-        })
-        .await
-        .map_err(|error| match error {
-            TransactionError::Connection(error) | TransactionError::Transaction(error) => error,
-        })
+        apply_installer_schema(db, InstallerSchemaPhase::Owner).await
     }
 
     /// Completes the same canonical migration sequence after the installer has
     /// imported or revalidated the exact base distribution in `rustok-modules`.
-    pub async fn apply_installer_remaining_schema(
-        db: &sea_orm_migration::sea_orm::DatabaseConnection,
+    pub async fn apply_installer_remaining_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
+        if db.get_database_backend() != DbBackend::Postgres {
+            return Migrator::up(db, None).await;
+        }
+        apply_installer_schema(db, InstallerSchemaPhase::Remaining).await
+    }
+
+    async fn apply_installer_schema(
+        db: &DatabaseConnection,
+        phase: InstallerSchemaPhase,
     ) -> Result<(), DbErr> {
-        Migrator::up(db, None).await
+        let inventory =
+            Migrator::inventory().map_err(|error| DbErr::Migration(error.to_string()))?;
+        validate_installer_owner_schema(&inventory)?;
+        CheckedMigrationPlan::from_inventory(Ok(inventory))?
+            .apply_installer_schema(db, INSTALLER_OWNER_SCHEMA, phase)
+            .await
     }
 
     fn module_migration_sources() -> Vec<super::ModuleMigrationSource<'static>> {
@@ -434,33 +383,6 @@ mod composition {
 
         fn checked_plan() -> Result<CheckedMigrationPlan, DbErr> {
             CheckedMigrationPlan::from_inventory(Self::inventory())
-        }
-    }
-
-    struct CheckedMigrationPlan(Vec<Step>);
-
-    impl CheckedMigrationPlan {
-        fn from_inventory(
-            inventory: Result<super::MigrationInventory, super::MigrationInventoryError>,
-        ) -> Result<Self, DbErr> {
-            let inventory = inventory.map_err(|error| DbErr::Migration(error.to_string()))?;
-            Ok(Self(
-                inventory
-                    .into_migrations()
-                    .into_iter()
-                    .map(Step::from)
-                    .collect(),
-            ))
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl sea_orm_migration::MigratorTraitSelf for CheckedMigrationPlan {
-        fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-            self.0
-                .iter()
-                .map(|migration| Box::new(migration.clone()) as Box<dyn MigrationTrait>)
-                .collect()
         }
     }
 
@@ -693,6 +615,10 @@ mod composition {
         all.push(Box::new(rustok_iggy::migrations::EventEvidenceMigration));
         all.push(Box::new(
             rustok_iggy::migrations::JournalCheckpointMigration,
+        ));
+        all.push(Box::new(rustok_iggy::migrations::JournalDrainMigration));
+        all.push(Box::new(
+            rustok_iggy::migrations::JournalRetirementMigration,
         ));
         all
     }

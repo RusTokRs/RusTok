@@ -173,10 +173,10 @@ for (const marker of [
   "blog.comments_delegation_schedule.replacement_succeeded",
 ]) need(event, marker, "Blog audit sealed event contract");
 for (const marker of [
-  "RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter",
+  "CommentsScheduleAuditEventWriter",
   "publication.idempotency_key()",
-  "OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id",
-  "transport delivery remains owned by",
+  ".publish_contract_once_in_tx(transaction, envelope)",
+  "caller-owned transaction",
 ]) need(writer, marker, "Blog canonical writer");
 
 if (failures.length) {

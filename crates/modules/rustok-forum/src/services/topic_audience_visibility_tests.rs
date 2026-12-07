@@ -1,6 +1,5 @@
 //! Transaction-local inherited anonymous floor, independent of Taxonomy storage.
 use super::*;
-use crate as forum_under_test;
 use crate::entities::*;
 use rustok_api::{Permission, PortActor};
 use rustok_core::UserRole;
@@ -11,9 +10,7 @@ use sea_orm::{
 use std::sync::Arc;
 use std::time::Duration;
 
-#[path = "../../tests/support/taxonomy_reads.rs"]
-mod taxonomy_reads;
-use taxonomy_reads::TestTaxonomy;
+use crate::services::test_taxonomy_reads::TestTaxonomy;
 
 async fn fixture(port: &TestTaxonomy) -> (DatabaseConnection, Uuid) {
     let db = Database::connect("sqlite::memory:").await.unwrap();
@@ -143,7 +140,6 @@ async fn anonymous_owner_transaction_propagates_selected_provider_failure() {
     txn.rollback().await.unwrap();
     assert_eq!(port.calls.lock().unwrap().as_slice(), &["parents"]);
 }
-
 
 #[tokio::test]
 async fn owner_visibility_hides_archived_topics_from_non_authors_and_keeps_author_access() {

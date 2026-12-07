@@ -14,7 +14,7 @@ use rustok_core::{
 };
 
 use rustok_api::{Action, Resource};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::entities::{orchestration_audit_log, orchestration_operation};
 use crate::error::{ContentError, ContentResult};

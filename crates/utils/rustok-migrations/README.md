@@ -159,7 +159,11 @@ transaction. Previously applied platform and module steps can coexist with an
 older installer schema. Unknown journal identities reject the bootstrap.
 
 `apply_installer_remaining_schema` applies the rest of the composition after the
-installer's base-distribution import or revalidation has succeeded.
+installer's base-distribution import or revalidation has succeeded. On
+PostgreSQL it requires the owner steps in the shared journal. It uses the same
+writer lock and resolves pending migrations against the complete plan inside
+each transaction. Each remaining step commits with its journal entry so an
+interrupted install resumes with its previously committed steps intact.
 
 With `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` set to an isolated PostgreSQL instance,
 exercise the two schema stages and installer retry with:
@@ -265,6 +269,12 @@ the runner; callers close it before reconciling through a new session.
 Plans containing nontransactional steps are rejected before connecting until
 their owner-proven recovery contract is supported. No step is implicitly made
 transactional.
+
+The fresh comparison checks the expected Channel and RBAC invalidation
+generations against each applied journal. PostgreSQL advances Channel's
+generation by six during the lifecycle repair and RBAC's by one for each
+of the artifact-grant and static-relation guard migrations. The timestamp
+exception requires matching generations and a valid install window on each side.
 
 ### Bounded execution
 

@@ -3,7 +3,6 @@
 mod transport;
 
 use std::{
-    net::SocketAddr,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -318,13 +317,8 @@ pub async fn run() -> Result<()> {
     let result = with_runtime_shutdown(&runtime_ctx, async {
         let mut supervisor = Box::pin(supervisor.run(production));
         let startup = async {
-            initialize_server_context(
-                &runtime_ctx,
-                &auth_config,
-                &config.auth.jwt.mac_root,
-                &database_uri,
-            )
-            .await?;
+            initialize_server_context(&runtime_ctx, &config.auth.jwt.mac_root, &database_uri)
+                .await?;
 
             let router = application_router(
                 runtime_ctx.settings().runtime.host_mode,
@@ -1463,7 +1457,7 @@ mod tests {
                 let mut stop = StopHandle::ensure(&ctx).subscribe();
                 let task = tokio::spawn(async move {
                     stop.changed().await.unwrap();
-                    let _ = finished_tx.send(());
+                    if finished_tx.send(()).is_err() {}
                 });
                 ctx.shared_insert(ModuleWorkSchedulerHandle::new(task));
                 if fail {
@@ -1529,9 +1523,7 @@ mod tests {
         let mut stop = StopHandle::ensure(&ctx).subscribe();
         let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
         let worker = tokio::spawn(async move {
-            if stop.changed().await.is_ok() && *stop.borrow() {
-                let _ = stopped_tx.send(());
-            }
+            if stop.changed().await.is_ok() && *stop.borrow() && stopped_tx.send(()).is_err() {}
         });
         ctx.shared_insert(ModuleWorkSchedulerHandle::new(worker));
 
@@ -1545,7 +1537,7 @@ mod tests {
         });
         tokio::task::yield_now().await;
         host.abort();
-        let _ = host.await;
+        drop(host.await);
 
         tokio::time::timeout(Duration::from_secs(1), stopped_rx)
             .await
@@ -1569,9 +1561,7 @@ mod tests {
         let mut stop = StopHandle::ensure(&ctx).subscribe();
         let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
         let worker = tokio::spawn(async move {
-            if stop.changed().await.is_ok() && *stop.borrow() {
-                let _ = stopped_tx.send(());
-            }
+            if stop.changed().await.is_ok() && *stop.borrow() && stopped_tx.send(()).is_err() {}
         });
         ctx.shared_insert(ModuleWorkSchedulerHandle::new(worker));
 
@@ -1616,7 +1606,7 @@ mod tests {
             let mut stop = StopHandle::ensure(&ctx).subscribe();
             ctx.shared_insert(ModuleWorkSchedulerHandle::new(tokio::spawn(async move {
                 stop.changed().await.unwrap();
-                let _ = finished_tx.send(());
+                if finished_tx.send(()).is_err() {}
             })));
             let _listener = tokio::net::TcpListener::bind(address).await?;
             Ok(())
@@ -1630,18 +1620,18 @@ mod tests {
 
     #[test]
     fn registry_only_router_is_composable_without_domain_routes() {
-        let _ = application_router(
+        drop(application_router(
             RuntimeHostMode::RegistryOnly,
             &crate::common::settings::RustokSettings::default(),
-        );
+        ));
     }
 
     #[test]
     fn worker_router_is_composable_without_http_application_surfaces() {
-        let _ = application_router(
+        drop(application_router(
             RuntimeHostMode::Worker,
             &crate::common::settings::RustokSettings::default(),
-        );
+        ));
     }
 
     #[test]
@@ -2366,8 +2356,7 @@ auth:
             max_connections: 5,
         };
         let error = super::database_connect_options(&config, &config.uri)
-            .err()
-            .expect("min_connections exceeding max_connections must be rejected");
+            .expect_err("min_connections exceeding max_connections must be rejected");
         assert!(error.to_string().contains("cannot exceed max_connections"));
     }
 
@@ -2481,8 +2470,7 @@ auth:
         let uri = config.uri.as_str();
         config.min_connections = super::DEFAULT_POSTGRES_MAX_CONNECTIONS + 1;
         let error = super::database_connect_options(&config, uri)
-            .err()
-            .expect("minimum above the implicit PostgreSQL maximum must fail");
+            .expect_err("minimum above the implicit PostgreSQL maximum must fail");
         assert!(
             error
                 .to_string()
@@ -2497,8 +2485,7 @@ auth:
         // The resolved URI, not the YAML URI, selects the backend's default.
         config.min_connections = 2;
         let error = super::database_connect_options(&config, "sqlite::memory:")
-            .err()
-            .expect("minimum above the implicit SQLite maximum must fail");
+            .expect_err("minimum above the implicit SQLite maximum must fail");
         assert!(
             error
                 .to_string()
@@ -2517,8 +2504,7 @@ auth:
         config.max_connections = super::MAX_DATABASE_CONNECTIONS + 1;
         assert!(
             super::database_connect_options(&config, &config.uri)
-                .err()
-                .expect("excessive max_connections must fail")
+                .expect_err("excessive max_connections must fail")
                 .to_string()
                 .contains("max_connections")
         );
@@ -2528,8 +2514,7 @@ auth:
         config.connect_timeout = super::MAX_DATABASE_CONNECT_TIMEOUT_MS + 1;
         assert!(
             super::database_connect_options(&config, &config.uri)
-                .err()
-                .expect("excessive connect timeout must fail")
+                .expect_err("excessive connect timeout must fail")
                 .to_string()
                 .contains("connect_timeout")
         );
@@ -2538,8 +2523,7 @@ auth:
         config.idle_timeout = super::MAX_DATABASE_IDLE_TIMEOUT_MS + 1;
         assert!(
             super::database_connect_options(&config, &config.uri)
-                .err()
-                .expect("excessive idle timeout must fail")
+                .expect_err("excessive idle timeout must fail")
                 .to_string()
                 .contains("idle_timeout")
         );

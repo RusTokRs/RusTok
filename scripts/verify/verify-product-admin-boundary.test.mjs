@@ -133,7 +133,7 @@ use rustok_product::{ProductCatalogSchemaService, ProductPublicError};
 ${panicHostContext
   ? "expect_context::<rustok_api::HostRuntimeContext>();"
   : "use_context::<rustok_api::HostRuntimeContext>();"}
-shared_get::<rustok_outbox::TransactionalEventBus>();
+shared_get::<rustok_core::events::TransactionalEventBus>();
 runtime_ctx.db_clone();
 let _safe = ProductPublicError::internal();
 if auth.tenant_id != tenant.id {}
@@ -188,7 +188,7 @@ async fn product_admin_catalog_list_native() {
   ${panicHostContext
     ? "expect_context::<rustok_api::HostRuntimeContext>();"
     : "use_context::<rustok_api::HostRuntimeContext>();"}
-  shared_get::<rustok_outbox::TransactionalEventBus>();
+  shared_get::<rustok_core::events::TransactionalEventBus>();
   let _safe = ProductPublicError::internal();
   if auth.tenant_id != tenant.id {}
 }

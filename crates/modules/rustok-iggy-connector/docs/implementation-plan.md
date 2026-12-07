@@ -11,9 +11,9 @@ The external connector opens one SDK consumer-group cursor that receives and com
 the exact pending message offset. Bundled mode starts the module-packaged Iggy process
 and delegates all I/O to the same real SDK path as external mode; no in-memory broker is
 implemented. The public mode contract is exactly `bundled | external`. External startup
-validates configured addresses in order, providing initial connection failover without
-claiming runtime high availability. Topology setup uses the same SDK connection before
-the transport becomes ready.
+validates configured addresses in order and bounds the initial SDK connection attempt
+to three seconds per address. Topology setup uses the admitted SDK connection before
+the transport becomes ready. The connected SDK client retains its reconnect policy.
 
 The local executable is an opt-in deployment asset. The Leptos and Next admin
 pages distinguish unsupported, missing, disabled, pending restart and active
@@ -231,7 +231,7 @@ scenarios remain maintainer-run and were not executed in this slice.
 - [Poison observer runbook](../../rustok-social-graph/docs/index-poison-receipt-observer.md)
 - [Iggy integration reference](../../../../docs/references/iggy/README.md)
 
-## Observed broker topic incarnation (source only)
+## Observed broker topic incarnation
 
 Connector startup admits the actual topic ID, creation time and sorted
 partition ID/creation-time set, checks the configured partition count against
@@ -252,10 +252,10 @@ broker-issued fencing token or evidence of retained deduplication state.
 Metadata-preserving restore, history eviction, broker changes after the
 last check, routing-algorithm changes and SDK reconnect races remain outside
 this guarantee. The dedicated deterministic DLQ publisher has its separate
-existing routing contract and is not covered by the new send checks. Source
-regressions authored; compile and live Iggy tests pending.
+existing routing contract and is not covered by the new send checks. See the
+[live broker verification](README.md#observed-broker-topic-incarnation).
 
-## Stable partition routing authority (source only)
+## Stable partition routing authority
 
 Ordinary tenant-keyed publications use the single connector-owned
 `tenant_partition_index` function, with algorithm
@@ -283,8 +283,7 @@ messages or consumer offsets, nor a proof of historical ordering/deduplication.
 The deterministic poison-DLQ path intentionally retains its separate
 numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
-Source tests added; compilation, live Iggy tests and old/new deployment
-equivalence verification remain pending.
+See the [verified routing cases](README.md#stable-partition-routing-authority).
 
 
 ## Enforced broker topic policy (source only)

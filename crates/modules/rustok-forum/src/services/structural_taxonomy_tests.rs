@@ -1,6 +1,5 @@
 //! Forum-only transaction regressions: selected hierarchy, lifecycle and deletion disclosure.
 //! No concrete Taxonomy tables or provider fallback are available to these tests.
-use crate as forum_under_test;
 use crate::ForumError;
 use crate::entities::*;
 use rustok_api::Permission;
@@ -13,11 +12,8 @@ use sea_orm::{
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
-#[path = "../../tests/support/audience_schema.rs"]
-mod audience_schema;
-#[path = "../../tests/support/taxonomy_reads.rs"]
-mod taxonomy_reads;
-use taxonomy_reads::TestTaxonomy;
+use super::test_audience_schema as audience_schema;
+use super::test_taxonomy_reads::TestTaxonomy;
 
 async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
     let (db, tenant, category, topic) = audience_schema::fixture().await;

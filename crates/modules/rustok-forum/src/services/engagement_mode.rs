@@ -504,16 +504,14 @@ mod tests {
                     assert_eq!(
                         settings
                             .static_settings_reader()
-                            .err()
-                            .expect("static reader is required")
+                            .expect_err("static reader is required")
                             .stable_code(),
                         "FORUM_STATIC_SETTINGS_UNAVAILABLE"
                     );
                     assert_eq!(
                         settings
                             .transactional_settings_reader()
-                            .err()
-                            .expect("partial configuration cannot write")
+                            .expect_err("partial configuration cannot write")
                             .stable_code(),
                         "FORUM_STATIC_SETTINGS_UNAVAILABLE"
                     );

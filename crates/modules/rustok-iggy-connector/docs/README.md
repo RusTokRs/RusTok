@@ -2,7 +2,14 @@
 
 `rustok-iggy-connector` is the connection abstraction layer for the Iggy transport
 stack. It owns bundled/external mode switching, connection lifecycle and
-low-level message I/O, without taking away transport-level semantics from `rustok-iggy`.
+low-level message I/O. `connect_broker` selects and connects the broker for
+Events delivery. For dedicated I/O against an already-running broker,
+`BrokerSession` supports group positions, offset-based polling without commits,
+and direct publication to a specified partition. The Iggy transport chooses
+the partition and message identity for deterministic DLQ publication.
+During a drain the connector lists the persisted consumer groups and their
+broker IDs on the admitted topic. The Events journal uses this inventory to
+check each group's paused cursor against the topic boundary.
 
 Host-side configuration reads and Events profile admission use structural
 validation. Saving external settings in either admin client also runs a bounded
@@ -41,8 +48,9 @@ reconciliation, and returning to Outbox requires a reverse cutover. See the
 - `ConnectorConfig`, `PublishRequest`, `MessageSubscriber`, `SubscriberMessage`, `SubscriberMessageMetadata`, `ConnectorAckToken`, `ConnectorError`;
 - `IggyConnectorControl`, its secret-safe settings DTOs, and readiness snapshot;
 - connection lifecycle, mode abstraction and low-level publish/subscribe contracts;
-- external startup tries each configured TCP address in order and fails only
-  after every candidate fails; it does not silently discard configured peers;
+- external startup tries each configured TCP address in order, allowing up to
+  three seconds per initial connection before trying the next address. The
+  connected SDK client retains its normal reconnect policy;
 - creates the configured stream/topics on the broker when transport topology
   setup requests them, using the supplied partition and replication settings;
 - real external consumer-group cursors via the Iggy SDK; a cursor keeps receive
@@ -103,6 +111,10 @@ owns the choice of a bundled broker or external connection. Bundled mode require
 an installed server artifact. External mode accepts addresses with ports,
 username, TLS settings, and the password secret reference. The same connector
 serves the accepted standalone Iggy profile.
+The dedicated operator pages are `/modules/iggy-connector` in Leptos and
+`/dashboard/iggy-connector` in Next.js. Both are available through the Events
+capability while the broker is disabled. The API checks host authority when
+loading or changing configuration.
 
 ## Integration
 
@@ -110,6 +122,8 @@ serves the accepted standalone Iggy profile.
 - must remain a separate connector crate without transport/business semantics;
 - the deployment-scoped extension reports the non-toggleable `Core` trait kind;
   its manifest runtime remains `extension`, not a tenant module classification;
+- the server reads the extension's package entrypoint and UI metadata from the
+  manifest without requiring it in the static `ModuleRegistry`;
 - any changes to connector contracts must be synchronized with `rustok-iggy` docs and runtime expectations;
 - disabled SDK support fails configuration explicitly and cannot supply a
   persistent consumer group.
@@ -133,7 +147,7 @@ serves the accepted standalone Iggy profile.
 - [Implementation plan](./implementation-plan.md)
 - [Documentation of `rustok-iggy`](../../rustok-iggy/docs/README.md)
 
-## Observed broker topic incarnation (source only)
+## Observed broker topic incarnation
 
 Connector startup admits the actual topic ID, creation time and sorted
 partition ID/creation-time set, checks the configured partition count against
@@ -154,10 +168,14 @@ broker-issued fencing token or evidence of retained deduplication state.
 Metadata-preserving restore, history eviction, broker changes after the
 last check, routing-algorithm changes and SDK reconnect races remain outside
 this guarantee. The dedicated deterministic DLQ publisher has its separate
-existing routing contract and is not covered by the new send checks. Source
-regressions authored; compile and live Iggy tests pending.
+existing routing contract and is not covered by the new send checks.
 
-## Stable partition routing authority (source only)
+The [external broker integration test](../../rustok-iggy/tests/integration.rs)
+passed on Iggy 0.10.0 with a refusing first address. Opening the same route
+again preserved its fingerprint. After the test replaced its topic, the
+previous route rejected publication and a fresh route could publish to it.
+
+## Stable partition routing authority
 
 Ordinary tenant-keyed publications use the single connector-owned
 `tenant_partition_index` function, with algorithm
@@ -185,5 +203,5 @@ messages or consumer offsets, nor a proof of historical ordering/deduplication.
 The deterministic poison-DLQ path intentionally retains its separate
 numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
-Source tests added; compilation, live Iggy tests and old/new deployment
-equivalence verification remain pending.
+The fixed routing vectors and the reviewed-offset integration case passed.
+The latter ran with both connector modes and two partitions on Iggy 0.10.0.

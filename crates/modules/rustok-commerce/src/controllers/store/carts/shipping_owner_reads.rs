@@ -276,7 +276,7 @@ async fn validate_selected_shipping_option(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_cart_context_patch(
     db: &DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     tenant_id: Uuid,

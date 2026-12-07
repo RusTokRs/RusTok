@@ -114,6 +114,7 @@ async fn storefront_forum_native(
             TenantContext, has_any_effective_permission,
         };
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::services::user_stats::ForumMemberCardService;
         use rustok_forum::{
             CategoryTreeQuery, ForumCategoryAudienceReadService, ForumCategoryReadOperation,
@@ -124,7 +125,6 @@ async fn storefront_forum_native(
             SharedForumAudienceFactsPort, category_read_audience_port_context,
             reply_read_audience_port_context, topic_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -300,10 +300,14 @@ async fn storefront_forum_native(
             }
             None => None,
         };
-        let resolved_category_id = exact_selected_category
-            .as_ref()
-            .map(|category| category.id)
-            .or_else(|| categories.first().map(|category| category.id));
+        let resolved_category_id =
+            match exact_selected_category.as_ref().map(|category| category.id) {
+                Some(id) => Some(id),
+                None => parse_optional_uuid(
+                    categories.first().map(|category| category.id.as_str()),
+                    "category_id",
+                )?,
+            };
         let topic_filter = ListTopicsFilter {
             search: None,
             order: Default::default(),
@@ -483,7 +487,7 @@ async fn storefront_forum_native(
         Ok(StorefrontForumData {
             topic_selection: selection,
             categories: ForumCategoryConnection {
-                items: categories.into_iter().map(map_category).collect(),
+                items: categories,
                 total: categories_total,
             },
             topics: ForumTopicPage {
@@ -516,12 +520,12 @@ async fn storefront_topic_mark_read_native(
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumError, ForumStorefrontReadStateService, ForumTopicReadOperation,
             ForumTopicReadTransport, SharedForumAudienceFactsPort,
             topic_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -793,22 +797,6 @@ fn map_member_card(value: rustok_forum::services::user_stats::ForumMemberCard) -
 }
 
 #[cfg(feature = "ssr")]
-fn map_category(value: rustok_forum::CategoryListItem) -> ForumCategoryListItem {
-    ForumCategoryListItem {
-        id: value.id.to_string(),
-        effective_locale: value.effective_locale,
-        name: value.name,
-        slug: value.slug,
-        description: value.description,
-        icon: value.icon,
-        color: value.color,
-        parent_id: value.parent_id.map(|id| id.to_string()),
-        topic_count: value.topic_count,
-        reply_count: value.reply_count,
-    }
-}
-
-#[cfg(feature = "ssr")]
 pub(super) fn map_topic_list_item(value: rustok_forum::TopicListItem) -> ForumTopicListItem {
     ForumTopicListItem {
         id: value.id.to_string(),
@@ -943,12 +931,12 @@ async fn storefront_category_mark_read_native(
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumError, ForumStorefrontReadStateService, ForumTopicReadOperation,
             ForumTopicReadTransport, MarkForumTopicsReadBatchInput, SharedForumAudienceFactsPort,
             topic_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -1043,12 +1031,12 @@ async fn storefront_all_topics_mark_read_native(
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumStorefrontReadStateService, ForumTopicReadOperation, ForumTopicReadTransport,
             MarkForumTopicsReadBatchInput, SharedForumAudienceFactsPort,
             topic_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -1316,13 +1304,13 @@ async fn storefront_topic_route_native(
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::services::ForumTopicRouteTombstoneVisibilityService;
         use rustok_forum::{
             ForumError, ForumTopicAudienceReadService, ForumTopicReadOperation,
             ForumTopicReadTransport, ForumTopicRouteDisposition, ForumTopicRouteService,
             SharedForumAudienceFactsPort, topic_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -1559,10 +1547,10 @@ async fn storefront_topic_current_revision_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumTopicAudienceReadService, RevisionService, SharedForumAudienceFactsPort,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -1642,12 +1630,12 @@ async fn storefront_reply_current_revision_native(
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumReplyAudienceReadService, ForumReplyReadOperation, ForumReplyReadTransport,
             ReplyStatus, RevisionService, SharedForumAudienceFactsPort,
             reply_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -1751,12 +1739,12 @@ async fn storefront_reply_quote_revision_native(
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumContentTarget, ForumReplyAudienceReadService, ForumReplyReadOperation,
             ForumReplyReadTransport, ReplyStatus, RevisionService, SharedForumAudienceFactsPort,
             reply_read_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -2004,7 +1992,6 @@ async fn storefront_report_reply_native(
         ))
     }
 }
-
 
 #[cfg(feature = "ssr")]
 fn flatten_category_tree(

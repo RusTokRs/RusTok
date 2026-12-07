@@ -13,8 +13,10 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
     TransactionTrait,
 };
+use sea_orm_migration::{SchemaManager, connection::IntoSchemaManagerConnection};
 use sha2::{Digest, Sha256};
 use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,13 +24,14 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::IggyTransport;
+use crate::{IggyCutoverBoundary, IggyTransport};
 
 const EVENT_PREFIX: &str = "rustok.events";
 const HEARTBEAT_PREFIX: &str = "rustok.events.heartbeat";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 const SLOT_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
 const SLOT_RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(20);
+pub const JOURNAL_MODULE_GROUP: &str = "rustok-events-journal";
 
 /// Writes an envelope into the same transaction as its owner mutation.
 #[derive(Debug, Clone)]
@@ -155,6 +158,11 @@ impl PostgresEventJournal {
         mut config: ReplicationConfig,
         broker: Arc<IggyTransport>,
     ) -> Result<PostgresJournalPublisher> {
+        if Self::is_retired(db).await? {
+            return Err(Error::Validation(
+                "The Iggy journal has been retired".into(),
+            ));
+        }
         if config.slot != self.slot {
             return Err(Error::Validation(
                 "journal writer and publisher must use the same replication slot".to_owned(),
@@ -232,6 +240,72 @@ impl PostgresEventJournal {
         })
     }
 
+    /// Resolves the broker-admitted journal from the writer's database or transaction.
+    pub async fn from_bound_checkpoint<'db, C>(db: &'db C) -> Result<Option<Self>>
+    where
+        C: ConnectionTrait,
+        &'db C: IntoSchemaManagerConnection<'db>,
+    {
+        if db.get_database_backend() != DbBackend::Postgres
+            || Self::is_retired(db).await?
+            || !SchemaManager::new(db)
+                .has_table("iggy_journal_checkpoint")
+                .await?
+        {
+            return Ok(None);
+        }
+
+        let Some(checkpoint) = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT checkpoint.slot_name::text AS slot,
+                        publication.pubname::text AS publication
+                 FROM iggy_journal_checkpoint checkpoint
+                 LEFT JOIN pg_catalog.pg_publication publication
+                   ON publication.oid = checkpoint.publication_oid
+                 WHERE checkpoint.singleton",
+            ))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let journal = Self::new(checkpoint.try_get::<String>("", "slot")?)?;
+        let publication = checkpoint
+            .try_get::<Option<String>>("", "publication")?
+            .ok_or_else(|| Error::Validation("Iggy journal publication is missing".into()))?;
+        let slot = journal.read_slot(db, &publication).await?;
+        if journal.checkpoint_broker_route(db, &slot).await?.is_none() {
+            return Err(Error::Validation(
+                "Iggy journal checkpoint is initialized but its broker route is not admitted"
+                    .into(),
+            ));
+        }
+        db.execute_unprepared("SELECT publication_hash FROM iggy_event_publications LIMIT 0")
+            .await?;
+        Ok(Some(journal))
+    }
+
+    pub async fn is_retired<'db, C>(db: &'db C) -> Result<bool>
+    where
+        C: ConnectionTrait,
+        &'db C: IntoSchemaManagerConnection<'db>,
+    {
+        if db.get_database_backend() != DbBackend::Postgres
+            || !SchemaManager::new(db)
+                .has_table("iggy_journal_retirement")
+                .await?
+        {
+            return Ok(false);
+        }
+        Ok(db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_journal_retirement WHERE singleton",
+            ))
+            .await?
+            .is_some())
+    }
+
     /// Checks the writer-side slot and retained position before selecting the profile.
     /// Full route admission still verifies the live replication session and broker.
     pub async fn verify_initialized_checkpoint(
@@ -240,6 +314,11 @@ impl PostgresEventJournal {
         publication: &str,
     ) -> Result<()> {
         validate_replication_identifier(publication)?;
+        if Self::is_retired(db).await? {
+            return Err(Error::Validation(
+                "The Iggy journal has been retired".into(),
+            ));
+        }
         let slot = self.read_slot(db, publication).await?;
         self.checkpoint_broker_route(db, &slot).await.map(|_| ())
     }
@@ -261,7 +340,7 @@ impl PostgresEventJournal {
 
     async fn checkpoint_broker_route(
         &self,
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         slot: &JournalSlot,
     ) -> Result<Option<String>> {
         let row = db
@@ -317,7 +396,7 @@ impl PostgresEventJournal {
         Ok(())
     }
 
-    async fn read_slot(&self, db: &DatabaseConnection, publication: &str) -> Result<JournalSlot> {
+    async fn read_slot(&self, db: &impl ConnectionTrait, publication: &str) -> Result<JournalSlot> {
         let row = db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -402,6 +481,28 @@ pub struct PostgresJournalTransport {
     journal: PostgresEventJournal,
 }
 
+/// WAL progress for a journal whose publication admission is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JournalDrainStatus {
+    pub through: Lsn,
+    pub confirmed: Lsn,
+}
+
+/// Broker and owner evidence checked against one closed journal generation.
+pub struct JournalRetirement {
+    through: Lsn,
+    slot: JournalSlot,
+    publication: String,
+    route: String,
+    boundaries: Vec<IggyCutoverBoundary>,
+}
+
+impl JournalDrainStatus {
+    pub fn wal_confirmed(&self) -> bool {
+        self.confirmed >= self.through
+    }
+}
+
 impl PostgresJournalTransport {
     pub fn new(db: DatabaseConnection, journal: PostgresEventJournal) -> Result<Self> {
         if db.get_database_backend() != DbBackend::Postgres {
@@ -416,42 +517,10 @@ impl PostgresJournalTransport {
     /// The deployment's publisher owns the slot and broker connection. An initialized
     /// checkpoint awaiting broker admission blocks writers during cutover.
     pub async fn from_bound_checkpoint(db: DatabaseConnection) -> Result<Option<Self>> {
-        if db.get_database_backend() != DbBackend::Postgres
-            || !sea_orm_migration::SchemaManager::new(&db)
-                .has_table("iggy_journal_checkpoint")
-                .await?
-        {
-            return Ok(None);
-        }
-
-        let Some(checkpoint) = db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT checkpoint.slot_name::text AS slot,
-                        publication.pubname::text AS publication
-                 FROM iggy_journal_checkpoint checkpoint
-                 LEFT JOIN pg_catalog.pg_publication publication
-                   ON publication.oid = checkpoint.publication_oid
-                 WHERE checkpoint.singleton",
-            ))
+        PostgresEventJournal::from_bound_checkpoint(&db)
             .await?
-        else {
-            return Ok(None);
-        };
-        let journal = PostgresEventJournal::new(checkpoint.try_get::<String>("", "slot")?)?;
-        let publication = checkpoint
-            .try_get::<Option<String>>("", "publication")?
-            .ok_or_else(|| Error::Validation("Iggy journal publication is missing".into()))?;
-        let slot = journal.read_slot(&db, &publication).await?;
-        if journal.checkpoint_broker_route(&db, &slot).await?.is_none() {
-            return Err(Error::Validation(
-                "Iggy journal checkpoint is initialized but its broker route is not admitted"
-                    .into(),
-            ));
-        }
-        db.execute_unprepared("SELECT publication_hash FROM iggy_event_publications LIMIT 0")
-            .await?;
-        Self::new(db, journal).map(Some)
+            .map(|journal| Self::new(db, journal))
+            .transpose()
     }
 
     /// Enrolls a fresh slot before accepting the first Iggy event on this database.
@@ -512,12 +581,383 @@ impl PostgresJournalTransport {
         broker: &IggyTransport,
     ) -> Result<bool> {
         validate_replication_identifier(publication)?;
+        if PostgresEventJournal::is_retired(&self.db).await? {
+            return Err(Error::Validation(
+                "The Iggy journal has been retired".into(),
+            ));
+        }
         let slot = self.journal.read_slot(&self.db, publication).await?;
         broker.verify_admitted_route().await?;
         self.journal
             .verify_checkpoint(&self.db, &slot, broker.admitted_route_fingerprint())
             .await
     }
+
+    /// Fences publication reservations before marking the last WAL boundary.
+    /// The existing publisher and consumers continue to drain.
+    pub async fn begin_drain(&self, publication: &str) -> Result<Lsn> {
+        if PostgresEventJournal::is_retired(&self.db).await? {
+            return Err(Error::Validation(
+                "The Iggy journal has been retired".into(),
+            ));
+        }
+        let txn = self.db.begin().await?;
+        let admission = txn
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT drain_lsn::text AS position FROM iggy_journal_admission
+                 WHERE singleton FOR UPDATE NOWAIT",
+            ))
+            .await?
+            .ok_or_else(missing_journal_admission)?;
+        self.bound_drain_slot(&txn, publication).await?;
+        let position = match admission.try_get::<Option<String>>("", "position")? {
+            Some(position) => position,
+            None => txn
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE iggy_journal_admission
+                     SET drain_lsn = pg_catalog.pg_logical_emit_message(true, $1::text, ''::bytea)
+                     WHERE singleton AND pg_catalog.current_setting('synchronous_commit') <> 'off'
+                     RETURNING drain_lsn::text AS position",
+                    [HEARTBEAT_PREFIX.into()],
+                ))
+                .await?
+                .ok_or_else(|| {
+                    Error::Validation("Iggy journal drain requires synchronous commit".into())
+                })?
+                .try_get("", "position")?,
+        };
+        let through = parse_journal_position(&position)?;
+        txn.commit().await?;
+        Ok(through)
+    }
+
+    /// Reports replicated WAL progress. Consumer acknowledgements are separate.
+    pub async fn drain_status(&self, publication: &str) -> Result<Option<JournalDrainStatus>> {
+        let admission = self
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT drain_lsn::text AS position FROM iggy_journal_admission WHERE singleton",
+            ))
+            .await?
+            .ok_or_else(missing_journal_admission)?;
+        let Some(position) = admission.try_get::<Option<String>>("", "position")? else {
+            return Ok(None);
+        };
+        let slot = self.bound_drain_slot(&self.db, publication).await?;
+        Ok(Some(JournalDrainStatus {
+            through: parse_journal_position(&position)?,
+            confirmed: parse_journal_position(&slot.confirmed_lsn)?,
+        }))
+    }
+
+    /// Proves one group reached the unchanged retained tail of its topic.
+    pub async fn verify_drained_group(
+        &self,
+        publication: &str,
+        through: Lsn,
+        broker: &IggyTransport,
+        group: &str,
+        topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
+        if broker.config().topology.consumer_offset_durability != TopicDurability::Persisted {
+            return Err(Error::Validation(
+                "Iggy journal drain requires persisted consumer acknowledgements".into(),
+            ));
+        }
+        self.require_confirmed_drain(publication, through).await?;
+        if !self.verify_publisher_route(publication, broker).await? {
+            return Err(Error::Validation(
+                "Iggy journal drain requires an admitted broker route".into(),
+            ));
+        }
+        let boundary = broker.observe_drain_group(group, topic).await?;
+        broker.verify_initialized_cutover(&boundary).await?;
+        if broker.observe_drain_group(group, topic).await? != boundary {
+            return Err(Error::Validation(
+                "Iggy consumer drain boundary changed during verification".into(),
+            ));
+        }
+        self.require_confirmed_drain(publication, through).await?;
+        Ok(boundary)
+    }
+
+    /// Checks all groups on one topic, including the deployment's required groups.
+    /// The caller supplies the required groups and keeps broker topology paused.
+    pub async fn verify_topic_drain(
+        &self,
+        publication: &str,
+        through: Lsn,
+        broker: &IggyTransport,
+        topic: &str,
+        required_groups: &[&str],
+    ) -> Result<Vec<IggyCutoverBoundary>> {
+        self.require_confirmed_drain(publication, through).await?;
+        let groups = broker.list_groups(topic).await?;
+        if required_groups.is_empty()
+            || required_groups
+                .iter()
+                .any(|name| !groups.contains_key(*name))
+        {
+            return Err(Error::Validation(format!(
+                "Iggy drain lacks a required consumer group for topic {topic}"
+            )));
+        }
+
+        let mut boundaries = Vec::with_capacity(groups.len());
+        for (group, &id) in &groups {
+            let boundary = self
+                .verify_drained_group(publication, through, broker, group, topic)
+                .await?;
+            if boundary.group_id() != id {
+                return Err(inventory_changed(topic));
+            }
+            boundaries.push(boundary);
+        }
+        if broker.list_groups(topic).await? != groups {
+            return Err(inventory_changed(topic));
+        }
+        self.require_confirmed_drain(publication, through).await?;
+        Ok(boundaries)
+    }
+
+    /// Verifies every journal topic before allowing the host to retire its writer.
+    pub async fn prepare_retirement(
+        &self,
+        publication: &str,
+        broker: &IggyTransport,
+        required_groups: &BTreeMap<String, Vec<String>>,
+    ) -> Result<JournalRetirement> {
+        let status = self
+            .drain_status(publication)
+            .await?
+            .filter(JournalDrainStatus::wal_confirmed)
+            .ok_or_else(|| {
+                Error::Validation("Close Iggy admission and drain its WAL first".into())
+            })?;
+        let topics: BTreeSet<_> = rustok_events::event_schemas()
+            .map(|schema| crate::producer::event_topic(schema.event_type))
+            .collect();
+        if required_groups
+            .keys()
+            .any(|topic| !topics.contains(topic.as_str()))
+        {
+            return Err(Error::Validation(
+                "Iggy retirement names an unknown journal topic".into(),
+            ));
+        }
+        let mut boundaries = Vec::new();
+        for topic in topics {
+            let groups: Vec<_> = std::iter::once(JOURNAL_MODULE_GROUP)
+                .chain(
+                    required_groups
+                        .get(topic)
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str),
+                )
+                .collect();
+            boundaries.extend(
+                self.verify_topic_drain(publication, status.through, broker, topic, &groups)
+                    .await?,
+            );
+        }
+        let route = broker.admitted_route_fingerprint();
+        self.verify_owner_completions(
+            &self.db,
+            route,
+            &boundaries,
+            required_groups
+                .get(crate::MODULE_BUILD_TOPIC)
+                .is_some_and(|groups| groups.iter().any(|group| group != JOURNAL_MODULE_GROUP)),
+        )
+        .await?;
+        self.require_confirmed_drain(publication, status.through)
+            .await?;
+        Ok(JournalRetirement {
+            through: status.through,
+            slot: self.bound_drain_slot(&self.db, publication).await?,
+            publication: publication.to_owned(),
+            route: route.to_owned(),
+            boundaries,
+        })
+    }
+
+    async fn verify_owner_completions(
+        &self,
+        db: &impl ConnectionTrait,
+        route: &str,
+        boundaries: &[IggyCutoverBoundary],
+        build_group_declared: bool,
+    ) -> Result<()> {
+        let missing = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_event_publications p
+             WHERE NOT EXISTS (SELECT 1 FROM iggy_module_completions c
+                 WHERE c.route = $1 AND c.consumer_group = $2 AND c.event_id = p.event_id) LIMIT 1",
+                [route.into(), JOURNAL_MODULE_GROUP.into()],
+            ))
+            .await?;
+        if missing.is_some() {
+            return Err(Error::Validation(
+                "Iggy host group has incomplete publication receipts".into(),
+            ));
+        }
+        let occupied = db.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT topic, partition, max(first_offset) AS last_seen FROM iggy_module_completions
+             WHERE route = $1 AND consumer_group = $2 GROUP BY topic, partition",
+            [route.into(), JOURNAL_MODULE_GROUP.into()],
+        )).await?;
+        for row in occupied {
+            let topic: String = row.try_get("", "topic")?;
+            if topic == crate::MODULE_BUILD_TOPIC && !build_group_declared {
+                return Err(Error::Validation(
+                    "Declare the module-build consumer group before retiring Iggy".into(),
+                ));
+            }
+            let partition = u32::try_from(row.try_get::<i64>("", "partition")?)
+                .map_err(|_| Error::Validation("Invalid Iggy completion partition".into()))?;
+            let last_seen = u64::try_from(row.try_get::<i64>("", "last_seen")?)
+                .map_err(|_| Error::Validation("Invalid Iggy completion offset".into()))?;
+            let tail = boundaries
+                .iter()
+                .find(|boundary| {
+                    boundary.topic() == topic && boundary.group_name() == JOURNAL_MODULE_GROUP
+                })
+                .and_then(|boundary| boundary.offsets().get(&partition).copied().flatten());
+            if tail.is_none_or(|tail| tail < last_seen) {
+                return Err(Error::Validation(format!(
+                    "Iggy completion history is missing on {topic} partition {partition}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Records irreversible journal retirement in the same transaction as the host profile.
+    pub async fn retire_in_transaction(
+        &self,
+        txn: &DatabaseTransaction,
+        proof: JournalRetirement,
+        actor: Uuid,
+    ) -> Result<()> {
+        let fence = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_journal_admission
+             WHERE singleton AND drain_lsn = $1::text::pg_lsn
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'
+             FOR UPDATE NOWAIT",
+                [proof.through.to_string().into()],
+            ))
+            .await?;
+        let slot = self.bound_drain_slot(txn, &proof.publication).await?;
+        let route = self.journal.checkpoint_broker_route(txn, &slot).await?;
+        if fence.is_none()
+            || route.as_deref() != Some(proof.route.as_str())
+            || slot.system_id != proof.slot.system_id
+            || slot.database_oid != proof.slot.database_oid
+            || slot.publication_oid != proof.slot.publication_oid
+            || parse_journal_position(&slot.confirmed_lsn)? < proof.through
+        {
+            return Err(Error::Validation(
+                "Iggy drain changed before retirement".into(),
+            ));
+        }
+        let boundaries = serde_json::to_value(proof.boundaries)?;
+        let inserted = txn
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+             VALUES ($1::text::pg_lsn, $2, $3, $4::jsonb)
+             RETURNING singleton AND drain_lsn = $1::text::pg_lsn AND route = $2
+                 AND actor = $3 AND consumer_boundaries = $4::jsonb AS exact",
+                [
+                    proof.through.to_string().into(),
+                    proof.route.into(),
+                    actor.into(),
+                    boundaries.into(),
+                ],
+            ))
+            .await?
+            .ok_or_else(|| Error::Validation("Iggy journal retirement was not recorded".into()))?;
+        if !inserted.try_get::<bool>("", "exact")? {
+            return Err(Error::Validation(
+                "Iggy journal retirement evidence changed during the write".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn require_confirmed_drain(&self, publication: &str, through: Lsn) -> Result<()> {
+        let status = self.drain_status(publication).await?;
+        if !status.is_some_and(|status| status.through == through && status.wal_confirmed()) {
+            return Err(Error::Validation(
+                "Iggy journal drain changed or WAL is still pending".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reopens only the observed drain so handlers can finish follow-up publications.
+    pub async fn cancel_drain(&self, publication: &str, through: Lsn) -> Result<()> {
+        let txn = self.db.begin().await?;
+        self.bound_drain_slot(&txn, publication).await?;
+        let updated = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE iggy_journal_admission SET drain_lsn = NULL
+             WHERE singleton AND drain_lsn = $1::text::pg_lsn
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
+                [through.to_string().into()],
+            ))
+            .await?;
+        if updated.rows_affected() != 1 {
+            return Err(Error::Validation(
+                "Iggy journal drain changed or synchronous commit is off".into(),
+            ));
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
+    async fn bound_drain_slot(
+        &self,
+        db: &impl ConnectionTrait,
+        publication: &str,
+    ) -> Result<JournalSlot> {
+        validate_replication_identifier(publication)?;
+        let slot = self.journal.read_slot(db, publication).await?;
+        if self
+            .journal
+            .checkpoint_broker_route(db, &slot)
+            .await?
+            .is_none()
+        {
+            return Err(Error::Validation(
+                "Iggy journal drain requires an admitted broker route".into(),
+            ));
+        }
+        Ok(slot)
+    }
+}
+
+fn missing_journal_admission() -> Error {
+    Error::Validation("Iggy journal admission record is missing".into())
+}
+
+fn inventory_changed(topic: &str) -> Error {
+    Error::Validation(format!(
+        "Iggy consumer group inventory changed for topic {topic}"
+    ))
+}
+
+fn parse_journal_position(position: &str) -> Result<Lsn> {
+    Lsn::parse(position).map_err(|error| Error::Internal(error.to_string()))
 }
 
 #[async_trait::async_trait]

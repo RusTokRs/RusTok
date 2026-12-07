@@ -407,9 +407,9 @@ mod grpc {
     }
     impl Drop for Loopback {
         fn drop(&mut self) {
-            if let Some(shutdown) = self.shutdown.take() {
-                let _ = shutdown.send(());
-            }
+            if let Some(shutdown) = self.shutdown.take()
+                && shutdown.send(()).is_err()
+            {}
             if let Some(task) = self.task.take() {
                 task.abort();
             }
@@ -448,7 +448,7 @@ mod grpc {
                     .serve_with_incoming_shutdown(
                         tokio_stream::wrappers::TcpListenerStream::new(listener),
                         async {
-                            let _ = receive.await;
+                            drop(receive.await);
                         },
                     )
                     .await
@@ -465,7 +465,9 @@ mod grpc {
             (running, MediaAssetPorts::new(Arc::new(provider)))
         }
         async fn stop(mut self) {
-            let _ = self.shutdown.take().unwrap().send(());
+            if self.shutdown.take().unwrap().send(()).is_err() {
+                tracing::debug!("product media loopback test server already stopped");
+            }
             self.task.take().unwrap().await.unwrap();
         }
     }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    QuerySelect,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -34,7 +34,7 @@ use crate::services::post::{
     order_published_post_scan, published_post_scan_after_condition, published_post_scan_cursor,
     status_to_storage,
 };
-use crate::services::tag::load_post_tags_map;
+use crate::services::tag::{list_tag_post_ids, load_post_tags_map};
 
 pub const BLOG_SOURCE_MODULE: &str = "blog";
 pub const BLOG_POST_ENTITY_TYPE: &str = "blog_post";
@@ -510,19 +510,7 @@ impl SearchProjectionSource for BlogSearchProjectionSource {
         after: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<Uuid>> {
-        let mut query = blog_post_tag::Entity::find()
-            .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
-            .filter(blog_post_tag::Column::TagId.eq(term_id));
-        if let Some(after) = after {
-            query = query.filter(blog_post_tag::Column::PostId.gt(after));
-        }
-        query
-            .select_only()
-            .column(blog_post_tag::Column::PostId)
-            .order_by_asc(blog_post_tag::Column::PostId)
-            .limit(limit)
-            .into_tuple()
-            .all(transaction)
+        list_tag_post_ids(transaction, tenant_id, term_id, after, limit)
             .await
             .map_err(Error::Database)
     }

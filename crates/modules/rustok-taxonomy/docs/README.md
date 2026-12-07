@@ -41,6 +41,9 @@ Current implemented scope:
 - tenant-scoped term identity and `canonical_key`;
 - scope contract for `global` and `module` terms;
 - alias-aware lookup and module integration helpers;
+- a global tag label change or deletion asks registered Blog and Forum
+  projection sources for affected IDs. Taxonomy records the refreshes for
+  those IDs through Events in the term transaction;
 - the registered `taxonomy/term` Translation target: exact source/target
   snapshots, field policy, revision/CAS apply, exact progress, and opaque
   owner change-cursor repair;

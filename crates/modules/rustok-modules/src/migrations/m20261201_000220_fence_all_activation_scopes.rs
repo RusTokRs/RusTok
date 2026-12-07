@@ -70,7 +70,7 @@ mod tests {
     use super::*;
     use crate::ModuleInstallationScope;
     use crate::installation::acquire_artifact_activation_lock;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction};
     use std::time::Duration;
     use uuid::Uuid;
 

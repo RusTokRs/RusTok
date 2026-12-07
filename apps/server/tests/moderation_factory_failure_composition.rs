@@ -19,7 +19,6 @@ use rustok_server::services::server_runtime_context::ServerRuntimeContext;
 use sea_orm::Database;
 use sea_orm_migration::MigrationTrait;
 
-const TEST_AUTH_SECRET: &str = "test-secret-key-for-unit-tests-only-32bytes!";
 const FAILING_MODULE: &str = "broken_moderation_producer";
 
 struct FailingModerationFactory;

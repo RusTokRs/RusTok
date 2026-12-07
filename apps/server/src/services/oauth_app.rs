@@ -802,11 +802,8 @@ impl OAuthAppService {
         // Deactivate the app (column-scoped; see update_app)
         let deactivated = oauth_apps::Entity::update_many()
             .col_expr(oauth_apps::Column::IsActive, Expr::value(false))
-            .col_expr(
-                oauth_apps::Column::RevokedAt,
-                Expr::value(Some(now.clone())),
-            )
-            .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now.clone()))
+            .col_expr(oauth_apps::Column::RevokedAt, Expr::value(Some(now)))
+            .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now))
             .filter(oauth_apps::Column::Id.eq(app_id))
             .filter(oauth_apps::Column::TenantId.eq(tenant_id))
             .exec(tx)
@@ -1768,7 +1765,7 @@ pub async fn sync_app_connections(
                     oauth_apps::Column::ClientSecretHash,
                     Expr::value(Option::<String>::None),
                 )
-                .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now.clone()))
+                .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now))
                 .filter(oauth_apps::Column::Id.eq(current_app.id))
                 .filter(oauth_apps::Column::TenantId.eq(tenant_id))
                 .filter(oauth_apps::Column::Slug.eq(current_app.slug.clone()))
@@ -1988,8 +1985,8 @@ async fn revoke_oauth_app_credentials(
         .all(db)
         .await?;
     for row in &mut tokens {
-        row.revoked_at = Some(at.clone());
-        row.updated_at = at.clone();
+        row.revoked_at = Some(at);
+        row.updated_at = at;
     }
     let mut codes = oauth_authorization_codes::Entity::find()
         .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
@@ -1999,7 +1996,7 @@ async fn revoke_oauth_app_credentials(
         .all(db)
         .await?;
     for row in &mut codes {
-        row.used_at = Some(at.clone());
+        row.used_at = Some(at);
     }
     let mut consents = OAuthConsents::find()
         .filter(oauth_consents::Column::TenantId.eq(tenant_id))
@@ -2009,7 +2006,7 @@ async fn revoke_oauth_app_credentials(
         .all(db)
         .await?;
     for row in &mut consents {
-        row.revoked_at = Some(at.clone());
+        row.revoked_at = Some(at);
     }
 
     let receipt = OAuthAppRevocationSettlement {
@@ -2020,11 +2017,8 @@ async fn revoke_oauth_app_credentials(
         consents,
     };
     let updated = OAuthTokens::update_many()
-        .col_expr(
-            oauth_tokens::Column::RevokedAt,
-            Expr::value(Some(at.clone())),
-        )
-        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(at.clone()))
+        .col_expr(oauth_tokens::Column::RevokedAt, Expr::value(Some(at)))
+        .col_expr(oauth_tokens::Column::UpdatedAt, Expr::value(at))
         .filter(oauth_tokens::Column::AppId.eq(app_id))
         .filter(oauth_tokens::Column::TenantId.eq(tenant_id))
         .filter(oauth_tokens::Column::RevokedAt.is_null())
@@ -2035,10 +2029,7 @@ async fn revoke_oauth_app_credentials(
     }
 
     let updated = oauth_authorization_codes::Entity::update_many()
-        .col_expr(
-            oauth_authorization_codes::Column::UsedAt,
-            Expr::value(at.clone()),
-        )
+        .col_expr(oauth_authorization_codes::Column::UsedAt, Expr::value(at))
         .filter(oauth_authorization_codes::Column::AppId.eq(app_id))
         .filter(oauth_authorization_codes::Column::TenantId.eq(tenant_id))
         .filter(oauth_authorization_codes::Column::UsedAt.is_null())
@@ -2367,7 +2358,9 @@ async fn update_first_party_app_from_manifest(
     // An ordinary resync of a continuously active app keeps its current secret.
     let retire_secret = !app.is_active()
         || enters_admin_surface
-        || !grant_types.iter().any(|grant| grant == CLIENT_CREDENTIALS_GRANT);
+        || !grant_types
+            .iter()
+            .any(|grant| grant == CLIENT_CREDENTIALS_GRANT);
     if retire_secret {
         expected.client_secret_hash = None;
     }
@@ -2415,18 +2408,15 @@ async fn update_first_party_app_from_manifest(
             Expr::value(Option::<String>::None),
         );
     }
-    let updated = update
-        .exec(db)
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                tenant_id = %tenant_id,
-                slug = slug,
-                error = %error,
-                "Failed to update first-party OAuth app during manifest sync"
-            );
-            Error::InternalServerError
-        })?;
+    let updated = update.exec(db).await.map_err(|error| {
+        tracing::error!(
+            tenant_id = %tenant_id,
+            slug = slug,
+            error = %error,
+            "Failed to update first-party OAuth app during manifest sync"
+        );
+        Error::InternalServerError
+    })?;
     if updated.rows_affected != 1 {
         return Err(Error::Conflict(format!(
             "first-party OAuth app `{slug}` changed ownership during manifest sync"
@@ -6649,7 +6639,10 @@ mod tests {
         // its SSR secret alongside other still-live credentials.
         let mut legacy_app: OAuthAppActiveModel = orphan.clone().into();
         legacy_app.client_secret_hash = Set(orphan_app.client_secret_hash.clone());
-        legacy_app.update(&db).await.expect("insert legacy secret fixture");
+        legacy_app
+            .update(&db)
+            .await
+            .expect("insert legacy secret fixture");
         // Never rewrite the recorded terminal history during cleanup.
         let legacy_consent_id = Uuid::new_v4();
         let mut legacy_consent: oauth_consents::ActiveModel = revoked_orphan_consent.clone().into();

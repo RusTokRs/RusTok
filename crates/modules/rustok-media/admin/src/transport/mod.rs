@@ -91,11 +91,21 @@ async fn fetch_media_page(
         "media_admin",
         selected_transport_path(),
         move || {
-            native_server_adapter::media_library_native(page, per_page, public_images_only, native_search)
+            native_server_adapter::media_library_native(
+                page,
+                per_page,
+                public_images_only,
+                native_search,
+            )
         },
         move || {
             graphql_adapter::fetch_media_library_graphql(
-                page, per_page, token, tenant_slug, public_images_only, filename_search,
+                page,
+                per_page,
+                token,
+                tenant_slug,
+                public_images_only,
+                filename_search,
             )
         },
     )

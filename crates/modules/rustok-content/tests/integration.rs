@@ -7,9 +7,9 @@ use rustok_content::{
     DemotePostToTopicOutput, MergeTopicsInput, MergeTopicsOutput, PromoteTopicToPostInput,
     PromoteTopicToPostOutput, SplitTopicInput, SplitTopicOutput,
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{DomainEvent, MemoryTransport, SecurityContext, UserRole};
 use rustok_events::EventEnvelope;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
     EntityTrait, QueryFilter, Statement,

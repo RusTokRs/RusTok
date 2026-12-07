@@ -378,13 +378,15 @@ async fn seed_source_settings(database: &DatabaseConnection, tenant_id: Uuid) ->
         ))
         .await;
     if let Err(error) = write_result {
-        let _ = StaticTenantLifecycleStore::release_for_test(
-            database,
-            tenant_id,
-            MODULE_SLUG,
-            idempotency_key,
-        )
-        .await;
+        drop(
+            StaticTenantLifecycleStore::release_for_test(
+                database,
+                tenant_id,
+                MODULE_SLUG,
+                idempotency_key,
+            )
+            .await,
+        );
         return Err(error.into());
     }
 

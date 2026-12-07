@@ -58,6 +58,10 @@ mod inbox_state;
 #[cfg(feature = "server")]
 mod inbox_storefront_port;
 #[cfg(feature = "server")]
+mod mention_email;
+#[cfg(feature = "server")]
+mod mention_email_delivery;
+#[cfg(feature = "server")]
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
@@ -76,6 +80,13 @@ mod contract_tests;
 pub use keys::{
     NotificationAudienceCursor, NotificationKeyError, NotificationSourceSlug,
     NotificationTargetKind, NotificationTargetRoute, NotificationTemplateKey, NotificationTypeKey,
+};
+#[cfg(feature = "server")]
+pub use mention_email::{MentionEmailConsent, SetMentionEmailConsent};
+#[cfg(feature = "server")]
+pub use mention_email_delivery::{
+    MentionEmailChannel, MentionEmailDelivery, MentionEmailDispatch, MentionEmailMessage,
+    MentionEmailOutcome, MentionEmailRecipient,
 };
 pub use model::{
     MAX_NOTIFICATION_AUDIENCE_PAGE_SIZE, MAX_NOTIFICATION_TEMPLATE_DATA_BYTES,

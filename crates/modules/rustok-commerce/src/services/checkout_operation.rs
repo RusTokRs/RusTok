@@ -17,6 +17,7 @@ use rustok_cart_ports::{
     CART_CHECKOUT_IDENTITY_READ_CLAIM, CartCheckoutIdentityReadPort,
     ReadCartCheckoutIdentityRequest,
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
 use rustok_events::{
     CHECKOUT_OPERATION_ADMISSION_CLOSED, CHECKOUT_OPERATION_ADMISSION_OPEN,
@@ -27,7 +28,6 @@ use rustok_events::{
     CheckoutOperationEvent,
 };
 use rustok_order::{OrderError, OrderService};
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::{PaymentError, PaymentProviderOperationJournal, PaymentService};
 
 use crate::entities::{checkout_operation, checkout_reconciliation_action};

@@ -17,7 +17,7 @@ if (e.source_contract !== sourcePath || e.case !== s.case || e.evidence_status !
 if (s.fixture?.same_id_split_across_partitions !== false || s.fixture?.replacement_observer_starts_from_initial_offset !== true || s.required_observations?.stored_consumer_offset_count_every_checkpoint !== 0 || s.required_observations?.checkpoints !== 5) fail("fixture boundary drift");
 for (const marker of ["fn moving_observer_retains_duplicate_across_advancing_cycles()", "IggyDlqDuplicateAlertObserver::connect_moving_window", "assert_first_summary", "assert_second_summary", "assert_no_stored_offset", s.required_observations.runtime_marker]) need("test", test, marker);
 for (const marker of ["MovingWindow", "connect_moving_window", "preserves_process_local_state_after_scan_error", "Ok(*snapshot.rolling().summary())"]) need("observer", observer, marker);
-for (const marker of ["PollingStrategy::offset(next_offset)", "auto_commit = false", "state.apply_complete_cycle(partitions)"]) need("moving scanner", moving, marker);
+for (const marker of [".poll_at(partition_id, next_offset, requested_count)", "auto_commit = false", "state.apply_complete_cycle(partitions)"]) need("moving scanner", moving, marker);
 for (const marker of ["RUSTOK_EVENT_DLQ_DUPLICATE_ALERT_SCAN_MODE", "moving_window", "required_u64_env(START_OFFSET_ENV)?"]) need("server", server, marker);
 for (const marker of ["working tree must be clean", "sourceHashes()", "runtime marker missing", "writeNoClobber", "linkSync(temp, outputPath)"]) need("runner", runner, marker);
 for (const marker of ["canonical evidence is absent", "source_sha256", "reviewed_reset", "privacy exclusions"]) need("retained verifier", retained, marker);

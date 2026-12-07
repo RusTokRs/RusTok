@@ -1,7 +1,7 @@
 use chrono::Utc;
 use rustok_cart::CartCheckoutPort;
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::InventoryReservationIdentityPort;
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,

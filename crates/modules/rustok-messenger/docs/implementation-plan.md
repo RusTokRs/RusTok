@@ -29,7 +29,7 @@ The Messenger source baseline was reviewed at `e16f5a4ae92b92f85361e42d31eb0522a
 | Owner and persistence | `MessengerModule`, `MessengerService`, `MessengerPort`, five SeaORM tables and a transactional send outbox write | The service assigns a Snowflake ID before commit and FastSync treats it as an ordered checkpoint. Edits and deletes change the existing row. Concurrent cursor writes can race and deleted bodies are still returned in history and sync. |
 | Authorization | REST, GraphQL and native paths have permission checks and the service has membership checks | Public REST accepts a `System` message kind that skips membership in the service. Cursor writes lack tenant-scoped room admission. Some related-row constraints and membership transitions require transaction-level enforcement. |
 | Realtime | Axum upgrade and process-local `MessengerRoomHub` | REST and GraphQL issue adapter-local broadcasts and can construct separate hubs. Native and port writes bypass those broadcasts. A WS edit can broadcast the body to the socket's room even if the edited message belongs to another room. The hub skips lagged frames and lacks a reconnect/revocation contract. |
-| Events and search | `MessengerMessageDispatched`, a Notifications provider and a local message search query | Notifications checks deletion when loading the source. Validate privacy across materialization, delayed delivery and target opening. The optional Iggy dispatcher prepares a payload without publishing it. Search has no proven owner event projection or uniform private audience gate. |
+| Events and search | `MessengerMessageDispatched`, a Notifications provider and a local message search query | Notifications checks deletion when loading the source. Validate privacy across materialization, delayed delivery and target opening. Durable dispatch uses Events. Search has no proven owner event projection or uniform private audience gate. |
 | UI | Manifest declares Leptos admin `messenger` and storefront `messages`, plus a floating widget. Both packages have native and GraphQL adapter source | Prove generated composition, schema agreement, send/retry and sync in the live entry paths. Next.js packages and equivalent routes are absent. Replace placeholder E2EE and federation status with truthful capability state. |
 | Advanced profiles | In-memory device/prekey registry, envelope types and Matrix translation code | Durable tenant-bound keys, client crypto, authenticated federation and real broker recovery require separate implementation and evidence. |
 
@@ -65,6 +65,16 @@ Select standalone deployment when sockets must survive owner deploys or measured
 Gateway depends on the Messenger capability contract. The host binds that contract to the owner, with a local adapter in process or an authenticated remote adapter. Keep session and routing resources scoped to admitted sessions. Build inclusion controls binary contents and tenant enablement controls which tenants can use the composed capability.
 
 ## Milestones
+
+The first realtime release follows MSG-01 through MSG-04. Prioritize recovering
+committed edits and deletes after reconnect, and verify the same outcome in
+Next.js and Leptos. A socket notification can prompt a refresh, with the
+Messenger owner providing the authoritative state. Typing and presence follow
+in MSG-05. Cross-node routing stays in MSG-06 and requires the documented
+deployment or capacity trigger. Revisit a shared browser broadcasting contract
+only when another owner has an authorized browser subscription that the existing
+GraphQL subscription transport cannot serve. At that point, record channel
+ownership and authorization, revocation, lag and reconnect semantics in an ADR.
 
 ### MSG-01 — Establish the safe owner boundary
 

@@ -16,7 +16,7 @@ chrono.workspace = true
 rust_decimal.workspace = true
 rustok-core.workspace = true
 rustok-api.workspace = true
-rustok-outbox.workspace = true
+rustok-outbox-storage.workspace = true
 rustok-translation-targets.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
@@ -30,6 +30,7 @@ uuid.workspace = true
 validator.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 rustok-test-utils.workspace = true
 
 [lints]

@@ -108,7 +108,7 @@ function assertSearchAdminBoundary() {
   assertContains(native, "#[server", `${nativePath}: admin raw adapter must keep native server-function endpoints`);
   assertNotContains(native, "rustok_graphql", `${nativePath}: admin native adapter must not execute the parallel GraphQL contract`);
   assertContains(native, "HostRuntimeContext", `${nativePath}: native adapter must use the neutral host runtime context`);
-  assertContains(native, "shared_get::<rustok_outbox::TransactionalEventBus>()", `${nativePath}: event-publishing flows must use the typed host event-bus handle`);
+  assertContains(native, "shared_get::<rustok_core::events::TransactionalEventBus>()", `${nativePath}: event-publishing flows must use the typed host event-bus handle`);
 }
 
 function assertSearchStorefrontBoundary() {

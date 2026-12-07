@@ -377,7 +377,7 @@ impl AuditedStoreResponseDisconnectHarness {
                     match command {
                         AuditedStoreResponseDisconnectCommand::VerifyCurrent { response }
                         | AuditedStoreResponseDisconnectCommand::BootstrapEmpty { response } => {
-                            let _ = response.send(Ok(()));
+                            if response.send(Ok(())).is_err() {}
                         }
                         AuditedStoreResponseDisconnectCommand::CompareAndStoreWithAudit {
                             response,
@@ -545,8 +545,8 @@ mod tests {
                 break status;
             }
             if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+                drop(child.kill());
+                drop(child.wait());
                 panic!("audited worker-response disconnect child exceeded {CHILD_TIMEOUT:?}");
             }
             thread::sleep(Duration::from_millis(10));

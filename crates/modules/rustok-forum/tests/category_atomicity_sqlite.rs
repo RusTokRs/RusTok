@@ -238,7 +238,8 @@ END
 }
 
 #[tokio::test]
-async fn sqlite_category_topic_policy_is_atomic_with_category_create_and_update() -> TestResult<()> {
+async fn sqlite_category_topic_policy_is_atomic_with_category_create_and_update() -> TestResult<()>
+{
     let db = setup_sqlite().await?;
     let service = CategoryService::new(db.clone());
     let tenant_id = Uuid::new_v4();

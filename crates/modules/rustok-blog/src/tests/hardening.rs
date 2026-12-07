@@ -95,9 +95,7 @@ pub(crate) fn post_service(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
 ) -> PostService {
-    PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    )
+    PostService::new(db.clone(), event_bus.clone())
 }
 
 pub(crate) async fn create_draft_post(
@@ -370,12 +368,9 @@ async fn target_deleted_listener_keeps_routes_of_other_target_kinds() {
 #[tokio::test]
 async fn nil_uuid_validation_guards_reject_invalid_identifiers() {
     let (db, event_bus) = setup_hardening_schema().await;
-    let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
-    let post_service =
-        PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port.clone());
+    let post_service = PostService::new(db.clone(), event_bus.clone());
     let category_service = crate::services::CategoryService::new(db.clone(), event_bus.clone());
-    let tag_service = crate::services::TagService::new(db.clone(), event_bus.clone())
-        .with_taxonomy_port(taxonomy_port);
+    let tag_service = crate::services::TagService::new(db.clone(), event_bus.clone());
     let preview_service = crate::services::PreviewTokenService::new(db.clone(), event_bus.clone());
 
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));

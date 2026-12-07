@@ -93,7 +93,7 @@ This inventory describes source entry points. Release readiness, current gaps an
 
 ### Events
 - `MessengerMessageDispatched` commits with every successful message creation.
-- Realtime adapter calls publish to a process-local WebSocket hub. The optional Iggy dispatcher in this crate does not send a broker message.
+- Realtime adapter calls publish to a process-local WebSocket hub. Durable dispatch uses the host-selected Events publisher.
 
 ### Errors / Failure Codes
 - `MessengerError::ConversationNotFound` — conversation does not exist.

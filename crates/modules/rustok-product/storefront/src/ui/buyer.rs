@@ -215,7 +215,12 @@ pub(super) fn ProductBuyerInteraction(snapshot: ProductBuyerSnapshot) -> impl In
                 return;
             }
             if cart
-                .add_variant(request.product_id, request.variant_id, context, request.locale)
+                .add_variant(
+                    request.product_id,
+                    request.variant_id,
+                    context,
+                    request.locale,
+                )
                 .await
             {
                 let _disposed = added_cycle.try_set(Some(submitted_cycle));

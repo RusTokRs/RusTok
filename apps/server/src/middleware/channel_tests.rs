@@ -363,7 +363,8 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
         }));
 
     let ctx = ServerRuntimeContext::new(db, test_settings());
-    let facts = super::resolve_request_facts(&ctx, tenant_id, &req)
+    let (parts, _body) = req.into_parts();
+    let facts = super::resolve_request_facts(&ctx, tenant_id, &parts)
         .await
         .expect("facts resolution should succeed");
     assert_eq!(facts.oauth_app_id, Some(oauth_app_id));

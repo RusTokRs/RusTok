@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortErrorKind};
+use rustok_core::events::TransactionalEventBus;
 use rustok_marketplace_seller::{
     MarketplaceSellerReadPort, MarketplaceSellerStatus, ReadMarketplaceSellerRequest,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_product::ProductCatalogReadPort;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,

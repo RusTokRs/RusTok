@@ -322,7 +322,7 @@ fn checkout_runtime(
 {
     use leptos::prelude::expect_context;
     use rustok_api::HostRuntimeContext;
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
 
     let runtime_ctx = expect_context::<HostRuntimeContext>();
     let event_bus = runtime_ctx

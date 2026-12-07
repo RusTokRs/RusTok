@@ -25,7 +25,6 @@ ssr = [
     "dep:rustok-cart",
     "dep:rustok-core",
     "dep:rustok-order",
-    "dep:rustok-outbox",
     "dep:rust_decimal",
     "dep:rustok-api",
     "rustok-api/server",
@@ -44,7 +43,6 @@ rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 rust_decimal = { workspace = true, optional = true }

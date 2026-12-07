@@ -345,5 +345,4 @@ async fn public_image_pages_filter_before_counting_and_offset() {
             .await,
         Err(rustok_media::MediaError::InvalidFilenameSearch),
     ));
-
 }

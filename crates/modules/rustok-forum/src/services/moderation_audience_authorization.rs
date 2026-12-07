@@ -342,11 +342,7 @@ fn owner_facts_still_required(
     let Some(user_id) = security.user_id else {
         return false;
     };
-    if constraints.deny_user_ids.binary_search(&user_id).is_ok()
+    !(constraints.deny_user_ids.binary_search(&user_id).is_ok()
         || constraints.allow_user_ids.binary_search(&user_id).is_ok()
-        || constraints.roles_any.contains(&security.role)
-    {
-        return false;
-    }
-    true
+        || constraints.roles_any.contains(&security.role))
 }

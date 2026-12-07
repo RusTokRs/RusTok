@@ -3,8 +3,8 @@ use rustok_cart::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest, CartResponse,
     CartStatus,
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_order::OrderStatusKind;
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::PaymentCollectionStatusKind;
 use std::{sync::Arc, time::Duration};
 use thiserror::Error;

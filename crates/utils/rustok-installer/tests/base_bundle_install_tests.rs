@@ -342,6 +342,17 @@ fn sample_plan(root: &std::path::Path) -> InstallPlan {
     plan
 }
 
+fn cleanup_temp_dir(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_dir_all(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        panic!(
+            "failed to remove temporary install test directory {}: {error}",
+            path.display()
+        );
+    }
+}
+
 #[tokio::test]
 async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
@@ -350,8 +361,10 @@ async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     let ports = TestPorts::default();
     let plan = sample_plan(&temp);
     let session_id = Uuid::new_v4();
-    let mut options = InstallApplyOptions::default();
-    options.session_id = Some(session_id);
+    let options = InstallApplyOptions {
+        session_id: Some(session_id),
+        ..Default::default()
+    };
 
     let output = execute_install_apply(&ports, plan, options)
         .await
@@ -391,7 +404,7 @@ async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
     let receipts = ports.receipts.lock().unwrap().clone();
     assert_eq!(receipts.len(), 9); // Preflight, Config, Database, Migrate, Seed, Admin, Deploy, Verify, Finalize
 
-    let _ = std::fs::remove_dir_all(&temp);
+    cleanup_temp_dir(&temp);
 }
 
 #[tokio::test]
@@ -418,7 +431,7 @@ async fn test_fresh_install_cleanup_on_pre_schema_failure() {
     let states = ports.states.lock().unwrap().clone();
     assert_eq!(states, vec![InstallState::FreshInstallCleaned]);
 
-    let _ = std::fs::remove_dir_all(&temp);
+    cleanup_temp_dir(&temp);
 }
 
 #[tokio::test]
@@ -451,7 +464,7 @@ async fn test_recovery_required_on_post_schema_seed_failure() {
         ]
     );
 
-    let _ = std::fs::remove_dir_all(&temp);
+    cleanup_temp_dir(&temp);
 }
 
 #[tokio::test]
@@ -489,5 +502,5 @@ async fn test_recovery_required_on_deployment_rollout_failure() {
         ]
     );
 
-    let _ = std::fs::remove_dir_all(&temp);
+    cleanup_temp_dir(&temp);
 }

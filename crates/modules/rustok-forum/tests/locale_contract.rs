@@ -4,13 +4,13 @@ mod posting_cooldown;
 use std::sync::Arc;
 
 use flex::attached;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::FieldType;
 use rustok_core::{MemoryTransport, MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumError, ForumModule,
     ListTopicsFilter, TopicService, UpdateCategoryInput, UpdateTopicInput, forum_topic,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,

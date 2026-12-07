@@ -22,7 +22,7 @@ hex.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
+rustok-outbox-storage.workspace = true
 rustok-product = { path = "../rustok-product" }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
@@ -34,4 +34,5 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio.workspace = true

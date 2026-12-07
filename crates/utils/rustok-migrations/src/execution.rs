@@ -21,7 +21,36 @@ use std::{
 };
 use thiserror::Error;
 
-pub(crate) const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
+#[cfg(any(feature = "composition", test))]
+use crate::{MigrationInventory, MigrationInventoryError};
+#[cfg(any(feature = "composition", test))]
+use sea_orm_migration::sea_orm::{DatabaseTransaction, TransactionError, TransactionTrait};
+
+const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1";
+
+/// The installer uses the same PostgreSQL writer lock as the session-bound
+/// runner, released with the transaction that commits the selected schema step.
+#[cfg(any(feature = "composition", test))]
+async fn lock_schema_transaction(
+    transaction: &DatabaseTransaction,
+) -> std::result::Result<(), DbErr> {
+    if transaction.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let row = transaction
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!("SELECT pg_try_advisory_xact_lock({MIGRATION_LOCK_KEY}) AS acquired"),
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Migration("migration lock result is missing".into()))?;
+    if !row.try_get::<bool>("", "acquired")? {
+        return Err(DbErr::Migration(
+            ExecutionError::ConcurrentWriter.to_string(),
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Error)]
 pub enum ExecutionError {
@@ -88,7 +117,7 @@ impl ExecutionPhase {
 }
 
 #[derive(Clone)]
-pub(crate) struct Step {
+struct Step {
     name: Arc<str>,
     transaction: Option<bool>,
     migration: Arc<dyn MigrationTrait>,
@@ -141,6 +170,129 @@ impl MigratorTraitSelf for Step {
             ));
         }
         Ok(self.get_migration_files())
+    }
+}
+
+#[cfg(any(feature = "composition", test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstallerSchemaPhase {
+    Owner,
+    Remaining,
+}
+
+#[cfg(any(feature = "composition", test))]
+pub(crate) struct CheckedMigrationPlan(Vec<Step>);
+
+#[cfg(any(feature = "composition", test))]
+impl CheckedMigrationPlan {
+    pub(crate) fn from_inventory(
+        inventory: std::result::Result<MigrationInventory, MigrationInventoryError>,
+    ) -> std::result::Result<Self, DbErr> {
+        let inventory = inventory.map_err(|error| DbErr::Migration(error.to_string()))?;
+        Ok(Self(
+            inventory
+                .into_migrations()
+                .into_iter()
+                .map(Step::from)
+                .collect(),
+        ))
+    }
+
+    #[cfg(feature = "composition")]
+    pub(crate) fn retain(&mut self, mut include: impl FnMut(&str) -> bool) {
+        self.0.retain(|step| include(step.name()));
+    }
+
+    pub(crate) async fn apply_installer_schema(
+        self,
+        db: &DatabaseConnection,
+        owner_schema: &'static [&'static str],
+        phase: InstallerSchemaPhase,
+    ) -> std::result::Result<(), DbErr> {
+        let plan = Arc::new(self);
+        loop {
+            let plan = Arc::clone(&plan);
+            let applied = db
+                .transaction(move |transaction| {
+                    Box::pin(async move {
+                        plan.apply_installer_batch(transaction, owner_schema, phase)
+                            .await
+                    })
+                })
+                .await
+                .map_err(|error| match error {
+                    TransactionError::Connection(error) | TransactionError::Transaction(error) => {
+                        error
+                    }
+                })?;
+            if phase == InstallerSchemaPhase::Owner || !applied {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn apply_installer_batch(
+        &self,
+        transaction: &DatabaseTransaction,
+        owner_schema: &[&str],
+        phase: InstallerSchemaPhase,
+    ) -> std::result::Result<bool, DbErr> {
+        lock_schema_transaction(transaction).await?;
+        // Validate the journal against the full inventory, including the sparse
+        // owner-bootstrap identities, before restricting the write set.
+        let pending = self.get_pending_migrations_read_only(transaction).await?;
+        let pending_names: HashSet<_> = pending.iter().map(Migration::name).collect();
+        if phase == InstallerSchemaPhase::Remaining
+            && owner_schema.iter().any(|name| pending_names.contains(name))
+        {
+            return Err(DbErr::Migration(
+                "installer owner schema must be applied first".into(),
+            ));
+        }
+        let selected = self.0.iter().filter(|step| {
+            pending_names.contains(step.name())
+                && (phase == InstallerSchemaPhase::Remaining || owner_schema.contains(&step.name()))
+        });
+        if let Some(step) = selected
+            .clone()
+            .find(|step| step.use_transaction() == Some(false))
+        {
+            return Err(DbErr::Migration(format!(
+                "installer migration {} must support transactional execution",
+                step.name()
+            )));
+        }
+        let mut applied = false;
+        for step in selected {
+            MigratorTraitSelf::up(step, transaction, Some(1)).await?;
+            if Journal::find_by_id(step.name())
+                .one(transaction)
+                .await?
+                .is_none()
+            {
+                return Err(DbErr::Migration(format!(
+                    "installer migration {} is missing from the journal",
+                    step.name()
+                )));
+            }
+            applied = true;
+            if phase == InstallerSchemaPhase::Remaining {
+                // Commit each step and its journal entry before the next step.
+                break;
+            }
+        }
+        Ok(applied)
+    }
+}
+
+#[cfg(any(feature = "composition", test))]
+#[async_trait::async_trait]
+impl MigratorTraitSelf for CheckedMigrationPlan {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self.0
+            .iter()
+            .map(|migration| Box::new(migration.clone()) as Box<dyn MigrationTrait>)
+            .collect()
     }
 }
 
@@ -336,4 +488,130 @@ fn verify_prefix(migrations: &[Step], applied: &HashSet<String>, expected: usize
         return Err(ExecutionError::InvalidJournal);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rustok_test_utils::{
+        connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
+        postgres_database_url, unique_postgres_database_name,
+    };
+
+    use super::*;
+
+    struct Script(&'static str, &'static str);
+
+    impl MigrationName for Script {
+        fn name(&self) -> &str {
+            self.0
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MigrationTrait for Script {
+        async fn up(&self, manager: &SchemaManager) -> std::result::Result<(), DbErr> {
+            manager.get_connection().execute_unprepared(self.1).await?;
+            Ok(())
+        }
+    }
+
+    fn inventory() -> std::result::Result<MigrationInventory, MigrationInventoryError> {
+        MigrationInventory::compose(
+            vec![
+                Box::new(Script("m01_owner", "CREATE TABLE first_owner (id integer)")),
+                Box::new(Script(
+                    "m02_remaining",
+                    "CREATE TABLE durable_step (id integer)",
+                )),
+                Box::new(Script(
+                    "m03_owner",
+                    "CREATE TABLE second_owner (id integer)",
+                )),
+                Box::new(Script(
+                    "m04_remaining",
+                    "CREATE TABLE interrupted_step (id integer); INSERT INTO ready VALUES (1)",
+                )),
+            ],
+            &[],
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "requires isolated PostgreSQL and RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL"]
+    async fn postgres_installer_retries_with_the_shared_writer_lock()
+    -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let admin_url = std::env::var("RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL")?;
+        let name = unique_postgres_database_name("rustok_installer_retry");
+        let url = postgres_database_url(&admin_url, &name);
+        let admin = connect_postgres(&admin_url).await?;
+        create_postgres_database(&admin, &name).await?;
+
+        let result = tokio::spawn(async move { exercise_installer_retry(&url).await }).await;
+        let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
+        result??;
+        cleanup?;
+        Ok(())
+    }
+
+    async fn exercise_installer_retry(
+        url: &str,
+    ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use InstallerSchemaPhase::{Owner, Remaining};
+        const OWNER: &[&str] = &["m01_owner", "m03_owner"];
+        let db = connect_postgres(url).await?;
+        let apply = |phase| {
+            let db = &db;
+            async move {
+                CheckedMigrationPlan::from_inventory(inventory())?
+                    .apply_installer_schema(db, OWNER, phase)
+                    .await
+            }
+        };
+        let manager = SchemaManager::new(&db);
+        assert!(apply(Remaining).await.is_err_and(|error| {
+            error
+                .to_string()
+                .contains("owner schema must be applied first")
+        }));
+        assert!(!manager.has_table("seaql_migrations").await?);
+        apply(Owner).await?;
+        assert!(manager.has_table("second_owner").await?);
+        assert!(!manager.has_table("durable_step").await?);
+
+        assert!(
+            apply(Remaining)
+                .await
+                .is_err_and(|error| error.to_string().contains("ready"))
+        );
+        assert!(manager.has_table("durable_step").await?);
+        assert!(!manager.has_table("interrupted_step").await?);
+        assert!(
+            Journal::find_by_id("m02_remaining")
+                .one(&db)
+                .await?
+                .is_some()
+        );
+        assert!(
+            Journal::find_by_id("m04_remaining")
+                .one(&db)
+                .await?
+                .is_none()
+        );
+
+        db.execute_unprepared("CREATE TABLE ready (id integer PRIMARY KEY)")
+            .await?;
+        apply(Remaining).await?;
+        let runner = StepRunner::connect(url, inventory()?.into_migrations()).await?;
+        let owner = apply(Owner).await;
+        let remaining = apply(Remaining).await;
+        runner.close().await?;
+        for result in [owner, remaining] {
+            assert!(result.is_err_and(|error| error.to_string().contains("migration writer")));
+        }
+        apply(Owner).await?;
+        apply(Remaining).await?;
+        assert!(manager.has_table("interrupted_step").await?);
+        db.close().await?;
+        Ok(())
+    }
 }

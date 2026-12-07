@@ -24,7 +24,6 @@ rustok-channel.workspace = true
 rustok-core.workspace = true
 rustok-forum.workspace = true
 rustok-navigation.workspace = true
-rustok-outbox.workspace = true
 rustok-pages.workspace = true
 rustok-taxonomy.workspace = true
 sea-orm.workspace = true
@@ -35,6 +34,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio.workspace = true
 rustok-content.workspace = true
 rustok-test-utils.workspace = true

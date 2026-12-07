@@ -130,12 +130,11 @@ mod browser {
         const KEY: &str = "__flyPeerWriteDocumentId";
         let global = js_sys::global();
         let key = JsValue::from_str(KEY);
-        if let Ok(existing) = js_sys::Reflect::get(&global, &key) {
-            if let Some(existing) = existing.as_string() {
-                if !existing.trim().is_empty() {
-                    return Ok(existing);
-                }
-            }
+        if let Ok(existing) = js_sys::Reflect::get(&global, &key)
+            && let Some(existing) = existing.as_string()
+            && !existing.trim().is_empty()
+        {
+            return Ok(existing);
         }
 
         let generated = format!(

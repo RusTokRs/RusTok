@@ -34,7 +34,7 @@ pub fn GridPaginationBar(
 
     // Infinite scroll: load the next page when the sentinel becomes visible.
     #[cfg(target_arch = "wasm32")]
-    let observer_on_load_more = on_load_more.clone();
+    let observer_on_load_more = on_load_more;
     #[cfg(target_arch = "wasm32")]
     let _observer = use_intersection_observer(sentinel_ref, move |entries, _| {
         if !entries.iter().any(|entry| entry.is_intersecting()) {

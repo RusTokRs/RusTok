@@ -10,8 +10,8 @@ use crate::core::{
 };
 use crate::i18n::{normalize_admin_locale, t};
 use crate::model::{
-    BrandAdminCommand, BrandAdminCreateDraft, BrandAdminFilters, BrandAdminListItem, BrandAdminLogoUpdate,
-    BrandAdminUpdateDraft,
+    BrandAdminCommand, BrandAdminCreateDraft, BrandAdminFilters, BrandAdminListItem,
+    BrandAdminLogoUpdate, BrandAdminUpdateDraft,
 };
 use crate::transport::{BrandAdminTransportContext, execute_brand_command, load_brand_directory};
 
@@ -111,7 +111,11 @@ pub fn BrandAdmin() -> impl IntoView {
             }
 
             let Ok(logo) = crate::core::parse_logo_media_id(&draft_logo_id.get()) else {
-                error.set(Some(t(Some(locale), "brand.logo-invalid", "Enter a valid Media image UUID")));
+                error.set(Some(t(
+                    Some(locale),
+                    "brand.logo-invalid",
+                    "Enter a valid Media image UUID",
+                )));
                 return;
             };
 
@@ -171,7 +175,11 @@ pub fn BrandAdmin() -> impl IntoView {
             }
 
             let Ok(logo) = crate::core::parse_logo_media_id(&draft_logo_id.get()) else {
-                error.set(Some(t(Some(locale), "brand.logo-invalid", "Enter a valid Media image UUID")));
+                error.set(Some(t(
+                    Some(locale),
+                    "brand.logo-invalid",
+                    "Enter a valid Media image UUID",
+                )));
                 return;
             };
 
@@ -184,7 +192,9 @@ pub fn BrandAdmin() -> impl IntoView {
                 description: optional_text(draft_description.get()),
                 website_url: optional_text(draft_website_url.get()),
                 logo: match (original_logo_id.get(), logo) {
-                    (original, replacement) if original == replacement => BrandAdminLogoUpdate::Unchanged,
+                    (original, replacement) if original == replacement => {
+                        BrandAdminLogoUpdate::Unchanged
+                    }
                     (_, Some(id)) => BrandAdminLogoUpdate::Set(id),
                     (_, None) => BrandAdminLogoUpdate::Clear,
                 },

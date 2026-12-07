@@ -109,7 +109,7 @@ impl MigrationTrait for Migration {
 mod tests {
     use super::*;
     use crate::{ArtifactRegistryExecutionAuthority, ArtifactReleaseRef, ModuleInstallationScope};
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend, TransactionTrait};
+    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend};
     use std::time::Duration;
     use uuid::Uuid;
 

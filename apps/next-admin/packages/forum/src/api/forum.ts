@@ -37,6 +37,13 @@ export interface ForumCategoryOption {
   effectiveLocale: string;
 }
 
+interface ForumCategoriesResponse {
+  forumCategories: {
+    items: ForumCategoryOption[];
+    pageInfo: { totalCount: number; hasNextPage: boolean; endCursor: string | null };
+  };
+}
+
 export interface ForumTopicDetail {
   id: string;
   requestedLocale: string;
@@ -144,18 +151,13 @@ export async function listForumCategories(
   let after: string | null = null;
 
   for (;;) {
-    const data = await graphqlRequest<
+    const data: ForumCategoriesResponse = await graphqlRequest<
       {
         tenantId?: string | null;
         locale?: string;
         pagination: { first: number; after: string | null };
       },
-      {
-        forumCategories: {
-          items: ForumCategoryOption[];
-          pageInfo: { totalCount: number; hasNextPage: boolean; endCursor: string | null };
-        };
-      }
+      ForumCategoriesResponse
     >(
       query,
       {

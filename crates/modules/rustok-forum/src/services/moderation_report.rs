@@ -84,14 +84,10 @@ impl ForumModerationReportService {
         if !reportable_topic_status(&topic, &security) {
             return Err(ForumError::TopicNotFound(topic_id));
         }
-        let revision = current_subject_revision(
-            &txn,
-            tenant_id,
-            ModerationSubjectKind::ForumTopic,
-            topic_id,
-        )
-        .await
-        .map_err(map_intake_port_error)?;
+        let revision =
+            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumTopic, topic_id)
+                .await
+                .map_err(map_intake_port_error)?;
         if !topic_write_audience_allows_in_tx(
             &self.db,
             &txn,
@@ -158,14 +154,10 @@ impl ForumModerationReportService {
         if !reportable_topic_status(&topic, &security) {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
-        let revision = current_subject_revision(
-            &txn,
-            tenant_id,
-            ModerationSubjectKind::ForumPost,
-            reply_id,
-        )
-        .await
-        .map_err(map_intake_port_error)?;
+        let revision =
+            current_subject_revision(&txn, tenant_id, ModerationSubjectKind::ForumPost, reply_id)
+                .await
+                .map_err(map_intake_port_error)?;
         if !topic_write_audience_allows_in_tx(
             &self.db,
             &txn,

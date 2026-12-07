@@ -1082,7 +1082,7 @@ mod tests {
                     handler_calls.fetch_add(1, AtomicOrdering::SeqCst);
                     handler_started.notify_one();
                     if let Some(release_rx) = handler_release.lock().await.take() {
-                        let _ = release_rx.await;
+                        drop(release_rx.await);
                     }
                     Json(RegistryCatalogResponse {
                         schema_version: REGISTRY_CATALOG_SCHEMA_VERSION,
@@ -1132,7 +1132,9 @@ mod tests {
         assert_eq!(provider.saturated_fetches(), 1);
         assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
 
-        let _ = release_tx.send(());
+        release_tx
+            .send(())
+            .expect("release blocked marketplace fetch");
         first.await.unwrap().unwrap();
         server.abort();
     }

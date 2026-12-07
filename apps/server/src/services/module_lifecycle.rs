@@ -774,7 +774,6 @@ mod tests {
     use crate::models::tenants;
     use crate::modules::{ManifestManager, ManifestModuleSpec, ModulesManifest, build_registry};
     use rustok_core::ModuleRegistry;
-    use rustok_core::events::TransactionalEventWriter;
     use rustok_index::IndexModule;
     use rustok_migrations::SqliteTestMigrator as Migrator;
     use rustok_modules::{ModuleCommandContext, ModuleOperationStatus};
@@ -1072,7 +1071,7 @@ mod tests {
 
         ModuleLifecycleService::toggle_module(
             &db,
-            Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",
@@ -1261,7 +1260,7 @@ show_summaries = { type = "boolean", default = true }
 
         ModuleLifecycleService::toggle_module(
             &db,
-            Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
             &registry,
             tenant.id,
             "content",

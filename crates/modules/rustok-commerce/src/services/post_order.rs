@@ -1,10 +1,10 @@
 use rust_decimal::Decimal;
 use rustok_api::PortError;
+use rustok_core::events::TransactionalEventBus;
 use rustok_order::dto::{
     ApplyOrderChangeInput, CompleteOrderReturnInput, CreateOrderChangeInput,
     CreateOrderReturnInput, OrderChangeResponse, OrderReturnResponse,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::dto::{CreateRefundInput, ListPaymentCollectionsInput, RefundResponse};
 use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::DatabaseConnection;

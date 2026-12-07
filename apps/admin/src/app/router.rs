@@ -11,6 +11,7 @@ use crate::pages::{
     dashboard::Dashboard, design_system::DesignSystemPage, email_settings::EmailSettingsPage,
     installer::InstallerPage, module_admin::ModuleAdminPage, modules::Modules, not_found::NotFound,
 };
+use crate::shared::context::module_request::ModuleRequestProvider;
 use crate::shared::ui::LanguageToggle;
 use crate::widgets::app_shell::AppLayout;
 use rustok_auth_admin::{
@@ -46,6 +47,13 @@ pub fn App() -> impl IntoView {
                                 <Route path=path!("/dashboard") view=Dashboard />
                                 <Route path=path!("/profile") view=|| view! { <Profile language_toggle=|| view! { <LanguageToggle /> } /> } />
                                 <Route path=path!("/security") view=Security />
+                                <Route path=path!("/modules/iggy-connector") view=|| view! {
+                                    <ModuleGuard slug="events">
+                                        <ModuleRequestProvider route_segment=Some("iggy-connector".to_string()) subpath=None>
+                                            <rustok_iggy_connector_admin::IggyConnectorAdmin />
+                                        </ModuleRequestProvider>
+                                    </ModuleGuard>
+                                } />
                                 <Route path=path!("/modules/:module_slug") view=ModuleAdminPage />
                                 <Route
                                     path=path!("/modules/:module_slug/*module_path")

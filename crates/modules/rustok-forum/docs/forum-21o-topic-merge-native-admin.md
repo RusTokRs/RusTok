@@ -9,6 +9,12 @@ This owner note records the source boundary checked by `verify-forum-topic-merge
 - Owner note for `forum 21o topic merge native admin`.
 - Verifier: `scripts/verify/verify-forum-topic-merge-admin-ui.mjs`.
 
+The direct authenticated native server-function path gets the publisher from
+the host as `rustok_core::events::TransactionalEventBus`. The transport selector
+never causes an implicit retry through the other transport. Native admission calls
+`rustok_api::is_tenant_module_enabled(..., "forum")` before invoking the owner.
+A disabled module therefore fails closed. No native DTO accepts an access token.
+
 ## Maintainer boundary
 
 - Source markers and contract paths below are retained for maintainer review only.

@@ -84,7 +84,7 @@ pub use keyring_schedule::{
     CommentsTcpDelegationScheduleReloadStatus, CommentsTcpDelegationScheduleRuntimeSelection,
     SharedCommentsTcpDelegationScheduleHandle,
 };
-pub use keyring_schedule_audit_canonical_writer::RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter;
+pub use keyring_schedule_audit_canonical_writer::CommentsScheduleAuditEventWriter;
 pub use keyring_schedule_audit_handoff_postgres::{
     COMMENTS_TCP_DELEGATION_SCHEDULE_AUDIT_HANDOFF_MAX_CLAIM_SECONDS,
     CommentsTcpDelegationScheduleAuditHandoffClaim, CommentsTcpDelegationScheduleAuditHandoffError,

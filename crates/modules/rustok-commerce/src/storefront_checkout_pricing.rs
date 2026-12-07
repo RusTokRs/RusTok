@@ -5,7 +5,7 @@ use rustok_cart::{
     AtomicCartCheckoutPricingResolver, CartCheckoutLineItemPricingUpdate, CartCheckoutPricingPlan,
     CartPricingAdjustmentUpdate, CartResponse, PrepareCartCheckoutSnapshotRequest,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_pricing::{
     PricingReadPort, ResolveProductPriceRequest, ResolvedProductPriceSnapshot,
     in_process_pricing_read_port,

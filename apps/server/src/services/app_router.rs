@@ -117,8 +117,8 @@ pub fn build_admin_router() -> AxumRouter {
             None if is_admin_static_asset_path(path) => {
                 (axum::http::StatusCode::NOT_FOUND, "Admin asset not found").into_response()
             }
-            None => admin_spa_fallback(request.headers(), || {
-                match AdminAssets::get("index.html") {
+            None => {
+                admin_spa_fallback(request.headers(), || match AdminAssets::get("index.html") {
                     Some(content) => admin_asset_http_response(
                         "index.html",
                         content.data,
@@ -129,8 +129,8 @@ pub fn build_admin_router() -> AxumRouter {
                     None => {
                         (axum::http::StatusCode::NOT_FOUND, "Admin UI not bundled").into_response()
                     }
-                }
-            }),
+                })
+            }
         }
     })
 }
@@ -254,12 +254,8 @@ fn admin_entity_tag_condition_matches(value: &[u8], opaque_tag: Option<&[u8]>) -
         }
 
         let quoted = remaining.strip_prefix(b"W/").unwrap_or(remaining);
-        let Some(content) = quoted.strip_prefix(b"\"") else {
-            return None;
-        };
-        let Some(closing) = content.iter().position(|byte| *byte == b'"') else {
-            return None;
-        };
+        let content = quoted.strip_prefix(b"\"")?;
+        let closing = content.iter().position(|byte| *byte == b'"')?;
         if !content[..closing]
             .iter()
             .all(|byte| matches!(*byte, 0x21 | 0x23..=0x7e | 0x80..=0xff))
@@ -295,7 +291,7 @@ fn is_content_fingerprinted_asset(path: &str) -> bool {
         return false;
     }
 
-    stem.split(|character| matches!(character, '-' | '_' | '.'))
+    stem.split(['-', '_', '.'])
         .any(|segment| segment.len() >= 8 && segment.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
@@ -1541,10 +1537,8 @@ mod tests {
     #[tokio::test]
     async fn storefront_locale_routes_do_not_consume_nested_admin_paths() {
         let server = AxumRouter::new().route("/admin/blog/server", get(|| async { "server" }));
-        let storefront = AxumRouter::new().route(
-            "/{locale}/blog/{slug}",
-            get(|| async { "storefront" }),
-        );
+        let storefront =
+            AxumRouter::new().route("/{locale}/blog/{slug}", get(|| async { "storefront" }));
         let admin = AxumRouter::new().fallback(|uri: axum::http::Uri| async move {
             uri.path_and_query().unwrap().as_str().to_owned()
         });
@@ -1565,7 +1559,10 @@ mod tests {
         }
 
         let disabled = mount_application_shell(server, None, Some(storefront));
-        let response = disabled.oneshot(request("/admin/blog/article")).await.unwrap();
+        let response = disabled
+            .oneshot(request("/admin/blog/article"))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
         let error: rustok_web::ErrorBody = serde_json::from_slice(&bytes).unwrap();
@@ -1575,10 +1572,8 @@ mod tests {
     #[tokio::test]
     async fn bypassed_storefront_matches_do_not_supply_http_metric_labels() {
         const STOREFRONT_TEMPLATE: &str = "/{locale}/route-attribution-check/{slug}";
-        let storefront = AxumRouter::new().route(
-            STOREFRONT_TEMPLATE,
-            get(|| async { "storefront document" }),
-        );
+        let storefront =
+            AxumRouter::new().route(STOREFRONT_TEMPLATE, get(|| async { "storefront document" }));
         let admin = AxumRouter::new().fallback(|| async { "admin document" });
         let app = mount_application_shell(AxumRouter::new(), Some(admin), Some(storefront));
         let app = crate::middleware::http_stack::apply_http_edge_stack(app, false, None, 10);
@@ -1597,10 +1592,16 @@ mod tests {
             ),
         ] {
             let status_code = status.as_str();
-            let wrong = rustok_telemetry::HTTP_REQUESTS_TOTAL
-                .with_label_values(&["GET", STOREFRONT_TEMPLATE, status_code]);
-            let right = rustok_telemetry::HTTP_REQUESTS_TOTAL
-                .with_label_values(&["GET", expected_bucket, status_code]);
+            let wrong = rustok_telemetry::HTTP_REQUESTS_TOTAL.with_label_values(&[
+                "GET",
+                STOREFRONT_TEMPLATE,
+                status_code,
+            ]);
+            let right = rustok_telemetry::HTTP_REQUESTS_TOTAL.with_label_values(&[
+                "GET",
+                expected_bucket,
+                status_code,
+            ]);
             let (wrong_before, right_before) = (wrong.get(), right.get());
 
             let response = app.clone().oneshot(request(path)).await.unwrap();
@@ -1763,7 +1764,11 @@ mod tests {
             headers.insert(IF_MATCH, candidate);
             for head in [false, true] {
                 let failed = super::admin_asset_http_response(
-                    "asset.js", content.clone(), None, &headers, head,
+                    "asset.js",
+                    content.clone(),
+                    None,
+                    &headers,
+                    head,
                 );
                 assert_eq!(failed.status(), StatusCode::PRECONDITION_FAILED);
             }
@@ -1773,7 +1778,10 @@ mod tests {
             super::admin_asset_http_response("asset.js", content, None, &headers, true);
         assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
         for name in [CACHE_CONTROL, ETAG, VARY] {
-            assert_eq!(revalidated.headers().get(&name), initial.headers().get(&name));
+            assert_eq!(
+                revalidated.headers().get(&name),
+                initial.headers().get(&name)
+            );
         }
     }
 
@@ -1925,16 +1933,27 @@ mod tests {
             }
             builder.body(Body::empty()).unwrap()
         };
-        let get = router.clone().oneshot(request(Method::GET, true)).await.unwrap();
-        let head = router.clone().oneshot(request(Method::HEAD, true)).await.unwrap();
+        let get = router
+            .clone()
+            .oneshot(request(Method::GET, true))
+            .await
+            .unwrap();
+        let head = router
+            .clone()
+            .oneshot(request(Method::HEAD, true))
+            .await
+            .unwrap();
         let identity = router.oneshot(request(Method::HEAD, false)).await.unwrap();
 
         assert_eq!(get.headers()[CONTENT_ENCODING], "gzip");
         assert!(!head.headers().contains_key(CONTENT_LENGTH));
         assert_eq!(head.headers()[ETAG], get.headers()[ETAG]);
-        assert!(head.headers().get_all(VARY).iter().any(|value| {
-            value.as_bytes().eq_ignore_ascii_case(b"accept-encoding")
-        }));
+        assert!(
+            head.headers()
+                .get_all(VARY)
+                .iter()
+                .any(|value| { value.as_bytes().eq_ignore_ascii_case(b"accept-encoding") })
+        );
         assert_eq!(identity.headers()[CONTENT_LENGTH], "1024");
         assert!(to_bytes(head.into_body(), 32).await.unwrap().is_empty());
     }

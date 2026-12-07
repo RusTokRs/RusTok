@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const connectorSession = readFileSync(resolve(repoRoot, "crates/modules/rustok-iggy-connector/src/session.rs"), "utf8");
 const contractPath =
   "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-external-scan-runtime-source.json";
 const testPath = "crates/modules/rustok-iggy/tests/dlq_duplicate_external_scan.rs";
@@ -195,7 +196,7 @@ for (const marker of [
   "const PHYSICAL_MESSAGE_COUNT: u32 = 4;",
   `async fn ${expectedCase}(`,
   "IggyTransport::new(config.clone()).await?",
-  "IggyDlqDuplicateScanner::new(&client, &stream)?",
+  "IggyDlqDuplicateScanner::new(&session, &stream)?",
   "IggyDlqDuplicateScanRequest::new(",
   "vec![PARTITION_ID]",
   "ConsumerKind::Consumer",
@@ -219,7 +220,8 @@ for (const marker of [
   "assert!(summary.requires_manual_review());",
   ".with_broker_message_id(broker_message_id)",
   "transport.move_to_dlq(entry).await?;",
-  ".get_consumer_offset(consumer, stream_id, topic_id, Some(PARTITION_ID))",
+  ".get_consumer_offset(",
+  "rustok_iggy_connector::broker_partition_id(PARTITION_ID)",
   "if stored.is_some()",
   "client.shutdown().await?;",
   "transport.shutdown().await?;",
@@ -247,7 +249,6 @@ for (const marker of [
   "127.0.0.1",
   "PublishRequest",
   "ExternalConnector",
-  ".poll_messages(",
   ".send_messages(",
   ".store_consumer_offset(",
   ".delete_consumer_offset(",
@@ -265,9 +266,7 @@ for (const marker of [
 
 for (const marker of [
   "pub struct IggyDlqDuplicateScanner<'a>",
-  "ConsumerKind::Consumer",
-  "&PollingStrategy::offset(next_offset)",
-  "requested_count,\n                        false,",
+  ".poll_at(partition_id, next_offset, requested_count)",
   "summarize_dlq_duplicates(observations)",
 ]) {
   requireText("bounded external duplicate scanner", scanner, marker);
@@ -323,6 +322,17 @@ if (requiredNonClaims.size > 0) {
   fail(`external duplicate scan runtime non-claims are incomplete: ${[
     ...requiredNonClaims,
   ].join(", ")}`);
+}
+
+for (const marker of [
+  "ConsumerKind::Consumer",
+  "&PollingStrategy::offset(offset)",
+  "polled.partition_id != partition",
+  "polled.count as usize != polled.messages.len()",
+  "polled.count > count",
+  "auto_commit = false",
+]) {
+  requireText("connector cursorless polling", connectorSession, marker);
 }
 
 if (failures.length > 0) {

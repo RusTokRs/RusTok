@@ -824,10 +824,11 @@ mod storefront_primary_image_tests {
             .unwrap();
         }
 
-        let images = storefront_primary_images_query(tenant_id, &[first, second, imageless, foreign])
-            .all(&db)
-            .await
-            .unwrap();
+        let images =
+            storefront_primary_images_query(tenant_id, &[first, second, imageless, foreign])
+                .all(&db)
+                .await
+                .unwrap();
         assert_eq!(images.len(), 2);
         let actual = images
             .into_iter()

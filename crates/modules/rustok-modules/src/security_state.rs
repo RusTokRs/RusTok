@@ -1018,7 +1018,8 @@ mod tests {
         ModuleArtifactSecurityAuthorizer, ModuleArtifactSecurityCommand,
         ModuleArtifactSecurityError, ModuleArtifactSecurityStatus,
         SeaOrmModuleArtifactSecurityResolver, SeaOrmModuleArtifactSecurityService, SecurityAction,
-        lock_security_snapshot_on, persist_state, validate_command, validate_transition,
+        lock_security_snapshot_on, persist_state, store_error, validate_command,
+        validate_transition,
     };
     use crate::{
         ArtifactReleaseRef, ControlPlaneInfrastructure, ModuleCommandContext, ModulesModule,

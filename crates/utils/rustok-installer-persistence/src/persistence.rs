@@ -332,7 +332,7 @@ impl InstallerPersistenceService {
         let now = Utc::now();
         let txn = self.db.begin().await?;
         let current = lock_session_for_attempt(&txn, session, now).await?;
-        let current_state = InstallState::from_str(&current.status).ok_or_else(|| {
+        let current_state = current.status.parse::<InstallState>().map_err(|_| {
             sea_orm::DbErr::Custom(format!(
                 "installer session {} has an unknown persisted state",
                 session.id
@@ -424,7 +424,7 @@ impl InstallerPersistenceService {
         let now = Utc::now();
         let txn = self.db.begin().await?;
         let current = lock_session_for_attempt(&txn, session, now).await?;
-        let current_state = InstallState::from_str(&current.status).ok_or_else(|| {
+        let current_state = current.status.parse::<InstallState>().map_err(|_| {
             sea_orm::DbErr::Custom(format!(
                 "installer session {} has an unknown persisted state",
                 session.id
@@ -473,7 +473,7 @@ impl InstallerPersistenceService {
         let now = Utc::now();
         let txn = self.db.begin().await?;
         let current = lock_session_for_attempt(&txn, session, now).await?;
-        let current_state = InstallState::from_str(&current.status).ok_or_else(|| {
+        let current_state = current.status.parse::<InstallState>().map_err(|_| {
             sea_orm::DbErr::Custom(format!(
                 "installer session {} has an unknown persisted state",
                 session.id

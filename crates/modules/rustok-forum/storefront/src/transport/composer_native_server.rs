@@ -71,11 +71,11 @@ async fn storefront_topic_create_native(
             TenantContext, has_any_effective_permission,
         };
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             CreateTopicCommandInput, ForumSettingsProviders, ForumTopicCreateTransport,
             SharedForumAudienceFactsPort, TopicService, topic_create_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()
@@ -181,11 +181,11 @@ async fn storefront_reply_create_native(
             TenantContext, has_any_effective_permission,
         };
         use rustok_core::SecurityContext;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             CreateReplyCommandInput, ForumReplyCreateTransport, ForumSettingsProviders,
             ReplyService, SharedForumAudienceFactsPort, reply_create_audience_port_context,
         };
-        use rustok_outbox::TransactionalEventBus;
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let tenant = leptos_axum::extract::<TenantContext>()

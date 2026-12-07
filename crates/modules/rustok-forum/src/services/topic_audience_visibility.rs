@@ -234,8 +234,10 @@ impl ForumTopicAudienceVisibilityService {
             Err(ForumError::TopicNotFound(_)) => return Ok(false),
             Err(error) => return Err(error),
         };
-        Ok(matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
-            || can_read_non_public(viewer.security(), Resource::ForumTopics, topic.author_id))
+        Ok(
+            matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+                || can_read_non_public(viewer.security(), Resource::ForumTopics, topic.author_id),
+        )
     }
 
     async fn policy_allows(

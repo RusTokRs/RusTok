@@ -10,7 +10,7 @@ use rustok_events::{
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    migrations::{EventEvidenceMigration, JournalCheckpointMigration},
+    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration},
     module_consumer::IggyModuleConsumer,
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
@@ -42,11 +42,12 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
     JournalCheckpointMigration
         .up(&SchemaManager::new(&db))
         .await?;
+    JournalDrainMigration.up(&SchemaManager::new(&db)).await?;
     assert!(
         db.query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
             "SELECT 1 FROM sqlite_master
-             WHERE name IN ('iggy_event_publications', 'iggy_journal_checkpoint')",
+             WHERE name IN ('iggy_event_publications', 'iggy_journal_checkpoint', 'iggy_journal_admission')",
         ))
         .await?
         .is_none()
@@ -67,6 +68,24 @@ async fn initialized_journal_refuses_writes_before_first_broker_admission() -> T
     let manager = SchemaManager::new(&db);
     EventEvidenceMigration.up(&manager).await?;
     JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+
+    // Existing writer roles retain their publication grants. The trigger can
+    // lock the admission row without granting them authority to change it.
+    let restricted = db.begin().await?;
+    let role = format!("journal_writer_{}", Uuid::new_v4().simple());
+    restricted
+        .execute_unprepared(&format!(
+            "CREATE ROLE {role} NOLOGIN;
+         GRANT USAGE ON SCHEMA public TO {role};
+         GRANT INSERT ON iggy_event_publications TO {role};
+         SET LOCAL ROLE {role};
+         INSERT INTO iggy_event_publications VALUES ('{}', decode(repeat('01', 32), 'hex'));",
+            Uuid::new_v4()
+        ))
+        .await?;
+    restricted.rollback().await?;
+
     const SLOT: &str = "unbound_journal";
     db.execute_unprepared("CREATE PUBLICATION unbound_journal")
         .await?;
@@ -83,6 +102,7 @@ async fn initialized_journal_refuses_writes_before_first_broker_admission() -> T
     );
     let journal = Arc::new(PostgresJournalTransport::new(db.clone(), writer.clone())?);
     journal.initialize_checkpoint(SLOT).await?;
+    assert!(journal.begin_drain(SLOT).await.is_err());
     writer.verify_initialized_checkpoint(&db, SLOT).await?;
     assert!(
         writer
@@ -142,6 +162,7 @@ async fn committed_journal_messages_reach_iggy_without_outbox() -> TestResult<()
 #[ignore = "requires isolated PostgreSQL with logical WAL and the bundled Iggy executable"]
 async fn committed_journal_messages_reach_bundled_iggy_without_outbox() -> TestResult<()> {
     use rustok_iggy::BundledConfig;
+    use std::io::ErrorKind;
 
     let tcp_port = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_BUNDLED_TCP_PORT")?.parse()?;
     let address = ("127.0.0.1", tcp_port);
@@ -173,12 +194,13 @@ async fn committed_journal_messages_reach_bundled_iggy_without_outbox() -> TestR
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match tokio::net::TcpStream::connect(address).await {
-                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                    return Ok(());
-                }
+                Err(error) if error.kind() == ErrorKind::ConnectionRefused => return Ok(()),
+                // The kernel can reset a connection queued while the listener closes.
+                Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
                 Err(error) => return Err(error),
-                Ok(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+                Ok(_) => {}
             }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
     .await
@@ -225,6 +247,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
     let result = async {
         EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
         JournalCheckpointMigration.up(&SchemaManager::new(&db)).await?;
+        JournalDrainMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
         let no_retention = journal
             .append_root(&missing_slot, product_updated(Uuid::new_v4()))
@@ -247,12 +270,14 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             .await;
         assert!(matches!(uninitialized, Err(rustok_core::Error::Validation(message))
             if message.contains("outside its initialized checkpoint")));
-        let mut initialize = Command::new(env!("CARGO_BIN_EXE_rustok-iggy-journal"));
-        initialize
-            .env("RUSTOK_IGGY_JOURNAL_DATABASE_URL", &database_url)
-            .arg("initialize-checkpoint")
-            .arg(&slot)
-            .arg(&publication);
+        let journal_command = |command: &str| {
+            let mut process = Command::new(env!("CARGO_BIN_EXE_rustok-iggy-journal"));
+            process
+                .env("RUSTOK_IGGY_JOURNAL_DATABASE_URL", &database_url)
+                .args([command, &slot, &publication]);
+            process
+        };
+        let mut initialize = journal_command("initialize-checkpoint");
         let initialized = initialize.output().await?;
         assert!(
             initialized.status.success(),
@@ -442,6 +467,84 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
             consumer.acknowledge(&replay).await?;
         }
         wait_for_position(&db, &slot, admitted).await?;
+
+        // Closing admission must fence writers that have selected Iggy and
+        // already reserved an event in an open owner transaction.
+        let before_drain = product_updated(tenant);
+        let in_flight = db.begin().await?;
+        journal.append_root(&in_flight, before_drain.clone()).await?;
+        let busy = transport.begin_drain(&publication).await.expect_err("in-flight reservation");
+        assert!(busy.to_string().contains("could not obtain lock"), "{busy}");
+        assert!(transport.drain_status(&publication).await?.is_none());
+        in_flight.commit().await?;
+
+        let first_drain = transport.begin_drain(&publication).await?;
+        assert_eq!(transport.begin_drain(&publication).await?, first_drain);
+        let repeated = journal_command("begin-drain").output().await?;
+        assert!(repeated.status.success(), "{}", String::from_utf8_lossy(&repeated.stderr));
+        assert!(String::from_utf8_lossy(&repeated.stdout).contains(&first_drain.to_string()));
+        let rejected = transport.publish(product_updated(tenant)).await.expect_err("closed journal");
+        assert!(rejected.to_string().contains("write admission is closed"));
+        let rollback = db.begin().await?;
+        assert!(JournalDrainMigration.down(&SchemaManager::new(&rollback)).await.is_err());
+        rollback.rollback().await?;
+        let canceled = journal_command("cancel-drain").arg(first_drain.to_string()).output().await?;
+        assert!(canceled.status.success(), "{}", String::from_utf8_lossy(&canceled.stderr));
+        assert!(transport.drain_status(&publication).await?.is_none());
+
+        let drain = transport.begin_drain(&publication).await?;
+        assert!(drain > first_drain);
+        assert!(transport.cancel_drain(&publication, first_drain).await.is_err());
+        let pending = transport.drain_status(&publication).await?.ok_or("pending drain")?;
+        assert_eq!(pending.through, drain);
+        assert!(!pending.wal_confirmed());
+        let unconfirmed = transport.verify_drained_group(&publication, drain, &broker, "journal-fixture", "domain").await.expect_err("WAL still pending");
+        assert!(unconfirmed.to_string().contains("WAL is still pending"));
+        publisher.shutdown().await?;
+        assert_slot_idle(&db, &slot).await?;
+        let publisher = transport.open_publisher(replication.clone(), broker.clone()).await?;
+        assert_eq!(transport.begin_drain(&publication).await?, drain);
+        let publisher = tokio::time::timeout(
+            Duration::from_secs(6),
+            publisher.forward_batch(NonZeroUsize::new(3).unwrap(), Duration::from_secs(3)),
+        ).await??;
+        let admitted = checkpoint_position(&db).await?;
+        wait_for_position(&db, &slot, admitted).await?;
+        let drained = transport.drain_status(&publication).await?.ok_or("confirmed drain")?;
+        assert_eq!(drained.through, drain);
+        assert!(drained.wal_confirmed());
+        let status = journal_command("drain-status").output().await?;
+        assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+        assert!(String::from_utf8_lossy(&status.stdout).contains("WAL drain confirmed true"));
+        consumer.shutdown().await?;
+        let unacknowledged = transport.verify_drained_group(&publication, drain, &broker, "journal-fixture", "domain").await.expect_err("broker acknowledgement still pending");
+        assert!(unacknowledged.to_string().contains("outside the initialized delivery boundary"), "{unacknowledged}");
+        let consumer = broker.open_persistent_contract_consumer_group("journal-fixture", "domain").await?;
+        let message = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
+            .await??.ok_or("expected the event committed before the drain")?;
+        assert_eq!(message.envelope.id(), before_drain.id);
+        consumer.acknowledge(&message).await?;
+        consumer.shutdown().await?;
+        let boundary = transport.verify_drained_group(&publication, drain, &broker, "journal-fixture", "domain").await?;
+        assert_eq!(boundary.offsets().get(&message.partition), Some(&message.offset()));
+
+        broker.open_persistent_contract_consumer_group("drain-domain-pending", "domain")
+            .await?.shutdown().await?;
+        let pending_group = transport.verify_topic_drain(&publication, drain, &broker, "domain", &["journal-fixture"])
+            .await.expect_err("an additional registered group is still pending");
+        assert!(pending_group.to_string().contains("outside the initialized delivery boundary"), "{pending_group}");
+        for group in ["drain-system-required", "drain-system-other"] {
+            broker.open_persistent_contract_consumer_group(group, "system").await?.shutdown().await?;
+        }
+        let boundaries = transport.verify_topic_drain(&publication, drain, &broker, "system", &["drain-system-required"]).await?;
+        assert_eq!(boundaries.iter().map(|boundary| boundary.group_name()).collect::<Vec<_>>(),
+            ["drain-system-other", "drain-system-required"]);
+        let missing_group = transport.verify_topic_drain(&publication, drain, &broker, "system", &["drain-system-missing"])
+            .await.expect_err("deployment group is missing");
+        assert!(missing_group.to_string().contains("lacks a required consumer group"));
+
+        transport.cancel_drain(&publication, drain).await?;
+        let consumer = broker.open_persistent_contract_consumer_group("journal-fixture", "domain").await?;
 
         let partial = product_updated(tenant);
         let batch = db.begin().await?;

@@ -29,6 +29,12 @@
 - `PasswordResetEmailSender`
 - `EmailDeliveryPort`
 
+## Known Limitations / Pending Implementation
+
+SMTP is the current provider. Durable delivery and restart recovery for the
+first Notifications consumer are tracked in the
+[implementation plan](docs/implementation-plan.md#provider-expansion).
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md)

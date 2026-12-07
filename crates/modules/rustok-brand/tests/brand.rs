@@ -117,7 +117,10 @@ async fn assert_migrated_owner_behavior(db: &DatabaseConnection) {
         Err(BrandError::InvalidInput(message)) if message.contains("16 characters")
     ));
 
-    let preserved = service.get_brand(tenant, brand.id, Some("en")).await.unwrap();
+    let preserved = service
+        .get_brand(tenant, brand.id, Some("en"))
+        .await
+        .unwrap();
     assert_eq!(preserved.slug, "acme");
     assert_eq!(preserved.name, "Original");
     assert_eq!(preserved.logo_media_id, None);
@@ -1232,13 +1235,20 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         ) -> Result<MediaPublicImageAsset, PortError> {
             assert_eq!(context.tenant_id, self.tenant.to_string());
             if media_id != self.public && media_id != self.wrong_scope {
-                return Err(PortError::not_found("media.missing", "Media asset not found"));
+                return Err(PortError::not_found(
+                    "media.missing",
+                    "Media asset not found",
+                ));
             }
             let url = "/api/media/public/images/test-logo";
             Ok(MediaPublicImageAsset {
                 asset: MediaItem {
                     id: media_id,
-                    tenant_id: if media_id == self.wrong_scope { Uuid::nil() } else { self.tenant },
+                    tenant_id: if media_id == self.wrong_scope {
+                        Uuid::nil()
+                    } else {
+                        self.tenant
+                    },
                     owner_module: "brand".into(),
                     uploaded_by: None,
                     filename: "logo.png".into(),
@@ -1253,7 +1263,13 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
                     metadata: serde_json::json!({}),
                     created_at: chrono::Utc::now(),
                 },
-                descriptor: MediaImageDescriptor::from_parts(url, None, None, None, Some("image/png".into())),
+                descriptor: MediaImageDescriptor::from_parts(
+                    url,
+                    None,
+                    None,
+                    None,
+                    Some("image/png".into()),
+                ),
             })
         }
     }
@@ -1263,7 +1279,11 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
     let valid = Uuid::new_v4();
     let wrong_scope = Uuid::new_v4();
     let service = BrandService::new(db.clone()).with_logo_provider(Some(
-        MediaPublicImageProvider::new(Arc::new(PublicImages { tenant, public: valid, wrong_scope })),
+        MediaPublicImageProvider::new(Arc::new(PublicImages {
+            tenant,
+            public: valid,
+            wrong_scope,
+        })),
     ));
     let input = |logo_media_id| CreateBrandInput {
         slug: "tested-brand".into(),
@@ -1282,7 +1302,10 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         service.create_brand(tenant, input(Some(wrong_scope))).await,
         Err(BrandError::InvalidLogo),
     ));
-    let brand = service.create_brand(tenant, input(Some(valid))).await.unwrap();
+    let brand = service
+        .create_brand(tenant, input(Some(valid)))
+        .await
+        .unwrap();
     assert_eq!(brand.logo_media_id, Some(valid));
 
     let bad_patch = UpdateBrandInput {
@@ -1290,24 +1313,43 @@ async fn brand_logo_writes_require_public_same_tenant_media_before_persisting() 
         logo_media_id: Some(Some(Uuid::new_v4())),
         ..Default::default()
     };
-    assert!(matches!(service.update_brand(tenant, brand.id, bad_patch).await, Err(BrandError::InvalidLogo)));
+    assert!(matches!(
+        service.update_brand(tenant, brand.id, bad_patch).await,
+        Err(BrandError::InvalidLogo)
+    ));
     let current = service.get_brand(tenant, brand.id, None).await.unwrap();
     assert_eq!(current.slug, "tested-brand");
     assert_eq!(current.logo_media_id, Some(valid));
 
     let without_media = BrandService::new(db);
     assert!(matches!(
-        without_media.update_brand(tenant, brand.id, UpdateBrandInput {
-            logo_media_id: Some(Some(valid)),
-            ..Default::default()
-        }).await,
+        without_media
+            .update_brand(
+                tenant,
+                brand.id,
+                UpdateBrandInput {
+                    logo_media_id: Some(Some(valid)),
+                    ..Default::default()
+                }
+            )
+            .await,
         Err(BrandError::LogoUnavailable),
     ));
-    let kept = without_media.update_brand(tenant, brand.id, UpdateBrandInput::default()).await.unwrap();
+    let kept = without_media
+        .update_brand(tenant, brand.id, UpdateBrandInput::default())
+        .await
+        .unwrap();
     assert_eq!(kept.logo_media_id, Some(valid));
-    let cleared = without_media.update_brand(tenant, brand.id, UpdateBrandInput {
-        logo_media_id: Some(None),
-        ..Default::default()
-    }).await.unwrap();
+    let cleared = without_media
+        .update_brand(
+            tenant,
+            brand.id,
+            UpdateBrandInput {
+                logo_media_id: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(cleared.logo_media_id, None);
 }

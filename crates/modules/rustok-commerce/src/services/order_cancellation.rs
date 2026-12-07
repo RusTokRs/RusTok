@@ -22,6 +22,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
 use rustok_fulfillment::{
     CancelAdminFulfillmentRequest, FulfillmentAdminCommandPort, FulfillmentAdminCommandRuntime,
@@ -31,7 +32,6 @@ use rustok_order::{
     CancelOrderRequest, DeliverOrderRequest, MarkOrderPaidRequest, OrderAdminCommandPort,
     OrderAdminCommandRuntime, OrderError, OrderResponse, OrderService, ShipOrderRequest,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::PaymentService;
 use rustok_payment::dto::{
     CancelPaymentInput, CreateRefundInput, ListPaymentCollectionsInput, PaymentCollectionResponse,

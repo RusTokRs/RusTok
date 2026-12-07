@@ -9,6 +9,7 @@ use rustok_comments::{CommentsService, ListCommentsFilter};
 use rustok_content::{ContentError, ContentOrchestrationService, DemotePostToTopicInput};
 use rustok_forum::{CategoryService, CreateCategoryInput};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
 use crate::ServerContentOrchestrationBridge;
@@ -159,7 +160,6 @@ async fn demotion_rejects_posts_with_comments_and_preserves_the_source() {
     assert_eq!(count, 2);
 }
 
-
 #[tokio::test]
 async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
     let db = setup_conversion_test_db().await;
@@ -262,13 +262,12 @@ async fn demotion_purges_blog_aliases_and_redirects_canonical_route_to_forum() {
     );
 
     let canonical_route = canonical_post_route("legacy-post");
-    let redirect =
-        BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_route)
-            .await
-            .unwrap()
-            .expect("the canonical Blog route must redirect to the new Forum topic");
+    let redirect = BlogPostRouteOwner::find_redirect(&db, tenant_id, &canonical_route)
+        .await
+        .unwrap()
+        .expect("the canonical Blog route must redirect to the new Forum topic");
     assert_eq!(redirect.target_kind, "forum_topic");
-    assert_eq!(redirect.target_id, result.topic_id);
+    assert_eq!(redirect.target_id, result.target_id);
 
     let source_post = PostService::new(db.clone(), events)
         .get_post(tenant_id, security, post_id, "en")

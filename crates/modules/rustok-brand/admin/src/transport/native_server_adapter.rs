@@ -203,12 +203,18 @@ async fn brand_command_native(
             &auth.permissions,
             &[rustok_api::Permission::PRODUCTS_MANAGE],
         ) {
-            return Err(ServerFnError::new("Permission denied: products:manage required"));
+            return Err(ServerFnError::new(
+                "Permission denied: products:manage required",
+            ));
         }
         match rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "brand").await {
             Ok(true) => {}
             Ok(false) => return Err(ServerFnError::new("Brand is disabled for this tenant")),
-            Err(_) => return Err(ServerFnError::new("Brand availability could not be checked")),
+            Err(_) => {
+                return Err(ServerFnError::new(
+                    "Brand availability could not be checked",
+                ));
+            }
         }
         let service = BrandService::new(runtime.db_clone()).with_logo_provider(
             runtime.shared_get::<rustok_media_ports::MediaPublicImageProvider>(),

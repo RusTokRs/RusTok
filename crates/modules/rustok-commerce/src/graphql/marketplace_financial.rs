@@ -2,7 +2,7 @@ use async_graphql::{Context, ErrorExtensions, Object, Result, SimpleObject};
 use chrono::{DateTime, FixedOffset};
 use rust_decimal::Decimal;
 use rustok_api::{Permission, TenantContext, graphql::require_module_enabled};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

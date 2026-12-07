@@ -113,6 +113,28 @@ transfer to this package.
    **Done when:** every new step has execution, failure, observability, and
    documentation semantics without turning workflow into a generic script host.
 
+## Durable waits and resumable executions
+
+- [ ] Verify the existing cron cursor, claim and reconciliation paths on
+  PostgreSQL across restart and replica contention. Use the
+  [cron proposal](../../../../DECISIONS/2026-11-23-workflow-cron-durable-scheduling-and-recovery.md)
+  for its existing scope.
+- [ ] Prepare an owner ADR for continuing an existing execution after a durable
+  timer expires. Use a delayed reminder for pending editorial review as the
+  first scenario and keep publication in the content owner's command. Resolve
+  the pinned workflow revision, step identity, pause/cancel
+  races, migration of existing definitions, and recovery of ambiguous external
+  effects under the [durable side-effect recovery ADR](../../../../DECISIONS/2026-11-12-durable-side-effect-recovery.md).
+  After approval, verify that stopping the process during the wait and starting
+  two replicas continues from the saved step once without rerunning completed
+  effects or keeping a worker occupied during the wait.
+- [ ] Add signal-based resumption after timer resumption passes. Start with one
+  authenticated approval or provider callback. Verify that duplicate, expired,
+  cancelled and wrong-tenant signals cannot advance the run, and that the
+  operator can see a waiting or reconciliation-required run through the
+  supported admin surfaces. Keep parallel steps and a general DAG behind a
+  workflow that requires them.
+
 ## Verification
 
 - `npm run verify:workflow:admin-boundary`

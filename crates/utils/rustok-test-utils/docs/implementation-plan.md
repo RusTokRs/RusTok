@@ -41,6 +41,15 @@ consumers are migrated; broader fixture migration and execution remain open.
    equivalent shared coverage exists. Done when new module tests can select a
    documented shared pattern without importing production logic.
 
+4. **Give new modules a repeatable integration test entry point.** Build on
+   existing fixture and event helpers. Use a mounted HTTP scenario in one
+   real module first, then exercise the same setup in a second module. Provide
+   opt-in controllable time and HTTP, mail or event doubles where the scenario
+   calls for them. Keep host construction in its test adapter and doubles in
+   dev dependencies. Done when the recipe verifies tenant admission, a committed
+   side effect and retry behavior without external services, and preserves the
+   separate PostgreSQL checks for locking, transactions and replica recovery.
+
 ## Verification
 
 - `cargo test -p rustok-test-utils --features jwt`

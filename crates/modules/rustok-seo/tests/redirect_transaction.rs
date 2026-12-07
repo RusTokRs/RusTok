@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::TenantContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, EventEnvelope, EventTransport, ReliabilityLevel};
-use rustok_outbox::TransactionalEventBus;
 use rustok_seo::entities::{seo_event_delivery, seo_redirect};
 use rustok_seo::{
     SeoApplicationServices, SeoRedirectInput, SeoRedirectMatchType, SeoTargetRegistry,

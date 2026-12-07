@@ -53,7 +53,7 @@ Leptos admin UI package for the `rustok-forum` module.
 
 ## Transport state
 
-FORUM-21O replaces the historical FORUM-21N GraphQL-only Leptos state with compile-profile selection for topic merge:
+[FORUM-21O native admin merge transport](../docs/forum-21o-topic-merge-native-admin.md) defines the Leptos transport selection for topic merge:
 
 - `ssr` and `hydrate` use native server functions;
 - `csr` and headless/default builds use GraphQL;

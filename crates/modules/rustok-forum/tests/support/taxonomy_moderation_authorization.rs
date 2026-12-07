@@ -369,7 +369,7 @@ async fn moderation_commands_deny_inherited_audience_before_mutation_and_keep_pr
     let (db, topic, reply) = moderation_fixture(&port).await;
     let user = Uuid::new_v4();
     set_moderator(&db, &port, port.parent, Uuid::new_v4()).await;
-    let bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
+    let bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
     let owner =
@@ -477,7 +477,7 @@ async fn graphql_and_mounted_http_moderation_factories_retain_selected_provider(
         scopes: vec![],
         grant_type: "user".into(),
     };
-    let bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
+    let bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
     let selected: Arc<dyn ForumTaxonomyPort> = Arc::new(port.clone());

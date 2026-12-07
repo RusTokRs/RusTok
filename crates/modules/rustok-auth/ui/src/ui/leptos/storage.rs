@@ -79,7 +79,9 @@ mod memory {
 fn purge_legacy_persisted_credentials() {
     if let Ok(storage) = browser_storage() {
         for key in [ADMIN_SESSION_KEY, ADMIN_TOKEN_KEY, ADMIN_USER_KEY] {
-            let _ = storage.remove_item(key);
+            if let Err(error) = storage.remove_item(key) {
+                tracing::debug!(?error, key, "failed to purge legacy credential key");
+            }
         }
     }
 }

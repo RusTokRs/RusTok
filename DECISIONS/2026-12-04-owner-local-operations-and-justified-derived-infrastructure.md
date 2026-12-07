@@ -190,13 +190,14 @@ point refresh and explicit rebuild for Pages.
 For a global Tag label or slug change or deletion, the Taxonomy writer asks
 the registered Blog and Forum owners for attached post and topic IDs. The
 owners read their links in the same transaction while the term's exclusive lock
-prevents new foreign-key references from being admitted. The deletion path captures those
-IDs before the term delete cascades. Each required request is appended through
-Events in the Taxonomy transaction. Missing attachment evidence or an event
+prevents new foreign-key references from being admitted. The deletion path
+captures those IDs before the term delete cascades. Each request is appended
+through Events in the Taxonomy transaction. Missing attachment evidence or an event
 write failure aborts the mutation. Search reloads current Blog posts and Forum
 topics, with their dependent replies, so replay after later changes reconciles
-the current source. An explicit tenant rebuild remains available for repair
-and accepts retained broad reindex requests. SQLite deployments have no
+the current source. Forum tag refreshes use the ordered Forum projection inbox
+with a watermark scoped to the topic. An explicit tenant rebuild remains
+available for repair and accepts retained broad reindex requests. SQLite deployments have no
 PostgreSQL Search ingestion and therefore no global Tag Search publications.
 
 ## Failure semantics
@@ -295,6 +296,12 @@ continues to govern the causal cutover.
 - Review every new event against its named consumer and owner transaction.
 - Review every new relational index against a representative PostgreSQL query
   plan and the existing index inventory.
+- The native Pages route verified that a warm artifact cache leaves directory
+  membership and visibility current after a channel move and unpublish, before
+  the relay delivers either change. PostgreSQL Search verified that a replayed
+  unpublish preserves a republished page and that an explicit Pages rebuild
+  restores a removed document. The Blog PostgreSQL source test verifies that a
+  tag attachment lookup observes changes made in the caller's transaction.
 - For Blog Comments, execute the causal revision, replay, retention, count
   reconciliation, Search refresh and degraded snapshot scenarios on PostgreSQL
   before changing or removing the existing projection.

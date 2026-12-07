@@ -11,17 +11,24 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rustok_cache::CacheService;
 use rustok_core::events::EventHandler;
-use rustok_core::{Error, EventTransport, MigrationSource, ReliabilityLevel};
+use rustok_core::{Error, EventTransport, MigrationSource, ReliabilityLevel, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
 use rustok_outbox::entity::SysEventStatus;
 use rustok_outbox::{
     OutboxModule, OutboxRelay, OutboxTransport, RelayConfig, SysEvents, TransactionalEventBus,
 };
+use rustok_page_builder::PageBuilderReviewedPublishRuntime;
+use rustok_pages::dto::{
+    CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
+    ReviewedPagePublishRuntimeInput,
+};
+use rustok_pages::services::PageService;
 use rustok_pages::{
     PAGES_CACHE_ENTITY_KIND, PageCacheGenerationSnapshot, PageCacheInvalidationEventHandler,
-    PageCacheScope, PagesCacheInvalidationRuntime, PagesCacheReadRuntime, PagesModule,
-    page_cache_key, storefront_pages_cache_key,
+    PageCacheScope, PageSearchProjectionSource, PagesCacheInvalidationRuntime,
+    PagesCacheReadRuntime, PagesModule, page_cache_key, storefront_pages_cache_key,
 };
+use rustok_search::{SearchIngestionHandler, SearchModule};
 use rustok_server::common::settings::RustokSettings;
 use rustok_server::services::pages_cache_invalidation::ServerPagesCachePort;
 use rustok_server::services::server_runtime_context::ServerRuntimeContext;
@@ -312,6 +319,144 @@ async fn production_gate_correlates_postgres_publish_rollback_and_restart_retry(
     assert_eq!(restarted_metrics.processed_total, 1);
 
     assert_eq!(read_page_version(&db, tenant_id, page_id).await?, 3);
+    database.cleanup().await
+}
+
+#[tokio::test]
+async fn search_refresh_reads_the_current_page_after_delayed_unpublish() -> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let db = database.connection().await?;
+    db.execute_unprepared(
+        "CREATE TABLE tenant_modules (id UUID PRIMARY KEY, tenant_id UUID NOT NULL,
+         module_slug TEXT NOT NULL, enabled BOOLEAN, settings JSONB NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)",
+    )
+    .await?;
+    let manager = SchemaManager::new(&db);
+    for migration in SearchModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    let tenant_id = Uuid::new_v4();
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let pages = PageService::new(db.clone(), bus);
+    let draft = pages
+        .create(
+            tenant_id,
+            SecurityContext::system(),
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "en".into(),
+                    title: "Search landing".into(),
+                    slug: Some("search-landing".into()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                template: None,
+                body: Some(PageBodyInput {
+                    locale: "en".into(),
+                    document: json!({"pages": [{
+                        "id": "home",
+                        "flyPageMeta": { "title": "Search landing", "slug": "search-landing" },
+                        "component": { "id": "root", "type": "wrapper", "components": [{
+                            "id": "heading", "type": "heading", "tagName": "h1", "content": "Search landing"
+                        }] }
+                    }]}),
+                }),
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+    let page_id = draft.id;
+    let reviewed = PageBuilderReviewedPublishRuntime::new("search-landing", json!({}))?;
+    let mut input = PublishPageInput {
+        expected_version: draft.version,
+        expected_body_revisions: vec![PageBodyRevisionInput {
+            locale: "en".into(),
+            revision: draft.body.ok_or("draft body is missing")?.updated_at,
+        }],
+        idempotency_key: "publish-search-landing".into(),
+        runtime: ReviewedPagePublishRuntimeInput {
+            format: reviewed.format,
+            scenario_id: reviewed.scenario_id,
+            context: reviewed.context,
+            review_hash: reviewed.review_hash,
+        },
+    };
+    pages
+        .publish_reviewed(tenant_id, SecurityContext::system(), page_id, input.clone())
+        .await?;
+
+    let handler = SearchIngestionHandler::with_all_projection_sources(
+        db.clone(),
+        None,
+        None,
+        Some(Arc::new(PageSearchProjectionSource::new(db.clone()))),
+        None,
+    );
+    let published = EventEnvelope::new(
+        tenant_id,
+        None,
+        DomainEvent::NodePublished {
+            node_id: page_id,
+            kind: "page".into(),
+        },
+    );
+    let unpublished = EventEnvelope::new(
+        tenant_id,
+        None,
+        DomainEvent::NodeUnpublished {
+            node_id: page_id,
+            kind: "page".into(),
+        },
+    );
+    let indexed = || async {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT COUNT(*) AS documents FROM search_documents WHERE tenant_id = $1 AND document_id = $2 AND source_module = 'pages'",
+            [tenant_id.into(), page_id.into()],
+        )).await?.ok_or("missing Search document count")?;
+        Ok::<i64, Box<dyn StdError + Send + Sync>>(row.try_get("", "documents")?)
+    };
+    handler.handle(&published).await?;
+    assert_eq!(indexed().await?, 1);
+
+    let draft = pages
+        .unpublish(tenant_id, SecurityContext::system(), page_id)
+        .await?;
+    handler.handle(&unpublished).await?;
+    assert_eq!(indexed().await?, 0);
+
+    input.expected_version = draft.version;
+    input.expected_body_revisions[0].revision =
+        draft.body.ok_or("unpublished body is missing")?.updated_at;
+    input.idempotency_key = "republish-search-landing".into();
+    pages
+        .publish_reviewed(tenant_id, SecurityContext::system(), page_id, input)
+        .await?;
+
+    handler.handle(&unpublished).await?;
+    assert_eq!(indexed().await?, 1);
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM search_documents WHERE tenant_id = $1 AND document_id = $2 AND source_module = 'pages'",
+        [tenant_id.into(), page_id.into()],
+    ))
+    .await?;
+    assert_eq!(indexed().await?, 0);
+    handler
+        .handle(&EventEnvelope::new(
+            tenant_id,
+            None,
+            DomainEvent::ReindexRequested {
+                target_type: "pages".into(),
+                target_id: None,
+            },
+        ))
+        .await?;
+    assert_eq!(indexed().await?, 1);
     database.cleanup().await
 }
 

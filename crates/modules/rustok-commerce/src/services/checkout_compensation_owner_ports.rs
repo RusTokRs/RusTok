@@ -13,7 +13,7 @@ use rustok_order::{
     InProcessCheckoutOrderCompensationPort, OrderStatusKind,
     in_process_checkout_order_compensation_port,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_payment::{
     CheckoutPaymentCompensationPort, CheckoutPaymentCompensationRequest,
     InProcessCheckoutPaymentCompensationPort, PaymentCollectionStatusKind, PaymentProviderRegistry,

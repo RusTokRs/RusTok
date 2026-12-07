@@ -311,6 +311,8 @@ The items below are implementation/evidence gaps. They are not hidden behind com
 Each one has a follow-up task in
 [`docs/implementation-plan.md`](./docs/implementation-plan.md).
 
+- PostgreSQL is the current Search engine. External connector selection and
+  semantic discovery are conditional items in [Next results](docs/implementation-plan.md#next-results).
 - The isolated Search service is proposed. The embedded PostgreSQL baseline and
   source/evidence gates for the query ports do not establish a remote provider host.
   Query-time access to Index projections, event replay and mounted consumer paths

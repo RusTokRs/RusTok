@@ -60,6 +60,7 @@ pub(super) fn resolve_default_scope(route_segment: Option<&str>) -> SearchScope 
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 pub(super) fn build_search_target_url(locale: &str, query: &str, scope: SearchScope) -> String {
     let normalized_locale = rustok_ui_core::normalize_ui_text(locale)
         .map(|s| s.to_lowercase())

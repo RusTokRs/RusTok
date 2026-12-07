@@ -133,7 +133,6 @@ pub(crate) fn bootstrap_readiness_failure(ctx: &ServerRuntimeContext) -> Option<
 /// Runs host-independent startup validation and one-time initialization.
 pub async fn initialize_server_context(
     runtime_ctx: &ServerRuntimeContext,
-    auth_config: &crate::auth::AuthConfig,
     mac_root: &str,
     database_uri: &str,
 ) -> Result<()> {
@@ -160,22 +159,6 @@ pub async fn initialize_server_context(
     let cache = ensure_cache_service(runtime_ctx);
     start_channel_cache_invalidation_listener(runtime_ctx, cache.clone()).await?;
     start_rbac_cache_invalidation_listener(runtime_ctx, cache).await?;
-    // The listener starters return Ok when stop cancels their unpublished
-    // startup. That is not permission to begin durable account provisioning.
-    if stop.is_stopping() {
-        return Err(crate::error::Error::Message(
-            "server shutdown started before default SuperAdmin initialization".to_string(),
-        ));
-    }
-    if should_initialize_default_superadmin(runtime_ctx) {
-        crate::initializers::superadmin::ensure_default_superadmin(runtime_ctx, auth_config)
-            .await?;
-    } else {
-        tracing::info!(
-            host_mode = ?runtime_ctx.settings().runtime.host_mode,
-            "Skipping default SuperAdmin provisioning for a host mode without an administrative surface"
-        );
-    }
     if stop.is_stopping() {
         return Err(crate::error::Error::Message(
             "server shutdown started during runtime initialization".to_string(),
@@ -185,11 +168,7 @@ pub async fn initialize_server_context(
     Ok(())
 }
 
-fn should_initialize_default_superadmin(runtime_ctx: &ServerRuntimeContext) -> bool {
-    should_initialize_default_superadmin_for_mode(runtime_ctx.settings().runtime.host_mode)
-}
-
-fn should_initialize_default_superadmin_for_mode(
+pub(super) fn should_initialize_default_superadmin_for_mode(
     host_mode: crate::common::settings::RuntimeHostMode,
 ) -> bool {
     matches!(
@@ -685,9 +664,7 @@ mod tests {
         );
         let initialization = super::ServerBootstrapInitializationLock::ensure(&ctx);
         let _held = initialization.lock().await;
-        let auth_config =
-            crate::auth::test_auth_config("context-initialization-test-secret".to_string());
-        let mut startup = Box::pin(super::initialize_server_context(&ctx, &auth_config, "", ""));
+        let mut startup = Box::pin(super::initialize_server_context(&ctx, "", ""));
         assert!(futures_util::poll!(&mut startup).is_pending());
 
         super::StopHandle::ensure(&ctx).stop().await;

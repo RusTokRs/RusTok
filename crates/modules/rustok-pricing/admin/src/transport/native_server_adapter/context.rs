@@ -112,9 +112,9 @@ pub(crate) fn parse_product_id(value: &str) -> Result<Uuid, ServerFnError> {
 
 pub(crate) fn transactional_event_bus_from_runtime(
     runtime_ctx: &HostRuntimeContext,
-) -> Result<rustok_outbox::TransactionalEventBus, ServerFnError> {
+) -> Result<rustok_core::events::TransactionalEventBus, ServerFnError> {
     runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(|| {
             ServerFnError::new(
                 "Pricing admin requires TransactionalEventBus in host runtime context",

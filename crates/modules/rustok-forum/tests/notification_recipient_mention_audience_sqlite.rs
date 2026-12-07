@@ -184,6 +184,20 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .expect("Forum source should be discoverable");
 
     let topic_customer_ref = source_event_ref(&topic_customer_event);
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("the visible mention should resolve"),
+        Some(topic_customer_event.created_at.timestamp_micros()),
+    );
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), manager_id)
+            .await
+            .expect("a mismatched recipient should be refused"),
+        None,
+    );
     let topic_descriptor = provider
         .describe_event(DescribeNotificationRequest {
             event: topic_customer_ref.clone(),
@@ -250,7 +264,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .expect("topic audience should narrow away from the customer");
     let stale_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
-            event: topic_customer_ref,
+            event: topic_customer_ref.clone(),
             descriptor: topic_descriptor,
             cursor: None,
             limit: 1,
@@ -259,6 +273,13 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .expect("stale customer mention descriptor should be rechecked");
     assert!(stale_page.recipients().is_empty());
     assert!(stale_page.is_complete());
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref, customer_id)
+            .await
+            .expect("delivery must recheck the current audience"),
+        None,
+    );
 }
 
 fn role_only(role: UserRole) -> ForumAudienceConstraints {

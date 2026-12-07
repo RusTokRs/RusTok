@@ -26,6 +26,9 @@ use crate::inbox_group_summary::{
     NotificationInboxGroupSummaryPage, NotificationInboxGroupSummaryRequest,
     NotificationInboxGroupSummaryService,
 };
+use crate::mention_email::{
+    MentionEmailConsent, MentionEmailConsentService, SetMentionEmailConsent,
+};
 use crate::model::NotificationState;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -103,6 +106,17 @@ impl NotificationInboxStorefrontGroupStateRequest {
 /// read and command services, preserving authorization, pagination, state, and timestamp invariants.
 #[async_trait]
 pub trait NotificationInboxStorefrontPort: Send + Sync {
+    async fn mention_email_consent(
+        &self,
+        context: PortContext,
+    ) -> Result<MentionEmailConsent, PortError>;
+
+    async fn set_mention_email_consent(
+        &self,
+        context: PortContext,
+        request: SetMentionEmailConsent,
+    ) -> Result<MentionEmailConsent, PortError>;
+
     async fn unread_count(
         &self,
         context: PortContext,
@@ -135,6 +149,7 @@ pub trait NotificationInboxStorefrontPort: Send + Sync {
 
 #[derive(Clone)]
 pub struct NotificationInboxStorefrontService {
+    mention_email: MentionEmailConsentService,
     unread_count: NotificationInboxUnreadCountService,
     group_summaries: NotificationInboxGroupSummaryService,
     group_items: NotificationInboxGroupListService,
@@ -149,6 +164,7 @@ impl NotificationInboxStorefrontService {
         policy: Arc<dyn NotificationRecipientPolicy>,
     ) -> Self {
         Self {
+            mention_email: MentionEmailConsentService::new(db.clone()),
             unread_count: NotificationInboxUnreadCountService::new(db.clone()),
             group_summaries: NotificationInboxGroupSummaryService::new(
                 db.clone(),
@@ -178,6 +194,27 @@ pub fn in_process_notification_inbox_storefront_port(
 
 #[async_trait]
 impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
+    async fn mention_email_consent(
+        &self,
+        context: PortContext,
+    ) -> Result<MentionEmailConsent, PortError> {
+        let scope = resolve_scope(&context, PortCallPolicy::read())?;
+        self.mention_email
+            .read(scope.tenant_id, scope.recipient_id)
+            .await
+    }
+
+    async fn set_mention_email_consent(
+        &self,
+        context: PortContext,
+        request: SetMentionEmailConsent,
+    ) -> Result<MentionEmailConsent, PortError> {
+        let scope = resolve_scope(&context, PortCallPolicy::write())?;
+        self.mention_email
+            .set(scope.tenant_id, scope.recipient_id, request)
+            .await
+    }
+
     async fn unread_count(
         &self,
         context: PortContext,
@@ -319,7 +356,7 @@ fn parse_non_nil_uuid(
         .ok_or_else(|| PortError::validation(code, message))
 }
 
-fn notification_error_to_port_error(error: NotificationError) -> PortError {
+pub(crate) fn notification_error_to_port_error(error: NotificationError) -> PortError {
     let code = error.stable_code();
     let retryable = error.is_retryable();
     match error {

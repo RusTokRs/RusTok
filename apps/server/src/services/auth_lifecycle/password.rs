@@ -1,44 +1,24 @@
-use chrono::{Duration, Utc};
-use rustok_auth::{AuthRefreshRetryKey, CredentialAuthority, lock_active_auth_tenant};
+use chrono::Utc;
+use rustok_auth::{CredentialAuthority, lock_active_auth_tenant};
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
-    TransactionTrait, sea_query::Expr,
+    DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
 };
 use std::sync::atomic::Ordering;
-use tracing::instrument;
 
-use crate::auth::{
-    AuthConfig, MAX_PASSWORD_LENGTH_BYTES, generate_refresh_token, hash_password_async,
-    hash_refresh_token, normalize_display_name, normalize_email, password_hash_needs_rehash,
-    validate_password_policy, verify_password_async,
-};
+use crate::auth::{hash_password_async, validate_password_policy, verify_password_async};
 use crate::error::Error;
-use crate::models::{
-    _entities::{session_refresh_history, tenants},
-    sessions, users,
-};
-use crate::services::event_bus::transactional_event_bus_from_context;
-use crate::services::rbac_service::RbacService;
+use crate::models::{sessions, users};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 use super::AuthLifecycleService;
-use super::metrics::{
-    AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL, AUTH_FLOW_INCONSISTENCY_TOTAL,
-    AUTH_LOGIN_INACTIVE_USER_ATTEMPT_TOTAL, AUTH_PASSWORD_RESET_SESSIONS_REVOKED_TOTAL,
-    LOGIN_LOCKOUT_MINUTES, MAX_FAILED_LOGIN_ATTEMPTS, MAX_SESSION_LIST_LIMIT,
-    REFRESH_REUSE_GRACE_SECONDS,
-};
+use super::metrics::AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL;
 use super::recovery::{
-    commit_auth_transaction, expected_password_replacement, recovery_persisted_timestamp,
-    verify_exact_role_settlement, verify_recovery_credential_retirement,
+    expected_password_replacement, verify_recovery_credential_retirement,
     verify_recovery_user_settlement,
 };
-use super::types::{
-    AuthLifecycleError, AuthTokens, BulkSessionRevocation, PreparedNewUser, PreparedSessionTokens,
-    ProvingSessionUse,
-};
+use super::types::{AuthLifecycleError, ProvingSessionUse};
 
 impl AuthLifecycleService {
     pub async fn change_password_runtime(
@@ -106,11 +86,11 @@ impl AuthLifecycleService {
             .filter(sessions::Column::UserId.eq(user_id))
             .filter(sessions::Column::Id.eq(session_id))
             .filter(sessions::Column::RevokedAt.is_null())
-            .filter(sessions::Column::CreatedAt.lte(candidate_now.clone()))
-            .filter(sessions::Column::ExpiresAt.gt(candidate_now.clone()))
+            .filter(sessions::Column::CreatedAt.lte(candidate_now))
+            .filter(sessions::Column::ExpiresAt.gt(candidate_now))
             .filter(
                 Condition::any()
-                    .add(sessions::Column::AbsoluteExpiresAt.gt(candidate_now.clone()))
+                    .add(sessions::Column::AbsoluteExpiresAt.gt(candidate_now))
                     .add(sessions::Column::AbsoluteExpiresAt.is_null()),
             );
 
@@ -130,7 +110,7 @@ impl AuthLifecycleService {
                         tenant_id.into(),
                         user_id.into(),
                         session_id.into(),
-                        candidate_now.clone().into(),
+                        candidate_now.into(),
                     ],
                 );
                 let result = txn

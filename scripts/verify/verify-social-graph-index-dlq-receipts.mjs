@@ -33,6 +33,7 @@ const files = {
     "crates/modules/rustok-iggy/src/dlq_publisher.rs",
     "utf8",
   ),
+  session: readFileSync("crates/modules/rustok-iggy-connector/src/session.rs", "utf8"),
   transport: readFileSync("crates/modules/rustok-iggy/src/transport.rs", "utf8"),
 };
 
@@ -222,22 +223,27 @@ for (const marker of [
 
 for (const marker of [
   "pub(crate) struct IggyDlqPublisher",
-  "IggyClient::from_connection_string",
+  "BrokerSession::connect",
+  ".publish_to_partition(",
   "partition_for_message_id(message_id, self.partitions)",
   "message_id.as_u128() % u128::from(partitions)",
-  "Partitioning::partition_id(broker_partition)",
-  "IggyMessage::builder()",
-  ".id(message_id.as_u128())",
-  ".payload(entry.payload.clone().into())",
-  ".send(vec![message])",
   "deterministic DLQ broker message ID is required",
   "deterministic_partition_is_stable_and_one_based",
   "deterministic_partition_changes_only_with_id_or_partition_count",
-  "connection_strings",
 ]) {
   requireText("identified Iggy DLQ publisher", files.dlqPublisher, marker);
 }
+for (const marker of [
+  "Partitioning::partition_id(broker_partition)",
+  "IggyMessage::builder()",
+  ".id(message_id.as_u128())",
+  ".payload(payload.into())",
+  ".send(vec![message])",
+]) {
+  requireText("connector explicit-partition publication", files.session, marker);
+}
 for (const forbidden of [
+  "IggyClient::",
   "Uuid::new_v4",
   "DefaultHasher",
   ".id(0)",

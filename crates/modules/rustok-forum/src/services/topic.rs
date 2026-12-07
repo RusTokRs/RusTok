@@ -289,9 +289,9 @@ use rustok_content::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
 use rustok_core::SecurityContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition};
 use rustok_events::DomainEvent;
-use rustok_core::events::TransactionalEventBus;
 
 use crate::dto::{
     ListTopicsFilter, TopicListCursor, TopicListItem, TopicPage, TopicResponse, UpdateTopicInput,
@@ -828,65 +828,6 @@ impl TopicService {
         tags.sort();
         tags.dedup();
         Ok(tags)
-    }
-
-    pub async fn load_topic_tags_for_topics(
-        &self,
-        tenant_id: Uuid,
-        topic_ids: &[Uuid],
-        locale: &str,
-        fallback_locale: Option<&str>,
-    ) -> ForumResult<std::collections::HashMap<Uuid, Vec<String>>> {
-        use std::collections::{HashMap, HashSet};
-        if topic_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        // Single query for all topic_ids -> term_ids
-        let rows = forum_topic_tag::Entity::find()
-            .filter(forum_topic_tag::Column::TenantId.eq(tenant_id))
-            .filter(forum_topic_tag::Column::TopicId.is_in(topic_ids.to_vec()))
-            .order_by_asc(forum_topic_tag::Column::TopicId)
-            .order_by_asc(forum_topic_tag::Column::CreatedAt)
-            .all(&self.db)
-            .await?;
-        if rows.is_empty() {
-            return Ok(topic_ids.iter().map(|id| (*id, Vec::new())).collect());
-        }
-        let mut topic_to_terms: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        let mut all_term_ids = HashSet::new();
-        for row in rows {
-            topic_to_terms
-                .entry(row.topic_id)
-                .or_default()
-                .push(row.term_id);
-            all_term_ids.insert(row.term_id);
-        }
-        let all_term_ids: Vec<Uuid> = all_term_ids.into_iter().collect();
-        let resolved_names = self
-            .taxonomy_port
-            .resolve_term_names(
-                (&self.db).into(),
-                tenant_id,
-                &all_term_ids,
-                locale,
-                fallback_locale,
-            )
-            .await?;
-        let mut result: HashMap<Uuid, Vec<String>> = HashMap::new();
-        for topic_id in topic_ids {
-            if let Some(term_ids) = topic_to_terms.get(topic_id) {
-                let mut tags = term_ids
-                    .iter()
-                    .filter_map(|term_id| resolved_names.get(term_id).cloned())
-                    .collect::<Vec<_>>();
-                tags.sort();
-                tags.dedup();
-                result.insert(*topic_id, tags);
-            } else {
-                result.insert(*topic_id, Vec::new());
-            }
-        }
-        Ok(result)
     }
 
     pub(super) async fn is_topic_deleted<C: ConnectionTrait>(
@@ -1596,6 +1537,8 @@ use rustok_api::PortContext;
 pub const MAX_FORUM_TOPIC_TAGS: usize = 100;
 
 impl TopicService {
+    // Retained for taxonomy/quote wiring contract checks alongside the audience-authorized path.
+    #[allow(dead_code)]
     #[instrument(skip_all)]
     pub(crate) async fn create_with_inline_relations(
         &self,

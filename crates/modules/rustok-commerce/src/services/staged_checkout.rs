@@ -3,7 +3,7 @@ use rustok_api::PortError;
 use rustok_api::PortErrorKind;
 use rustok_cart::AtomicCartCheckoutHandle;
 use rustok_cart_ports::CartCheckoutIdentityReadPort;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};

@@ -254,12 +254,12 @@ impl ServerArtifactEffectivePolicyResolver {
                 "active composition changed during artifact serving admission".into(),
             ));
         }
-        if let Some(authority) = &channel {
-            if !authority.is_current(&self.db).await {
-                return Err(ArtifactEffectivePolicyResolveError::Store(
-                    "artifact channel authority changed during serving admission".into(),
-                ));
-            }
+        if let Some(authority) = &channel
+            && !authority.is_current(&self.db).await
+        {
+            return Err(ArtifactEffectivePolicyResolveError::Store(
+                "artifact channel authority changed during serving admission".into(),
+            ));
         }
         if !maintenance
             .is_current(&self.db)

@@ -171,12 +171,26 @@ mod tests {
         let cart = uuid::Uuid::new_v4().to_string();
         let sku = uuid::Uuid::new_v4().to_string();
         let product = uuid::Uuid::new_v4().to_string();
-        assert!(add_variant_request(
-            cart.clone(), String::new(), sku.clone(), context(), Some("en".into()),
-        ).is_err());
-        assert!(add_variant_request(
-            cart.clone(), product.clone(), sku.clone(), context(), Some("en".into()),
-        ).is_ok());
+        assert!(
+            add_variant_request(
+                cart.clone(),
+                String::new(),
+                sku.clone(),
+                context(),
+                Some("en".into()),
+            )
+            .is_err()
+        );
+        assert!(
+            add_variant_request(
+                cart.clone(),
+                product.clone(),
+                sku.clone(),
+                context(),
+                Some("en".into()),
+            )
+            .is_ok()
+        );
         let mut preview = context();
         preview.price_list_id = Some(uuid::Uuid::new_v4().to_string());
         assert!(
@@ -193,7 +207,14 @@ mod tests {
         let mut invalid = context();
         invalid.quantity = 0;
         assert!(
-            add_variant_request(cart.clone(), product.clone(), sku.clone(), invalid, Some("en".into())).is_err()
+            add_variant_request(
+                cart.clone(),
+                product.clone(),
+                sku.clone(),
+                invalid,
+                Some("en".into())
+            )
+            .is_err()
         );
         assert!(
             add_variant_request(

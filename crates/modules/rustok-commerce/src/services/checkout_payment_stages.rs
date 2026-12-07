@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext};
+use rustok_core::events::TransactionalEventBus;
 use rustok_order::{OrderResponse, OrderStatusKind};
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::{
     CheckoutPaymentExecutionPort as CanonicalCheckoutPaymentExecutionPort, PaymentProviderRegistry,
 };

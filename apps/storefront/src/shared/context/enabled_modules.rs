@@ -118,6 +118,7 @@ pub async fn fetch_enabled_modules_graphql(tenant_slug: String) -> Result<Vec<St
 enum AvailabilityState {
     Loading,
     Ready,
+    #[cfg_attr(not(all(feature = "csr", target_arch = "wasm32")), allow(dead_code))]
     Failed,
 }
 

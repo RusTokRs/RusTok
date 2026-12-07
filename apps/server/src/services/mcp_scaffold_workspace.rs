@@ -760,7 +760,7 @@ mod tests {
             Err(Error::BadRequest(_))
         ));
 
-        let _ = std::fs::remove_dir_all(root);
+        drop(std::fs::remove_dir_all(root));
     }
 
     #[cfg(unix)]
@@ -798,8 +798,8 @@ mod tests {
             Err(Error::BadRequest(_))
         ));
 
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(outside);
+        drop(std::fs::remove_dir_all(root));
+        drop(std::fs::remove_dir_all(outside));
     }
 
     #[test]
@@ -824,7 +824,7 @@ mod tests {
             Err(Error::BadRequest(message)) if message.contains("cargo xtask scaffold --recover")
         ));
 
-        let _ = std::fs::remove_dir_all(root);
+        drop(std::fs::remove_dir_all(root));
     }
 
     #[test]
@@ -849,7 +849,7 @@ mod tests {
             "an empty destination must not be replaced"
         );
 
-        let _ = std::fs::remove_dir_all(root);
+        drop(std::fs::remove_dir_all(root));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -915,7 +915,7 @@ mod tests {
             "successful apply must clean both stale and current private staging directories"
         );
 
-        let _ = std::fs::remove_dir_all(root);
+        drop(std::fs::remove_dir_all(root));
     }
 
     #[tokio::test]

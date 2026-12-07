@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use rustok_cart::{CartCheckoutPort, PreparedCartCheckoutSnapshot};
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::InventoryReservationIdentityPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_allocation::MarketplaceAllocationCommandPort;
@@ -8,7 +9,6 @@ use rustok_marketplace_allocation::MarketplaceAllocationCommandPort;
 use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_commission::MarketplaceCommissionCommandPort;
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::providers::PaymentProviderRegistry;
 use thiserror::Error;
 use uuid::Uuid;

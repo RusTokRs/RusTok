@@ -30,7 +30,6 @@ server = [
   "dep:rustok-core",
   "dep:rustok-media",
   "dep:rustok-mcp",
-  "dep:rustok-outbox",
   "dep:rustok-order",
   "dep:rustok-product-ports",
   "dep:rustok-runtime",
@@ -80,7 +79,6 @@ rustok-blog-owner = { package = "rustok-blog", path = "../rustok-blog", optional
 rustok-core = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }
 rustok-mcp = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
@@ -102,6 +100,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 rig = { workspace = true, features = ["test-utils"] }
 rust_decimal.workspace = true
 rustok-taxonomy.workspace = true

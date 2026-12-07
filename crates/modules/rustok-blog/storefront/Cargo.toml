@@ -34,7 +34,6 @@ ssr = [
   "dep:rustok-blog",
   "dep:rustok-blog-ports",
   "dep:rustok-core",
-  "dep:rustok-outbox",
   "dep:rustok-tenant",
   "dep:rustok-profiles",
   "dep:url",
@@ -61,7 +60,6 @@ rustok-blog = { workspace = true, optional = true }
 rustok-blog-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
-rustok-outbox = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 rustok-profiles = { workspace = true, default-features = false, optional = true }
 url = { workspace = true, optional = true }

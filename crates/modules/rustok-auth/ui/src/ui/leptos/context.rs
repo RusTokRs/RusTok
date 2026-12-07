@@ -218,10 +218,16 @@ impl AuthContext {
                 .is_err()
             {
                 for name in installed {
-                    let _ = window.remove_event_listener_with_callback(
+                    if let Err(error) = window.remove_event_listener_with_callback(
                         name,
                         listener.as_ref().unchecked_ref(),
-                    );
+                    ) {
+                        tracing::debug!(
+                            ?error,
+                            event = name,
+                            "failed to roll back auth event listener registration"
+                        );
+                    }
                 }
                 return false;
             }
@@ -231,8 +237,15 @@ impl AuthContext {
         on_cleanup(move || {
             let (window, names, listener) = &*registration;
             for name in names {
-                let _ = window
-                    .remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+                if let Err(error) = window
+                    .remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref())
+                {
+                    tracing::debug!(
+                        ?error,
+                        event = name,
+                        "failed to remove auth event listener during cleanup"
+                    );
+                }
             }
         });
         true
@@ -868,10 +881,10 @@ pub fn AuthProvider(
                     let secs = auth.secs_until_expiry_untracked();
                     // Access expiry does not revoke the independently-lived refresh
                     // session. A sleeping tab must attempt renewal, not log out.
-                    if secs < 300 {
-                        if let Err(err) = auth.refresh_session().await {
-                            tracing::warn!(?err, "proactive session refresh failed");
-                        }
+                    if secs < 300
+                        && let Err(err) = auth.refresh_session().await
+                    {
+                        tracing::warn!(?err, "proactive session refresh failed");
                     }
                 });
             },

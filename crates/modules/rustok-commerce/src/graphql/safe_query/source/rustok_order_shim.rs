@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use ::rustok_api::{PortContext, PortError, PortErrorKind};
+use ::rustok_core::events::TransactionalEventBus;
 use ::rustok_order::{
     ListOrderChangeProjectionsRequest, ListOrderChangesInput, ListOrderProjectionsRequest,
     ListOrderReturnProjectionsRequest, ListOrderReturnsInput, ListOrdersInput, OrderChangeResponse,
     OrderReadPort, OrderResponse, OrderReturnResponse, ReadOrderChangeProjectionRequest,
     ReadOrderProjectionRequest, ReadOrderReturnProjectionRequest,
 };
-use ::rustok_outbox::TransactionalEventBus;
 use ::sea_orm::{DatabaseConnection, DbErr};
 use ::uuid::Uuid;
 

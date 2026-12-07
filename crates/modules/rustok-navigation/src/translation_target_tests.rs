@@ -13,7 +13,7 @@ use rustok_translation_targets::{
     TranslationTargetProvider,
 };
 use sea_orm::DatabaseConnection;
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 use crate::{

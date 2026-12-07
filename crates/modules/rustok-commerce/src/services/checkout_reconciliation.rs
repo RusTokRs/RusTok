@@ -15,7 +15,7 @@ use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::entities::{checkout_operation, checkout_reconciliation_action};
 

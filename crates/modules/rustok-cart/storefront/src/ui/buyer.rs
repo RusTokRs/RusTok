@@ -655,7 +655,10 @@ impl BuyerCartController {
             .start_add(
                 &scope,
                 generation,
-                BuyerSku { product_id, variant_id },
+                BuyerSku {
+                    product_id,
+                    variant_id,
+                },
                 context,
                 locale,
             )

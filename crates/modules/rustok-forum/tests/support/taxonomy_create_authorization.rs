@@ -240,7 +240,7 @@ async fn create_commands_with_and_without_context_retain_selected_transaction_be
         "en",
         "create-denied",
     );
-    let bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
+    let bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
     let topics = rustok_forum::TopicService::new(db.clone(), bus.clone())

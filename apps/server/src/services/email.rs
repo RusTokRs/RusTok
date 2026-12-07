@@ -842,10 +842,10 @@ where
         // Include future construction in the panic boundary: FnOnce itself
         // can panic before returning the asynchronous operation.
         let result = AssertUnwindSafe(async move {
-            if let Some(credential) = credential {
-                if !recovery_email_admitted(&db, credential).await {
-                    return None;
-                }
+            if let Some(credential) = credential
+                && !recovery_email_admitted(&db, credential).await
+            {
+                return None;
             }
             Some(future_factory().await)
         })
@@ -1099,7 +1099,6 @@ pub fn email_service_from_ctx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::tenants;
 
     #[test]
     fn email_verification_url_uses_configured_origin_and_tenant_slug() {
@@ -1644,7 +1643,9 @@ mod tests {
 
         let (late_tx, late_rx) = tokio::sync::oneshot::channel::<()>();
         spawn_auth_email_task(&ctx, "late_send", move || async move {
-            let _ = late_tx.send(());
+            if late_tx.send(()).is_err() {
+                tracing::debug!("late auth email receiver already closed");
+            }
             Ok(())
         })
         .await
@@ -1676,7 +1677,7 @@ mod tests {
             std::future::pending::<std::result::Result<(), EmailError>>()
         });
         handle.abort();
-        let _ = handle.await;
+        drop(handle.await);
         drain_auth_email_tasks(&ctx).await;
         let registry = ctx
             .shared_get::<Arc<AuthEmailTaskRegistry>>()

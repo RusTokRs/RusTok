@@ -1,9 +1,10 @@
 use std::{collections::HashMap, future::Future};
 
 use rustok_api::{PortError, TenantLocale};
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
 use rustok_events::DomainEvent;
-use rustok_outbox::{TransactionalEventBus, idempotency};
+use rustok_outbox_storage::idempotency;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set, TransactionTrait, sea_query::ExprTrait,

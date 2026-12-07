@@ -44,6 +44,10 @@ use tokio::{
 
 mod control;
 mod cutover;
+#[cfg(feature = "iggy")]
+mod session;
+#[cfg(feature = "iggy")]
+pub use session::{BrokerMessage, BrokerPartitionPosition, BrokerSession, BrokerTopicReader};
 pub mod module;
 pub use module::IggyConnectorModule;
 #[cfg(feature = "migrations")]
@@ -360,6 +364,18 @@ impl Default for ConnectorConfig {
     }
 }
 
+/// Connects using the deployment's selected broker mode.
+pub async fn connect_broker(
+    config: &ConnectorConfig,
+) -> Result<Arc<dyn IggyConnector>, ConnectorError> {
+    let connector: Arc<dyn IggyConnector> = match config.mode {
+        ConnectorMode::External => Arc::new(ExternalConnector::new()),
+        ConnectorMode::Bundled => Arc::new(BundledConnector::new()),
+    };
+    connector.connect(config).await?;
+    Ok(connector)
+}
+
 /// Request for publishing a message to Iggy
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublishRequest {
@@ -511,6 +527,29 @@ pub trait IggyConnector: Send + Sync + 'static {
     ) -> Result<ConsumerGroupBoundary, ConnectorError> {
         Err(ConnectorError::Config(format!(
             "consumer cutover is unavailable for {stream}/{topic} ({group})"
+        )))
+    }
+
+    /// Observes a drain boundary while consumers may still hold membership.
+    async fn observe_drain_group(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "drain observation is unavailable for {stream}/{topic} ({group})"
+        )))
+    }
+
+    /// Lists the durable groups on an admitted topic for a drain observation.
+    async fn list_groups(
+        &self,
+        stream: &str,
+        topic: &str,
+    ) -> Result<BTreeMap<String, u32>, ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "consumer group inventory is unavailable for {stream}/{topic}"
         )))
     }
 
@@ -1299,6 +1338,7 @@ impl ExternalConnector {
     async fn create_and_connect(
         config: &ExternalConnectorConfig,
     ) -> Result<IggyClient, ConnectorError> {
+        const ADDRESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
         let connection_strings = Self::connection_strings(config)?;
         let mut failures = Vec::new();
 
@@ -1312,9 +1352,12 @@ impl ExternalConnector {
                 }
             };
 
-            match client.connect().await {
-                Ok(()) => return Ok(client),
-                Err(error) => failures.push(format!("{address}: {error}")),
+            // The SDK can retry the first endpoint indefinitely. Bound initial
+            // admission here so a failed address cannot starve the next one.
+            match timeout(ADDRESS_CONNECT_TIMEOUT, client.connect()).await {
+                Ok(Ok(())) => return Ok(client),
+                Ok(Err(error)) => failures.push(format!("{address}: {error}")),
+                Err(_) => failures.push(format!("{address}: connection attempt timed out")),
             }
         }
 
@@ -1721,6 +1764,25 @@ impl IggyConnector for ExternalConnector {
     }
 
     #[cfg(feature = "iggy")]
+    async fn observe_drain_group(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.observe_drain_boundary(stream, topic, group).await
+    }
+
+    #[cfg(feature = "iggy")]
+    async fn list_groups(
+        &self,
+        stream: &str,
+        topic: &str,
+    ) -> Result<BTreeMap<String, u32>, ConnectorError> {
+        self.list_admitted_groups(stream, topic).await
+    }
+
+    #[cfg(feature = "iggy")]
     async fn initialize_group_boundary(
         &self,
         boundary: &ConsumerGroupBoundary,
@@ -1952,7 +2014,7 @@ impl BundledConnector {
         }
     }
 
-    #[cfg(any(test, all(feature = "iggy", not(target_os = "windows"))))]
+    #[cfg(any(test, feature = "iggy"))]
     fn bundled_address(config: &ConnectorConfig) -> Result<String, ConnectorError> {
         if config.external.protocol != "tcp" {
             return Err(ConnectorError::Config(
@@ -2254,6 +2316,25 @@ impl IggyConnector for BundledConnector {
         self.external
             .capture_group_boundary(stream, topic, group)
             .await
+    }
+
+    async fn observe_drain_group(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.external
+            .observe_drain_group(stream, topic, group)
+            .await
+    }
+
+    async fn list_groups(
+        &self,
+        stream: &str,
+        topic: &str,
+    ) -> Result<BTreeMap<String, u32>, ConnectorError> {
+        self.external.list_groups(stream, topic).await
     }
 
     async fn initialize_group_boundary(

@@ -107,13 +107,13 @@ test('rejects moving reindex outside update transaction', () => {
       'pub async fn update_tag(',
       'pub async fn delete_tag(',
       (section) => section.replace(
-        'publish_blog_reindex_in_tx(&txn, tenant_id, security.user_id).await?;',
+        'publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)',
         '/* reindex omitted */',
       ),
     );
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /update_tag.*publish_blog_reindex/s);
+  assert.match(result.stderr, /update_tag.*publish_tag_post_refreshes/s);
 });
 
 test('rejects weakening Taxonomy module-scope recheck', () => {

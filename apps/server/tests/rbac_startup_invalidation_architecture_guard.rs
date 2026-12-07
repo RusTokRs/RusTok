@@ -17,6 +17,8 @@ fn source(relative: &str) -> String {
 #[test]
 fn durable_generation_watchdog_and_rbac_listener_start_before_superadmin_reconciliation() {
     let bootstrap = source("apps/server/src/services/server_bootstrap.rs");
+    let host = source("apps/server/src/host.rs");
+    let runtime = source("apps/server/src/services/app_runtime.rs");
     let watchdog = bootstrap
         .find("start_rbac_invalidation_generation_watchdog(runtime_ctx).await?;")
         .expect("server bootstrap must start durable RBAC generation reconciliation");
@@ -26,13 +28,27 @@ fn durable_generation_watchdog_and_rbac_listener_start_before_superadmin_reconci
     let listener = bootstrap
         .find("start_rbac_cache_invalidation_listener(runtime_ctx, cache).await?;")
         .expect("server bootstrap must start RBAC invalidation");
-    let superadmin = bootstrap
-        .find("ensure_default_superadmin(runtime_ctx).await")
-        .expect("server bootstrap must reconcile the default superadmin");
+    let context = host
+        .find("initialize_server_context(")
+        .expect("server host must initialize the context before runtime bootstrap");
+    let router = host
+        .find("bootstrap_application_router(")
+        .expect("server host must bootstrap the application router");
+    let events = runtime
+        .find("build_event_runtime(&runtime_ctx).await?;")
+        .expect("application bootstrap must select the Events runtime");
+    let journal = runtime
+        .find("admit_iggy_journal_for_bootstrap(&runtime_ctx, &events, &stop)")
+        .expect("application bootstrap must admit the WAL journal before writing");
+    let superadmin = runtime
+        .find("ensure_default_superadmin(&runtime_ctx, &auth_config)")
+        .expect("application bootstrap must reconcile the default superadmin");
 
     assert!(watchdog < cache_init);
     assert!(cache_init < listener);
-    assert!(listener < superadmin);
+    assert!(context < router);
+    assert!(events < journal);
+    assert!(journal < superadmin);
 }
 
 #[test]

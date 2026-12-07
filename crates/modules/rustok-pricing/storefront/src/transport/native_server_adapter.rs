@@ -288,7 +288,7 @@ async fn storefront_pricing_native(
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
         use rustok_channel::ChannelService;
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_pricing::{
             PriceResolutionContext, ResolveProductPricesRequest,
             StorefrontProductPricingListRequest, StorefrontProductPricingProjectionRequest,
@@ -482,7 +482,9 @@ async fn storefront_pricing_native(
                 .read_storefront_product_pricing_projection(
                     detail_context,
                     StorefrontProductPricingProjectionRequest {
-                        subject: rustok_product::StorefrontProductProjectionSubject::Handle { handle },
+                        subject: rustok_product::StorefrontProductProjectionSubject::Handle {
+                            handle,
+                        },
                         fallback_locale: Some(tenant.default_locale.clone()),
                         public_channel_id: selected_channel_id,
                         public_channel_slug: selected_channel_slug.clone(),

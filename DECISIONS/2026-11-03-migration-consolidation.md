@@ -251,6 +251,10 @@ time of bootstrap for the following singleton rows in `public`:
 
 - Channel's `channel_resolution_invalidation_state` and RBAC's
   `rbac_invalidation_state` start at generation zero for their respective scopes.
+  The verifier includes subsequent advances declared by the applied history.
+  PostgreSQL counts six statements in Channel's lifecycle repair even when
+  the affected tables are empty. RBAC's artifact-grant and static-relation
+  guard migrations each advance the permissions generation by one.
 - Flex's `flex_field_definition_cache_generation` starts at generation zero for
   its singleton key.
 - Modules' `module_artifact_node_reconciliation_state`,
@@ -262,7 +266,7 @@ time of bootstrap for the following singleton rows in `public`:
 
 The fresh verifier may accept different timestamps for those exact fields when
 both observations contain one row with the expected key, exact column layout
-and types, and all expected non-clock values. Each timestamp must be finite and
+and types, and identical expected non-clock values. Each timestamp must be finite and
 fall within that side's PostgreSQL-measured install window. Any invalid observed
 bootstrap row fails even when both sides produced the same row. The report
 retains both raw snapshot digests and identifies each accepted clock difference.

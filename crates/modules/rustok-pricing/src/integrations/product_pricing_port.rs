@@ -3,9 +3,9 @@
 //! Provides transactional price authoring/cleanup and catalog price projections without
 //! exposing private Pricing persistence entities or table structures to Product.
 use rust_decimal::Decimal;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::ValidateEvent;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 
 use async_trait::async_trait;
 use rustok_commerce_foundation::CommerceError as PricingError;

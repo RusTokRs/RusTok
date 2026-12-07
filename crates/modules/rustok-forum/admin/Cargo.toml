@@ -29,7 +29,6 @@ ssr = [
   "rustok-api/server",
   "dep:rustok-core",
   "dep:rustok-forum",
-  "dep:rustok-outbox",
   "dep:uuid",
 ]
 
@@ -46,7 +45,6 @@ rustok-graphql.workspace = true
 rustok-api = { workspace = true, default-features = false }
 rustok-core = { workspace = true, optional = true }
 rustok-forum = { path = "..", optional = true }
-rustok-outbox = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 rustok-ui-i18n.workspace = true

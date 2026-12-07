@@ -6,6 +6,7 @@ const read = (path) => readFileSync(path, 'utf8');
 const service = read('crates/modules/rustok-content/src/services/content_orchestration_service.rs');
 const routeResolver = read('crates/modules/rustok-content-orchestration/src/route_resolver.rs');
 const routePort = read('crates/modules/rustok-content/src/services/canonical_route_resolver.rs');
+const blogOrchestration = read('crates/modules/rustok-blog/src/services/orchestration.rs');
 const blogRoutesMigration = read('crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs');
 const forumRoutesMigration = read('crates/modules/rustok-forum/src/migrations/m20261008_000037_create_forum_topic_routes.rs');
 const serverWiring = [
@@ -129,12 +130,19 @@ check(
   includesAll(productionBridge, [
     'BlogPostRouteOwner',
     'ForumTopicRouteOwner',
-    'remove_post_routes_in_tx(',
+    'delete_demoted_post_in_tx(',
     'remove_redirects_to_target_in_tx(',
     'purge_topic_canonical_in_tx(',
     'record_redirect_in_tx(',
     'redirect_source_route_in_tx(',
     'release_slug_route_in_tx(',
+  ]) && includesAll(between(
+    blogOrchestration,
+    'pub async fn delete_demoted_post_in_tx(',
+    'let deleted = blog_post::Entity::delete_many()',
+  ), [
+    'BlogPostRouteOwner::new(',
+    '.remove_post_routes_in_tx(txn,',
   ]),
   'conversion bridges must move routes through BlogPostRouteOwner / ForumTopicRouteOwner',
 );

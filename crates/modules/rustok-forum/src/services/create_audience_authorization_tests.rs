@@ -1,5 +1,4 @@
 //! `require_in_tx` must enforce denial itself, not return an unchecked preview.
-use crate as forum_under_test;
 use crate::entities::*;
 use crate::{
     ForumError, ForumReplyCreateAudienceAuthorizationService,
@@ -14,11 +13,8 @@ use sea_orm::{
 use std::sync::Arc;
 use uuid::Uuid;
 
-#[path = "../../tests/support/audience_schema.rs"]
-mod audience_schema;
-#[path = "../../tests/support/taxonomy_reads.rs"]
-mod taxonomy_reads;
-use taxonomy_reads::TestTaxonomy;
+use super::test_audience_schema as audience_schema;
+use super::test_taxonomy_reads::TestTaxonomy;
 
 async fn fixture() -> (DatabaseConnection, TestTaxonomy, forum_topic::Model) {
     let (db, tenant, category, topic_id) = audience_schema::fixture().await;

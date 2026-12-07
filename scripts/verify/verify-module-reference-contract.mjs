@@ -1002,7 +1002,7 @@ requireAll("crates/modules/rustok-taxonomy/src/owner_read.rs", [
 requireAllSource("crates/modules/rustok-blog/src/services/tag.rs", tagServiceSource, [
   "enforce_scope(&security, Resource::Tags, Action::Create)?;",
   ".create_tag_in_tx(",
-  "publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)",
+  "publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)",
 ]);
 forbidSource("crates/modules/rustok-blog/src/services/tag.rs", tagServiceSource, [
   "CreateTaxonomyTermInput",

@@ -22,7 +22,9 @@ const files = [
   'crates/modules/rustok-search/tests/blog_projection_postgres_test.rs',
   'crates/modules/rustok-search/contracts/evidence/search-blog-projection-postgres-harness.json',
   'crates/modules/rustok-blog/docs/implementation-plan-slice-103.md',
-  'crates/modules/rustok-blog/docs/implementation-plan-current.md',
+  'crates/modules/rustok-blog/docs/README.md',
+  'crates/modules/rustok-taxonomy/docs/README.md',
+  'crates/modules/rustok-forum/src/search_projection.rs',
 ];
 function absolute(root, relativePath) { return path.join(root, relativePath); }
 function write(root, relativePath, content) {

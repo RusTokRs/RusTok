@@ -314,10 +314,9 @@ Platform capabilities are structured into modular crates defined in [`modules.to
 ## Quick Start
 
 ### Prerequisites
-- **Rust Toolchain** (specified in `rust-toolchain.toml`)
-- **PostgreSQL 16+**
-- **Node.js** or **Bun** (for Next.js hosts)
-- **Trunk** (for Leptos hosts)
+
+The Compose quick start uses Docker Compose, Python 3.9+, OpenSSL, and `curl`.
+For a native setup, see the [local bootstrap guide](docs/guides/quickstart.md#bootstrap-without-docker-compose).
 
 ### Local Stack Launch
 
@@ -342,15 +341,15 @@ delete security state to make it start. Retained HS256 state requires the
 authenticated conversion described in the
 [RS256-only decision](DECISIONS/2026-11-25-rs256-only-jwt.md).
 
-Default local endpoints:
+The default Compose profile runs PostgreSQL and the server with the embedded
+Leptos admin and storefront. Use `./scripts/dev-start.sh start full-dev` to
+start the additional development clients.
 
 | Surface | URL |
 |---|---|
 | **Backend API (Axum / GraphQL / REST)** | `http://localhost:5150` |
-| **Leptos Admin** | `http://localhost:3001` |
-| **Leptos Storefront** | `http://localhost:3101` |
-| **Next.js Admin** | `http://localhost:3000` |
-| **Next.js Storefront** | `http://localhost:3100` |
+| **Leptos Admin** | `http://localhost:5150/admin` |
+| **Leptos Storefront** | `http://localhost:5150` |
 
 ### Verification & Testing Commands
 

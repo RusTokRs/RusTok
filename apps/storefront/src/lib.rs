@@ -725,8 +725,15 @@ async fn render_module_page_response(
         // This navigation state pins a Product UUID; handle-based SEO must not
         // redirect it to, or attach canonical metadata from, another Product.
         let mut response = policy_document_response(
-            render_module_page_with_nonce(locale, route_segment, query_params, None, csp_nonce, None)
-                .await,
+            render_module_page_with_nonce(
+                locale,
+                route_segment,
+                query_params,
+                None,
+                csp_nonce,
+                None,
+            )
+            .await,
             locale,
             csp_nonce,
         );
@@ -1423,6 +1430,7 @@ mod tests {
                         email: "buyer@example.test".into(),
                         name: None,
                         role: "customer".into(),
+                        email_verification_required: false,
                         permissions: vec![],
                     }),
                 });

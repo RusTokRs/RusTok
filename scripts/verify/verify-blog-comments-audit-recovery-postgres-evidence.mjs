@@ -95,7 +95,7 @@ forbidAll('PostgreSQL evidence harness', harness, [
   'ServerRuntimeContext',
   'start_comments_tcp_listener_if_enabled',
   'start_comments_tcp_delegation_schedule_audit_handoff_worker_if_enabled',
-  'RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter',
+  'CommentsScheduleAuditEventWriter',
   'sys_events',
   'axum::',
   'async_graphql',

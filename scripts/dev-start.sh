@@ -2,20 +2,8 @@
 # ============================================================================
 # RusToK Development Stack Startup Script
 # ============================================================================
-# This script starts all development services:
-# - PostgreSQL database
-# - RusToK Axum server
-# - Next.js admin panel (port 3000)
-# - Leptos admin panel (port 3001)
-# - Next.js storefront (port 3100)
-# - Leptos storefront (port 3101)
-#
-# Usage:
-#   ./scripts/dev-start.sh              # Start all services
-#   ./scripts/dev-start.sh --profile admin    # Start only admin services
-#   ./scripts/dev-start.sh --stop       # Stop all services
-#   ./scripts/dev-start.sh --restart    # Restart all services
-#   ./scripts/dev-start.sh --logs       # Follow logs
+# The default profile serves the embedded Leptos admin and storefront from
+# the RusToK server. Run with --help to see the additional client profiles.
 
 set -e
 
@@ -29,6 +17,7 @@ NC='\033[0m' # No Color
 # Project root directory
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$PROJECT_ROOT"
+DEFAULT_PROFILE=server
 
 # ============================================================================
 # Helper functions
@@ -114,10 +103,29 @@ PY
     export RUSTOK_DEV_JWT_KEYRING_DIR="$directory"
 }
 
-# Start services
+validate_profile() {
+    case "$1" in
+        server|full-dev|admin|storefront) return 0 ;;
+        *)
+            print_error "Unknown development profile '$1'. Use server, full-dev, admin, or storefront." >&2
+            return 1
+            ;;
+    esac
+}
+
 start_services() {
-    local profile=${1:-full-dev}
-    
+    local profile=${1:-$DEFAULT_PROFILE}
+    local services=()
+    validate_profile "$profile" || return 1
+    if ! command -v curl > /dev/null; then
+        print_error "curl is required to check server readiness." >&2
+        return 1
+    fi
+
+    if [ "$profile" = server ]; then
+        services=(server)
+    fi
+
     print_header "Starting RusToK Development Stack (profile: $profile)"
     
     check_jwt_keyring || return 1
@@ -129,11 +137,11 @@ start_services() {
         -f docker-compose.yml \
         -f docker-compose.full-dev.yml \
         --profile "$profile" \
-        up -d --build
+        up -d --build "${services[@]}"
     
+    wait_for_health || return 1
     print_success "Services started!"
-    print_service_urls
-    wait_for_health
+    print_service_urls "$profile"
 }
 
 # Stop services
@@ -143,38 +151,36 @@ stop_services() {
     docker compose \
         -f docker-compose.yml \
         -f docker-compose.full-dev.yml \
+        --profile full-dev \
         down
     
-    print_success "All services stopped"
+    print_success "Development services stopped"
 }
 
 # Restart services
 restart_services() {
+    local profile=${1:-$DEFAULT_PROFILE}
+    validate_profile "$profile" || return 1
     check_jwt_keyring || return 1
     stop_services
     sleep 2
-    start_services "$@"
+    start_services "$profile"
 }
 
 # Show logs
 show_logs() {
     local service=${1:-}
     
-    if [ -z "$service" ]; then
-        docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.full-dev.yml \
-            logs -f
-    else
-        docker compose \
-            -f docker-compose.yml \
-            -f docker-compose.full-dev.yml \
-            logs -f "$service"
-    fi
+    docker compose \
+        -f docker-compose.yml \
+        -f docker-compose.full-dev.yml \
+        --profile full-dev \
+        logs -f ${service:+"$service"}
 }
 
 # Print service URLs
 print_service_urls() {
+    local profile=$1
     echo ""
     print_header "Service URLs"
     echo -e "${GREEN}Backend:${NC}"
@@ -183,39 +189,40 @@ print_service_urls() {
     echo -e "  Health Check:      ${BLUE}http://localhost:5150/health${NC}"
     echo ""
     echo -e "${GREEN}Admin Panels:${NC}"
-    echo -e "  Next.js Admin:     ${BLUE}http://localhost:3000${NC}"
-    echo -e "  Leptos Admin:      ${BLUE}http://localhost:3001${NC}"
+    echo -e "  Leptos Admin:      ${BLUE}http://localhost:5150/admin${NC}"
+    case "$profile" in
+        full-dev|admin)
+            echo -e "  Next.js Admin:     ${BLUE}http://localhost:3000${NC}"
+            echo -e "  Leptos Admin CSR:  ${BLUE}http://localhost:3001${NC}"
+            ;;
+    esac
     echo ""
     echo -e "${GREEN}Storefronts:${NC}"
-    echo -e "  Next.js Storefront: ${BLUE}http://localhost:3100${NC}"
-    echo -e "  Leptos Storefront:  ${BLUE}embedded in server at http://localhost:5150${NC}"
+    echo -e "  Leptos Storefront:  ${BLUE}http://localhost:5150${NC}"
+    case "$profile" in
+        full-dev|storefront)
+            echo -e "  Next.js Storefront: ${BLUE}http://localhost:3100${NC}"
+            ;;
+    esac
     echo ""
     echo -e "${GREEN}Database:${NC}"
     echo -e "  PostgreSQL:        ${BLUE}localhost:5432${NC}"
     echo -e "  Database:          ${BLUE}rustok_dev${NC}"
     echo -e "  User:              ${BLUE}rustok${NC}"
     echo ""
-    echo -e "${YELLOW}Default Admin Credentials (dev only):${NC}"
-    echo -e "  Email:             ${BLUE}admin@local${NC}"
-    echo -e "  Password:          ${BLUE}admin12345${NC}"
+    print_info "For a fresh database, see SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD under server.environment in docker-compose.full-dev.yml."
     echo ""
 }
 
-# Wait for services to be healthy
+# Wait for the server to be healthy
 wait_for_health() {
-    print_info "Waiting for services to be healthy..."
-    
-    local max_attempts=30
-    local attempt=0
-    
-    while [ $attempt -lt $max_attempts ]; do
-        if curl -sf http://localhost:5150/health > /dev/null 2>&1; then
-            print_success "Server is healthy!"
+    print_info "Waiting for the server health check. A first build can take several minutes."
+
+    local deadline=$((SECONDS + 900))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        if curl --fail --silent --max-time 2 http://localhost:5150/health > /dev/null 2>&1; then
             return 0
         fi
-        
-        attempt=$((attempt + 1))
-        echo -n "."
         sleep 2
     done
     
@@ -229,6 +236,7 @@ show_status() {
     docker compose \
         -f docker-compose.yml \
         -f docker-compose.full-dev.yml \
+        --profile full-dev \
         ps
 }
 
@@ -238,13 +246,13 @@ show_status() {
 
 case "${1:-start}" in
     start)
-        start_services "${2:-full-dev}"
+        start_services "${2:-$DEFAULT_PROFILE}"
         ;;
     stop)
         stop_services
         ;;
     restart)
-        restart_services "${2:-full-dev}"
+        restart_services "${2:-$DEFAULT_PROFILE}"
         ;;
     logs)
         show_logs "${2:-}"
@@ -253,13 +261,17 @@ case "${1:-start}" in
         show_status
         ;;
     --profile)
+        if [ "$#" -ne 2 ] || [ -z "$2" ]; then
+            print_error "--profile requires a development profile name." >&2
+            exit 1
+        fi
         start_services "$2"
         ;;
     --stop)
         stop_services
         ;;
     --restart)
-        restart_services "${2:-full-dev}"
+        restart_services "${2:-$DEFAULT_PROFILE}"
         ;;
     --logs)
         show_logs "${2:-}"
@@ -271,7 +283,7 @@ case "${1:-start}" in
         echo "Usage: $0 [command] [options]"
         echo ""
         echo "Commands:"
-        echo "  start [profile]    Start all services (default profile: full-dev)"
+        echo "  start [profile]    Start the selected development profile (default: $DEFAULT_PROFILE)"
         echo "  stop               Stop all services"
         echo "  restart [profile]  Restart all services"
         echo "  logs [service]     Follow logs (all services or specific service)"
@@ -281,16 +293,16 @@ case "${1:-start}" in
         echo "Set RUSTOK_DEV_JWT_KEYRING_DIR in the shell for a non-default directory."
         echo ""
         echo "Profiles:"
-        echo "  full-dev           All services (default)"
-        echo "  admin              Only admin panels + server + db"
-        echo "  storefront         Only storefronts + server + db"
-        echo "  server             Only server + db"
+        echo "  server             PostgreSQL and server with embedded Leptos UI"
+        echo "  full-dev           Server profile plus standalone admin panels and Next.js storefront"
+        echo "  admin              Server profile plus standalone admin panels"
+        echo "  storefront         Server profile plus Next.js storefront"
         echo ""
         echo "Examples:"
-        echo "  $0 start                  # Start all services"
-        echo "  $0 start admin            # Start only admin services"
+        echo "  $0 start                  # Start with embedded Leptos UI"
+        echo "  $0 start full-dev         # Start the additional clients too"
         echo "  $0 logs server            # Follow server logs"
-        echo "  $0 restart                # Restart all services"
+        echo "  $0 restart                # Restart with embedded Leptos UI"
         echo "  $0 stop                   # Stop all services"
         ;;
     *)

@@ -552,10 +552,10 @@ PostgreSQL baseline. Storefront and admin consumers would continue to use
 normalized Search contracts and canonical owner routes. A provider host, isolated
 storage, event replay and mounted remote consumer execution remain open.
 
-Meilisearch, Typesense, and Algolia remain connector implementations inside the
-Search service. They receive canonical `SearchQuery` and document inputs and
-return normalized `SearchResult` and suggestion DTOs. Connector results must pass
-through Search-owned mapping before transport serialization.
+Potential connectors such as Meilisearch, Typesense or Algolia belong inside
+the Search service. A selected connector receives canonical `SearchQuery` and
+document inputs and returns normalized `SearchResult` and suggestion DTOs.
+Connector results pass through Search-owned mapping before transport serialization.
 
 `rustok-index` remains a separate ingestion/read-model owner. Query-time reads of
 index-owned category and attribute tables should move to Search-owned denormalized
@@ -661,9 +661,17 @@ rebuild behavior through replayable event transport.
    module-disable cleanup, and category reindex results.
 8. **Execute live provider evidence.** Run query and suggestion providers under
    deadline, error, locale, tenant, channel, ranking, and catalog-filter conditions.
-9. **Add external engines only as adapters.** Meilisearch, Typesense, or Algolia
-   connectors must not bypass Search ports, owner URL mapping, or PostgreSQL
-   baseline selection.
+9. **Qualify a connector only for a measured search need.** Compare the embedded
+   PostgreSQL baseline against a named consumer's latency, corpus size or
+   relevance requirement. Select one external engine only if the baseline
+   misses that requirement. Prove tenant/channel/locale and audience scope,
+   canonical result URLs, deletes, replay, rebuild, outage behavior and a
+   measured improvement through the Search owner contract.
+10. **Evaluate semantic search for a named discovery flow.** Require a set of
+    real queries and relevance judgments. Compare against lexical ranking and
+    coordinate embedding generation with the existing AI retrieval owner.
+    Require evidence that tenant and audience enforcement applies to results,
+    counts and snippets. Keep one Search-owned public query path.
 
 ## Owner table search
 

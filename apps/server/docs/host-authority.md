@@ -79,6 +79,14 @@ logs, issue comments, GraphQL variables, URLs or browser storage.
   matching the routed tenant because encrypted connector secrets are still
   stored under that tenant owner. The mutation audit actor remains the host
   operator from the dedicated credential.
+- For browser access, an operator ingress can independently authenticate the
+  operator and attach their host credential from its secret manager. Strip any
+  client-supplied value before attaching that credential. For Next.js, attach
+  the header to the same-origin `/api/rustok/graphql` request. The gateway
+  forwards it only after admitting an authenticated RusToK session. For the
+  embedded Leptos browser bundle, attach it to `/api/graphql`. For native
+  Leptos server functions, attach it to the admin page and `/api/fn` requests.
+  Keep the ordinary tenant session for both clients.
 - MCP scaffold apply writes into the process-wide host workspace and therefore
   requires `manage` authority in addition to the tenant-scoped `mcp:manage`
   permission. A tenant administrator or tenant-bound MCP client cannot write

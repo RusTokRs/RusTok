@@ -51,7 +51,11 @@ impl GqlBrand {
         match tokio::time::timeout(LOGO_READ_TIMEOUT, async {
             // This semaphore is never closed. Keep the permit until the port call settles.
             let _permit = LOGO_READS.acquire().await.ok()?;
-            Some(provider.get_public_image_asset(context, media_id, None).await)
+            Some(
+                provider
+                    .get_public_image_asset(context, media_id, None)
+                    .await,
+            )
         })
         .await
         {
@@ -71,7 +75,9 @@ fn public_brand_logo(
     image: MediaPublicImageAsset,
 ) -> Option<GqlBrandLogoImage> {
     let url = rustok_brand::brand_logo_public_url(tenant_id, media_id, &image)?;
-    Some(GqlBrandLogoImage { url: url.to_owned() })
+    Some(GqlBrandLogoImage {
+        url: url.to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -99,7 +105,13 @@ mod tests {
                 metadata: serde_json::json!({}),
                 created_at: chrono::Utc::now(),
             },
-            descriptor: MediaImageDescriptor::from_parts(url, None, None, None, Some("image/png".into())),
+            descriptor: MediaImageDescriptor::from_parts(
+                url,
+                None,
+                None,
+                None,
+                Some("image/png".into()),
+            ),
         }
     }
 
@@ -107,7 +119,10 @@ mod tests {
     fn brand_logo_requires_the_exact_tenant_asset_and_public_image_descriptor() {
         let tenant = Uuid::new_v4();
         let id = Uuid::new_v4();
-        for url in ["/api/media/public/images/owner-path", "https://cdn.example/logo.png"] {
+        for url in [
+            "/api/media/public/images/owner-path",
+            "https://cdn.example/logo.png",
+        ] {
             let logo = public_brand_logo(tenant, id, image(tenant, id, url)).expect("owner URL");
             assert_eq!(logo.url, url);
         }

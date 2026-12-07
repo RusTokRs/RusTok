@@ -26,7 +26,10 @@ pub struct BrandService {
 
 impl BrandService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db, logo_provider: None }
+        Self {
+            db,
+            logo_provider: None,
+        }
     }
 
     pub fn with_logo_provider(mut self, provider: Option<MediaPublicImageProvider>) -> Self {
@@ -39,23 +42,31 @@ impl BrandService {
         if media_id.is_nil() {
             return Err(BrandError::InvalidLogo);
         }
-        let provider = self.logo_provider.as_ref().ok_or(BrandError::LogoUnavailable)?.port();
+        let provider = self
+            .logo_provider
+            .as_ref()
+            .ok_or(BrandError::LogoUnavailable)?
+            .port();
         let timeout = Duration::from_secs(2);
         let context = PortContext::new(
             tenant_id.to_string(),
             PortActor::service("brand-logo-validation"),
             "und",
             Uuid::new_v4().to_string(),
-        ).with_deadline(timeout);
-        let asset = tokio::time::timeout(timeout, provider.get_public_image_asset(context, media_id, None))
-            .await
-            .map_err(|_| BrandError::LogoUnavailable)?
-            .map_err(|error| match error.kind {
-                PortErrorKind::NotFound | PortErrorKind::Validation | PortErrorKind::Forbidden => {
-                    BrandError::InvalidLogo
-                }
-                _ => BrandError::LogoUnavailable,
-            })?;
+        )
+        .with_deadline(timeout);
+        let asset = tokio::time::timeout(
+            timeout,
+            provider.get_public_image_asset(context, media_id, None),
+        )
+        .await
+        .map_err(|_| BrandError::LogoUnavailable)?
+        .map_err(|error| match error.kind {
+            PortErrorKind::NotFound | PortErrorKind::Validation | PortErrorKind::Forbidden => {
+                BrandError::InvalidLogo
+            }
+            _ => BrandError::LogoUnavailable,
+        })?;
         if crate::brand_logo_public_url(tenant_id, media_id, &asset).is_none() {
             return Err(BrandError::InvalidLogo);
         }

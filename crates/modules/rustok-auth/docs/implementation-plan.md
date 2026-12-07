@@ -15,6 +15,12 @@ extensions through `HostRuntimeContext`, while GraphQL and REST use the same
 typed runtime contracts. The package consumes the host effective locale and
 does not create a package-local locale fallback.
 
+The Notifications Forum mention email pilot uses the Auth-owned
+`VerifiedMailboxReader` for an exact, uncached tenant and user lookup. The
+read returns the currently verified address only for an active account in an
+active tenant. The remaining production composition is tracked in the
+[Notifications delivery plan](../../rustok-notifications/docs/implementation-plan.md#first-external-delivery-channel).
+
 The shared client lifecycle is now owned by `rustok-auth/ui` (`rustok-auth-ui`):
 `core`/`model` are framework-neutral, `transport` owns native and GraphQL/cookie
 adapters, and `ui::leptos` binds one provider for admin and storefront. The server-heavy backend
@@ -544,6 +550,21 @@ classifier and fail-closed regressions are authored but unrun. Run
 `cargo test -p rustok-auth --features graphql --lib graphql::rate_limit` and the
 host GraphQL integration checks before release. Compilation and the remediation
 gate are pending maintainer verification.
+
+## External identity sign-in
+
+- [ ] Revisit inbound sign-in when a storefront or workplace deployment names
+  its first external identity provider. Start with one provider. Review account
+  linking and provisioning in an Auth ADR under the existing
+  [tenant admission contract](../../../../DECISIONS/2026-11-28-auth-session-tenant-admission.md),
+  including provider identity, pre-existing accounts, explicit linking,
+  unlinking and recovery. The existing OAuth authorization server
+  continues to own authorization for third-party apps.
+- Verification for the selected provider includes first sign-in, returning
+  sign-in, a pre-existing local account with the same email, disabled-tenant
+  admission, replay and unavailable-provider behavior. Run the published
+  browser flow in Next.js and Leptos before advertising it. Add further provider
+  adapters from deployment demand.
 
 ## Verification
 

@@ -22,9 +22,11 @@ use rustok_iggy_connector::{
     SubscriberMessage,
 };
 use rustok_social_graph::index_consumer::{
-    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
+    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
+    SocialGraphIndexConsumer, SocialGraphIndexConsumerError, SocialGraphIndexDlqPublishOutcome,
     SocialGraphIndexProcessOutcome,
 };
+use rustok_social_graph::index_dlq_receipt::SocialGraphIndexDlqReceiptState;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
 use tokio::time::timeout;
@@ -172,18 +174,7 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
         .db
         .execute_unprepared(&format!("INSERT INTO tenants(id) VALUES ('{tenant}')"))
         .await?;
-    let envelope = ContractEventEnvelope::new(
-        tenant,
-        None,
-        SocialGraphRelationEvent::RelationStateChanged {
-            relation_id: Uuid::new_v4(),
-            source_user_id: Uuid::new_v4(),
-            target_user_id: Uuid::new_v4(),
-            relation_kind: "follow".into(),
-            active: true,
-            revision: 1,
-        },
-    )?;
+    let envelope = follow_change(tenant)?;
     let broker = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
     let consumer =
         SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
@@ -226,10 +217,74 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
             .copied(),
         second.offset()
     );
-    assert!(!schema.has_table("sys_events").await?);
+
+    let poison_envelope = follow_change(tenant)?;
+    broker.publish_contract(poison_envelope.clone()).await?;
+    let poison = timeout(RECEIVE_TIMEOUT, reopened.receive_next())
+        .await??
+        .ok_or_else(|| invalid_data("expected the relation selected for dead lettering"))?;
+    assert_eq!(poison.envelope.id(), poison_envelope.id());
+    let failure_code = "social_graph.index.projection_invalid";
+    assert_eq!(
+        reopened
+            .publish_consumed_to_dlq(&poison, failure_code, 1)
+            .await?,
+        SocialGraphIndexDlqPublishOutcome::Published
+    );
     reopened.shutdown().await?;
+
+    let recovered =
+        SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
+    let redelivered = timeout(RECEIVE_TIMEOUT, recovered.receive_next())
+        .await??
+        .ok_or_else(|| invalid_data("expected the unacknowledged dead-lettered relation"))?;
+    assert_eq!(redelivered.envelope.id(), poison_envelope.id());
+    assert_eq!(redelivered.offset(), poison.offset());
+    assert_eq!(
+        recovered
+            .publish_consumed_to_dlq(&redelivered, failure_code, 1)
+            .await?,
+        SocialGraphIndexDlqPublishOutcome::PreviouslyPublished
+    );
+    assert_eq!(
+        recovered.project_consumed(&redelivered).await?,
+        SocialGraphIndexProcessOutcome::DeadLettered {
+            error_code: SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
+        }
+    );
+    recovered.acknowledge_consumed(&redelivered).await?;
+    let receipt = recovered
+        .consumed_dlq_receipt(&redelivered)
+        .await?
+        .ok_or_else(|| invalid_data("expected the decoded DLQ receipt"))?;
+    assert_eq!(receipt.state, SocialGraphIndexDlqReceiptState::Acknowledged);
+    assert_eq!(
+        broker
+            .committed_group_offsets(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &redelivered.topic)
+            .await?
+            .get(&redelivered.partition)
+            .copied(),
+        redelivered.offset()
+    );
+    assert!(!schema.has_table("sys_events").await?);
+    recovered.shutdown().await?;
     broker.shutdown().await?;
     evidence.cleanup().await
+}
+
+fn follow_change(tenant: Uuid) -> TestResult<ContractEventEnvelope> {
+    Ok(ContractEventEnvelope::new(
+        tenant,
+        None,
+        SocialGraphRelationEvent::RelationStateChanged {
+            relation_id: Uuid::new_v4(),
+            source_user_id: Uuid::new_v4(),
+            target_user_id: Uuid::new_v4(),
+            relation_kind: "follow".into(),
+            active: true,
+            revision: 1,
+        },
+    )?)
 }
 
 #[tokio::test]

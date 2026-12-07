@@ -132,7 +132,7 @@ async fn setup_pricing_port_service() -> (DatabaseConnection, PricingService, Uu
         db.clone(),
         PricingService::new(
             db,
-            rustok_outbox::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+            rustok_core::events::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         ),
         tenant_id,
         variant_id,
@@ -362,7 +362,7 @@ async fn batch_bounds_and_deadline_are_checked_before_accessing_owner_storage() 
     let empty_db = Database::connect("sqlite::memory:").await.unwrap();
     let service = PricingService::new(
         empty_db,
-        rustok_outbox::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        rustok_core::events::TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
     );
     let tenant = Uuid::new_v4();
     let variant = Uuid::new_v4();

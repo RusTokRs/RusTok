@@ -300,7 +300,10 @@ pub fn CreateAppForm(
             grant_types: grant_types.get_untracked(),
             granted_permissions: granted_permissions.get_untracked(),
         });
-        if input.grant_types.iter().any(|grant| grant == "client_credentials")
+        if input
+            .grant_types
+            .iter()
+            .any(|grant| grant == "client_credentials")
             && input.granted_permissions.is_empty()
         {
             set_error.set(Some(
@@ -442,8 +445,7 @@ pub fn EditAppForm(
     let (redirect_uris, set_redirect_uris) = signal(app.redirect_uris.join("\n"));
     let (scopes, set_scopes) = signal(app.scopes.join("\n"));
     let (grant_types, set_grant_types) = signal(app.grant_types.join("\n"));
-    let (granted_permissions, set_granted_permissions) =
-        signal(app.granted_permissions.join("\n"));
+    let (granted_permissions, set_granted_permissions) = signal(app.granted_permissions.join("\n"));
     let (submitting, set_submitting) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -464,7 +466,10 @@ pub fn EditAppForm(
             grant_types.get_untracked(),
             granted_permissions.get_untracked(),
         );
-        if input.grant_types.iter().any(|grant| grant == "client_credentials")
+        if input
+            .grant_types
+            .iter()
+            .any(|grant| grant == "client_credentials")
             && input.granted_permissions.is_empty()
         {
             set_error.set(Some(
@@ -472,7 +477,6 @@ pub fn EditAppForm(
             ));
             return;
         }
-
 
         set_submitting.set(true);
         set_error.set(None);

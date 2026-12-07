@@ -34,7 +34,7 @@ fn test_cli_exit_constructors() {
 
 #[test]
 fn test_built_in_provider_contract() {
-    let provider = BuiltInProvider::default();
+    let provider = BuiltInProvider;
     let copy = provider;
     assert_eq!(provider, copy);
     let debug = format!("{provider:?}");

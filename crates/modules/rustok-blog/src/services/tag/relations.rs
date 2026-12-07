@@ -99,25 +99,60 @@ pub(super) async fn bump_posts_for_tag_relation_removal_in_tx(
     Ok(())
 }
 
+pub(crate) async fn list_tag_post_ids(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    tag_id: Uuid,
+    after: Option<Uuid>,
+    limit: u64,
+) -> Result<Vec<Uuid>, sea_orm::DbErr> {
+    let mut query = blog_post_tag::Entity::find()
+        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
+        .filter(blog_post_tag::Column::TagId.eq(tag_id));
+    if let Some(after) = after {
+        query = query.filter(blog_post_tag::Column::PostId.gt(after));
+    }
+    query
+        .select_only()
+        .column(blog_post_tag::Column::PostId)
+        .order_by_asc(blog_post_tag::Column::PostId)
+        .limit(limit)
+        .into_tuple()
+        .all(txn)
+        .await
+}
+
 #[tracing::instrument(skip(events, txn))]
-pub(crate) async fn publish_blog_reindex_in_tx(
+pub(crate) async fn publish_tag_post_refreshes_in_tx(
     events: &TransactionalEventBus,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
+    tag_id: Uuid,
     actor_id: Option<Uuid>,
 ) -> BlogResult<()> {
-    events
-        .publish_in_tx(
-            txn,
-            tenant_id,
-            actor_id,
-            DomainEvent::ReindexRequested {
-                target_type: "blog".to_string(),
-                target_id: None,
-            },
-        )
-        .await
-        .map_err(BlogError::from)
+    const BATCH_SIZE: u64 = 100;
+    let mut after = None;
+    loop {
+        let post_ids = list_tag_post_ids(txn, tenant_id, tag_id, after, BATCH_SIZE).await?;
+        for &post_id in &post_ids {
+            events
+                .publish_in_tx(
+                    txn,
+                    tenant_id,
+                    actor_id,
+                    DomainEvent::ReindexRequested {
+                        target_type: crate::services::search_projection::BLOG_SOURCE_MODULE
+                            .to_string(),
+                        target_id: Some(post_id),
+                    },
+                )
+                .await?;
+        }
+        if post_ids.len() < BATCH_SIZE as usize {
+            return Ok(());
+        }
+        after = post_ids.last().copied();
+    }
 }
 
 pub(crate) async fn sync_post_tags_in_tx(

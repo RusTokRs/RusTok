@@ -643,29 +643,29 @@ pub fn ProductEditorPage(
         });
 
     let on_variant_update_saved = Callback::new(move |saved: ProductVariant| {
-            let saved_id = saved.id.clone();
-            set_loaded_product.update(|product| {
-                if let Some(variant) = product.as_mut().and_then(|product| {
-                    product
-                        .variants
-                        .iter_mut()
-                        .find(|variant| variant.id == saved_id)
-                }) {
-                    *variant = saved.clone();
-                }
-            });
-            if variant_target_id.get_untracked().as_deref() == Some(saved_id.as_str()) {
-                select_variant_editor_target.run(Some(saved));
+        let saved_id = saved.id.clone();
+        set_loaded_product.update(|product| {
+            if let Some(variant) = product.as_mut().and_then(|product| {
+                product
+                    .variants
+                    .iter_mut()
+                    .find(|variant| variant.id == saved_id)
+            }) {
+                *variant = saved.clone();
             }
-            set_success_msg.set(Some(
-                if is_ru {
-                    "Вариант сохранён. Документ товара не отправлялся."
-                } else {
-                    "Variant saved. The Product document was not submitted."
-                }
-                .to_string(),
-            ));
         });
+        if variant_target_id.get_untracked().as_deref() == Some(saved_id.as_str()) {
+            select_variant_editor_target.run(Some(saved));
+        }
+        set_success_msg.set(Some(
+            if is_ru {
+                "Вариант сохранён. Документ товара не отправлялся."
+            } else {
+                "Variant saved. The Product document was not submitted."
+            }
+            .to_string(),
+        ));
+    });
     let delete_product_id = product_id.clone();
     let on_variant_delete_saved = Callback::new(move |variant_id: String| {
         if let Some(product_id) = delete_product_id.clone() {

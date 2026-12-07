@@ -19,6 +19,7 @@ const paths = {
   workflow: 'crates/modules/rustok-translation/src/workflow.rs',
   eventContract: 'crates/libs/rustok-events/src/translation_workflow.rs',
   position: 'crates/modules/rustok-iggy/src/position.rs',
+  session: 'crates/modules/rustok-iggy-connector/src/session.rs',
   runtimeMetrics: 'crates/libs/rustok-telemetry/src/runtime_consumer_metrics.rs',
   eventRuntime: 'apps/server/src/services/event_transport_factory.rs',
   evidence:
@@ -34,6 +35,7 @@ const observability = read(paths.observability);
 const workflow = read(paths.workflow);
 const eventContract = read(paths.eventContract);
 const position = read(paths.position);
+const session = read(paths.session);
 const runtimeMetrics = read(paths.runtimeMetrics);
 const eventRuntime = read(paths.eventRuntime);
 const evidence = JSON.parse(read(paths.evidence));
@@ -64,7 +66,7 @@ for (const marker of [
 
 for (const marker of [
   'use rustok_events::TranslationWorkflowEvent;',
-  'use rustok_outbox::TransactionalEventBus;',
+  'use rustok_core::events::TransactionalEventBus;',
   '.publish_contract_in_tx(',
   'TranslationWorkflowEvent::JobCreated',
 ]) requireText(workflow, marker, `${paths.workflow}: transactional workflow events`);
@@ -84,9 +86,12 @@ for (const marker of [
   'pub fn total_lag(&self) -> Option<u64>',
   'pub fn max_lag(&self) -> Option<u64>',
   'pub struct IggyConsumerPositionObserver {',
+  '.group_positions()',
+]) requireText(position, marker, `${paths.position}: broker position primitive`);
+for (const marker of [
   'for partition in topic.partitions',
   '.get_consumer_offset(',
-]) requireText(position, marker, `${paths.position}: broker position primitive`);
+]) requireText(session, marker, `${paths.session}: broker position primitive`);
 
 for (const marker of [
   '"rustok_runtime_consumer_lag"',
@@ -97,7 +102,7 @@ for (const marker of [
 
 for (const marker of [
   'Durable inbound consumers must reuse the exact configured connector.',
-  'ctx.shared_insert(Arc::clone(&iggy_transport));',
+  'iggy_transport_handle = Some(Arc::clone(&iggy_transport));',
 ]) requireText(eventRuntime, marker, `${paths.eventRuntime}: connector ownership`);
 
 for (const forbidden of [

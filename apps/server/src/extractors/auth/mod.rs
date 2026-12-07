@@ -4,7 +4,7 @@ use crate::models::{
     oauth_apps::{self, Entity as OAuthApps},
     oauth_consents::Entity as OAuthConsents,
     oauth_tokens::{self, Entity as OAuthTokens},
-    sessions::{self, Entity as Sessions, read_live_direct_session},
+    sessions::{Entity as Sessions, read_live_direct_session},
     tenants,
     users::{self, Entity as Users},
 };
@@ -117,10 +117,11 @@ impl HttpUserAdmission {
 
     #[cfg(test)]
     pub(crate) fn authenticated_for_test(user: CurrentUser) -> Self {
+        let tenant_context_id = Some(user.user.tenant_id);
         Self::Authenticated {
             user: std::sync::Arc::new(user),
             authorization_digest: [0_u8; 32],
-            tenant_context_id: Some(user.user.tenant_id),
+            tenant_context_id,
         }
     }
 }

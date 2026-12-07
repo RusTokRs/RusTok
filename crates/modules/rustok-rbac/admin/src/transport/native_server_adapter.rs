@@ -264,19 +264,15 @@ async fn execute_owner_mutation(
         .shared_get::<RbacModuleAvailabilityHandle>()
         .ok_or_else(|| ServerFnError::new("RBAC module availability is temporarily unavailable"))?;
 
-    let builder = Schema::build(
-        RbacQuery::default(),
-        RbacMutation::default(),
-        EmptySubscription,
-    )
-    .data(auth)
-    .data(principal)
-    .data(tenant)
-    .data(runtime.db().clone())
-    .data(authority)
-    .data(role_writer)
-    .data(module_availability)
-    .data(locale);
+    let builder = Schema::build(RbacQuery, RbacMutation, EmptySubscription)
+        .data(auth)
+        .data(principal)
+        .data(tenant)
+        .data(runtime.db().clone())
+        .data(authority)
+        .data(role_writer)
+        .data(module_availability)
+        .data(locale);
 
     let response = builder
         .finish()

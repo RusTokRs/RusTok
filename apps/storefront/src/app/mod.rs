@@ -68,8 +68,7 @@ fn StorefrontLayout(locale: String, body: AnyView) -> impl IntoView {
 fn StorefrontShellContent(locale: String) -> impl IntoView {
     let strings = locale_strings(locale.as_str());
     let enabled_modules = use_enabled_modules().get_untracked();
-    let has_products = enabled_modules.contains(&"product".to_string())
-        || enabled_modules.contains(&"commerce".to_string());
+    let has_products = enabled_modules.contains("product") || enabled_modules.contains("commerce");
     let products = if has_products {
         featured_products(locale.as_str())
     } else {

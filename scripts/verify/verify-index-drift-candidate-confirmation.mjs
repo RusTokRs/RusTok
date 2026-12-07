@@ -127,8 +127,15 @@ requireMarkers('observer', [
   'IndexDriftCandidateMaterializedObservation::Changed',
   'materialize_postgres_index_drift_candidate_confirmer(',
   'extensions.get::<SharedIndexSourceRegistry>().cloned()',
-  'extensions.get::<SharedIndexSourceAbsenceRegistry>().cloned()',
 ]);
+
+const absenceRegistryLookup =
+  /\bextensions\s*\.\s*get::<SharedIndexSourceAbsenceRegistry>\(\)\s*\.\s*cloned\(\)/;
+const optionalAbsenceRegistryBinding =
+  /\bSome\(absence\)\s*=>\s*confirmer\.with_absence_registry\(absence\),\s*None\s*=>\s*confirmer\s*,?\s*}/;
+if (!absenceRegistryLookup.test(content.observer) || !optionalAbsenceRegistryBinding.test(content.observer)) {
+  throw new Error(`${files.observer} must look up and optionally bind the source absence registry`);
+}
 
 const productionObserver = content.observer.split('\n#[cfg(test)]')[0];
 for (const forbidden of [

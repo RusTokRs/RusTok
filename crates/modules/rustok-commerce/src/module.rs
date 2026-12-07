@@ -1,10 +1,10 @@
 use async_trait::async_trait;
+#[cfg(feature = "marketplace-financial")]
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{
     MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
 };
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-#[cfg(feature = "marketplace-financial")]
-use rustok_outbox::TransactionalEventBus;
 use sea_orm_migration::MigrationTrait;
 
 #[cfg(feature = "marketplace-financial")]

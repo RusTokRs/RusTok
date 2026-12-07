@@ -35,6 +35,10 @@ pub enum InstallStep {
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[error("unknown installer state `{0}`")]
+pub struct ParseInstallStateError(pub String);
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[error("invalid installer state transition from {from:?} to {to:?}")]
 pub struct StateTransitionError {
     pub from: InstallState,
@@ -58,25 +62,6 @@ impl InstallState {
             Self::FreshInstallCleaned => "fresh_install_cleaned",
             Self::RecoveryRequired => "recovery_required",
         }
-    }
-
-    pub fn from_str(value: &str) -> Option<Self> {
-        Some(match value {
-            "draft" => Self::Draft,
-            "preflight_passed" => Self::PreflightPassed,
-            "config_prepared" => Self::ConfigPrepared,
-            "database_ready" => Self::DatabaseReady,
-            "schema_applied" => Self::SchemaApplied,
-            "seed_applied" => Self::SeedApplied,
-            "admin_provisioned" => Self::AdminProvisioned,
-            "deploying" => Self::Deploying,
-            "verified" => Self::Verified,
-            "completed" => Self::Completed,
-            "failed" => Self::Failed,
-            "fresh_install_cleaned" => Self::FreshInstallCleaned,
-            "recovery_required" => Self::RecoveryRequired,
-            _ => return None,
-        })
     }
 
     pub fn can_transition_to(self, to: InstallState) -> bool {
@@ -114,6 +99,29 @@ impl InstallState {
             Ok(to)
         } else {
             Err(StateTransitionError { from: self, to })
+        }
+    }
+}
+
+impl std::str::FromStr for InstallState {
+    type Err = ParseInstallStateError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "draft" => Ok(Self::Draft),
+            "preflight_passed" => Ok(Self::PreflightPassed),
+            "config_prepared" => Ok(Self::ConfigPrepared),
+            "database_ready" => Ok(Self::DatabaseReady),
+            "schema_applied" => Ok(Self::SchemaApplied),
+            "seed_applied" => Ok(Self::SeedApplied),
+            "admin_provisioned" => Ok(Self::AdminProvisioned),
+            "deploying" => Ok(Self::Deploying),
+            "verified" => Ok(Self::Verified),
+            "completed" => Ok(Self::Completed),
+            "failed" => Ok(Self::Failed),
+            "fresh_install_cleaned" => Ok(Self::FreshInstallCleaned),
+            "recovery_required" => Ok(Self::RecoveryRequired),
+            _ => Err(ParseInstallStateError(value.to_string())),
         }
     }
 }

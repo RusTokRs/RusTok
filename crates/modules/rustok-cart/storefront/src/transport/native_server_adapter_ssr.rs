@@ -48,9 +48,9 @@ pub(super) fn auth_context_error<E>(error: E) -> ServerFnError {
 pub(super) fn transactional_event_bus_from_runtime(
     runtime_ctx: &rustok_api::HostRuntimeContext,
     endpoint: &'static str,
-) -> Result<rustok_outbox::TransactionalEventBus, ServerFnError> {
+) -> Result<rustok_core::events::TransactionalEventBus, ServerFnError> {
     runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(|| {
             tracing::error!(
                 owner = CART_STOREFRONT_NATIVE_OWNER,

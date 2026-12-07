@@ -333,6 +333,7 @@ impl IggyModuleDeliveryConfig {
     }
 }
 
+#[cfg(test)]
 async fn observe_topic_tasks(mut tasks: JoinSet<rustok_core::Result<()>>, failed: &AtomicBool) {
     while let Some(result) = tasks.join_next().await {
         match result {

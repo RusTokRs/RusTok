@@ -99,7 +99,7 @@ pub use seed::{
     SeedPrincipalPort, SeedRolePort, SeedTenant, SeedTenantPort, SeedTenantRequest, SeedUser,
     SeedUserRequest, execute_seed_profile,
 };
-pub use state::{InstallState, InstallStep, StateTransitionError};
+pub use state::{InstallState, InstallStep, ParseInstallStateError, StateTransitionError};
 
 #[cfg(test)]
 mod contract_tests;

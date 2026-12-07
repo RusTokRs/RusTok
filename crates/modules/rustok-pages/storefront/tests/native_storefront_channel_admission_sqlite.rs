@@ -21,7 +21,9 @@ use rustok_channel::{
 };
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_pages::dto::{CreatePageInput, PageTranslationInput};
+use rustok_pages::dto::{
+    CreatePageInput, PageResponse, PageTranslationInput, PatchPageMetadataInput,
+};
 use rustok_pages::services::PageService;
 use rustok_pages::{
     PageCacheError, PageCacheGenerationSnapshot, PagesCacheReadPort, PagesCacheReadRuntime,
@@ -128,7 +130,8 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    create_published_page(&db, event_bus.clone(), tenant_id).await?;
+    let pages = PageService::new(db.clone(), event_bus.clone());
+    let published = create_published_page(&pages, tenant_id).await?;
 
     let channel_service = ChannelService::new(db.clone());
     let channel = channel_service
@@ -159,9 +162,9 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
         .with_shared_value(PagesCacheReadRuntime::new(cache_port));
     let app = native_server_fn_router(host);
     let tenant = tenant_context(tenant_id);
-    let channel_context = channel_context(&channel);
+    let web_context = channel_context(&channel);
 
-    let disabled = call_storefront(&app, &tenant, &channel_context).await?;
+    let disabled = call_storefront(&app, &tenant, &web_context).await?;
     assert_ne!(disabled.status, StatusCode::OK);
     assert!(disabled.body.contains("pages"));
     assert!(disabled.body.contains("not enabled"));
@@ -182,7 +185,7 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
             },
         )
         .await?;
-    let enabled = call_storefront(&app, &tenant, &channel_context).await?;
+    let enabled = call_storefront(&app, &tenant, &web_context).await?;
     assert_eq!(enabled.status, StatusCode::OK);
     // The page is admitted. It was published without a reviewed landing, so it has
     // no content to render.
@@ -201,6 +204,78 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     assert!(enabled_cache.put_ttls.is_empty());
     assert!(enabled_cache.keys.is_empty());
 
+    let mobile = channel_service
+        .create_channel(CreateChannelInput {
+            tenant_id,
+            slug: "mobile".to_string(),
+            name: "Mobile".to_string(),
+            settings: None,
+        })
+        .await?;
+    channel_service
+        .bind_module(
+            mobile.id,
+            BindChannelModuleInput {
+                module_slug: "pages".to_string(),
+                is_enabled: true,
+                settings: None,
+            },
+        )
+        .await?;
+    let mobile_context = channel_context(&mobile);
+    let moved = pages
+        .patch_metadata(
+            tenant_id,
+            SecurityContext::system(),
+            published.id,
+            PatchPageMetadataInput {
+                expected_version: published.version,
+                translations: None,
+                template: None,
+                channel_slugs: Some(vec![mobile.slug.clone()]),
+            },
+        )
+        .await?;
+
+    let old_channel = call_storefront(&app, &tenant, &web_context).await?;
+    assert_eq!(old_channel.status, StatusCode::OK);
+    let old_channel: serde_json::Value = serde_json::from_str(&old_channel.body)?;
+    assert!(old_channel["selected_page"].is_null());
+    assert_eq!(old_channel["pages"]["total"], 0);
+    assert_eq!(old_channel["pages"]["items"], serde_json::json!([]));
+    let new_channel = call_storefront(&app, &tenant, &mobile_context).await?;
+    assert_eq!(new_channel.status, StatusCode::OK);
+    let new_channel: serde_json::Value = serde_json::from_str(&new_channel.body)?;
+    assert_eq!(
+        new_channel["selected_page"]["translation"]["title"],
+        "Channel admission"
+    );
+    assert_eq!(new_channel["pages"]["total"], 1);
+    assert_eq!(
+        new_channel["pages"]["items"][0]["id"],
+        serde_json::json!(moved.id)
+    );
+
+    pages
+        .unpublish_if_current(
+            tenant_id,
+            SecurityContext::system(),
+            moved.id,
+            Some(moved.version),
+        )
+        .await?;
+    let unpublished = call_storefront(&app, &tenant, &mobile_context).await?;
+    assert_eq!(unpublished.status, StatusCode::OK);
+    let unpublished: serde_json::Value = serde_json::from_str(&unpublished.body)?;
+    assert!(unpublished["selected_page"].is_null());
+    assert_eq!(unpublished["pages"]["total"], 0);
+    assert_eq!(unpublished["pages"]["items"], serde_json::json!([]));
+    let changed_cache = cache.snapshot();
+    assert_eq!(changed_cache.generation_reads, 0);
+    assert!(changed_cache.get_keys.is_empty());
+    assert!(changed_cache.put_keys.is_empty());
+    assert!(changed_cache.keys.is_empty());
+
     channel_service
         .bind_module(
             channel.id,
@@ -212,7 +287,7 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
         )
         .await?;
     let before_second_denial = cache.snapshot();
-    let disabled_again = call_storefront(&app, &tenant, &channel_context).await?;
+    let disabled_again = call_storefront(&app, &tenant, &web_context).await?;
     assert_ne!(disabled_again.status, StatusCode::OK);
     assert!(disabled_again.body.contains("not enabled"));
     let after_second_denial = cache.snapshot();
@@ -311,12 +386,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
     Ok(db)
 }
 
-async fn create_published_page(
-    db: &DatabaseConnection,
-    event_bus: TransactionalEventBus,
-    tenant_id: Uuid,
-) -> TestResult<Uuid> {
-    let service = PageService::new(db.clone(), event_bus);
+async fn create_published_page(service: &PageService, tenant_id: Uuid) -> TestResult<PageResponse> {
     let draft = service
         .create(
             tenant_id,
@@ -346,7 +416,7 @@ async fn create_published_page(
             Some(draft.version),
         )
         .await?;
-    Ok(published.id)
+    Ok(published)
 }
 
 fn tenant_context(tenant_id: Uuid) -> TenantContext {

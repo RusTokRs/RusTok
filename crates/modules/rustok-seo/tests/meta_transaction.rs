@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use rustok_api::TenantContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, EventEnvelope, EventTransport, ReliabilityLevel};
-use rustok_outbox::TransactionalEventBus;
 use rustok_seo::entities::{
     self as seo_meta, meta_translation, seo_event_delivery, seo_index_cursor, seo_index_delivery,
     seo_revision,

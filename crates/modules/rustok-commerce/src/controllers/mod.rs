@@ -12,8 +12,8 @@ pub(crate) mod return_completion_operations;
 pub mod store;
 
 use rustok_api::HostRuntimeContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::providers::FulfillmentProviderRegistry;
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::providers::PaymentProviderRegistry;
 use sea_orm::DatabaseConnection;
 

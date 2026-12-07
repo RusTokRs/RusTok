@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use rustok_cart::CartCheckoutPort as CanonicalCartCheckoutPort;
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::InventoryReservationIdentityPort as CanonicalInventoryReservationIdentityPort;
 use rustok_order::{
     CheckoutOrderCompensationPort as CanonicalCheckoutOrderCompensationPort,
     CheckoutOrderIdentityPort,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::{
     CheckoutPaymentCompensationPort as CanonicalCheckoutPaymentCompensationPort,
     PaymentProviderRegistry,
@@ -550,7 +550,7 @@ mod rustok_order_shim {
     impl InProcessCheckoutOrderCompensationPort {
         pub fn with_identity_port(
             db: sea_orm::DatabaseConnection,
-            event_bus: rustok_outbox::TransactionalEventBus,
+            event_bus: rustok_core::events::TransactionalEventBus,
             identity_port: Arc<dyn CheckoutOrderIdentityPort>,
         ) -> Self {
             Self {
@@ -578,7 +578,7 @@ mod rustok_order_shim {
 
     pub fn in_process_checkout_order_compensation_port(
         db: sea_orm::DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
     ) -> Arc<dyn CheckoutOrderCompensationPort> {
         wrap_checkout_order_compensation_port(
             ::rustok_order::in_process_checkout_order_compensation_port(db, event_bus),

@@ -288,6 +288,9 @@ pub struct IggyJournalSettings {
     pub tls_ca_file: Option<std::path::PathBuf>,
     #[serde(default)]
     pub disable_tls: bool,
+    /// Additional owner groups that must complete each topic before returning to Outbox.
+    #[serde(default)]
+    pub required_consumer_groups: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 fn default_postgres_port() -> u16 {
@@ -378,9 +381,9 @@ pub struct OutboxRetentionSettings {
     /// Days a dead-lettered event is kept; 0 keeps the DLQ forever.
     #[serde(default = "default_outbox_failed_retention_days")]
     pub failed_retention_days: u64,
-    /// Days a terminal owner-operation receipt is kept; 0 keeps receipts
-    /// forever. Bounded by default so stored responses cannot grow without
-    /// limit; a retry arriving after pruning runs the operation again.
+    /// Days a terminal owner-operation receipt is kept in either Events
+    /// profile. Zero keeps receipts forever. A retry after pruning can run
+    /// the operation again.
     #[serde(default = "default_outbox_receipt_retention_days")]
     pub receipt_retention_days: u64,
 }
@@ -1850,8 +1853,8 @@ fn email_disabled_production_override_enabled() -> bool {
 mod tests {
     use super::{
         EmailProvider, EventDeliveryProfile, GuardrailRolloutMode, RateLimitBackendKind,
-        RustokSettings, TenantFallbackMode, TenantResolutionMode, TenantRuntimeProfile,
-        TenantSettingsError,
+        RuntimeHostMode, RuntimeSettings, RustokSettings, TenantFallbackMode, TenantResolutionMode,
+        TenantRuntimeProfile, TenantSettingsError,
     };
     use std::sync::{Mutex, OnceLock};
 

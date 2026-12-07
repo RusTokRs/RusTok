@@ -9,8 +9,8 @@ fn crate_api_defines_minimal_contract_sections() {
         "## Domain Collaborations",
         "## Minimum Contract Set",
         "### Input DTOs/Commands",
-        "### Domain Invariants",
-        "### Events / Outbox Side Effects",
+        "### Current validation and limits",
+        "### Events",
         "### Errors / Failure Codes",
     ] {
         assert!(

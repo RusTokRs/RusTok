@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError, PortErrorKind};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 
 use crate::ports::{
@@ -360,8 +360,12 @@ impl PricingReadPort for InProcessPricingReadPort {
     ) -> Result<Option<StorefrontPricingProductDetail>, PortError> {
         let diagnostic_context = context.clone();
         let (product_id, handle_length) = match &request.subject {
-            rustok_product::StorefrontProductProjectionSubject::ProductId { product_id } => (Some(*product_id), None),
-            rustok_product::StorefrontProductProjectionSubject::Handle { handle } => (None, Some(handle.chars().count())),
+            rustok_product::StorefrontProductProjectionSubject::ProductId { product_id } => {
+                (Some(*product_id), None)
+            }
+            rustok_product::StorefrontProductProjectionSubject::Handle { handle } => {
+                (None, Some(handle.chars().count()))
+            }
         };
         let diagnostic_facts = PricingReadDiagnosticFacts {
             channel_id_present: request.public_channel_id.is_some(),

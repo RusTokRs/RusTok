@@ -348,7 +348,7 @@ pub(super) struct ProductBuyerScope {
     pub(super) host: rustok_api::HostRuntimeContext,
     pub(super) tenant: rustok_api::TenantContext,
     pub(super) request: rustok_api::RequestContext,
-    pub(super) events: rustok_outbox::TransactionalEventBus,
+    pub(super) events: rustok_core::events::TransactionalEventBus,
     auth: rustok_api::OptionalAuthContext,
     deadline: tokio::time::Instant,
 }
@@ -369,7 +369,7 @@ pub(super) async fn product_buyer_scope(
             .await
             .map_err(|_| map_product_internal_error())?;
         let events = host
-            .shared_get::<rustok_outbox::TransactionalEventBus>()
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
             .ok_or_else(map_product_internal_error)?;
         let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
             .await
@@ -473,10 +473,12 @@ async fn storefront_product_detail_native(
     {
         use rustok_product::StorefrontProductProjectionSubject;
         let subject = match (product_id, handle) {
-            (Some(product_id), None) if !product_id.is_nil() =>
-                StorefrontProductProjectionSubject::ProductId { product_id },
-            (None, Some(handle)) if !handle.trim().is_empty() && handle.len() <= 255 =>
-                StorefrontProductProjectionSubject::Handle { handle },
+            (Some(product_id), None) if !product_id.is_nil() => {
+                StorefrontProductProjectionSubject::ProductId { product_id }
+            }
+            (None, Some(handle)) if !handle.trim().is_empty() && handle.len() <= 255 => {
+                StorefrontProductProjectionSubject::Handle { handle }
+            }
             _ => return Err(ServerFnError::new("Invalid Product identifier or handle")),
         };
         let scope = product_buyer_scope("storefront_product_detail").await?;

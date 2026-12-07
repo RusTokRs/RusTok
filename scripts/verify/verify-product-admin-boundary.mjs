@@ -225,7 +225,7 @@ for (const marker of [
   "use_context::<rustok_api::HostRuntimeContext>()",
   "auth.tenant_id != tenant.id",
   "ProductPublicError::internal()",
-  "shared_get::<rustok_outbox::TransactionalEventBus>()",
+  "shared_get::<rustok_core::events::TransactionalEventBus>()",
   "runtime_ctx.db_clone()",
 ]) {
   assertContains(nativeAdapter, marker, `${nativeAdapterPath}: native server adapter must expose category-bound server function contract (${marker})`);
@@ -236,7 +236,7 @@ for (const marker of [
   "use_context::<rustok_api::HostRuntimeContext>()",
   "auth.tenant_id != tenant.id",
   "ProductPublicError::internal()",
-  "shared_get::<rustok_outbox::TransactionalEventBus>()",
+  "shared_get::<rustok_core::events::TransactionalEventBus>()",
 ]) {
   assertContains(adminCatalogNative, marker, `${adminCatalogNativePath}: admin catalog native boundary must retain hardened owner context (${marker})`);
 }

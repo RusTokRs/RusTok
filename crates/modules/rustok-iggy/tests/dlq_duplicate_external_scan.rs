@@ -10,6 +10,7 @@ use rustok_iggy::{
     DlqEntry, ExternalConfig, IggyConfig, IggyDlqDuplicateScanRequest, IggyDlqDuplicateScanner,
     IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
 };
+use rustok_iggy_connector::BrokerSession;
 use uuid::Uuid;
 
 const ADDRESS_ENV: &str = "RUSTOK_IGGY_DUPLICATE_SCAN_TEST_ADDRESS";
@@ -32,7 +33,8 @@ async fn bounded_scan_classifies_duplicates_and_preserves_absent_consumer_offset
     let stream = config.topology.stream_name.clone();
     let transport = IggyTransport::new(config.clone()).await?;
     let client = connect_sdk_observer(&config).await?;
-    let scanner = IggyDlqDuplicateScanner::new(&client, &stream)?;
+    let session = BrokerSession::connect(&(&config).into()).await?;
+    let scanner = IggyDlqDuplicateScanner::new(&session, &stream)?;
     let request = IggyDlqDuplicateScanRequest::new(
         vec![PARTITION_ID],
         0,

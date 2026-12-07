@@ -81,9 +81,13 @@ impl PostgresMultiProcessEvidence {
         }
         .await;
         if let Err(error) = setup_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 
@@ -662,8 +666,8 @@ async fn wait_for_holder_entry(db: &DatabaseConnection, child: &mut Child) -> Te
             .into());
         }
         if started.elapsed() >= PROCESS_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(invalid_data("timed out waiting for holder process entry").into());
         }
         sleep(POLL_INTERVAL).await;
@@ -682,8 +686,8 @@ async fn wait_child_success(mut child: Child, role: &str) -> TestResult<()> {
             );
         }
         if started.elapsed() >= PROCESS_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(invalid_data(format!("multi-process child `{role}` timed out")).into());
         }
         sleep(POLL_INTERVAL).await;

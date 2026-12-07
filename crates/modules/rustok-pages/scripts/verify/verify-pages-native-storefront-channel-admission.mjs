@@ -161,7 +161,7 @@ for (const marker of [
   "ChannelService::new(db.clone())",
   ".create_channel(CreateChannelInput",
   ".bind_module(",
-  "PageService::new(db.clone(), event_bus)",
+  "PageService::new(db.clone(), event_bus.clone())",
   ".publish_non_builder_if_current(",
   "PageCacheGenerationSnapshot::new(",
   "3, 5, 7,",
@@ -203,6 +203,23 @@ requireOrder(
     "before_second_denial.put_keys",
   ],
   "disabled enabled disabled ordering",
+);
+
+requireOrder(
+  testBody,
+  [
+    ".patch_metadata(",
+    "let old_channel = call_storefront",
+    'assert_eq!(old_channel["pages"]["total"], 0)',
+    "let new_channel = call_storefront",
+    'assert_eq!(new_channel["pages"]["total"], 1)',
+    ".unpublish_if_current(",
+    "let unpublished = call_storefront",
+    'assert_eq!(unpublished["pages"]["total"], 0)',
+    "assert!(changed_cache.get_keys.is_empty())",
+    "assert!(changed_cache.put_keys.is_empty())",
+  ],
+  "native directory visibility after channel change and unpublish",
 );
 
 const nativeBody = sliceBetween(

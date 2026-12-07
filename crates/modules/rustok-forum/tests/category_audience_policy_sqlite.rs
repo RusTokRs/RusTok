@@ -1,9 +1,8 @@
-use rustok_api::Permission;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, ForumAudienceConstraints,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule,
-    SetForumCategoryAudiencePolicyInput, UpdateCategoryInput,
+    SetForumCategoryAudiencePolicyInput,
 };
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{

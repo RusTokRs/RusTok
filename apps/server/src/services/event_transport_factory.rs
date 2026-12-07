@@ -19,7 +19,8 @@ use rustok_events::ContractEventEnvelope;
 use rustok_events::ContractEventPayload;
 use rustok_iggy::IggyTransport;
 use rustok_iggy::postgres_journal::{
-    PostgresEventJournal, PostgresJournalTransport, ReplicationConfig, TlsConfig,
+    JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
+    TlsConfig,
 };
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
@@ -33,13 +34,14 @@ use rustok_outbox::{
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 use tokio::task::JoinHandle;
 
-use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings};
+use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings, RustokSettings};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::iggy_module_delivery_worker::{
     IggyJournalPublisherConfig, IggyModuleDeliveryConfig, IggyModuleDeliveryRoute,
 };
+use crate::services::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{
@@ -65,6 +67,8 @@ pub struct EventRuntime {
     pub relay_config: Option<RelayRuntimeConfig>,
     /// Present when delivered-event retention is enabled for this deployment.
     pub outbox_retention: Option<OutboxRetentionRuntimeConfig>,
+    /// Shared command-receipt maintenance when the delivery path is standalone Iggy.
+    pub owner_receipt_retention: Option<OwnerReceiptRetentionRuntimeConfig>,
     pub channel_capacity: usize,
     pub relay_fallback_active: bool,
 }
@@ -88,7 +92,6 @@ pub type OutboxRetentionRuntimeConfig =
 const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
 const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
 const UNPUBLISHED_IGGY_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-const JOURNAL_MODULE_GROUP: &str = "rustok-events-journal";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OutboxRelaySupervisorMetricsSnapshot {
@@ -219,10 +222,15 @@ async fn verify_empty_journal_stream(broker: &IggyTransport) -> rustok_core::Res
 
 /// A bound journal can contain committed events that are absent from Outbox.
 /// Starting an Outbox profile after that point requires a reverse cutover.
-pub(crate) async fn iggy_journal_is_bound(db: &sea_orm::DatabaseConnection) -> Result<bool> {
-    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+pub(crate) async fn iggy_journal_is_bound<'db, C>(db: &'db C) -> Result<bool>
+where
+    C: sea_orm::ConnectionTrait,
+    &'db C: sea_orm_migration::connection::IntoSchemaManagerConnection<'db>,
+{
+    use sea_orm::{DbBackend, Statement};
 
     if db.get_database_backend() != DbBackend::Postgres
+        || PostgresEventJournal::is_retired(db).await?
         || !sea_orm_migration::SchemaManager::new(db)
             .has_table("iggy_journal_checkpoint")
             .await?
@@ -246,6 +254,26 @@ pub(crate) async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnectio
         IggyCutover::verify_standalone_drain(db).await?;
     }
     Ok(())
+}
+
+pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
+    let events = &settings.events;
+    let retry = &events.relay_retry_policy;
+    RelayConfig {
+        batch_size: events.relay_batch_size,
+        max_attempts: if events.dlq.enabled {
+            events.dlq.max_attempts
+        } else {
+            retry.max_attempts
+        },
+        backoff_base: Duration::from_millis(retry.base_backoff_ms),
+        backoff_max: Duration::from_millis(retry.max_backoff_ms),
+        max_concurrency: events.relay_max_concurrency,
+        claim_ttl: Duration::from_millis(events.relay_claim_ttl_ms),
+        // Leave settlement time inside the lease and cap publication at 30s.
+        publish_timeout: Duration::from_millis((events.relay_claim_ttl_ms / 2).clamp(1, 30_000)),
+        ..RelayConfig::default()
+    }
 }
 
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
@@ -291,6 +319,8 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 )
                 .map_err(iggy_start_error)?,
             );
+            let owner_receipt_retention =
+                resolve_owner_receipt_retention(ctx, &settings.events.outbox_retention)?;
             if settings.runtime.runs_background_workers() {
                 verify_outbox_drain_for_iggy(ctx.db())
                     .await
@@ -366,6 +396,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 listener_bus,
                 relay_config: None,
                 outbox_retention: None,
+                owner_receipt_retention,
                 channel_capacity,
                 relay_fallback_active: false,
             }
@@ -382,26 +413,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             // a broker process or connector alive after bootstrap fails.
             let outbox_retention =
                 resolve_outbox_retention(ctx, &settings.events.outbox_retention)?;
-            let relay_policy = &settings.events.relay_retry_policy;
-            let max_attempts = if settings.events.dlq.enabled {
-                settings.events.dlq.max_attempts
-            } else {
-                relay_policy.max_attempts
-            };
-            let relay_policy_config = RelayConfig {
-                batch_size: settings.events.relay_batch_size,
-                max_attempts,
-                backoff_base: Duration::from_millis(relay_policy.base_backoff_ms),
-                backoff_max: Duration::from_millis(relay_policy.max_backoff_ms),
-                max_concurrency: settings.events.relay_max_concurrency,
-                claim_ttl: Duration::from_millis(settings.events.relay_claim_ttl_ms),
-                // A dispatch must finish well inside its claim lease:
-                // half the lease, capped at the relay default of 30s.
-                publish_timeout: Duration::from_millis(
-                    (settings.events.relay_claim_ttl_ms / 2).clamp(1, 30_000),
-                ),
-                ..RelayConfig::default()
-            };
+            let relay_policy_config = outbox_relay_config(settings);
             relay_policy_config
                 .verify_execution_admission(&ctx.db_clone())
                 .await
@@ -500,6 +512,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 listener_bus,
                 relay_config: Some(relay_config),
                 outbox_retention,
+                owner_receipt_retention: None,
                 channel_capacity,
                 relay_fallback_active: false,
             }
@@ -535,13 +548,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             task.abort();
         }
         for task in tasks {
-            if let Err(join_err) = task.await {
-                if !join_err.is_cancelled() {
-                    tracing::warn!(
-                        failure_code = "tenant_cache_generation_listener_join_failed",
-                        "Aborted tenant cache generation task failed unexpectedly"
-                    );
-                }
+            if let Err(join_err) = task.await
+                && !join_err.is_cancelled()
+            {
+                tracing::warn!(
+                    failure_code = "tenant_cache_generation_listener_join_failed",
+                    "Aborted tenant cache generation task failed unexpectedly"
+                );
             }
         }
         shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
@@ -626,48 +639,28 @@ fn resolve_outbox_retention(
     ctx: &ServerRuntimeContext,
     settings: &crate::common::settings::OutboxRetentionSettings,
 ) -> Result<Option<OutboxRetentionRuntimeConfig>> {
-    if !settings.enabled {
+    let Some(receipts) = resolve_owner_receipt_retention(ctx, settings)? else {
         return Ok(None);
-    }
+    };
 
     if settings.retention_days == 0 || settings.retention_days > MAX_OUTBOX_RETENTION_DAYS {
         return Err(Error::BadRequest(format!(
             "events.outbox_retention.retention_days must be between 1 and {MAX_OUTBOX_RETENTION_DAYS}"
         )));
     }
-    if settings.batch_size == 0 || settings.batch_size > MAX_OUTBOX_RETENTION_BATCH_SIZE {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.batch_size must be between 1 and {MAX_OUTBOX_RETENTION_BATCH_SIZE}"
-        )));
-    }
-    if settings.interval_seconds == 0
-        || settings.interval_seconds > MAX_OUTBOX_RETENTION_INTERVAL_SECONDS
-    {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.interval_seconds must be between 1 and {MAX_OUTBOX_RETENTION_INTERVAL_SECONDS}"
-        )));
-    }
-
     if settings.failed_retention_days > MAX_OUTBOX_RETENTION_DAYS {
         return Err(Error::BadRequest(format!(
             "events.outbox_retention.failed_retention_days must be between 0 (keep forever) and {MAX_OUTBOX_RETENTION_DAYS}"
         )));
     }
-    if settings.receipt_retention_days > MAX_OUTBOX_RETENTION_DAYS {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.receipt_retention_days must be between 0 (keep forever) and {MAX_OUTBOX_RETENTION_DAYS}"
-        )));
-    }
-
     let retention = rustok_outbox::OutboxRetentionConfig {
         retention: chrono::Duration::days(i64::try_from(settings.retention_days).map_err(
             |_| Error::BadRequest("outbox retention window is out of range".to_string()),
         )?),
-        batch_size: settings.batch_size,
+        batch_size: receipts.batch_size,
         failed_retention: (settings.failed_retention_days > 0)
             .then(|| chrono::Duration::days(settings.failed_retention_days as i64)),
-        receipt_retention: (settings.receipt_retention_days > 0)
-            .then(|| chrono::Duration::days(settings.receipt_retention_days as i64)),
+        receipt_retention: receipts.window,
     };
     retention.validate().map_err(|error| {
         Error::BadRequest(format!(
@@ -676,8 +669,39 @@ fn resolve_outbox_retention(
     })?;
 
     Ok(Some(OutboxRetentionRuntimeConfig {
+        interval: receipts.interval,
+        retention: rustok_outbox::OutboxRetention::new(receipts.db).with_config(retention),
+    }))
+}
+
+fn resolve_owner_receipt_retention(
+    ctx: &ServerRuntimeContext,
+    settings: &crate::common::settings::OutboxRetentionSettings,
+) -> Result<Option<OwnerReceiptRetentionRuntimeConfig>> {
+    if !settings.enabled {
+        return Ok(None);
+    }
+    if settings.batch_size == 0 || settings.batch_size > MAX_OUTBOX_RETENTION_BATCH_SIZE {
+        return Err(Error::BadRequest(format!(
+            "events.outbox_retention.batch_size must be between 1 and {MAX_OUTBOX_RETENTION_BATCH_SIZE}"
+        )));
+    }
+    if !(1..=MAX_OUTBOX_RETENTION_INTERVAL_SECONDS).contains(&settings.interval_seconds) {
+        return Err(Error::BadRequest(format!(
+            "events.outbox_retention.interval_seconds must be between 1 and {MAX_OUTBOX_RETENTION_INTERVAL_SECONDS}"
+        )));
+    }
+    if settings.receipt_retention_days > MAX_OUTBOX_RETENTION_DAYS {
+        return Err(Error::BadRequest(format!(
+            "events.outbox_retention.receipt_retention_days must be between 0 (keep forever) and {MAX_OUTBOX_RETENTION_DAYS}"
+        )));
+    }
+    Ok(Some(OwnerReceiptRetentionRuntimeConfig {
+        db: ctx.db_clone(),
         interval: Duration::from_secs(settings.interval_seconds),
-        retention: rustok_outbox::OutboxRetention::new(ctx.db_clone()).with_config(retention),
+        window: (settings.receipt_retention_days > 0)
+            .then(|| chrono::Duration::days(settings.receipt_retention_days as i64)),
+        batch_size: settings.batch_size,
     }))
 }
 
@@ -1313,6 +1337,7 @@ mod tests {
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
             outbox_retention: None,
+            owner_receipt_retention: None,
             channel_capacity: 8,
             relay_fallback_active: false,
         });
@@ -1345,6 +1370,7 @@ mod tests {
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
             outbox_retention: None,
+            owner_receipt_retention: None,
             channel_capacity: 8,
             relay_fallback_active: false,
         };

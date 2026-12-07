@@ -18,16 +18,21 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
     let selected_id = target.get("product_id").cloned();
     let selected_handle = target.get("handle").cloned();
     if let Some(current_id) = current.get("product_id") {
-        let current_id = uuid::Uuid::parse_str(current_id.trim()).ok().filter(|id| !id.is_nil())?;
-        if selected_id.as_deref().and_then(|id| uuid::Uuid::parse_str(id).ok()) != Some(current_id) {
-            return None;
-        }
-    } else if let Some(current_handle) = current.get("handle") {
-        if selected_handle.as_ref() != Some(current_handle)
-            && (selected_id.is_some() || selected_handle.is_some())
+        let current_id = uuid::Uuid::parse_str(current_id.trim())
+            .ok()
+            .filter(|id| !id.is_nil())?;
+        if selected_id
+            .as_deref()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            != Some(current_id)
         {
             return None;
         }
+    } else if let Some(current_handle) = current.get("handle")
+        && selected_handle.as_ref() != Some(current_handle)
+        && (selected_id.is_some() || selected_handle.is_some())
+    {
+        return None;
     }
     let is_selection_key = |key: &str| {
         key.starts_with("axis.")
@@ -50,10 +55,10 @@ pub(crate) fn selection_target(path: &str, href: &str, current_search: &str) -> 
     }
     if let Some(id) = selected_id {
         target.insert("product_id".into(), id);
-    } else if !target.contains_key("handle") {
-        if let Some(handle) = selected_handle {
-            target.insert("handle".into(), handle);
-        }
+    } else if !target.contains_key("handle")
+        && let Some(handle) = selected_handle
+    {
+        target.insert("handle".into(), handle);
     }
     if target.is_empty() {
         return Some(path.to_string());
@@ -121,10 +126,16 @@ mod tests {
         let href = format!("/en/products?product_id={product}&handle=boots&quantity=2");
         assert_eq!(
             selection_target("/en/products", &href, "?handle=boots&cart_id=live"),
-            Some(format!("/en/products?cart_id=live&handle=boots&product_id={product}&quantity=2"))
+            Some(format!(
+                "/en/products?cart_id=live&handle=boots&product_id={product}&quantity=2"
+            ))
         );
         assert_eq!(
-            selection_target("/en/products", &href, "?product_id=00000000-0000-0000-0000-000000000002"),
+            selection_target(
+                "/en/products",
+                &href,
+                "?product_id=00000000-0000-0000-0000-000000000002"
+            ),
             None
         );
         assert_eq!(

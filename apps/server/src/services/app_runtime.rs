@@ -187,7 +187,14 @@ pub(super) async fn bootstrap_app_runtime_inner(
     runtime_ctx.shared_insert(SharedRustokSettings(runtime_ctx.settings_arc()));
     init_marketplace_catalog(&runtime_ctx)?;
 
-    if !settings.runtime.is_registry_only() {
+    let provision_superadmin =
+        super::server_bootstrap::should_initialize_default_superadmin_for_mode(
+            settings.runtime.host_mode,
+        );
+    if settings.runtime.is_registry_only() {
+        let transport = rustok_events_module::database_transport(runtime_ctx.db()).await?;
+        runtime_ctx.shared_insert(transport);
+    } else {
         let Some(storage_result) =
             await_worker_startup_or_stop(&stop, init_storage(&runtime_ctx)).await
         else {
@@ -200,8 +207,22 @@ pub(super) async fn bootstrap_app_runtime_inner(
         // Providers capture their publisher while the extension registry is
         // built. Resolve the delivery runtime first so those providers use
         // the same writer as GraphQL, REST, and the background forwarder.
-        build_event_runtime(&runtime_ctx).await?;
-        runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
+        let events = build_event_runtime(&runtime_ctx).await?;
+        if provision_superadmin {
+            super::app_lifecycle::admit_iggy_journal_for_bootstrap(&runtime_ctx, &events, &stop)
+                .await?;
+        }
+    }
+    runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
+
+    if stop.is_stopping() {
+        return Err(Error::Message(
+            "server shutdown started before default SuperAdmin initialization".to_string(),
+        ));
+    }
+    if provision_superadmin {
+        crate::initializers::superadmin::ensure_default_superadmin(&runtime_ctx, &auth_config)
+            .await?;
     }
 
     let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
@@ -291,12 +312,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         alloy_result?;
     }
 
-    if settings.runtime.is_registry_only() {
-        // Registry-only does not start the delivery graph. Resolve the same
-        // canonical outbox transport as normal bootstrap and early publishers.
-        let event_bus = transactional_event_bus_from_context(&runtime_ctx);
-        runtime_ctx.shared_get_or_insert(event_bus);
-    } else {
+    if !settings.runtime.is_registry_only() {
         // Publish the finalized host capability snapshot before either
         // module-work registration or GraphQL can capture its providers.
         initialize_host_runtime_context(&runtime_ctx)?;
@@ -1173,7 +1189,8 @@ mod tests {
             shutdown_runtime_workers(&ctx),
         )
         .await
-        .expect("shutdown should cancel unpublished module work registration");
+        .expect("shutdown should cancel unpublished module work registration")
+        .expect("runtime shutdown should succeed");
         assert!(StopHandle::ensure(&ctx).is_stopping());
         first.await.unwrap().unwrap();
         assert!(!ctx.shared_contains::<ModuleWorkSchedulerHandle>());
@@ -1212,7 +1229,8 @@ mod tests {
             shutdown_runtime_workers(&ctx),
         )
         .await
-        .expect("stuck registration must not block shutdown indefinitely");
+        .expect("stuck registration must not block shutdown indefinitely")
+        .expect("runtime shutdown should succeed");
         assert!(!ctx.shared_contains::<ModuleWorkSchedulerHandle>());
         registration.release.add_permits(1);
         first.await.unwrap().unwrap();
@@ -1260,7 +1278,9 @@ mod tests {
         use std::sync::atomic::Ordering;
 
         let (ctx, registry, extensions, registration) = blocking_module_work_fixture().await;
-        shutdown_runtime_workers(&ctx).await;
+        shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime shutdown should succeed");
         super::initialize_module_work_runtime(&ctx, &registry, &extensions)
             .await
             .unwrap();
@@ -1390,7 +1410,9 @@ mod tests {
             Some(instance_id),
         );
 
-        shutdown_runtime_workers(&ctx).await;
+        shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime shutdown should succeed");
         assert!(!ctx.shared_contains::<WorkflowCronSchedulerHandle>());
 
         // Shutdown is terminal for this runtime context, including late startup.
@@ -1661,7 +1683,7 @@ mod tests {
         assert_eq!(tasks.len(), 4, "one cleanup task per memory namespace");
         for task in tasks {
             task.abort();
-            let _ = task.await;
+            drop(task.await);
         }
         assert!(registry.close_and_take_tasks().is_empty());
         assert!(init_rate_limit_layers(&ctx, ctx.settings(), &cache, None).is_err());
@@ -1719,7 +1741,9 @@ mod tests {
             .expect("canonical Flex worker inventory entry");
         assert!(!flex_worker.required);
         assert!(flex_worker.finished.is_none());
-        crate::services::app_lifecycle::shutdown_runtime_workers(&runtime_ctx).await;
+        crate::services::app_lifecycle::shutdown_runtime_workers(&runtime_ctx)
+            .await
+            .expect("runtime shutdown should succeed");
 
         assert_eq!(
             runtime.deployment_surfaces.profile,

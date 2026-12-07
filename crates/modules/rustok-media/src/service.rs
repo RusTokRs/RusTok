@@ -87,7 +87,10 @@ fn filename_search_condition(search: &str) -> Result<Condition> {
     let name = Expr::col((AssetEntity, AssetCol::OriginalName));
     // Keep an exact-case path for engines whose lower() only folds ASCII.
     Ok(Condition::any()
-        .add(name.clone().like(LikeExpr::new(pattern.clone()).escape('!')))
+        .add(
+            name.clone()
+                .like(LikeExpr::new(pattern.clone()).escape('!')),
+        )
         .add(Func::lower(name).like(LikeExpr::new(pattern.to_lowercase()).escape('!'))))
 }
 
@@ -1406,7 +1409,8 @@ impl MediaService {
         limit: u64,
         offset: u64,
     ) -> Result<(Vec<MediaItem>, u64)> {
-        self.list_with_filters(tenant_id, limit, offset, false, None).await
+        self.list_with_filters(tenant_id, limit, offset, false, None)
+            .await
     }
 
     /// Match the optional literal original filename and active/ready image scope
@@ -1438,8 +1442,7 @@ impl MediaService {
                 .from(BlobEntity)
                 .and_where(BlobCol::TenantId.eq(tenant_id))
                 .and_where(
-                    Expr::col((BlobEntity, BlobCol::AssetId))
-                        .equals((AssetEntity, AssetCol::Id)),
+                    Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)),
                 )
                 .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
                 .and_where(BlobCol::MimeType.like("image/%"))
@@ -1447,7 +1450,10 @@ impl MediaService {
             query = query.filter(AssetCol::ActiveBlobId.in_subquery(ready_images));
         }
 
-        if let Some(search) = filename_search.map(str::trim).filter(|term| !term.is_empty()) {
+        if let Some(search) = filename_search
+            .map(str::trim)
+            .filter(|term| !term.is_empty())
+        {
             query = query.filter(filename_search_condition(search)?);
         }
 

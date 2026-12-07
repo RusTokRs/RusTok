@@ -20,4 +20,4 @@ events-saved-restart-required = Saved. Restart the server to activate this profi
 events-saved-already-active = Saved. This profile is already active.
 events-iggy-configuration-required = Enable bundled Iggy or check and save the external connection before saving this delivery profile.
 events-iggy-journal-required = Configure the PostgreSQL event journal and initialize its checkpoint to save this profile.
-events-reverse-cutover-required = Returning to Outbox requires a reverse cutover of the active Iggy stream.
+events-reverse-cutover-required = Pause Iggy writes and finish delivery before saving Outbox.

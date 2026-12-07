@@ -78,7 +78,7 @@ pub fn load_publish_scenario_selection(
                     "session storage is unavailable".to_string(),
                 )
             })?;
-        return storage
+        storage
             .get_item(&key)
             .map_err(browser_storage_error)
             .map(|value| {
@@ -86,7 +86,7 @@ pub fn load_publish_scenario_selection(
                     let scenario_id = scenario_id.trim();
                     (!scenario_id.is_empty()).then(|| scenario_id.to_string())
                 })
-            });
+            })
     }
 
     #[cfg(not(all(target_arch = "wasm32", feature = "browser-js")))]

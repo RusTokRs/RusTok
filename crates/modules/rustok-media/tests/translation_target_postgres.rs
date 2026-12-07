@@ -12,7 +12,7 @@ use rustok_translation_targets::{
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 const POSTGRES_URL_ENV: &str = "RUSTOK_MEDIA_TEST_POSTGRES_URL";

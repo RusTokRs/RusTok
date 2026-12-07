@@ -261,3 +261,211 @@ async fn test_taxonomy_services_enforce_rbac() -> TestResult<()> {
 
     Ok(())
 }
+
+/// `blog_tag_usage` is derived state: a lost projection row is repaired by the
+/// next relation write instead of failing it with an underflow.
+#[tokio::test]
+async fn tag_usage_projection_is_recomputed_from_relations() -> TestResult<()> {
+    use sea_orm::{ConnectionTrait as _, DbBackend, Statement, TransactionTrait as _};
+
+    let db = setup_blog_test_db().await;
+    ensure_blog_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
+    let posts = rustok_blog::PostService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(taxonomy_port.clone());
+    let tags = TagService::new(db.clone(), event_bus).with_taxonomy_port(taxonomy_port);
+
+    let post_id = posts
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            rustok_blog::dto::CreatePostInput {
+                command_id: uuid::Uuid::new_v4(),
+                locale: "en".to_string(),
+                title: "Tag projection".to_string(),
+                content: rustok_blog::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("tag-projection".to_string()),
+                publish: false,
+                tags: vec!["Rust".to_string(), "SeaORM".to_string()],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await?;
+
+    let (visible_tags, total) = tags
+        .list_tags(
+            tenant_id,
+            admin,
+            ListTagsFilter {
+                locale: Some("en".to_string()),
+                page: 1,
+                per_page: 100,
+            },
+        )
+        .await?;
+    assert_eq!(total, 2, "both tags are linked");
+    let tag_ids = visible_tags
+        .into_iter()
+        .map(|tag| tag.id)
+        .collect::<Vec<_>>();
+    assert_eq!(tag_ids.len(), 2, "both tags are linked");
+
+    // Simulate drift: the projection rows disappear while the relations stay.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "DELETE FROM blog_tag_usage WHERE tenant_id = ?",
+        [tenant_id.into()],
+    ))
+    .await?;
+
+    let txn = db.begin().await?;
+    rustok_blog::replace_post_tag_links_in_tx(&txn, tenant_id, post_id, &tag_ids).await?;
+    txn.commit().await?;
+
+    let summary = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count, MIN(use_count) AS min_use, MAX(use_count) AS max_use FROM blog_tag_usage WHERE tenant_id = ?",
+            [tenant_id.into()],
+        ))
+        .await?
+        .expect("aggregate row should exist");
+    assert_eq!(summary.try_get::<i64>("", "count")?, 2);
+    assert_eq!(summary.try_get::<i32>("", "min_use")?, 1);
+    assert_eq!(summary.try_get::<i32>("", "max_use")?, 1);
+
+    Ok(())
+}
+
+/// The tag projection is derived state, so the tag's own write path re-derives
+/// it: a row whose `canonical_key` no longer matches the Taxonomy owner is
+/// repaired by the next tag update instead of staying wrong until the next
+/// post save.
+#[tokio::test]
+async fn updating_a_tag_rederives_its_usage_projection_row() -> TestResult<()> {
+    use rustok_taxonomy::{TaxonomyOwnerReader, TaxonomyTermKind};
+    use sea_orm::{ConnectionTrait as _, DbBackend, Statement, TransactionTrait as _};
+
+    let db = setup_blog_test_db().await;
+    ensure_blog_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let taxonomy_port = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
+    let tags =
+        TagService::new(db.clone(), events.clone()).with_taxonomy_port(taxonomy_port.clone());
+    let posts = rustok_blog::PostService::new(db.clone(), events).with_taxonomy_port(taxonomy_port);
+
+    let tag_id = tags
+        .create_tag(
+            tenant_id,
+            admin.clone(),
+            CreateTagInput {
+                locale: "en".to_string(),
+                name: "Zebra".to_string(),
+                slug: None,
+            },
+        )
+        .await?;
+    posts
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            rustok_blog::dto::CreatePostInput {
+                command_id: uuid::Uuid::new_v4(),
+                locale: "en".to_string(),
+                title: "Tagged post".to_string(),
+                content: rustok_blog::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("tag-update-projection".to_string()),
+                publish: false,
+                tags: vec!["Zebra".to_string()],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await?;
+
+    // The owner key is read through the Taxonomy owner reader: Blog must not
+    // query Taxonomy persistence directly.
+    let owner_key = {
+        let txn = db.begin().await?;
+        let terms = TaxonomyOwnerReader::load_terms_by_ids_in_tx(
+            &txn,
+            tenant_id,
+            TaxonomyTermKind::Tag,
+            &[tag_id],
+            "en",
+            None,
+        )
+        .await?;
+        txn.commit().await?;
+        terms
+            .into_iter()
+            .next()
+            .expect("the owner term should exist")
+            .canonical_key
+    };
+
+    // Simulate drift: the projection keeps a stale key while the relations and
+    // the owner term are correct.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE blog_tag_usage SET canonical_key = ? WHERE tenant_id = ? AND tag_id = ?",
+        ["stale-key".into(), tenant_id.into(), tag_id.into()],
+    ))
+    .await?;
+
+    let updated = tags
+        .update_tag(
+            tenant_id,
+            tag_id,
+            admin,
+            rustok_blog::dto::UpdateTagInput {
+                locale: "en".to_string(),
+                name: Some("Aardvark".to_string()),
+                slug: None,
+            },
+        )
+        .await?;
+    assert_eq!(
+        updated.use_count, 1,
+        "the mutation acknowledgement includes the transactionally refreshed usage count"
+    );
+
+    let projection = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT canonical_key, use_count FROM blog_tag_usage WHERE tenant_id = ? AND tag_id = ?",
+            [tenant_id.into(), tag_id.into()],
+        ))
+        .await?
+        .expect("the projection row should still exist");
+    let canonical_key: String = projection.try_get("", "canonical_key")?;
+    let use_count: i32 = projection.try_get("", "use_count")?;
+    assert_eq!(
+        canonical_key, owner_key,
+        "the projection key is re-derived from the Taxonomy owner"
+    );
+    assert_eq!(
+        use_count, 1,
+        "the count is re-read from the relation table, not decremented"
+    );
+
+    Ok(())
+}

@@ -99,6 +99,29 @@ on one SHA, so they do not count as a completed release fix.
    **Done when:** request validation, idempotency, template-error retry policy,
    and disabled-provider behavior are covered by targeted tests.
 
+## Provider expansion
+
+The SMTP delivery port consumes the request deadline before dispatch and during
+the exchange. If the deadline expires before dispatch, the call is safe to
+retry. After dispatch starts, a timeout or transport failure returns
+`email.smtp_outcome_unknown` with automatic retry disabled. Durable admission
+and reconciliation for the Notifications consumer are tracked in the
+[Forum mention email ADR](../../../../DECISIONS/2026-12-06-forum-mention-email-delivery.md).
+`cargo test --locked -p rustok-email --lib` passed on 2026-12-06, including the
+loopback SMTP regression that receives the message and withholds its final
+acknowledgement.
+
+- [ ] Qualify the existing durable delivery work for the first external
+  [Notifications scenario](../../rustok-notifications/docs/implementation-plan.md#first-external-delivery-channel)
+  over SMTP. Use the existing Email delivery contract and prove one traceable
+  outcome per delivery identity. A restart after uncertain acceptance must
+  preserve the evidence needed for reconciliation.
+- [ ] Revisit one API provider such as SES or Resend when SMTP fails a concrete
+  delivery or observability requirement. Choose using that requirement, then
+  test timeout, rejection, throttling, restart, and provider receipt handling.
+  Consider failover only when the primary outcome establishes that another
+  attempt is safe or a documented provider contract prevents duplicate effects.
+
 ## Verification
 
 - `npm run verify:email:fba`

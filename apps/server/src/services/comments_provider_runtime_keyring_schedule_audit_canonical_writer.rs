@@ -1,9 +1,9 @@
 use async_trait::async_trait;
+use rustok_core::events::{ContractEventWriteOnceError, TransactionalEventBus};
 use rustok_events::{
     BLOG_COMMENTS_SCHEDULE_AUDIT_SCHEMA_VERSION, BLOG_COMMENTS_SCHEDULE_AUDIT_STATE_KEY,
-    BlogCommentsDelegationScheduleAuditEvent,
+    BlogCommentsDelegationScheduleAuditEvent, ContractEventEnvelope,
 };
-use rustok_outbox::{ContractEventWriteOnceError, OutboxEventWriter};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -16,31 +16,43 @@ use super::keyring_schedule_audit_publication::{
 /// Canonical writer for one already-durable Blog Comments schedule audit fact.
 ///
 /// The Blog audit `request_id` is used as the exact canonical envelope UUID.
-/// Persistence is delegated to the `rustok-outbox` write-once primitive inside
-/// the caller-owned transaction; transport delivery remains owned by
-/// `OutboxRelay` after commit.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter;
+/// The Events publisher writes it once inside the caller-owned transaction.
+pub struct CommentsScheduleAuditEventWriter {
+    events: TransactionalEventBus,
+}
+
+impl CommentsScheduleAuditEventWriter {
+    pub fn new(events: TransactionalEventBus) -> Self {
+        Self { events }
+    }
+}
 
 #[async_trait]
-impl CommentsTcpDelegationScheduleAuditCanonicalWriter
-    for RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter
-{
+impl CommentsTcpDelegationScheduleAuditCanonicalWriter for CommentsScheduleAuditEventWriter {
     async fn write_once_in_transaction(
         &self,
         transaction: &DatabaseTransaction,
         publication: &CommentsTcpDelegationScheduleAuditCanonicalPublication,
     ) -> std::result::Result<Uuid, CommentsTcpDelegationScheduleAuditCanonicalWriteError> {
         let event = event_from_publication(publication)?;
-        OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id(
-            transaction,
+        let envelope = ContractEventEnvelope::new_with_envelope_id(
             publication.idempotency_key(),
             publication.control_plane_tenant_id(),
             Some(publication.actor_id()),
             event,
         )
-        .await
-        .map_err(map_write_once_error)
+        .map_err(|error| {
+            tracing::error!(
+                request_id = %publication.request_id(),
+                %error,
+                "Cannot construct the Blog Comments schedule audit event"
+            );
+            CommentsTcpDelegationScheduleAuditCanonicalWriteError::Unavailable
+        })?;
+        self.events
+            .publish_contract_once_in_tx(transaction, envelope)
+            .await
+            .map_err(map_write_once_error)
     }
 }
 
@@ -139,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_closed_outbox_errors_without_infrastructure_details() {
+    fn maps_closed_event_errors_without_infrastructure_details() {
         assert_eq!(
             map_write_once_error(ContractEventWriteOnceError::Conflict),
             CommentsTcpDelegationScheduleAuditCanonicalWriteError::Conflict

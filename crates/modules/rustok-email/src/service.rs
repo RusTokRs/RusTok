@@ -2,12 +2,15 @@ use async_trait::async_trait;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, MultiPart, SinglePart, header::ContentType},
-    transport::smtp::authentication::Credentials,
+    transport::smtp::{
+        authentication::Credentials,
+        client::{Certificate, Tls, TlsParameters},
+    },
 };
 
 use crate::config::EmailConfig;
 use crate::error::{EmailError, Result};
-use crate::template::{EmailTemplateProvider, RenderedEmail};
+use crate::template::{EmailTemplateProvider, RenderedEmail, html_escape};
 
 /// Email to send for password reset.
 #[derive(Clone, PartialEq, Eq)]
@@ -64,7 +67,22 @@ impl EmailService {
         if !config.enabled {
             return Ok(Self::Disabled);
         }
-        Ok(Self::Smtp(Box::new(SmtpEmailSender::try_new(config)?)))
+        Ok(Self::Smtp(Box::new(SmtpEmailSender::try_new(
+            config, None,
+        )?)))
+    }
+
+    /// Configure an SMTP relay with an additional trusted PEM certificate authority.
+    pub fn from_config_with_ca(config: &EmailConfig, ca_pem: &[u8]) -> Result<Self> {
+        if !config.enabled {
+            return Ok(Self::Disabled);
+        }
+        let ca = Certificate::from_pem(ca_pem)
+            .map_err(|error| EmailError::SmtpConfig(format!("Invalid SMTP CA: {error}")))?;
+        Ok(Self::Smtp(Box::new(SmtpEmailSender::try_new(
+            config,
+            Some(ca),
+        )?)))
     }
 
     /// Build the password-reset URL from config + token.
@@ -154,23 +172,8 @@ pub struct SmtpEmailSender {
     providers: Vec<std::sync::Arc<dyn EmailTemplateProvider>>,
 }
 
-fn html_escape(input: &str) -> String {
-    let mut escaped = String::with_capacity(input.len());
-    for c in input.chars() {
-        match c {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#x27;"),
-            _ => escaped.push(c),
-        }
-    }
-    escaped
-}
-
 impl SmtpEmailSender {
-    fn try_new(config: &EmailConfig) -> Result<Self> {
+    fn try_new(config: &EmailConfig, ca: Option<Certificate>) -> Result<Self> {
         if config.from.contains('\r') || config.from.contains('\n') {
             return Err(EmailError::InvalidAddress(
                 "From address contains invalid control characters".to_string(),
@@ -193,8 +196,15 @@ impl SmtpEmailSender {
             return Err(EmailError::SmtpConfig("SMTP port cannot be 0".to_string()));
         }
 
-        let mut transport_builder = AsyncSmtpTransport::<Tokio1Executor>::relay(host)
-            .map_err(|e| EmailError::SmtpConfig(format!("Invalid SMTP relay: {e}")))?
+        let mut tls = TlsParameters::builder(host.to_string());
+        if let Some(ca) = ca {
+            tls = tls.add_root_certificate(ca);
+        }
+        let tls = tls
+            .build()
+            .map_err(|e| EmailError::SmtpConfig(format!("Invalid SMTP relay: {e}")))?;
+        let mut transport_builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
+            .tls(Tls::Wrapper(tls))
             .port(config.smtp.port);
 
         if !config.smtp.username.trim().is_empty() {
@@ -218,6 +228,11 @@ impl SmtpEmailSender {
 
     /// Send a pre-rendered email to the given recipient.
     pub async fn send_rendered(&self, to: &str, rendered: &RenderedEmail) -> Result<()> {
+        let message = self.build_message(to, rendered)?;
+        self.send_message(message).await
+    }
+
+    fn build_message(&self, to: &str, rendered: &RenderedEmail) -> Result<Message> {
         if to.contains('\r') || to.contains('\n') {
             return Err(EmailError::InvalidAddress(
                 "Recipient address contains invalid control characters".to_string(),
@@ -240,19 +255,39 @@ impl SmtpEmailSender {
                     .body(rendered.html.clone()),
             );
 
-        let message = Message::builder()
+        Message::builder()
             .from(self.from.clone())
             .to(recipient)
             .subject(rendered.subject.clone())
             .multipart(body)
-            .map_err(|e| EmailError::Build(e.to_string()))?;
+            .map_err(|e| EmailError::Build(e.to_string()))
+    }
 
+    pub(crate) async fn send_message(&self, message: Message) -> Result<()> {
         self.transport
             .send(message)
             .await
             .map_err(|e| EmailError::Send(e.to_string()))?;
 
         Ok(())
+    }
+
+    pub(crate) fn prepare_transactional(
+        &self,
+        template_id: &str,
+        locale: &str,
+        to: &str,
+        vars: &serde_json::Value,
+    ) -> Result<Message> {
+        for provider in &self.providers {
+            if let Some(result) = provider.render(template_id, locale, vars) {
+                let rendered = result?;
+                return self.build_message(to, &rendered);
+            }
+        }
+        Err(EmailError::Template(format!(
+            "No template provider handles '{template_id}'"
+        )))
     }
 }
 
@@ -321,21 +356,107 @@ impl TransactionalEmailSender for SmtpEmailSender {
         to: &str,
         vars: &serde_json::Value,
     ) -> Result<()> {
-        for provider in &self.providers {
-            if let Some(result) = provider.render(template_id, locale, vars) {
-                let rendered = result?;
-                return self.send_rendered(to, &rendered).await;
-            }
-        }
-        Err(EmailError::Template(format!(
-            "No template provider handles '{template_id}'"
-        )))
+        let message = self.prepare_transactional(template_id, locale, to, vars)?;
+        self.send_message(message).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestTemplate;
+
+    impl EmailTemplateProvider for TestTemplate {
+        fn namespace(&self) -> &str {
+            "test"
+        }
+
+        fn render(&self, _: &str, _: &str, _: &serde_json::Value) -> Option<Result<RenderedEmail>> {
+            Some(Ok(RenderedEmail {
+                subject: "Test".into(),
+                text: "Test message".into(),
+                html: "<p>Test message</p>".into(),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn delivery_port_treats_a_lost_smtp_acknowledgement_as_ambiguous() {
+        use std::{sync::Arc, time::Duration};
+
+        use rustok_api::{PortActor, PortContext};
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::timeout,
+        };
+
+        use crate::{EmailDeliveryPort, EmailDeliveryRequest};
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let service = EmailService::Smtp(Box::new(SmtpEmailSender {
+            from: "sender@example.test".parse().unwrap(),
+            transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1")
+                .port(listener.local_addr().unwrap().port())
+                .build(),
+            providers: vec![Arc::new(TestTemplate)],
+        }));
+        let context = PortContext::new("tenant", PortActor::service("mail-test"), "en", "test")
+            .with_idempotency_key("delivery-test")
+            .with_deadline(Duration::from_secs(1));
+        let request = EmailDeliveryRequest {
+            template_id: "test/example".into(),
+            locale: "en".into(),
+            to: "recipient@example.test".into(),
+            vars: serde_json::Value::Null,
+        };
+
+        let (result, message) = timeout(Duration::from_secs(5), async {
+            tokio::join!(service.send_transactional_email(context, request), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                stream
+                    .get_mut()
+                    .write_all(b"220 test SMTP\r\n")
+                    .await
+                    .unwrap();
+
+                let mut command = String::new();
+                for (prefix, reply) in [
+                    ("EHLO ", "250 test SMTP\r\n"),
+                    ("MAIL FROM:", "250 sender accepted\r\n"),
+                    ("RCPT TO:", "250 recipient accepted\r\n"),
+                    ("DATA", "354 send data\r\n"),
+                ] {
+                    command.clear();
+                    stream.read_line(&mut command).await.unwrap();
+                    assert!(command.starts_with(prefix), "unexpected SMTP command");
+                    stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                }
+
+                let mut message = String::new();
+                loop {
+                    command.clear();
+                    assert_ne!(stream.read_line(&mut command).await.unwrap(), 0);
+                    if command == ".\r\n" {
+                        break;
+                    }
+                    message.push_str(&command);
+                }
+                // DATA arrived. Withhold the final reply until the client closes the socket.
+                command.clear();
+                assert_eq!(stream.read_line(&mut command).await.unwrap(), 0);
+                message
+            })
+        })
+        .await
+        .expect("the delivery port must enforce its deadline");
+        assert!(message.contains("Subject: Test"));
+        let error = result.expect_err("the peer did not acknowledge the message");
+        assert_eq!(error.code, "email.smtp_outcome_unknown");
+        assert!(!error.retryable);
+    }
 
     fn config_with_reset_base_url(reset_base_url: &str) -> EmailConfig {
         EmailConfig {
@@ -422,7 +543,7 @@ mod tests {
             ..EmailConfig::default()
         };
         assert!(matches!(
-            SmtpEmailSender::try_new(&config),
+            SmtpEmailSender::try_new(&config, None),
             Err(EmailError::InvalidAddress(_))
         ));
 
@@ -430,7 +551,7 @@ mod tests {
         config.from = "valid@example.test".to_string();
         config.smtp.host = "   ".to_string();
         assert!(matches!(
-            SmtpEmailSender::try_new(&config),
+            SmtpEmailSender::try_new(&config, None),
             Err(EmailError::SmtpConfig(_))
         ));
 
@@ -438,7 +559,7 @@ mod tests {
         config.smtp.host = "localhost".to_string();
         config.smtp.port = 0;
         assert!(matches!(
-            SmtpEmailSender::try_new(&config),
+            SmtpEmailSender::try_new(&config, None),
             Err(EmailError::SmtpConfig(_))
         ));
     }
@@ -485,7 +606,7 @@ mod tests {
             from: "valid@example.test".to_string(),
             ..EmailConfig::default()
         };
-        let sender = SmtpEmailSender::try_new(&config).expect("valid config");
+        let sender = SmtpEmailSender::try_new(&config, None).expect("valid config");
 
         // CRLF in recipient
         let bad_recipient = PasswordResetEmail {

@@ -130,7 +130,7 @@ impl MigrationTrait for Migration {
 mod tests {
     use super::*;
     use crate::{ArtifactRegistryExecutionAuthority, ArtifactReleaseRef};
-    use sea_orm::{Database, DatabaseTransaction, DbBackend, TransactionTrait};
+    use sea_orm::{Database, DatabaseTransaction, DbBackend};
 
     const SCHEMA: &str = "CREATE TABLE module_artifact_activation_locks (
             scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL,

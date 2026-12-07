@@ -28,8 +28,8 @@ fn public_read_settings() -> ForumSettingsProviders {
         .with_static_reader(SharedStaticModuleSettingsReader(Arc::new(OpenForum)))
 }
 
-fn read_event_bus(db: &DatabaseConnection) -> rustok_outbox::TransactionalEventBus {
-    rustok_outbox::TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(
+fn read_event_bus(db: &DatabaseConnection) -> rustok_core::events::TransactionalEventBus {
+    rustok_core::events::TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(
         db.clone(),
     )))
 }

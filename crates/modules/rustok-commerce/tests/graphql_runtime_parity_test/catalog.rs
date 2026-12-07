@@ -253,7 +253,7 @@ async fn admin_native_and_graphql_product_reads_are_equivalent() {
         .expect("GraphQL response must serialize");
 
     assert_eq!(graphql["product"]["id"], Value::from(native.id.to_string()));
-    let native_status = serde_json::to_value(&native.status)
+    let native_status = serde_json::to_value(native.status)
         .expect("native status should serialize")
         .as_str()
         .expect("native status should serialize as a string")

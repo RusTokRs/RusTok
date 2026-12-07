@@ -370,18 +370,24 @@ impl PricingService {
             )?;
             use rustok_product::StorefrontProductProjectionSubject;
             let subject = match subject {
-                StorefrontProductProjectionSubject::ProductId { product_id } if !product_id.is_nil() => {
+                StorefrontProductProjectionSubject::ProductId { product_id }
+                    if !product_id.is_nil() =>
+                {
                     StorefrontProductProjectionSubject::ProductId { product_id }
                 }
                 StorefrontProductProjectionSubject::Handle { handle }
                     if !handle.trim().is_empty() && handle.trim().len() <= 255 =>
                 {
-                    StorefrontProductProjectionSubject::Handle { handle: handle.trim().to_owned() }
+                    StorefrontProductProjectionSubject::Handle {
+                        handle: handle.trim().to_owned(),
+                    }
                 }
-                _ => return Err(PortError::validation(
-                    "pricing.catalog_request_invalid",
-                    "A valid Product identifier or handle is required",
-                )),
+                _ => {
+                    return Err(PortError::validation(
+                        "pricing.catalog_request_invalid",
+                        "A valid Product identifier or handle is required",
+                    ));
+                }
             };
             let product = self
                 .product_catalog_read_runtime
@@ -399,12 +405,17 @@ impl PricingService {
                 .map_err(pricing_catalog_port_error)?;
             if let Some(product) = product.as_ref() {
                 let expected_id = match &subject {
-                    StorefrontProductProjectionSubject::ProductId { product_id } => Some(*product_id),
+                    StorefrontProductProjectionSubject::ProductId { product_id } => {
+                        Some(*product_id)
+                    }
                     StorefrontProductProjectionSubject::Handle { .. } => None,
                 };
                 validate_pricing_product_projection(&context, expected_id, product)?;
                 if let StorefrontProductProjectionSubject::Handle { handle } = &subject
-                    && !product.translations.iter().any(|translation| &translation.handle == handle)
+                    && !product
+                        .translations
+                        .iter()
+                        .any(|translation| &translation.handle == handle)
                 {
                     return Err(PortError::invariant_violation(
                         "pricing.catalog_identity_invalid",

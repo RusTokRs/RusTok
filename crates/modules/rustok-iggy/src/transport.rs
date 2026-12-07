@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info};
 
-use crate::config::{IggyConfig, IggyMode};
+use crate::config::IggyConfig;
+#[cfg(test)]
+use crate::config::IggyMode;
 use crate::consumer::PersistentConsumerGroup;
 use crate::contract_consumer::PersistentContractConsumerGroup;
 #[cfg(feature = "iggy")]
@@ -16,7 +18,7 @@ use rustok_core::Result;
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_iggy_connector::{
-    BundledConnector, ConnectorConfig, ConsumerGroupBoundary, ExternalConnector, IggyConnector,
+    ConnectorConfig, ConsumerGroupBoundary, IggyConnector, connect_broker,
 };
 #[cfg(feature = "iggy")]
 use tokio::sync::Mutex;
@@ -50,6 +52,10 @@ impl IggyCutoverBoundary {
         self.group.group_name()
     }
 
+    pub(crate) fn group_id(&self) -> u32 {
+        self.group.group_id()
+    }
+
     pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
         self.group.offsets()
     }
@@ -58,14 +64,7 @@ impl IggyCutoverBoundary {
 impl IggyTransport {
     pub async fn new(config: IggyConfig) -> Result<Self> {
         config.validate().map_err(rustok_core::Error::External)?;
-        let connector: Arc<dyn IggyConnector> = match config.mode {
-            IggyMode::External => Arc::new(ExternalConnector::new()),
-            IggyMode::Bundled => Arc::new(BundledConnector::new()),
-        };
-        let connector_config = ConnectorConfig::from(&config);
-
-        connector
-            .connect(&connector_config)
+        let connector = connect_broker(&ConnectorConfig::from(&config))
             .await
             .map_err(|error| {
                 error!(error = %error, mode = %config.mode, "Failed to connect to Iggy");
@@ -212,6 +211,13 @@ impl IggyTransport {
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
 
+    pub(crate) async fn list_groups(&self, topic: &str) -> Result<BTreeMap<String, u32>> {
+        self.connector
+            .list_groups(&self.config.topology.stream_name, topic)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+
     /// Reads a paused group's boundary without advancing any position.
     pub async fn capture_cutover_boundary(
         &self,
@@ -222,6 +228,23 @@ impl IggyTransport {
         let group = self
             .connector
             .capture_group_boundary(&self.config.topology.stream_name, topic, group)
+            .await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        Ok(IggyCutoverBoundary {
+            route: self.admitted_route.clone(),
+            group,
+        })
+    }
+
+    pub(crate) async fn observe_drain_group(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
+        self.verify_admitted_route().await?;
+        let group = self
+            .connector
+            .observe_drain_group(&self.config.topology.stream_name, topic, group)
             .await
             .map_err(|error| rustok_core::Error::External(error.to_string()))?;
         Ok(IggyCutoverBoundary {

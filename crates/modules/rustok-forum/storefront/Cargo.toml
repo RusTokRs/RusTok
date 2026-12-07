@@ -24,7 +24,6 @@ ssr = [
     "dep:rustok-channel",
     "dep:rustok-core",
     "dep:rustok-forum",
-    "dep:rustok-outbox",
     "rustok-api/server",
 ]
 
@@ -42,10 +41,10 @@ rustok-api = { workspace = true, default-features = false }
 rustok-channel = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-forum = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 uuid.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 axum.workspace = true
 rustok-taxonomy.workspace = true
 sea-orm.workspace = true

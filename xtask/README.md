@@ -13,7 +13,7 @@ The tool provides one stable entry point for repository maintenance tasks that a
 - Run native architecture lint with `cargo xtask module lint <slug>`, using the existing source-layout verifier. This is a static gate, not compile/runtime evidence.
 - Run repository hygiene diagnostics with `cargo xtask doctor hygiene` through the `rustok-doctor` library.
 - Detect drift between `modules.toml` and central module documentation maps such as `docs/modules/registry.md`, `docs/modules/_index.md`, and UI package indexes.
-- Build targeted local module smoke plans for `cargo xtask module test <slug>`.
+- Run targeted local module checks and library tests through `cargo xtask module test <slug>`.
 - Generate server module registry artifacts from `modules.toml`.
 - Inventory workspace consumers of compatibility-only `rustok-ui-i18n` APIs before pre-1.0 semver migrations.
 - Provide operator commands for module publishing, staging, governance follow-up actions, owner transfers, yanking, and remote runner execution.
@@ -29,7 +29,7 @@ cargo xtask module lint <slug>
 cargo xtask validate-manifest
 cargo xtask module validate
 cargo xtask module validate <slug>
-cargo xtask module test <slug>
+cargo xtask module test <slug> [--test <target>] [--dry-run]
 cargo xtask doctor hygiene --crate <slug>
 cargo xtask doctor hotspots --all --top 20
 cargo xtask install-dev --create-db
@@ -495,7 +495,11 @@ Use `--no-bootstrap` to only prepare env files, or `--dry-run` to inspect the ac
 - `cargo xtask module validate <slug>` validates one declared module.
 - `cargo xtask module lint <slug>` checks the native source tree, FFA packages, live Next.js package and route wiring, and any module-local CLI. Add `--cli` to require a CLI package. The scaffold command runs the same lint before publish-metadata validation unless `--skip-validate` is supplied.
 - `cargo xtask module lint <slug> --fba` requires and checks the [owner ports package](../docs/backend/module-backend-implementation.md#remote-fba-module-layout), declared runtime dependencies, and any present gRPC and standalone source. New and converted modules share the same layout. The native generator records it in the owner plan.
-- `cargo xtask module test <slug>` builds and runs the targeted smoke plan for one declared module.
+- `cargo xtask module test <slug>` validates one declared module, checks its
+  Rust package and any declared Leptos UI packages, then runs
+  `cargo test -p <module-package> --lib`. `--dry-run` prints the plan as JSON.
+  Add `--test <target>` to run a named integration fixture alongside the
+  library tests. Set up any database or services required by that fixture.
 - Central docs drift is part of the contract: `validate-manifest` checks `docs/modules/registry.md`, and `module validate <slug>` checks that the module's row and dependency bucket stay aligned with `modules.toml`.
 - A crate under `crates/` is treated as a support/capability crate until it is added to `modules.toml`.
 

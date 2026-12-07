@@ -972,10 +972,12 @@ mod tests {
         candidate.name = String::new();
         candidate.slug = "mobile-app".to_string();
 
+        let tenant_id = candidate.tenant_id;
+        let app_id = candidate.id;
         let translation = |locale: &str, name: &str| oauth_app_translations::Model {
             id: Uuid::new_v4(),
-            tenant_id: candidate.tenant_id,
-            app_id: candidate.id,
+            tenant_id,
+            app_id,
             locale: locale.to_string(),
             name: name.to_string(),
             description: None,

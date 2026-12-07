@@ -27,7 +27,7 @@ use super::{
     },
     rbac::enforce_scope,
     tag::{
-        TAG_SLUG_MAX_CHARS, lock_tag_attachments_writer_in_tx, publish_blog_reindex_in_tx,
+        TAG_SLUG_MAX_CHARS, lock_tag_attachments_writer_in_tx, publish_tag_post_refreshes_in_tx,
         remove_post_tag_links_with_port_in_tx, sync_post_tags_in_tx,
     },
 };
@@ -74,10 +74,27 @@ impl BlogTaxonomyTranslationKind {
         security: &SecurityContext,
     ) -> BlogResult<()> {
         self.authorize(security, Action::Update)?;
-        if matches!(self, Self::Category) {
-            record_category_copy_change_in_tx(txn, tenant_id, term_id).await?;
+        match self {
+            Self::Tag => {
+                publish_tag_post_refreshes_in_tx(events, txn, tenant_id, term_id, security.user_id)
+                    .await
+            }
+            Self::Category => {
+                record_category_copy_change_in_tx(txn, tenant_id, term_id).await?;
+                events
+                    .publish_in_tx(
+                        txn,
+                        tenant_id,
+                        security.user_id,
+                        DomainEvent::ReindexRequested {
+                            target_type: "blog".to_string(),
+                            target_id: None,
+                        },
+                    )
+                    .await
+                    .map_err(BlogError::from)
+            }
         }
-        publish_blog_reindex_in_tx(events, txn, tenant_id, security.user_id).await
     }
 }
 

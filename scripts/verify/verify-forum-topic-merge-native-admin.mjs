@@ -73,14 +73,13 @@ assert.equal(contract.compatibility.next_admin_changed, false);
 includesAll(
   packageCargo,
   [
-    'csr = ["leptos/csr"]',
-    'hydrate = ["leptos/hydrate"]',
+    'csr = ["leptos/csr", "rustok-auth-ui/csr"]',
+    'hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]',
     '"leptos/ssr"',
     '"dep:leptos_axum"',
     '"rustok-api/server"',
     '"dep:rustok-core"',
     '"dep:rustok-forum"',
-    '"dep:rustok-outbox"',
     'rustok-ui-transport.workspace = true',
     'rustok-forum = { path = "..", optional = true }',
   ],
@@ -156,7 +155,7 @@ includesAll(
   support,
   [
     "pub(super) fn runtime()",
-    ".shared_get::<rustok_outbox::TransactionalEventBus>()",
+    ".shared_get::<rustok_core::events::TransactionalEventBus>()",
     "pub(super) fn require_tenant_scope(",
     "auth.tenant_id == tenant.id",
     "Forum admin tenant scope mismatch",

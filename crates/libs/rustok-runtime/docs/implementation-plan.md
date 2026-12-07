@@ -65,6 +65,20 @@ runtime lookup code while server composition stays host-neutral.
    **Done when:** dependency direction and the ownership of each runtime helper
    are explicit, documented, and free of server-type coupling.
 
+## Ergonomics for module-owned background work
+
+- [ ] Compare the real AI and Blog `ModuleWorkScheduler` registrations and
+  provide one reference for registering, claiming, retrying and observing
+  owner-local work. Extract executable helpers only for repeated, equivalent
+  behavior. Verify stopped admission, restart recovery and typed failures in
+  the selected consumers while each owner retains its own persisted work.
+- [ ] Revisit a shared enqueue facade, delayed jobs, chains or batches when two
+  concrete consumers require the same contract. Show where the current worker
+  or Workflow owner falls short before proposing a shared API. Additional
+  backends such as Redis and SQS require a supported deployment need and an
+  ADR if they change durable ownership or execution semantics. Outbox and Iggy
+  continue to deliver typed cross-owner events under the current contract.
+
 ## Verification
 
 - Targeted tests for `RuntimeComposition`, `InstanceLayout`, restart-safe root

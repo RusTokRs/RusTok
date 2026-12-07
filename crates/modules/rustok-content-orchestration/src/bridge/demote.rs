@@ -280,7 +280,6 @@ pub(crate) async fn delete_comments_for_post_in_tx(
     Ok(())
 }
 
-
 fn forum_status_for_blog_status(status: &str) -> ContentResult<TopicStatus> {
     match status {
         "published" => Ok(TopicStatus::Open),
@@ -301,12 +300,18 @@ mod tests {
 
     #[test]
     fn published_blog_posts_demote_to_open_topics() {
-        assert!(matches!(forum_status_for_blog_status("published"), Ok(TopicStatus::Open)));
+        assert!(matches!(
+            forum_status_for_blog_status("published"),
+            Ok(TopicStatus::Open)
+        ));
     }
 
     #[test]
     fn archived_blog_posts_remain_archived_after_demotion() {
-        assert!(matches!(forum_status_for_blog_status("archived"), Ok(TopicStatus::Archived)));
+        assert!(matches!(
+            forum_status_for_blog_status("archived"),
+            Ok(TopicStatus::Archived)
+        ));
     }
 
     #[test]

@@ -138,6 +138,6 @@ fn normalize_target_kind(value: &str) -> ForumResult<&'static str> {
 fn resource_for_target_kind(target_kind: &str) -> Resource {
     match target_kind {
         "reply" => Resource::ForumReplies,
-        "topic" | _ => Resource::ForumTopics,
+        _ => Resource::ForumTopics,
     }
 }

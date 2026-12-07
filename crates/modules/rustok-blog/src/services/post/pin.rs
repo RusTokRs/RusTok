@@ -113,14 +113,13 @@ impl PostService {
             .filter(blog_post::Column::Version.eq(post.version))
             .filter(blog_post::Column::IsPinned.eq(post.is_pinned));
         if let Some(previous_pinned_at) = post.pinned_at.as_ref() {
-            update = update.filter(blog_post::Column::PinnedAt.eq(previous_pinned_at.clone()));
+            update = update.filter(blog_post::Column::PinnedAt.eq(*previous_pinned_at));
         } else {
             update = update.filter(blog_post::Column::PinnedAt.is_null());
         }
         if pinned {
-            update = update.filter(
-                blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)),
-            );
+            update = update
+                .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Published)));
         }
 
         let result = update.exec(&txn).await.map_err(BlogError::from)?;
@@ -153,7 +152,7 @@ pub(super) async fn confirm_pin_state_in_tx(
         .filter(blog_post::Column::AuthorId.eq(post.author_id))
         .filter(blog_post::Column::IsPinned.eq(post.is_pinned));
     if let Some(previous_pinned_at) = post.pinned_at.as_ref() {
-        confirm = confirm.filter(blog_post::Column::PinnedAt.eq(previous_pinned_at.clone()));
+        confirm = confirm.filter(blog_post::Column::PinnedAt.eq(*previous_pinned_at));
     } else {
         confirm = confirm.filter(blog_post::Column::PinnedAt.is_null());
     }

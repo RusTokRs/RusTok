@@ -36,7 +36,7 @@ pub async fn fetch_bootstrap(
         selected_transport_path(),
         UiTransportRetrySafety::SafeToRetry,
         true,
-        || fetch_bootstrap_native(),
+        fetch_bootstrap_native,
         || graphql_adapter::fetch_bootstrap(token, tenant_slug, locale, user),
     )
     .await

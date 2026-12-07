@@ -34,13 +34,13 @@ pub fn build_category_hierarchy(items: &[ForumCategoryListItem]) -> Vec<Category
         .collect::<HashSet<_>>();
     let mut children_by_parent = HashMap::<String, Vec<ForumCategoryListItem>>::new();
     for item in items {
-        if let Some(parent_id) = item.parent_id.as_ref() {
-            if category_ids.contains(parent_id) {
-                children_by_parent
-                    .entry(parent_id.clone())
-                    .or_default()
-                    .push(item.clone());
-            }
+        if let Some(parent_id) = item.parent_id.as_ref()
+            && category_ids.contains(parent_id)
+        {
+            children_by_parent
+                .entry(parent_id.clone())
+                .or_default()
+                .push(item.clone());
         }
     }
 
@@ -51,7 +51,11 @@ pub fn build_category_hierarchy(items: &[ForumCategoryListItem]) -> Vec<Category
         None => true,
     }) {
         if visited.insert(root.id.clone()) {
-            hierarchy.push(build_category_group(root.clone(), &children_by_parent, &mut visited));
+            hierarchy.push(build_category_group(
+                root.clone(),
+                &children_by_parent,
+                &mut visited,
+            ));
         }
     }
 
@@ -60,7 +64,11 @@ pub fn build_category_hierarchy(items: &[ForumCategoryListItem]) -> Vec<Category
     // audience-visible category.
     for item in items {
         if visited.insert(item.id.clone()) {
-            hierarchy.push(build_category_group(item.clone(), &children_by_parent, &mut visited));
+            hierarchy.push(build_category_group(
+                item.clone(),
+                &children_by_parent,
+                &mut visited,
+            ));
         }
     }
     hierarchy
@@ -369,7 +377,6 @@ pub fn CategoryOverview(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{build_category_hierarchy, filter_category_hierarchy};
@@ -407,7 +414,10 @@ mod tests {
         ];
         let hierarchy = build_category_hierarchy(&items);
         assert_eq!(
-            hierarchy.iter().map(|node| node.category.id.as_str()).collect::<Vec<_>>(),
+            hierarchy
+                .iter()
+                .map(|node| node.category.id.as_str())
+                .collect::<Vec<_>>(),
             ["root", "other"]
         );
         assert_eq!(
@@ -438,14 +448,21 @@ mod tests {
         let mut ids = hierarchy
             .iter()
             .flat_map(|node| {
-                std::iter::once(node.category.id.clone())
-                    .chain(node.subcategories.iter().map(|child| child.category.id.clone()))
+                std::iter::once(node.category.id.clone()).chain(
+                    node.subcategories
+                        .iter()
+                        .map(|child| child.category.id.clone()),
+                )
             })
             .collect::<Vec<_>>();
         ids.sort();
         assert_eq!(
             ids,
-            vec!["cycle-a".to_string(), "cycle-b".to_string(), "orphan".to_string()]
+            vec![
+                "cycle-a".to_string(),
+                "cycle-b".to_string(),
+                "orphan".to_string()
+            ]
         );
     }
 

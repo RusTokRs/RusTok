@@ -15,7 +15,7 @@ use rustok_media_ports::grpc::{
 use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm_migration::SchemaManager;
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::{Endpoint, Server};

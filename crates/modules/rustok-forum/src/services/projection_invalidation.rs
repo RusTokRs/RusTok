@@ -328,7 +328,7 @@ mod tests {
     #[tokio::test]
     async fn postgres_projection_publication_uses_selected_publisher_and_rolls_back() {
         let Ok(url) = std::env::var("FORUM_PROJECTION_TEST_DATABASE_URL") else {
-            eprintln!("skipped: FORUM_PROJECTION_TEST_DATABASE_URL is unset");
+            tracing::info!("skipped: FORUM_PROJECTION_TEST_DATABASE_URL is unset");
             return;
         };
         let mut connection = ConnectOptions::new(url);

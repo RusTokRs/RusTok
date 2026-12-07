@@ -77,7 +77,7 @@ use crate::transport;
 pub fn ProductView() {
     ${omitSearchControl ? "" : 'let controls = build_catalog_list_input(read_route_query_value(&route_context, "search"));'}
     ${omitSearchControl ? "" : 'let _search = view! { <input name="search" /> };'}
-    ${omitSearchControl ? "" : "let _transport = transport::fetch_products(request, controls);"}
+    ${omitSearchControl ? "" : "let _transport = transport::fetch_products(request, controls, page);"}
     let _support = Ok::<_, transport::ProductTransportError>((options, facets));
     let _facets = view! { <CatalogFacetFilters /> };
     let _labels = build_product_catalog_rail_labels;
@@ -132,7 +132,7 @@ pub async fn fetch_storefront_products(controls: CatalogListInput) {
 function nativeServerAdapterSource() {
   return `
 use rustok_api::HostRuntimeContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 #[server(prefix = "/api/fn", endpoint = "product/storefront-data")]
 async fn storefront_products_native() {
   let runtime_ctx = expect_context::<HostRuntimeContext>();

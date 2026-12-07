@@ -5,7 +5,7 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::drivers::{
     import_blog_categories, import_blog_posts, import_forum_categories, import_forum_topics,

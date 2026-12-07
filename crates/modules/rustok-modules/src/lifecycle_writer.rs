@@ -40,7 +40,7 @@ use rustok_api::{
     PortError, StaticModuleSettingsReader, StaticTenantModuleView, is_valid_module_slug,
 };
 use rustok_core::ModuleRegistry;
-use rustok_outbox::idempotency::{self, Admission};
+use rustok_outbox_storage::idempotency::{self, Admission};
 
 /// Upper bound for one tenant's module override rows. The catalog itself is
 /// far smaller; more persisted rows than this indicate corrupted state and

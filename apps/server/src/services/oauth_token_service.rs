@@ -6,7 +6,7 @@ use rustok_api::context::{
 use rustok_auth::{AuthRefreshRetryKey, OauthAccessTokenInput, TokenRequest, TokenResponse};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, TransactionTrait, TryIntoModel,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait, TryIntoModel,
     sea_query::{Expr, LockBehavior, LockType},
 };
 use sha2::{Digest, Sha256};
@@ -2128,7 +2128,7 @@ async fn commit_authorization_code_exchange(
         &tx,
         code.tenant_id,
         code.user_id,
-        code.created_at.clone(),
+        code.created_at,
         require_email_verification,
     )
     .await?;
@@ -2138,7 +2138,7 @@ async fn commit_authorization_code_exchange(
         code.tenant_id,
         code.user_id,
         &code_scopes,
-        prepared.consent_granted_at.clone(),
+        prepared.consent_granted_at,
     )
     .await?;
     validate_code_consent_epoch(
@@ -2366,7 +2366,7 @@ async fn commit_refresh_rotation(
         &tx,
         current.tenant_id,
         user_id,
-        current.created_at.clone(),
+        current.created_at,
         require_email_verification,
     )
     .await?;
@@ -2376,7 +2376,7 @@ async fn commit_refresh_rotation(
         current.tenant_id,
         user_id,
         &current.scopes_list(),
-        current.consent_granted_at.clone(),
+        current.consent_granted_at,
     )
     .await?;
     validate_token_consent_generation(&tx, current, consent.as_ref().map(|row| row.id)).await?;
@@ -2425,7 +2425,13 @@ async fn commit_refresh_rotation(
         // converting the admitted request into theft evidence. New post-grace
         // presentations are handled by validate_refresh_token at admission.
         let window = recover_refresh_in_tx(
-            &tx, &current_app, &stored, &family, prepared, &subject, clock,
+            &tx,
+            &current_app,
+            &stored,
+            &family,
+            prepared,
+            &subject,
+            clock,
         )
         .await?;
         commit_oauth_transaction(tx, "oauth_refresh_recovery").await?;
@@ -2721,12 +2727,11 @@ async fn revalidate_oauth_publication(
     tx.rollback().await.map_err(unavailable)?;
     let now = clock()?;
     validate_prepared_deadlines(prepared, now, None)?;
-    if let Some(refresh) = refresh {
-        if refresh.created_at.with_timezone(&Utc) > now
-            || refresh.expires_at.with_timezone(&Utc) <= now
-        {
-            return Err(changed());
-        }
+    if let Some(refresh) = refresh
+        && (refresh.created_at.with_timezone(&Utc) > now
+            || refresh.expires_at.with_timezone(&Utc) <= now)
+    {
+        return Err(changed());
     }
     if let Some(window) = recovery {
         window.ensure_live(now)?;
@@ -2936,10 +2941,9 @@ mod tests {
             .begin()
             .await
             .expect("begin unverified subject transaction");
-        let error =
-            lock_active_oauth_subject(&tx, tenant.id, user.id, user.created_at.clone(), true)
-                .await
-                .expect_err("unverified OAuth subjects must be rejected");
+        let error = lock_active_oauth_subject(&tx, tenant.id, user.id, user.created_at, true)
+            .await
+            .expect_err("unverified OAuth subjects must be rejected");
         assert_eq!(error.error, "invalid_grant");
         tx.rollback()
             .await
@@ -3367,7 +3371,7 @@ mod tests {
             user_id: Set(user.id),
             tenant_id: Set(tenant.id),
             scopes: Set(serde_json::json!(["profile", "email"])),
-            granted_at: Set(granted_at.clone()),
+            granted_at: Set(granted_at),
             revoked_at: Set(None),
         }
         .insert(&db)
@@ -3404,7 +3408,7 @@ mod tests {
             authorization_code_id: Set(Some(original_code.id)),
             grant_type: Set(super::AUTHORIZATION_CODE_GRANT.to_string()),
             token_kind: Set(oauth_tokens::TOKEN_KIND_REFRESH.to_string()),
-            consent_granted_at: Set(Some(granted_at.clone())),
+            consent_granted_at: Set(Some(granted_at)),
             scopes: Set(serde_json::json!(["profile"])),
             expires_at: Set((now + chrono::Duration::hours(1)).into()),
             revoked_at: Set(None),
@@ -3427,7 +3431,7 @@ mod tests {
                 authorization_code_id: Set(Some(original_code.id)),
                 grant_type: Set(super::AUTHORIZATION_CODE_GRANT.to_string()),
                 token_kind: Set(oauth_tokens::TOKEN_KIND_ACCESS.to_string()),
-                consent_granted_at: Set(Some(granted_at.clone())),
+                consent_granted_at: Set(Some(granted_at)),
                 scopes: Set(serde_json::json!(["profile"])),
                 expires_at: Set((now + chrono::Duration::minutes(15)).into()),
                 revoked_at: Set(None),
@@ -3446,7 +3450,7 @@ mod tests {
                 authorization_code_id: Set(Some(original_code.id)),
                 grant_type: Set(super::AUTHORIZATION_CODE_GRANT.to_string()),
                 token_kind: Set(oauth_tokens::TOKEN_KIND_REFRESH.to_string()),
-                consent_granted_at: Set(Some(granted_at.clone())),
+                consent_granted_at: Set(Some(granted_at)),
                 scopes: Set(serde_json::json!(["profile"])),
                 expires_at: Set((now + chrono::Duration::hours(1)).into()),
                 revoked_at: Set(None),
@@ -3454,7 +3458,7 @@ mod tests {
                 created_at: Set(now.into()),
                 updated_at: Set(now.into()),
             }),
-            consent_granted_at: Some(granted_at.clone()),
+            consent_granted_at: Some(granted_at),
             expires_in: 900,
         };
 
@@ -3489,7 +3493,7 @@ mod tests {
             access_model: exchange_access,
             refresh_token: None,
             refresh_model: None,
-            consent_granted_at: Some(granted_at.clone()),
+            consent_granted_at: Some(granted_at),
             expires_in: 900,
         };
         db.execute_unprepared(
@@ -3503,12 +3507,23 @@ mod tests {
         .expect("inject a storage fault");
         for error in [
             super::commit_authorization_code_exchange(
-                &db, &client, &unused, &exchange, false, &test_clock,
+                &db,
+                &client,
+                &unused,
+                &exchange,
+                false,
+                &test_clock,
             )
             .await
             .expect_err("code exchange must roll back"),
             super::commit_refresh_rotation(
-                &db, &client, &current, &prepared, false, false, &test_clock,
+                &db,
+                &client,
+                &current,
+                &prepared,
+                false,
+                false,
+                &test_clock,
             )
             .await
             .expect_err("refresh must roll back"),
@@ -3522,7 +3537,10 @@ mod tests {
             .unwrap();
         assert!(stored_code.as_ref() == Some(&unused));
         assert_eq!(
-            oauth_consents::Entity::find_by_id(consent.id).one(&db).await.unwrap(),
+            oauth_consents::Entity::find_by_id(consent.id)
+                .one(&db)
+                .await
+                .unwrap(),
             Some(consent.clone())
         );
         assert_eq!(oauth_tokens::Entity::find().count(&db).await.unwrap(), 1);
@@ -3552,7 +3570,7 @@ mod tests {
             tenant.id,
             user.id,
             &["profile".to_string()],
-            Some(granted_at.clone()),
+            Some(granted_at),
         )
         .await
         .expect("timestamp alone cannot distinguish grants");
@@ -3602,13 +3620,13 @@ mod tests {
             tenant.id,
             user.id,
             &["profile".to_string(), "email".to_string()],
-            Some(narrowed.granted_at.clone()),
+            Some(narrowed.granted_at),
         )
         .await
         .expect_err("token scopes must still be covered by current consent");
         assert_eq!(widened_token.error, "invalid_scope");
 
-        let epoch = narrowed.granted_at.clone();
+        let epoch = narrowed.granted_at;
         let mut malformed: oauth_consents::ActiveModel = narrowed.into();
         malformed.scopes = Set(serde_json::json!(["profile", 42]));
         let malformed = malformed
@@ -5730,7 +5748,7 @@ mod tests {
         );
 
         let mut root: oauth_tokens::ActiveModel = nearly_expired_root.into();
-        root.created_at = Set(current.created_at.clone());
+        root.created_at = Set(current.created_at);
         let root = root
             .update(&db)
             .await

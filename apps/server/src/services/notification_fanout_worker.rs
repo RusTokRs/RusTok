@@ -514,7 +514,7 @@ fn fanout_worker_enabled_from_environment() -> bool {
             }
         },
         Err(std::env::VarError::NotPresent) => false,
-        Err(error) => {
+        Err(_error) => {
             tracing::warn!(
                 variable = NOTIFICATION_FANOUT_WORKER_ENABLED_ENV,
                 "Notification fanout worker flag is unreadable; keeping worker disabled"

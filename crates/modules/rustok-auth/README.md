@@ -47,6 +47,9 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Self-service email changes require current-password reauthentication, a short-lived
   one-time mailbox challenge, transactional identity/session updates, and a notice to
   the previous mailbox.
+- Provide `VerifiedMailboxReader` to trusted delivery adapters for an exact,
+  uncached read of the current confirmed address in an active tenant. Unverified
+  addresses and inactive accounts are ineligible.
 - Fail auth configuration fast for malformed or mismatched RS256 keys and keep
   OAuth code exchange and refresh rotation on one transactional execution path.
 
@@ -131,6 +134,9 @@ and durable OAuth registration). This is an admission-time bound, not atomic rev
 an in-flight read. Human transport authentication is unchanged.
 
 ### Known Limitations / Pending Implementation
+
+Inbound login through an external identity provider is a
+[deployment-driven extension](docs/implementation-plan.md#external-identity-sign-in).
 
 User-administration transactions (create/update/deactivate user and
 issue/revoke invite, including RBAC role assignment through the user port)

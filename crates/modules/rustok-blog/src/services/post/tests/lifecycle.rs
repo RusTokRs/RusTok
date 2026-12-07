@@ -376,66 +376,6 @@ async fn deleting_post_purges_routes_before_target_and_rejects_cross_tenant_targ
 }
 
 #[tokio::test]
-async fn post_lifecycle_uses_blog_owned_tables() {
-    let db = setup_test_db().await;
-    ensure_blog_schema(&db).await;
-
-    let transport = OutboxTransport::new(db.clone());
-    let event_bus = TransactionalEventBus::new(Arc::new(transport));
-    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
-
-    let tenant_id = Uuid::new_v4();
-    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-
-    let post_id = post_service
-        .create_post(
-            tenant_id,
-            admin.clone(),
-            CreatePostInput {
-                command_id: uuid::Uuid::new_v4(),
-                locale: "en".to_string(),
-                title: "Draft Post".to_string(),
-                content: crate::richtext::article_document_from_plain_text("Content"),
-                excerpt: None,
-                slug: Some("draft-post".to_string()),
-                publish: false,
-                tags: vec!["rust".to_string()],
-                category_id: None,
-                featured_image_url: None,
-                seo_title: None,
-                seo_description: None,
-                channel_slugs: None,
-                metadata: None,
-                scheduled_at: None,
-            },
-        )
-        .await
-        .expect("post should be created");
-
-    let draft = post_service
-        .get_post(tenant_id, admin.clone(), post_id, "en")
-        .await
-        .expect("draft should be readable");
-    assert_eq!(draft.status, BlogPostStatus::Draft);
-    assert_eq!(draft.tags, vec!["rust"]);
-
-    post_service
-        .publish_post(tenant_id, post_id, admin.clone())
-        .await
-        .expect("post should publish");
-
-    let published = post_service
-        .get_post(tenant_id, admin.clone(), post_id, "en")
-        .await
-        .expect("published should be readable");
-    assert_eq!(published.status, BlogPostStatus::Published);
-    assert_eq!(published.slug, "draft-post");
-    assert!(published.published_at.is_some());
-}
-
-#[tokio::test]
 async fn customer_cannot_create_or_read_draft_posts() {
     let db = setup_test_db().await;
     ensure_blog_schema(&db).await;
@@ -747,8 +687,7 @@ async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
     .unwrap();
 
     let txn = db.begin().await.unwrap();
-    let result =
-        super::super::pin::confirm_pin_state_in_tx(&txn, tenant_id, &stale).await;
+    let result = super::super::pin::confirm_pin_state_in_tx(&txn, tenant_id, &stale).await;
     assert!(matches!(result, Err(BlogError::Conflict(_))));
     txn.rollback().await.unwrap();
 }

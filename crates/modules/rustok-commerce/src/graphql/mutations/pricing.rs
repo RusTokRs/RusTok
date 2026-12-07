@@ -231,7 +231,7 @@ impl CommercePricingMutation {
         let tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "update_admin_pricing_variant_price")?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let currency_code = parse_pricing_currency_code(&input.currency_code)?;
         let amount = parse_decimal(&input.amount)?;
         let compare_at_amount = parse_optional_decimal(input.compare_at_amount.as_deref())?;
@@ -295,7 +295,7 @@ impl CommercePricingMutation {
             "preview_admin_pricing_variant_discount",
         )?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let currency_code = parse_pricing_currency_code(&input.currency_code)?;
         let discount_percent = parse_decimal(&input.discount_percent)?;
         let channel_slug = normalize_pricing_channel_slug(input.channel_slug.as_deref());
@@ -351,7 +351,7 @@ impl CommercePricingMutation {
         let tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "apply_admin_pricing_variant_discount")?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let currency_code = parse_pricing_currency_code(&input.currency_code)?;
         let discount_percent = parse_decimal(&input.discount_percent)?;
         let channel_slug = normalize_pricing_channel_slug(input.channel_slug.as_deref());
@@ -410,7 +410,7 @@ impl CommercePricingMutation {
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let adjustment_percent = parse_optional_decimal(input.adjustment_percent.as_deref())?;
         let port_context = pricing_write_port_context(
             tenant_id,
@@ -464,7 +464,7 @@ impl CommercePricingMutation {
             "update_admin_pricing_price_list_scope",
         )?;
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let port_context = pricing_write_port_context(
             tenant_id,
             auth.user_id,

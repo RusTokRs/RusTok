@@ -19,6 +19,9 @@ the matching pending position in the handler acknowledgement transaction.
 Only the live source or this immutable evidence can authorize a duplicate
 acknowledgement. Migration `m20261203_000004_create_outbox_consumer_completions`
 refuses rollback after any completion evidence has been recorded.
+`OutboxConsumer::verify_completion_schema` probes the ledger's complete read
+shape without fetching saved completions. The local-resume check uses the probe
+before the server can commit retirement of the Iggy journal.
 
 `outbox_iggy_cutovers` retains the paused transition plan by target route.
 The Outbox module writes the source route, consumer group, and per-topic
@@ -28,8 +31,19 @@ table to be empty so a deployed transition cannot lose its recovery record.
 
 Shared SQL storage for Outbox events and owner-operation receipts. For an
 independent database, `prepare_owner_operation_receipt_schema` installs command
-receipts with their retention and clock guards. `SysEventsMigration` provisions
+receipts with their retention and clock guards. On PostgreSQL, direct receipt
+deletion also acquires the clock relation lock with `NOWAIT`.
+`SysEventsMigration` provisions
 the full Outbox schema. The platform migrator uses the same schema helpers.
+The PostgreSQL receipt-only regression exercises initialization, replay and
+bounded terminal pruning on a schema that has no `sys_events` relation.
+
+```shell
+cargo test -p rustok-outbox-storage --lib postgres_standalone_receipts_replay_and_prune_without_outbox -- --ignored
+```
+
+Set `RUSTOK_OUTBOX_TEST_DATABASE_URL` to a fixture database whose role may
+create a scratch schema.
 
 Use `rustok_core::events::TransactionalEventBus` to publish through the
 configured transport on the transaction that persists the owner mutation.

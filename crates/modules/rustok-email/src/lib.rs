@@ -26,4 +26,7 @@ pub use service::{
     EmailService, PasswordResetEmail, PasswordResetEmailSender, SmtpEmailSender,
     TransactionalEmailSender,
 };
-pub use template::{EmailTemplateProvider, RenderedEmail};
+pub use template::{
+    EmailTemplateProvider, FORUM_MENTION_EMAIL_TEMPLATE_ID, ForumMentionEmailTemplate,
+    RenderedEmail,
+};

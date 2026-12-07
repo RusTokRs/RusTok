@@ -67,7 +67,7 @@ async fn execute_with_runtime(
 ) -> Result<TranslationAdminResponse, ServerFnError> {
     use std::sync::Arc;
 
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
     use rustok_tenant::{TenantLocalePolicyPort, TenantService};
     use rustok_translation_targets::TranslationTargetRegistry;
 
@@ -163,7 +163,7 @@ struct TranslationNativeDependencies {
     database: sea_orm::DatabaseConnection,
     providers: std::sync::Arc<rustok_translation_targets::TranslationTargetRegistry>,
     tenant_locale_policies: std::sync::Arc<dyn rustok_tenant::TenantLocalePolicyPort>,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
     machine_port: Option<std::sync::Arc<dyn rustok_translation::MachineTranslationPort>>,
     storage: Option<rustok_storage::StorageRuntime>,
 }

@@ -136,6 +136,7 @@ impl RbacRequestScope {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn admin_credential(&self) -> Option<CredentialAuthority> {
         if !self.epoch_is_current() {
             return None;
@@ -640,7 +641,7 @@ impl rustok_api::admin_delegation::AdminDelegationAuthority for HostAdminDelegat
                 state
                     .as_ref()
                     .filter(|state| state.scope.credential.is_some())
-                    .map(|state| Arc::clone(state))
+                    .map(Arc::clone)
             })
             .ok()
             .flatten()

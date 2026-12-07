@@ -2,7 +2,7 @@
 //! and tenant-scoped retention.
 
 use chrono::{Duration, Utc};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     Set,

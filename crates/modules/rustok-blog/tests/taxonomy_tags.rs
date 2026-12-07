@@ -15,7 +15,7 @@ use rustok_taxonomy::{
 };
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
+    DatabaseTransaction, DbBackend, EntityTrait, QueryFilter, Statement,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
@@ -64,21 +64,14 @@ fn admin() -> SecurityContext {
 }
 
 #[tokio::test]
-async fn tag_creation_uses_the_selected_transactional_publisher_without_outbox() {
+async fn tag_creation_without_attachments_needs_no_event_publisher() {
     let (db, _, tenant) = setup().await;
-    db.execute_unprepared(
-        "DROP TABLE sys_events;
-         CREATE TABLE accepted_events (payload text NOT NULL)",
-    )
-    .await
-    .unwrap();
-    let tags = TagService::new(
-        db.clone(),
-        TransactionalEventBus::new(Arc::new(RecordingPublisher)),
-    )
-    .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
-        db.clone(),
-    ));
+    db.execute_unprepared("DROP TABLE sys_events")
+        .await
+        .unwrap();
+    let tags = TagService::new(db.clone(), TransactionalEventBus::read_only()).with_taxonomy_port(
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
+    );
     let security = admin();
     let tag = tags
         .create_tag(
@@ -91,46 +84,13 @@ async fn tag_creation_uses_the_selected_transactional_publisher_without_outbox()
             },
         )
         .await
-        .unwrap();
+        .expect("an unattached tag does not require a Search refresh");
     assert!(
         taxonomy_term::Entity::find_by_id(tag)
             .one(&db)
             .await
             .unwrap()
             .is_some()
-    );
-    let rows = db
-        .query_all_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "SELECT payload FROM accepted_events",
-        ))
-        .await
-        .unwrap();
-    let [event] = rows.as_slice() else {
-        panic!("expected a single committed reindex event");
-    };
-    let payload: String = event.try_get("", "payload").unwrap();
-    let envelope: EventEnvelope = serde_json::from_str(&payload).unwrap();
-    assert_eq!(envelope.tenant_id, tenant);
-    assert_eq!(envelope.actor_id, security.user_id);
-    assert!(
-        matches!(envelope.event, DomainEvent::ReindexRequested { target_type, target_id: None } if target_type == "blog")
-    );
-    db.execute_unprepared("DROP TABLE accepted_events")
-        .await
-        .unwrap();
-    assert!(
-        tags.create_tag(
-            tenant,
-            security.clone(),
-            rustok_blog::CreateTagInput {
-                name: "Unavailable".into(),
-                slug: None,
-                locale: "en".into(),
-            }
-        )
-        .await
-        .is_err()
     );
     let (visible, total) = tags
         .list_tags(
@@ -567,9 +527,13 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
     let post_service = PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(
         rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
     );
-    let tag_service = TagService::new(db.clone(), event_bus).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
+    let tag_service = TagService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(RecordingPublisher)),
+    )
+    .with_taxonomy_port(rustok_content_orchestration::in_process_blog_taxonomy_port(
+        db.clone(),
+    ));
     let security = admin();
 
     let post_id = post_service
@@ -614,6 +578,13 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
         .expect("post should expose the rust tag")
         .id;
 
+    db.execute_unprepared(
+        "DROP TABLE sys_events;
+         CREATE TABLE accepted_events (payload text NOT NULL)",
+    )
+    .await
+    .unwrap();
+
     let updated = tag_service
         .update_tag(
             tenant_id,
@@ -636,19 +607,23 @@ async fn tag_update_commits_dictionary_change_and_blog_reindex_together() {
         .expect("post should resolve renamed taxonomy tag");
     assert_eq!(post.tags, vec!["backend".to_string()]);
 
-    let event = SysEvents::find()
-        .order_by_desc(rustok_outbox::entity::Column::CreatedAt)
-        .one(&db)
+    let rows = db
+        .query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT payload FROM accepted_events",
+        ))
         .await
-        .expect("outbox lookup should work")
-        .expect("tag update should retain one durable reindex event");
-    let envelope: EventEnvelope = serde_json::from_value(event.payload)
-        .expect("outbox payload should decode as canonical event envelope");
+        .unwrap();
+    let [event] = rows.as_slice() else {
+        panic!("expected a single post refresh through the selected publisher");
+    };
+    let payload: String = event.try_get("", "payload").unwrap();
+    let envelope: EventEnvelope = serde_json::from_str(&payload).unwrap();
     assert_eq!(envelope.tenant_id, tenant_id);
     assert!(matches!(
         envelope.event,
-        DomainEvent::ReindexRequested { ref target_type, target_id: None }
-            if target_type == "blog"
+        DomainEvent::ReindexRequested { ref target_type, target_id: Some(id) }
+            if target_type == "blog" && id == post_id
     ));
 }
 
@@ -871,7 +846,7 @@ async fn tag_delete_relies_on_taxonomy_fk_cascade_and_retains_reindex() {
     assert_eq!(envelope.tenant_id, tenant_id);
     assert!(matches!(
         envelope.event,
-        DomainEvent::ReindexRequested { ref target_type, target_id: None }
-            if target_type == "blog"
+        DomainEvent::ReindexRequested { ref target_type, target_id: Some(id) }
+            if target_type == "blog" && id == post_id
     ));
 }

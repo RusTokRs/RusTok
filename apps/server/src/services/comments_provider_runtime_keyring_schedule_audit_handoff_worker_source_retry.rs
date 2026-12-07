@@ -9,6 +9,7 @@ use super::*;
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::server_runtime_context::ServerRuntimeStartReservation;
 use crate::services::stop_handle::may_admit_next_worker_operation;
+use rustok_core::events::TransactionalEventBus;
 
 pub const COMMENTS_TCP_DELEGATION_SCHEDULE_AUDIT_HANDOFF_SOURCE_MAX_ATTEMPTS_ENV: &str =
     "RUSTOK_COMMENTS_TCP_DELEGATION_AUDIT_HANDOFF_SOURCE_MAX_ATTEMPTS";
@@ -247,8 +248,13 @@ fn start_source_retry_handoff_worker(
     config: CommentsTcpDelegationScheduleAuditSourceRetryWorkerConfig,
     stop_handle: &StopHandle,
 ) -> Result<()> {
+    let events = runtime_ctx
+        .shared_get::<TransactionalEventBus>()
+        .ok_or_else(|| {
+            Error::Message("Comments schedule audit requires the Events publisher".into())
+        })?;
     let writer: SharedCommentsTcpDelegationScheduleAuditCanonicalWriter =
-        Arc::new(RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter);
+        Arc::new(CommentsScheduleAuditEventWriter::new(events));
     let database = runtime_ctx.db_clone();
     let handoff = PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff::new(
         database.clone(),

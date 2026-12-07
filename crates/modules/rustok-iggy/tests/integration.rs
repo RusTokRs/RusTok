@@ -23,18 +23,83 @@ async fn test_iggy_transport_lifecycle() -> TestResult<()> {
 }
 
 #[tokio::test]
-#[ignore = "Integration test requires running iggy backend"]
+#[ignore = "requires a dedicated Iggy broker at RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS"]
 async fn test_iggy_transport_remote_mode() -> TestResult<()> {
+    use std::time::Duration;
+
+    use iggy::prelude::{Client, Identifier, IggyClient, StreamClient, TopicClient};
+    use rustok_core::events::EventTransport;
+    use rustok_events::{DomainEvent, EventEnvelope};
+    use rustok_iggy::config::{ExternalConfig, TopologyConfig};
+    use tokio::net::TcpSocket;
+    use tokio::time::timeout;
+    use uuid::Uuid;
+
+    let address = std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS")?;
+    let username =
+        std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_USERNAME").unwrap_or_else(|_| "iggy".to_owned());
+    let password =
+        std::env::var("RUSTOK_IGGY_EXTERNAL_TEST_PASSWORD").unwrap_or_else(|_| "iggy".to_owned());
+    let stream_name = format!("route-probe-{}", Uuid::new_v4().simple());
+    // Reserve an address that refuses TCP connections until this test ends.
+    let unavailable = TcpSocket::new_v4()?;
+    unavailable.bind("127.0.0.1:0".parse()?)?;
     let config = IggyConfig {
         mode: IggyMode::External,
         serialization: SerializationFormat::Json,
+        external: ExternalConfig {
+            addresses: vec![unavailable.local_addr()?.to_string(), address.clone()],
+            username: username.clone(),
+            password: password.clone(),
+            ..ExternalConfig::default()
+        },
+        topology: TopologyConfig {
+            stream_name: stream_name.clone(),
+            ..TopologyConfig::default()
+        },
         ..IggyConfig::default()
     };
 
-    let transport = IggyTransport::new(config).await?;
-    assert!(!transport.is_connected()); // Depends on whether server is running
+    let transport = timeout(Duration::from_secs(30), IggyTransport::new(config.clone())).await??;
+    assert!(transport.is_connected());
+    transport.verify_admitted_route().await?;
+    let original_route = transport.admitted_route_fingerprint().to_owned();
     transport.shutdown().await?;
+    assert!(!transport.is_connected());
 
+    let reopened = timeout(Duration::from_secs(30), IggyTransport::new(config.clone())).await??;
+    assert_eq!(reopened.admitted_route_fingerprint(), original_route);
+    reopened.verify_admitted_route().await?;
+
+    // Replace only the topic created for this test, using the broker API to
+    // simulate an operator rebuilding topology outside the transport.
+    let sdk =
+        IggyClient::from_connection_string(&format!("iggy://{username}:{password}@{address}"))?;
+    sdk.connect().await?;
+    let stream = Identifier::named(&stream_name)?;
+    let topic = Identifier::named("domain")?;
+    sdk.delete_topic(&stream, &topic).await?;
+    let replacement = timeout(Duration::from_secs(30), IggyTransport::new(config)).await??;
+    assert_ne!(replacement.admitted_route_fingerprint(), original_route);
+    replacement.verify_admitted_route().await?;
+    assert!(reopened.verify_admitted_route().await.is_err());
+    let event = EventEnvelope::new(
+        Uuid::new_v4(),
+        None,
+        DomainEvent::UserLoggedIn {
+            user_id: Uuid::new_v4(),
+        },
+    );
+    let refused = reopened
+        .publish(event.clone())
+        .await
+        .expect_err("old route must refuse publication");
+    assert!(refused.to_string().contains("incarnation changed"));
+    replacement.publish(event).await?;
+    reopened.shutdown().await?;
+    replacement.shutdown().await?;
+    sdk.delete_stream(&stream).await?;
+    sdk.shutdown().await?;
     Ok(())
 }
 

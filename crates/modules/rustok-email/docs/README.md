@@ -13,7 +13,12 @@ typed email rendering and delivery helpers for auth and operational notification
 
 - SMTP configuration and sender wiring at the module level;
 - typed rendering contract for password reset and adjacent email flows;
+- `ForumMentionEmailTemplate` renders generic Russian and English text and HTML.
+  It requires an HTTPS inbox link from the host and uses English for unsupported
+  locales. The rendered email includes no Forum title, body or actor identity;
 - delivery abstractions and email-related error model on the shared `rustok_api::PortContext`/`PortError` + `PortCallPolicy::write()` baseline;
+- SMTP delivery applies the remaining request deadline after message preparation.
+  An unknown SMTP outcome is nonretryable and requires caller reconciliation;
 - targeted contract tests for policy mapping, typed validation and disabled-provider noop fallback are located in `src/ports.rs`.
 - no own RBAC vocabulary or UI surface.
 

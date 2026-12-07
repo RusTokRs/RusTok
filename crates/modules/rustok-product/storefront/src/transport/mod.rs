@@ -76,7 +76,13 @@ pub async fn fetch_products(
             execute_selected_transport(
                 "product",
                 selected_transport_path(),
-                move || native_server_adapter::fetch_product_detail(product_id, native_handle, native_locale),
+                move || {
+                    native_server_adapter::fetch_product_detail(
+                        product_id,
+                        native_handle,
+                        native_locale,
+                    )
+                },
                 move || async move {
                     graphql_adapter::fetch_product_detail(product_id, handle, request.locale)
                         .await
@@ -88,14 +94,19 @@ pub async fn fetch_products(
                 if let (Some(id), Some(product)) = (product_id, product.as_ref())
                     && product.id != id.to_string()
                 {
-                    return Err(storefront_identity_error("Product response identity mismatch"));
+                    return Err(storefront_identity_error(
+                        "Product response identity mismatch",
+                    ));
                 }
                 Ok(product)
             })
         }
         None => Ok(None),
     };
-    Ok(StorefrontProductsData { products, selected_product })
+    Ok(StorefrontProductsData {
+        products,
+        selected_product,
+    })
 }
 
 /// Facet bucket counts for the requested attribute codes on the selected transport path.

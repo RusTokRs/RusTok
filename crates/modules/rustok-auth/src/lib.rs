@@ -39,6 +39,7 @@ pub mod rest;
 pub mod retention;
 pub mod tenant_admission;
 pub mod validation;
+mod verified_mailbox;
 pub mod worker_context;
 
 #[cfg(test)]
@@ -108,6 +109,7 @@ pub use rest::{
     UserInfo, UserItem, UserResponse, UsersListParams, UsersResponse, VerificationRequestResponse,
 };
 pub use tenant_admission::lock_active_auth_tenant;
+pub use verified_mailbox::{VerifiedMailbox, VerifiedMailboxReader};
 pub use worker_context::{
     WorkerServiceContextPort, WorkerServiceContextRequest, WorkerServiceContextRuntime,
 };

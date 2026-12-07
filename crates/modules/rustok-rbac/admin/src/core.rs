@@ -75,7 +75,7 @@ pub fn rbac_role_grid_columns(locale: Option<&str>, include_actions: bool) -> Ve
 /// The RBAC owner still validates each permission against live actor authority.
 pub fn parse_role_permission_text(value: &str) -> Vec<String> {
     value
-        .split(|character| matches!(character, '\n' | ',' | ';'))
+        .split(['\n', ',', ';'])
         .map(str::trim)
         .filter(|permission| !permission.is_empty())
         .map(ToOwned::to_owned)

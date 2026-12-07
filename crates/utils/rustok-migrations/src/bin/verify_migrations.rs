@@ -171,12 +171,10 @@ async fn main() -> Result<()> {
         "--candidate-runner",
         "--pg-dump",
     ] {
-        if let Some(path) = options.get(name) {
-            if provenance[name.trim_start_matches("--")] != file_digest(Path::new(path))? {
-                return Err(
-                    format!("{name} changed during verification; evidence is stale").into(),
-                );
-            }
+        if let Some(path) = options.get(name)
+            && provenance[name.trim_start_matches("--")] != file_digest(Path::new(path))?
+        {
+            return Err(format!("{name} changed during verification; evidence is stale").into());
         }
     }
     let mut artifact =

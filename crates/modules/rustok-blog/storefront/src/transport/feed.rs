@@ -2,7 +2,7 @@
 //! the HTTP route and maps failures to an HTTP status.
 use rustok_api::{AuthContext, HostRuntimeContext, RequestContext, TenantContext};
 use rustok_blog::{BlogChannelAvailability, PostService, PublicPostsPageQuery};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_tenant::TenantService;
 
 use super::configured_tenant_slug;

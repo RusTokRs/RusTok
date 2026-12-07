@@ -212,16 +212,12 @@ fn verify_consent_csrf(
 ) -> Option<chrono::DateTime<chrono::Utc>> {
     use subtle::ConstantTimeEq;
 
-    let Some(presented) = presented else {
-        return None;
-    };
+    let presented = presented?;
     // A positive i64 decimal timestamp, separator and full hex MAC fit in 84 bytes.
     if presented.len() > 84 {
         return None;
     }
-    let Some((expiry, mac)) = presented.split_once('.') else {
-        return None;
-    };
+    let (expiry, mac) = presented.split_once('.')?;
     if !rustok_auth::is_canonical_auth_mac_tag(mac) {
         return None;
     }
@@ -241,7 +237,7 @@ fn verify_consent_csrf(
     {
         return None;
     }
-    let Some(expected) = consent_csrf_mac(
+    let expected = consent_csrf_mac(
         config,
         tenant_id,
         user_id,
@@ -254,9 +250,7 @@ fn verify_consent_csrf(
         state,
         code_challenge,
         expires_at,
-    ) else {
-        return None;
-    };
+    )?;
     if !bool::from(expected.as_bytes().ct_eq(mac.as_bytes())) {
         return None;
     }
@@ -514,9 +508,14 @@ impl<'de> serde::Deserialize<'de> for UniqueOAuthParameters {
     }
 }
 
-fn decode_oauth_form_parameters(bytes: &[u8]) -> Option<serde_json::Map<String, serde_json::Value>> {
+fn decode_oauth_form_parameters(
+    bytes: &[u8],
+) -> Option<serde_json::Map<String, serde_json::Value>> {
     let mut fields = serde_json::Map::new();
-    for parameter in bytes.split(|byte| *byte == b'&').filter(|part| !part.is_empty()) {
+    for parameter in bytes
+        .split(|byte| *byte == b'&')
+        .filter(|part| !part.is_empty())
+    {
         let mut pair = parameter.splitn(2, |byte| *byte == b'=');
         let name = decode_oauth_form_component(pair.next()?)?;
         let value = decode_oauth_form_component(pair.next().unwrap_or_default())?;
@@ -2020,7 +2019,8 @@ mod tests {
         ] {
             assert!(
                 issue_consent_csrf(
-                    &config, t, u, s, revision, &client, redirect, None, &displayed, None, challenge,
+                    &config, t, u, s, revision, &client, redirect, None, &displayed, None,
+                    challenge,
                 )
                 .is_none()
             );
@@ -2076,8 +2076,8 @@ mod tests {
         let future_token = format!(
             "{future}.{}",
             consent_csrf_mac(
-                &config, tenant, user, session, revision, &client, redirect, None, &displayed, None,
-                challenge, future,
+                &config, tenant, user, session, revision, &client, redirect, None, &displayed,
+                None, challenge, future,
             )
             .unwrap()
         );
@@ -2106,7 +2106,10 @@ mod tests {
             "catalog:write".to_string(),
         ];
         let expanded = validate_authorization_scopes(None, &expanded).unwrap();
-        assert!(!verify(&expanded, revision), "new scopes require a new confirmation");
+        assert!(
+            !verify(&expanded, revision),
+            "new scopes require a new confirmation"
+        );
 
         let narrowed = validate_authorization_scopes(None, &allowed[..1]).unwrap();
         assert!(
@@ -2959,10 +2962,9 @@ mod tests {
             ),
             (json, r#"["client_credentials"]"#),
         ] {
-            let error =
-                parse_oauth_client_request::<TokenRequest>(request(content_type, body))
-                    .await
-                    .unwrap_err();
+            let error = parse_oauth_client_request::<TokenRequest>(request(content_type, body))
+                .await
+                .unwrap_err();
             assert_eq!(error.error, "invalid_request");
         }
 

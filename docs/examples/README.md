@@ -29,7 +29,10 @@ Each example in child documents must contain:
 
 ## Basic Smoke Scenarios (First Layer)
 
-### 1) Full local stack (dev-start)
+### 1) Default local stack (dev-start)
+
+Follow the [local keyring setup](../../README.md#local-stack-launch) before starting
+a fresh development database.
 
 ```bash
 ./scripts/dev-start.sh
@@ -37,8 +40,8 @@ Each example in child documents must contain:
 
 Expected result:
 
-- backend is available at `http://localhost:5150`;
-- admin/storefront host surfaces are up in dev-profile.
+- the Leptos storefront and API are available at `http://localhost:5150`;
+- the embedded Leptos admin is available at `http://localhost:5150/admin`.
 
 Source: `docs/guides/quickstart.md`, `scripts/dev-start.sh`.
 

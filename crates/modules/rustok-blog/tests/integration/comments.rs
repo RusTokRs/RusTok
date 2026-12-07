@@ -11,8 +11,8 @@ use rustok_blog::dto::{
 };
 use rustok_blog::{BlogError, CommentService, PostService};
 use rustok_comments::in_process_comments_thread_port;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MemoryTransport, SecurityContext, UserRole};
-use rustok_outbox::TransactionalEventBus;
 use uuid::Uuid;
 
 use super::fixtures::{

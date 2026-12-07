@@ -108,8 +108,8 @@ for (const marker of [
   "require_request_context(",
   "extract::<rustok_api::TenantContext>()",
   "extract::<rustok_api::OptionalAuthContext>()",
-  "admit_storefront_buyer_request(",
-  "shared_get::<rustok_outbox::TransactionalEventBus>()",
+  "admit_product_buyer_request(&host, tenant.id, &request)",
+  "shared_get::<rustok_core::events::TransactionalEventBus>()",
   "tokio::time::timeout_at(",
 ])
   requireText(scope, marker, "shared trusted context admission");
@@ -182,7 +182,7 @@ for (const source of [list, facets, native]) {
 }
 for (const marker of [
   "StorefrontProductListQuery::try_from_transport_with_attribute_filters(",
-  ".with_pagination(1, 12)",
+  ".with_pagination(page, crate::core::CATALOG_PER_PAGE)",
   ".with_currency_code(currency_code)",
   "map_product_public_error(",
 ])
@@ -207,11 +207,12 @@ for (const marker of [
     marker,
     "failed filter capability must not masquerade as empty options",
   );
-requireText(
-  compact(ui),
-  "Ok::<_,transport::ProductTransportError>((options,facets))",
-  "fallible support resource",
-);
+for (const marker of [
+  "let Ok(options) = catalog_options_resource.await else",
+  "Some(transport::fetch_catalog_facets(locale, controls, facet_codes).await)",
+  "Some(Err(error)) => return view! { <ProductTransportErrorMessage",
+])
+  requireText(ui, marker, "fallible catalog filters");
 
 if (
   evidence.status !==

@@ -52,7 +52,7 @@ async fn get_metadata(
     // Discovery must advertise the exact issuer used to sign JWTs. Never derive
     // it from Host or forwarded headers: those are request-controlled and can
     // differ from the issuer embedded in already-issued tokens.
-    Ok(Json(metadata_for_issuer(&auth_config.issuer())?))
+    Ok(Json(metadata_for_issuer(auth_config.issuer())?))
 }
 
 fn metadata_for_issuer(issuer: &str) -> Result<OAuthAuthorizationServerMetadata, Error> {

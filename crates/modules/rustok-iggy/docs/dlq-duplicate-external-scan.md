@@ -5,7 +5,7 @@ Status: **global and fair-window source harnesses complete; runtime execution an
 ## Purpose
 
 `IggyDlqDuplicateScanner` adapts the transport-neutral physical duplicate
-classifier to an already connected external `IggyClient`.
+classifier to an already connected Iggy Connector session.
 
 It supports two explicit bounded questions:
 
@@ -34,7 +34,7 @@ IggyDlqDuplicateScanError
 The result remains the identifier-free `DlqDuplicateSummary`.
 
 Connection and authentication lifecycle remain caller-owned. The scanner borrows
-an already connected `IggyClient` and never calls shutdown.
+an already connected `BrokerSession` for cursorless polling.
 
 ## Polling boundary
 

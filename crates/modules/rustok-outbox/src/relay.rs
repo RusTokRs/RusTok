@@ -140,9 +140,17 @@ impl RelayConfig {
 
     /// Verify the durable shared policy before starting broker resources.
     pub async fn verify_execution_admission(&self, db: &DatabaseConnection) -> Result<()> {
-        self.validate()?;
         let txn = db.begin().await?;
-        self.lock_execution_policy(&txn, false).await?;
+        self.verify_execution_admission_in_tx(&txn).await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// Verify or bind the relay policy in the transaction activating Outbox.
+    /// Call before any other SQL so PostgreSQL can select READ COMMITTED.
+    pub async fn verify_execution_admission_in_tx(&self, txn: &DatabaseTransaction) -> Result<()> {
+        self.validate()?;
+        self.lock_execution_policy(txn, false).await?;
         if txn.get_database_backend() == DatabaseBackend::Postgres {
             txn.execute_unprepared(
                 "LOCK TABLE outbox_admission_waiters IN ACCESS SHARE MODE NOWAIT",
@@ -154,8 +162,7 @@ impl RelayConfig {
             "SELECT ticket, incarnation, expires_at_ms FROM outbox_admission_waiters LIMIT 0",
         ))
         .await?;
-        rustok_outbox_storage::database_now(&txn).await?;
-        txn.commit().await?;
+        rustok_outbox_storage::database_now(txn).await?;
         Ok(())
     }
 
@@ -2766,6 +2773,21 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn execution_admission_is_rolled_back_with_the_caller_transaction() -> Result<()> {
+        let db = database().await;
+        let config = RelayConfig::default();
+        let txn = db.begin().await?;
+        config.verify_execution_admission_in_tx(&txn).await?;
+        assert!(RelayConfig::read_execution_policy(&txn).await?.1.is_some());
+        txn.rollback().await?;
+
+        let txn = db.begin().await?;
+        assert!(RelayConfig::read_execution_policy(&txn).await?.1.is_none());
+        txn.commit().await?;
+        config.verify_execution_admission(&db).await
     }
 
     #[tokio::test]

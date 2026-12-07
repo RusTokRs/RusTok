@@ -898,7 +898,7 @@ mod tests {
             Some(("rsa-next", &next, now + 3600)),
         ));
         assert_eq!(
-            decode_header(&issue(&staged)).unwrap().kid.as_deref(),
+            decode_header(issue(&staged)).unwrap().kid.as_deref(),
             Some("access")
         );
 

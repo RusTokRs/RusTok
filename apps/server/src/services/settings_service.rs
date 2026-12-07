@@ -341,10 +341,9 @@ impl SettingsValidator for GeneralSettingsValidator {
         if let Some(maintenance) = object
             .get("maintenance_mode")
             .or_else(|| object.get("maintenanceMode"))
+            && !maintenance.is_boolean()
         {
-            if !maintenance.is_boolean() {
-                errors.push("general.maintenance_mode must be a boolean".to_string());
-            }
+            errors.push("general.maintenance_mode must be a boolean".to_string());
         }
 
         if errors.is_empty() {
@@ -375,14 +374,10 @@ impl SettingsValidator for I18nSettingsValidator {
                 return false;
             }
             let parts: Vec<&str> = tag.split(['-', '_']).collect();
-            if parts.is_empty()
+            !(parts.is_empty()
                 || parts.iter().any(|p| {
                     p.is_empty() || p.len() > 8 || !p.chars().all(|c| c.is_ascii_alphanumeric())
-                })
-            {
-                return false;
-            }
-            true
+                }))
         };
 
         let mut default_loc = None;
@@ -437,12 +432,13 @@ impl SettingsValidator for I18nSettingsValidator {
                         errors.push(format!("i18n.locales[{idx}] must be a string"));
                     }
                 }
-                if let Some(ref def) = default_loc {
-                    if !valid_tags.is_empty() && !valid_tags.contains(&def.as_str()) {
-                        errors.push(format!(
-                            "i18n.default_locale '{def}' must be listed in i18n.locales"
-                        ));
-                    }
+                if let Some(ref def) = default_loc
+                    && !valid_tags.is_empty()
+                    && !valid_tags.contains(&def.as_str())
+                {
+                    errors.push(format!(
+                        "i18n.default_locale '{def}' must be listed in i18n.locales"
+                    ));
                 }
             } else {
                 errors.push("i18n.locales must be an array of strings".to_string());
@@ -472,19 +468,18 @@ impl SettingsValidator for OAuthSettingsValidator {
 
         let mut errors = Vec::new();
 
-        if let Some(enabled) = object.get("enabled") {
-            if !enabled.is_boolean() {
-                errors.push("oauth.enabled must be a boolean".to_string());
-            }
+        if let Some(enabled) = object.get("enabled")
+            && !enabled.is_boolean()
+        {
+            errors.push("oauth.enabled must be a boolean".to_string());
         }
 
         if let Some(allow_reg) = object
             .get("allow_registration")
             .or_else(|| object.get("allowRegistration"))
+            && !allow_reg.is_boolean()
         {
-            if !allow_reg.is_boolean() {
-                errors.push("oauth.allow_registration must be a boolean".to_string());
-            }
+            errors.push("oauth.allow_registration must be a boolean".to_string());
         }
 
         if let Some(providers) = object.get("providers") {
@@ -496,23 +491,21 @@ impl SettingsValidator for OAuthSettingsValidator {
                     if let Some(p_cfg) = p_val.as_object() {
                         if let Some(client_id) =
                             p_cfg.get("client_id").or_else(|| p_cfg.get("clientId"))
+                            && !client_id.is_string()
                         {
-                            if !client_id.is_string() {
-                                errors.push(format!(
-                                    "oauth provider '{p_name}' client_id must be a string"
-                                ));
-                            }
+                            errors.push(format!(
+                                "oauth provider '{p_name}' client_id must be a string"
+                            ));
                         }
                         if let Some(secret) = p_cfg
                             .get("client_secret")
                             .or_else(|| p_cfg.get("clientSecret"))
                             .or_else(|| p_cfg.get("secret"))
+                            && !secret.is_string()
                         {
-                            if !secret.is_string() {
-                                errors.push(format!(
-                                    "oauth provider '{p_name}' client_secret must be a string"
-                                ));
-                            }
+                            errors.push(format!(
+                                "oauth provider '{p_name}' client_secret must be a string"
+                            ));
                         }
                     } else {
                         errors.push(format!(
@@ -547,23 +540,21 @@ impl SettingsValidator for OAuthSettingsValidator {
 
                         if let Some(client_id) =
                             p_cfg.get("client_id").or_else(|| p_cfg.get("clientId"))
+                            && !client_id.is_string()
                         {
-                            if !client_id.is_string() {
-                                errors.push(format!(
-                                    "oauth provider at index {idx} client_id must be a string"
-                                ));
-                            }
+                            errors.push(format!(
+                                "oauth provider at index {idx} client_id must be a string"
+                            ));
                         }
                         if let Some(secret) = p_cfg
                             .get("client_secret")
                             .or_else(|| p_cfg.get("clientSecret"))
                             .or_else(|| p_cfg.get("secret"))
+                            && !secret.is_string()
                         {
-                            if !secret.is_string() {
-                                errors.push(format!(
-                                    "oauth provider at index {idx} client_secret must be a string"
-                                ));
-                            }
+                            errors.push(format!(
+                                "oauth provider at index {idx} client_secret must be a string"
+                            ));
                         }
                     } else {
                         errors.push(format!("oauth provider at index {idx} must be an object"));
@@ -1116,18 +1107,17 @@ fn preserve_oauth_secret_fields(existing: Value, mut incoming: Value) -> Value {
     let is_mask_or_empty = |val: &str| val.is_empty() || val == "[REDACTED]" || val == "********";
 
     for key in ["client_secret", "clientSecret", "secret"] {
-        if let Some(incoming_val) = incoming_object.get(key).and_then(Value::as_str) {
-            if is_mask_or_empty(incoming_val) {
-                if let Some(existing_secret) = existing_object
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .filter(|s| !is_mask_or_empty(s))
-                {
-                    incoming_object
-                        .insert(key.to_string(), Value::String(existing_secret.to_string()));
-                } else {
-                    incoming_object.insert(key.to_string(), Value::String(String::new()));
-                }
+        if let Some(incoming_val) = incoming_object.get(key).and_then(Value::as_str)
+            && is_mask_or_empty(incoming_val)
+        {
+            if let Some(existing_secret) = existing_object
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !is_mask_or_empty(s))
+            {
+                incoming_object.insert(key.to_string(), Value::String(existing_secret.to_string()));
+            } else {
+                incoming_object.insert(key.to_string(), Value::String(String::new()));
             }
         }
     }
@@ -1145,20 +1135,20 @@ fn preserve_oauth_secret_fields(existing: Value, mut incoming: Value) -> Value {
                     .and_then(Value::as_object)
             {
                 for key in ["client_secret", "clientSecret", "secret"] {
-                    if let Some(s) = incoming_cfg.get(key).and_then(Value::as_str) {
-                        if is_mask_or_empty(s) {
-                            if let Some(existing_secret) = existing_cfg
-                                .get(key)
-                                .and_then(Value::as_str)
-                                .filter(|ex| !is_mask_or_empty(ex))
-                            {
-                                incoming_cfg.insert(
-                                    key.to_string(),
-                                    Value::String(existing_secret.to_string()),
-                                );
-                            } else {
-                                incoming_cfg.insert(key.to_string(), Value::String(String::new()));
-                            }
+                    if let Some(s) = incoming_cfg.get(key).and_then(Value::as_str)
+                        && is_mask_or_empty(s)
+                    {
+                        if let Some(existing_secret) = existing_cfg
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .filter(|ex| !is_mask_or_empty(ex))
+                        {
+                            incoming_cfg.insert(
+                                key.to_string(),
+                                Value::String(existing_secret.to_string()),
+                            );
+                        } else {
+                            incoming_cfg.insert(key.to_string(), Value::String(String::new()));
                         }
                     }
                 }
@@ -1194,21 +1184,21 @@ fn preserve_oauth_secret_fields(existing: Value, mut incoming: Value) -> Value {
 
                     if let Some(existing_cfg) = matching_existing {
                         for key in ["client_secret", "clientSecret", "secret"] {
-                            if let Some(s) = incoming_cfg.get(key).and_then(Value::as_str) {
-                                if is_mask_or_empty(s) {
-                                    if let Some(existing_secret) = existing_cfg
-                                        .get(key)
-                                        .and_then(Value::as_str)
-                                        .filter(|ex| !is_mask_or_empty(ex))
-                                    {
-                                        incoming_cfg.insert(
-                                            key.to_string(),
-                                            Value::String(existing_secret.to_string()),
-                                        );
-                                    } else {
-                                        incoming_cfg
-                                            .insert(key.to_string(), Value::String(String::new()));
-                                    }
+                            if let Some(s) = incoming_cfg.get(key).and_then(Value::as_str)
+                                && is_mask_or_empty(s)
+                            {
+                                if let Some(existing_secret) = existing_cfg
+                                    .get(key)
+                                    .and_then(Value::as_str)
+                                    .filter(|ex| !is_mask_or_empty(ex))
+                                {
+                                    incoming_cfg.insert(
+                                        key.to_string(),
+                                        Value::String(existing_secret.to_string()),
+                                    );
+                                } else {
+                                    incoming_cfg
+                                        .insert(key.to_string(), Value::String(String::new()));
                                 }
                             }
                         }
@@ -1394,19 +1384,18 @@ fn preserve_email_secret_fields(existing: Value, mut incoming: Value) -> Value {
     let is_mask_or_empty = |v: &str| v.is_empty() || v == "[REDACTED]" || v == "********";
 
     for key in ["smtp_password", "smtpPassword"] {
-        if let Some(incoming_val) = incoming_object.get(key).and_then(Value::as_str) {
-            if is_mask_or_empty(incoming_val) {
-                if let Some(existing_pwd) = existing_object
-                    .get("smtp_password")
-                    .or_else(|| existing_object.get("smtpPassword"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !is_mask_or_empty(s))
-                {
-                    incoming_object
-                        .insert(key.to_string(), Value::String(existing_pwd.to_string()));
-                } else {
-                    incoming_object.insert(key.to_string(), Value::String(String::new()));
-                }
+        if let Some(incoming_val) = incoming_object.get(key).and_then(Value::as_str)
+            && is_mask_or_empty(incoming_val)
+        {
+            if let Some(existing_pwd) = existing_object
+                .get("smtp_password")
+                .or_else(|| existing_object.get("smtpPassword"))
+                .and_then(Value::as_str)
+                .filter(|s| !is_mask_or_empty(s))
+            {
+                incoming_object.insert(key.to_string(), Value::String(existing_pwd.to_string()));
+            } else {
+                incoming_object.insert(key.to_string(), Value::String(String::new()));
             }
         }
     }
@@ -1414,24 +1403,22 @@ fn preserve_email_secret_fields(existing: Value, mut incoming: Value) -> Value {
     if let Some(incoming_smtp) = incoming_object
         .get_mut("smtp")
         .and_then(Value::as_object_mut)
+        && let Some(incoming_pwd) = incoming_smtp.get("password").and_then(Value::as_str)
+        && is_mask_or_empty(incoming_pwd)
     {
-        if let Some(incoming_pwd) = incoming_smtp.get("password").and_then(Value::as_str) {
-            if is_mask_or_empty(incoming_pwd) {
-                if let Some(existing_pwd) = existing_object
-                    .get("smtp")
-                    .and_then(Value::as_object)
-                    .and_then(|s| s.get("password"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !is_mask_or_empty(s))
-                {
-                    incoming_smtp.insert(
-                        "password".to_string(),
-                        Value::String(existing_pwd.to_string()),
-                    );
-                } else {
-                    incoming_smtp.insert("password".to_string(), Value::String(String::new()));
-                }
-            }
+        if let Some(existing_pwd) = existing_object
+            .get("smtp")
+            .and_then(Value::as_object)
+            .and_then(|s| s.get("password"))
+            .and_then(Value::as_str)
+            .filter(|s| !is_mask_or_empty(s))
+        {
+            incoming_smtp.insert(
+                "password".to_string(),
+                Value::String(existing_pwd.to_string()),
+            );
+        } else {
+            incoming_smtp.insert("password".to_string(), Value::String(String::new()));
         }
     }
 

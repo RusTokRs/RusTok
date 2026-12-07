@@ -521,7 +521,7 @@ impl CommerceFulfillmentMutation {
         super::super::require_storefront_channel_enabled(ctx).await?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront return creation")?;
 
         ensure_storefront_order_access(db, event_bus, tenant_id, ctx, order_id).await?;
@@ -576,7 +576,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
         let context = order_command_context(ctx, tenant_id, id, "mark_paid")?;
         let order = runtime
@@ -615,7 +615,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
         let context = order_command_context(ctx, tenant_id, id, "ship")?;
         let order = runtime
@@ -654,7 +654,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
         let context = order_command_context(ctx, tenant_id, id, "deliver")?;
         let order = runtime
@@ -692,7 +692,7 @@ impl CommerceFulfillmentMutation {
         require_current_actor(&auth, user_id)?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let runtime = order_admin_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
         let context = order_command_context(ctx, tenant_id, id, "cancel")?;
         let order = runtime
@@ -728,7 +728,7 @@ impl CommerceFulfillmentMutation {
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Create order change")?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let owner_input = build_create_order_change_input(input)?;
         let runtime =
             order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
@@ -785,7 +785,7 @@ impl CommerceFulfillmentMutation {
         let metadata = parse_optional_metadata(input.metadata.as_deref())?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let read_context = order_change_read_context(ctx, tenant_id, id)?;
         let command_context =
             order_post_order_command_context(ctx, tenant_id, id, "apply_order_change")?;
@@ -822,7 +822,7 @@ impl CommerceFulfillmentMutation {
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Cancel order change")?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let owner_input = rustok_order::CancelOrderChangeInput {
             reason: input.reason,
             metadata: parse_optional_metadata(input.metadata.as_deref())?,
@@ -869,7 +869,7 @@ impl CommerceFulfillmentMutation {
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Create order return")?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let owner_input = build_create_order_return_input(input)?;
         let runtime =
             order_post_order_command_runtime_from_context(ctx, db.clone(), event_bus.clone());
@@ -925,7 +925,7 @@ impl CommerceFulfillmentMutation {
         }
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let context = order_post_order_command_context(
             ctx,
             tenant_id,
@@ -1023,7 +1023,7 @@ impl CommerceFulfillmentMutation {
         };
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let item = return_completion_orchestration_from_context(ctx, db.clone(), event_bus.clone())
             .complete_return(tenant_id, auth.user_id, id, command)
             .await
@@ -1050,7 +1050,7 @@ impl CommerceFulfillmentMutation {
         let tenant_id = current_tenant_scope(ctx, Some(tenant_id), "Cancel order return")?;
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let owner_input = rustok_order::CancelOrderReturnInput {
             reason: input.reason,
             metadata: parse_optional_metadata(input.metadata.as_deref())?,

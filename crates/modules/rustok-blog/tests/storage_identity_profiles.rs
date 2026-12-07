@@ -3,7 +3,7 @@ mod support;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use rustok_api::RichTextDocument;
-use rustok_blog::{CreateTagInput, PostService, TagService, dto::CreatePostInput};
+use rustok_blog::{BlogError, CreateTagInput, PostService, TagService, dto::CreatePostInput};
 use rustok_content_orchestration::in_process_blog_taxonomy_port;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
@@ -97,20 +97,6 @@ async fn wait_for_postgres_lock_waiter(db: &DatabaseConnection, application_name
     })
     .await
     .expect("the competing route operation must wait on the target row lock");
-}
-
-struct RejectAttachedCleanup;
-
-#[async_trait]
-impl BlogCategoryDeleteCleanupPort for RejectAttachedCleanup {
-    async fn cleanup_in_tx(
-        &self,
-        _txn: &DatabaseTransaction,
-        _tenant_id: Uuid,
-        _category_id: Uuid,
-    ) -> Result<(), BlogError> {
-        Err(BlogError::conflict("fixture rejected attached cleanup"))
-    }
 }
 
 fn draft_post(title: &str) -> CreatePostInput {

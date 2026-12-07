@@ -1036,7 +1036,6 @@ mod tests {
     use rustok_core::{EventBus, ModuleRegistry};
     use rustok_index::IndexModule;
     use rustok_search::SearchModule;
-    use sea_orm::Database;
 
     #[tokio::test]
     async fn build_module_event_dispatcher_collects_registry_owned_handlers() {
@@ -1333,6 +1332,7 @@ mod lifecycle_tests {
     use crate::common::settings::RuntimeHostMode;
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn child_worker_shutdown_take_waits_for_shared_registration_gate() {
         let ctx = ServerRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
@@ -1348,7 +1348,7 @@ mod lifecycle_tests {
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let snapshot_ctx = ctx.clone();
         let snapshot = tokio::task::spawn_blocking(move || {
-            let _ = ready_tx.send(());
+            ready_tx.send(()).expect("notify snapshot worker ready");
             take_dispatcher_started_worker_for_shutdown::<u64>(&snapshot_ctx)
         });
         ready_rx.await.expect("shutdown take worker is scheduled");
@@ -1365,6 +1365,7 @@ mod lifecycle_tests {
 
     #[cfg(feature = "mod-payment")]
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn payment_worker_waiting_for_gate_cannot_publish_after_stop() {
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Worker;
@@ -1378,7 +1379,9 @@ mod lifecycle_tests {
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let startup_ctx = ctx.clone();
         let startup = tokio::task::spawn_blocking(move || {
-            let _ = ready_tx.send(());
+            ready_tx
+                .send(())
+                .expect("notify payment worker starter scheduled");
             spawn_payment_provider_event_worker_if_enabled(&startup_ctx)
         });
         ready_rx.await.expect("worker starter scheduled");
@@ -1627,6 +1630,7 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn dispatcher_registration_rechecks_stop_after_waiting_for_shutdown_gate() {
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::Worker;
@@ -1640,7 +1644,9 @@ mod lifecycle_tests {
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let startup_ctx = ctx.clone();
         let startup = tokio::task::spawn_blocking(move || {
-            let _ = entered_tx.send(());
+            entered_tx
+                .send(())
+                .expect("notify dispatcher startup entered");
             super::start_module_event_dispatcher(
                 &startup_ctx,
                 EventDispatcher::new(EventBus::new()),
@@ -1670,6 +1676,7 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn dispatcher_shutdown_snapshot_waits_for_registration_gate() {
         let ctx = ServerRuntimeContext::new(
             sea_orm::DatabaseConnection::default(),
@@ -1688,7 +1695,9 @@ mod lifecycle_tests {
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let snapshot_ctx = ctx.clone();
         let snapshot = tokio::task::spawn_blocking(move || {
-            let _ = entered_tx.send(());
+            entered_tx
+                .send(())
+                .expect("notify shutdown snapshot thread entered");
             super::take_module_dispatcher_for_shutdown(&snapshot_ctx)
         });
         entered_rx.await.expect("shutdown snapshot thread entered");
@@ -1796,6 +1805,7 @@ mod lifecycle_tests {
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
             outbox_retention: None,
+            owner_receipt_retention: None,
             channel_capacity: 8,
             relay_fallback_active: false,
         }));

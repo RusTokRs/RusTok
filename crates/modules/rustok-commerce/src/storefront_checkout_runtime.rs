@@ -3,9 +3,9 @@ use rustok_cart::{
     CartCheckoutSnapshotRequest, CartStorefrontReadRequest, in_process_cart_checkout_port,
     in_process_cart_storefront_port,
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_customer::{CustomerUserProjectionRequest, in_process_customer_read_port};
 use rustok_fulfillment::ShippingOptionReadPort;
-use rustok_outbox::TransactionalEventBus;
 use rustok_pricing::in_process_pricing_read_port;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};

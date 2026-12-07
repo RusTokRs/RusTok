@@ -15,6 +15,9 @@ struct Seed {
 const STATE: Field = ("state_id", "text", Some("current"));
 const REVISION: Field = ("revision", "bigint", Some("0"));
 const GENERATION: Field = ("generation", "bigint", Some("0"));
+const CHANNEL_LIFECYCLE: &str = "m20261126_000013_channel_lifecycle_invariants";
+const RBAC_ARTIFACT_GRANTS: &str = "m20261127_000017_couple_artifact_grant_generation";
+const RBAC_STATIC_RELATIONS: &str = "m20261127_000207_couple_static_relation_generation";
 
 const SEEDS: &[Seed] = &[
     Seed {
@@ -142,15 +145,17 @@ pub fn diagnose(
         .map(|seed| {
             let original = find_table(reference.0, seed);
             let proposed = find_table(candidate.0, seed);
+            let original_generation = expected_generation(seed, &reference.0.migration_versions);
+            let proposed_generation = expected_generation(seed, &candidate.0.migration_versions);
             let mut result = BootstrapTable {
                 table: seed.table.to_owned(),
-                reference: check(original, seed, reference.1),
-                candidate: check(proposed, seed, candidate.1),
+                reference: check(original, seed, reference.1, original_generation),
+                candidate: check(proposed, seed, candidate.1, proposed_generation),
                 clock_only_difference: false,
             };
-            // Two verified observations have the same columns and expected values
-            // in every position except the final timestamp.
-            result.clock_only_difference = result.verified_on_both_sides() && original != proposed;
+            result.clock_only_difference = result.verified_on_both_sides()
+                && original_generation == proposed_generation
+                && original != proposed;
             result
         })
         .collect();
@@ -161,6 +166,20 @@ pub fn diagnose(
     }
 }
 
+fn expected_generation(seed: &Seed, versions: &[String]) -> Option<u8> {
+    let applied = |name: &str| u8::from(versions.iter().any(|version| version == name));
+    match seed.table {
+        // The PostgreSQL invalidation triggers fire once per statement, including
+        // the six repairs against empty Channel relations on a fresh install.
+        "channel_resolution_invalidation_state" => Some(6 * applied(CHANNEL_LIFECYCLE)),
+        // Each guard migration explicitly advances the permissions generation once.
+        "rbac_invalidation_state" => {
+            Some(applied(RBAC_ARTIFACT_GRANTS) + applied(RBAC_STATIC_RELATIONS))
+        }
+        _ => None,
+    }
+}
+
 fn find_table<'a>(snapshot: &'a DatabaseSnapshot, seed: &Seed) -> Option<&'a TableObservation> {
     snapshot
         .tables
@@ -168,7 +187,12 @@ fn find_table<'a>(snapshot: &'a DatabaseSnapshot, seed: &Seed) -> Option<&'a Tab
         .find(|table| table.relation.schema == "public" && table.relation.name == seed.table)
 }
 
-fn check(table: Option<&TableObservation>, seed: &Seed, window: &InstallWindow) -> BootstrapCheck {
+fn check(
+    table: Option<&TableObservation>,
+    seed: &Seed,
+    window: &InstallWindow,
+    generation: Option<u8>,
+) -> BootstrapCheck {
     let Some(table) = table else {
         return BootstrapCheck::MissingTable;
     };
@@ -194,11 +218,12 @@ fn check(table: Option<&TableObservation>, seed: &Seed, window: &InstallWindow) 
     let Some((timestamp, fields)) = values.split_last() else {
         return BootstrapCheck::UnexpectedValues;
     };
-    if !fields
-        .iter()
-        .map(Option::as_deref)
-        .eq(seed.fields.iter().map(|(_, _, value)| *value))
-    {
+    let generation = generation.map(|value| value.to_string());
+    let expected_fields = seed.fields.iter().map(|(name, _, value)| match *name {
+        "generation" => generation.as_deref().or(*value),
+        _ => *value,
+    });
+    if !fields.iter().map(Option::as_deref).eq(expected_fields) {
         return BootstrapCheck::UnexpectedValues;
     }
     // The observer uses ISO/YMD, UTC and PostgreSQL's text output for timestamptz.
@@ -219,6 +244,85 @@ mod tests {
     use crate::verification::{compare, compare_fresh_install};
 
     #[test]
+    fn generation_repairs_follow_each_journal_without_allowing_data_drift() {
+        let window = InstallWindow::new(
+            "2026-12-06T10:00:00Z".parse().unwrap(),
+            "2026-12-06T10:00:01Z".parse().unwrap(),
+        )
+        .unwrap();
+        let snapshot =
+            |table: &str, scope: &str, generation: &str, versions: &[&str]| DatabaseSnapshot {
+                environment: vec![],
+                schema: String::new(),
+                enforcement: vec![],
+                tables: vec![TableObservation {
+                    relation: RelationName {
+                        schema: "public".into(),
+                        name: table.into(),
+                    },
+                    columns: [
+                        r#"["scope","character varying(64)"]"#,
+                        r#"["generation","bigint"]"#,
+                        r#"["updated_at","timestamp with time zone"]"#,
+                    ]
+                    .map(String::from)
+                    .into(),
+                    rows: vec![
+                        serde_json::json!([scope, generation, "2026-12-06 10:00:00+00"])
+                            .to_string(),
+                    ],
+                }],
+                sequences: vec![],
+                migration_versions: versions.iter().map(|version| (*version).into()).collect(),
+            };
+        let verify = |original: &DatabaseSnapshot, proposed: &DatabaseSnapshot| {
+            compare_fresh_install(
+                (original, &window),
+                (proposed, &window),
+                &original.migration_versions,
+                &proposed.migration_versions,
+            )
+            .unwrap()
+        };
+
+        let channel = "channel_resolution_invalidation_state";
+        let initial_channel = "m20260716_000009_create_channel_resolution_invalidation_state";
+        let before = snapshot(channel, "resolution", "0", &[initial_channel]);
+        let after = snapshot(
+            channel,
+            "resolution",
+            "6",
+            &[initial_channel, CHANNEL_LIFECYCLE],
+        );
+        assert!(verify(&before, &before).equivalent);
+        assert!(verify(&after, &after).equivalent);
+        assert!(!verify(&before, &after).equivalent);
+
+        let rbac = "rbac_invalidation_state";
+        let partial = snapshot(rbac, "permissions", "1", &[RBAC_ARTIFACT_GRANTS]);
+        let complete = snapshot(
+            rbac,
+            "permissions",
+            "2",
+            &[RBAC_ARTIFACT_GRANTS, RBAC_STATIC_RELATIONS],
+        );
+        let mut later = complete.clone();
+        later.tables[0].rows =
+            vec![r#"["permissions","2","2026-12-06 10:00:00.000001+00"]"#.into()];
+        assert!(verify(&partial, &partial).equivalent);
+        assert!(verify(&complete, &later).equivalent);
+        assert!(!verify(&partial, &complete).equivalent);
+
+        let wrong = snapshot(
+            rbac,
+            "permissions",
+            "0",
+            &[RBAC_ARTIFACT_GRANTS, RBAC_STATIC_RELATIONS],
+        );
+        assert!(!verify(&wrong, &wrong).equivalent);
+    }
+
+    #[test]
     fn clock_diagnostic_requires_an_exact_singleton_inside_the_window() {
         let window = InstallWindow::new(
             "2026-11-04T15:00:00Z".parse().unwrap(),
@@ -227,7 +331,10 @@ mod tests {
         .unwrap();
         let seed = &SEEDS[6];
         assert!(InstallWindow::new(window.end, window.start).is_err());
-        assert_eq!(check(None, seed, &window), BootstrapCheck::MissingTable);
+        assert_eq!(
+            check(None, seed, &window, None),
+            BootstrapCheck::MissingTable
+        );
         let mut table = TableObservation {
             relation: RelationName {
                 schema: "public".into(),
@@ -243,7 +350,10 @@ mod tests {
             .into(),
             rows: vec![r#"["current", "0", null, "2026-11-04 15:00:00.000001+00"]"#.into()],
         };
-        assert_eq!(check(Some(&table), seed, &window), BootstrapCheck::Verified);
+        assert_eq!(
+            check(Some(&table), seed, &window, None),
+            BootstrapCheck::Verified
+        );
         let original = DatabaseSnapshot {
             environment: vec![],
             schema: String::new(),
@@ -305,18 +415,18 @@ mod tests {
         );
         table.rows.clear();
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::UnexpectedRowCount
         );
         table.rows = original.tables[0].rows.clone();
         table.rows.push(table.rows[0].clone());
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::UnexpectedRowCount
         );
         table.rows = vec![r#"["current", "1", null, "2026-11-04 15:00:00.000001+00"]"#.into()];
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::UnexpectedValues
         );
         table.rows = vec![
@@ -324,27 +434,27 @@ mod tests {
                 .into(),
         ];
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::UnexpectedValues
         );
         table.rows = vec![r#"["current", "0", null, "2026-11-04 15:00:01.000001+00"]"#.into()];
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::TimestampOutsideInstall
         );
         table.rows = vec![r#"["current", "0", null, "infinity"]"#.into()];
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::InvalidTimestamp
         );
         table.rows = vec![r#"["current", "0", null, null]"#.into()];
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::InvalidTimestamp
         );
         table.columns[3] = r#"["updated_at","text"]"#.into();
         assert_eq!(
-            check(Some(&table), seed, &window),
+            check(Some(&table), seed, &window, None),
             BootstrapCheck::UnexpectedColumns
         );
     }

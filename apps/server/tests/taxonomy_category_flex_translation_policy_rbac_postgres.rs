@@ -17,7 +17,7 @@ use flex::{
 use rustok_api::{AuthContext, Permission, PortActor, PortContext, TenantContext, TenantLocale};
 use rustok_core::{ModuleRegistry, SecurityContext, UserRole, field_schema::FieldType};
 use rustok_migrations::Migrator;
-use rustok_outbox::OutboxEventWriter;
+use rustok_outbox::OutboxTransport;
 use rustok_server::{
     auth::AuthConfig,
     common::settings::RustokSettings,
@@ -350,7 +350,7 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
     let mut field_registry = FieldDefRegistry::new();
     field_registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxEventWriter),
+        Arc::new(OutboxTransport::new(db.clone())),
     )));
     let runtime = FlexGraphqlRuntime::new(
         Arc::new(FlexStandaloneSeaOrmService::new(
@@ -644,7 +644,7 @@ async fn create_category(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult
 async fn create_localized_definition(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<()> {
     GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxEventWriter),
+        Arc::new(OutboxTransport::new(db.clone())),
     )
     .create(
         db,

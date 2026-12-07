@@ -3,7 +3,7 @@
 //! A topic or reply in `Pending` is visible only to its author and to viewers that hold the
 //! moderation scope `All` for the resource. Every owner read path applies this rule before a row
 //! leaves the owner: list queries through [`reply_owner_read_condition`] and [`topic_owner_read_condition`],
-//! and single-item and audience reads through [`can_see_pending`]. Storefront reads already return
+//! and single-item and audience reads through [`can_read_non_public`]. Storefront reads already return
 //! only `Open` topics and `Approved` replies, so they never reach this rule with pending content.
 //!
 //! See `DECISIONS/2026-10-09-forum-topic-pre-moderation.md`.
@@ -15,18 +15,6 @@ use uuid::Uuid;
 
 use crate::entities::{forum_reply, forum_topic};
 use crate::state_machine::{ReplyStatus, TopicStatus};
-
-/// Returns `true` when `security` may read content authored by `author_id` while it is pending.
-pub(crate) fn can_see_pending(
-    security: &SecurityContext,
-    resource: Resource,
-    author_id: Option<Uuid>,
-) -> bool {
-    if security.user_id.is_some() && security.user_id == author_id {
-        return true;
-    }
-    security.get_scope(resource, Action::Moderate) == PermissionScope::All
-}
 
 /// Returns `true` when `security` may read content whose status is not public
 /// (non-`Open`/non-`Closed` topics and non-`Approved` replies, e.g. `Pending`,

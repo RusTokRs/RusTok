@@ -468,7 +468,7 @@ pub fn parse_scalar_input_value(raw: &str, value_type: &str) -> Option<serde_jso
         "number" => {
             // serde_json otherwise falls back to f64 for integer literals
             // outside i64/u64, silently rounding them before validation.
-            let integer_literal = !raw.contains(|ch| matches!(ch, '.' | 'e' | 'E'));
+            let integer_literal = !raw.contains(['.', 'e', 'E']);
             if integer_literal && raw.parse::<i64>().is_err() && raw.parse::<u64>().is_err() {
                 return None;
             }

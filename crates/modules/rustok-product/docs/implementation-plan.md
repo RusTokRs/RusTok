@@ -333,7 +333,7 @@ Remote variables are rejected when both providers are embedded.
 
 The standalone Product catalog service host is source-complete in
 `rustok-product-catalog-service`. It composes PostgreSQL, the canonical
-`CatalogService`, an `OutboxTransport`-backed `TransactionalEventBus`,
+`CatalogService`, the transactional Events publisher,
 `ProductCatalogGrpcService`, and `ProductCatalogGrpcBearerInterceptor` without
 reimplementing Product policy or persistence. The host can also expose the selected
 command port through a separate interceptor. The binary does not run migrations or
@@ -347,9 +347,10 @@ remains an external deployment precondition. The provider startup command is
 [Product README](../README.md#standalone-catalog-profile) for prerequisites.
 
 The provider schema preflight is source-complete. After the PostgreSQL pool
-connects and before `CatalogService`, outbox composition, or tonic listener
-creation, the host performs canonical SeaORM read probes for `products`,
-`product_variants`, and `sys_events`. A missing probed table, incompatible probed column, or
+connects and before `CatalogService`, Events publisher composition, or tonic listener
+creation, the host checks `products`, `product_variants`,
+`product_attached_localized_values`, and `product_index_refresh_causes`. Events
+checks `sys_events` for Outbox and the admitted journal for Iggy. A missing probed table, incompatible probed column, or
 insufficient probe read permission aborts startup with a sanitized migration-precondition
 error. The host never creates or repairs schema and never enters a partially ready
 serving state.

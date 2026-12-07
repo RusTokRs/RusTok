@@ -12,10 +12,12 @@ use std::{
 use uuid::Uuid;
 
 #[derive(Default)]
+#[allow(dead_code)] // Shared by integration test targets that exercise comment counts.
 pub struct FixedCommentsThreadTransport {
     counts: Mutex<HashMap<(Uuid, Uuid), u64>>,
 }
 
+#[allow(dead_code)] // Shared by integration test targets that exercise comment counts.
 impl FixedCommentsThreadTransport {
     pub fn set_count(&self, tenant_id: Uuid, post_id: Uuid, count: u64) {
         self.counts
@@ -59,6 +61,7 @@ impl CommentsThreadTransport for FixedCommentsThreadTransport {
     }
 }
 
+#[allow(dead_code)] // Shared by integration test targets that exercise comment counts.
 pub fn comments_port() -> (
     Arc<dyn CommentsThreadPort>,
     Arc<FixedCommentsThreadTransport>,

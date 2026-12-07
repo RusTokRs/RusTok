@@ -1790,13 +1790,11 @@ fn PagesFlyBuilder(
         return view! {
             <div class="space-y-3 rounded-xl border border-border bg-card p-4" role="alert">
                 <p>{message}</p>
-                {match project {
-                    Ok(project) => view! { <textarea class="w-full font-mono" readonly rows=8 aria-label="Draft project JSON">{project}</textarea> }.into_any(),
-                    Err(error) => view! { <p>{error}</p> }.into_any(),
-                }}
+                {draft_recovery_preview(project, ui_locale.as_deref())}
                 {saved_translation}
             </div>
-        }.into_any();
+        }
+        .into_any();
     }
     let stale_draft = route_draft
         .as_ref()
@@ -2012,17 +2010,10 @@ fn PagesFlyBuilder(
                     {recovery_project.map(|project| {
                         let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
                         let message = t(ui_locale.as_deref(), "pages.builder.staleDraft", "The saved page changed in another session. This draft is preserved but cannot be saved over the newer page. Copy the project JSON now; it can expire. Open the saved page in a private window using an address without fly_draft and merge your changes manually.");
-                        let label = t(ui_locale.as_deref(), "pages.builder.recoveryProject", "Draft project JSON to copy");
                         view! {
                             <section class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert" data-pages-stale-draft="true">
                                 <p>{message}</p>
-                                {match project {
-                                    Ok(json) => view! {
-                                        <div class="mt-3 font-medium">{label.clone()}</div>
-                                        <pre class="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-background p-2 font-mono text-xs text-foreground" tabindex="0" aria-label=label>{json}</pre>
-                                    }.into_any(),
-                                    Err(error) => view! { <p>{error}</p> }.into_any(),
-                                }}
+                                {draft_recovery_preview(project, ui_locale.as_deref())}
                             </section>
                         }
                     })}
@@ -2043,6 +2034,23 @@ fn PagesFlyBuilder(
             </div>
         }
         .into_any(),
+    }
+}
+
+fn draft_recovery_preview(project: Result<String, String>, locale: Option<&str>) -> AnyView {
+    match project {
+        Ok(json) => {
+            let label = t(
+                locale,
+                "pages.builder.recoveryProject",
+                "Draft project JSON to copy",
+            );
+            view! {
+                <div class="mt-3 font-medium">{label.clone()}</div>
+                <pre class="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-background p-2 font-mono text-xs text-foreground" tabindex="0" aria-label=label>{json}</pre>
+            }.into_any()
+        }
+        Err(error) => view! { <p>{error}</p> }.into_any(),
     }
 }
 

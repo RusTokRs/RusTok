@@ -715,7 +715,7 @@ impl InProcessFulfillmentAdminCommandPort {
         command: ProgressCommand,
     ) -> Result<FulfillmentResponse, PortError> {
         let started = std::time::Instant::now();
-        use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
+        use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
         let operation = match &command {
             ProgressCommand::Deliver(_) => "deliver_admin_fulfillment",
             ProgressCommand::Reopen(_) => "reopen_admin_fulfillment",

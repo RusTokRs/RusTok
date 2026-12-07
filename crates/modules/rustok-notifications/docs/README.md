@@ -55,10 +55,10 @@ resolution, or candidate processing.
 
 ## Persistence
 
-Seven ordered module-local PostgreSQL/SQLite migrations own notification/read
+Nine ordered module-local PostgreSQL/SQLite migrations own notification/read
 lifecycle, delivery attempts, fanout jobs/items and leases, durable source inbox
 state, outbox intake receipts/quarantine, preferences, digests, encrypted push
-subscriptions, group-key population, and the group-summary access path:
+subscriptions, group-key population, the group-summary access path and email enrollment:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -67,7 +67,8 @@ subscriptions, group-key population, and the group-summary access path:
 5. `m20260723_000014_add_outbox_intake_rejections`;
 6. `m20260726_000015_populate_notification_group_keys`;
 7. `m20260726_000016_add_notification_group_summary_index`;
-8. `m20261204_000017_fix_notification_tenant_guard`.
+8. `m20261204_000017_fix_notification_tenant_guard`;
+9. `m20261206_000018_create_mention_email_enrollment`.
 
 Accepted and rejected intake outcomes are keyed by outbox event ID and mutually
 exclusive. Source inbox and accepted receipt commit in one transaction. Permanent
@@ -335,6 +336,15 @@ replies are retryable; closed, hidden, deleted, self-mentioned, or restricted so
 Moderator audience expansion remains deferred.
 
 ## Pending capabilities
+
+The storefront owner port reads and changes explicit Forum mention email
+consent. The tenant/user row starts absent and defaults to off at revision zero.
+An enable operation records a database timestamp. Revocation clears that
+timestamp while retaining and advancing the revision. Mutations require the
+exact revision observed by the caller. The foreign key couples tenant and user,
+and the enrollment is separate from channel wildcard preferences. The browser
+controls and sending worker remain open in the
+[first external delivery plan](implementation-plan.md#first-external-delivery-channel).
 
 - serialize active-manifest, artifact-security, maintenance, and node-readiness
   policy changes with final candidate commits;

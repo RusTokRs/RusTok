@@ -39,7 +39,7 @@ fn storage_health_probe_key(
         "platform-health",
         ObjectZone::Staging,
         ObjectScope::Platform,
-        state.created_at.clone(),
+        state.created_at,
         state.object_id,
         "probe",
     )

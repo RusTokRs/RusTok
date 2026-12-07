@@ -628,7 +628,8 @@ async fn publish_forum_mention_event_in_tx(
         schema_version: Set(1),
         actor_id: Set(actor_id),
         payload: Set(payload),
-        created_at: Set(Utc::now().into()),
+        // Use the journal's database timestamp for ordering against email consent.
+        created_at: NotSet,
     }
     .insert(txn)
     .await?;

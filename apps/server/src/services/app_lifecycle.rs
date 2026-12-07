@@ -15,7 +15,9 @@ use crate::services::iggy_module_delivery_worker::{
     IggyModuleDeliveryWorkerHandle,
 };
 use crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle;
-use crate::services::outbox_retention_worker::spawn_outbox_retention_worker;
+use crate::services::outbox_retention_worker::{
+    spawn_outbox_retention_worker, spawn_owner_receipt_retention_worker,
+};
 use crate::services::server_runtime_context::{ServerRuntimeContext, published_worker_running};
 #[cfg(feature = "mod-seo")]
 use rustok_core::ModuleRuntimeExtensions;
@@ -133,6 +135,14 @@ impl OutboxRetentionWorkerHandle {
 
     fn into_task(self) -> JoinHandle<()> {
         self._handle
+    }
+}
+
+pub struct OwnerReceiptRetentionWorkerHandle(JoinHandle<()>);
+
+impl OwnerReceiptRetentionWorkerHandle {
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
     }
 }
 
@@ -553,6 +563,16 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
             ),
         },
         RuntimeWorkerSnapshot {
+            name: "owner_receipt_retention",
+            required: local
+                && event_runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.owner_receipt_retention.is_some()),
+            finished: ctx.shared_map::<OwnerReceiptRetentionWorkerHandle, _>(
+                OwnerReceiptRetentionWorkerHandle::is_finished,
+            ),
+        },
+        RuntimeWorkerSnapshot {
             name: "remote_executor_reaper",
             required: local && settings.registry.remote_executor.enabled,
             finished: ctx.shared_map::<RemoteExecutorReaperHandle, _>(
@@ -838,24 +858,7 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
         None
     };
 
-    let mut publisher = if runtime.delivery_profile
-        == crate::common::settings::EventDeliveryProfile::Iggy
-        && !published_worker_running::<IggyJournalPublisherHandle>(
-            ctx,
-            "Iggy journal publisher",
-            IggyJournalPublisherHandle::is_finished,
-        )? {
-        let config = ctx
-            .shared_get::<IggyJournalPublisherConfig>()
-            .ok_or_else(|| {
-                Error::Message(
-                    "Iggy journal publisher is missing from the selected event runtime".into(),
-                )
-            })?;
-        Some(config.start(stop.subscribe()).await?)
-    } else {
-        None
-    };
+    let mut publisher = prepare_iggy_journal_publisher(ctx, &runtime, stop).await?;
     let mut consumer = if let Some(config) = consumer_config {
         match config.start(stop.subscribe()).await {
             Ok(worker) => Some(worker),
@@ -902,6 +905,68 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
         drain_iggy_journal_publisher(ctx, worker).await;
     }
     Ok(())
+}
+
+async fn prepare_iggy_journal_publisher(
+    ctx: &ServerRuntimeContext,
+    runtime: &EventRuntime,
+    stop: &StopHandle,
+) -> Result<Option<IggyJournalPublisherHandle>> {
+    if runtime.delivery_profile != crate::common::settings::EventDeliveryProfile::Iggy
+        || published_worker_running::<IggyJournalPublisherHandle>(
+            ctx,
+            "Iggy journal publisher",
+            IggyJournalPublisherHandle::is_finished,
+        )?
+    {
+        return Ok(None);
+    }
+    let config = ctx
+        .shared_get::<IggyJournalPublisherConfig>()
+        .ok_or_else(|| {
+            Error::Message(
+                "Iggy journal publisher is missing from the selected event runtime".into(),
+            )
+        })?;
+    Ok(Some(config.start(stop.subscribe()).await?))
+}
+
+/// A combined host must bind the WAL journal before provisioning can write.
+/// Module consumers still start once the host has composed its handlers.
+pub(super) async fn admit_iggy_journal_for_bootstrap(
+    ctx: &ServerRuntimeContext,
+    runtime: &EventRuntime,
+    stop: &StopHandle,
+) -> Result<()> {
+    if runtime.delivery_profile != crate::common::settings::EventDeliveryProfile::Iggy
+        || !ctx.settings().runtime.runs_background_workers()
+    {
+        return Ok(());
+    }
+    let initialization = ModuleArtifactMaintenanceInitializationLock::ensure(ctx);
+    let Some(_startup) = await_worker_startup_or_stop(stop, initialization.0.lock()).await else {
+        return Err(Error::Message(
+            "server shutdown started before bootstrap journal admission".into(),
+        ));
+    };
+    let Some(worker) = prepare_iggy_journal_publisher(ctx, runtime, stop).await? else {
+        return Ok(());
+    };
+    let registration = DirectWorkerRegistrationLock::ensure(ctx);
+    {
+        let _guard = registration
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.is_stopping() {
+            ctx.shared_insert(worker);
+            return Ok(());
+        }
+    }
+    drain_iggy_journal_publisher(ctx, worker).await;
+    Err(Error::Message(
+        "server shutdown started during bootstrap journal admission".into(),
+    ))
 }
 
 async fn drain_iggy_journal_publisher(
@@ -1037,6 +1102,19 @@ pub async fn connect_runtime_workers_with_runtime(runtime_ctx: ServerRuntimeCont
                 stop_rx.clone(),
             ));
         }
+    }
+
+    if !published_worker_running::<OwnerReceiptRetentionWorkerHandle>(
+        &runtime_ctx,
+        "Owner receipt retention worker",
+        OwnerReceiptRetentionWorkerHandle::is_finished,
+    )? && let Some(config) = runtime_ctx
+        .shared_get::<std::sync::Arc<EventRuntime>>()
+        .and_then(|runtime| runtime.owner_receipt_retention.clone())
+    {
+        runtime_ctx.shared_insert(OwnerReceiptRetentionWorkerHandle(
+            spawn_owner_receipt_retention_worker(config, stop_rx.clone()),
+        ));
     }
 
     if settings.runtime.background_workers.auth_retention_enabled
@@ -1459,21 +1537,27 @@ async fn drain_runtime_workers(
     let relay_drain = async {
         if let Some(worker) =
             take_direct_worker_for_shutdown::<OutboxRelayWorkerHandle>(runtime_ctx)
+            && !await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await
         {
-            if !await_runtime_worker_shutdown("Outbox relay worker", Some(worker.into_task())).await
-            {
-                failures.record("Outbox relay worker");
-            }
+            failures.record("Outbox relay worker");
         }
     };
 
     let retention_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<OutboxRetentionWorkerHandle>() {
-            if !await_runtime_worker_shutdown("Outbox retention worker", Some(worker.into_task()))
+        if let Some(worker) = runtime_ctx.shared_take::<OutboxRetentionWorkerHandle>()
+            && !await_runtime_worker_shutdown("Outbox retention worker", Some(worker.into_task()))
                 .await
-            {
-                failures.record("Outbox retention worker");
-            }
+        {
+            failures.record("Outbox retention worker");
+        }
+    };
+
+    let owner_receipt_retention_drain = async {
+        if let Some(worker) = runtime_ctx.shared_take::<OwnerReceiptRetentionWorkerHandle>()
+            && !await_runtime_worker_shutdown("Owner receipt retention worker", Some(worker.0))
+                .await
+        {
+            failures.record("Owner receipt retention worker");
         }
     };
 
@@ -1493,12 +1577,11 @@ async fn drain_runtime_workers(
     };
 
     let auth_retention_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<AuthRetentionWorkerHandle>() {
-            if !await_runtime_worker_shutdown("Auth retention worker", Some(worker.into_task()))
+        if let Some(worker) = runtime_ctx.shared_take::<AuthRetentionWorkerHandle>()
+            && !await_runtime_worker_shutdown("Auth retention worker", Some(worker.into_task()))
                 .await
-            {
-                failures.record("Auth retention worker");
-            }
+        {
+            failures.record("Auth retention worker");
         }
     };
 
@@ -1517,24 +1600,23 @@ async fn drain_runtime_workers(
     };
 
     let reaper_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<RemoteExecutorReaperHandle>() {
-            if !await_runtime_worker_shutdown(
+        if let Some(worker) = runtime_ctx.shared_take::<RemoteExecutorReaperHandle>()
+            && !await_runtime_worker_shutdown(
                 "Remote executor reaper worker",
                 Some(worker.into_task()),
             )
             .await
-            {
-                failures.record("Remote executor reaper worker");
-            }
+        {
+            failures.record("Remote executor reaper worker");
         }
     };
 
     #[cfg(feature = "mod-seo")]
     let seo_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<SeoBulkWorkerHandle>() {
-            if !await_runtime_worker_shutdown("SEO bulk worker", Some(worker.into_task())).await {
-                failures.record("SEO bulk worker");
-            }
+        if let Some(worker) = runtime_ctx.shared_take::<SeoBulkWorkerHandle>()
+            && !await_runtime_worker_shutdown("SEO bulk worker", Some(worker.into_task())).await
+        {
+            failures.record("SEO bulk worker");
         }
     };
     #[cfg(not(feature = "mod-seo"))]
@@ -1551,16 +1633,15 @@ async fn drain_runtime_workers(
                 return;
             }
         };
-        if let Some(worker) = worker {
-            if !await_runtime_worker_shutdown_until(
+        if let Some(worker) = worker
+            && !await_runtime_worker_shutdown_until(
                 "Module work scheduler",
                 worker.into_task(),
                 deadline,
             )
             .await
-            {
-                failures.record("Module work scheduler");
-            }
+        {
+            failures.record("Module work scheduler");
         }
     };
 
@@ -1576,26 +1657,25 @@ async fn drain_runtime_workers(
                 return;
             }
         };
-        if let Some(worker) = worker {
-            if !await_runtime_worker_shutdown_until(
+        if let Some(worker) = worker
+            && !await_runtime_worker_shutdown_until(
                 "Workflow cron scheduler",
                 worker.into_task(),
                 deadline,
             )
             .await
-            {
-                failures.record("Workflow cron scheduler");
-            }
+        {
+            failures.record("Workflow cron scheduler");
         }
     };
     #[cfg(not(feature = "mod-workflow"))]
     let workflow_drain = std::future::ready(());
 
     let watchdog_drain = async {
-        if let Some(worker) = runtime_ctx.shared_take::<crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle>() {
-            if !await_runtime_worker_shutdown("Module transition watchdog", Some(worker.into_task())).await {
-                failures.record("Module transition watchdog");
-            }
+        if let Some(worker) = runtime_ctx.shared_take::<crate::services::module_transition_watchdog::ModuleTransitionWatchdogHandle>()
+            && !await_runtime_worker_shutdown("Module transition watchdog", Some(worker.into_task())).await
+        {
+            failures.record("Module transition watchdog");
         }
     };
 
@@ -1628,16 +1708,15 @@ async fn drain_runtime_workers(
                 return;
             }
         };
-        if let Some(worker) = worker {
-            if !await_runtime_worker_shutdown_until(
+        if let Some(worker) = worker
+            && !await_runtime_worker_shutdown_until(
                 "Module artifact maintenance",
                 worker.into_task(),
                 deadline,
             )
             .await
-            {
-                failures.record("Module artifact maintenance");
-            }
+        {
+            failures.record("Module artifact maintenance");
         }
     };
 
@@ -1646,16 +1725,14 @@ async fn drain_runtime_workers(
         if let Some(listener_task) = take_direct_worker_for_shutdown::<
             crate::services::comments_provider_runtime::CommentsTcpListenerTask,
         >(runtime_ctx)
-        {
-            if !await_runtime_worker_shutdown_with_timeout(
+            && !await_runtime_worker_shutdown_with_timeout(
                 "Comments TCP listener",
                 Some(listener_task.task),
                 listener_task.shutdown_timeout,
             )
             .await
-            {
-                failures.record("Comments TCP listener");
-            }
+        {
+            failures.record("Comments TCP listener");
         }
         runtime_ctx
             .shared_remove::<crate::services::comments_provider_runtime::CommentsTcpListenerHandle>(
@@ -1668,15 +1745,14 @@ async fn drain_runtime_workers(
     let comments_schedule_audit_handoff_drain = async {
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::comments_provider_runtime::CommentsTcpDelegationScheduleAuditHandoffWorkerHandle,
-        >(runtime_ctx) {
-            if !await_runtime_worker_shutdown(
+        >(runtime_ctx)
+            && !await_runtime_worker_shutdown(
                 "Comments schedule audit handoff",
                 worker.take_task(),
             )
             .await
-            {
-                failures.record("Comments schedule audit handoff");
-            }
+        {
+            failures.record("Comments schedule audit handoff");
         }
     };
     #[cfg(not(feature = "mod-comments"))]
@@ -1688,10 +1764,9 @@ async fn drain_runtime_workers(
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
                 crate::services::paid_order_label_worker::PaidOrderCreateLabelWorkerHandle,
             >(runtime_ctx)
+            && !await_module_worker_shutdown("Paid-order label", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Paid-order label", worker.into_task()).await {
-                failures.record("Paid-order label");
-            }
+            failures.record("Paid-order label");
         }
     };
     #[cfg(not(feature = "mod-commerce"))]
@@ -1703,10 +1778,9 @@ async fn drain_runtime_workers(
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
                 crate::services::marketplace_financial_worker::MarketplaceFinancialWorkerHandle,
             >(runtime_ctx)
+            && !await_module_worker_shutdown("Marketplace financial", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Marketplace financial", worker.into_task()).await {
-                failures.record("Marketplace financial");
-            }
+            failures.record("Marketplace financial");
         }
     };
     #[cfg(not(feature = "commerce-marketplace-financial"))]
@@ -1718,10 +1792,9 @@ async fn drain_runtime_workers(
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
                 crate::services::payment_provider_event_worker::PaymentProviderEventWorkerHandle,
             >(runtime_ctx)
+            && !await_module_worker_shutdown("Payment provider event", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Payment provider event", worker.into_task()).await {
-                failures.record("Payment provider event");
-            }
+            failures.record("Payment provider event");
         }
     };
     #[cfg(not(feature = "mod-payment"))]
@@ -1733,10 +1806,9 @@ async fn drain_runtime_workers(
             crate::services::module_event_dispatcher::take_dispatcher_started_worker_for_shutdown::<
                 crate::services::product_media_release_worker::ProductMediaReleaseWorkerHandle,
             >(runtime_ctx)
+            && !await_module_worker_shutdown("Product media release", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Product media release", worker.into_task()).await {
-                failures.record("Product media release");
-            }
+            failures.record("Product media release");
         }
     };
     #[cfg(not(feature = "mod-product"))]
@@ -1771,48 +1843,42 @@ async fn drain_runtime_workers(
                 runtime_ctx,
             )
             .await
-        {
-            if !await_cancelled_runtime_workers(
+            && !await_cancelled_runtime_workers(
                 "RBAC invalidation generation watchdog",
                 vec![task],
                 timeout_duration,
             )
             .await
-            {
-                failures.record("RBAC invalidation generation watchdog");
-            }
+        {
+            failures.record("RBAC invalidation generation watchdog");
         }
     };
 
     let event_forwarder_drain = async {
         if let Some(task) =
             crate::services::event_bus::take_forwarder_task_for_shutdown(runtime_ctx)
-        {
-            if !await_runtime_worker_shutdown_with_timeout(
+            && !await_runtime_worker_shutdown_with_timeout(
                 "Event forwarder",
                 Some(task),
                 Duration::from_secs(30),
             )
             .await
-            {
-                failures.record("Event forwarder");
-            }
+        {
+            failures.record("Event forwarder");
         }
     };
 
     let cache_redis_status_drain = async {
         if let Some(task) =
             crate::services::cache_redis_status_monitor::take_task_for_shutdown(runtime_ctx).await
-        {
-            if !await_cancelled_runtime_workers(
+            && !await_cancelled_runtime_workers(
                 "Cache Redis status monitor",
                 vec![task],
                 timeout_duration,
             )
             .await
-            {
-                failures.record("Cache Redis status monitor");
-            }
+        {
+            failures.record("Cache Redis status monitor");
         }
     };
 
@@ -1821,32 +1887,28 @@ async fn drain_runtime_workers(
             crate::services::field_definition_cache::take_invalidation_task_for_shutdown(
                 runtime_ctx,
             )
-        {
-            if !await_cancelled_runtime_workers(
+            && !await_cancelled_runtime_workers(
                 "Field definition cache invalidation",
                 vec![task],
                 timeout_duration,
             )
             .await
-            {
-                failures.record("Field definition cache invalidation");
-            }
+        {
+            failures.record("Field definition cache invalidation");
         }
     };
 
     let field_definition_cache_reconciliation_drain = async {
         if let Some(task) =
             crate::services::field_definition_cache::take_task_for_shutdown(runtime_ctx)
-        {
-            if !await_cancelled_runtime_workers(
+            && !await_cancelled_runtime_workers(
                 "Field definition cache reconciliation",
                 vec![task],
                 timeout_duration,
             )
             .await
-            {
-                failures.record("Field definition cache reconciliation");
-            }
+        {
+            failures.record("Field definition cache reconciliation");
         }
     };
 
@@ -1854,16 +1916,14 @@ async fn drain_runtime_workers(
     let seo_redirect_cache_reconciliation_drain = async {
         if let Some(task) =
             crate::services::seo_redirect_cache_reconciliation::take_task_for_shutdown(runtime_ctx)
-        {
-            if !await_cancelled_runtime_workers(
+            && !await_cancelled_runtime_workers(
                 "SEO redirect cache reconciliation",
                 vec![task],
                 timeout_duration,
             )
             .await
-            {
-                failures.record("SEO redirect cache reconciliation");
-            }
+        {
+            failures.record("SEO redirect cache reconciliation");
         }
     };
     #[cfg(not(feature = "mod-seo"))]
@@ -1903,45 +1963,40 @@ async fn drain_runtime_workers(
     let event_dlq_duplicate_alert_drain = async {
         if let Some(mut worker) = runtime_ctx
             .shared_take::<crate::services::event_dlq_duplicate_alert_observer::EventDlqDuplicateAlertObserverHandle>()
-        {
-            if !await_runtime_worker_shutdown(
+            && !await_runtime_worker_shutdown(
                 "Event DLQ duplicate alert observer",
                 worker.take_task(),
             )
             .await
-            {
-                failures.record("Event DLQ duplicate alert observer");
-            }
+        {
+            failures.record("Event DLQ duplicate alert observer");
         }
     };
 
     let event_dlq_duplicate_alert_observability_drain = async {
         if let Some(mut worker) = runtime_ctx
             .shared_take::<crate::services::event_dlq_duplicate_alert_observability::EventDlqDuplicateAlertObservabilityHandle>()
-        {
-            if !await_runtime_worker_shutdown(
+            && !await_runtime_worker_shutdown(
                 "Event DLQ duplicate alert observability",
                 worker.take_task(),
             )
             .await
-            {
-                failures.record("Event DLQ duplicate alert observability");
-            }
+        {
+            failures.record("Event DLQ duplicate alert observability");
         }
     };
 
     let product_channel_reconciliation_drain = async {
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::search_product_channel_reconciliation::ProductChannelProjectionWorkerHandle,
-        >(runtime_ctx) {
-            if !await_runtime_worker_shutdown(
+        >(runtime_ctx)
+            && !await_runtime_worker_shutdown(
                 "Product channel projection reconciliation",
                 Some(worker.into_task()),
             )
             .await
-            {
-                failures.record("Product channel projection reconciliation");
-            }
+        {
+            failures.record("Product channel projection reconciliation");
         }
     };
 
@@ -1951,12 +2006,10 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::product_index_refresh_worker::ProductIndexRefreshWorkerHandle,
         >(runtime_ctx)
-        {
-            if !await_runtime_worker_shutdown("Product index refresh", Some(worker.into_task()))
+            && !await_runtime_worker_shutdown("Product index refresh", Some(worker.into_task()))
                 .await
-            {
-                failures.record("Product index refresh");
-            }
+        {
+            failures.record("Product index refresh");
         }
     };
     #[cfg(not(feature = "mod-product"))]
@@ -1968,15 +2021,13 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::social_graph_index_worker::SocialGraphIndexWorkerHandle,
         >(runtime_ctx)
-        {
-            if !await_runtime_worker_shutdown(
+            && !await_runtime_worker_shutdown(
                 "Social Graph Index consumer",
                 Some(worker.into_task()),
             )
             .await
-            {
-                failures.record("Social Graph Index consumer");
-            }
+        {
+            failures.record("Social Graph Index consumer");
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -1987,15 +2038,13 @@ async fn drain_runtime_workers(
         #[cfg(feature = "mod-social_graph")]
         if let Some(worker) = runtime_ctx
             .shared_take::<crate::services::social_graph_index_position_observer::SocialGraphIndexPositionObserverHandle>()
-        {
-            if !await_runtime_worker_shutdown(
+            && !await_runtime_worker_shutdown(
                 "Social Graph Index position observer",
                 Some(worker.into_task()),
             )
             .await
-            {
-                failures.record("Social Graph Index position observer");
-            }
+        {
+            failures.record("Social Graph Index position observer");
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -2006,15 +2055,13 @@ async fn drain_runtime_workers(
         #[cfg(feature = "mod-social_graph")]
         if let Some(worker) = runtime_ctx
             .shared_take::<crate::services::social_graph_index_poison_observer::SocialGraphIndexPoisonObserverHandle>()
-        {
-            if !await_runtime_worker_shutdown(
+            && !await_runtime_worker_shutdown(
                 "Social Graph Index poison observer",
                 Some(worker.into_task()),
             )
             .await
-            {
-                failures.record("Social Graph Index poison observer");
-            }
+        {
+            failures.record("Social Graph Index poison observer");
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -2022,10 +2069,10 @@ async fn drain_runtime_workers(
 
     #[cfg(feature = "mod-notifications")]
     let notification_outbox_drain = async {
-        if let Some(worker) = take_direct_worker_for_shutdown::<crate::services::notification_outbox_intake_worker::NotificationOutboxIntakeWorkerHandle>(runtime_ctx) {
-            if !await_module_worker_shutdown("Notification outbox intake", worker.into_task()).await {
-                failures.record("Notification outbox intake");
-            }
+        if let Some(worker) = take_direct_worker_for_shutdown::<crate::services::notification_outbox_intake_worker::NotificationOutboxIntakeWorkerHandle>(runtime_ctx)
+            && !await_module_worker_shutdown("Notification outbox intake", worker.into_task()).await
+        {
+            failures.record("Notification outbox intake");
         }
     };
     #[cfg(not(feature = "mod-notifications"))]
@@ -2036,10 +2083,9 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::notification_candidate_worker::NotificationCandidateWorkerHandle,
         >(runtime_ctx)
+            && !await_module_worker_shutdown("Notification candidate", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Notification candidate", worker.into_task()).await {
-                failures.record("Notification candidate");
-            }
+            failures.record("Notification candidate");
         }
     };
     #[cfg(not(feature = "mod-notifications"))]
@@ -2050,10 +2096,9 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::notification_fanout_worker::NotificationFanoutWorkerHandle,
         >(runtime_ctx)
+            && !await_module_worker_shutdown("Notification fanout", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Notification fanout", worker.into_task()).await {
-                failures.record("Notification fanout");
-            }
+            failures.record("Notification fanout");
         }
     };
     #[cfg(not(feature = "mod-notifications"))]
@@ -2064,10 +2109,9 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::forum_search_inbox_worker::ForumSearchInboxWorkerHandle,
         >(runtime_ctx)
+            && !await_module_worker_shutdown("Forum search inbox", worker.into_task()).await
         {
-            if !await_module_worker_shutdown("Forum search inbox", worker.into_task()).await {
-                failures.record("Forum search inbox");
-            }
+            failures.record("Forum search inbox");
         }
     };
     #[cfg(not(feature = "mod-forum"))]
@@ -2078,12 +2122,10 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::forum_search_inbox_worker::ForumSearchContractConsumerWorkerHandle,
         >(runtime_ctx)
-        {
-            if !await_module_worker_shutdown("Forum Search contract consumer", worker.into_task())
+            && !await_module_worker_shutdown("Forum Search contract consumer", worker.into_task())
                 .await
-            {
-                failures.record("Forum Search contract consumer");
-            }
+        {
+            failures.record("Forum Search contract consumer");
         }
     };
     #[cfg(not(feature = "mod-forum"))]
@@ -2096,6 +2138,7 @@ async fn drain_runtime_workers(
         iggy_module_delivery_drain,
         iggy_journal_publisher_drain,
         retention_drain,
+        owner_receipt_retention_drain,
         auth_retention_drain,
         auth_email_drain,
         installer_job_drain,
@@ -2947,11 +2990,11 @@ mod tests {
         taker.join().expect("shutdown taker thread completes");
         let listener = listener.expect("listener handle must be visible to shutdown");
         listener.task.abort();
-        let _ = listener.task.await;
+        drop(listener.task.await);
         let handoff = handoff.expect("handoff handle must be visible to shutdown");
         let handoff_task = handoff.take_task().expect("handoff task is retained");
         handoff_task.abort();
-        let _ = handoff_task.await;
+        drop(handoff_task.await);
         assert!(!ctx.shared_contains::<CommentsTcpListenerTask>());
         assert!(!ctx.shared_contains::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>());
     }
@@ -2970,7 +3013,7 @@ mod tests {
             shutdown_runtime_workers(&shutdown_ctx)
                 .await
                 .expect("runtime drains cleanly");
-            let _ = finished_tx.send(());
+            finished_tx.send(()).expect("notify shutdown finished");
         });
 
         tokio::task::yield_now().await;
@@ -3024,7 +3067,9 @@ mod tests {
         // the test does not spend the full five-second forced-abort deadline.
         let (task_finished_tx, task_finished_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            let _ = task_finished_tx.send(());
+            task_finished_tx
+                .send(())
+                .expect("notify late auth task finished");
         });
         ctx.shared_insert(super::AuthRetentionWorkerHandle {
             instance_id: 1,
@@ -3230,9 +3275,9 @@ mod tests {
         struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for NotifyDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -3304,17 +3349,17 @@ mod tests {
                 // Bounded even on regression: the old drain would not abort
                 // the peer until this cleanup returned.
                 let peer_stopped = self.peer.recv_timeout(Duration::from_secs(3)).is_ok();
-                if let Some(observed) = self.observed.take() {
-                    let _ = observed.send(peer_stopped);
-                }
+                if let Some(observed) = self.observed.take()
+                    && observed.send(peer_stopped).is_err()
+                {}
             }
         }
         struct SignalPeerDrop(Option<std::sync::mpsc::Sender<()>>);
         impl Drop for SignalPeerDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -3358,7 +3403,7 @@ mod tests {
         let task = tokio::task::spawn_blocking(move || {
             started_tx.send(()).expect("blocking worker started");
             std::thread::sleep(Duration::from_millis(250));
-            let _ = finished_tx.send(());
+            if finished_tx.send(()).is_err() {}
         });
         started_rx
             .await
@@ -3384,9 +3429,9 @@ mod tests {
         struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for NotifyDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -3394,7 +3439,7 @@ mod tests {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _notify_drop = NotifyDrop(Some(stopped_tx));
-            let _ = started_tx.send(());
+            started_tx.send(()).expect("notify runtime worker started");
             std::future::pending::<()>().await;
         });
         started_rx.await.expect("worker must start before timeout");
@@ -3423,9 +3468,7 @@ mod tests {
         let mut stop = super::StopHandle::ensure(&ctx).subscribe();
         let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            if stop.changed().await.is_ok() && *stop.borrow() {
-                let _ = stopped_tx.send(());
-            }
+            if stop.changed().await.is_ok() && *stop.borrow() && stopped_tx.send(()).is_err() {}
         });
         ctx.shared_insert(CommentsTcpListenerHandle {
             instance_id: 1,
@@ -3510,6 +3553,7 @@ mod tests {
                 listener_bus: local.event_bus(),
                 relay_config,
                 outbox_retention: None,
+                owner_receipt_retention: None,
                 channel_capacity: 128,
                 relay_fallback_active: false,
             }));
@@ -3580,6 +3624,7 @@ mod tests {
                 interval: Duration::from_secs(60),
                 retention: OutboxRetention::new(db.clone()),
             }),
+            owner_receipt_retention: None,
             channel_capacity: 128,
             relay_fallback_active: false,
         });
@@ -3781,9 +3826,9 @@ mod tests {
         struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for NotifyDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -3791,7 +3836,7 @@ mod tests {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _notify_drop = NotifyDrop(Some(stopped_tx));
-            let _ = started_tx.send(());
+            started_tx.send(()).expect("notify drain worker started");
             std::future::pending::<()>().await;
         });
         started_rx.await.expect("worker must start");
@@ -3832,9 +3877,9 @@ mod tests {
         struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for NotifyDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -3842,7 +3887,7 @@ mod tests {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _notify_drop = NotifyDrop(Some(stopped_tx));
-            let _ = started_tx.send(());
+            started_tx.send(()).expect("notify module worker started");
             std::future::pending::<()>().await;
         });
         started_rx.await.expect("module worker must start");
@@ -3959,7 +4004,7 @@ mod tests {
         ctx.require_runtime_worker::<CommentsTcpDelegationScheduleAuditHandoffWorkerHandle>();
         let mut listener_stop = stop.subscribe();
         let listener_task = tokio::spawn(async move {
-            let _ = listener_stop.changed().await;
+            drop(listener_stop.changed().await);
         });
         ctx.shared_insert(CommentsTcpListenerTask {
             task: listener_task,
@@ -3968,7 +4013,7 @@ mod tests {
 
         let mut handoff_stop = stop.subscribe();
         let handoff_task = tokio::spawn(async move {
-            let _ = handoff_stop.changed().await;
+            drop(handoff_stop.changed().await);
         });
         ctx.shared_insert(
             CommentsTcpDelegationScheduleAuditHandoffWorkerHandle::for_test(handoff_task),
@@ -4279,7 +4324,7 @@ mod tests {
         let stop = super::StopHandle::ensure(&runtime_ctx).subscribe();
         let join_handle = tokio::spawn(async move {
             let mut stop = stop;
-            let _ = stop.changed().await;
+            drop(stop.changed().await);
         });
 
         let worker_handle = super::ModuleWorkSchedulerHandle::new(join_handle);
@@ -4316,8 +4361,8 @@ mod installer_job_task_registry_tests {
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
 
         assert!(spawn_installer_job_task(&ctx, async move {
-            let _ = started_tx.send(());
-            let _ = release_rx.await;
+            started_tx.send(()).expect("notify installer task started");
+            drop(release_rx.await);
         }));
         started_rx.await.expect("installer task started");
 
@@ -4363,7 +4408,7 @@ mod installer_job_task_registry_tests {
 
         assert!(registry.spawn(&stop, async move {
             let _drop_flag = DropFlag(task_dropped);
-            let _ = started_tx.send(());
+            started_tx.send(()).expect("notify installer task started");
             std::future::pending::<()>().await;
         }));
         started_rx.await.expect("installer task started");
@@ -4447,7 +4492,7 @@ mod remote_executor_reaper_shutdown_tests {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let pass = async move {
-                let _ = started_tx.send(());
+                started_tx.send(()).expect("notify reaper pass started");
                 std::future::pending::<usize>().await
             };
             run_remote_executor_reaper_pass(&mut stop_rx, pass).await

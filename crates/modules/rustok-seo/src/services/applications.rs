@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use rustok_api::TenantContext;
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_media::MediaAssetReadPort;
 use rustok_core::events::TransactionalEventBus;
+use rustok_media::MediaAssetReadPort;
 use rustok_seo_targets::{
     GeneratedSeoMetadata, SeoTargetCapabilityKind, SeoTargetRegistry, SeoTargetRegistryEntry,
     SeoTargetSlug,

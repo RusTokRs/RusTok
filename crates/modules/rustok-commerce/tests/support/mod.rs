@@ -911,6 +911,7 @@ async fn ensure_catalog_category_tables(db: &DatabaseConnection) {
 }
 
 /// Explicit test intent/actor. Production entrypoints must use the caller's canonical context.
+#[allow(dead_code)] // Shared across integration test targets in rustok-commerce.
 pub fn shipment_context(tenant_id: uuid::Uuid) -> rustok_api::PortContext {
     rustok_api::PortContext::new(
         tenant_id.to_string(),

@@ -10,14 +10,19 @@ creating a dependency cycle between `rustok-core` and `rustok-events`.
 The adapter owns the `events` module identity, manifest metadata, core-module
 registration, dependency declaration, and module-owned admin package
 placement. It does not own event schemas, outbox persistence, Iggy transport,
-or host runtime readiness.
+or host runtime readiness. The `database-publisher` feature provides the
+transactional publisher resolver for CLI and independent writers.
 
 ## Integration
 
 `EventsModule` registers as a required core module independently of the host's
 delivery profile. Canonical typed contracts are imported from
 `rustok-events` by their publishers and consumers. The server composes delivery
-runtime state separately because this adapter has no host runtime context.
+runtime state before injecting the publisher into its modules and workers.
+CLI commands reuse an injected publisher when available. An independent process
+sharing the writer database resolves the admitted journal or Outbox through this
+module. An initialized journal awaiting broker admission blocks publication
+during cutover.
 
 ## Admin delivery settings
 
@@ -32,6 +37,11 @@ records the delivery routes and cutover status.
 
 ## Verification
 
+- The [server delivery fixture](../../../../apps/server/tests/event_bus_runtime_guard.rs)
+  exercises both `database_publisher` and `DatabaseEventWriter`. It covers
+  rollback and delivery on SQLite and PostgreSQL Outbox with Iggy stopped,
+  rejection while an initialized journal awaits broker admission, and WAL
+  delivery without `sys_events` in both connector modes.
 - `cargo check -p rustok-events-module`
 - `cargo test -p rustok-events-module`
 - `cargo xtask module validate events`

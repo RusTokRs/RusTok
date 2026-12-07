@@ -142,3 +142,133 @@ impl MigrationTrait for JournalCheckpointMigration {
         Ok(())
     }
 }
+
+/// Serializes closing Iggy write admission with in-flight publication reservations.
+pub struct JournalDrainMigration;
+
+impl MigrationName for JournalDrainMigration {
+    fn name(&self) -> &str {
+        "m20261206_000001_create_iggy_journal_admission"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalDrainMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "CREATE TABLE iggy_journal_admission (
+                singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                drain_lsn pg_lsn CHECK (drain_lsn > '0/0')
+            );
+            INSERT INTO iggy_journal_admission DEFAULT VALUES;
+            CREATE FUNCTION iggy_guard_journal_admission() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE
+                admitted boolean;
+            BEGIN
+                EXECUTE format(
+                    'SELECT drain_lsn IS NULL FROM %I.iggy_journal_admission WHERE singleton FOR SHARE',
+                    TG_TABLE_SCHEMA
+                ) INTO admitted;
+                IF admitted IS DISTINCT FROM true THEN
+                    RAISE EXCEPTION 'Iggy event journal write admission is closed' USING ERRCODE = '55000';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            REVOKE ALL ON FUNCTION iggy_guard_journal_admission() FROM PUBLIC;
+            CREATE TRIGGER iggy_event_publication_admission
+                BEFORE INSERT ON iggy_event_publications
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_journal_admission();",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_journal_admission IN ACCESS EXCLUSIVE MODE;
+            DO $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM iggy_journal_admission WHERE singleton AND drain_lsn IS NULL) THEN
+                    RAISE EXCEPTION 'Reopen Iggy journal admission before rolling back its drain guard';
+                END IF;
+            END;
+            $$;
+            DROP TRIGGER iggy_event_publication_admission ON iggy_event_publications;
+            DROP FUNCTION iggy_guard_journal_admission();
+            DROP TABLE iggy_journal_admission;",
+        ).await?;
+        Ok(())
+    }
+}
+
+/// Keeps the original journal permanently closed after Outbox takes ownership.
+pub struct JournalRetirementMigration;
+
+impl MigrationName for JournalRetirementMigration {
+    fn name(&self) -> &str {
+        "m20261206_000002_create_iggy_journal_retirement"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalRetirementMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "ALTER TABLE iggy_journal_admission ADD CONSTRAINT iggy_journal_admission_boundary
+                UNIQUE (singleton, drain_lsn);
+            CREATE TABLE iggy_journal_retirement (
+                singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                drain_lsn pg_lsn NOT NULL CHECK (drain_lsn > '0/0'),
+                route varchar(64) NOT NULL CHECK (route ~ '^[0-9a-f]{64}$'),
+                actor uuid NOT NULL,
+                retired_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                consumer_boundaries jsonb NOT NULL CHECK (jsonb_typeof(consumer_boundaries) = 'array'),
+                FOREIGN KEY (singleton, drain_lsn) REFERENCES iggy_journal_admission (singleton, drain_lsn)
+            );
+            CREATE TRIGGER iggy_journal_retirement_row_guard
+                BEFORE UPDATE OR DELETE ON iggy_journal_retirement
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_journal_retirement_truncate_guard
+                BEFORE TRUNCATE ON iggy_journal_retirement
+                FOR EACH STATEMENT EXECUTE FUNCTION iggy_guard_event_evidence();",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_retirement IN ACCESS EXCLUSIVE MODE;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_retirement) THEN
+                    RAISE EXCEPTION 'Retain the Iggy journal retirement during rollback';
+                END IF;
+            END;
+            $$;
+            DROP TABLE iggy_journal_retirement;
+            ALTER TABLE iggy_journal_admission DROP CONSTRAINT iggy_journal_admission_boundary;",
+        ).await?;
+        Ok(())
+    }
+}

@@ -11,10 +11,10 @@ use rustok_cart::{
     CartCheckoutLifecycleRequest, CartCheckoutPort, CartCheckoutSnapshotRequest,
     CartContextUpdateRequest,
 };
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::error::FulfillmentError;
 use rustok_inventory::{InventoryAvailabilityRequest, InventoryReservationPort};
 use rustok_order::error::OrderError;
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::PaymentService;
 use rustok_payment::error::PaymentError;
 use rustok_payment::providers::{PaymentProviderOperationRequest, PaymentProviderRegistry};

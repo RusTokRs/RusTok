@@ -22,8 +22,11 @@ the schema created by `rustok-migrations`.
 - Prepare PostgreSQL/SQLite targets and apply the composed platform migrator.
 - Compose tenant, identity, RBAC, and module lifecycle writers for typed seed
   profiles and administrator provisioning without duplicating them in HTTP or
-  CLI hosts. The tenant seed adapter supplies the bootstrap Outbox publisher
-  before the Events runtime starts.
+  CLI hosts. The tenant seed adapter resolves the transactional publisher
+  from the target database through Events. A broker-bound journal selects Iggy.
+  An initialized journal awaiting broker admission blocks seeding. Without a
+  checkpoint, Events requires the Outbox schema. The current composed
+  installer applies that schema during its remaining-schema phase.
 - Replay seed module toggles with the original owner-journal revision and reject
   a replay when the currently observed enablement intent has changed. Fresh
   seed enables fail closed while admitted static releases do not provide their
@@ -47,6 +50,14 @@ the schema created by `rustok-migrations`.
 
 `apps/server` and the platform CLI are adapters over this crate; neither owns a
 second mapping or persistence implementation.
+
+## Known Limitations / Pending Implementation
+
+The composed remaining-schema phase installs the Outbox delivery tables.
+An Iggy-first installer needs an admitted PostgreSQL schema plan without those
+tables and must bind the journal before the seed port creates the first tenant.
+The [Events implementation plan](../../libs/rustok-events/docs/implementation-plan.md)
+tracks the required migration replacement and installer verification.
 
 ## PostgreSQL bootstrap test
 

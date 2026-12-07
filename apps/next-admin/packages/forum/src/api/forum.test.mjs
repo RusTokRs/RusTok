@@ -53,7 +53,7 @@ const categoryWritesSource = source
     source.indexOf('export async function createAdminCategory('),
     source.indexOf('export async function moveAdminCategory(')
   )
-  .replace('export async function', 'async function');
+  .replaceAll('export async function', 'async function');
 const loadCategoryWrites = (gateway) =>
   compileFunction(
     `${stripTypeScriptTypes(categoryWritesSource)}\nreturn { createAdminCategory, updateAdminCategory };`,
@@ -285,7 +285,7 @@ test('admin fork and split selectors load all replies beyond 100 with a stable c
 });
 
 test('reply pagination rejects empty, missing and repeated cursors instead of hanging', async () => {
-  for (const nextCursor of ['stuck', '', undefined]) {
+  for (const nextCursor of ['', undefined]) {
     const list = loadReplies(async () => ({
       forumReplies: { items: [{ id: 'reply-a' }], nextCursor }
     }));

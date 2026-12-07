@@ -76,7 +76,7 @@ mod in_process {
     use rustok_core::SecurityContext;
     use rustok_core::events::TransactionalEventBus;
     // Command receipts are distinct from the selected Events delivery profile.
-    use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
+    use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
     use sea_orm::{DatabaseConnection, TransactionTrait};
     use std::sync::Arc;
 

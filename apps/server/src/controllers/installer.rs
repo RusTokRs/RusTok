@@ -145,16 +145,15 @@ async fn status(State(ctx): State<ServerRuntimeContext>) -> Result<Json<InstallS
         .await
         .map_err(|error| installer_storage_failure("status.latest_session", error))?;
 
-    if let Some(job) = latest_job.as_ref() {
-        if !latest_session
+    if let Some(job) = latest_job.as_ref()
+        && !latest_session
             .as_ref()
             .is_some_and(|session| job.session_id == Some(session.id))
-        {
-            return Ok(Json(install_status_from_job(
-                job,
-                latest_session.is_some(),
-            )?));
-        }
+    {
+        return Ok(Json(install_status_from_job(
+            job,
+            latest_session.is_some(),
+        )?));
     }
 
     match latest_session {
@@ -206,7 +205,7 @@ fn install_status_from_job(
         tenant_id: job.tenant_id,
         lock_owner: None,
         lock_expires_at: None,
-        completed_at: job.finished_at.clone(),
+        completed_at: job.finished_at,
         job_id: Some(job.id),
         job_status: Some(install_job_state(&job.status)?),
     })
@@ -290,7 +289,7 @@ async fn create_http_job_with_retry(
     let mut last_error = None;
     for attempt in 1..=INSTALLER_HTTP_JOB_CREATE_MAX_ATTEMPTS {
         match persistence
-            .create_http_job(job_id, job_id, submitted_at.clone())
+            .create_http_job(job_id, job_id, submitted_at)
             .await
         {
             Ok(job) => return Ok(job),
@@ -433,7 +432,7 @@ async fn settle_unstarted_http_job_after_creation_failure(
     let mut last_error = None;
     for attempt in 1..=INSTALLER_HTTP_JOB_FINALIZE_MAX_ATTEMPTS {
         let transition = persistence
-            .finish_unstarted_http_job_failed(job_id, job_id, submitted_at.clone())
+            .finish_unstarted_http_job_failed(job_id, job_id, submitted_at)
             .await;
         if matches!(&transition, Ok(true)) {
             return Ok(());
@@ -563,12 +562,12 @@ where
     let executor_started = Arc::new(AtomicBool::new(false));
     let executor_started_in_task = Arc::clone(&executor_started);
     let persistence_for_recovery = persistence.clone();
-    let submitted_at_for_recovery = submitted_at.clone();
+    let submitted_at_for_recovery = submitted_at;
 
     let task = async move {
         let _guard = guard;
         let task_result = AssertUnwindSafe(async move {
-            let creation = create_http_job_with_retry(&persistence, job_id, submitted_at.clone())
+            let creation = create_http_job_with_retry(&persistence, job_id, submitted_at)
                 .await
                 .map(|_| ());
             let created = creation.is_ok();
@@ -1036,9 +1035,8 @@ fn install_job_state(value: &str) -> Result<InstallJobState> {
 }
 
 fn install_job_status_response(job: InstallHttpJobModel) -> Result<InstallJobStatusResponse> {
-    let status = install_job_state(&job.status).map_err(|error| {
+    let status = install_job_state(&job.status).inspect_err(|_| {
         tracing::error!(%job.id, status = %job.status, "Durable installer HTTP job has an unknown status");
-        error
     })?;
 
     let output = match job.output {
@@ -1144,12 +1142,12 @@ fn extract_setup_token(headers: &HeaderMap) -> Result<Option<String>> {
             .to_str()
             .map_err(|_| forbidden_error("invalid authorization header encoding"))?;
         let trimmed = auth_str.trim();
-        if let Some((scheme, token)) = trimmed.split_once(' ') {
-            if scheme.eq_ignore_ascii_case("bearer") {
-                let token = token.trim().trim_matches('"');
-                if !token.is_empty() {
-                    return Ok(Some(token.to_string()));
-                }
+        if let Some((scheme, token)) = trimmed.split_once(' ')
+            && scheme.eq_ignore_ascii_case("bearer")
+        {
+            let token = token.trim().trim_matches('"');
+            if !token.is_empty() {
+                return Ok(Some(token.to_string()));
             }
         }
     }
@@ -1286,9 +1284,9 @@ mod tests {
         struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for NotifyDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -1377,7 +1375,7 @@ mod tests {
             job_id,
             Utc::now(),
             async move {
-                let _ = started_tx.send(());
+                started_tx.send(()).expect("notify installer task started");
                 release_rx.await.expect("release installer task");
             },
         )
@@ -1422,9 +1420,7 @@ mod tests {
             persistence.clone(),
             job_id,
             Utc::now(),
-            async move {
-                let _ = ran_tx.send(()).await;
-            },
+            async move { if ran_tx.send(()).await.is_err() {} },
         )
         .expect("runtime accepts installer job task");
         // On this current-thread test runtime, spawn has not polled the
@@ -1509,9 +1505,7 @@ mod tests {
             InstallerPersistenceService::new(ctx.db_clone()),
             job_id,
             Utc::now(),
-            async move {
-                let _ = ran_tx.send(()).await;
-            },
+            async move { if ran_tx.send(()).await.is_err() {} },
         )
         .expect("runtime accepts installer job task");
         assert!(ready.await.expect("claim task replies").is_err());
@@ -1534,7 +1528,7 @@ mod tests {
         // Simulate a committed INSERT whose reply was lost after the final
         // creation retry. The executor has not entered any side-effect path.
         persistence
-            .create_http_job(job_id, job_id, submitted_at.clone())
+            .create_http_job(job_id, job_id, submitted_at)
             .await
             .expect("persist ambiguous claim");
         settle_unstarted_http_job_after_creation_failure(&persistence, job_id, submitted_at)
@@ -1958,7 +1952,7 @@ mod tests {
         let submitted_at = Utc::now();
 
         persistence
-            .create_http_job(job_id, job_id, submitted_at.clone())
+            .create_http_job(job_id, job_id, submitted_at)
             .await
             .expect("initial durable claim");
 
@@ -2017,7 +2011,7 @@ mod tests {
         let submitted_at = Utc::now();
 
         persistence
-            .create_http_job(job_id, job_id, submitted_at.clone())
+            .create_http_job(job_id, job_id, submitted_at)
             .await
             .expect("durable claim");
 

@@ -359,7 +359,7 @@ async fn customer_bridge_returns_profile_summary_when_linked_user_has_profile() 
         )
         .await
         .unwrap();
-    let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
+    let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
     let profile_mutations = rustok_profiles::ProfileMutationService::new(&db, &event_bus);

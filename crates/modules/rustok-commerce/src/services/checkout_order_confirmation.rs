@@ -1,5 +1,5 @@
+use rustok_core::events::TransactionalEventBus;
 use rustok_order::{OrderError, OrderResponse, OrderService, OrderStatusKind};
-use rustok_outbox::TransactionalEventBus;
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;

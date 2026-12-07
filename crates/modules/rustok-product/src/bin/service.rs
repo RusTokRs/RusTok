@@ -17,8 +17,8 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use rustok_api::PortActor;
 use rustok_core::events::{ReliabilityLevel, TransactionalEventBus};
-use rustok_iggy::postgres_journal::PostgresJournalTransport;
-use rustok_outbox_storage::{OutboxTransport, SysEvents, idempotency};
+use rustok_events_module::database_publisher;
+use rustok_outbox_storage::idempotency;
 use rustok_product::{
     CatalogService, PRODUCT_LOCALE_REPLAY_READ_CLAIM, PRODUCT_VARIANT_REPLAY_READ_CLAIM,
     PostgresProductLocaleReplay, PostgresProductVariantReplay,
@@ -286,25 +286,14 @@ async fn run() -> Result<()> {
     }
     let (delivery, event_bus) = if !commands_enabled && index_refresh.is_none() {
         (None, TransactionalEventBus::read_only())
-    } else if let Some(journal) =
-        PostgresJournalTransport::from_bound_checkpoint(database.clone()).await?
-    {
-        if let Some(refresh) = &index_refresh {
+    } else {
+        let (delivery, events) = database_publisher(&database).await?;
+        if delivery == ReliabilityLevel::Streaming
+            && let Some(refresh) = &index_refresh
+        {
             refresh.verify_iggy_causal_history(&database).await?;
         }
-        (
-            Some(ReliabilityLevel::Streaming),
-            TransactionalEventBus::new(Arc::new(journal)),
-        )
-    } else {
-        SysEvents::find()
-            .one(&database)
-            .await
-            .map_err(|_| schema_preflight_error("sys_events"))?;
-        (
-            Some(ReliabilityLevel::Outbox),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone()))),
-        )
+        (Some(delivery), events)
     };
     let index_refresh = index_refresh.map(|refresh| {
         let factory = CanonicalProductIndexRefreshEventFactory;

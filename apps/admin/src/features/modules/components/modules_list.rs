@@ -2625,8 +2625,11 @@ mod tests {
             "{\"limit\":1.0}",
         ] {
             assert!(
-                validate_settings_snapshot(&[field.clone()], Some(&tenant_settings(invalid)))
-                    .is_err(),
+                validate_settings_snapshot(
+                    std::slice::from_ref(&field),
+                    Some(&tenant_settings(invalid))
+                )
+                .is_err(),
                 "{invalid}"
             );
         }

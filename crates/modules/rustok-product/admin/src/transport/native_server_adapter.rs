@@ -588,7 +588,7 @@ fn service_from_context(
     runtime_ctx: &rustok_api::HostRuntimeContext,
 ) -> Result<rustok_product::ProductCatalogSchemaService, ServerFnError> {
     let event_bus = runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(map_product_internal_error)?;
     let taxonomy_port = product_taxonomy_port_from_context(runtime_ctx)?;
     Ok(

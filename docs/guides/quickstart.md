@@ -8,14 +8,16 @@ status: verified
 ---
 # RusToK Quickstart Guide
 
-Quick start for local development with two admin panels (Next.js + Leptos) and two storefronts.
+Start RusToK locally with the Leptos admin and storefront embedded in the server.
 
 ## Launch Profile Matrix (canonical truth table)
 
 | Profile | Hosts | Ports | Profile Owner | Canonical source |
 |---|---|---|---|---|
-| `dev-start:full` | `apps/server`, `apps/next-admin`, `apps/admin`, `apps/next-frontend`, PostgreSQL | `5150`, `3000`, `3001`, `3100`, `5432` | Platform + DevEx | `scripts/dev-start.sh`, `docs/guides/quickstart.md` |
-| `dev-start:admin` | `apps/server`, `apps/next-admin`, `apps/admin`, PostgreSQL | `5150`, `3000`, `3001`, `5432` | Platform + DevEx | `scripts/dev-start.sh start admin`, `docs/guides/quickstart.md` |
+| `dev-start:server` (default) | `apps/server` with embedded Leptos admin and storefront, PostgreSQL | `5150`, `5432` | Platform + DevEx | `scripts/dev-start.sh` |
+| `dev-start:full-dev` | Server profile plus `apps/next-admin`, standalone `apps/admin`, and `apps/next-frontend` | `5150`, `3000`, `3001`, `3100`, `5432` | Platform + DevEx | `scripts/dev-start.sh start full-dev` |
+| `dev-start:admin` | Server profile plus `apps/next-admin` and standalone `apps/admin` | `5150`, `3000`, `3001`, `5432` | Platform + DevEx | `scripts/dev-start.sh start admin` |
+| `dev-start:storefront` | Server profile plus `apps/next-frontend` | `5150`, `3100`, `5432` | Platform + DevEx | `scripts/dev-start.sh start storefront` |
 | `local:ssr-install` | `apps/server` (installer/apply pipeline), PostgreSQL | `5150`, `5432` | Platform foundation | `cargo xtask install-dev`, `apps/server/config/development.yaml` |
 | `standalone:next-admin` | `apps/server` + `apps/next-admin` | `5150`, `3000` | Frontend admin owner | `apps/next-admin`, `docs/UI/admin-server-connection-quickstart.md` |
 | `standalone:leptos-admin` | `apps/server` + `apps/admin` | `5150`, `3001` | Frontend admin owner | `apps/admin/Trunk.toml`, `docs/UI/admin-server-connection-quickstart.md` |
@@ -28,55 +30,32 @@ Notes:
 - In case of documentation conflict, `scripts/dev-start.sh` (for dev-start profiles)
   and the install/host entrypoints listed in the `Canonical source` column take precedence.
 
-## 🚀 One-Command Launch
+## Launch with Docker Compose
+
+Install Docker Compose, Python 3.9+, OpenSSL, and `curl`. For a new development database,
+provision the private RSA keyring once using the [local setup instructions](../../README.md#local-stack-launch).
+Reuse the authorized keyring when starting an existing database.
 
 ```bash
-# 1. Clone the repository (if not already done)
-git clone <repo-url>
-cd RusTok
-
-# 2. Start the entire stack
 ./scripts/dev-start.sh
 ```
 
-The script automatically:
-- creates `.env.dev` from `.env.dev.example` (if it does not exist);
-- starts PostgreSQL;
-- launches the backend (`apps/server`);
-- launches both admin panels (Next.js on `:3000`, Leptos on `:3001`);
-- launches the Next.js storefront on `:3100`;
-- serves the Leptos storefront embedded by `apps/server` on `:5150` (it is not a separate `dev-start` service).
+The launcher creates `.env.dev` if needed, starts PostgreSQL, applies migrations,
+and starts the server. A first build may take several minutes. The default
+profile serves the [admin](http://localhost:5150/admin),
+[storefront](http://localhost:5150/) and [GraphQL API](http://localhost:5150/api/graphql)
+at the same origin. Use the `server.environment` settings in
+[Docker Compose](../../docker-compose.full-dev.yml) for the first local admin
+login. An existing database keeps its existing account credentials.
 
-Source: [`scripts/dev-start.sh`](../../scripts/dev-start.sh).
+To load the [default starter blueprint](#starter-blueprints--demo-data) into the
+Compose development tenant, run the existing starter command inside the server
+container:
 
-## 📱 Service Access
-
-### Backend
-- **API Server**: <http://localhost:5150>
-- **GraphQL Endpoint**: <http://localhost:5150/api/graphql>
-- **Health Check**: <http://localhost:5150/health>
-
-### Admin Panels
-- **Next.js Admin**: <http://localhost:3000>
-- **Leptos Admin**: <http://localhost:3001>
-
-### Storefronts
-- **Next.js Storefront**: <http://localhost:3100>
-- **Leptos Storefront**: <http://localhost:3101>
-
-### Database
-- **PostgreSQL**: `localhost:5432`
-- **Database**: `rustok_dev`
-- **User**: `rustok`
-- **Password**: `rustok`
-
-## 🔑 Test Data
-
-For logging into the dev environment:
-
-```text
-Email:    admin@local
-Password: admin12345
+```bash
+docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.full-dev.yml --profile server \
+  exec -T server cargo run --locked -p rustok-cli --bin rustok-cli -- \
+  starter import --tenant-slug default --starter default
 ```
 
 ## 🛠 Useful Commands
@@ -95,12 +74,28 @@ Password: admin12345
 # Status
 ./scripts/dev-start.sh status
 
-# Start admin profile only
+# Start the additional admin clients
 ./scripts/dev-start.sh start admin
+
+# Start all additional development clients
+./scripts/dev-start.sh start full-dev
 
 # Help
 ./scripts/dev-start.sh --help
 ```
+
+## First Module
+
+Create a headless module with localized records, then run its scoped checks:
+
+```bash
+cargo xtask module new release_notes --with-db --entity note --local-records
+cargo xtask module test release_notes --test record
+```
+
+The second command validates the module, checks compilation, and runs its Rust
+library tests and the generated SQLite integration fixture. Use `--dry-run`
+to inspect the commands.
 
 ## 🔧 Manual Launch Without Docker
 
@@ -181,7 +176,11 @@ cargo xtask install-dev
 
 ### Starter Blueprints & Demo Data
 
-To populate a provisioned workspace with the official starter content pack (landing page, GrapesJS builder template, blog categories & articles, forum categories & topics, and header navigation):
+The default starter blueprint adds a landing page, a GrapesJS builder template,
+blog and forum content, and header navigation to a provisioned workspace.
+
+Use `--tenant-slug default` for the default Compose tenant. The commands below
+show the `demo` tenant used by the non-Docker bootstrap.
 
 1. **Via CLI during tenant provisioning:**
    ```bash

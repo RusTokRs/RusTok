@@ -482,7 +482,7 @@ test("caller-key scoping must length-frame untrusted caller bytes", () => {
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
-      "    hash_scoped_key_component(&mut digest, caller_key.trim().as_bytes());",
+      "    hash_scoped_key_component(&mut digest, caller_key.as_bytes());
       "    digest.update(caller_key.trim().as_bytes());",
     ),
   });

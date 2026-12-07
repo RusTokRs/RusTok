@@ -21,7 +21,7 @@ use rustok_api::{
     ModuleCompositionSnapshotView, PortError, StaticInstalledModuleView, StaticModuleRegistryView,
     manifest_hash::{canonical_manifest_snapshot_json, hash_manifest_snapshot},
 };
-use rustok_outbox::idempotency::{self, Admission};
+use rustok_outbox_storage::idempotency::{self, Admission};
 
 /// Stable identity of the single active platform composition projection.
 pub const ACTIVE_MODULE_COMPOSITION_ID: &str = "active";

@@ -137,11 +137,11 @@ fn active_sessions_query(
         .filter(SessionCol::TenantId.eq(tenant_id))
         .filter(SessionCol::RevokedAt.is_null())
         .filter(SessionCol::CreatedAt.gt(original_cutoff))
-        .filter(SessionCol::CreatedAt.lte(now.clone()))
-        .filter(SessionCol::ExpiresAt.gt(now.clone()))
+        .filter(SessionCol::CreatedAt.lte(now))
+        .filter(SessionCol::ExpiresAt.gt(now))
         .filter(
             Condition::any()
-                .add(SessionCol::AbsoluteExpiresAt.gt(now.clone()))
+                .add(SessionCol::AbsoluteExpiresAt.gt(now))
                 .add(SessionCol::AbsoluteExpiresAt.is_null()),
         ))
 }

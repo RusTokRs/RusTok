@@ -68,8 +68,8 @@ pub use error::{ProfileError, ProfileResult};
 pub use loader::{ProfileSummaryLoader, ProfileSummaryLoaderKey};
 #[cfg(feature = "server")]
 pub use media::{
-    ProfileImagePresentation, ProfileMediaSlot,
-    profile_image_presentation, validate_profile_media_asset,
+    ProfileImagePresentation, ProfileMediaSlot, profile_image_presentation,
+    validate_profile_media_asset,
 };
 #[cfg(feature = "server")]
 pub use mutations::{ProfileBackfillRequest, ProfileMutationContext, ProfileMutationService};

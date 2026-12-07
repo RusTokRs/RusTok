@@ -25,7 +25,6 @@ ssr = [
     "leptos/ssr",
     "dep:leptos_axum",
     "dep:rustok-core",
-    "dep:rustok-outbox",
     "dep:rustok-tenant",
     "dep:sea-orm",
     "rustok-api/server",
@@ -42,7 +41,6 @@ rustok-api = { workspace = true, default-features = false }
 
 rustok-ui-i18n.workspace = true
 rustok-core = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 rustok-seo = { path = "..", default-features = false }
 rustok-seo-targets.workspace = true
 rustok-tenant = { workspace = true, optional = true }

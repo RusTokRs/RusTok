@@ -34,12 +34,12 @@ export function isRestartRequired(
 
 export function canSaveProfile(
   profile: string,
-  configuration: Pick<EventDeliveryConfiguration, 'activeProfile' | 'iggyJournalReady'>,
+  configuration: Pick<EventDeliveryConfiguration, 'iggyJournalReady'>,
   iggyReady: boolean
 ): boolean {
   switch (profile) {
     case 'outbox':
-      return configuration.activeProfile !== 'iggy';
+      return true;
     case 'iggy':
       return configuration.iggyJournalReady && iggyReady;
     default:

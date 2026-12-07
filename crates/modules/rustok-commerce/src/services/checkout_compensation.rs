@@ -9,7 +9,7 @@ use rustok_order::{
     CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, OrderError, OrderService,
     ReadCheckoutOrderIdentityByOperationRequest, in_process_checkout_order_identity_port,
 };
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_payment::dto::CancelPaymentInput;
 use rustok_payment::error::PaymentError;
 use rustok_payment::providers::PaymentProviderRegistry;

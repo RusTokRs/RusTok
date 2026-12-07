@@ -10,7 +10,7 @@ use rustok_core::{
     MigrationSource,
     field_schema::{CustomFieldsSchema, FieldDefinition, FieldType},
 };
-use rustok_outbox::OutboxEventWriter;
+use rustok_outbox::OutboxTransport;
 use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
 use sea_orm_migration::{MigrationTrait, prelude::SchemaManager};
 use serde_json::json;
@@ -136,7 +136,7 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
     let entity_id = Uuid::new_v4();
     let service = GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxEventWriter),
+        Arc::new(OutboxTransport::new(db.clone())),
     );
     let generation_before = generation(&db).await;
     service

@@ -49,7 +49,8 @@ const ec = evidence.cases.find((entry) => entry.operation === 'send_transactiona
 if (!rc || !ec || !['targeted_rust_tests_added_uncompiled', 'runtime_verified'].includes(ec.execution_status) || !sameSet(ec.assertions, rc.assertions)) fail('send_transactional_email evidence case drift');
 if (!sameSet(evidence.fallback_smoke.profiles, registry.contract_tests.fallback_smoke.profiles)) fail('fallback profile drift');
 if (!['disabled_noop_runtime_test_added_uncompiled', 'runtime_verified'].includes(evidence.fallback_smoke.status)) fail('fallback smoke status drift');
-if (!cargo.includes('[dev-dependencies]') || !cargo.includes('tokio.workspace = true')) fail('targeted async port tests require tokio dev-dependency');
+const dependencies = cargo.split(/^\[dependencies\]$/m)[1]?.split(/^\[/m)[0] ?? '';
+if (!/^tokio\.workspace\s*=\s*true\s*$/m.test(dependencies)) fail('SMTP delivery deadlines require the Tokio runtime dependency');
 for (const testName of ec.test_names ?? []) {
   if (!ports.includes(`fn ${testName}`) && !ports.includes(`async fn ${testName}`)) fail(`evidence test missing ${testName}`);
 }

@@ -29,40 +29,44 @@ function reject(source, pattern, message) {
 
 const cargoPath = "crates/modules/rustok-notifications/Cargo.toml";
 const libPath = "crates/modules/rustok-notifications/src/lib.rs";
-const modelPath = "crates/modules/rustok-notifications/src/model.rs";
+const modulePath = "crates/modules/rustok-notifications/src/module.rs";
+const domainPath = "crates/modules/rustok-notifications/src/domain.rs";
 const entitiesPath = "crates/modules/rustok-notifications/src/entities.rs";
 const migrationRegistryPath = "crates/modules/rustok-notifications/src/migrations/mod.rs";
 const migrationPath = "crates/modules/rustok-notifications/src/migrations/m20260721_000010_create_notification_persistence.rs";
+const emailMigrationName = "m20261206_000018_create_mention_email_enrollment";
+const emailMigrationPath = `crates/modules/rustok-notifications/src/migrations/${emailMigrationName}.rs`;
 const sqliteTestPath = "crates/modules/rustok-notifications/tests/persistence_sqlite.rs";
 const postgresTestPath = "crates/modules/rustok-notifications/tests/persistence_postgres.rs";
 const localPlanPath = "crates/modules/rustok-notifications/docs/implementation-plan.md";
 
 const cargo = read(cargoPath);
 const lib = read(libPath);
-const model = read(modelPath);
+const module = read(modulePath);
+const domain = read(domainPath);
 const entities = read(entitiesPath);
 const migrationRegistry = read(migrationRegistryPath);
 const migration = read(migrationPath);
+const emailMigration = read(emailMigrationPath);
 const sqliteTest = read(sqliteTestPath);
 const postgresTest = read(postgresTestPath);
 const localPlan = read(localPlanPath);
 
-for (const marker of [
-  "sea-orm.workspace = true",
-  "sea-orm-migration.workspace = true",
-  "serde.workspace = true",
-]) {
-  requireText(cargo, marker, `${cargoPath}: missing persistence dependency ${marker}`);
+for (const name of ["sea-orm", "sea-orm-migration", "serde"]) {
+  const declaration = new RegExp(`^${name}(?:\\.workspace\\s*=\\s*true|\\s*=\\s*\\{[^}]*\\bworkspace\\s*=\\s*true)`, "m");
+  if (!declaration.test(cargo)) failures.push(`${cargoPath}: missing persistence workspace dependency ${name}`);
 }
 
 for (const marker of [
   "pub mod entities;",
   "pub mod migrations;",
   "pub mod model;",
-  "migrations::migrations()",
-  "migrations::migration_dependencies()",
 ]) {
   requireText(lib, marker, `${libPath}: missing owner persistence export ${marker}`);
+}
+
+for (const marker of ["migrations::migrations()", "migrations::migration_dependencies()"]) {
+  requireText(module, marker, `${modulePath}: missing owner migration registration ${marker}`);
 }
 
 for (const marker of [
@@ -79,7 +83,7 @@ for (const marker of [
   "PushSubscriptionStatus",
   "DeriveActiveEnum",
 ]) {
-  requireText(model, marker, `${modelPath}: missing typed persistence value ${marker}`);
+  requireText(domain, marker, `${domainPath}: missing typed persistence value ${marker}`);
 }
 
 for (const marker of [
@@ -105,6 +109,17 @@ reject(entities, /email_address|phone_number|rendered_html|raw_payload|source_pa
 
 requireText(migrationRegistry, "m20260721_000010_create_notification_persistence", `${migrationRegistryPath}: persistence migration is not registered`);
 requireText(migrationRegistry, "m20250101_000002_create_users", `${migrationRegistryPath}: users dependency is not declared`);
+requireText(migrationRegistry, emailMigrationName, `${migrationRegistryPath}: mention email enrollment migration is not registered`);
+for (const marker of [
+  "notification_mention_email_enrollments",
+  "(Enrollment::TenantId, Enrollment::RecipientId)",
+  '(Alias::new("tenant_id"), Alias::new("id"))',
+  "ForeignKeyAction::Cascade",
+  "Expr::col(Enrollment::Revision).gt(0)",
+]) {
+  requireText(emailMigration, marker, `${emailMigrationPath}: missing enrollment constraint ${marker}`);
+}
+reject(emailMigration, /\.default\s*\(/, `${emailMigrationPath}: enrollment must require an explicit write`);
 
 for (const marker of [
   "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_tenant_identity",
@@ -174,8 +189,8 @@ for (const [source, pathName, markers] of [
   }
 }
 
-requireText(localPlan, "Delivered in `NOTIFY-01A`", `${localPlanPath}: NOTIFY-01A delivery is not recorded`);
-requireText(localPlan, "global server migrator registration", `${localPlanPath}: remaining global composition work is not explicit`);
+requireText(localPlan, "### `NOTIFY-01A`", `${localPlanPath}: NOTIFY-01A delivery is not recorded`);
+requireText(localPlan, "global server migration", `${localPlanPath}: remaining global composition work is not explicit`);
 
 if (failures.length > 0) {
   console.error("notifications persistence verification failed:");

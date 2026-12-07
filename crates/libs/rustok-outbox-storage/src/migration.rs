@@ -6372,6 +6372,18 @@ pub async fn prepare_owner_operation_receipt_schema(
         &owner_triggers,
     )
     .await?;
+    if schema.get_database_backend() == DbBackend::Postgres {
+        transaction
+            .execute_unprepared(POSTGRES_POLICY_RELATION_LOCK_FENCES)
+            .await?;
+        transaction
+            .execute_unprepared(
+                "DROP TRIGGER IF EXISTS outbox_00_policy_relation_lock_fence ON owner_operation_receipts;
+                 CREATE TRIGGER outbox_00_policy_relation_lock_fence BEFORE DELETE ON owner_operation_receipts
+                 FOR EACH ROW EXECUTE FUNCTION outbox_guard_policy_relation_locks()",
+            )
+            .await?;
+    }
     transaction.commit().await
 }
 

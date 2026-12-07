@@ -4,10 +4,14 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_blog::{
     BlogCategoryDeleteCleanupPort, BlogError, BlogModule, CategoryService, CreateCategoryInput,
-    CreateTagInput, ListTagsFilter, TagService, UpdateCategoryInput, UpdateTagInput,
+    CreatePostInput, CreateTagInput, ListTagsFilter, PostService, TagService, UpdateCategoryInput,
+    UpdateTagInput,
 };
-use rustok_core::{MigrationSource, SecurityContext, UserRole};
-use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
+use rustok_core::{
+    MigrationSource, SecurityContext, UserRole,
+    events::{DomainEvent, EventEnvelope},
+};
+use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use rustok_taxonomy::{
     ModuleTermCreateInput, TaxonomyModule, TaxonomyModuleTermTranslationOwnerRegistry,
     TaxonomyService, TaxonomyTermKind, TaxonomyTranslationTargetProvider,
@@ -19,7 +23,7 @@ use rustok_translation_targets::{
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
-    Statement, TransactionTrait,
+    EntityTrait, Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
@@ -135,7 +139,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
     .unwrap();
     let port = in_process_blog_taxonomy_port(db.clone());
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let categories = CategoryService::new(db.clone(), bus).with_taxonomy_port(port.clone());
+    let categories = CategoryService::new(db.clone(), bus.clone()).with_taxonomy_port(port.clone());
     let category_id = categories
         .create(
             tenant_id,
@@ -156,7 +160,7 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     )
-    .with_taxonomy_port(port);
+    .with_taxonomy_port(port.clone());
     let tag_id = tags
         .create_tag(
             tenant_id,
@@ -165,6 +169,31 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
                 locale: "en".into(),
                 name: "News tag".into(),
                 slug: None,
+            },
+        )
+        .await
+        .unwrap();
+    let post_id = PostService::new(db.clone(), bus)
+        .with_taxonomy_port(port)
+        .create_post(
+            tenant_id,
+            admin(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "News Search projection".into(),
+                content: rustok_blog::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: None,
+                publish: true,
+                tags: vec!["News tag".into()],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
             },
         )
         .await
@@ -235,7 +264,31 @@ async fn blog_translation_uses_owner_permissions_limits_and_atomic_effects() {
             .unwrap()
             .accepted
     );
+    let existing_event_ids = SysEvents::find()
+        .all(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| event.id)
+        .collect::<std::collections::HashSet<_>>();
     provider.apply_patch(tag_editor, tag_patch).await.unwrap();
+    let refreshes = SysEvents::find()
+        .all(&db)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| !existing_event_ids.contains(&event.id))
+        .map(|event| serde_json::from_value::<EventEnvelope>(event.payload).unwrap())
+        .collect::<Vec<_>>();
+    let [refresh] = refreshes.as_slice() else {
+        panic!("expected one Search refresh for the attached post");
+    };
+    assert_eq!(refresh.tenant_id, tenant_id);
+    assert!(matches!(
+        &refresh.event,
+        DomainEvent::ReindexRequested { target_type, target_id: Some(id) }
+            if target_type == "blog" && *id == post_id
+    ));
     let translated_tag = tags
         .get_tag(tenant_id, admin(), tag_id, "de")
         .await

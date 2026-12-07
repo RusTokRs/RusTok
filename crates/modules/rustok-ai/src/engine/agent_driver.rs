@@ -150,8 +150,11 @@ impl RigAgentDriver {
                         tokio::select! {
                             result = self.provider.complete_stream(config, provider_request, stream_emitter.clone()) => result?,
                             changed = receiver.changed() => {
-                                let _ = changed;
-                                return Err(AiError::Runtime("AI run cancelled".to_string()));
+                                match changed {
+                                    Ok(()) | Err(_) => {
+                                        return Err(AiError::Runtime("AI run cancelled".to_string()));
+                                    }
+                                }
                             }
                         }
                     } else {

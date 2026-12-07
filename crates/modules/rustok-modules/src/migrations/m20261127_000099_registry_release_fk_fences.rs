@@ -91,7 +91,7 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend, TransactionTrait};
+    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend};
     use std::time::Duration;
     use uuid::Uuid;
 

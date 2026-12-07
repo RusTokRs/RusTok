@@ -14,7 +14,7 @@ use flex::{
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_core::{ModuleRegistry, SecurityContext, UserRole, field_schema::FieldType};
 use rustok_migrations::Migrator;
-use rustok_outbox::OutboxEventWriter;
+use rustok_outbox::OutboxTransport;
 use rustok_server::{
     auth::AuthConfig,
     common::settings::RustokSettings,
@@ -336,7 +336,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxEventWriter),
+        Arc::new(OutboxTransport::new(seed_connection.clone())),
     )
     .update(
         &seed_connection,
@@ -581,7 +581,7 @@ async fn create_localized_definition(
 ) -> TestResult<Uuid> {
     let (definition, _) = GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxEventWriter),
+        Arc::new(OutboxTransport::new(database.clone())),
     )
     .create(
         database,

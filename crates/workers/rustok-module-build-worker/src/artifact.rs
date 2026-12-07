@@ -1152,7 +1152,15 @@ mod tests {
 
     impl Drop for TestDirectory {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            if let Err(error) = fs::remove_dir_all(&self.0)
+                && error.kind() != std::io::ErrorKind::NotFound
+                && !std::thread::panicking()
+            {
+                panic!(
+                    "failed to remove test directory {}: {error}",
+                    self.0.display()
+                );
+            }
         }
     }
 

@@ -642,8 +642,8 @@ async fn wait_for_child(child: &mut Child, timeout: Duration, label: &str) -> Te
             }
         }
         Err(_) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            drop(child.kill().await);
+            drop(child.wait().await);
             Err(test_error(format!("{label} exceeded {timeout:?}")))
         }
     }

@@ -118,7 +118,7 @@ impl CommerceCartMutation {
         let customer_id =
             resolve_optional_storefront_customer_id(db, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_runtime =
             crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
                 db.clone(),
@@ -197,7 +197,7 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
 
         let region_was_explicit = !input.region_id.is_undefined();
         let email = maybe_undefined_or_existing(input.email, cart.email.clone());
@@ -350,7 +350,7 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_runtime =
             crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
                 db.clone(),

@@ -466,7 +466,12 @@ async fn handle_graphql_ws(
             // protocol engine or the bounded admission queue. Reconnecting,
             // changing operation IDs or cancelling cannot refund a charge.
             if let Err(reason) = operation_budget.admit(&text).await {
-                let _ = budget_close_tx.try_send(reason);
+                if let Err(error) = budget_close_tx.try_send(reason) {
+                    tracing::debug!(
+                        ?error,
+                        "GraphQL WebSocket close reason channel already full or closed"
+                    );
+                }
                 break;
             }
             if incoming_tx.send(text).await.is_err() {
@@ -2562,9 +2567,10 @@ mod incoming_forwarder_shutdown_tests {
         });
         started_rx.await.expect("forwarder was polled");
 
-        assert!(
-            super::abort_and_join_incoming_forwarder(task, std::time::Duration::from_secs(1)).await
-        );
+        assert!(matches!(
+            super::abort_and_join_incoming_forwarder(task, std::time::Duration::from_secs(1)).await,
+            super::WsForwarderCleanup::Joined
+        ));
         assert!(dropped.load(Ordering::SeqCst));
     }
 
@@ -2576,7 +2582,7 @@ mod incoming_forwarder_shutdown_tests {
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let task = tokio::task::spawn_blocking(move || {
             started_tx.send(()).expect("forwarder started");
-            let _ = release_rx.recv();
+            if release_rx.recv().is_err() {}
         });
         started_rx.await.expect("blocking task was polled");
 

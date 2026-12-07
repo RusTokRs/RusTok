@@ -20,9 +20,7 @@ use std::sync::Arc;
 use crate::entities::blog_tag_usage;
 use async_trait::async_trait;
 use rustok_core::SecurityContext;
-use sea_orm::{
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::error::BlogError;

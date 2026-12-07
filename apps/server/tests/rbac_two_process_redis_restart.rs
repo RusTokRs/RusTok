@@ -246,7 +246,7 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
     }
     .await;
 
-    let _ = stop_redis(&mut redis_process).await;
+    drop(stop_redis(&mut redis_process).await);
     drop_postgres_database_if_exists(&admin, &database_name).await?;
     admin.close().await?;
     scenario_result

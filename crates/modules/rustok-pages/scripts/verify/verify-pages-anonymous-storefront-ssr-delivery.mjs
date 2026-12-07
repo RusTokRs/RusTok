@@ -105,8 +105,8 @@ if (graphEvidence.source_contract?.host_client_profiles_keep_optional_pages_modu
 
 for (const marker of [
   'crate-type = ["cdylib", "rlib"]',
-  'csr = ["leptos/csr"]',
-  'hydrate = ["leptos/hydrate"]',
+  'csr = ["leptos/csr",',
+  'hydrate = ["leptos/hydrate",',
   '"dep:rustok-pages-storefront"',
   '"rustok-pages-storefront/ssr"',
   'rustok-pages-storefront = { path = "../../crates/modules/rustok-pages/storefront", default-features = false, optional = true }',
@@ -130,7 +130,7 @@ for (const [label, feature] of [
 const renderDocument = between(
   host,
   "fn render_document(",
-  "#[cfg(feature = \"ssr\")]\nasync fn enabled_modules_or_empty",
+  "#[cfg(feature = \"ssr\")]\nasync fn read_storefront_modules",
   "SSR document renderer",
 );
 for (const marker of [
@@ -153,7 +153,7 @@ for (const marker of [
 }
 for (const marker of [
   'let comment_bootstrap = if app_html.contains',
-  '.map(|nonce|',
+  'csp_nonce.map(|nonce|',
   '/assets/blog-comment-bootstrap.js',
 ]) {
   need(renderDocument, marker, "gated Blog comment island bootstrap");
@@ -161,8 +161,8 @@ for (const marker of [
 // The shell names the modules the host enabled in its own head meta, so the document is not
 // rendered with an empty head string.
 need(
-  host,
-  'render_document(locale, "RusToK Storefront", &modules_meta, app_html, None)',
+  host.replace(/\s+/g, ""),
+  'render_document(locale,"RusToKStorefront",&modules_meta,app_html,csp_nonce,)',
   "anonymous SSR shell invocation",
 );
 

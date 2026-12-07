@@ -468,13 +468,13 @@ mod tests {
     }
 }
 
-
 /// Picker entries are hints, not authority to attach a Media reference.
 pub(crate) fn pickable_image(item: &MediaListItem) -> bool {
     let public = item.public_url.as_str();
-    if public.bytes().any(|byte| {
-        byte.is_ascii_whitespace() || byte.is_ascii_control() || byte == b'\\'
-    }) {
+    if public
+        .bytes()
+        .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control() || byte == b'\\')
+    {
         return false;
     }
     let public_address = if public.starts_with('/') {
@@ -487,7 +487,11 @@ pub(crate) fn pickable_image(item: &MediaListItem) -> bool {
     };
     public_address
         && uuid::Uuid::parse_str(&item.id).is_ok_and(|id| !id.is_nil())
-        && item.mime_type.trim().to_ascii_lowercase().starts_with("image/")
+        && item
+            .mime_type
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("image/")
 }
 
 #[cfg(test)]

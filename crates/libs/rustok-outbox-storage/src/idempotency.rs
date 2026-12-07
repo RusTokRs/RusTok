@@ -1313,6 +1313,101 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires a PostgreSQL fixture with permission to create a scratch schema"]
+    async fn postgres_standalone_receipts_replay_and_prune_without_outbox() {
+        let url = std::env::var("RUSTOK_OUTBOX_TEST_DATABASE_URL").expect("PostgreSQL fixture URL");
+        let admin = Database::connect(&url).await.unwrap();
+        let schema_name = format!("receipt_only_{}", Uuid::new_v4().simple());
+        admin
+            .execute_unprepared(&format!("CREATE SCHEMA {schema_name}"))
+            .await
+            .unwrap();
+        let mut options = sea_orm::ConnectOptions::new(url);
+        options.set_schema_search_path(&schema_name);
+        let database = Database::connect(options).await.unwrap();
+        let schema = SchemaManager::new(&database);
+        crate::migration::prepare_owner_operation_receipt_schema(&schema)
+            .await
+            .unwrap();
+        verify_readable_schema(&database).await.unwrap();
+
+        let scope = OwnerOperationScope::Tenant(Uuid::new_v4());
+        let request = serde_json::json!({"value": 1});
+        let response = serde_json::json!({"saved": true});
+        let admit_receipt =
+            |key: &'static str| admit(&database, scope, "test-owner", key, "save", &request);
+        let Admission::Run(completed) = admit_receipt("completed").await.unwrap() else {
+            panic!("first admission must run");
+        };
+        let Admission::Run(processing) = admit_receipt("processing").await.unwrap() else {
+            panic!("first admission must run");
+        };
+        complete_on_database(&database, completed, &response)
+            .await
+            .unwrap();
+        crate::migration::prepare_owner_operation_receipt_schema(&schema)
+            .await
+            .unwrap();
+        assert!(matches!(
+            admit_receipt("completed").await.unwrap(),
+            Admission::Replay(value) if value == response
+        ));
+
+        // Advance the database clock past a short fixture window without rewriting the receipt.
+        database
+            .execute_unprepared("SELECT pg_sleep(0.02)")
+            .await
+            .unwrap();
+        let window = Duration::milliseconds(1);
+        let blocker = database.begin().await.unwrap();
+        blocker
+            .execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        let denied = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            entity::Entity::delete_by_id(completed.operation_id).exec(&database),
+        )
+        .await;
+        blocker.rollback().await.unwrap();
+        assert!(
+            denied
+                .expect("receipt deletion must fail without waiting for the clock lock")
+                .expect_err("the clock relation was locked")
+                .to_string()
+                .contains("could not obtain lock on relation")
+        );
+        assert_eq!(
+            prune_terminal_receipts(&database, window, 1).await.unwrap(),
+            1
+        );
+        assert_eq!(
+            prune_terminal_receipts(&database, window, 1).await.unwrap(),
+            0
+        );
+        assert_eq!(
+            entity::Entity::find_by_id(processing.operation_id)
+                .one(&database)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            STATUS_PROCESSING
+        );
+        assert!(matches!(
+            admit_receipt("completed").await.unwrap(),
+            Admission::Run(lease) if lease.operation_id != completed.operation_id
+        ));
+        assert!(!schema.has_table("sys_events").await.unwrap());
+
+        database.close().await.unwrap();
+        admin
+            .execute_unprepared(&format!("DROP SCHEMA {schema_name} CASCADE"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn receipt_identity_rejects_nul_before_database_access() {
         let database = Database::connect("sqlite::memory:").await.unwrap();
         for (owner, key, operation) in [

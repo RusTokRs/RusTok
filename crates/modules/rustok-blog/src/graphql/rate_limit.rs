@@ -247,7 +247,10 @@ impl BlogGraphqlDocumentPolicy {
             return None;
         }
 
-        self.operations.values().next().map(|surfaces| surfaces.as_slice())
+        self.operations
+            .values()
+            .next()
+            .map(|surfaces| surfaces.as_slice())
     }
 }
 
@@ -610,12 +613,7 @@ mod tests {
         assert_eq!(policy.operation_count, 2);
         assert_eq!(
             policy.surfaces_for(Some("PublicBlog")),
-            Some(
-                &[
-                    BlogGraphqlSurface::PostBySlug,
-                    BlogGraphqlSurface::Posts,
-                ][..]
-            )
+            Some(&[BlogGraphqlSurface::PostBySlug, BlogGraphqlSurface::Posts,][..])
         );
         assert_eq!(
             policy.surfaces_for(Some("ManageBlog")),

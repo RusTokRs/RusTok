@@ -887,9 +887,9 @@ mod tests {
         assert!(error.to_string().contains(STREAM_TASK_FAILURE));
         assert!(stop.is_stopping());
         request_task.abort();
-        let _ = request_task.await;
+        drop(request_task.await);
         driver.abort();
-        let _ = driver.await;
+        drop(driver.await);
     }
 
     #[tokio::test]
@@ -1061,9 +1061,9 @@ mod tests {
         // The transport must join the cancelled stream, not just issue abort.
         assert!(dropped.notified().now_or_never().is_some());
         request_task.abort();
-        let _ = request_task.await;
+        drop(request_task.await);
         driver.abort();
-        let _ = driver.await;
+        drop(driver.await);
     }
 
     #[tokio::test]

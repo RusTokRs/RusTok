@@ -636,8 +636,10 @@ mod tests {
 
     #[test]
     fn deployment_validation_returns_the_same_normalized_addresses_used_at_startup() {
-        let mut config = IggyConfig::default();
-        config.mode = IggyMode::External;
+        let mut config = IggyConfig {
+            mode: IggyMode::External,
+            ..IggyConfig::default()
+        };
         config.external.addresses = vec![
             " z.example:8090 ".to_string(),
             "a.example:8090".to_string(),
@@ -654,8 +656,10 @@ mod tests {
 
     #[test]
     fn deployment_validation_rejects_connector_incompatible_settings() {
-        let mut config = IggyConfig::default();
-        config.mode = IggyMode::External;
+        let mut config = IggyConfig {
+            mode: IggyMode::External,
+            ..IggyConfig::default()
+        };
         config.external.protocol = "http".to_string();
         assert!(resolved_deployment_config(&config).is_err());
 

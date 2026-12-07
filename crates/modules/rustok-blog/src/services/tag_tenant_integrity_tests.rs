@@ -3,9 +3,9 @@ use std::sync::Arc;
 use chrono::Utc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
-use rustok_taxonomy::TaxonomyModule;
+use rustok_taxonomy::{TaxonomyModule, TaxonomyService, TaxonomyTermKind};
 use rustok_test_utils::setup_test_db;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
 
@@ -35,7 +35,7 @@ async fn setup_schema() -> sea_orm::DatabaseConnection {
     db
 }
 
-fn create_input(slug: &str, tag: &str) -> CreatePostInput {
+fn create_input(slug: &str) -> CreatePostInput {
     CreatePostInput {
         command_id: uuid::Uuid::new_v4(),
         locale: "en".to_string(),
@@ -44,7 +44,7 @@ fn create_input(slug: &str, tag: &str) -> CreatePostInput {
         excerpt: None,
         slug: Some(slug.to_string()),
         publish: false,
-        tags: vec![tag.to_string()],
+        tags: Vec::new(),
         category_id: None,
         featured_image_url: None,
         seo_title: None,
@@ -59,9 +59,8 @@ fn create_input(slug: &str, tag: &str) -> CreatePostInput {
 async fn storage_rejects_cross_tenant_blog_post_tag_attachment() {
     let db = setup_schema().await;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    let service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
+    let service = PostService::new(db.clone(), event_bus);
+    let taxonomy = TaxonomyService::new(db.clone());
 
     let tenant_a = Uuid::new_v4();
     let tenant_b = Uuid::new_v4();
@@ -69,13 +68,44 @@ async fn storage_rejects_cross_tenant_blog_post_tag_attachment() {
     let admin_b = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
     let post_a = service
-        .create_post(tenant_a, admin_a, create_input("tenant-a", "alpha"))
+        .create_post(tenant_a, admin_a, create_input("tenant-a"))
         .await
         .expect("tenant A post should be created");
     let post_b = service
-        .create_post(tenant_b, admin_b, create_input("tenant-b", "beta"))
+        .create_post(tenant_b, admin_b, create_input("tenant-b"))
         .await
         .expect("tenant B post should be created");
+
+    let txn = db.begin().await.expect("transaction should open");
+    let tag_a_ids = taxonomy
+        .ensure_terms_for_module_in_tx(
+            &txn,
+            tenant_a,
+            TaxonomyTermKind::Tag,
+            "blog",
+            "en",
+            &["alpha".to_string()],
+        )
+        .await
+        .expect("tenant A tag should be created");
+    let tag_b_ids = taxonomy
+        .ensure_terms_for_module_in_tx(
+            &txn,
+            tenant_b,
+            TaxonomyTermKind::Tag,
+            "blog",
+            "en",
+            &["beta".to_string()],
+        )
+        .await
+        .expect("tenant B tag should be created");
+    crate::services::replace_post_tag_links_in_tx(&txn, tenant_a, post_a, &tag_a_ids)
+        .await
+        .expect("tenant A tag link should persist");
+    crate::services::replace_post_tag_links_in_tx(&txn, tenant_b, post_b, &tag_b_ids)
+        .await
+        .expect("tenant B tag link should persist");
+    txn.commit().await.expect("tag attachments should commit");
 
     let relation_a = blog_post_tag::Entity::find()
         .filter(blog_post_tag::Column::TenantId.eq(tenant_a))

@@ -86,6 +86,8 @@ pub struct ManifestModuleSpec {
     pub source: String,
     #[serde(rename = "crate")]
     pub crate_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -265,6 +267,8 @@ pub struct ModulePackageMetadata {
     pub slug: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub runtime: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
     #[serde(default)]

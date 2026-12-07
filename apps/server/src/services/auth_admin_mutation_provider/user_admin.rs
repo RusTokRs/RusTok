@@ -18,7 +18,7 @@ use rustok_rbac::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    QueryOrder, QuerySelect, Set,
 };
 use std::str::FromStr;
 use uuid::Uuid;
@@ -42,8 +42,7 @@ use crate::services::rbac_invalidation_generation::{
     flush_rbac_static_relation_generation, reserve_rbac_invalidation_generation,
 };
 use crate::services::rbac_request_scope::{
-    OAuthCredentialEvidence, credential_for_admin, ensure_admin_email_verification,
-    permissions_for, role_for,
+    OAuthCredentialEvidence, credential_for_admin, ensure_admin_email_verification, role_for,
 };
 use crate::services::rbac_service::RbacService;
 
@@ -600,10 +599,10 @@ impl ServerAuthAdminMutationProvider {
         tx: &sea_orm::DatabaseTransaction,
         deadline: Option<DateTime<Utc>>,
     ) -> Result<(), AuthAdminMutationError> {
-        if let Some(deadline) = deadline {
-            if self.user_admin_credential_now(tx).await? >= deadline {
-                return Err(AuthAdminMutationError::Unauthorized);
-            }
+        if let Some(deadline) = deadline
+            && self.user_admin_credential_now(tx).await? >= deadline
+        {
+            return Err(AuthAdminMutationError::Unauthorized);
         }
         Ok(())
     }
@@ -1451,8 +1450,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             if expected.email != locked_user.email
                 || expected.password_hash != locked_user.password_hash
                 || expected.status != locked_user.status
-                || (locked_user.email_verified_at.is_some()
-                    && expected.email_verified_at.is_none())
+                || (locked_user.email_verified_at.is_some() && expected.email_verified_at.is_none())
             {
                 expected.recovery_revision =
                     expected.recovery_revision.checked_add(1).ok_or_else(|| {
@@ -1636,24 +1634,23 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                         "RBAC role mutation did not reserve a durable generation".to_string(),
                     )
                 })?;
-                if let Some(event) = plan.integration_event(generation)? {
-                    if let Err(error) = event_bus
+                if let Some(event) = plan.integration_event(generation)?
+                    && let Err(error) = event_bus
                         .publish_contract_in_tx(&tx, plan.tenant_id(), Some(plan.actor_id()), event)
                         .await
-                    {
-                        let rollback_error = tx.rollback().await.err();
-                        tracing::error!(
-                            %error,
-                            ?rollback_error,
-                            tenant_id = %context.tenant_id,
-                            actor_id = %context.actor_id,
-                            user_id = %user.id,
-                            "Durable RBAC role mutation event publication failed; user update rolled back"
-                        );
-                        return Err(AuthAdminMutationError::Internal(
-                            "durable RBAC role mutation event is unavailable".to_string(),
-                        ));
-                    }
+                {
+                    let rollback_error = tx.rollback().await.err();
+                    tracing::error!(
+                        %error,
+                        ?rollback_error,
+                        tenant_id = %context.tenant_id,
+                        actor_id = %context.actor_id,
+                        user_id = %user.id,
+                        "Durable RBAC role mutation event publication failed; user update rolled back"
+                    );
+                    return Err(AuthAdminMutationError::Internal(
+                        "durable RBAC role mutation event is unavailable".to_string(),
+                    ));
                 }
             }
 
@@ -2330,6 +2327,7 @@ mod tests {
         parse_user_status, should_dispatch_verification_after_admin_update,
         status_change_requested,
     };
+    use chrono::Utc;
     use rustok_auth::AuthAdminMutationError;
     use rustok_core::{UserRole, UserStatus};
     use rustok_rbac::RbacRoleMutationPolicyError;
@@ -2512,8 +2510,7 @@ mod tests {
         crate::services::email::drain_auth_email_tasks(&runtime).await;
         let email_metrics_after_create = crate::services::email::email_delivery_metrics_snapshot();
         assert!(
-            email_metrics_after_create.skipped_total
-                >= email_metrics_before_create.skipped_total + 1,
+            email_metrics_after_create.skipped_total > email_metrics_before_create.skipped_total,
             "admin-created unverified users must dispatch an email verification message"
         );
         assert_eq!(created.role, target_role.slug);
@@ -3152,7 +3149,6 @@ mod tests {
     async fn invite_issuance_settlement_rejects_unexpected_revocation() {
         use super::verify_admin_invite_settlement;
         use crate::models::{auth_invites, tenants};
-        use chrono::Utc;
         use rustok_migrations::SqliteTestMigrator;
         use rustok_test_utils::db::setup_test_db_with_migrations;
         use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
@@ -3550,7 +3546,8 @@ mod tests {
     #[test]
     fn administrative_password_policy_honors_configured_minimum() {
         let config = crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4))
-            .with_min_password_length(20);
+            .with_min_password_length(20)
+            .unwrap();
         assert!(matches!(
             super::validate_admin_password(&config, "ValidPass123!"),
             Err(AuthAdminMutationError::Validation(_))

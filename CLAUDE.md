@@ -1,3 +1,7 @@
+# RusToK agent instructions
+
+Follow [AGENTS.md §2.2](AGENTS.md#22-optional-codebase-intelligence-tooling-codegraph-and-gitnexus) for graph tool selection. Use CodeGraph or GitNexus for ordinary graph checks and switch tools if the selected tool cannot answer. This policy takes precedence over the GitNexus-generated guidance below, including its index refresh and bootstrap instructions.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 

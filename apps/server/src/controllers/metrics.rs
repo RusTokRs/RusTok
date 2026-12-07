@@ -14,7 +14,7 @@ use crate::services::event_transport_factory::{
     EventRuntime, OutboxRelaySupervisorMetricsSnapshot, outbox_relay_supervisor_metrics_snapshot,
 };
 use crate::services::outbox_retention_worker::{
-    OutboxRetentionSupervisorMetricsSnapshot, outbox_retention_supervisor_metrics_snapshot,
+    outbox_retention_supervisor_metrics_snapshot, owner_receipt_retention_failure_total,
 };
 use chrono::Utc;
 use rustok_api::HostAuthorityContext;
@@ -132,19 +132,23 @@ async fn sync_rate_limit_metrics(ctx: &ServerRuntimeContext) {
     let limiters = [
         (
             "api",
-            ctx.shared_get::<SharedApiRateLimiter>().map(|shared| shared.0),
+            ctx.shared_get::<SharedApiRateLimiter>()
+                .map(|shared| shared.0),
         ),
         (
             "auth",
-            ctx.shared_get::<SharedAuthRateLimiter>().map(|shared| shared.0),
+            ctx.shared_get::<SharedAuthRateLimiter>()
+                .map(|shared| shared.0),
         ),
         (
             "oauth",
-            ctx.shared_get::<SharedOAuthRateLimiter>().map(|shared| shared.0),
+            ctx.shared_get::<SharedOAuthRateLimiter>()
+                .map(|shared| shared.0),
         ),
         (
             "search",
-            ctx.shared_get::<SharedSearchRateLimiter>().map(|shared| shared.0),
+            ctx.shared_get::<SharedSearchRateLimiter>()
+                .map(|shared| shared.0),
         ),
     ];
     // A slow backend observation for one namespace must not prevent the
@@ -515,8 +519,13 @@ fn render_runtime_worker_metrics(ctx: &ServerRuntimeContext) -> String {
     payload.push_str(&format_runtime_worker_restart_metrics(
         outbox_relay_supervisor_metrics_snapshot(),
     ));
-    payload.push_str(&format_outbox_retention_failure_metrics(
-        outbox_retention_supervisor_metrics_snapshot(),
+    payload.push_str(&format_retention_failure_metrics(
+        "outbox_retention",
+        outbox_retention_supervisor_metrics_snapshot().failure_total,
+    ));
+    payload.push_str(&format_retention_failure_metrics(
+        "owner_receipt_retention",
+        owner_receipt_retention_failure_total(),
     ));
 
     payload
@@ -559,13 +568,8 @@ fn format_runtime_worker_restart_metrics(snapshot: OutboxRelaySupervisorMetricsS
 ///
 /// A failed run is retried on the next interval, so the counter distinguishes a
 /// pruner that is held back by the database from one that is simply idle.
-fn format_outbox_retention_failure_metrics(
-    snapshot: OutboxRetentionSupervisorMetricsSnapshot,
-) -> String {
-    format!(
-        "rustok_runtime_worker_failures_total{{worker=\"outbox_retention\"}} {failure_total}\n",
-        failure_total = snapshot.failure_total,
-    )
+fn format_retention_failure_metrics(worker: &'static str, failure_total: u64) -> String {
+    format!("rustok_runtime_worker_failures_total{{worker=\"{worker}\"}} {failure_total}\n")
 }
 
 fn render_email_backend_metrics(ctx: &ServerRuntimeContext) -> String {
@@ -861,10 +865,9 @@ fn format_rbac_metrics(
 mod tests {
     use super::{
         format_email_backend_state, format_email_delivery_metrics, format_outbox_metrics,
-        format_outbox_relay_runtime_metrics, format_outbox_retention_failure_metrics,
-        format_rbac_metrics, format_runtime_guardrail_metrics,
-        format_runtime_worker_restart_metrics, format_runtime_worker_state,
-        format_tenant_activity_metrics, format_tenant_cache_metrics,
+        format_outbox_relay_runtime_metrics, format_rbac_metrics, format_retention_failure_metrics,
+        format_runtime_guardrail_metrics, format_runtime_worker_restart_metrics,
+        format_runtime_worker_state, format_tenant_activity_metrics, format_tenant_cache_metrics,
         format_tenant_locale_cache_metrics, render_auth_lifecycle_metrics,
     };
     use crate::common::settings::EmailProvider;
@@ -873,7 +876,6 @@ mod tests {
     use crate::services::auth_lifecycle::AuthLifecycleService;
     use crate::services::email::EmailDeliveryMetricsSnapshot;
     use crate::services::event_transport_factory::OutboxRelaySupervisorMetricsSnapshot;
-    use crate::services::outbox_retention_worker::OutboxRetentionSupervisorMetricsSnapshot;
     use crate::services::rbac_service::RbacService;
     use crate::services::runtime_guardrails::{
         EventBusGuardrailSnapshot, EventTransportGuardrailSnapshot, RateLimitGuardrailSnapshot,
@@ -890,14 +892,14 @@ mod tests {
 
     #[tokio::test]
     async fn scrape_refreshes_the_search_rate_limiter_when_it_is_the_only_one_installed() {
-        use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter, SharedSearchRateLimiter};
+        use crate::middleware::rate_limit::{
+            RateLimitConfig, RateLimiter, SharedSearchRateLimiter,
+        };
         use rustok_telemetry::metrics::RATE_LIMIT_BACKEND_STATUS;
         use std::sync::Arc;
 
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(),
-            Default::default(),
-        );
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
         let namespace = "search_rate_limit_scrape_regression";
         let limiter = RateLimiter::new_with_namespace(RateLimitConfig::default(), namespace);
         let health = RATE_LIMIT_BACKEND_STATUS.with_label_values(&[namespace, "memory"]);
@@ -1209,20 +1211,14 @@ mod tests {
     }
 
     #[test]
-    fn runtime_worker_failure_metrics_include_outbox_retention_counter() {
-        let payload =
-            format_outbox_retention_failure_metrics(OutboxRetentionSupervisorMetricsSnapshot {
-                failure_total: 3,
-            });
-
-        assert_metric_labeled_line(
-            &payload,
-            "rustok_runtime_worker_failures_total",
-            "{worker=\"outbox_retention\"}",
-        );
-        assert!(
-            payload.contains("rustok_runtime_worker_failures_total{worker=\"outbox_retention\"} 3")
-        );
+    fn runtime_worker_failure_metrics_include_retention_counters() {
+        for worker in ["outbox_retention", "owner_receipt_retention"] {
+            let payload = format_retention_failure_metrics(worker, 3);
+            assert_eq!(
+                payload,
+                format!("rustok_runtime_worker_failures_total{{worker=\"{worker}\"}} 3\n")
+            );
+        }
     }
 
     #[test]

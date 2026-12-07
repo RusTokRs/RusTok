@@ -1,6 +1,6 @@
 use async_graphql::dataloader::DataLoader;
 use chrono::Utc;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_profiles::dto::{ProfileVisibility, UpsertProfileInput};
 use rustok_profiles::entities;
 use rustok_profiles::error::ProfileError;

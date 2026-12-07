@@ -39,10 +39,10 @@ use rustok_api::{
 };
 use rustok_content::normalize_locale_code;
 use rustok_core::ModuleRuntimeExtensions;
+use rustok_core::events::TransactionalEventBus;
 #[cfg(test)]
 use rustok_core::{MemoryTransport, RusToKModule};
 use rustok_media::MediaAssetReadPort;
-use rustok_core::events::TransactionalEventBus;
 use rustok_seo_targets::{
     SeoTargetCapabilityKind, SeoTargetRegistry, SeoTargetRegistryEntry, SeoTargetSlug,
     seo_target_registry_from_extensions,

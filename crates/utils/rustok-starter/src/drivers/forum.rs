@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use rustok_core::SecurityContext;
+use rustok_core::events::TransactionalEventBus;
 use rustok_forum::{
     CategoryService as ForumCategoryService, CategoryTreeNode, CategoryTreeQuery,
     CreateCategoryInput, CreateReplyInput, CreateTopicInput, ListTopicsFilter, ModerationService,
     ReplyService, TopicService,
 };
-use rustok_outbox::TransactionalEventBus;
 
 use crate::error::StarterResult;
 use crate::model::{ForumCategoryStarter, ForumTopicStarter};

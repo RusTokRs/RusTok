@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext};
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::CheckoutFulfillmentExecutionPort as CanonicalCheckoutFulfillmentExecutionPort;
 use rustok_order::{
     CheckoutOrderPaymentSettlementPort as CanonicalCheckoutOrderPaymentSettlementPort,
     OrderResponse,
 };
-use rustok_outbox::TransactionalEventBus;
 use rustok_payment::{PaymentCollectionResponse, PaymentCollectionStatusKind};
 use serde_json::Value;
 use thiserror::Error;
@@ -335,7 +335,7 @@ mod order_payment_settlement_port {
     use std::sync::Arc;
 
     use ::rustok_api::PortContext;
-    use ::rustok_outbox::TransactionalEventBus;
+    use ::rustok_core::events::TransactionalEventBus;
 
     use super::owner_execution_boundary::{BoundaryPortError, sanitize_owner_error};
 

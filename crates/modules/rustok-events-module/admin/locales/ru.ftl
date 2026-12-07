@@ -20,4 +20,4 @@ events-saved-restart-required = Сохранено. Перезапустите �
 events-saved-already-active = Сохранено. Этот профиль уже активен.
 events-iggy-configuration-required = Включите встроенный Iggy или проверьте и сохраните внешнее подключение перед сохранением профиля.
 events-iggy-journal-required = Для сохранения профиля настройте журнал событий PostgreSQL и инициализируйте его контрольную позицию.
-events-reverse-cutover-required = Для возврата к Outbox требуется завершить доставку событий из активного потока Iggy и выполнить обратный переход.
+events-reverse-cutover-required = Приостановите запись в Iggy и дождитесь завершения доставки перед сохранением Outbox.

@@ -223,9 +223,40 @@ Contract tests cover public event-contract use cases.
    `iggy` checks the writer-side slot and initialized checkpoint.
    Both settings clients expose Outbox and Iggy for controlled cutover.
    Iggy saving requires the initialized journal and a ready connector.
-   The reverse transition remains gated. Verify the selected runtime against
-   real brokers, complete the remaining domain writers and implement reverse
-   cutover.
+   The reverse transition fences pending owner transactions and records the
+   WAL boundary. Host admission checks required and registered groups on every
+   journal topic, retained partition history and durable host receipts, then
+   commits retirement evidence with the desired Outbox profile. Independent
+   publishers follow the committed retirement on restart. The operator must
+   declare separately hosted required groups before returning to Outbox.
+   The server regression passed with PostgreSQL 16.13 and bundled and external
+   Iggy 0.10.0. It refused a missing required group, rolled back retirement
+   when the profile write failed or was suppressed, and accepted a retry on
+   the same boundary. On restart, Outbox delivered a new event once without
+   replaying the event completed by Iggy.
+   A PostgreSQL 16.13 process test on the working tree based on `27125fe8f2`
+   covered a cold Outbox start with Iggy stopped, legacy delivery with both
+   required consumer receipts, and activation of standalone external Iggy
+   through GraphQL. A login committed by an API replica while the WAL
+   publisher was stopped completed once after restart with zero new Outbox
+   rows. A second run closed admission while another accepted login still
+   awaited WAL publication and restarted both Iggy processes. The pending
+   drain reached confirmation and the accepted login completed once. The
+   operator saved Outbox through GraphQL. After restarting the server
+   processes, Outbox delivered a new login and the Iggy completion count
+   stayed unchanged.
+   The Next.js and Leptos browser runs each showed the reverse-cutover
+   instruction while Iggy was active, rejected an early Outbox save, and
+   saved Outbox after both Iggy processes restarted and drain completed.
+   Each run restarted in Outbox and delivered a new login. Both browser
+   clients also checked the Iggy journal guard, saved and reloaded external
+   broker settings and preserved them while selecting the bundled broker.
+   The Leptos browser used a fresh CSR build. The scoped admin packages
+   passed 16 Leptos and 17 Next.js tests, and the Next.js type check passed.
+   The host uses `rustok-events-journal`. Product Index, Forum Search,
+   Social Graph Index and the standalone build dispatcher use their own
+   groups when enabled. A complete drain needs each active owner's group
+   and topic under the same admitted broker route.
    The journal verifies the replication connection against the writer database
    and the slot position during startup. A durable checkpoint covers slot
    continuity across publisher stops and is written before WAL feedback. The
@@ -268,9 +299,16 @@ Contract tests cover public event-contract use cases.
    Marketplace Seller command receipts and Translation apply use the
    host-selected publisher. The native admin and GraphQL adapters share the
    composed seller ports and tenant enablement gate. Translation retains the
-   shared SQL operation receipts. Before a fresh Iggy deployment can start
-   without the Outbox schema, the shared receipts and their database clock
-   need profile-independent initialization and retention.
+   shared SQL operation receipts. The storage owner provides an initializer for
+   the receipts, database clock and retention guards without `sys_events`.
+   The standalone Iggy fixture uses it. A dedicated PostgreSQL 16.13
+   regression initialized the receipt schema twice, replayed the saved
+   result, and pruned only the aged terminal receipt. The Iggy worker host
+   schedules the same bounded receipt policy independently of the Outbox
+   worker. The server fixture verified policy binding and graceful worker
+   shutdown on PostgreSQL 16.13 with bundled and external Iggy 0.10.0.
+   The production installer still needs a migration plan that selects this
+   schema independently of Outbox.
    Messenger HTTP, WebSocket and GraphQL sends use the host-selected publisher.
    The module has no required Outbox dependency.
    Flex validates values in the owner operation. The field-definition cache
@@ -290,9 +328,9 @@ Contract tests cover public event-contract use cases.
    paths with historical and new source IDs. PostgreSQL verifies the same
    source transition without an Outbox table and checks the tenant guard on
    notification and fan-out writes.
-   Product Index refresh records the exact causal event and actor in Product,
-   and its relay can publish through the selected writer. The standalone
-   Product daemon still uses Outbox and can drain pre-migration rows.
+   Product Index refresh records the exact causal event and actor in Product.
+   The standalone Product daemon obtains the active writer from Events and
+   drains historical Outbox causes while that route is active.
    Forum passes the selected publisher to moderation decisions, mention relations
    and Search invalidations. The PostgreSQL Search revision stores the root
    event ID and the typed event cites that ID as its cause. The PostgreSQL tests
@@ -304,9 +342,150 @@ Contract tests cover public event-contract use cases.
    Forum reply publishers guard approval on the owner row inside their transaction.
    Forum's appended maintenance migration removes the historical Outbox trigger
    on PostgreSQL and SQLite, with rollback on installations that have Outbox.
-   Fresh installs still replay the legacy Forum migration against `sys_events`.
-   Resolve that bootstrap dependency through the migration replacement contract
-   before claiming a fresh deployment starts with an Outbox-free schema.
+   The composed installer always includes the platform migration that creates
+   `sys_events`. It also replays the legacy Forum migration, whose PostgreSQL
+   trigger DDL fails if that table is absent. On PostgreSQL 16.13, the compiled
+   runner applied the 166-step prefix immediately preceding the legacy Forum
+   migration. The historical step failed with `42P01` when `sys_events` could
+   not be resolved. The isolated SQL candidate reproduced the owner trigger
+   and function definitions on that prefix and installed all five owner
+   guards with `sys_events` physically absent. With Outbox present, it
+   installed the historical filter and passed the approved and unapproved
+   reply cases in the isolated behavior fixture.
+   Admission of a replacement and a profile-specific installer plan remain
+   open under the [migration replacement contract](../../../../docs/guides/safe-database-migrations-and-squashing.md).
+   The installer owner-schema phase can run before selecting the delivery
+   schema. Its remaining-schema phase currently applies the full platform
+   inventory. The PostgreSQL 16.13 installer schema test confirmed that the
+   bootstrap has neither `sys_events` nor operation receipts and that completing
+   the current inventory creates both tables and the Iggy checkpoint schema.
+   A separate fresh PostgreSQL run of the compiled full inventory completed
+   733 steps with zero tenants and zero Outbox rows. Three foreign keys from
+   consumer receipts, dispatch attempts, and delivery checkpoints still
+   referenced `sys_events`. The fresh Iggy plan needs to omit the whole Outbox
+   delivery schema and retain the independent command receipt schema. Reuse
+   `prepare_owner_operation_receipt_schema` to preserve receipt integrity,
+   retention, and the shared clock fence when Outbox migrations are omitted.
+   A disposable database restored the composed schema after excluding the
+   sixteen Outbox delivery tables and the migration journal. It retained
+   command receipts, their retention policy, and the guarded clock. On this
+   schema an Iggy worker bound the initialized checkpoint before any tenants
+   or users existed. The original executable then failed first SuperAdmin
+   provisioning because Auth captured the bootstrap Outbox writer before
+   Events selected Iggy. A separate run exported a database with an existing
+   administrator and verified Iggy login publication, single completion, and
+   API restart after restoring the schema without Outbox delivery objects.
+   Application bootstrap now selects Events before provisioning the initial
+   tenant and SuperAdmin. A combined Iggy host binds the route by starting
+   the WAL publisher before provisioning. The module consumers start after
+   handler composition. Tenant creation runs through
+   the Tenant owner so the tenant, default locale, and event commit together.
+   A fresh server build passed both the combined-host and split publisher/API
+   process tests on the restored schema with external Iggy. In both tests an
+   API attempted startup before binding and left the tenant and user tables
+   empty. The committed WAL contained `tenant.created` and
+   `user.account_registered` for the first tenant. Their event IDs matched
+   the Iggy completions, and the tenant had one default locale. Repeating
+   startup preserved both publications and a subsequent login delivered
+   through Iggy. This schema was restored outside the installer.
+   PostgreSQL also exposed a missing direct-deletion clock lock in the
+   receipt-only initializer. The standalone path now uses the same `NOWAIT`
+   fence as composed Outbox. Under an exclusive clock relation lock the SQL
+   regression observed immediate rejection, then successful deletion on retry.
+   The Iggy installation path must bind the configured journal
+   before tenant and starter seeding. Without a checkpoint the shared publisher
+   selects Outbox. An initialized checkpoint without a bound broker refuses
+   writes. The release qualification still needs to exercise the approved
+   empty-database path through both installer stages, tenant publication,
+   and retry after journal binding.
+
+   A local executable candidate applied 686 steps directly to empty
+   PostgreSQL 16.13. It omitted 47 Outbox-related platform steps and used
+   distinct candidate identities for the Forum guard and owner receipt setup.
+   A fixture DDL trigger rejected creation of all sixteen delivery tables.
+   The real installer owner-schema port ran twice. In a separate run, the
+   signed test distribution was imported before remaining schema and its
+   exact release and receipt survived a partial run, restart, and retry.
+   The real installer seed port refused missing and unbound checkpoints.
+   After journal binding, two seed attempts returned the same tenant ID and
+   produced one `tenant.created` publication and one Iggy completion.
+   The candidate matched the retained schema, privileges, enforcement, data,
+   and sequences of the full-plan reference with Outbox delivery objects omitted.
+   Both journals matched their own plans. The verifier checked eight fresh
+   clock differences against the install windows, including Channel's six
+   statement-level invalidations and RBAC's two migration advances.
+   The stock status command and the stock installer owner-schema retry rejected
+   the candidate-only identities. The admitted plan must therefore bind both
+   installer schema phases and subsequent status and upgrade operations to the
+   same history. Both PostgreSQL installer schema phases now use the migration
+   runner's writer lock. The remaining phase requires the committed owner
+   bootstrap and commits each step with its journal entry before continuing.
+   The composed PostgreSQL 16.13 smoke injected an index conflict during the
+   Builds migration. The failed step rolled back, preceding journal entries
+   remained durable, and retry completed the full composition. Both phases
+   refused to write while the CLI runner held the lock. The signed
+   base-distribution import also passed through both phases on PostgreSQL 16.13.
+   The next disposable candidate kept the original receipt creation and the
+   Navigation, Pages, and Taxonomy dependencies on it. A separate step applied
+   the shared receipt initializer. The resulting 687-step plan retained 685
+   original declarations in their original order. Both real installer schema
+   entrypoints used this plan in the candidate composition. A late journal
+   insertion fault rolled back Iggy write-admission DDL and left two steps
+   pending. The candidate CLI reported both, the installer completed them on
+   retry, and candidate `status` and `up` then confirmed the exact journal.
+   The stock CLI rejected that candidate history and preserved its journal.
+   Relative to the 733-step reference, the candidate omitted sixteen delivery
+   tables and their delivery-specific objects. All 4,389 retained schema dump
+   declarations matched. Typed observations matched retained rows and sequence
+   state, with eight bootstrap clocks validated against their install windows.
+   A disposable reverse-provisioning replay used the 687 Iggy steps as the
+   exact prerequisite prefix for 47 Outbox steps. A failed journal insert
+   during the shared receipt fence rolled back that step and a new runner
+   completed the phase on retry. The resulting 734-entry journal retained the
+   Iggy history. Provisioning preserved the selected profile, WAL checkpoint,
+   broker completions, receipt policy and recorded command response. The
+   provisioned PostgreSQL schema matched all 4,565 declarations of the stock
+   schema plus the fixture publication. The Outbox relay handled a new event
+   once, and the preflights passed after delivery. Production still needs an
+   admitted provisioning plan bound to the selected schema history.
+   Local transport-level runs on the fresh Iggy schema used PostgreSQL 16.13
+   and both bundled and external Iggy 0.10.0. The publisher restarted during
+   the drain and replayed one event in each run. The existing completion
+   prevented a repeat handler call, and the group acknowledged the new broker
+   offset. After Outbox provisioning, retirement refused a missing group.
+   Once the group existed, the fixture committed retirement with the profile
+   update in the same transaction. The Outbox relay delivered only the new
+   event and the existing owner command replayed its original response.
+   The stock drain check could pass before the last provisioning step created
+   the Outbox completion ledger. The settings service now rechecks both the
+   drain and local-resume schema inside the retirement transaction and binds
+   the relay's startup policy there. Isolated service runs with both broker
+   modes rejected the missing ledger, rolled back retirement and the policy
+   when the profile write was suppressed, then completed the return on retry.
+   The full server runtime guard also passed with both broker modes on
+   PostgreSQL 16.13. It refused an incomplete Outbox schema, rolled back
+   retirement and the relay policy when a profile write failed, and delivered
+   through Outbox after restart. The same build passed first Iggy delivery and
+   Notifications without `sys_events` in both modes, and local Outbox delivery
+   on SQLite and PostgreSQL. The Events and Iggy Connector admin suites passed
+   16 Leptos tests, 17 Next.js tests and the Next.js type check.
+   A later local browser run started the stock server on each freshly replayed
+   candidate with automatic migrations disabled. It bound Iggy and provisioned
+   the first tenant and SuperAdmin while `sys_events` was still absent. Next.js
+   used external Iggy and a fresh Leptos CSR build used the bundled broker.
+   Both clients rejected the Outbox save before provisioning and again after
+   the WAL drain when the final completion-ledger migration was interrupted.
+   After retry completed the 47 provisioning steps, both clients saved Outbox.
+   On restart, the server delivered a new login through Outbox and retained
+   the original Iggy completion count. A separate stock process run drained
+   bootstrap events on their local Outbox route, settled a legacy `outbox_iggy`
+   login with two acknowledgements, and activated Iggy through GraphQL. A login
+   committed with its WAL publisher stopped then completed once after restart
+   with zero extra Outbox rows.
+   The live first-release boundary check reached GHCR on
+   2026-12-07 and stopped because authenticated package access was unavailable.
+   Release identity, protected replacement admission, and production installer
+   replay remain open under the canonical migration contract.
 
 ## Verification
 

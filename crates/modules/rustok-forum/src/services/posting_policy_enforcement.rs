@@ -37,8 +37,8 @@ use crate::error::{ForumError, ForumResult};
 
 use super::posting_policy::{
     ForumPostingAction, ForumPostingCandidateMetrics, ForumPostingPolicyDecision,
-    ForumPostingPolicyDecisionReason, ForumPostingPolicyEvaluationInput, ForumPostingPolicyFactKind,
-    ForumPostingPolicyOutcome,
+    ForumPostingPolicyDecisionReason, ForumPostingPolicyEvaluationInput,
+    ForumPostingPolicyFactKind, ForumPostingPolicyOutcome,
 };
 use super::posting_policy_create_window_facts::observe_create_window;
 use super::posting_policy_evaluator::{ForumPostingPolicyEvaluator, ForumPostingPolicyRules};
@@ -192,7 +192,11 @@ pub(crate) async fn enforce_prepared_create_posting_policy_in_tx(
                 ForumPostingPolicyFactKind::ReplyCreatesWindow,
                 &mut input.facts.reply_creates_window,
             ),
-            _ => return Err(posting_policy_unavailable("unexpected create policy action")),
+            _ => {
+                return Err(posting_policy_unavailable(
+                    "unexpected create policy action",
+                ));
+            }
         };
         if let Some(window) = *observation {
             *observation = Some(

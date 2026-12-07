@@ -48,7 +48,7 @@ async fn listener_reconciliation_and_invalidation_share_one_operation_gate() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let reconciler = listener.clone();
     let reconciliation = tokio::spawn(async move {
-        let _ = started_tx.send(());
+        started_tx.send(()).expect("notify reconciliation start");
         reconciler.recover_if_advanced().await
     });
     started_rx.await.expect("reconciliation task launched");
@@ -60,13 +60,13 @@ async fn listener_reconciliation_and_invalidation_share_one_operation_gate() {
     drop(gate);
     // Durable generation availability depends on the test process's shared
     // backend binding; only mutual exclusion is under test.
-    let _ = reconciliation.await.expect("reconciliation task joins");
+    drop(reconciliation.await.expect("reconciliation task joins"));
 
     let gate = listener.operation_gate.lock().await;
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let consumer = listener.clone();
     let invalidation = tokio::spawn(async move {
-        let _ = started_tx.send(());
+        started_tx.send(()).expect("notify invalidation start");
         consumer.handle_message(invalidation_message("*", 1)).await
     });
     started_rx.await.expect("invalidation task launched");
@@ -78,7 +78,7 @@ async fn listener_reconciliation_and_invalidation_share_one_operation_gate() {
     drop(gate);
     // The result depends on the process-global generation in other tests.
     // This contract concerns serialized entry, not the event's classification.
-    let _ = invalidation.await.expect("invalidation task joins");
+    drop(invalidation.await.expect("invalidation task joins"));
 }
 
 #[tokio::test]
@@ -86,9 +86,9 @@ async fn host_shutdown_aborts_and_joins_tenant_locale_listener_tasks() {
     struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
     impl Drop for NotifyDrop {
         fn drop(&mut self) {
-            if let Some(sender) = self.0.take() {
-                let _ = sender.send(());
-            }
+            if let Some(sender) = self.0.take()
+                && sender.send(()).is_err()
+            {}
         }
     }
 
@@ -101,7 +101,7 @@ async fn host_shutdown_aborts_and_joins_tenant_locale_listener_tasks() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
         let _notify_drop = NotifyDrop(Some(stopped_tx));
-        let _ = started_tx.send(());
+        started_tx.send(()).expect("notify listener started");
         std::future::pending::<()>().await;
     });
     started_rx.await.expect("listener task must start");
@@ -114,7 +114,9 @@ async fn host_shutdown_aborts_and_joins_tenant_locale_listener_tasks() {
     );
     ctx.shared_insert(handle);
 
-    crate::services::app_lifecycle::shutdown_runtime_workers(&ctx).await;
+    crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+        .await
+        .expect("runtime shutdown should succeed");
 
     stopped_rx
         .await
@@ -161,7 +163,7 @@ async fn local_listener_restart_reconciles_before_readiness_recovers() {
     .expect("restarted listener should reconcile before becoming ready");
 
     task.abort();
-    let _ = task.await;
+    drop(task.await);
 }
 
 #[tokio::test]
@@ -181,7 +183,7 @@ async fn configured_redis_without_client_does_not_mark_started_locale_tasks_stop
 
     for task in handle.take_tasks() {
         task.abort();
-        let _ = task.await;
+        drop(task.await);
     }
 }
 

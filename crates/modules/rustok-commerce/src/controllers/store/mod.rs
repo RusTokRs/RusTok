@@ -417,7 +417,7 @@ pub(crate) fn checkout_actor_id(auth: Option<&rustok_api::AuthContext>) -> Uuid 
 
 pub(crate) async fn reprice_storefront_cart_line_items_for_db(
     db: &DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
     product_runtime: rustok_product::ProductCatalogReadRuntime,
     tenant_id: Uuid,
     request_context: &RequestContext,

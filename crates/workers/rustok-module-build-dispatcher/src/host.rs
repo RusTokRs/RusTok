@@ -1,8 +1,9 @@
 use std::{env, sync::Arc, time::Duration};
 
+use rustok_events_module::database_publisher;
 use rustok_iggy::{ExternalConfig, IggyConfig, IggyMode, IggyTransport};
 use rustok_module_build_transport::GrpcModuleBuildWorker;
-use rustok_modules::ModuleControlPlane;
+use rustok_modules::{ControlPlaneInfrastructure, ModuleControlPlane};
 use rustok_worker_transport::MutualTlsClientConfig;
 use sea_orm::{ConnectOptions, Database};
 use tonic::transport::Endpoint;
@@ -128,7 +129,12 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
         .check_readiness()
         .await
         .map_err(|error| format!("module-build worker is not ready: {error}"))?;
-    let service = ModuleControlPlane::new(db).build();
+    let (_, events) = database_publisher(&db).await.map_err(|error| {
+        format!("module-build dispatcher Events publisher unavailable: {error}")
+    })?;
+    let infrastructure =
+        ControlPlaneInfrastructure::default().with_transactional_event_writer(Arc::new(events));
+    let service = ModuleControlPlane::with_infrastructure(db, infrastructure).build();
     let transport =
         Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
             format!("module-build dispatcher broker connection failed: {error}")

@@ -21,8 +21,10 @@ use crate::auth::AuthConfig;
 use crate::error::Result;
 use crate::models::{tenants, users};
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService};
+use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
+use rustok_tenant::{CreateTenantInput, TenantService};
 
 fn env_value(
     key: &str,
@@ -129,14 +131,29 @@ async fn ensure_configured_superadmin_with_policy(
         return Err(AuthLifecycleError::from(error).into());
     }
 
-    let tenant = match existing_tenant {
-        Some(tenant) => tenant,
-        None => tenants::find_or_create(ctx.db(), tenant_name, tenant_slug, None).await?,
+    let tenant_id = match existing_tenant {
+        Some(tenant) => tenant.id,
+        None => {
+            let (tenant, _) = TenantService::with_event_bus(
+                ctx.db_clone(),
+                transactional_event_bus_from_context(ctx),
+            )
+            .ensure_tenant(CreateTenantInput {
+                name: tenant_name.to_owned(),
+                slug: tenant_slug.to_owned(),
+                domain: None,
+            })
+            .await
+            .map_err(|error| {
+                crate::error::Error::Message(format!("Default tenant provisioning failed: {error}"))
+            })?;
+            tenant.id
+        }
     };
 
     let result = AuthLifecycleService::create_bootstrap_user_runtime(
         ctx,
-        tenant.id,
+        tenant_id,
         &email,
         password,
         Some("Super Admin".to_string()),
@@ -146,7 +163,7 @@ async fn ensure_configured_superadmin_with_policy(
     )
     .await;
 
-    finish_superadmin_creation(ctx, tenant.id, tenant_slug, &email, result).await
+    finish_superadmin_creation(ctx, tenant_id, tenant_slug, &email, result).await
 }
 
 async fn finish_superadmin_creation(
@@ -385,20 +402,21 @@ mod tests {
         let mut settings = RustokSettings::default();
         settings.features.email_verification = true;
         let ctx = ServerRuntimeContext::new(db, settings);
-        let tenant =
-            tenants::find_or_create(ctx.db(), "Bootstrap tenant", "bootstrap-tenant", None)
-                .await
-                .expect("tenant");
-
-        ensure_configured_superadmin(
-            &ctx,
-            "bootstrap-admin@example.test",
-            "StrongBootstrapPassword123!",
-            "Bootstrap tenant",
-            "bootstrap-tenant",
-        )
-        .await
-        .expect("bootstrap superadmin");
+        for _ in 0..2 {
+            ensure_configured_superadmin(
+                &ctx,
+                "bootstrap-admin@example.test",
+                "StrongBootstrapPassword123!",
+                "Bootstrap tenant",
+                "bootstrap-tenant",
+            )
+            .await
+            .expect("bootstrap superadmin");
+        }
+        let tenant = tenants::find_by_slug(ctx.db(), "bootstrap-tenant")
+            .await
+            .expect("read tenant")
+            .expect("bootstrap tenant exists");
 
         let user =
             users::Entity::find_by_email(ctx.db(), tenant.id, "bootstrap-admin@example.test")
@@ -412,15 +430,15 @@ mod tests {
 
         let events = sys_events::Entity::find()
             .filter(sys_events::Column::TenantId.eq(tenant.id))
-            .filter(sys_events::Column::EventType.eq("user.account_registered"))
             .all(ctx.db())
             .await
-            .expect("registration outbox events");
-        assert_eq!(
-            events.len(),
-            1,
-            "bootstrap account creation must publish exactly one registration event"
-        );
+            .expect("bootstrap outbox events");
+        let mut event_types: Vec<_> = events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect();
+        event_types.sort_unstable();
+        assert_eq!(event_types, ["tenant.created", "user.account_registered"]);
     }
 
     #[tokio::test]

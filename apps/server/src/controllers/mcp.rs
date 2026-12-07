@@ -1293,7 +1293,7 @@ mod tests {
         assert!(Uuid::parse_str(&generated).is_ok());
         let safe_event_id =
             normalize_remote_correlation_id(Some("trace-id:123".to_string())).unwrap();
-        let _ = Event::default().id(safe_event_id);
+        drop(Event::default().id(safe_event_id));
 
         for invalid in [
             "line1\nline2".to_string(),

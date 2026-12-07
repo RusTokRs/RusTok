@@ -5,10 +5,7 @@ const DEFAULT_STARTER_JSON: &str = include_str!("default_starter.json");
 /// Returns the embedded canonical default starter blueprint.
 pub fn default_starter() -> StarterBlueprint {
     // INVARIANT: embedded default_starter.json must be valid according to StarterBlueprint schema
-    match serde_json::from_str(DEFAULT_STARTER_JSON) {
-        Ok(blueprint) => blueprint,
-        Err(_) => StarterBlueprint::default(),
-    }
+    serde_json::from_str(DEFAULT_STARTER_JSON).unwrap_or_default()
 }
 
 #[cfg(test)]

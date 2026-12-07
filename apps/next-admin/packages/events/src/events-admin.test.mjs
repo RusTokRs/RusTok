@@ -101,7 +101,7 @@ test('Iggy needs an initialized journal and a ready connector', () => {
   assert.equal(canSaveProfile('iggy', configuration, true), true);
   assert.equal(canSaveProfile('outbox_iggy', configuration, true), false);
   configuration.activeProfile = 'iggy';
-  assert.equal(canSaveProfile('outbox', configuration, true), false);
+  assert.equal(canSaveProfile('outbox', configuration, true), true);
 });
 
 test('formatSaveOutcomeKey distinguishes restart required from no restart', () => {

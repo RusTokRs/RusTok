@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 #[cfg(feature = "mod-product")]
 use flex::PRODUCT_ENTITY_TYPE;
-#[expect(
+#[allow(
     unused_imports,
     reason = "Imports conditionally consumed depending on activated module feature flags"
 )]

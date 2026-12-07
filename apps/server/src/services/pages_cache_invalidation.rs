@@ -30,10 +30,9 @@ fn successful_page_invalidations_for(
     for (owner, dedupe) in entries.iter() {
         if let (Some(registered_owner), Some(registered_dedupe)) =
             (owner.upgrade(), dedupe.upgrade())
+            && Arc::ptr_eq(&registered_owner, generation_owner)
         {
-            if Arc::ptr_eq(&registered_owner, generation_owner) {
-                return registered_dedupe;
-            }
+            return registered_dedupe;
         }
     }
 

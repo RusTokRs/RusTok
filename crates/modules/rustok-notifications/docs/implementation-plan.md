@@ -593,6 +593,67 @@ continuation and remaining browser/service evidence are tracked in the
 - executable blocked/private/deleted and cross-tenant evidence beyond SQLite owner
   service coverage.
 
+## First external delivery channel
+
+The existing recipient selection, worker and inbox open authorization SQLite
+suites passed on 2026-12-06 (`candidate_sqlite`, `candidate_worker_sqlite`,
+`inbox_open_authorization_sqlite`). This evidence covers the selection and
+authorization prerequisites. The composed PostgreSQL delivery gate is open.
+
+- [ ] Review the [Forum mention email ADR](../../../../DECISIONS/2026-12-06-forum-mention-email-delivery.md)
+  for recipient consent, verified mailbox lookup and durable dispatch admission.
+- [x] Implement the default-off enrollment in the authenticated Notifications
+  owner port. Use a tenant/user foreign key, compare and set by revision,
+  and retain the revision when consent is revoked. Verified on SQLite and
+  PostgreSQL 18.7, including first enrollment from two independent PostgreSQL
+  connections, cross-tenant refusal and revocation visible across connections.
+- [x] Add the [Auth-owned verified mailbox reader](../../rustok-auth/CRATE_API.md#platform-capability-bindings)
+  for one current account in one tenant. The Auth SQLite test covers tenant
+  isolation, inactive accounts and tenants, and verification after an address
+  change. The PostgreSQL delivery probe uses this reader and confirms that
+  both an initially unverified address and an unverified replacement are
+  ineligible before Email is called.
+- [ ] Publish the exact, default-off consent operation through both supported
+  web stacks using the same owner state and lossless revision values. Verify
+  that revoking and re-enrolling does not authorize rows from the prior
+  enrollment. Release the controls with the enabled delivery path and
+  PostgreSQL evidence.
+- [x] Retain the PostgreSQL and local TLS SMTP probe for manual verification.
+  With `NOTIFICATIONS_TEST_DATABASE_URL` pointing to an isolated database,
+  run `python3 crates/modules/rustok-notifications/tests/persistence_postgres/smtp_probe.py`.
+  Verified on 2026-12-06 with PostgreSQL 18.7 and the module's Russian email
+  template. The probe checks concurrent dispatch on independent database
+  connections, replay after lost SMTP acknowledgement, an expired attempt,
+  and items before enrollment or after revocation. It starts from a committed
+  inbox fixture and supplies fixture implementations of the Forum source,
+  Notifications recipient policy, locale and storefront routing.
+- [ ] Deliver one localized Forum mention email to an opted-in recipient.
+  Reuse the Forum source, the Notifications recipient policy and the
+  [Email owner delivery path](../../rustok-email/docs/implementation-plan.md#provider-expansion).
+  Finish the relevant `NOTIFY-03` and `NOTIFY-07` gates first. Notifications
+  owns delivery intent and recipient eligibility. Email owns provider dispatch
+  and provider outcome. Resolve any unresolved contract change through an ADR.
+- [ ] Qualify the explicit `MentionEmailDelivery::dispatch` command through
+  the production composition. The owner command accepts one committed inbox
+  item, rechecks Forum and Notifications policies, and persists a fenced
+  attempt before calling Email. Register a host worker with current trusted
+  tenant and module authority. Compose the verified-mailbox reader, Profiles
+  locale with the tenant fallback, and Channel storefront routing. Exercise
+  mounted consent controls before enabling the capability.
+- [ ] Add bounded retries for failures where Email can establish that SMTP
+  did not accept the message. The current pilot treats refusal as terminal.
+  Retain reconciliation for ambiguous outcomes and recheck consent,
+  visibility, and the current verified mailbox before each admitted retry.
+- [ ] Verify the whole path on PostgreSQL with the selected delivery worker and
+  a controllable mail endpoint. Cover revoked visibility or preferences before
+  send, locale, replay, restart, bounded retries, and an ambiguous provider
+  response. Check that existing in-app notifications remain available during
+  mail outages and that operators can diagnose attempts without recipient data
+  appearing in logs.
+- [ ] Qualify web or mobile push when there is a supported client with an
+  offline notification use case. Revisit Slack and SMS when there is a named
+  workflow with a required recipient, consent policy and delivery budget.
+
 ## UI gate
 
 Admin and storefront remain module-owned. The storefront now uses the authenticated

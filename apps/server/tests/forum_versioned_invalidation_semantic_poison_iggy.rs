@@ -99,17 +99,25 @@ impl PostgresIggyEvidence {
         }
         .await;
         if let Err(error) = migration_result {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 
         let fixture = ExternalConnector::new();
         if let Err(error) = fixture.connect(&ConnectorConfig::from(&config)).await {
-            let _ = control
-                .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#))
-                .await;
+            drop(
+                control
+                    .execute_unprepared(&format!(
+                        r#"DROP SCHEMA IF EXISTS "{schema_name}" CASCADE"#
+                    ))
+                    .await,
+            );
             return Err(error.into());
         }
 

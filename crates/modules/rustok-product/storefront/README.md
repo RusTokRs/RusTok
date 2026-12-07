@@ -21,7 +21,8 @@ published catalog discovery.
   product. It decodes camelCase search options separately from the native payload.
   Facet failures leave the already loaded category options usable. The rail passes the URL page
   to both native and GraphQL list reads (12 rows per page), while facet counts ignore pagination.
-  Page links preserve the query; an empty later page links back to page one.
+  Page links preserve the query. An empty later page links back to page one.
+  Storefront core owns the localized navigation and empty-page labels.
 - Keep storefront route/query state normalization, selected-product view-model
   composition, pricing/seller formatting, pricing-context sanitization/defaulting,
   and pricing deep-link construction in framework-agnostic `src/core.rs`, so

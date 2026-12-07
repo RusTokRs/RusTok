@@ -227,7 +227,7 @@ assertContains(
 );
 assertContains(
   ui,
-  "transport::fetch_products(request, controls)",
+  "transport::fetch_products(request, controls, page)",
   `${uiPath}: UI must pass typed controls to the transport facade`,
 );
 for (const marker of [
@@ -399,7 +399,7 @@ assertContains(
 );
 assertContains(
   nativeServerAdapter,
-  "shared_get::<rustok_outbox::TransactionalEventBus>()",
+  "shared_get::<rustok_core::events::TransactionalEventBus>()",
   `${nativeServerAdapterPath}: native server adapter must receive event bus through host runtime context`,
 );
 assertContains(

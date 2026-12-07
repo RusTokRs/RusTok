@@ -23,9 +23,7 @@ thiserror.workspace = true
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 tera.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 url.workspace = true
 
 sea-orm-migration = { workspace = true }
-
-[dev-dependencies]
-tokio.workspace = true

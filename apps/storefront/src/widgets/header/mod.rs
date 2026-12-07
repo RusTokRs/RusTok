@@ -33,10 +33,10 @@ fn HeaderSearchInput(locale: String) -> impl IntoView {
             #[cfg(target_arch = "wasm32")]
             {
                 let target = build_search_target_url(&current_locale, &query, scope);
-                if let Some(window) = leptos::web_sys::window() {
-                    if let Err(error) = window.location().set_href(&target) {
-                        tracing::warn!(?error, "failed to navigate to search target url");
-                    }
+                if let Some(window) = leptos::web_sys::window()
+                    && let Err(error) = window.location().set_href(&target)
+                {
+                    tracing::warn!(?error, "failed to navigate to search target url");
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]

@@ -136,10 +136,7 @@ async fn verify_unchanged_email<C: ConnectionTrait>(
     verified_at: chrono::DateTime<Utc>,
 ) -> Result<bool, AuthLifecycleError> {
     let updated = users::Entity::update_many()
-        .col_expr(
-            users::Column::EmailVerifiedAt,
-            Expr::value(verified_at.clone()),
-        )
+        .col_expr(users::Column::EmailVerifiedAt, Expr::value(verified_at))
         .col_expr(users::Column::UpdatedAt, Expr::value(verified_at))
         .filter(users::Column::Id.eq(user_id))
         .filter(users::Column::TenantId.eq(tenant_id))
@@ -322,7 +319,7 @@ mod tests {
                 user.id,
                 &user.email,
                 user.recovery_revision,
-                verified_at.clone()
+                verified_at
             )
             .await
             .expect("compare and swap")
@@ -341,17 +338,17 @@ mod tests {
                 user.id,
                 &current.email,
                 current.recovery_revision,
-                verified_at.clone()
+                verified_at
             )
             .await
             .expect("verify current address")
         );
         let verified = Users::find_by_id(user.id).one(&db).await.unwrap().unwrap();
         assert_eq!(verified.recovery_revision, current.recovery_revision);
-        assert_eq!(verified.email_verified_at, Some(verified_at.clone().into()));
+        assert_eq!(verified.email_verified_at, Some(verified_at.into()));
         assert_eq!(
             verified.email_verified_at,
-            Some(verified.updated_at.clone()),
+            Some(verified.updated_at),
             "email verification and user update timestamps must be identical"
         );
         assert!(

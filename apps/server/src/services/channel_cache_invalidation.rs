@@ -572,13 +572,13 @@ pub async fn start_channel_cache_invalidation_listener(
         }
         let Some(()) = await_worker_startup_or_stop(&stop, async {
             for task in tasks {
-                if let Err(error) = task.await {
-                    if !error.is_cancelled() {
-                        tracing::warn!(
-                            ?error,
-                            "Old channel invalidation worker failed while being replaced"
-                        );
-                    }
+                if let Err(error) = task.await
+                    && !error.is_cancelled()
+                {
+                    tracing::warn!(
+                        ?error,
+                        "Old channel invalidation worker failed while being replaced"
+                    );
                 }
             }
         })

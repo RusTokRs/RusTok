@@ -8,6 +8,15 @@
 ### Public modules
 - `module`: Module definition and RusToKModule lifecycle trait implementation.
 
+### Optional publisher composition
+
+The `database-publisher` feature provides `runtime_publisher` for CLI calls,
+`database_publisher` for independent processes, `database_transport` for
+registry-only composition, and `DatabaseEventWriter` for owner transactions
+without an injected publisher. The transaction writer resolves the journal on
+the transaction connection. The database-backed entry points use the admitted
+journal when bound and surface incomplete admission.
+
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.
 - Core lifecycle integration with `rustok-core::module::RusToKModule`.

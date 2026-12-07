@@ -675,7 +675,7 @@ mod tests {
 
     #[tokio::test]
     async fn confirm_reset_rejects_token_issued_for_another_tenant() {
-        let (db, ctx, config, tenant, user) = setup_user_with_sessions(
+        let (db, ctx, config, _tenant, user) = setup_user_with_sessions(
             "reset-tenant-owner",
             "owner@example.com",
             &["owner-session"],

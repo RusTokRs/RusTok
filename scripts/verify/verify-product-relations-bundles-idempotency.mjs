@@ -236,7 +236,7 @@ const bundlesAdapter = read(bundlesAdapterPath);
 const outboxIdempotency = read(outboxIdempotencyPath);
 const outboxReceiptCompletion = slice(
   outboxIdempotency,
-  "pub async fn complete<C, T>",
+  "pub async fn complete<T>",
   "/// Stores a terminal failure",
 );
 const graphql = read(graphqlPath);
@@ -273,7 +273,7 @@ for (const [source, label] of [
   [relationsReceipts, "relations receipts"],
   [bundlesReceipts, "bundles receipts"],
 ]) {
-  need(source, "use rustok_outbox::idempotency;", label);
+  need(source, "use rustok_outbox_storage::idempotency;", label);
   forbid(source, "DeriveEntityModel", label);
   forbid(source, "owner_operation_receipts", label);
 }
@@ -281,7 +281,7 @@ for (const [source, label] of [
   [relationsManifest, "relations manifest"],
   [bundlesManifest, "bundles manifest"],
 ]) {
-  need(source, "rustok-outbox.workspace = true", label);
+  need(source, "rustok-outbox-storage.workspace = true", label);
 }
 for (const marker of [
   "pub fn scoped_caller_idempotency_key(",
@@ -295,7 +295,8 @@ for (const marker of [
   "digest.update([1]);",
   "hash_scoped_key_component(&mut digest, subject_id.as_bytes());",
   "None => digest.update([0])",
-  "hash_scoped_key_component(&mut digest, caller_key.trim().as_bytes());",
+  "let caller_key = caller_key.trim();",
+  "hash_scoped_key_component(&mut digest, caller_key.as_bytes());",
 ]) {
   need(outboxIdempotency, marker, "shared caller-key scoping primitive");
 }
@@ -342,7 +343,7 @@ for (const [source, namespace, compatibilityMarker, label] of [
   }
   forbid(
     source,
-    "rustok_outbox::idempotency::scoped_caller_idempotency_key(",
+    "rustok_outbox_storage::idempotency::scoped_caller_idempotency_key(",
     label,
   );
 }
@@ -356,8 +357,7 @@ for (const marker of [
 }
 for (const marker of [
   "if update.rows_affected != 1",
-  "return Err(PortError::unavailable(",
-  "owner operation receipt was not processing during completion",
+  'return Err(PortError::unavailable(\n            "outbox.operation_receipt_state_invalid",\n            "owner operation receipt was not processing during completion",',
 ]) {
   need(outboxReceiptCompletion, marker, "shared receipt completion finalization");
 }

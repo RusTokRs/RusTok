@@ -2,8 +2,8 @@ use std::any::Any;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{Error, EventEnvelope, EventTransport, ReliabilityLevel};
-use rustok_outbox::TransactionalEventBus;
 use rustok_seo::entities::{seo_bulk_job, seo_event_delivery};
 use rustok_seo::{SeoApplicationServices, SeoTargetRegistry};
 use sea_orm::ActiveValue::Set;

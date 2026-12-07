@@ -16,7 +16,7 @@ use rustok_fulfillment::{
     ListShippingOptionProjectionsRequest, ReadShippingOptionProjectionRequest,
 };
 use rustok_order::OrderService;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_payment::PaymentService;
 use rustok_pricing::{
     ActivePriceListProjectionRequest, AdminProductPricingProjectionRequest, PricingReadPort,

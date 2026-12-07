@@ -35,15 +35,14 @@ pub async fn iggy_connector_configuration_native()
         use rustok_api::{HOST_AUTHORITY_REQUIRED, HostAuthority, HostAuthorityContext};
         use rustok_iggy_connector::SharedIggyConnectorControl;
 
-        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
         let authority = leptos_axum::extract::<HostAuthorityContext>()
             .await
             .map_err(|_| ServerFnError::new(HOST_AUTHORITY_REQUIRED))?;
         if !authority.allows(HostAuthority::Read) {
             return Err(ServerFnError::new(HOST_AUTHORITY_REQUIRED));
         }
-        let control = runtime
-            .shared_get::<SharedIggyConnectorControl>()
+        let control = use_context::<rustok_api::HostRuntimeContext>()
+            .and_then(|runtime| runtime.shared_get::<SharedIggyConnectorControl>())
             .ok_or_else(|| ServerFnError::new("Iggy connector control is unavailable"))?;
         let snapshot = control
             .0
@@ -87,7 +86,6 @@ pub async fn update_iggy_connector_configuration_native(
         };
         use rustok_iggy_connector::{IggyConnectorSettingsInput, SharedIggyConnectorControl};
 
-        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
         let authority = leptos_axum::extract::<HostAuthorityContext>()
             .await
             .map_err(|_| ServerFnError::new(HOST_AUTHORITY_REQUIRED))?;
@@ -103,8 +101,8 @@ pub async fn update_iggy_connector_configuration_native(
         if auth.tenant_id != tenant.id || auth.tenant_id.is_nil() || authority.actor_id().is_nil() {
             return Err(ServerFnError::new("Iggy connector update is denied"));
         }
-        let control = runtime
-            .shared_get::<SharedIggyConnectorControl>()
+        let control = use_context::<rustok_api::HostRuntimeContext>()
+            .and_then(|runtime| runtime.shared_get::<SharedIggyConnectorControl>())
             .ok_or_else(|| ServerFnError::new("Iggy connector control is unavailable"))?;
         let outcome = control
             .0

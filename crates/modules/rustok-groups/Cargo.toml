@@ -24,7 +24,7 @@ rustok-api = { workspace = true, features = ["runtime"] }
 rustok-core.workspace = true
 rustok-moderation.workspace = true
 rustok-notifications.workspace = true
-rustok-outbox.workspace = true
+rustok-outbox-storage.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
@@ -39,4 +39,5 @@ default = []
 graphql = ["dep:async-graphql", "rustok-api/server"]
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

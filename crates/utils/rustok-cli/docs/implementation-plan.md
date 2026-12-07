@@ -12,6 +12,17 @@ The generated registry now contains real owner-local providers, including the
 complete standalone `rustok-modules-cli` authoring command set: `module init`,
 `validate`, `test`, `build`, `package`, `publish`, and `inspect`.
 
+## First developer scenario
+
+- [ ] Publish one repeatable path from a fresh checkout to a seeded content
+  instance and a validated new module. Connect the existing dev bootstrap,
+  starter blueprint, native module scaffold and owner-provided CLI commands
+  in the quickstart. Verify the documented commands and their structured
+  failure modes on a clean environment. Add a convenience command only if
+  the verified path exposes repeated orchestration the current tooling cannot
+  express cleanly. Production apply and rollout remain in the
+  [Installer plan](../../rustok-installer/docs/implementation-plan.md).
+
 ## FFA/FBA boundary
 
 - FFA status: `not_started`

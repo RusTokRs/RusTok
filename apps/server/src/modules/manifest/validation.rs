@@ -314,6 +314,9 @@ pub fn merge_module_package_manifest(
     if !metadata.trust_level.trim().is_empty() {
         spec.trust_level = metadata.trust_level;
     }
+    if metadata.runtime.is_some() {
+        spec.runtime = metadata.runtime;
+    }
     if metadata.rustok_min_version.is_some() {
         spec.rustok_min_version = metadata.rustok_min_version;
     }

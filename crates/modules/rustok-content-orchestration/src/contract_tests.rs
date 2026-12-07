@@ -44,7 +44,7 @@ mod full_contract_tests {
     #[tokio::test]
     async fn shared_service_implements_debug_and_clone() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
+        let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
             rustok_outbox::OutboxTransport::new(db.clone()),
         ));
         let service = crate::build_content_orchestration_service(db, event_bus);
@@ -89,7 +89,7 @@ mod full_contract_tests {
     #[tokio::test]
     async fn bridge_implements_debug() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
+        let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
             rustok_outbox::OutboxTransport::new(db.clone()),
         ));
         let bridge = ServerContentOrchestrationBridge::new(db, event_bus);

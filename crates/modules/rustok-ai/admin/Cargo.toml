@@ -24,7 +24,6 @@ ssr = [
   "dep:alloy",
   "dep:rustok-ai",
   "dep:rustok-core",
-  "dep:rustok-outbox",
   "dep:rustok-storage",
   "dep:rustok-secrets",
   "dep:sea-orm",
@@ -44,7 +43,6 @@ rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
 rustok-ai = { workspace = true, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 rustok-storage = { workspace = true, optional = true }
 rustok-secrets = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }

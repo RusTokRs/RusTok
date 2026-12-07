@@ -22,7 +22,9 @@ pub(super) fn register_profile_media_public_image_provider(
 ) {
     #[cfg(feature = "mod-media")]
     {
-        use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
+        use rustok_media::{
+            MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService,
+        };
 
         let selected = ctx
             .shared_get::<MediaPublicImageProvider>()
@@ -57,7 +59,9 @@ mod tests {
     use crate::common::settings::RustokSettings;
     use crate::services::server_runtime_context::ServerRuntimeContext;
     use rustok_core::ModuleRuntimeExtensions;
-    use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
+    use rustok_media::{
+        MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService,
+    };
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
     use sea_orm::Database;
     use std::sync::Arc;
@@ -88,9 +92,7 @@ mod tests {
 
         let mut extensions = ModuleRuntimeExtensions::default();
         extensions.insert(MediaPublicImageProvider::new(extension_port));
-        runtime.shared_insert(MediaPublicImageProvider::new(
-            deployment_port.clone(),
-        ));
+        runtime.shared_insert(MediaPublicImageProvider::new(deployment_port.clone()));
 
         register_profile_media_public_image_provider(&runtime, &mut extensions);
         let resolved_provider = extensions
@@ -122,10 +124,6 @@ mod tests {
         register_profile_media_public_image_provider(&runtime, &mut extensions);
 
         assert!(extensions.contains::<MediaPublicImageProvider>());
-        assert!(
-            runtime
-                .shared_get::<MediaPublicImageProvider>()
-                .is_some()
-        );
+        assert!(runtime.shared_get::<MediaPublicImageProvider>().is_some());
     }
 }

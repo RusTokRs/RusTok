@@ -2,7 +2,7 @@
 //!
 //! The included parts own the `#[server]` endpoints, resolve `HostRuntimeContext`,
 //! and obtain the typed event bus through
-//! `shared_get::<rustok_outbox::TransactionalEventBus>()`.
+//! `shared_get::<rustok_core::events::TransactionalEventBus>()`.
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -71,9 +71,9 @@ impl SearchAdminRuntime {
 
     fn transactional_event_bus(
         &self,
-    ) -> Result<rustok_outbox::TransactionalEventBus, ServerFnError> {
+    ) -> Result<rustok_core::events::TransactionalEventBus, ServerFnError> {
         self.host
-            .shared_get::<rustok_outbox::TransactionalEventBus>()
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
             .ok_or_else(|| {
                 ServerFnError::new(
                     "Search admin requires TransactionalEventBus in host runtime context",

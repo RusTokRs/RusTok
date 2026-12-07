@@ -353,8 +353,8 @@ async fn wait_for_child(mut child: Child, timeout: Duration, label: &str) -> Tes
             return Err(test_error(format!("{label} child exited with {status}")));
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            drop(child.kill());
+            drop(child.wait());
             return Err(test_error(format!("{label} child exceeded {timeout:?}")));
         }
         tokio::time::sleep(Duration::from_millis(25)).await;

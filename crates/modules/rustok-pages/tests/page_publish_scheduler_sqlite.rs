@@ -1204,7 +1204,7 @@ async fn scheduler_adapter_paces_executions_at_the_default_interval() -> TestRes
     let adapter = PageScheduledPublishWorkAdapter::new(fixture.service.clone());
     // The pace must outlast a few host polls, otherwise `MAX_PAGE_PUBLISH_JOB_ATTEMPTS` covers
     // seconds of outage instead of minutes.
-    assert!(PAGE_PUBLISH_SWEEP_INTERVAL_SECS >= 10);
+    const _: () = assert!(PAGE_PUBLISH_SWEEP_INTERVAL_SECS >= 10);
 
     let (page_id, revision, version) = fixture.create_draft_page("Adapter pace").await?;
     let publish_at = (Utc::now() - ChronoDuration::minutes(1)).to_rfc3339();

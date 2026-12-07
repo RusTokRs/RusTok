@@ -532,12 +532,12 @@ mod tests {
         AuthContext, PortError, RequestContext, SharedStaticModuleSettingsReader,
         StaticModuleSettingsReader, StaticModuleSettingsSnapshot, TenantContext,
     };
+    use rustok_core::events::TransactionalEventBus;
     use rustok_core::{MemoryTransport, ModuleRuntimeExtensions, RusToKModule};
     use rustok_forum::{
         CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
         migrations as forum_migrations,
     };
-    use rustok_core::events::TransactionalEventBus;
     use sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ConnectOptions, ConnectionTrait, Database,
         DatabaseConnection, DbBackend, Statement,

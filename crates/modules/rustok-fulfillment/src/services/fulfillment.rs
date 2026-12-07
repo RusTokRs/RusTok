@@ -1434,7 +1434,7 @@ impl FulfillmentService {
         context: PortContext,
         fulfillment_id: Uuid,
         input: DeliverFulfillmentInput,
-        receipt: rustok_outbox::idempotency::Lease,
+        receipt: rustok_outbox_storage::idempotency::Lease,
     ) -> FulfillmentResult<FulfillmentResponse> {
         let started = std::time::Instant::now();
         let tenant_id = stock::stock_tenant(&context)?;
@@ -1453,7 +1453,7 @@ impl FulfillmentService {
         tenant_id: Uuid,
         fulfillment_id: Uuid,
         mut input: DeliverFulfillmentInput,
-        receipt: Option<rustok_outbox::idempotency::Lease>,
+        receipt: Option<rustok_outbox_storage::idempotency::Lease>,
         budget: Option<(PortContext, std::time::Instant)>,
     ) -> FulfillmentResult<FulfillmentResponse> {
         validate_tenant_id(tenant_id)?;
@@ -1604,7 +1604,7 @@ impl FulfillmentService {
         context: PortContext,
         fulfillment_id: Uuid,
         input: ReopenFulfillmentInput,
-        receipt: rustok_outbox::idempotency::Lease,
+        receipt: rustok_outbox_storage::idempotency::Lease,
     ) -> FulfillmentResult<FulfillmentResponse> {
         self.reopen_fulfillment_internal(context, fulfillment_id, input, Some(receipt))
             .await
@@ -1615,7 +1615,7 @@ impl FulfillmentService {
         context: PortContext,
         fulfillment_id: Uuid,
         mut input: ReopenFulfillmentInput,
-        receipt: Option<rustok_outbox::idempotency::Lease>,
+        receipt: Option<rustok_outbox_storage::idempotency::Lease>,
     ) -> FulfillmentResult<FulfillmentResponse> {
         let tenant_id = stock::stock_tenant(&context)?;
         let prepared_stock = self

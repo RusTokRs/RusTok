@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_api::PortError;
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_outbox_storage::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
 use rustok_translation_targets::{
     TranslationTargetRegistryError, register_translation_target_provider,

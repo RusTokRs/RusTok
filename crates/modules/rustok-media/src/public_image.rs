@@ -14,7 +14,9 @@ use crate::{
 
 pub const MEDIA_PUBLIC_IMAGE_PATH_PREFIX: &str = "/api/media/public/images";
 
-pub use rustok_media_ports::{MediaPublicImageAsset, MediaPublicImageProvider, MediaPublicImageReadPort};
+pub use rustok_media_ports::{
+    MediaPublicImageAsset, MediaPublicImageProvider, MediaPublicImageReadPort,
+};
 
 #[derive(Debug, Clone)]
 pub struct MediaPublicImageBody {

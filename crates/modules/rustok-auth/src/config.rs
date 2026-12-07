@@ -1561,10 +1561,7 @@ mod tests {
             .unwrap();
         publisher.publish(g, staged).unwrap();
         assert_eq!(
-            jsonwebtoken::decode_header(&issue())
-                .unwrap()
-                .kid
-                .as_deref(),
+            jsonwebtoken::decode_header(issue()).unwrap().kid.as_deref(),
             Some("one")
         );
         let (g, promoted) = publisher

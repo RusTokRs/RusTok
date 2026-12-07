@@ -148,7 +148,8 @@ impl<'a> IggyCutover<'a> {
 
     /// Checks that switching away from the independent route leaves no
     /// broker deliveries whose required effects still depend on its group.
-    pub async fn verify_local_resume(db: &DatabaseConnection) -> Result<()> {
+    pub async fn verify_local_resume(db: &impl ConnectionTrait) -> Result<()> {
+        rustok_outbox_storage::OutboxConsumer::verify_completion_schema(db).await?;
         Self::verify_other_consumer_routes_drained(db, None).await
     }
 
@@ -158,9 +159,27 @@ impl<'a> IggyCutover<'a> {
         let backend = db.get_database_backend();
         let txn = match backend {
             DatabaseBackend::Postgres => {
-                let txn = db
-                    .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-                    .await?;
+                db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await?
+            }
+            DatabaseBackend::Sqlite => db.begin().await?,
+            _ => {
+                return Err(Error::Validation(
+                    "unsupported Outbox drain database".into(),
+                ));
+            }
+        };
+        Self::verify_standalone_drain_in_tx(&txn).await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// Rechecks the drain at the caller's commit boundary. On PostgreSQL, use
+    /// READ COMMITTED and hold this transaction through the profile change.
+    pub async fn verify_standalone_drain_in_tx(txn: &DatabaseTransaction) -> Result<()> {
+        let backend = txn.get_database_backend();
+        match backend {
+            DatabaseBackend::Postgres => {
                 txn.execute_unprepared(
                     "LOCK TABLE sys_event_consumers, sys_events, outbox_delivery_checkpoints,
                                 outbox_dispatch_attempts, sys_event_consumer_receipts,
@@ -171,15 +190,14 @@ impl<'a> IggyCutover<'a> {
                     "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
                 )
                 .await?;
-                txn
             }
-            DatabaseBackend::Sqlite => db.begin().await?,
+            DatabaseBackend::Sqlite => {}
             _ => {
                 return Err(Error::Validation(
                     "unsupported Outbox drain database".into(),
                 ));
             }
-        };
+        }
 
         // A fresh, unrouted pending row may remain when changing the relay
         // target, but it would be stranded when the relay itself stops.
@@ -210,7 +228,7 @@ impl<'a> IggyCutover<'a> {
             )));
         }
 
-        let now = rustok_outbox_storage::database_now(&txn).await?;
+        let now = rustok_outbox_storage::database_now(txn).await?;
         let blocked = entity::Entity::find()
             .select_only()
             .column(entity::Column::Id)
@@ -220,14 +238,13 @@ impl<'a> IggyCutover<'a> {
                     .or(required_consumers_acknowledged_predicate(backend, now).not()),
             )
             .into_tuple::<Uuid>()
-            .one(&txn)
+            .one(txn)
             .await?;
         if let Some(id) = blocked {
             return Err(Error::Validation(format!(
                 "Outbox drain blocked by an open dispatch attempt or missing required consumer acknowledgement for event {id}"
             )));
         }
-        txn.commit().await?;
         Ok(())
     }
 

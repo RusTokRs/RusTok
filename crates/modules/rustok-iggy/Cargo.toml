@@ -30,7 +30,6 @@ tokio.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
-iggy = { workspace = true, optional = true }
 pgwire-replication = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -41,10 +40,11 @@ rustok-iggy-connector.workspace = true
 
 [features]
 default = ["iggy"]
-iggy = ["dep:iggy", "dep:pgwire-replication", "dep:sea-orm", "migrations", "rustok-iggy-connector/iggy"]
+iggy = ["dep:pgwire-replication", "dep:sea-orm", "migrations", "rustok-iggy-connector/iggy"]
 migrations = ["dep:sea-orm-migration"]
 
 [dev-dependencies]
+iggy.workspace = true
 futures-util.workspace = true
 tokio.workspace = true
 serde_yaml.workspace = true

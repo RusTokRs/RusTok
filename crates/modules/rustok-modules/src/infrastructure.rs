@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use rustok_core::events::TransactionalEventWriter;
 use rustok_events::{DomainEvent, EventEnvelope};
-use rustok_outbox::{OutboxTransport, TransactionalEventWriter};
+use rustok_events_module::DatabaseEventWriter;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -42,7 +43,7 @@ impl ControlPlaneInfrastructure {
     /// Creates production infrastructure for services that append events inside
     /// their owner-opened SeaORM transaction.
     pub fn for_database(db: DatabaseConnection) -> Self {
-        Self::default().with_transactional_event_writer(Arc::new(OutboxTransport::new(db)))
+        Self::default().with_transactional_event_writer(Arc::new(DatabaseEventWriter::new(db)))
     }
 
     pub fn with_transactional_event_writer(

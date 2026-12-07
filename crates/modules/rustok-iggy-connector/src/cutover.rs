@@ -32,6 +32,10 @@ impl ConsumerGroupBoundary {
         &self.group
     }
 
+    pub fn group_id(&self) -> u32 {
+        self.group_id
+    }
+
     pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
         &self.offsets
     }
@@ -39,7 +43,7 @@ impl ConsumerGroupBoundary {
 
 #[cfg(feature = "iggy")]
 mod sdk {
-    use std::time::Duration;
+    use std::{collections::BTreeMap, time::Duration};
 
     use iggy::prelude::{
         CommitPolicy, Consumer, ConsumerGroupClient, ConsumerKind, ConsumerOffsetClient,
@@ -51,7 +55,57 @@ mod sdk {
         ConnectorError, ExternalConnector, broker_partition_id, connector_partition_number,
     };
 
+    #[derive(Clone, Copy)]
+    enum Observation {
+        Paused,
+        Running,
+        Drain,
+    }
+
     impl ExternalConnector {
+        pub(crate) async fn list_admitted_groups(
+            &self,
+            stream: &str,
+            topic: &str,
+        ) -> Result<BTreeMap<String, u32>, ConnectorError> {
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let expected = self
+                .admitted_topics
+                .read()
+                .await
+                .get(&(stream.to_owned(), topic.to_owned()))
+                .cloned()
+                .ok_or_else(|| {
+                    ConnectorError::Topology("Iggy drain topic has not been admitted".into())
+                })?;
+            let partitions = *self.partitions.read().await;
+            if Self::observe_topic(client, stream, topic, partitions).await? != expected {
+                return Err(ConnectorError::Topology(
+                    "Iggy drain topic incarnation changed".into(),
+                ));
+            }
+            let topic_id = Identifier::numeric(expected.id)
+                .map_err(|error| ConnectorError::Config(error.to_string()))?;
+            let groups = client
+                .get_consumer_groups(&identifier(stream)?, &topic_id)
+                .await
+                .map_err(|error| ConnectorError::Receive(error.to_string()))?;
+            let expected_count = groups.len();
+            let inventory: BTreeMap<_, _> = groups
+                .into_iter()
+                .map(|group| (group.name, group.id))
+                .collect();
+            if inventory.len() != expected_count
+                || Self::observe_topic(client, stream, topic, partitions).await? != expected
+            {
+                return Err(ConnectorError::Topology(
+                    "Iggy drain inventory changed during observation".into(),
+                ));
+            }
+            Ok(inventory)
+        }
+
         pub(crate) async fn capture_boundary(
             &self,
             stream: &str,
@@ -61,10 +115,22 @@ mod sdk {
             let client = self.client.read().await;
             let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
             let boundary = self
-                .observe_boundary(client, stream, topic, group, true)
+                .observe_boundary(client, stream, topic, group, Observation::Paused)
                 .await?;
             self.verify_boundary(client, &boundary).await?;
             Ok(boundary)
+        }
+
+        pub(crate) async fn observe_drain_boundary(
+            &self,
+            stream: &str,
+            topic: &str,
+            group: &str,
+        ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            self.observe_boundary(client, stream, topic, group, Observation::Drain)
+                .await
         }
 
         pub(crate) async fn verify_initialized_boundary(
@@ -79,7 +145,7 @@ mod sdk {
                     &boundary.stream,
                     &boundary.topic,
                     &boundary.group,
-                    false,
+                    Observation::Running,
                 )
                 .await?;
             if observed.group_id != boundary.group_id
@@ -195,7 +261,7 @@ mod sdk {
             stream: &str,
             topic: &str,
             group: &str,
-            paused: bool,
+            observation: Observation,
         ) -> Result<ConsumerGroupBoundary, ConnectorError> {
             let expected = self
                 .admitted_topics
@@ -228,7 +294,7 @@ mod sdk {
                 })?;
             if group_details.name != group
                 || group_details.partitions_count != partition_count
-                || (paused
+                || (matches!(observation, Observation::Paused)
                     && (group_details.members_count != 0 || !group_details.members.is_empty()))
             {
                 return Err(ConnectorError::Config(
@@ -241,13 +307,24 @@ mod sdk {
                 let number = connector_partition_number(partition.id).ok_or_else(|| {
                     ConnectorError::Receive("invalid Iggy cutover partition".into())
                 })?;
-                if paused && partition.messages_count == 0 && partition.current_offset != 0 {
+                if !matches!(observation, Observation::Running)
+                    && partition.messages_count == 0
+                    && partition.current_offset != 0
+                {
                     return Err(ConnectorError::Receive(
                         "Iggy cutover partition has an empty retained history".into(),
                     ));
                 }
                 let offset = (partition.messages_count != 0 || partition.current_offset != 0)
                     .then_some(partition.current_offset);
+                if matches!(observation, Observation::Drain)
+                    && offset
+                        .is_some_and(|tail| tail.checked_add(1) != Some(partition.messages_count))
+                {
+                    return Err(ConnectorError::Receive(format!(
+                        "Iggy drain history is incomplete on {topic} partition {number}"
+                    )));
+                }
                 offsets.insert(number, offset);
                 partition_incarnations.insert(partition.id, partition.context.incarnation);
             }
@@ -273,7 +350,7 @@ mod sdk {
                     &boundary.stream,
                     &boundary.topic,
                     &boundary.group,
-                    true,
+                    Observation::Paused,
                 )
                 .await?
                 != *boundary

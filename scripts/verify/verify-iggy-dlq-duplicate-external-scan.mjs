@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const connectorSession = readFileSync(resolve(repoRoot, "crates/modules/rustok-iggy-connector/src/session.rs"), "utf8");
 const contractPath =
   "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-external-scan-source.json";
 const runtimeContractPath =
@@ -129,7 +130,7 @@ if (
 }
 
 if (
-  contract.iggy_poll_boundary?.client !== "already_connected_IggyClient_borrow" ||
+  contract.iggy_poll_boundary?.client !== "already_connected_connector_session_borrow" ||
   contract.iggy_poll_boundary?.topic !== "dlq" ||
   contract.iggy_poll_boundary?.consumer_kind !== "standalone_consumer" ||
   contract.iggy_poll_boundary?.consumer_name !== "rustok-dlq-duplicate-readonly-v1" ||
@@ -211,21 +212,13 @@ for (const marker of [
   "checked_mul(partition_count)",
   ".filter(|total| *total <= MAX_SCAN_MESSAGES)",
   "pub struct IggyDlqDuplicateScanner<'a>",
-  "client: &'a IggyClient",
+  "reader: BrokerTopicReader",
   "pub async fn summarize(",
   "pub async fn summarize_window(",
   "observations.extend(self.collect_observations(&request).await?);",
-  ".poll_messages(",
-  "broker_partition_id(partition_id)",
-  "Some(broker_partition)",
-  "&PollingStrategy::offset(next_offset)",
-  "requested_count,\n                        false,",
-  "polled.partition_id != broker_partition",
-  "polled.count as usize != polled.messages.len()",
-  "polled.count > requested_count",
+  ".poll_at(partition_id, next_offset, requested_count)",
   "offset < next_offset",
   "offset <= previous",
-  "Uuid::from_u128(message.header.id)",
   "message.payload.as_ref()",
   ".checked_add(1)",
   "summarize_dlq_duplicates(observations)",
@@ -273,7 +266,7 @@ for (const marker of [
 for (const marker of [
   `async fn ${expectedRuntimeCase}(`,
   "IggyTransport::new(config.clone()).await?",
-  "IggyDlqDuplicateScanner::new(&client, &stream)?",
+  "IggyDlqDuplicateScanner::new(&session, &stream)?",
   "let first = scanner.summarize(&request).await?;",
   "let second = scanner.summarize(&request).await?;",
   "assert_eq!(second, first);",
@@ -351,6 +344,17 @@ const requiredRemaining = new Set([
 for (const item of contract.remaining_work ?? []) requiredRemaining.delete(item);
 if (requiredRemaining.size > 0) {
   fail(`external DLQ duplicate scan remaining work drift: ${[...requiredRemaining].join(", ")}`);
+}
+
+for (const marker of [
+  "ConsumerKind::Consumer",
+  "&PollingStrategy::offset(offset)",
+  "polled.partition_id != partition",
+  "polled.count as usize != polled.messages.len()",
+  "polled.count > count",
+  "auto_commit = false",
+]) {
+  requireText("connector cursorless polling", connectorSession, marker);
 }
 
 if (failures.length > 0) {

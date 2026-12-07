@@ -43,13 +43,13 @@ pub use foundation::{
 // the `fly_web::*` glob in `foundation`, so the SSR-first contract is visible in this file: the
 // modules below exist only when the caller opts into `wasm-client`. `scripts/verify/
 // verify-fly-ssr-first.mjs` asserts exactly that shape.
-#[expect(
+#[allow(
     unused_imports,
     reason = "contracted facade re-export for wasm-client surface"
 )]
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 mod browser_interaction;
-#[expect(
+#[allow(
     unused_imports,
     reason = "contracted facade re-export for wasm-client surface"
 )]
@@ -59,13 +59,13 @@ pub use browser_interaction::{
     shortcut_from_event,
 };
 
-#[expect(
+#[allow(
     unused_imports,
     reason = "contracted facade re-export for wasm-client surface"
 )]
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 mod browser_runtime;
-#[expect(
+#[allow(
     unused_imports,
     reason = "contracted facade re-export for wasm-client surface"
 )]

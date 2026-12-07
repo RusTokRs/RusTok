@@ -224,7 +224,7 @@ async fn product_admin_catalog_list_native(
         let runtime_ctx = use_context::<rustok_api::HostRuntimeContext>()
             .ok_or_else(map_product_internal_error)?;
         let event_bus = runtime_ctx
-            .shared_get::<rustok_outbox::TransactionalEventBus>()
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
             .ok_or_else(map_product_internal_error)?;
         let auth = leptos_axum::extract::<rustok_api::AuthContext>()
             .await
@@ -399,7 +399,7 @@ async fn product_admin_catalog_facets_native(
         let runtime_ctx = use_context::<rustok_api::HostRuntimeContext>()
             .ok_or_else(map_product_internal_error)?;
         let event_bus = runtime_ctx
-            .shared_get::<rustok_outbox::TransactionalEventBus>()
+            .shared_get::<rustok_core::events::TransactionalEventBus>()
             .ok_or_else(map_product_internal_error)?;
         let auth = leptos_axum::extract::<rustok_api::AuthContext>()
             .await

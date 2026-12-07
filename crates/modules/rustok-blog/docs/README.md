@@ -39,8 +39,11 @@ executable wiring defines the currently implemented behavior.
   share one transaction;
 - moderation REST uses `blog_posts:manage`;
 - channel visibility for publications and integration with `rustok-channel`;
-- shared Taxonomy dictionary reuse via `blog_post_tags`, without transferring
-  attachment ownership;
+- Blog owns `blog_post_tags` and reads tag labels from the Taxonomy dictionary;
+- a module-scoped tag update, translation, or deletion records a Search refresh
+  through Events for each attached post in the owner transaction. Deletion
+  enumerates the links before the foreign key cascades. An unattached tag
+  produces no Search refresh. Search rereads each post by ID;
 - canonical Taxonomy ownership for Blog Category localized copy, routes and
   Category projection.
 

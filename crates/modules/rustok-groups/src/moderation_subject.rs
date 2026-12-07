@@ -9,7 +9,7 @@ use rustok_moderation::{
     ModerationSubjectAdapterFactory, ModerationSubjectAdapterKey, ModerationSubjectCommandPort,
     ModerationSubjectKind, moderation_scope_from_claims,
 };
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde::Serialize;
 use uuid::Uuid;

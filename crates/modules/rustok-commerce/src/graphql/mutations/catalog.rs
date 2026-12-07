@@ -42,7 +42,7 @@ fn invalid_product_idempotency_key(message: impl Into<String>) -> async_graphql:
 
 pub(crate) fn product_command_runtime(ctx: &Context<'_>) -> Result<ProductCatalogCommandRuntime> {
     let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-    let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+    let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
     Ok(
         crate::graphql_runtime::product_catalog_command_runtime_for_current_graphql_scope(
             db.clone(),

@@ -192,48 +192,6 @@ where
     }
 }
 
-async fn postgres_waiter_connection(url: &str, application_name: &str) -> DatabaseConnection {
-    let mut options = ConnectOptions::new(url.to_owned());
-    options
-        .max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    let worker = Database::connect(options).await.unwrap();
-    worker
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT set_config('application_name', $1, false)",
-            [application_name.to_owned().into()],
-        ))
-        .await
-        .unwrap();
-    worker
-}
-
-async fn wait_for_postgres_lock_waiter(db: &DatabaseConnection, application_name: &str) {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let row = db
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT COUNT(*) AS waiters FROM pg_stat_activity \
-                     WHERE datname = current_database() AND application_name = $1 \
-                       AND wait_event_type = 'Lock'",
-                    [application_name.to_owned().into()],
-                ))
-                .await
-                .unwrap()
-                .unwrap();
-            if row.try_get::<i64>("", "waiters").unwrap() == 1 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the competing route operation must wait on the target row lock");
-}
-
 struct RejectAttachedCleanup;
 
 #[async_trait]

@@ -89,7 +89,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Persistence
 
-The owner exposes eight ordered PostgreSQL/SQLite migrations:
+The owner exposes nine ordered PostgreSQL/SQLite migrations:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -98,7 +98,8 @@ The owner exposes eight ordered PostgreSQL/SQLite migrations:
 5. `m20260723_000014_add_outbox_intake_rejections`;
 6. `m20260726_000015_populate_notification_group_keys`;
 7. `m20260726_000016_add_notification_group_summary_index`;
-8. `m20261204_000017_fix_notification_tenant_guard`.
+8. `m20261204_000017_fix_notification_tenant_guard`;
+9. `m20261206_000018_create_mention_email_enrollment`.
 
 Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
@@ -460,7 +461,7 @@ filtering. See
 Notifications remains outside `settings.default_enabled`; producer commands
 continue to succeed when the module is absent or disabled.
 
-## Remaining gates
+## Known Limitations / Pending Implementation
 
 - serialize active-manifest, artifact-security, maintenance, and node-readiness
   policy changes with final candidate commits;
@@ -470,7 +471,10 @@ continue to succeed when the module is absent or disabled.
   `template_key` as the body and the notification type as the title until `NOTIFY-06`
   supplies the owner template registry and locale-aware rendering;
 - tenant-wide scheduled reconciliation and payload redaction;
-- channel delivery enqueue with delivery-time authorization;
+- external channel delivery with delivery-time authorization. The storefront
+  owner port can record and revoke consent for the
+  [first email scenario](docs/implementation-plan.md#first-external-delivery-channel).
+  Client controls and the sending worker are pending;
 - PostgreSQL cursor/lease contention evidence and worker health/lag metrics;
 - retention, quarantine replay/purge, and administrative repair.
 

@@ -100,7 +100,7 @@ export function EventsForm({
             onValueChange={selectProfile}
             disabled={isPending}
           >
-            <SelectTrigger className='w-80'>
+            <SelectTrigger aria-label={t('transport.label')} className='w-80'>
               <SelectValue placeholder={selectedProfile ? t(selectedProfile.label) : profile} />
             </SelectTrigger>
             <SelectContent>

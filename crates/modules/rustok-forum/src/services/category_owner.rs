@@ -106,7 +106,8 @@ impl CategoryService {
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> ForumResult<CategoryResponse> {
-        self.create_with_topic_policy(tenant_id, security, input, None).await
+        self.create_with_topic_policy(tenant_id, security, input, None)
+            .await
     }
 
     #[instrument(skip_all)]
@@ -119,10 +120,23 @@ impl CategoryService {
     ) -> ForumResult<CategoryResponse> {
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         let locale = input.locale.clone();
-        let category_id = self
-            .inner
-            .create_with_topic_policy(tenant_id, security.clone(), input, allows_topics)
-            .await?;
+        let category_id = match allows_topics {
+            Some(allows_topics) => {
+                self.inner
+                    .create_with_topic_policy(
+                        tenant_id,
+                        security.clone(),
+                        input,
+                        Some(allows_topics),
+                    )
+                    .await?
+            }
+            None => {
+                self.inner
+                    .create(tenant_id, security.clone(), input)
+                    .await?
+            }
+        };
         self.get(tenant_id, security, category_id, &locale).await
     }
 
@@ -312,9 +326,24 @@ impl CategoryService {
         }
         enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
         let locale = input.locale.clone();
-        self.inner
-            .update_with_topic_policy(tenant_id, category_id, security.clone(), input, allows_topics)
-            .await?;
+        match allows_topics {
+            Some(allows_topics) => {
+                self.inner
+                    .update_with_topic_policy(
+                        tenant_id,
+                        category_id,
+                        security.clone(),
+                        input,
+                        Some(allows_topics),
+                    )
+                    .await?;
+            }
+            None => {
+                self.inner
+                    .update(tenant_id, category_id, security.clone(), input)
+                    .await?;
+            }
+        }
         self.get(tenant_id, security, category_id, &locale).await
     }
 

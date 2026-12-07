@@ -438,9 +438,9 @@ impl CommitAckProxy {
     }
 
     async fn stop(mut self) -> TestResult<()> {
-        if let Some(shutdown) = self.shutdown.take() {
-            let _ = shutdown.send(());
-        }
+        if let Some(shutdown) = self.shutdown.take()
+            && shutdown.send(()).is_err()
+        {}
         let proxy_result = tokio::time::timeout(PROXY_STOP_TIMEOUT, &mut self.task)
             .await
             .map_err(|_| "PostgreSQL fault proxy did not stop")??;
@@ -468,8 +468,7 @@ async fn run_proxy(
                 }
                 let connection_shared = Arc::clone(&shared);
                 tokio::spawn(async move {
-                    let _ =
-                        proxy_connection(client, connection_shared).await;
+                    drop(proxy_connection(client, connection_shared).await);
                 });
             }
         }
@@ -605,7 +604,7 @@ async fn relay_backend(
                             io::Error::other(format!("third-state injection failed: {error}"))
                         })?;
                 }
-                let _ = client.shutdown().await;
+                drop(client.shutdown().await);
                 return Ok(());
             }
             continue;

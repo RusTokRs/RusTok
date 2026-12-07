@@ -53,10 +53,11 @@ async fn profiles_storefront_profile_native(
             HostRuntimeContext, OptionalAuthContext, PortActor, PortContext, TenantContext,
             request::RequestContext,
         };
-        use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
+        use rustok_media::{
+            MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService,
+        };
         use rustok_profiles::{
-            ProfileAccessAudience, ProfileError, ProfileMediaSlot,
-            ProfilePresentationService,
+            ProfileAccessAudience, ProfileError, ProfileMediaSlot, ProfilePresentationService,
         };
         use rustok_social_graph::{
             SocialGraphFollowReadPort, SocialGraphPairRequest, SocialGraphService,

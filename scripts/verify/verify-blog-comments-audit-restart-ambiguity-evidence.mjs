@@ -131,9 +131,9 @@ requireAll('existing recovery reconciliation', recovery, [
   'stored_epoch != recovery_epoch',
 ]);
 requireAll('production canonical writer', writer, [
-  'RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter',
-  'publish_contract_once_direct_in_tx_with_envelope_id',
-  'delivery remains owned by',
+  'CommentsScheduleAuditEventWriter',
+  '.publish_contract_once_in_tx(transaction, envelope)',
+  'caller-owned transaction',
 ]);
 
 requireAll('restart ambiguity harness', harness, [
@@ -149,7 +149,7 @@ requireAll('restart ambiguity harness', harness, [
   'reconcile_claim_for_test',
   'reconcile_publication_for_test',
   'reconcile_requeue_for_test',
-  'RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter',
+  'CommentsScheduleAuditEventWriter',
   'FROM sys_events WHERE id',
   'canonical.status == "pending"',
   'canonical.retry_count == 0',

@@ -129,7 +129,7 @@ impl SettingsMutation {
         let profile = crate::common::settings::EventDeliveryProfile::parse(&input.profile)
             .ok_or_else(|| {
                 <FieldError as GraphQLError>::bad_user_input(
-                    "Event delivery profile must be one of: outbox, outbox_iggy, iggy",
+                    "Event delivery profile must be one of: outbox, iggy",
                 )
             })?;
         crate::services::event_delivery_settings_service::EventDeliverySettingsService::save_profile(

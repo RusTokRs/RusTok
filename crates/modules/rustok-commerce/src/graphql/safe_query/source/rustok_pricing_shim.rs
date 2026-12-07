@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ::rustok_api::{PortContext, PortError, PortErrorKind};
-use ::rustok_outbox::TransactionalEventBus;
+use ::rustok_core::events::TransactionalEventBus;
 use ::rustok_pricing::PricingReadPort as OwnerPricingReadPort;
 pub(crate) use ::rustok_pricing::{
     ActivePriceListProjectionRequest, AdminProductPricingProjectionRequest, PriceResolutionContext,

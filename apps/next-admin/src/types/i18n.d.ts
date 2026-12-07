@@ -334,6 +334,14 @@ export type AppMessageKey =
   | 'blog.categories.update'
   | 'blog-categories-updated'
   | 'blog.categories.updated'
+  | 'blog-dashboard-loadingCounters'
+  | 'blog.dashboard.loadingCounters'
+  | 'blog-dashboard-posts'
+  | 'blog.dashboard.posts'
+  | 'blog-dashboard-publishedDraftCounts'
+  | 'blog.dashboard.publishedDraftCounts'
+  | 'blog-dashboard-unavailable'
+  | 'blog.dashboard.unavailable'
   | 'blog-detail-notFound'
   | 'blog.detail.notFound'
   | 'blog-detail-publishedAt'
@@ -466,6 +474,8 @@ export type AppMessageKey =
   | 'blog.moderation.unavailable'
   | 'blog-moderation-updated'
   | 'blog.moderation.updated'
+  | 'blog-moderation-updateError'
+  | 'blog.moderation.updateError'
   | 'blog-pagination-next'
   | 'blog.pagination.next'
   | 'blog-pagination-previous'
@@ -486,6 +496,10 @@ export type AppMessageKey =
   | 'blog.preview.expires'
   | 'blog-preview-expiresLabel'
   | 'blog.preview.expiresLabel'
+  | 'blog-preview-generateLink'
+  | 'blog.preview.generateLink'
+  | 'blog-preview-generating'
+  | 'blog.preview.generating'
   | 'blog-preview-lifetime'
   | 'blog.preview.lifetime'
   | 'blog-preview-lifetimeHours'
@@ -2745,21 +2759,7 @@ export type AppMessageKey =
   | 'users-toast-update-error'
   | 'users.toast.update.error'
   | 'users-toast-update-success'
-  | 'users.toast.update.success'
-  | 'blog-dashboard-posts'
-  | 'blog.dashboard.posts'
-  | 'blog-dashboard-loadingCounters'
-  | 'blog.dashboard.loadingCounters'
-  | 'blog-dashboard-unavailable'
-  | 'blog.dashboard.unavailable'
-  | 'blog-dashboard-publishedDraftCounts'
-  | 'blog.dashboard.publishedDraftCounts'
-  | 'blog-preview-generateLink'
-  | 'blog.preview.generateLink'
-  | 'blog-preview-generating'
-  | 'blog.preview.generating'
-  | 'blog-moderation-updateError'
-  | 'blog.moderation.updateError';
+  | 'users.toast.update.success';
 
 export interface AppMessageArgs {
   'app-brand-title'?: Record<string, never>;
@@ -3094,6 +3094,14 @@ export interface AppMessageArgs {
   'blog.categories.update'?: Record<string, never>;
   'blog-categories-updated'?: Record<string, never>;
   'blog.categories.updated'?: Record<string, never>;
+  'blog-dashboard-loadingCounters'?: Record<string, never>;
+  'blog.dashboard.loadingCounters'?: Record<string, never>;
+  'blog-dashboard-posts'?: Record<string, never>;
+  'blog.dashboard.posts'?: Record<string, never>;
+  'blog-dashboard-publishedDraftCounts': { 'draft': string | number | Date; 'published': string | number | Date };
+  'blog.dashboard.publishedDraftCounts': { 'draft': string | number | Date; 'published': string | number | Date };
+  'blog-dashboard-unavailable'?: Record<string, never>;
+  'blog.dashboard.unavailable'?: Record<string, never>;
   'blog-detail-notFound'?: Record<string, never>;
   'blog.detail.notFound'?: Record<string, never>;
   'blog-detail-publishedAt': { 'date': string | number | Date };
@@ -3226,6 +3234,8 @@ export interface AppMessageArgs {
   'blog.moderation.unavailable'?: Record<string, never>;
   'blog-moderation-updated'?: Record<string, never>;
   'blog.moderation.updated'?: Record<string, never>;
+  'blog-moderation-updateError'?: Record<string, never>;
+  'blog.moderation.updateError'?: Record<string, never>;
   'blog-pagination-next'?: Record<string, never>;
   'blog.pagination.next'?: Record<string, never>;
   'blog-pagination-previous'?: Record<string, never>;
@@ -3246,6 +3256,10 @@ export interface AppMessageArgs {
   'blog.preview.expires': { 'at': string | number | Date };
   'blog-preview-expiresLabel'?: Record<string, never>;
   'blog.preview.expiresLabel'?: Record<string, never>;
+  'blog-preview-generateLink'?: Record<string, never>;
+  'blog.preview.generateLink'?: Record<string, never>;
+  'blog-preview-generating'?: Record<string, never>;
+  'blog.preview.generating'?: Record<string, never>;
   'blog-preview-lifetime'?: Record<string, never>;
   'blog.preview.lifetime'?: Record<string, never>;
   'blog-preview-lifetimeHours': { 'hours': string | number | Date };
@@ -5506,20 +5520,6 @@ export interface AppMessageArgs {
   'users.toast.update.error'?: Record<string, never>;
   'users-toast-update-success'?: Record<string, never>;
   'users.toast.update.success'?: Record<string, never>;
-  'blog-dashboard-posts'?: Record<string, never>;
-  'blog.dashboard.posts'?: Record<string, never>;
-  'blog-dashboard-loadingCounters'?: Record<string, never>;
-  'blog.dashboard.loadingCounters'?: Record<string, never>;
-  'blog-dashboard-unavailable'?: Record<string, never>;
-  'blog.dashboard.unavailable'?: Record<string, never>;
-  'blog-dashboard-publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
-  'blog.dashboard.publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
-  'blog-preview-generateLink'?: Record<string, never>;
-  'blog.preview.generateLink'?: Record<string, never>;
-  'blog-preview-generating'?: Record<string, never>;
-  'blog.preview.generating'?: Record<string, never>;
-  'blog-moderation-updateError'?: Record<string, never>;
-  'blog.moderation.updateError'?: Record<string, never>;
 }
 
 export interface AppMessages {
@@ -5855,6 +5855,14 @@ export interface AppMessages {
   'blog.categories.update': Record<string, never>;
   'blog-categories-updated': Record<string, never>;
   'blog.categories.updated': Record<string, never>;
+  'blog-dashboard-loadingCounters': Record<string, never>;
+  'blog.dashboard.loadingCounters': Record<string, never>;
+  'blog-dashboard-posts': Record<string, never>;
+  'blog.dashboard.posts': Record<string, never>;
+  'blog-dashboard-publishedDraftCounts': { 'draft': string | number | Date; 'published': string | number | Date };
+  'blog.dashboard.publishedDraftCounts': { 'draft': string | number | Date; 'published': string | number | Date };
+  'blog-dashboard-unavailable': Record<string, never>;
+  'blog.dashboard.unavailable': Record<string, never>;
   'blog-detail-notFound': Record<string, never>;
   'blog.detail.notFound': Record<string, never>;
   'blog-detail-publishedAt': { 'date': string | number | Date };
@@ -5987,6 +5995,8 @@ export interface AppMessages {
   'blog.moderation.unavailable': Record<string, never>;
   'blog-moderation-updated': Record<string, never>;
   'blog.moderation.updated': Record<string, never>;
+  'blog-moderation-updateError': Record<string, never>;
+  'blog.moderation.updateError': Record<string, never>;
   'blog-pagination-next': Record<string, never>;
   'blog.pagination.next': Record<string, never>;
   'blog-pagination-previous': Record<string, never>;
@@ -6007,6 +6017,10 @@ export interface AppMessages {
   'blog.preview.expires': { 'at': string | number | Date };
   'blog-preview-expiresLabel': Record<string, never>;
   'blog.preview.expiresLabel': Record<string, never>;
+  'blog-preview-generateLink': Record<string, never>;
+  'blog.preview.generateLink': Record<string, never>;
+  'blog-preview-generating': Record<string, never>;
+  'blog.preview.generating': Record<string, never>;
   'blog-preview-lifetime': Record<string, never>;
   'blog.preview.lifetime': Record<string, never>;
   'blog-preview-lifetimeHours': { 'hours': string | number | Date };
@@ -8267,20 +8281,6 @@ export interface AppMessages {
   'users.toast.update.error': Record<string, never>;
   'users-toast-update-success': Record<string, never>;
   'users.toast.update.success': Record<string, never>;
-  'blog-dashboard-posts': Record<string, never>;
-  'blog.dashboard.posts': Record<string, never>;
-  'blog-dashboard-loadingCounters': Record<string, never>;
-  'blog.dashboard.loadingCounters': Record<string, never>;
-  'blog-dashboard-unavailable': Record<string, never>;
-  'blog.dashboard.unavailable': Record<string, never>;
-  'blog-dashboard-publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
-  'blog.dashboard.publishedDraftCounts': { 'published': string | number | Date; 'draft': string | number | Date };
-  'blog-preview-generateLink': Record<string, never>;
-  'blog.preview.generateLink': Record<string, never>;
-  'blog-preview-generating': Record<string, never>;
-  'blog.preview.generating': Record<string, never>;
-  'blog-moderation-updateError': Record<string, never>;
-  'blog.moderation.updateError': Record<string, never>;
 }
 
 declare global {

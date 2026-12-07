@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const connectorSession = readFileSync(resolve(repoRoot, "crates/modules/rustok-iggy-connector/src/session.rs"), "utf8");
 const contractPath =
   "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-moving-window-scan-source.json";
 const serverContractPath =
@@ -253,9 +254,7 @@ for (const marker of [
   "self.cursors = candidate_cursors;",
   "pub struct IggyDlqDuplicateMovingWindowScanner<'a>",
   "pub async fn scan_cycle(",
-  ".poll_messages(",
-  "&PollingStrategy::offset(next_offset)",
-  "requested_count,\n                    false,",
+  ".poll_at(partition_id, next_offset, requested_count)",
   "pub enum IggyDlqDuplicateMovingWindowError",
 ]) {
   requireText("moving-window scan source", source, marker);
@@ -381,6 +380,17 @@ const requiredRemaining = new Set([
 for (const item of contract.remaining_work ?? []) requiredRemaining.delete(item);
 if (requiredRemaining.size > 0) {
   fail(`moving-window remaining work drift: ${[...requiredRemaining].join(", ")}`);
+}
+
+for (const marker of [
+  "ConsumerKind::Consumer",
+  "&PollingStrategy::offset(offset)",
+  "polled.partition_id != partition",
+  "polled.count as usize != polled.messages.len()",
+  "polled.count > count",
+  "auto_commit = false",
+]) {
+  requireText("connector cursorless polling", connectorSession, marker);
 }
 
 if (failures.length > 0) {

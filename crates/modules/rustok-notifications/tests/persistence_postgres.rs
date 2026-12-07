@@ -1,14 +1,25 @@
+use std::{sync::Arc, time::Duration};
+
+use async_trait::async_trait;
+use rustok_api::{PortActor, PortContext, PortErrorKind};
 use rustok_core::MigrationSource;
 use rustok_notifications::{
-    NotificationEventIntake, NotificationIntakeSource, NotificationOutboxIntakeOutcome,
-    NotificationOutboxIntakeResult, NotificationSourceEventRef, NotificationSourceSlug,
-    NotificationTypeKey, NotificationsModule, entities::source_inbox,
+    MentionEmailConsent, NotificationEventIntake, NotificationInboxStorefrontPort,
+    NotificationInboxStorefrontService, NotificationIntakeSource, NotificationOutboxIntakeOutcome,
+    NotificationOutboxIntakeResult, NotificationRecipientPolicy,
+    NotificationRecipientPolicyDecision, NotificationRecipientPolicyError,
+    NotificationRecipientPolicyRequest, NotificationSourceEventRef, NotificationSourceRegistry,
+    NotificationSourceSlug, NotificationTypeKey, NotificationsModule, SetMentionEmailConsent,
+    entities::source_inbox,
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait, PaginatorTrait,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
+
+#[path = "persistence_postgres/mention_email.rs"]
+mod mention_email;
 
 const DATABASE_ENV: &str = "NOTIFICATIONS_TEST_DATABASE_URL";
 
@@ -34,11 +45,15 @@ async fn notification_persistence_enforces_postgres_invariants()
         db.execute_unprepared(
             r#"
             CREATE TABLE tenants (
-                id UUID PRIMARY KEY
+                id UUID PRIMARY KEY,
+                is_active BOOLEAN NOT NULL DEFAULT TRUE
             );
             CREATE TABLE users (
                 id UUID PRIMARY KEY,
-                tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE
+                tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                status VARCHAR(32) NOT NULL DEFAULT 'active',
+                email VARCHAR(255) NOT NULL,
+                email_verified_at TIMESTAMPTZ
             );
             "#,
         )
@@ -55,6 +70,7 @@ async fn notification_persistence_enforces_postgres_invariants()
             "notification_fanout_jobs",
             "notification_fanout_items",
             "notification_preferences",
+            "notification_mention_email_enrollments",
             "notification_digest_jobs",
             "notification_digest_items",
             "notification_push_subscriptions",
@@ -69,10 +85,26 @@ async fn notification_persistence_enforces_postgres_invariants()
         let foreign_user = Uuid::new_v4();
         db.execute_unprepared(&format!(
             "INSERT INTO tenants (id) VALUES ('{tenant}'), ('{foreign_tenant}'); \
-             INSERT INTO users (id, tenant_id) VALUES \
-             ('{recipient}', '{tenant}'), ('{actor}', '{tenant}'), ('{foreign_user}', '{foreign_tenant}');"
+             INSERT INTO users (id, tenant_id, email) VALUES \
+             ('{recipient}', '{tenant}', 'recipient@example.test'), \
+             ('{actor}', '{tenant}', 'actor@example.test'), \
+             ('{foreign_user}', '{foreign_tenant}', 'foreign@example.test');"
         ))
         .await?;
+
+        assert!(db.execute_unprepared(&format!(
+            "INSERT INTO notification_mention_email_enrollments (tenant_id, recipient_id, revision) \
+             VALUES ('{tenant}', '{foreign_user}', 1)"
+        )).await.is_err(), "mention email enrollment must reject a foreign-tenant recipient");
+        assert!(db.execute_unprepared(&format!(
+            "INSERT INTO notification_mention_email_enrollments (tenant_id, recipient_id, revision) \
+             VALUES ('{tenant}', '{recipient}', 0)"
+        )).await.is_err(), "mention email enrollment must reject a zero revision");
+
+        let other_db = connect(&database_url).await?;
+        other_db.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#)).await?;
+        check_mention_email_consent(&db, other_db.clone(), tenant, recipient).await?;
+        mention_email::check(&db, &other_db, tenant, recipient).await?;
 
         let notification_id = Uuid::new_v4();
         let source_event = Uuid::new_v4();
@@ -234,6 +266,81 @@ async fn notification_persistence_enforces_postgres_invariants()
         .await;
     result?;
     cleanup?;
+    Ok(())
+}
+
+struct UnusedRecipientPolicy;
+
+#[async_trait]
+impl NotificationRecipientPolicy for UnusedRecipientPolicy {
+    async fn evaluate(
+        &self,
+        _: NotificationRecipientPolicyRequest,
+    ) -> Result<NotificationRecipientPolicyDecision, NotificationRecipientPolicyError> {
+        panic!("enrollment must stay local to the Notifications owner");
+    }
+}
+
+async fn check_mention_email_consent(
+    db: &DatabaseConnection,
+    other_db: DatabaseConnection,
+    tenant: Uuid,
+    recipient: Uuid,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let storefront = |db| {
+        NotificationInboxStorefrontService::new(
+            db,
+            Arc::new(NotificationSourceRegistry::default()),
+            Arc::new(UnusedRecipientPolicy),
+        )
+    };
+    let first = storefront(db.clone());
+    let other = storefront(other_db);
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(recipient.to_string()),
+        "en",
+        "mention-email-postgres-test",
+    )
+    .with_deadline(Duration::from_secs(5))
+    .with_idempotency_key("mention-email-consent");
+    let enable = SetMentionEmailConsent {
+        enabled: true,
+        expected_revision: 0,
+    };
+    let (first_result, other_result) = tokio::join!(
+        first.set_mention_email_consent(context.clone(), enable),
+        other.set_mention_email_consent(context.clone(), enable),
+    );
+    let (accepted, rejected) = match (first_result, other_result) {
+        (Ok(value), Err(error)) | (Err(error), Ok(value)) => (value, error),
+        results => panic!("one connection must win the first enrollment: {results:?}"),
+    };
+    assert_eq!(
+        accepted,
+        MentionEmailConsent {
+            enabled: true,
+            revision: 1
+        }
+    );
+    assert_eq!(rejected.kind, PortErrorKind::Conflict);
+    let revoked = other
+        .set_mention_email_consent(
+            context.clone(),
+            SetMentionEmailConsent {
+                enabled: false,
+                expected_revision: 1,
+            },
+        )
+        .await?;
+    assert_eq!(
+        revoked,
+        MentionEmailConsent {
+            enabled: false,
+            revision: 2
+        }
+    );
+    assert_eq!(first.mention_email_consent(context).await?, revoked);
     Ok(())
 }
 

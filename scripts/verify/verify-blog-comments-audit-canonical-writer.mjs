@@ -133,20 +133,22 @@ hasAll(outboxLib, [
 ], 'outbox public exports');
 
 hasAll(writer, [
-  'pub struct RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter',
+  'pub struct CommentsScheduleAuditEventWriter',
   'impl CommentsTcpDelegationScheduleAuditCanonicalWriter',
   'BlogCommentsDelegationScheduleAuditEvent::ReplacementSucceeded',
   'publication.idempotency_key()',
   'publication.control_plane_tenant_id()',
   'Some(publication.actor_id())',
-  'OutboxEventWriter::publish_contract_once_direct_in_tx_with_envelope_id',
+  'ContractEventEnvelope::new_with_envelope_id',
+  '.publish_contract_once_in_tx(transaction, envelope)',
   'ContractEventWriteOnceError::Conflict',
   'ContractEventWriteOnceError::Unavailable',
   'maps_the_exact_bounded_audit_fact_into_the_registered_event',
-  'maps_closed_outbox_errors_without_infrastructure_details',
+  'maps_closed_event_errors_without_infrastructure_details',
 ], 'Blog canonical writer adapter');
 
 hasNone(writer, [
+  'OutboxEventWriter',
   'OutboxTransport::new',
   'OutboxRelay::new',
   'tokio::spawn(',
@@ -166,7 +168,7 @@ hasAll(publication, [
 hasAll(runtime, [
   'mod keyring_schedule_audit_canonical_writer',
   'comments_provider_runtime_keyring_schedule_audit_canonical_writer.rs',
-  'RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter',
+  'CommentsScheduleAuditEventWriter',
 ], 'server runtime export');
 
 hasAll(outboxTest, [

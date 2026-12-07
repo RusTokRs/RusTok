@@ -259,9 +259,9 @@ mod tests {
         struct CancellationMarker(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for CancellationMarker {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -341,9 +341,9 @@ mod tests {
         struct CancellationMarker(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for CancellationMarker {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 

@@ -4,6 +4,8 @@ This crate owns transport-neutral delivery handling for queued module builds.
 `IggyModuleBuildDeliverySource` is the production external adapter for the
 dedicated `module-build` topic. It owns one persistent consumer-group cursor
 and commits an offset only after the owner persists a terminal result.
+The result event uses the Events publisher selected for the shared owner
+database and commits in the same transaction as that result.
 Before invoking the remote worker, the dispatcher obtains the owner-issued
 durable build claim. A duplicate delivery that finds a live claim elsewhere is
 acknowledged without starting another worker; only the claim holder can persist

@@ -35,6 +35,7 @@ members = [
 # policy, so this section is required for the extracted repository to build at all.
 [workspace.lints.cargo]
 unused_workspace_dependencies = "allow"
+unused_dependencies = "allow"
 
 [workspace.lints.clippy]
 dbg_macro = "deny"

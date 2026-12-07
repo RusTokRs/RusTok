@@ -271,7 +271,7 @@ const MODERATE_BLOG_COMMENT_MUTATION: &str = "moderateComment BlogCommentModerat
 function nativeAdapterSource({ nativeGraphqlLeak = false } = {}) {
   return `
 use rustok_api::{AuthContext, HostRuntimeContext, Permission, TenantContext};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_blog::{CommentService, PostService};
 use rustok_core::security_context_from_access_token;
 ${nativeGraphqlLeak ? "use rustok_graphql::GraphqlRequest;" : ""}

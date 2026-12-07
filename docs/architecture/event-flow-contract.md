@@ -21,6 +21,12 @@ operation to updating downstream read-side state.
 3. Consumers use stable event identity to apply effects and acknowledge
    completed work. Projections can lag behind the owner transaction.
 
+An independently hosted writer sharing the same database resolves its publisher
+through Events. An incomplete journal binding blocks publication during cutover.
+The module build dispatcher and installer commands use this resolution for their
+outgoing events. The Blog Comments audit handoff uses the host-injected
+publisher and preserves the audit request UUID and source transaction.
+
 ## Sources of truth
 
 - `rustok-events` owns typed envelopes, payload schemas and validation.

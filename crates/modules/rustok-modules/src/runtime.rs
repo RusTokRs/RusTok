@@ -1404,7 +1404,7 @@ mod tests {
         impl ArtifactExecutionLeaseGuard for CheckBudget {
             fn is_live(&self) -> bool {
                 self.0
-                    .fetch_update(
+                    .try_update(
                         std::sync::atomic::Ordering::SeqCst,
                         std::sync::atomic::Ordering::SeqCst,
                         |remaining| remaining.checked_sub(1),

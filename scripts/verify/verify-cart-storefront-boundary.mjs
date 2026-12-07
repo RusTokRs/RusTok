@@ -287,7 +287,7 @@ assertContains(
 );
 assertContains(
   nativeHandlers,
-  "shared_get::<rustok_outbox::TransactionalEventBus>",
+  "shared_get::<rustok_core::events::TransactionalEventBus>",
   `${files.nativeServerAdapter}: native server adapter must resolve shared transactional event bus`,
 );
 assertNotContains(

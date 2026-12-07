@@ -145,7 +145,7 @@
     "provider_host_source": "crates/modules/rustok-product/src/bin/service.rs",
     "provider_host_binary": "rustok-product-catalog-service",
     "provider_host_owner_service": "CatalogService",
-    "provider_host_event_transport": "OutboxTransport",
+    "provider_host_event_transport": "Events database publisher",
     "provider_host_database": "postgresql",
     "provider_host_transport_security": "tls_or_explicit_loopback",
     "provider_host_authenticator": "ProductCatalogGrpcBearerInterceptor",
@@ -154,8 +154,8 @@
     "provider_host_schema_preflight_tables": [
       "products",
       "product_variants",
-      "sys_events",
-      "product_attached_localized_values"
+      "product_attached_localized_values",
+      "product_index_refresh_causes"
     ],
     "provider_host_schema_preflight_order": "after_connect_before_owner_and_listener",
     "provider_host_command_schema_preflight_tables": ["owner_operation_receipts"],

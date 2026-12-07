@@ -141,7 +141,8 @@ fn normalize_rate_limit_config(mut config: RateLimitConfig) -> RateLimitConfig {
             .clamp(MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW);
         // Redis expiry has millisecond precision. Round up once for both
         // backends so switching storage cannot shorten the configured window.
-        let millis = bounded.as_millis() + u128::from(bounded.subsec_nanos() % 1_000_000 != 0);
+        let millis =
+            bounded.as_millis() + u128::from(!bounded.subsec_nanos().is_multiple_of(1_000_000));
         let normalized = Duration::from_millis(millis as u64);
         if normalized != config.window {
             tracing::warn!(

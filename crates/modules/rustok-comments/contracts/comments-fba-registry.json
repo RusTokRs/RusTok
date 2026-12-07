@@ -120,28 +120,28 @@
     {
       "type": "comment.created",
       "owner": "comments",
-      "publication": "rustok_outbox::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     },
     {
       "type": "comment.updated",
       "owner": "comments",
-      "publication": "rustok_outbox::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     },
     {
       "type": "comment.status_changed",
       "owner": "comments",
-      "publication": "rustok_outbox::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     },
     {
       "type": "comment.deleted",
       "owner": "comments",
-      "publication": "rustok_outbox::TransactionalEventBus::publish_in_tx",
+      "publication": "rustok_core::events::TransactionalEventBus::publish_in_tx",
       "consumer": "blog",
       "projection_status": "implemented_static_only"
     }

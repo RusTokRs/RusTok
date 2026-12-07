@@ -7,7 +7,8 @@ use crate::core::{
     build_catalog_facet_filters_view_model, build_catalog_rail_view_model, build_fetch_request,
     build_product_catalog_rail_labels, build_selected_product_empty_view_model,
     build_selected_product_view_model, build_shell_view_model, build_transport_error_dom_evidence,
-    catalog_page_href, catalog_page_targets, parse_catalog_page, resolve_route_segment,
+    catalog_page_href, catalog_page_targets, catalog_pagination_labels, parse_catalog_page,
+    resolve_route_segment,
 };
 use crate::model::{ProductDetail, ProductList, StorefrontProductsData};
 use crate::transport;
@@ -542,31 +543,32 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
     );
 
     let (previous, next) = catalog_page_targets(
-        catalog.page, catalog.per_page, catalog.total, catalog.has_next, catalog.items.is_empty(),
+        catalog.page,
+        catalog.per_page,
+        catalog.total,
+        catalog.has_next,
+        catalog.items.is_empty(),
     );
-    let previous = previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
+    let previous =
+        previous.map(|target| catalog_page_href(&route_context, &module_route_base, target));
     let next = next.map(|target| catalog_page_href(&route_context, &module_route_base, target));
-    let message = |key, fallback| crate::i18n::t(locale.as_deref(), key, fallback);
+    let pagination = catalog_pagination_labels(locale.as_deref());
 
     if view_model.show_empty_state {
-        let first_label = message("product-list-firstPage", "Back to the first page");
         let empty_message = if previous.is_some() {
-            message("product-list-pageEmpty", "No products on this page.")
+            pagination.empty_page
         } else {
             view_model.empty_message
         };
         return view! {
             <article class="space-y-2 rounded-3xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                 <p>{empty_message}</p>
-                {previous.map(|href| view! { <a class="underline" href=href>{first_label}</a> })}
+                {previous.map(|href| view! { <a class="underline" href=href>{pagination.first_page}</a> })}
             </article>
         }.into_any();
     }
 
     let has_links = previous.is_some() || next.is_some();
-    let previous_label = message("product-list-previousPage", "Previous page");
-    let next_label = message("product-list-nextPage", "Next page");
-    let pagination_label = message("product-list-pagination", "Catalog pages");
     let open_label = view_model.open_label.clone();
     let price_missing_label = view_model.price_missing_label.clone();
     let is_ru = locale.as_deref() == Some("ru");
@@ -641,10 +643,10 @@ fn CatalogRail(catalog: ProductList) -> impl IntoView {
                 }).collect_view()}
             </div>
             {has_links.then(|| view! {
-                <nav aria-label=pagination_label class="flex items-center gap-4 text-sm">
-                    {previous.map(|href| view! { <a class="underline" href=href rel="prev">{previous_label}</a> })}
+                <nav aria-label=pagination.navigation class="flex items-center gap-4 text-sm">
+                    {previous.map(|href| view! { <a class="underline" href=href rel="prev">{pagination.previous_page}</a> })}
                     <span>{catalog.page}</span>
-                    {next.map(|href| view! { <a class="underline" href=href rel="next">{next_label}</a> })}
+                    {next.map(|href| view! { <a class="underline" href=href rel="next">{pagination.next_page}</a> })}
                 </nav>
             })}
         </div>

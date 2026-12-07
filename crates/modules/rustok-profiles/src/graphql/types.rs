@@ -9,9 +9,9 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
-    ProfileImagePresentation, ProfileMediaSlot, ProfileRecord,
-    ProfileStatus, ProfileSummary, ProfileVisibility, UpsertProfileInput,
-    profile_image_presentation, validate_profile_media_asset,
+    ProfileImagePresentation, ProfileMediaSlot, ProfileRecord, ProfileStatus, ProfileSummary,
+    ProfileVisibility, UpsertProfileInput, profile_image_presentation,
+    validate_profile_media_asset,
 };
 
 const PROFILE_MEDIA_PRESENTATION_DEADLINE: Duration = Duration::from_secs(2);

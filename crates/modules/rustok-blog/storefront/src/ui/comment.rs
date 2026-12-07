@@ -41,7 +41,7 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
                 parent_comment_id.as_deref(),
                 &content,
             )?;
-            set_submission_identity.set_untracked(identity);
+            *set_submission_identity.write_untracked() = identity;
             let request = crate::core::discussion::prepare_comment(
                 &post_id,
                 &content_locale,
@@ -59,7 +59,7 @@ pub fn BlogDiscussion(props: crate::model::BlogDiscussionProps) -> impl IntoView
         if !submit.pending().get() && matches!(submit.value().get(), Some(Ok(()))) {
             let mut identity = submission_identity.get_untracked();
             identity.acknowledge();
-            set_submission_identity.set_untracked(identity);
+            *set_submission_identity.write_untracked() = identity;
             set_parent.set(None);
         }
     });

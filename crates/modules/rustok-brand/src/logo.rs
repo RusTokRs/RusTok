@@ -18,7 +18,10 @@ pub fn brand_logo_public_url(
         return None;
     }
     let url = descriptor.normalized_public_url()?;
-    if url.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace() || byte == b'\\') {
+    if url
+        .bytes()
+        .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace() || byte == b'\\')
+    {
         return None;
     }
     if url.starts_with('/') {

@@ -188,7 +188,7 @@ impl ExecutionAuthority {
                 .ok_or_else(invalid)?;
             Some(
                 CapturedArtifactRequestScope::capture(tenant_id, actor_id)
-                    .ok_or_else(|| ArtifactBindingDispatchError::AdmissionMismatch)?,
+                    .ok_or(ArtifactBindingDispatchError::AdmissionMismatch)?,
             )
         } else {
             None

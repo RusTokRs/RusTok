@@ -103,7 +103,7 @@ impl CommerceOrderReadRuntime {
 
     pub fn in_process(
         db: DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
     ) -> Self {
         Self::new(in_process_order_read_port(db, event_bus))
     }
@@ -283,7 +283,7 @@ pub(crate) fn fulfillment_read_call_context_for_current_graphql_scope()
 
 pub(crate) fn order_read_runtime_for_current_graphql_scope(
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> CommerceOrderReadRuntime {
     CURRENT_COMMERCE_ORDER_READ_RUNTIME
         .try_with(Clone::clone)
@@ -314,7 +314,7 @@ pub(crate) fn payment_read_call_context_for_current_graphql_scope()
 
 pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> ProductCatalogReadRuntime {
     CURRENT_COMMERCE_PRODUCT_CATALOG_READ_RUNTIME
         .try_with(Clone::clone)
@@ -335,7 +335,7 @@ pub(crate) fn product_catalog_read_runtime_for_current_graphql_scope(
 
 pub(crate) fn product_catalog_command_runtime_for_current_graphql_scope(
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> ProductCatalogCommandRuntime {
     CURRENT_COMMERCE_PRODUCT_CATALOG_COMMAND_RUNTIME
         .try_with(Clone::clone)
@@ -587,7 +587,7 @@ pub(crate) fn fulfillment_command_runtime_from_context(
         });
     // Order shipment status follows fulfillment truth. Without an event bus in the request scope
     // the projection is skipped and the manual order commands stay the fallback.
-    match ctx.data_opt::<rustok_outbox::TransactionalEventBus>() {
+    match ctx.data_opt::<rustok_core::events::TransactionalEventBus>() {
         Some(event_bus) => runtime
             .with_shipment_projection(crate::OrderShipmentProjector::new(db, event_bus.clone())),
         None => runtime,
@@ -606,7 +606,7 @@ pub(crate) fn shipping_option_admin_command_runtime_from_context(
 pub(crate) fn order_admin_command_runtime_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderAdminCommandRuntime {
     let fulfillment_provider_registry = ctx
         .data_opt::<CommerceGraphqlRuntimeData>()
@@ -646,7 +646,7 @@ pub(crate) fn order_admin_command_runtime_from_context(
 pub(crate) fn order_post_order_command_runtime_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> OrderPostOrderCommandRuntime {
     ctx.data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::order_post_order_command_runtime)
@@ -695,7 +695,7 @@ pub(crate) fn fulfillment_orchestration_from_context(
 pub(crate) fn return_decision_owner_orchestration_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::ReturnDecisionOwnerOrchestrationService {
     let service = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnDecisionOwnerOrchestrationService::new(
@@ -722,7 +722,7 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
 pub(crate) fn order_change_orchestration_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::OrderChangeOrchestrationService {
     let service = match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::OrderChangeOrchestrationService::from_order_ports(
@@ -739,7 +739,7 @@ pub(crate) fn order_change_orchestration_from_context(
 pub(crate) fn return_completion_orchestration_from_context(
     ctx: &Context<'_>,
     db: DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
 ) -> crate::ReturnCompletionOrchestrationService {
     match ctx.data_opt::<CommerceGraphqlRuntimeData>() {
         Some(runtime) => crate::ReturnCompletionOrchestrationService::new(

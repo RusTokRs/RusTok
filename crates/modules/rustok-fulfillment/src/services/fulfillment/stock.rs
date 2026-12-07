@@ -64,7 +64,7 @@ impl FulfillmentService {
         txn: DatabaseTransaction,
         tenant_id: Uuid,
         fulfillment_id: Uuid,
-        receipt: Option<rustok_outbox::idempotency::Lease>,
+        receipt: Option<rustok_outbox_storage::idempotency::Lease>,
         budget: Option<(&PortContext, std::time::Instant)>,
     ) -> FulfillmentResult<FulfillmentResponse> {
         let fulfillment = self
@@ -74,7 +74,7 @@ impl FulfillmentService {
             .build_fulfillment_response(&txn, tenant_id, fulfillment)
             .await?;
         if let Some(receipt) = receipt {
-            rustok_outbox::idempotency::complete(&txn, receipt, &response).await?;
+            rustok_outbox_storage::idempotency::complete(&txn, receipt, &response).await?;
         }
         if let Some((context, started)) = budget {
             crate::shipment_stock::remaining_stock_context(context, started)

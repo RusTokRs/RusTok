@@ -2738,7 +2738,9 @@ mod tests {
                 .add_service(read_service)
                 .add_service(command_service)
                 .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
-                    let _ = shutdown_rx.await;
+                    if shutdown_rx.await.is_err() {
+                        // Shutdown sender dropped before explicit signal.
+                    }
                 })
                 .await
                 .unwrap();

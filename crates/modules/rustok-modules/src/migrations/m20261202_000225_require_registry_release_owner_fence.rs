@@ -167,9 +167,7 @@ impl MigrationTrait for Migration {
 mod tests {
     use super::*;
     use crate::ModuleInstallationScope;
-    use sea_orm::{
-        Database, DatabaseConnection, DatabaseTransaction, DbBackend, Statement, TransactionTrait,
-    };
+    use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, DbBackend, Statement};
     use uuid::Uuid;
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {

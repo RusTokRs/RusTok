@@ -33,7 +33,7 @@ async fn create_profile(
     display_name: &str,
     visibility: ProfileVisibility,
 ) {
-    let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
+    let event_bus = rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
     let mutations = rustok_profiles::ProfileMutationService::new(db, &event_bus);

@@ -28,7 +28,7 @@ ssr = [
   "dep:rustok-channel",
   "dep:rustok-product",
   "dep:rustok-pricing",
-  "dep:rustok-outbox",
+  "dep:rustok-core",
   "dep:tokio",
   "rustok-api/server",
 ]
@@ -52,7 +52,7 @@ rustok-ui-transport.workspace = true
 rustok-channel = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing.workspace = true
 serde = { workspace = true, features = ["derive"] }

@@ -13,7 +13,11 @@
 ## Integration
 
 - Transactional event publication through the host-selected Events writer;
-- Optional Iggy Index consumption with durable Index or DLQ receipts;
+- The optional Index worker uses the Iggy broker configured by Events and
+  requires a durable Index or DLQ result before acknowledging delivery.
+  Standalone Iggy uses those owner receipts and broker offsets. The transitional
+  `outbox_iggy` route also records the source-row acknowledgement for Outbox
+  retention;
 - Neutral read/write ports consumed by GraphQL, Profiles, and Notifications.
 
 ## Verification

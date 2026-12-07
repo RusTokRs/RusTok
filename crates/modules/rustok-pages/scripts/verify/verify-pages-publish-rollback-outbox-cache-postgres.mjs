@@ -21,7 +21,7 @@ const reviewedPublish = read(
   "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
 );
 const rollback = read("crates/modules/rustok-pages/src/services/page/rollback.rs");
-const transactionalBus = read("crates/libs/rustok-outbox-storage/src/transactional.rs");
+const transactionalBus = read("crates/libs/rustok-core/src/events/transactional.rs");
 const outboxTransport = read("crates/libs/rustok-outbox-storage/src/transport.rs");
 const outboxEntity = read("crates/libs/rustok-outbox-storage/src/entity.rs");
 const cacheOwner = read("crates/modules/rustok-pages/src/cache_invalidation.rs");
@@ -244,7 +244,7 @@ const publishOwner = sliceBetween(
 requireOrder(
   publishOwner,
   [
-    "let txn = self.db.begin().await?;",
+    "let txn = self.begin_page_write_transaction().await?;",
     "DomainEvent::NodePublished",
     "insert_publish_operation_in_tx(",
     "txn.commit().await?;",
@@ -264,7 +264,7 @@ const rollbackOwner = sliceBetween(
 requireOrder(
   rollbackOwner,
   [
-    "let txn = self.db.begin().await?;",
+    "let txn = self.begin_page_write_transaction().await?;",
     "DomainEvent::NodePublished",
     "insert_rollback_operation_in_tx(",
     "txn.commit().await?;",
@@ -278,7 +278,7 @@ for (const forbidden of ["CacheService", "PagesCacheReadRuntime", "page_cache_na
 for (const marker of [
   "pub async fn publish_in_tx_with_envelope_id",
   "let envelope_id = envelope.id;",
-  "outbox.write_to_outbox(txn, envelope).await?;",
+  "transport.write_root_in_transaction(txn, envelope).await?;",
   "Ok(envelope_id)",
 ]) {
   requireText(transactionalBus, marker, "transactional event bus");
@@ -286,7 +286,8 @@ for (const marker of [
 for (const marker of [
   "pub async fn write_to_outbox",
   "Self::write_envelope_in_tx(txn, envelope).await",
-  "entity::Entity::insert(Self::model_from_envelope(envelope)?)",
+  "insert_exact_event(txn, active).await",
+  "entity::Entity::insert(active)",
 ]) {
   requireText(outboxTransport, marker, "outbox transport");
 }

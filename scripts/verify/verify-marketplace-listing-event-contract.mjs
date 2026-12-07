@@ -8,7 +8,7 @@ const files = {
   listing: "crates/libs/rustok-events/src/marketplace_listing.rs",
   exports: "crates/libs/rustok-events/src/lib.rs",
   coreTransport: "crates/libs/rustok-core/src/events/transport.rs",
-  outboxBus: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  eventBus: "crates/libs/rustok-core/src/events/transactional.rs",
   outboxTransport: "crates/libs/rustok-outbox-storage/src/transport.rs",
   outboxRelay: "crates/modules/rustok-outbox/src/relay.rs",
   iggySerializer: "crates/modules/rustok-iggy/src/serialization.rs",
@@ -124,8 +124,8 @@ for (const marker of [
   "pub async fn publish_contract_in_tx",
   "E: EventContract",
   "ContractEventEnvelope::new",
-  "write_contract_to_outbox",
-]) requireMarker(sources.outboxBus, marker, files.outboxBus);
+  "write_contract_envelope_in_tx",
+]) requireMarker(sources.eventBus, marker, files.eventBus);
 requireMarker(
   sources.outboxTransport,
   "pub async fn write_contract_to_outbox",
@@ -205,8 +205,8 @@ for (const forbidden of [
   "LegacySuspensionSnapshot",
 ]) forbidMarker(sources.ownerEvents, forbidden, files.ownerEvents);
 
-forbidMarker(sources.outboxBus, "event_type: String", files.outboxBus);
-forbidMarker(sources.outboxBus, "payload: serde_json::Value", files.outboxBus);
+forbidMarker(sources.eventBus, "event_type: String", files.eventBus);
+forbidMarker(sources.eventBus, "payload: serde_json::Value", files.eventBus);
 
 for (const marker of [
   "listing_event_family_has_nine_registered_versioned_contracts",

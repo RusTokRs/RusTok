@@ -361,13 +361,13 @@ pub async fn start_rbac_invalidation_generation_watchdog(ctx: &ServerRuntimeCont
             let Some(result) = await_worker_startup_or_stop(&stop, task).await else {
                 return Ok(());
             };
-            if let Err(error) = result {
-                if !error.is_cancelled() {
-                    tracing::warn!(
-                        ?error,
-                        "Old RBAC generation watchdog failed while being replaced"
-                    );
-                }
+            if let Err(error) = result
+                && !error.is_cancelled()
+            {
+                tracing::warn!(
+                    ?error,
+                    "Old RBAC generation watchdog failed while being replaced"
+                );
             }
         }
     }

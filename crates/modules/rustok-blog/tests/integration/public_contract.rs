@@ -4,11 +4,11 @@ use async_trait::async_trait;
 use rustok_blog::BlogError;
 use rustok_blog::dto::{CreatePostInput, PostListQuery};
 use rustok_blog::state_machine::BlogPostStatus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{
     DomainEvent, EventTransport, MemoryTransport, ReliabilityLevel, SecurityContext, UserRole,
 };
 use rustok_events::EventEnvelope;
-use rustok_outbox::TransactionalEventBus;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 

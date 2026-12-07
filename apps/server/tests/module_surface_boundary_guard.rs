@@ -8,6 +8,12 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn source(relative: &str) -> String {
+    let path = repo_root().join(relative);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+}
+
 #[test]
 fn optional_module_transport_shims_do_not_live_in_server() {
     let root = repo_root().join("apps/server/src");

@@ -103,7 +103,7 @@ fn validated_cors_origin(configured: &str) -> Option<HeaderValue> {
 /// 1. `RUSTOK_CORS_ALLOWED_ORIGINS` (comma-separated explicit origins)
 /// 2. Explicit settings origins, if supplied.
 /// 3. In development ONLY, `RUSTOK_HOST` or `APP_HOST` (local server host).
-/// Production bind addresses are not proof of a browser origin's authorization.
+///    Production bind addresses are not proof of a browser origin's authorization.
 pub fn resolve_cors_allowed_origins_from_env() -> Option<Vec<String>> {
     resolve_cors_allowed_origins(None)
 }

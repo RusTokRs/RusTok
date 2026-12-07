@@ -268,10 +268,7 @@ async fn resolver_is_fail_closed_and_requires_matching_read_context() {
     )
     .expect("non-matching role must be an ordinary audience denial");
     assert!(!role_mismatch.allowed);
-    assert_eq!(
-        role_mismatch.reason,
-        ForumAudienceDecisionReason::NoMatch
-    );
+    assert_eq!(role_mismatch.reason, ForumAudienceDecisionReason::NoMatch);
 
     assert!(matches!(
         ForumAudienceFactsResolver::default()

@@ -359,7 +359,12 @@ mod tests {
         let product = uuid::Uuid::new_v4().to_string();
         let mut session = BuyerCartSession::empty();
         assert!(matches!(
-            session.plan_add(product.clone(), sku.clone(), context.clone(), Some("en".into())),
+            session.plan_add(
+                product.clone(),
+                sku.clone(),
+                context.clone(),
+                Some("en".into())
+            ),
             Ok(BuyerCartPlan::Create(_))
         ));
         session.fail(BuyerCartError::Unconfirmed);
@@ -367,11 +372,20 @@ mod tests {
         assert!(!session.can_inspect());
         assert!(
             session
-                .plan_add(product.clone(), sku.clone(), context.clone(), Some("en".into()))
+                .plan_add(
+                    product.clone(),
+                    sku.clone(),
+                    context.clone(),
+                    Some("en".into())
+                )
                 .is_err()
         );
         let session = BuyerCartSession::restoring(Some(uuid::Uuid::new_v4().to_string()));
-        assert!(session.plan_add(product, sku, context, Some("en".into())).is_err());
+        assert!(
+            session
+                .plan_add(product, sku, context, Some("en".into()))
+                .is_err()
+        );
         assert!(
             BuyerCartSession::restoring(Some(String::new()))
                 .restore_id()

@@ -103,14 +103,14 @@ impl RealmTransition {
         #[cfg(target_arch = "wasm32")]
         {
             use leptos::wasm_bindgen::JsValue;
-            if let Some(window) = web_sys::window() {
-                if let Err(error) = js_sys::Reflect::set(
+            if let Some(window) = web_sys::window()
+                && let Err(error) = js_sys::Reflect::set(
                     window.as_ref(),
                     &JsValue::from_str(REALM_TRANSITION_KEY),
                     &JsValue::from_str("poisoned"),
-                ) {
-                    tracing::debug!(?error, "failed to poison transition key");
-                }
+                )
+            {
+                tracing::debug!(?error, "failed to poison transition key");
             }
         }
         self.released = true;

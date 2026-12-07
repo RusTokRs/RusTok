@@ -44,7 +44,7 @@ pub(super) async fn require_forum_module_enabled(
 pub(super) fn runtime() -> Result<
     (
         rustok_api::HostRuntimeContext,
-        rustok_outbox::TransactionalEventBus,
+        rustok_core::events::TransactionalEventBus,
     ),
     ServerFnError,
 > {
@@ -52,7 +52,7 @@ pub(super) fn runtime() -> Result<
 
     let host = expect_context::<rustok_api::HostRuntimeContext>();
     let event_bus = host
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(|| {
             ServerFnError::new("Forum admin requires TransactionalEventBus in host runtime context")
         })?;

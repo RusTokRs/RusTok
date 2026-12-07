@@ -1,8 +1,8 @@
 //! Shared derived-state effects of a reply crossing the public-status boundary.
 //! Callers hold the category/topic/solution locks and persist the new status first.
 
-use rustok_events::DomainEvent;
 use rustok_core::events::TransactionalEventBus;
+use rustok_events::DomainEvent;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use uuid::Uuid;
 

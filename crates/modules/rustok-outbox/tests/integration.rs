@@ -190,7 +190,10 @@ async fn assert_event_envelope_integrity(db: &DatabaseConnection) -> TestResult<
     );
     let consumer = rustok_outbox::OutboxConsumer::new(db.clone());
     consumer
-        .register_required_event_types("integrity.consumer", std::slice::from_ref(&before.event_type))
+        .register_required_event_types(
+            "integrity.consumer",
+            std::slice::from_ref(&before.event_type),
+        )
         .await?;
     let relay = OutboxRelay::new(db.clone(), Arc::new(MockTransport::default()));
     assert_eq!(relay.process_pending_once(None).await?, 1);

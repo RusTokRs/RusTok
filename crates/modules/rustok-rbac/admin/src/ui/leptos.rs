@@ -138,7 +138,7 @@ pub fn RbacAdmin() -> impl IntoView {
                                     token=role_token
                                     tenant=role_tenant
                                     can_manage_roles=can_manage_roles
-                                    on_mutated=on_mutated.clone()
+                                    on_mutated=on_mutated
                                 />
 
                                 <RbacPermissionsGridSection rows=permission_rows locale=loc.clone() />
@@ -211,34 +211,35 @@ fn RbacRolesGridSection(
     });
 
     let create_label = t(loc_str, "rbac.roles.create", "Create role");
-    let edit_label = t(loc_str, "rbac.roles.edit", "Edit");
-    let save_label = t(loc_str, "rbac.roles.save", "Save role");
-    let cancel_label = t(loc_str, "rbac.roles.cancel", "Cancel");
-    let delete_label = t(loc_str, "rbac.roles.delete", "Delete");
-    let edit_title = t(loc_str, "rbac.roles.editTitle", "Edit role");
+    let edit_label = StoredValue::new(t(loc_str, "rbac.roles.edit", "Edit"));
+    let save_label = StoredValue::new(t(loc_str, "rbac.roles.save", "Save role"));
+    let cancel_label = StoredValue::new(t(loc_str, "rbac.roles.cancel", "Cancel"));
+    let delete_label = StoredValue::new(t(loc_str, "rbac.roles.delete", "Delete"));
+    let edit_title = StoredValue::new(t(loc_str, "rbac.roles.editTitle", "Edit role"));
     let roles_title = t(loc_str, "rbac.roles.title", "Roles");
-    let name_label = t(loc_str, "rbac.roles.form.name", "Name");
-    let slug_label = t(loc_str, "rbac.roles.form.slug", "Slug");
-    let description_label = t(loc_str, "rbac.roles.form.description", "Description");
-    let permissions_label = t(loc_str, "rbac.roles.form.permissions", "Permissions");
-    let permissions_help = t(
+    let name_label = StoredValue::new(t(loc_str, "rbac.roles.form.name", "Name"));
+    let slug_label = StoredValue::new(t(loc_str, "rbac.roles.form.slug", "Slug"));
+    let description_label =
+        StoredValue::new(t(loc_str, "rbac.roles.form.description", "Description"));
+    let permissions_label =
+        StoredValue::new(t(loc_str, "rbac.roles.form.permissions", "Permissions"));
+    let permissions_help = StoredValue::new(t(
         loc_str,
         "rbac.roles.form.permissionsHelp",
         "One permission per line; commas and semicolons are also accepted. Disabled modules never activate their grants.",
-    );
-    let super_admin_help = t(
+    ));
+    let super_admin_help = StoredValue::new(t(
         loc_str,
         "rbac.roles.superAdminPermissions",
         "super_admin permissions are immutable.",
-    );
-    let delete_help = t(
+    ));
+    let delete_help = StoredValue::new(t(
         loc_str,
         "rbac.roles.deleteHelp",
         "A role cannot be deleted while assigned to users. This operation cannot be undone.",
-    );
-    let delete_confirm = t(loc_str, "rbac.roles.deleteConfirm", "Confirm delete");
-    let create_title = create_label.clone();
-    let edit_title_for_form = edit_title.clone();
+    ));
+    let delete_confirm = StoredValue::new(t(loc_str, "rbac.roles.deleteConfirm", "Confirm delete"));
+    let create_title = StoredValue::new(create_label.clone());
 
     let open_create = Callback::new(move |_| {
         set_editing_role.set(None);
@@ -271,7 +272,7 @@ fn RbacRolesGridSection(
     let token_for_save = token.clone();
     let tenant_for_save = tenant.clone();
     let locale_for_save = locale.clone();
-    let on_mutated_after_save = on_mutated.clone();
+    let on_mutated_after_save = on_mutated;
     let save_role = Callback::new(move |_| {
         if saving.get_untracked() {
             return;
@@ -313,7 +314,7 @@ fn RbacRolesGridSection(
         let locale = locale_for_save.clone();
         set_saving.set(true);
         set_error.set(None);
-        let on_mutated = on_mutated_after_save.clone();
+        let on_mutated = on_mutated_after_save;
 
         spawn_local(async move {
             let result = match editing {
@@ -369,7 +370,7 @@ fn RbacRolesGridSection(
     let token_for_delete = token.clone();
     let tenant_for_delete = tenant.clone();
     let locale_for_delete = locale.clone();
-    let on_mutated_after_delete = on_mutated.clone();
+    let on_mutated_after_delete = on_mutated;
     let confirm_delete = Callback::new(move |_| {
         if saving.get_untracked() {
             return;
@@ -382,7 +383,7 @@ fn RbacRolesGridSection(
         let locale = locale_for_delete.clone();
         set_saving.set(true);
         set_error.set(None);
-        let on_mutated = on_mutated_after_delete.clone();
+        let on_mutated = on_mutated_after_delete;
 
         spawn_local(async move {
             let result = transport::delete_role(token, tenant, locale, role_slug.clone()).await;
@@ -459,8 +460,8 @@ fn RbacRolesGridSection(
                 let role_for_edit = item.clone();
                 let slug_for_delete = item.slug.clone();
                 let can_delete = slug_for_delete != "super_admin";
-                let edit_callback = open_edit.clone();
-                let delete_callback = request_delete.clone();
+                let edit_callback = open_edit;
+                let delete_callback = request_delete;
                 view! {
                     <div class="flex items-center justify-center gap-2">
                         <Button
@@ -468,7 +469,7 @@ fn RbacRolesGridSection(
                             size=Size::Sm
                             on_click=Box::new(move || edit_callback.run(role_for_edit.clone()))
                         >
-                            {edit_label.clone()}
+                            {edit_label.get_value()}
                         </Button>
                         {can_delete.then(|| view! {
                             <Button
@@ -476,7 +477,7 @@ fn RbacRolesGridSection(
                                 size=Size::Sm
                                 on_click=Box::new(move || delete_callback.run(slug_for_delete.clone()))
                             >
-                                {delete_label.clone()}
+                                {delete_label.get_value()}
                             </Button>
                         })}
                     </div>
@@ -529,7 +530,7 @@ fn RbacRolesGridSection(
                 <div class="rounded-xl border border-border bg-background p-4 space-y-4">
                     <div>
                         <h3 class="text-base font-semibold text-card-foreground">
-                            {move || if editing_role.get().is_some() { edit_title_for_form.clone() } else { create_title.clone() }}
+                            {move || if editing_role.get().is_some() { edit_title.get_value() } else { create_title.get_value() }}
                         </h3>
                         <p class="text-sm text-muted-foreground">
                             {if is_ru { "Изменения проверяются RBAC owner в актуальной транзакции." } else { "Changes are validated by the RBAC owner inside the current authority transaction." }}
@@ -537,7 +538,7 @@ fn RbacRolesGridSection(
                     </div>
                     <div class="grid gap-4 md:grid-cols-2">
                         <div class="space-y-2">
-                            <Label r#for="rbac-role-name">{name_label.clone()}</Label>
+                            <Label r#for="rbac-role-name">{name_label.get_value()}</Label>
                             <Input
                                 id="rbac-role-name"
                                 value=name
@@ -548,7 +549,7 @@ fn RbacRolesGridSection(
                             />
                         </div>
                         <div class="space-y-2">
-                            <Label r#for="rbac-role-slug">{slug_label.clone()}</Label>
+                            <Label r#for="rbac-role-slug">{slug_label.get_value()}</Label>
                             <Input
                                 id="rbac-role-slug"
                                 value=slug
@@ -559,7 +560,7 @@ fn RbacRolesGridSection(
                             />
                         </div>
                         <div class="space-y-2 md:col-span-2">
-                            <Label r#for="rbac-role-description">{description_label.clone()}</Label>
+                            <Label r#for="rbac-role-description">{description_label.get_value()}</Label>
                             <Textarea
                                 id="rbac-role-description"
                                 value=description
@@ -570,7 +571,7 @@ fn RbacRolesGridSection(
                             />
                         </div>
                         <div class="space-y-2 md:col-span-2">
-                            <Label r#for="rbac-role-permissions">{permissions_label.clone()}</Label>
+                            <Label r#for="rbac-role-permissions">{permissions_label.get_value()}</Label>
                             <Textarea
                                 id="rbac-role-permissions"
                                 value=permissions_text
@@ -580,9 +581,9 @@ fn RbacRolesGridSection(
                                 class="font-mono"
                                 placeholder="users:read\nproducts:read"
                             />
-                            <p class="text-xs text-muted-foreground">{permissions_help.clone()}</p>
+                            <p class="text-xs text-muted-foreground">{permissions_help.get_value()}</p>
                             <Show when=move || editing_role.get().is_some_and(|role| role.slug == "super_admin")>
-                                <p class="text-xs text-muted-foreground">{super_admin_help.clone()}</p>
+                                <p class="text-xs text-muted-foreground">{super_admin_help.get_value()}</p>
                             </Show>
                         </div>
                     </div>
@@ -597,7 +598,7 @@ fn RbacRolesGridSection(
                             loading=Signal::derive(move || saving.get())
                             on_click=Box::new(move || save_role.run(()))
                         >
-                            {save_label.clone()}
+                            {save_label.get_value()}
                         </Button>
                         <Button
                             variant=ButtonVariant::Outline
@@ -608,7 +609,7 @@ fn RbacRolesGridSection(
                                 set_error.set(None);
                             })
                         >
-                            {cancel_label.clone()}
+                            {cancel_label.get_value()}
                         </Button>
                     </div>
                 </div>
@@ -621,7 +622,7 @@ fn RbacRolesGridSection(
                             if is_ru { format!("Удалить роль «{slug}»?") } else { format!("Delete role “{slug}”?") }
                         }).unwrap_or_default()}
                     </p>
-                    <p class="text-xs text-muted-foreground">{delete_help.clone()}</p>
+                    <p class="text-xs text-muted-foreground">{delete_help.get_value()}</p>
                     <Show when=move || error.get().is_some()>
                         <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                             {move || error.get().unwrap_or_default()}
@@ -634,7 +635,7 @@ fn RbacRolesGridSection(
                             loading=Signal::derive(move || saving.get())
                             on_click=Box::new(move || confirm_delete.run(()))
                         >
-                            {delete_confirm.clone()}
+                            {delete_confirm.get_value()}
                         </Button>
                         <Button
                             variant=ButtonVariant::Outline
@@ -644,7 +645,7 @@ fn RbacRolesGridSection(
                                 set_error.set(None);
                             })
                         >
-                            {cancel_label.clone()}
+                            {cancel_label.get_value()}
                         </Button>
                     </div>
                 </div>

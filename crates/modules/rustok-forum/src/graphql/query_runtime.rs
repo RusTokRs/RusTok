@@ -22,8 +22,7 @@ use crate::{
     ForumTopicReadOperation, ForumTopicReadTransport, ForumWidgetCatalogResponse,
     ForumWidgetContractService, MAX_FORUM_CATEGORY_TREE_NODES, ReplyResponse, ReplyStatus,
     TopicListItem, TopicResponse, UserStatsService, category_read_audience_port_context,
-    reply_read_audience_port_context,
-    topic_read_audience_port_context,
+    reply_read_audience_port_context, topic_read_audience_port_context,
 };
 
 use super::{

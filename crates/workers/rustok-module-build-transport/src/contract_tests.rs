@@ -60,7 +60,7 @@ fn module_build_proto_structures_invariants() {
     assert_eq!(resp.module_build_result_json, b"{\"success\": true}");
 
     let r_req = MbReadinessRequest {};
-    let _ = format!("{r_req:?}");
+    assert!(!format!("{r_req:?}").is_empty());
 
     let r_resp = MbReadinessResponse { ready: true };
     assert!(r_resp.ready);
@@ -79,7 +79,7 @@ fn static_distribution_proto_structures_invariants() {
     assert_eq!(resp.outcome_json, b"{\"outcome\": \"ok\"}");
 
     let r_req = SdReadinessRequest {};
-    let _ = format!("{r_req:?}");
+    assert!(!format!("{r_req:?}").is_empty());
 
     let r_resp = SdReadinessResponse { ready: false };
     assert!(!r_resp.ready);

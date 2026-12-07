@@ -7,9 +7,7 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, QueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -3791,7 +3789,7 @@ mod tests {
     use async_trait::async_trait;
     use rustok_events::{DomainEvent, EventEnvelope};
     use rustok_outbox::TransactionalEventWriter;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
 
     use super::*;
@@ -3815,8 +3813,8 @@ mod tests {
             clear_security_evidence(&[clear.clone(), registry.clone()]).unwrap(),
             (2, RegistryStatus::Unlisted)
         );
-        assert!(clear_security_evidence(&[clear.clone()]).is_err());
-        assert!(clear_security_evidence(&[registry.clone()]).is_err());
+        assert!(clear_security_evidence(std::slice::from_ref(&clear)).is_err());
+        assert!(clear_security_evidence(std::slice::from_ref(&registry)).is_err());
         assert!(
             clear_security_evidence(&[clear.clone(), clear.clone(), registry.clone()]).is_err()
         );

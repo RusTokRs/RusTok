@@ -219,7 +219,10 @@ pub fn build_input(
     input: &RouteInput,
 ) -> Result<BuyerInput, BuyerError> {
     validate_product(product)?;
-    if input.product_id.is_some_and(|id| id.to_string() != product.id) {
+    if input
+        .product_id
+        .is_some_and(|id| id.to_string() != product.id)
+    {
         return Err(BuyerError::Projection);
     }
     let mut values = BTreeMap::new();
@@ -758,7 +761,10 @@ pub fn reset_href(route: &UiRouteContext) -> String {
         .iter()
         .filter(|(key, _)| {
             if key.as_str() == "product_id" {
-                return route.query.get("product_id").is_some_and(|value| uuid(value).is_ok());
+                return route
+                    .query
+                    .get("product_id")
+                    .is_some_and(|value| uuid(value).is_ok());
             }
             !matches!(
                 key.as_str(),

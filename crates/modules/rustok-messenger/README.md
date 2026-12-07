@@ -24,9 +24,13 @@ RusToK's owner module for team messaging, direct messages, channels, and convers
 - **`rustok-api`:** Supplies permission constants (`MESSAGES_READ`, `CONVERSATIONS_WRITE`, etc.) and canonical contexts.
 - **`rustok-core`:** Provides module extension contracts, migration traits, and the transactional Events publisher selected by the host. Notifications uses its Messenger source provider to resolve published message references.
 
-## Readiness
+## Known Limitations / Pending Implementation
 
-The current service uses Snowflake IDs and in-place message edits and deletes. Its existing FastSync endpoint does not replay those changes. The process-local room hub, encrypted envelope and device registry, Iggy dispatcher and Matrix adapter require the release evidence described in the owner plan. The proposed [write and sync ADR](../../../DECISIONS/2026-11-11-messenger-write-and-sync.md) defines the target under review.
+The current service uses Snowflake IDs and in-place message edits and deletes. Its existing FastSync endpoint does not replay those changes. The process-local room hub, encrypted envelope and device registry and Matrix adapter require the release evidence described in the owner plan. The proposed [write and sync ADR](../../../DECISIONS/2026-11-11-messenger-write-and-sync.md) defines the target under review.
+
+[Reconnect and client parity](docs/implementation-plan.md#milestones) are the
+first realtime release priorities. Cross-node fanout requires a deployment or
+capacity trigger.
 
 ## Module Layout
 

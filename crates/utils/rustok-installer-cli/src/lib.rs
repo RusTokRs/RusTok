@@ -7,6 +7,7 @@
 use rustok_cli_core::{
     CliCoreError, CliCoreResult, CommandDescriptor, CommandOutcome, CommandProvider, CommandRequest,
 };
+use rustok_events_module::runtime_publisher;
 use rustok_installer::{
     AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DatabaseConfig, DatabaseEngine,
     InstallApplyOptions, InstallEnvironment, InstallPlan, InstallProfile, InstallTopology,
@@ -137,11 +138,11 @@ impl CommandProvider for InstallerCommandProvider {
             })));
         }
 
-        let db = db_clone(
-            self.runtime
-                .require_host()
-                .map_err(|error| failed(error.to_string()))?,
-        );
+        let host = self
+            .runtime
+            .require_host()
+            .map_err(|error| failed(error.to_string()))?;
+        let db = db_clone(host);
         let profile = option(options, "profile")
             .as_deref()
             .map(SeedProfile::parse_cli_value)
@@ -222,9 +223,7 @@ impl CommandProvider for InstallerCommandProvider {
                     starter_name
                 )));
             };
-            let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
-                rustok_outbox::OutboxTransport::new(db.clone()),
-            ));
+            let event_bus = runtime_publisher(host).await.map_err(failed)?;
             let engine = rustok_starter::StarterEngine::new(db, event_bus);
             let security = rustok_core::SecurityContext::system();
             let report = engine
@@ -354,11 +353,11 @@ impl InstallerCommandProvider {
             })));
         }
 
-        let db = db_clone(
-            self.runtime
-                .require_host()
-                .map_err(|error| failed(error.to_string()))?,
-        );
+        let host = self
+            .runtime
+            .require_host()
+            .map_err(|error| failed(error.to_string()))?;
+        let db = db_clone(host);
 
         let tenant_service = rustok_tenant::services::TenantService::new(db.clone());
         let tenant = tenant_service
@@ -366,9 +365,7 @@ impl InstallerCommandProvider {
             .await
             .map_err(|err| failed(format!("Tenant `{}` not found: {}", tenant_slug, err)))?;
 
-        let event_bus = rustok_outbox::TransactionalEventBus::new(std::sync::Arc::new(
-            rustok_outbox::OutboxTransport::new(db.clone()),
-        ));
+        let event_bus = runtime_publisher(host).await.map_err(failed)?;
         let engine = rustok_starter::StarterEngine::new(db, event_bus);
         let security = rustok_core::SecurityContext::system();
 
@@ -783,7 +780,7 @@ mod tests {
             .await
             .expect("plan command should not require a database runtime");
 
-        let _ = std::fs::remove_file(&receipt_path);
+        std::fs::remove_file(&receipt_path).expect("remove temporary test receipt file");
 
         assert_eq!(outcome.exit_code, 0);
         assert!(!outcome.data.to_string().contains("admin12345"));
@@ -813,7 +810,7 @@ mod tests {
             .await
             .expect("apply dry run should not require a database runtime");
 
-        let _ = std::fs::remove_file(&receipt_path);
+        std::fs::remove_file(&receipt_path).expect("remove temporary test receipt file");
 
         assert_eq!(outcome.exit_code, 0);
         assert_eq!(outcome.data["passed"], serde_json::json!(false));

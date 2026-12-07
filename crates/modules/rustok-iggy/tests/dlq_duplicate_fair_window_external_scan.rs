@@ -11,6 +11,7 @@ use rustok_iggy::{
     IggyDlqDuplicateScanWindowPolicy, IggyDlqDuplicateScanner, IggyMode, IggyTransport,
     SerializationFormat, TopologyConfig,
 };
+use rustok_iggy_connector::BrokerSession;
 use uuid::Uuid;
 
 const ADDRESS_ENV: &str = "RUSTOK_IGGY_FAIR_WINDOW_SCAN_TEST_ADDRESS";
@@ -37,7 +38,8 @@ async fn fair_window_scans_each_partition_and_differs_from_global_budget() -> Te
     let stream = config.topology.stream_name.clone();
     let transport = IggyTransport::new(config.clone()).await?;
     let client = connect_sdk_observer(&config).await?;
-    let scanner = IggyDlqDuplicateScanner::new(&client, &stream)?;
+    let session = BrokerSession::connect(&(&config).into()).await?;
+    let scanner = IggyDlqDuplicateScanner::new(&session, &stream)?;
     let fair_policy = IggyDlqDuplicateScanWindowPolicy::new(
         PARTITIONS.to_vec(),
         0,

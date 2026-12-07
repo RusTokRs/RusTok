@@ -17,7 +17,7 @@
 //! payload is rejected as a conflict instead of being silently aliased.
 
 use rustok_api::PortError;
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
 use tracing::instrument;

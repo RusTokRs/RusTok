@@ -10,8 +10,11 @@ use uuid::Uuid;
 fn test_auth_config() -> AuthConfig {
     crate::auth::test_auth_config("rate-limit-test-secret-with-sufficient-length".to_string())
         .with_expiration(3600, 3600)
+        .expect("expiration")
         .with_issuer("rustok")
+        .expect("issuer")
         .with_audience("rustok-admin")
+        .expect("audience")
 }
 
 fn trusted_request_trust() -> RequestTrustSettings {

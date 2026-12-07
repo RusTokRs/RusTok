@@ -541,11 +541,14 @@ impl ManifestManager {
             let resolved_spec = resolved_specs
                 .get(slug)
                 .ok_or_else(|| ManifestError::UnknownModule(slug.clone()))?;
+            let is_extension = resolved_spec.runtime.as_deref().map(str::trim) == Some("extension");
             manifest_contracts.push(ManifestModuleContract {
                 slug: slug.clone(),
                 required: manifest_spec.required,
                 dependencies: resolved_spec.depends_on.iter().cloned().collect(),
-                has_runtime_entry: resolved_spec.entry_type.is_some(),
+                // Extension entrypoints may be composed directly by the host.
+                has_runtime_entry: (manifest_spec.required || !is_extension)
+                    && resolved_spec.entry_type.is_some(),
             });
         }
         let registry_contracts = registry

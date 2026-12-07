@@ -139,7 +139,7 @@ async fn new_receipt(
     command_kind: &str,
     hash: &str,
 ) -> crate::command_receipts::NewListingCommandReceipt {
-    let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
+    let event_bus = rustok_core::events::TransactionalEventBus::new(Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ));
     match admit(

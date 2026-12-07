@@ -704,7 +704,7 @@ mod tests {
         .await
         .unwrap();
         for sql in deadline_extensions() {
-            assert!(db.execute_unprepared(&sql).await.is_err(), "{sql}");
+            assert!(db.execute_unprepared(sql).await.is_err(), "{sql}");
         }
         assert!(db.execute_unprepared(&format!(
             "INSERT OR REPLACE INTO oauth_consents VALUES ('{D}', '{A}', '{B}', '{C}', 'other', '2026-01-02', NULL)"

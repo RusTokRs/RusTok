@@ -374,7 +374,8 @@ impl CategoryProjectionOwnerService {
         security: SecurityContext,
         input: CreateCategoryInput,
     ) -> ForumResult<Uuid> {
-        self.create_with_topic_policy(tenant_id, security, input, None).await
+        self.create_with_topic_policy(tenant_id, security, input, None)
+            .await
     }
 
     #[instrument(skip(self, security, input))]
@@ -484,7 +485,8 @@ impl CategoryProjectionOwnerService {
         security: SecurityContext,
         input: UpdateCategoryInput,
     ) -> ForumResult<()> {
-        self.update_with_topic_policy(tenant_id, category_id, security, input, None).await
+        self.update_with_topic_policy(tenant_id, category_id, security, input, None)
+            .await
     }
 
     #[instrument(skip(self, security, input))]

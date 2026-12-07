@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_fulfillment::{
     CancelAdminFulfillmentRequest, DeliverAdminFulfillmentRequest, FulfillmentAdminCommandPort,
     FulfillmentAdminCommandRuntime, FulfillmentResponse, FulfillmentService, FulfillmentStatusKind,
@@ -30,7 +31,6 @@ use rustok_fulfillment::{
 };
 use rustok_order::dto::OrderLineFulfillmentRequirement;
 use rustok_order::{OrderResponse, OrderService};
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

@@ -73,11 +73,10 @@ mod tests {
         AUTH_LOGIN_INACTIVE_USER_ATTEMPT_TOTAL, AUTH_PASSWORD_RESET_SESSIONS_REVOKED_TOTAL,
         AuthLifecycleError, AuthLifecycleMetricsSnapshot, AuthLifecycleService,
         MAX_FAILED_LOGIN_ATTEMPTS, PreparedSessionTokens, ProvingSessionUse,
-        REFRESH_REUSE_GRACE_SECONDS, unconfirmed_auth_commit,
+        unconfirmed_auth_commit,
     };
     use crate::auth::{
-        AuthConfig, MAX_PASSWORD_LENGTH_BYTES, decode_access_token, hash_password,
-        hash_refresh_token,
+        MAX_PASSWORD_LENGTH_BYTES, decode_access_token, hash_password, hash_refresh_token,
     };
     use crate::error::Error;
     use crate::models::_entities::{session_refresh_history, user_roles};
@@ -104,6 +103,8 @@ mod tests {
     mod refresh_core;
     mod refresh_replay;
     mod sessions_logout;
+
+    use fixtures::test_auth_config;
 
     #[tokio::test]
     async fn user_permissions_are_consistent_for_same_role_across_creation_paths() {

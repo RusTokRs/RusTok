@@ -131,7 +131,8 @@ requireMarkers("crates/utils/rustok-migrations/src/bin/rustok_migrate.rs", [
 // check around every step.
 requireMarkers("crates/utils/rustok-migrations/src/execution.rs", [
   "pub struct StepRunner",
-  "pg_try_advisory_lock(hashtext('rustok-migrate'), 1)",
+  `const MIGRATION_LOCK_KEY: &str = "hashtext('rustok-migrate'), 1"`,
+  "pg_try_advisory_lock({MIGRATION_LOCK_KEY})",
   "migration session lost; reconnect forbidden",
   "verify_prefix(&migrations, &applied, applied.len())?",
   "verify_prefix(&self.migrations, &read_journal(&self.database).await?, next)?",
@@ -194,6 +195,7 @@ requireMarkers("docker-compose.full-dev.yml", [
   "./crates:/workspace/crates",
   "./modules.toml:/workspace/modules.toml:ro",
   "curl --fail --silent http://localhost:5150/health",
+  "start_period: 15m\n    profiles:\n      - full-dev\n      - server",
   "Standalone Leptos Admin (development CSR host only)",
   "dockerfile: apps/admin/Dockerfile",
   "./apps/admin:/workspace/apps/admin",
@@ -211,6 +213,13 @@ forbidMarkers("docker-compose.full-dev.yml", [
   '"3101:3101"',
   "nginx:alpine",
   "target: development\n    container_name: rustok_migrate",
+]);
+
+requireMarkers("scripts/dev-start.sh", [
+  "DEFAULT_PROFILE=server",
+  "services=(server)",
+  'up -d --build "${services[@]}"',
+  "http://localhost:5150/admin",
 ]);
 
 requireMarkers(".github/workflows/hardening-gates.yml", [

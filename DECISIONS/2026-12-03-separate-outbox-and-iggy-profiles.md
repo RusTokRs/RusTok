@@ -54,6 +54,9 @@ supports both profiles. SQLite supports the Outbox profile.
 - Effect owners keep durable evidence for replay of already completed effects.
   That evidence identifies the event and validated envelope within the
   proper consumer scope and has a retention policy independent of Outbox.
+- The shared owner-operation receipt ledger keeps its existing retention
+  policy through an Events profile change. Iggy worker hosts invoke that
+  ledger's bounded pruning without an Outbox worker.
 
 ## Invariants
 
@@ -97,6 +100,9 @@ WAL feedback. A checkpoint can cover a batch of complete transactions. A
 restart with PostgreSQL feedback behind that checkpoint can replay safely, but
 a slot ahead of the checkpoint is incompatible and cannot admit new events.
 Bind the checkpoint to the admitted broker route before accepting new events.
+This applies to first host startup as well. A combined host binds the route
+before provisioning an initial tenant or SuperAdmin. An API-only host needs
+the journal worker to bind the route before it can provision or serve traffic.
 Once bound, the journal can accept new events while the publisher is offline
 as long as PostgreSQL retains the admitted WAL. During idle periods, use a
 PostgreSQL heartbeat transaction to advance past unrelated WAL in replication
@@ -138,11 +144,44 @@ only the admitted writer accepts new events and that a restart resumes the
 same publisher and consumer positions. Use explicit stop/drain boundaries
 when returning to Outbox.
 
-A separate Product process using the same writer database follows the admitted
-journal. Pause its commands and drain its pending Index refreshes that depend on
-historical Outbox causes before initializing the checkpoint. Restart the
-process after the publisher admits the Iggy route. The Product Index refresh
-cursor still advances atomically with the typed Events publication.
+For the reverse drain, stop new business commands and let delivery handlers
+finish any work that publishes further events. The journal admission row
+serializes closure with every transaction reserving an Iggy publication.
+Closing admission emits a transactional heartbeat and records its WAL position
+as the drain identity. The existing publisher stays active until the slot
+confirms that position. The operator can reopen a pending drain by presenting
+its exact identity while Iggy is still the selected writer. This lets handlers
+finish work that requires another publication before a new drain is taken.
+Outbox admission also requires confirmation from every required Iggy consumer
+group through the drained route's broker tails. WAL confirmation alone leaves
+the selected writer unchanged.
+
+An installation that started with the standalone Iggy schema needs the Outbox
+delivery schema before retirement. Apply the admitted provisioning phase under
+writer quiescence, using the installed Iggy migration history as its prerequisite.
+Keep the Iggy journal, broker completion evidence, owner receipts and receipt
+policy through provisioning and retries. Complete provisioning before the
+profile save can retire the journal.
+
+Host authority finishes the return through the existing Events profile save.
+It verifies the mandatory host group, enabled owner groups, deployment-declared
+external groups and any other registered groups on each journal topic. Group
+offsets are read without changing membership or positions. A retention gap
+blocks the switch. Owner completion evidence must account for every accepted
+journal publication, including on currently empty partitions. After collecting
+the broker proof, the host checks the Outbox drain and local-resume schema under
+transaction locks. It binds the relay execution policy and commits immutable
+retirement evidence and the desired Outbox profile in that transaction. A
+retired journal remains closed and cannot be selected again. Another Iggy
+activation after retirement requires a new journal generation and route.
+
+Independent processes sharing the writer database obtain the publisher from
+Events and follow the admitted journal. Pause these writers before initializing
+the checkpoint and restart them after the publisher admits the Iggy route.
+This includes the build dispatcher, registry-only host, and separately deployed
+Product service. For Product, also drain pending Index refreshes that depend on
+historical Outbox causes before initializing the checkpoint. The Product Index
+refresh cursor advances atomically with the typed Events publication.
 
 At activation, this decision replaces the write-through-Outbox portion of
 [Global event delivery profiles](./2026-07-23-global-event-delivery-profiles.md)
@@ -159,6 +198,34 @@ while retaining their host-owned selection and independent handler semantics.
 
 ## Verification
 
+- The reverse cutover server regression passed on PostgreSQL 16.13 with
+  bundled and external Iggy 0.10.0. It checked missing consumer admission,
+  rollback of failed and suppressed profile writes, safe retry, immutable
+  journal retirement, and delivery through Outbox after restart without
+  replaying an event already handled through Iggy.
+- On `27125fe8f2`, the scoped pre-release batch passed 35 tests on SQLite,
+  PostgreSQL 16.13 and Apache Iggy 0.10.0. It covered both standalone delivery
+  profiles, both broker modes, durable Notifications and Product delivery,
+  recovery and legacy queue settlement, and Pages visibility and search.
+- The follow-up run on the working tree based on `27125fe8f2` passed the
+  same 35 server, journal, Pages, and drain cases. Outbox ran on SQLite and
+  PostgreSQL with Iggy stopped. Both Iggy modes delivered without
+  `sys_events`. The journal resumed after restart, and Notifications and
+  Product redelivery did not repeat the business effects checked by the fixtures.
+  The legacy drain resumed after broker acknowledgement and a failed SQL
+  settlement. A separate server/API replica run recorded one completion for a
+  login committed while the journal worker was stopped and zero new Outbox rows.
+- The expanded native Pages fixture read the directory after a channel change and
+  unpublish, before any relay processing, and observed current owner state
+  without a directory cache lookup. Pages Search reread the current document
+  after a delayed unpublish arrived following republication. Blog and global
+  Taxonomy tag fixtures verified ID-scoped refreshes and transaction rollback
+  when publication fails. The Blog translation fixture verified the same
+  post-ID routing.
+- The fresh server and both browser clients passed the Events and Iggy Connector
+  flow with a real broker. Both saved active Outbox without a restart request,
+  enforced journal readiness, checked and saved external settings, and
+  confirmed that switching the saved connector mode preserved those settings.
 - The PostgreSQL journal integration suite ran against PostgreSQL 18.6 and
   Iggy 0.10 in both connector modes. Both tests cover root and typed events
   without an Outbox table, rollback, a missing slot, and a partially published
@@ -188,6 +255,18 @@ while retaining their host-owned selection and independent handler semantics.
   positions. The PostgreSQL case also rejected a concurrent writer lock. The
   legacy cutover resumed using the same broker boundary after an injected
   failure between broker confirmation and SQL settlement.
+- A separate process-level run used a full server and an API-only replica
+  against one PostgreSQL 16.13 primary and an external Apache Iggy 0.10.0.
+  A fresh instance started in Outbox mode with the connector extension present
+  in its manifest and the broker stopped.
+  The legacy route rejected the profile update while a dispatched event still
+  owed handler and cursor acknowledgements. After the legacy route drained, the
+  operator saved standalone Iggy and the API-only host refused to start until
+  the journal worker bound the new stream. PostgreSQL admitted one slot reader
+  and the second worker failed startup. A login committed on the API replica
+  while the worker was stopped. Restart delivered that event and recorded one
+  handler completion without adding a `sys_events` row. Saving Outbox from the
+  active Iggy profile was refused.
 - A standalone module consumer test covers a failed handler that leaves the
   broker offset pending, then processes the event after reopening. Durable
   completion evidence prevents the same wire event from repeating effects
@@ -197,22 +276,41 @@ while retaining their host-owned selection and independent handler semantics.
   Notifications intake decorator, with no `sys_events` table. It covered
   rollback, an unacknowledged delivery on downstream failure, retry without
   another inbox row, a typed event, and worker shutdown before broker close.
-- The server starts standalone Iggy with either connector mode and no Outbox
-  table, relay or retention worker. SQLite refuses this profile before starting
-  either delivery path. The standalone Product fixture writes a pending Index
-  refresh through the bound PostgreSQL journal without `sys_events`.
+- The server runtime fixture starts standalone Iggy with either connector mode
+  on a minimal PostgreSQL schema without `sys_events`. It initializes owner
+  operation receipts and commits a receipt and journal event in one transaction.
+  A retry replays the stored response, and the real broker acknowledges the
+  handler's completion. The fixture starts no Outbox relay or retention worker.
+  SQLite refuses this profile before starting either delivery path. The
+  standalone Product fixture writes a pending Index refresh through the bound
+  PostgreSQL journal without `sys_events`. The composed production installer
+  still applies the historical migrations that create and reference that table.
 - The Leptos admin passed 16 Events and Iggy Connector tests. Next.js passed
   17 tests of the same surfaces and the admin type check. The checks cover the
   profile choices, legacy profile display and bundled/external connector state.
-- Exercise rollback, partial multi-event publication, worker and broker
-  restart, redelivery, duplicate identity conflicts, cursor restart,
-  multi-replica admission, and controlled cutover of pending and failed work.
+- A Next.js browser run exercised the real GraphQL gateway and Iggy broker.
+  The Events selector offered Outbox and Iggy and blocked saving Iggy before
+  journal initialization. The inline and dedicated connector panels showed
+  local-broker state and external connection fields. The authenticated operator
+  checked and saved the external connection and reloaded the persisted settings.
+  Selecting the local broker survived reload and preserved the external fields
+  when the operator selected external mode again.
+  A tenant session alone received a host authority refusal.
+- Both browser clients saved the active Outbox profile without requiring a
+  restart. The Leptos CSR build loaded the Events and dedicated connector
+  pages against the same API. It enforced journal readiness, switched the
+  inline connector between local and external views, and checked and saved the
+  external connection on the dedicated page.
 - A local server fixture compared the three active delivery paths on PostgreSQL
   16.13 and Iggy 0.10.0. Each run submitted 200 transactions with four in flight.
   Each transaction wrote a business row and an event. Timing stopped once the
   handler had seen all events and the profile's acknowledgements were recorded.
-  Over three runs per profile, median time was 3.833 s for PostgreSQL Outbox,
-  1.646 s for bundled Iggy, and 1.690 s for external Iggy (52, 122 and 118 events/s).
+  Over three runs per profile on `27125fe8f2`, median time was 3.226 s for
+  PostgreSQL Outbox, 1.510 s for bundled Iggy and 1.478 s for external Iggy
+  (62, 132 and 135 events/s).
+  The follow-up repeated three runs per profile on the working tree with the
+  same workload and median times of 3.291 s, 1.579 s and 1.571 s
+  (61, 127 and 127 events/s respectively).
   The fixture used the default Outbox polling interval of one second, default
   connector settings and a local broker. This measures that burst workload and
   does not establish sustained production throughput.

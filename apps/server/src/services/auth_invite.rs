@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use rustok_auth::lock_active_auth_tenant;
 use rustok_events::DomainEvent;
 use sea_orm::{
@@ -20,6 +20,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 #[derive(Clone, Copy)]
 pub(crate) enum InviteLookup<'a> {
     Id(uuid::Uuid),
+    #[cfg_attr(not(test), allow(dead_code))]
     TokenHash(&'a str),
 }
 
@@ -355,7 +356,7 @@ impl AuthLifecycleService {
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
             if expires_at <= now
                 || issued.role != ledger_role
-                || !invite_ledger_matches_claims(&issued, &email, expires_at.clone(), now)
+                || !invite_ledger_matches_claims(&issued, &email, expires_at, now)
             {
                 return Err(InviteAcceptanceError::InvalidToken);
             }
@@ -490,7 +491,7 @@ impl AuthLifecycleService {
                 .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
             if expires_at <= consumed_at
                 || decode_invite_token(config, token).is_err()
-                || !invite_ledger_matches_claims(&issued, &email, expires_at.clone(), consumed_at)
+                || !invite_ledger_matches_claims(&issued, &email, expires_at, consumed_at)
             {
                 return Err(InviteAcceptanceError::InvalidToken);
             }
@@ -802,6 +803,7 @@ mod tests {
     use super::*;
     use crate::common::RustokSettings;
     use crate::models::tenants;
+    use chrono::Duration;
     use sha2::{Digest, Sha256};
 
     #[test]
@@ -1275,13 +1277,13 @@ mod tests {
         let now = Utc::now();
         let token_expiry = now + Duration::hours(1);
 
-        let mut matching = invite_ledger("INVITEE@example.test", token_expiry.clone());
+        let mut matching = invite_ledger("INVITEE@example.test", token_expiry);
         matching.created_at = now.into();
         assert!(invite_ledger_matches_claims(
             &matching,
             "invitee@example.test",
-            token_expiry.clone(),
-            now.clone(),
+            token_expiry,
+            now,
         ));
 
         let mut future = matching.clone();
@@ -1293,32 +1295,29 @@ mod tests {
             now,
         ));
 
-        let wrong_email = invite_ledger("other@example.test", token_expiry.clone());
+        let wrong_email = invite_ledger("other@example.test", token_expiry);
         assert!(!invite_ledger_matches_claims(
             &wrong_email,
             "invitee@example.test",
-            token_expiry.clone(),
-            now.clone(),
+            token_expiry,
+            now,
         ));
 
-        let expired_ledger =
-            invite_ledger("invitee@example.test", now.clone() - Duration::seconds(1));
+        let expired_ledger = invite_ledger("invitee@example.test", now - Duration::seconds(1));
         assert!(!invite_ledger_matches_claims(
             &expired_ledger,
             "invitee@example.test",
-            token_expiry.clone(),
-            now.clone(),
+            token_expiry,
+            now,
         ));
 
-        let ledger_extends_past_signed_token = invite_ledger(
-            "invitee@example.test",
-            token_expiry.clone() + Duration::seconds(1),
-        );
+        let ledger_extends_past_signed_token =
+            invite_ledger("invitee@example.test", token_expiry + Duration::seconds(1));
         assert!(!invite_ledger_matches_claims(
             &ledger_extends_past_signed_token,
             "invitee@example.test",
-            token_expiry.clone(),
-            now.clone(),
+            token_expiry,
+            now,
         ));
 
         let shortened_but_live_ledger =

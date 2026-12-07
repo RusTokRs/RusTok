@@ -385,7 +385,7 @@ async fn assert_product_reads_taxonomy_names_from_another_database(
     term_id: Uuid,
 ) {
     use rustok_api::{PortActor, PortContext};
-    use rustok_outbox_storage::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
     use rustok_product::{
         CatalogService, ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
         entities::{product, product_tag},

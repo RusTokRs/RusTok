@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use rustok_core::events::MemoryTransport;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_product::{
     ProductCatalogReadPort, ProductCatalogReadProfile, ProductCatalogReadRuntime,
     ProductProjectionRequest, ProductVariantIdentitiesRequest, ProductVariantIdentityListRequest,
@@ -875,23 +875,33 @@ async fn storefront_pricing_refuses_a_different_product_returned_for_a_uuid() {
     let actual = Uuid::from_u128(2);
     let requested = Uuid::from_u128(3);
     let owner = Arc::new(SelectedProduct::new(
-        tenant, actual, &[Uuid::from_u128(4)], IdentityReply::Exact,
+        tenant,
+        actual,
+        &[Uuid::from_u128(4)],
+        IdentityReply::Exact,
     ));
     let port = in_process_pricing_read_port(database(false).await, events(), owner.runtime(true));
     for (id, expected) in [(actual, Some(actual)), (requested, None)] {
-        let response = port.read_storefront_product_pricing_projection(
-            context(tenant),
-            StorefrontProductPricingProjectionRequest {
-                subject: rustok_product::StorefrontProductProjectionSubject::ProductId { product_id: id },
-                fallback_locale: Some("en".to_owned()),
-                public_channel_id: None,
-                public_channel_slug: None,
-            },
-        ).await;
+        let response = port
+            .read_storefront_product_pricing_projection(
+                context(tenant),
+                StorefrontProductPricingProjectionRequest {
+                    subject: rustok_product::StorefrontProductProjectionSubject::ProductId {
+                        product_id: id,
+                    },
+                    fallback_locale: Some("en".to_owned()),
+                    public_channel_id: None,
+                    public_channel_slug: None,
+                },
+            )
+            .await;
         if let Some(expected) = expected {
             assert_eq!(response.unwrap().unwrap().id, expected);
         } else {
-            assert_eq!(response.unwrap_err().kind, PortErrorKind::InvariantViolation);
+            assert_eq!(
+                response.unwrap_err().kind,
+                PortErrorKind::InvariantViolation
+            );
         }
     }
 }

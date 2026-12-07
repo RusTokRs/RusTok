@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 pub mod commands;
 pub mod projections;

@@ -118,7 +118,7 @@ impl CommerceCheckoutMutation {
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id =
             current_tenant_scope(ctx, tenant_id, "Storefront payment collection creation")?;
         let cart_storefront_port = in_process_cart_storefront_port(db.clone());
@@ -258,7 +258,7 @@ impl CommerceCheckoutMutation {
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
-        let event_bus = ctx.data::<rustok_outbox::TransactionalEventBus>()?;
+        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront checkout")?;
         let checkout_input = crate::dto::CompleteCheckoutInput {
             cart_id: input.cart_id,

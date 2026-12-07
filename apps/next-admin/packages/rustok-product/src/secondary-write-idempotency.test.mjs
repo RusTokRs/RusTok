@@ -20,7 +20,7 @@ const GraphqlError = vm.runInNewContext(
       transport.indexOf('export class GraphqlError'),
       transport.indexOf('/** Read the host-resolved')
     )
-  ).replace('export class', 'class') + '\nGraphqlError;',
+  ).replace(/^export /gm, '') + '\nGraphqlError;',
   { Error }
 );
 

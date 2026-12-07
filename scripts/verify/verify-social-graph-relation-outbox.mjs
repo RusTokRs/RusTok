@@ -197,7 +197,11 @@ for (const marker of [
 
 assertContains(graphql, "ctx.data::<TransactionalEventBus>()", `${paths.graphql}: GraphQL writes must require transactional bus`);
 assertContains(graphql, "SocialGraphService::with_event_bus", `${paths.graphql}: GraphQL write service is not composed`);
-assertContains(storefrontCargo, '"dep:rustok-outbox"', `${paths.storefrontCargo}: SSR outbox dependency missing`);
+assertContains(storefrontCargo, '"dep:rustok-core"', `${paths.storefrontCargo}: SSR Events contract dependency missing`);
+const storefrontRuntime = storefrontCargo.split("[dev-dependencies]")[0];
+for (const transport of ["rustok-outbox", "rustok-iggy"]) {
+  assertNotContains(storefrontRuntime, transport, `${paths.storefrontCargo}: SSR must use the host Events writer`);
+}
 assertContains(storefrontNative, "shared_get::<TransactionalEventBus>()", `${paths.storefrontNative}: native writes must require host bus`);
 assertContains(storefrontNative, "SocialGraphService::with_event_bus", `${paths.storefrontNative}: native write service is not composed`);
 

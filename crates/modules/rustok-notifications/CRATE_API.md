@@ -75,16 +75,27 @@
 Runtime registration guarantees a `NotificationSourceRegistry` exists even when
 no producer source is installed.
 
-The owner exposes five ordered PostgreSQL/SQLite migrations:
-
-1. `m20260721_000010_create_notification_persistence`;
-2. `m20260722_000011_create_notification_source_inbox`;
-3. `m20260722_000012_add_candidate_processing`;
-4. `m20260723_000013_add_outbox_intake_receipts`;
-5. `m20260723_000014_add_outbox_intake_rejections`.
+The owner exposes ordered PostgreSQL/SQLite migrations listed in the
+[persistence contract](docs/README.md#persistence).
 
 The module-local `MigrationSource` is authoritative for this schema. Global server
 migrator composition remains a separate maintainer verification gate.
+
+`NotificationInboxStorefrontPort::mention_email_consent` and
+`set_mention_email_consent` use the authenticated actor and tenant. They expose
+the exact Forum mention email setting and its revision. An absent enrollment
+returns off at revision zero. Writes require an expected revision. A stale
+revision returns `notifications.mention_email.revision_conflict` so the caller
+can reload. A matching no-op preserves the revision and enrollment timestamp.
+The owner port is available for integration, with delivery and app adapters
+tracked in the [implementation plan](docs/implementation-plan.md#first-external-delivery-channel).
+
+`MentionEmailDelivery::dispatch` is the explicit owner command for one committed
+Forum mention inbox item. It checks the Forum source and current consent before
+admitting a single email attempt. The host supplies `MentionEmailChannel` for
+tenant admission, verified mailbox, locale and storefront resolution, and the
+Email transport. An expired admitted attempt enters reconciliation. Calls for
+an existing attempt read or settle its outcome without transmitting again.
 
 ## Intake contract
 

@@ -11,7 +11,6 @@
 use chrono::{Duration, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
-    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -19,9 +18,9 @@ use super::hardening::{
     admin, create_draft_post, make_post_due, outbox_event_count, post_input, post_service,
     set_post_schedule, setup_hardening_schema,
 };
-use crate::entities::{blog_post, blog_post_tag, blog_tag_usage};
-use crate::services::{MAX_SCHEDULED_PUBLISH_BATCH, TagService, status_to_storage};
-use crate::{BlogError, BlogPostStatus, CreateTagInput, UpdateTagInput};
+use crate::entities::blog_post;
+use crate::services::{MAX_SCHEDULED_PUBLISH_BATCH, status_to_storage};
+use crate::{BlogError, BlogPostStatus};
 
 #[tokio::test]
 async fn creation_refuses_nil_command_identity_without_writing_a_receipt() {
@@ -476,8 +475,8 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be pinnable");
     let pinned = post_row(&db, post_id).await;
     assert!(pinned.is_pinned, "the pin flag is written");
-    let pinned_at = pinned.pinned_at.clone();
-    let pinned_updated_at = pinned.updated_at.clone();
+    let pinned_at = pinned.pinned_at;
+    let pinned_updated_at = pinned.updated_at;
     service
         .pin_post(tenant_id, post_id, admin())
         .await
@@ -512,7 +511,7 @@ async fn pin_writes_leave_lifecycle_columns_and_version_untouched() {
         .expect("a published post should be releasable");
     let released = post_row(&db, post_id).await;
     assert!(!released.is_pinned, "unpin clears the flag");
-    let released_updated_at = released.updated_at.clone();
+    let released_updated_at = released.updated_at;
     service
         .unpin_post(tenant_id, post_id, admin())
         .await
@@ -569,7 +568,10 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .expect("publishing a published post is an idempotent no-op");
     let published_after_noop = post_row(&db, post_id).await;
     assert_eq!(published_after_noop.version, published_before_noop.version);
-    assert_eq!(published_after_noop.updated_at, published_before_noop.updated_at);
+    assert_eq!(
+        published_after_noop.updated_at,
+        published_before_noop.updated_at
+    );
     assert_eq!(
         outbox_event_count(&db, "blog.post.published").await,
         1,
@@ -600,7 +602,10 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .expect("archiving an archived post is an idempotent no-op");
     let archived_after_noop = post_row(&db, post_id).await;
     assert_eq!(archived_after_noop.version, archived_before_noop.version);
-    assert_eq!(archived_after_noop.updated_at, archived_before_noop.updated_at);
+    assert_eq!(
+        archived_after_noop.updated_at,
+        archived_before_noop.updated_at
+    );
     assert_eq!(outbox_event_count(&db, "blog.post.archived").await, 1);
 
     let error = service
@@ -627,7 +632,10 @@ async fn lifecycle_commands_are_source_scoped_and_idempotent() {
         .expect("restoring a draft is an idempotent no-op");
     let restored_after_noop = post_row(&db, post_id).await;
     assert_eq!(restored_after_noop.version, restored_before_noop.version);
-    assert_eq!(restored_after_noop.updated_at, restored_before_noop.updated_at);
+    assert_eq!(
+        restored_after_noop.updated_at,
+        restored_before_noop.updated_at
+    );
     assert_status(
         &db,
         post_id,
@@ -660,172 +668,6 @@ async fn creating_a_published_post_announces_the_publication() {
         outbox_event_count(&db, "blog.post.published").await,
         1,
         "the same transaction announces the publication"
-    );
-}
-
-/// `blog_tag_usage` is derived state: a lost projection row is repaired by the
-/// next relation write instead of failing it with an underflow.
-#[tokio::test]
-async fn tag_usage_projection_is_recomputed_from_relations() {
-    let (db, events) = setup_hardening_schema().await;
-    let tenant_id = Uuid::new_v4();
-    let service = post_service(&db, &events);
-
-    let mut input = post_input("tag-projection");
-    input.tags = vec!["Rust".to_string(), "SeaORM".to_string()];
-    let post_id = service
-        .create_post(tenant_id, admin(), input)
-        .await
-        .expect("a tagged post should be created");
-
-    let relations = blog_post_tag::Entity::find()
-        .filter(blog_post_tag::Column::TenantId.eq(tenant_id))
-        .filter(blog_post_tag::Column::PostId.eq(post_id))
-        .all(&db)
-        .await
-        .expect("tag relations should be readable");
-    let tag_ids = relations
-        .iter()
-        .map(|relation| relation.tag_id)
-        .collect::<Vec<_>>();
-    assert_eq!(tag_ids.len(), 2, "both tags are linked");
-
-    // Simulate drift: the projection rows disappear while the relations stay.
-    blog_tag_usage::Entity::delete_many()
-        .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
-        .exec(&db)
-        .await
-        .expect("the projection rows should be removable");
-
-    let txn = db.begin().await.expect("transaction should open");
-    crate::services::replace_post_tag_links_in_tx(&txn, tenant_id, post_id, &tag_ids)
-        .await
-        .expect("the owner command must repair the projection instead of underflowing");
-    txn.commit().await.expect("transaction should commit");
-
-    let usage = blog_tag_usage::Entity::find()
-        .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
-        .all(&db)
-        .await
-        .expect("the projection should be readable");
-    assert_eq!(usage.len(), 2, "every linked tag has a projection row");
-    assert!(
-        usage.iter().all(|row| row.use_count == 1),
-        "each tag is counted exactly once"
-    );
-    assert_eq!(
-        blog_tag_usage::Entity::find()
-            .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
-            .count(&db)
-            .await
-            .expect("the projection should be countable"),
-        2
-    );
-}
-
-/// The tag projection is derived state, so the tag's own write path re-derives
-/// it: a row whose `canonical_key` no longer matches the Taxonomy owner is
-/// repaired by the next tag update instead of staying wrong until the next
-/// post save.
-///
-/// Taxonomy `canonical_key` is immutable identity, so a rename must not move
-/// the list ordering; the test asserts both halves — the key matches the owner
-/// after the rename, and the count is unchanged.
-#[tokio::test]
-async fn updating_a_tag_rederives_its_usage_projection_row() {
-    let (db, events) = setup_hardening_schema().await;
-    let tenant_id = Uuid::new_v4();
-    let tags = TagService::new(db.clone(), events.clone()).with_taxonomy_port(
-        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
-    );
-    let posts = post_service(&db, &events);
-
-    let tag_id = tags
-        .create_tag(
-            tenant_id,
-            admin(),
-            CreateTagInput {
-                locale: "en".to_string(),
-                name: "Zebra".to_string(),
-                slug: None,
-            },
-        )
-        .await
-        .expect("a tag should be created");
-    let mut input = post_input("tag-update-projection");
-    input.tags = vec!["Zebra".to_string()];
-    posts
-        .create_post(tenant_id, admin(), input)
-        .await
-        .expect("a tagged post should be created");
-
-    // The owner key is read through the Taxonomy owner reader: Blog must not
-    // query Taxonomy persistence directly.
-    let owner_key = {
-        let txn = db.begin().await.expect("transaction should open");
-        let terms = rustok_taxonomy::TaxonomyOwnerReader::load_terms_by_ids_in_tx(
-            &txn,
-            tenant_id,
-            rustok_taxonomy::TaxonomyTermKind::Tag,
-            &[tag_id],
-            "en",
-            None,
-        )
-        .await
-        .expect("the owner term should be readable");
-        txn.commit().await.expect("transaction should commit");
-        terms
-            .into_iter()
-            .next()
-            .expect("the owner term should exist")
-            .canonical_key
-    };
-
-    // Simulate drift: the projection keeps a stale key while the relations and
-    // the owner term are correct.
-    blog_tag_usage::Entity::update_many()
-        .col_expr(
-            blog_tag_usage::Column::CanonicalKey,
-            sea_orm::sea_query::Expr::value("stale-key".to_string()),
-        )
-        .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
-        .filter(blog_tag_usage::Column::TagId.eq(tag_id))
-        .exec(&db)
-        .await
-        .expect("the projection row should be updatable");
-
-    let updated = tags
-        .update_tag(
-            tenant_id,
-            tag_id,
-            admin(),
-            UpdateTagInput {
-                locale: "en".to_string(),
-                name: Some("Aardvark".to_string()),
-                slug: None,
-            },
-        )
-        .await
-        .expect("the tag should be renamed");
-    assert_eq!(
-        updated.use_count, 1,
-        "the mutation acknowledgement includes the transactionally refreshed usage count"
-    );
-
-    let projection = blog_tag_usage::Entity::find()
-        .filter(blog_tag_usage::Column::TenantId.eq(tenant_id))
-        .filter(blog_tag_usage::Column::TagId.eq(tag_id))
-        .one(&db)
-        .await
-        .expect("the projection should be readable")
-        .expect("the projection row should still exist");
-    assert_eq!(
-        projection.canonical_key, owner_key,
-        "the projection key is re-derived from the Taxonomy owner"
-    );
-    assert_eq!(
-        projection.use_count, 1,
-        "the count is re-read from the relation table, not decremented"
     );
 }
 

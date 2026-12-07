@@ -7,7 +7,7 @@
 //! the next base Settings write does invalidate it until explicitly reaffirmed.
 
 use rustok_api::{PortError, TenantLocale};
-use rustok_outbox::idempotency::{self, Admission};
+use rustok_outbox_storage::idempotency::{self, Admission};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

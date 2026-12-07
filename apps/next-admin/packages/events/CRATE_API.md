@@ -11,7 +11,7 @@ bundled or external mode selection. Iggy uses the PostgreSQL event journal.
 
 - **Module Registration:** Registers the events module with the host admin registry via `registerAdminModule` and supplies structured navigation items (`eventsNavItems`) under the Infrastructure section with `admin` role access guards.
 - **Operational Workspace:** Exposes `EventsPage` and `EventsForm` for selecting `outbox` or `iggy`, inspecting active and desired profiles, and viewing queue counts while Outbox is active.
-- **Prerequisite Validation:** Selecting `iggy` displays the Iggy Connector settings panel. `canSaveProfile` requires a ready connector and an initialized journal. Saving Outbox from active Iggy requires a reverse cutover.
+- **Prerequisite Validation:** Selecting `iggy` displays the Iggy Connector settings panel. `canSaveProfile` requires a ready connector and an initialized journal for Iggy. The host validates the reverse drain when saving Outbox from active Iggy.
 - **Restart Signaling:** Detects profile drift (`isRestartRequired`) and informs operators when a server restart is required to apply changes (`formatSaveOutcomeKey`).
 - **GraphQL Integration:** Directly dispatches typed queries (`EVENTS_STATUS_QUERY`, `EVENT_DELIVERY_CONFIGURATION_QUERY`) and mutations (`UPDATE_EVENT_DELIVERY_CONFIGURATION_MUTATION`).
 

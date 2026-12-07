@@ -133,7 +133,7 @@ pub fn TabsList(
                     .unwrap_or(target);
                 let current_index = (0..len).find(|&i| {
                     tabs.item(i as u32)
-                        .map_or(false, |node| node.is_same_node(Some(&current_tab)))
+                        .is_some_and(|node| node.is_same_node(Some(&current_tab)))
                 });
 
                 let target_index = if is_home {
@@ -148,12 +148,12 @@ pub fn TabsList(
                         .unwrap_or(len - 1)
                 };
 
-                if let Some(next_node) = tabs.item(target_index as u32) {
-                    if let Ok(next_el) = next_node.dyn_into::<web_sys::HtmlElement>() {
-                        event.prevent_default();
-                        if next_el.focus().is_ok() {
-                            next_el.click();
-                        }
+                if let Some(next_node) = tabs.item(target_index as u32)
+                    && let Ok(next_el) = next_node.dyn_into::<web_sys::HtmlElement>()
+                {
+                    event.prevent_default();
+                    if next_el.focus().is_ok() {
+                        next_el.click();
                     }
                 }
             }

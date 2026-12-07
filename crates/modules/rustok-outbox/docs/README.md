@@ -129,6 +129,12 @@ dispatch, unsettled broker cursor, or required consumer acknowledgement remains.
 Delivered history can stay in the database. The check leaves the queue and
 profile unchanged. Keep the old publishers quiescent through activation.
 
+Before returning to Outbox, the local-resume check verifies that the legacy
+completion ledger is readable. The server repeats the drain check with
+PostgreSQL locks held through retirement and binds the same relay execution
+policy that it uses on startup. Failure rolls back the policy binding along
+with Iggy retirement and the profile change.
+
 The ignored `prepared_cutover_resumes_after_broker_commit_and_sql_failure`
 regression requires a dedicated Iggy endpoint in
 `RUSTOK_IGGY_EXTERNAL_TEST_ADDRESS`. It defaults to SQLite and also accepts

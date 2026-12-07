@@ -13,7 +13,7 @@ use rustok_core::{
     MigrationSource, SecurityContext, UserRole,
     field_schema::{FieldType, FlexError},
 };
-use rustok_outbox::OutboxEventWriter;
+use rustok_outbox::OutboxTransport;
 use rustok_server::services::flex_attached_values::{
     FlexAttachedValuesGraphqlAdapter, FlexTaxonomyCategoryDeleteCleanup,
 };
@@ -139,7 +139,7 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
 
     let definitions = GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(OutboxEventWriter),
+        Arc::new(OutboxTransport::new(db.clone())),
     );
     definitions
         .create(

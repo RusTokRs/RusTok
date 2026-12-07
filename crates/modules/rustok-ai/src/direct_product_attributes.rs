@@ -300,7 +300,9 @@ mod remote_profile_tests {
             Server::builder()
                 .add_service(service)
                 .serve_with_incoming_shutdown(incoming, async {
-                    let _ = shutdown_rx.await;
+                    if shutdown_rx.await.is_err() {
+                        // Shutdown sender dropped before explicit signal.
+                    }
                 })
                 .await
                 .expect("loopback Product gRPC server should run");
@@ -347,7 +349,9 @@ mod remote_profile_tests {
         };
 
         let (product, metadata) = product_context(&runtime, &operator, "en", product_id).await;
-        let _ = shutdown_tx.send(());
+        if shutdown_tx.send(()).is_err() {
+            // Loopback Product gRPC server task already exited before shutdown signal.
+        }
         server
             .await
             .expect("loopback Product gRPC server task should stop");

@@ -126,6 +126,16 @@ pub trait NotificationSourceProvider: Send + Sync {
         &self,
         request: AuthorizeNotificationTargetRequest,
     ) -> NotificationProviderResult<NotificationOpenAuthorization>;
+
+    /// Returns the persisted occurrence time in Unix microseconds for an exact
+    /// mention that still exists and is visible to the specified recipient.
+    async fn visible_mention_occurred_at(
+        &self,
+        _event: NotificationSourceEventRef,
+        _recipient_id: Uuid,
+    ) -> NotificationProviderResult<Option<i64>> {
+        Ok(None)
+    }
 }
 
 /// Deferred provider construction owned by the source module.

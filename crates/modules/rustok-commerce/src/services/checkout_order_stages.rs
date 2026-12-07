@@ -3,11 +3,11 @@ use std::time::Duration;
 
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_cart::PreparedCartCheckoutSnapshot;
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::InventoryReservationIdentityPort;
 use rustok_order::{
     CheckoutOrderRecoveryAdapter, OrderResponse, ReadCheckoutOrderProjectionRequest,
 };
-use rustok_outbox::TransactionalEventBus;
 use thiserror::Error;
 use uuid::Uuid;
 

@@ -14,10 +14,6 @@ pub struct Migration;
 enum BlogTagUsage {
     #[iden = "blog_tag_usage"]
     Table,
-    #[iden = "tenant_id"]
-    TenantId,
-    #[iden = "tag_id"]
-    TagId,
     #[iden = "created_at"]
     CreatedAt,
 }

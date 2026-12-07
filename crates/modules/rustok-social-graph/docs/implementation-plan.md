@@ -139,14 +139,15 @@ runtime evidence remain maintainer-run or pending.
 - Only `ContractEventPayload::SocialGraphRelation` reaches schema registration and
   mutation apply; unrelated validated sealed families are acknowledged without
   projection.
-- Startup registers the exact Social Graph event type with Outbox before the Iggy
-  group opens. The Index inbox/projection and exact tenant/type/payload Outbox ACK
-  commit in one transaction.
-- Decoded DLQ receipt publication and its exact Outbox ACK commit together; both
-  decoded and schema-validation poison paths persist Outbox ACK before cursor ACK.
-- Schema-validation failures retain candidate envelope tenant/UUID/type/payload and
-  may release retention only after exact source-row comparison. Raw deserialization
-  failures remain unattributable and intentionally keep the source retention hold.
+- Standalone `iggy` uses the durable Index inbox or DLQ receipt and broker
+  cursor. It starts and delivers on a database without `sys_events`.
+- On transitional `outbox_iggy`, startup registers the exact Social Graph event
+  type with Outbox before opening the group. The Index inbox/projection or
+  decoded DLQ receipt commits with the exact source-row acknowledgement.
+  Schema-validation failures retain candidate envelope tenant, UUID, type and
+  payload and release Outbox retention only after exact source-row comparison.
+  Raw deserialization failures leave the legacy hold because they have no
+  usable source identity.
 - `receive_delivery`, `project_consumed`, `acknowledge_consumed`, and
   `acknowledge_decode_failure` retain one outstanding cursor delivery and expose
   result-first decoded and raw paths.
@@ -197,6 +198,16 @@ merged separately before the later health/evidence slices.
 
 ## PostgreSQL poison receipt evidence
 
+The standalone Index consumer fixture
+`index_raw_poison_postgres_iggy` passed three cases on PostgreSQL 16.13 and
+external Iggy 0.10.0. On a schema without `sys_events`, an unacknowledged
+projection was recognized as a duplicate after reopening the cursor. A decoded
+event with a durable DLQ receipt was acknowledged after reopening without
+another DLQ publication. Two raw poison cases verified
+publication-before-acknowledgement and acknowledgement-only redelivery.
+The run left no fixture schemas. The two SQLite `relation_outbox_sqlite`
+cases also passed and covered owner rollback, no-op and exact replay.
+
 The opt-in `consumer_poison_receipt_postgres` target:
 
 - selects `RUSTOK_IGGY_CONNECTOR_TEST_DATABASE_URL` with `DATABASE_URL` fallback;
@@ -219,9 +230,10 @@ The harness and source guard are source-complete; no PostgreSQL run has been exe
    command/environment evidence, repeated concurrent ownership, and schema cleanup.
 2. Execute decoded receipt and schema-registration concurrency/rollback/retention
    scenarios against PostgreSQL.
-3. Prove real-Iggy validated and undecodable receive, deterministic UUID header
-   publication, same-partition retry, connection loss/reconnect, ack failure, restart,
-   graceful shutdown, observer snapshot/reconnect, and multi-replica ownership.
+3. Extend the broker fixtures to cover deterministic UUID headers, same-partition
+   retry, connection loss and reconnect, injected acknowledgement failure,
+   host shutdown and restart, observer snapshot and reconnect, and multi-replica
+   ownership.
 4. Exercise broker success followed by receipt-mark loss with deduplication disabled,
    enabled, capacity-evicted, and expired.
 5. Decide whether production requires monitored Iggy deduplication, a broker

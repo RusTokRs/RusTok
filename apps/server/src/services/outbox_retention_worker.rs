@@ -1,12 +1,15 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rustok_outbox::OutboxRetention;
+use rustok_core::{Error, Result};
+use rustok_outbox::{OutboxPruneReport, OutboxRetention, idempotency};
+use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 use crate::services::stop_handle::may_admit_next_worker_operation;
 
 static OUTBOX_RETENTION_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
+static OWNER_RECEIPT_RETENTION_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
 const OUTBOX_RETENTION_FAILURE_RETRY_DELAY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
@@ -41,6 +44,10 @@ pub fn outbox_retention_supervisor_metrics_snapshot() -> OutboxRetentionSupervis
     }
 }
 
+pub(crate) fn owner_receipt_retention_failure_total() -> u64 {
+    OWNER_RECEIPT_RETENTION_FAILURE_TOTAL.load(Ordering::Relaxed)
+}
+
 /// Runtime shape of the retention worker: how often to prune and the bounded
 /// window/batch the owner applies.
 #[derive(Clone)]
@@ -49,35 +56,112 @@ pub struct OutboxRetentionRuntimeConfig {
     pub retention: OutboxRetention,
 }
 
+/// Receipt maintenance on deployments where there is no Outbox relay.
+#[derive(Clone)]
+pub struct OwnerReceiptRetentionRuntimeConfig {
+    pub db: DatabaseConnection,
+    pub interval: Duration,
+    pub window: Option<chrono::Duration>,
+    pub batch_size: u64,
+}
+
+enum RetentionTarget {
+    Outbox(OutboxRetention),
+    OwnerReceipts(OwnerReceiptRetentionRuntimeConfig),
+}
+
+impl RetentionTarget {
+    async fn prune_once(&self) -> Result<OutboxPruneReport> {
+        let config = match self {
+            Self::Outbox(retention) => return retention.prune_once().await,
+            Self::OwnerReceipts(config) => config,
+        };
+        let pruned_receipts = match config.window {
+            Some(window) => {
+                idempotency::prune_terminal_receipts(&config.db, window, config.batch_size)
+                    .await
+                    .map_err(|error| Error::External(error.to_string()))?
+            }
+            None => {
+                idempotency::verify_receipt_retention_policy(&config.db, None)
+                    .await
+                    .map_err(|error| Error::External(error.to_string()))?;
+                0
+            }
+        };
+        Ok(OutboxPruneReport {
+            pruned_receipts,
+            batch_exhausted: pruned_receipts >= config.batch_size,
+            ..Default::default()
+        })
+    }
+}
+
 pub fn spawn_outbox_retention_worker(
     config: OutboxRetentionRuntimeConfig,
     stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> JoinHandle<()> {
-    if config.interval.is_zero() {
+    spawn_retention_worker(
+        config.interval,
+        RetentionTarget::Outbox(config.retention),
+        "outbox_retention",
+        &OUTBOX_RETENTION_FAILURE_TOTAL,
+        stop_rx,
+    )
+}
+
+pub(crate) fn spawn_owner_receipt_retention_worker(
+    config: OwnerReceiptRetentionRuntimeConfig,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    spawn_retention_worker(
+        config.interval,
+        RetentionTarget::OwnerReceipts(config),
+        "owner_receipt_retention",
+        &OWNER_RECEIPT_RETENTION_FAILURE_TOTAL,
+        stop_rx,
+    )
+}
+
+fn spawn_retention_worker(
+    interval: Duration,
+    target: RetentionTarget,
+    worker: &'static str,
+    failures: &'static AtomicU64,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    if interval.is_zero() {
         tracing::error!(
+            worker,
             error_code = "outbox_retention_interval_invalid",
-            "Outbox retention worker requires a non-zero polling interval"
+            "Retention worker requires a non-zero polling interval"
         );
         return tokio::spawn(async {});
     }
     tracing::debug!(
-        interval_ms = config.interval.as_millis(),
-        "Spawning outbox retention worker"
+        worker,
+        interval_ms = interval.as_millis(),
+        "Spawning retention worker"
     );
-    tokio::spawn(supervise_outbox_retention(config, stop_rx))
+    tokio::spawn(supervise_retention(
+        interval, target, worker, failures, stop_rx,
+    ))
 }
 
-async fn supervise_outbox_retention(
-    config: OutboxRetentionRuntimeConfig,
+async fn supervise_retention(
+    interval: Duration,
+    target: RetentionTarget,
+    worker: &'static str,
+    failures: &'static AtomicU64,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     loop {
         if !may_admit_next_worker_operation(&stop_rx) {
-            tracing::info!("Outbox retention worker received shutdown signal, exiting");
+            tracing::info!(worker, "Retention worker received shutdown signal, exiting");
             return;
         }
 
-        let cycle = match config.retention.prune_once().await {
+        let cycle = match target.prune_once().await {
             Ok(report) => {
                 if report.pruned > 0
                     || report.pruned_failed > 0
@@ -85,14 +169,15 @@ async fn supervise_outbox_retention(
                     || report.batch_exhausted
                 {
                     tracing::info!(
+                        worker,
                         pruned_events = report.pruned,
                         pruned_failed_events = report.pruned_failed,
                         pruned_receipts = report.pruned_receipts,
                         batch_exhausted = report.batch_exhausted,
-                        "Outbox retention prune run completed"
+                        "Retention prune run completed"
                     );
                 } else {
-                    tracing::debug!("Outbox retention prune run found nothing to prune");
+                    tracing::debug!(worker, "Retention prune run found nothing to prune");
                 }
                 if report.batch_exhausted {
                     PruneCycle::BatchExhausted
@@ -101,23 +186,24 @@ async fn supervise_outbox_retention(
                 }
             }
             Err(error) => {
-                OUTBOX_RETENTION_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
+                failures.fetch_add(1, Ordering::Relaxed);
                 tracing::error!(
+                    worker,
                     error_code = "outbox_retention_prune_failed",
                     error = %error,
-                    "Outbox retention prune failed"
+                    "Retention prune failed"
                 );
                 PruneCycle::Failed
             }
         };
 
-        let delay = next_prune_delay(config.interval, cycle);
+        let delay = next_prune_delay(interval, cycle);
 
         tokio::select! {
             _ = tokio::time::sleep(delay) => {}
             changed = stop_rx.changed() => {
                 if changed.is_err() || *stop_rx.borrow() {
-                    tracing::info!("Outbox retention worker received shutdown signal, exiting");
+                    tracing::info!(worker, "Retention worker received shutdown signal, exiting");
                     return;
                 }
             }

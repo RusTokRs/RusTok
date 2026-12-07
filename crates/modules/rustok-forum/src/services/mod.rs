@@ -335,6 +335,17 @@ pub use widget_contract::ForumWidgetContractService;
 pub use widget_preview::ForumWidgetPreviewService;
 
 #[cfg(test)]
+use crate as forum_under_test;
+
+#[cfg(test)]
+#[path = "../../tests/support/audience_schema.rs"]
+mod test_audience_schema;
+
+#[cfg(test)]
+#[path = "../../tests/support/taxonomy_reads.rs"]
+mod test_taxonomy_reads;
+
+#[cfg(test)]
 mod create_audience_authorization_tests;
 
 #[cfg(test)]

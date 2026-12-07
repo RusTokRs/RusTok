@@ -1,5 +1,5 @@
-use rustok_events::DomainEvent;
 use rustok_core::events::TransactionalEventBus;
+use rustok_events::DomainEvent;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 

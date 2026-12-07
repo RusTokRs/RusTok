@@ -151,7 +151,7 @@ pub struct GraphqlSchemaDependencies {
     #[cfg(feature = "mod-alloy")]
     pub alloy_runtime: Option<alloy::SharedAlloyRuntime>,
     #[cfg(feature = "mod-alloy")]
-    pub alloy_release_governance: alloy::AlloyReleaseGovernanceHandle,
+    pub alloy_release_governance: Option<alloy::AlloyReleaseGovernanceHandle>,
     #[cfg(feature = "mod-alloy")]
     pub alloy_published_rhai_source: Option<alloy::AlloyPublishedRhaiSourceProviderHandle>,
     #[cfg(all(
@@ -342,7 +342,12 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
 
     #[cfg(feature = "mod-alloy")]
     let builder = if let Some(alloy_runtime) = alloy_runtime {
-        let builder = builder.data(alloy_runtime).data(alloy_release_governance);
+        let builder = builder.data(alloy_runtime);
+        let builder = if let Some(governance) = alloy_release_governance {
+            builder.data(governance)
+        } else {
+            builder
+        };
         if let Some(source) = alloy_published_rhai_source {
             builder.data(source)
         } else {

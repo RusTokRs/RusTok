@@ -15,15 +15,15 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
     let open_label = label("media.picker.open", "Choose from Media");
     let close_label = label("media.picker.close", "Close image library");
     let loading_label = StoredValue::new(label("media.picker.loading", "Loading images…"));
-    let error_label = StoredValue::new(label("media.error.loadLibrary", "Failed to load media library"));
+    let error_label = StoredValue::new(label(
+        "media.error.loadLibrary",
+        "Failed to load media library",
+    ));
     let retry_label = StoredValue::new(label("media.picker.retry", "Retry"));
     let search_label = StoredValue::new(label("media.picker.filename", "Search by filename"));
     let apply_label = StoredValue::new(label("media.picker.search", "Search"));
     let labels = StoredValue::new((
-        label(
-            "media.picker.empty",
-            "No selectable images on this page.",
-        ),
+        label("media.picker.empty", "No selectable images on this page."),
         label("media.pagination.prev", "Previous"),
         label("media.pagination.next", "Next"),
     ));
@@ -34,22 +34,32 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
     let token = use_token();
     let tenant = use_tenant();
     let apply_search = move || {
-        if disabled.get_untracked() { return; }
+        if disabled.get_untracked() {
+            return;
+        }
         let term = draft_search.get_untracked().trim().to_owned();
         if query.get_untracked() != (1, term.clone()) {
             query.set((1, term));
         }
     };
     let library = Resource::new(
-        move || (opened.get(), query.get(), retry.get(), token.get(), tenant.get()),
+        move || {
+            (
+                opened.get(),
+                query.get(),
+                retry.get(),
+                token.get(),
+                tenant.get(),
+            )
+        },
         |(open, selected_query, _, token, tenant)| async move {
             if !open {
                 return None;
             }
             let term = (!selected_query.1.is_empty()).then(|| selected_query.1.clone());
-            let result = transport::fetch_media_images(
-                selected_query.0, PAGE_SIZE, token, tenant, term,
-            ).await;
+            let result =
+                transport::fetch_media_images(selected_query.0, PAGE_SIZE, token, tenant, term)
+                    .await;
             Some((selected_query, result))
         },
     );

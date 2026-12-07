@@ -15,7 +15,7 @@ use crate::services::app_lifecycle::StopHandle;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 use super::{
-    keyring_schedule_audit_canonical_writer::RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter,
+    keyring_schedule_audit_canonical_writer::CommentsScheduleAuditEventWriter,
     keyring_schedule_audit_handoff_postgres::{
         COMMENTS_TCP_DELEGATION_SCHEDULE_AUDIT_HANDOFF_MAX_CLAIM_SECONDS,
         CommentsTcpDelegationScheduleAuditHandoffError,
@@ -198,7 +198,7 @@ impl CommentsTcpDelegationScheduleAuditHandoffWorkerHandle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map_or(true, JoinHandle::is_finished)
+            .is_none_or(JoinHandle::is_finished)
     }
 
     #[cfg(test)]

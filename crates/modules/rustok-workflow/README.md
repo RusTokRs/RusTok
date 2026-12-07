@@ -45,6 +45,12 @@
 - `controllers::axum_webhook_router`
 - `admin/WorkflowAdmin` (publishable Leptos admin root page)
 
+## Known Limitations / Pending Implementation
+
+The `delay` step waits in process for at most 60 seconds. Resuming an existing
+execution after a durable wait or external signal is tracked in the
+[implementation plan](docs/implementation-plan.md#durable-waits-and-resumable-executions).
+
 ## Docs
 
 - [CRATE_API.md](CRATE_API.md) — Public API contract, module registration, capability bindings, and domain invariants.

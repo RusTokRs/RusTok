@@ -483,13 +483,13 @@ async fn unstarted_http_job_cleanup_is_identity_fenced_and_terminal() {
     let submitted_at = Utc::now();
 
     service
-        .create_http_job(job_id, job_id, submitted_at.clone())
+        .create_http_job(job_id, job_id, submitted_at)
         .await
         .expect("persist the job whose insert acknowledgement could be lost");
 
     assert!(
         !service
-            .finish_unstarted_http_job_failed(job_id, Uuid::new_v4(), submitted_at.clone(),)
+            .finish_unstarted_http_job_failed(job_id, Uuid::new_v4(), submitted_at,)
             .await
             .expect("wrong session is a no-op"),
         "a different session must not be finalized"
@@ -499,7 +499,7 @@ async fn unstarted_http_job_cleanup_is_identity_fenced_and_terminal() {
             .finish_unstarted_http_job_failed(
                 job_id,
                 job_id,
-                submitted_at.clone() + chrono::Duration::seconds(1),
+                submitted_at + chrono::Duration::seconds(1),
             )
             .await
             .expect("wrong submission time is a no-op"),
@@ -517,7 +517,7 @@ async fn unstarted_http_job_cleanup_is_identity_fenced_and_terminal() {
 
     assert!(
         service
-            .finish_unstarted_http_job_failed(job_id, job_id, submitted_at.clone())
+            .finish_unstarted_http_job_failed(job_id, job_id, submitted_at)
             .await
             .expect("exact claim may be safely closed before execution")
     );

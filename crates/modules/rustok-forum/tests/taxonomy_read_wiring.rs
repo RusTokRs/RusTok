@@ -121,7 +121,7 @@ async fn fixture_with_permissions(
     let mut query = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription)
         .extension(ForumGraphqlErrorExtension)
         .data(db.clone())
-        .data(rustok_outbox::TransactionalEventBus::new(Arc::new(
+        .data(rustok_core::events::TransactionalEventBus::new(Arc::new(
             rustok_outbox::OutboxTransport::new(db.clone()),
         )))
         .data(runtime)

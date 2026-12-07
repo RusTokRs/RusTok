@@ -107,16 +107,56 @@ iggy_journal:
   publication: rustok_events_pub
 ```
 
-Stop all previous writers before initialization. Saving standalone Iggy as
-the desired profile checks that the writer database has the configured slot
-and an initialized checkpoint and that Outbox obligations are settled. Startup
-checks the drain again and verifies the live replication connection and broker
-route. Start the journal worker host before API-only hosts, and use external
-Iggy for split deployments.
-PostgreSQL permits one active publisher per journal slot. The server
-currently rejects a transition back to an Outbox profile once the journal
-is bound. A reverse cutover must settle the WAL and broker obligations
-before it can be exposed.
+Pause business writes on every replica and independent owner process before
+initialization. Leave the old relay and consumers running until the preflight
+passes, then stop them. Keep the write pause through profile save and restart.
+The operator may use a private API-only host for the profile save while public
+traffic is paused. Saving standalone Iggy checks the configured slot, checkpoint
+and Outbox obligations. Startup checks the drain again and verifies the live
+replication connection and broker route. Use a fresh Iggy stream for the first
+journal activation and retain the drained legacy stream and its receipts. Start
+the journal worker host before API-only hosts, and use external Iggy for split
+deployments. Resume traffic after the replicas using the new profile are ready.
+PostgreSQL permits one active publisher per journal slot.
+
+### Return to Outbox
+
+Provision the Outbox schema before returning. Pause deployment-wide business
+ingress and changes to the Iggy broker topology, including consumer-group
+creation, deletion and offset resets. Let consumers finish work that publishes
+follow-up events before closing journal admission. The original publisher and
+consumers can keep running while they drain. Use the
+[journal drain commands](../../../crates/modules/rustok-iggy/docs/README.md#reverse-drain-boundary)
+to close admission and check WAL progress. Cancel the exact pending drain if
+a handler still needs to publish a follow-up, let it finish, and take a new
+boundary.
+
+Declare separately hosted required groups in `iggy_journal.required_consumer_groups`
+on the host used to save the profile. Each key is a broker topic and each value
+lists its required group names. For example, declare the build dispatcher when
+the journal delivered work to `module-build`.
+
+```yaml
+iggy_journal:
+  required_consumer_groups:
+    module-build:
+      - rustok-module-build-dispatcher
+```
+
+After WAL confirmation and broker acknowledgement, select Outbox and save on
+the active Iggy host. The save checks the mandatory host group, enabled owner
+groups, declared groups and every group still registered on the journal topics.
+It also checks retained history and durable host completion receipts. A gap
+requires reconciliation before the save can admit Outbox. The retirement receipt
+and desired profile commit in one PostgreSQL transaction. Before restarting,
+disable the Iggy-only worker flags that were enabled for the drained route
+(`RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED`,
+`RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED`, and
+`RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED`). Those workers require an Iggy
+profile at startup. Restart the host and independent writers against the
+saved Outbox profile before resuming ingress.
+Keep the retired checkpoint and completion evidence. A later activation of Iggy
+requires a new journal generation and broker route.
 
 ## Runtime path
 
@@ -172,6 +212,13 @@ Settings and runtime locations:
 - GraphQL control plane: `apps/server/src/graphql/settings/`
 
 ## Retention boundary
+
+Owner-operation receipt retention applies in either delivery profile. The
+Iggy worker host runs `owner_receipt_retention` against the shared SQL
+ledger using `events.outbox_retention.enabled`, `receipt_retention_days`,
+`batch_size`, and `interval_seconds`. Set `receipt_retention_days` to `0`
+to bind indefinite retention. Only terminal receipts older than the bound
+window can be removed. A retry after pruning can run the operation again.
 
 Outbox retention removes eligible delivered rows outside its configured window
 (30 days by default). Consumers register their required event types and write

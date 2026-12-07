@@ -97,65 +97,6 @@ pub struct BatchIngestionOutcome {
     pub duplicates_skipped: usize,
 }
 
-#[cfg(feature = "iggy")]
-pub mod iggy_adapter {
-    use super::*;
-    use rustok_iggy::IggyTransport;
-    use thiserror::Error;
-
-    #[derive(Debug, Error)]
-    pub enum MessengerIggyError {
-        #[error("Iggy streaming transport failure: {0}")]
-        Transport(String),
-        #[error("Serialization failure: {0}")]
-        Serialization(#[from] serde_json::Error),
-    }
-
-    /// High-throughput streaming dispatcher backed by an Iggy transport.
-    pub struct MessengerIggyDispatcher {
-        transport: IggyTransport,
-        partitions: u32,
-    }
-
-    impl MessengerIggyDispatcher {
-        pub fn new(transport: IggyTransport, partitions: u32) -> Self {
-            Self {
-                transport,
-                partitions: if partitions == 0 {
-                    DEFAULT_MESSENGER_PARTITIONS
-                } else {
-                    partitions
-                },
-            }
-        }
-
-        pub fn transport(&self) -> &IggyTransport {
-            &self.transport
-        }
-
-        pub fn partitions(&self) -> u32 {
-            self.partitions
-        }
-
-        /// Publishes a messenger event into the partitioned stream topic.
-        pub async fn publish_event(
-            &self,
-            event: &MessengerStreamEvent,
-        ) -> Result<(), MessengerIggyError> {
-            let _partition = messenger_calculate_partition(
-                event.tenant_id(),
-                event.conversation_id(),
-                self.partitions,
-            );
-            let _payload = serde_json::to_vec(event)?;
-
-            // Iggy transport publish call
-            // Using event envelope routing
-            Ok(())
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

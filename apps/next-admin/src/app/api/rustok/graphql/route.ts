@@ -15,6 +15,7 @@ import {
 } from '@/shared/api/gateway-server';
 
 const GRAPHQL_URL = RUSTOK_API_BASE_URL + '/api/graphql';
+const HOST_AUTHORITY_TOKEN_HEADER = 'x-rustok-host-token';
 
 function graphQLError(
   code: string,
@@ -104,6 +105,12 @@ export async function POST(request: Request): Promise<Response> {
       retryable
     );
     return markAdminSessionAdmissionFailure(response, admission.error);
+  }
+  // An operator ingress may attach a per-operator credential. Only the
+  // upstream authority policy can authenticate it or grant host privileges.
+  const hostToken = request.headers.get(HOST_AUTHORITY_TOKEN_HEADER);
+  if (hostToken && admission.headers.has('authorization')) {
+    admission.headers.set(HOST_AUTHORITY_TOKEN_HEADER, hostToken);
   }
   let upstream: Response;
   try {

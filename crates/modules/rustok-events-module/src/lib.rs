@@ -11,6 +11,13 @@ pub mod module;
 
 pub use module::EventsModule;
 
+#[cfg(feature = "database-publisher")]
+mod publisher;
+#[cfg(feature = "database-publisher")]
+pub use publisher::{
+    DatabaseEventWriter, database_publisher, database_transport, runtime_publisher,
+};
+
 #[cfg(test)]
 mod tests;
 

@@ -385,9 +385,24 @@ mod tests {
 
     #[test]
     fn library_pages_do_not_skip_the_first_item_of_later_pages() {
-        assert_eq!(library_pagination(2, 12), PaginationInput { limit: 12, offset: 12 });
-        assert_eq!(library_pagination(0, 0), PaginationInput { limit: 1, offset: 0 });
-        assert_eq!(library_pagination(i32::MAX, 101).offset, (i64::from(i32::MAX) - 1) * 100);
+        assert_eq!(
+            library_pagination(2, 12),
+            PaginationInput {
+                limit: 12,
+                offset: 12
+            }
+        );
+        assert_eq!(
+            library_pagination(0, 0),
+            PaginationInput {
+                limit: 1,
+                offset: 0
+            }
+        );
+        assert_eq!(
+            library_pagination(i32::MAX, 101).offset,
+            (i64::from(i32::MAX) - 1) * 100
+        );
     }
 
     #[test]

@@ -263,7 +263,9 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
     let result = builder
         .build(tenant_id, actor_id, Uuid::new_v4(), &input, &snapshot)
         .await;
-    drop(shutdown_tx.send(()));
+    if shutdown_tx.send(()).is_err() {
+        // Loopback Product gRPC server task already exited before shutdown signal.
+    }
     server
         .await
         .expect("loopback Product gRPC server task should stop");

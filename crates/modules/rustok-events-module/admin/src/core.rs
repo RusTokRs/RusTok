@@ -17,7 +17,7 @@ pub fn can_save_profile(
     iggy_ready: bool,
 ) -> bool {
     match profile {
-        PROFILE_OUTBOX => configuration.active_profile != PROFILE_IGGY,
+        PROFILE_OUTBOX => true,
         PROFILE_IGGY => configuration.iggy_journal_ready && iggy_ready,
         _ => false,
     }
@@ -129,7 +129,7 @@ impl EventsAdminLabels {
             reverse_cutover_required: i18n::t(
                 locale,
                 "events-reverse-cutover-required",
-                "Returning to Outbox requires a reverse cutover of the active Iggy stream.",
+                "Pause Iggy writes and finish delivery before saving Outbox.",
             ),
         }
     }
@@ -201,7 +201,7 @@ mod tests {
         assert!(can_save_profile(PROFILE_IGGY, &config, true));
         assert!(!can_save_profile(PROFILE_OUTBOX_IGGY, &config, true));
         config.active_profile = PROFILE_IGGY.to_string();
-        assert!(!can_save_profile(PROFILE_OUTBOX, &config, true));
+        assert!(can_save_profile(PROFILE_OUTBOX, &config, true));
     }
 
     #[test]

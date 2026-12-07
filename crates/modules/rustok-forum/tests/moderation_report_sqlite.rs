@@ -11,8 +11,7 @@ use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
     FORUM_MODERATION_REPORT_CAPABILITY, ForumError, ForumModerationReportCommand,
     ForumModerationReportPort, ForumModerationReportService, ForumModule, ModerationService,
-    ReplyService,
-    SharedForumModerationReportPort, TopicService,
+    ReplyService, SharedForumModerationReportPort, TopicService,
 };
 use rustok_moderation::{ModerationReasonCode, ModerationScopeRef, ModerationSubjectKind};
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -495,7 +494,11 @@ async fn archived_and_deleted_topics_cannot_be_reported_through_hidden_subjects(
         Err(ForumError::ReplyNotFound(id)) if id == reply_id
     ));
     assert!(
-        recording.submissions.lock().expect("recording intake lock").is_empty(),
+        recording
+            .submissions
+            .lock()
+            .expect("recording intake lock")
+            .is_empty(),
         "hidden subjects must never reach Moderation intake"
     );
 }

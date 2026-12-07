@@ -255,7 +255,6 @@ fn map_registry_error(error: RegistryToolInvocationError) -> ArtifactMcpError {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use anyhow::anyhow;
     use rustok_mcp::McpToolCallAuditEvent;
     use rustok_modules::{ArtifactCapabilityScope, ArtifactMcpInvoker};
     use rustok_sandbox::{ExecutionPhase, SandboxSubject};

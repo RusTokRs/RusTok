@@ -108,6 +108,12 @@ impl ConsumerPositionScope {
 }
 
 impl OutboxConsumer {
+    /// Checks that legacy broker completion evidence can be read by the caller.
+    pub async fn verify_completion_schema(db: &impl ConnectionTrait) -> Result<()> {
+        completion::Entity::find().limit(0).all(db).await?;
+        Ok(())
+    }
+
     /// Persists the completion and exact broker position before attempting the
     /// broker commit. Returns false on a duplicate with a settled cursor.
     pub async fn prepare_position(

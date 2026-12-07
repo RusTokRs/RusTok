@@ -24,6 +24,7 @@
 ## Primary Public Types and Signatures
 - `pub struct EmailModule`
 - `pub enum EmailService`
+- `EmailService::from_config_with_ca` constructs an SMTP service with an additional trusted PEM CA and the configured relay hostname.
 - `pub trait EmailDeliveryPort`
 - `pub struct EmailDeliveryRequest`
 - `pub struct EmailDeliveryReceipt`
@@ -31,6 +32,8 @@
 - `pub struct EmailConfig`
 - `pub struct SmtpConfig`
 - `pub struct EmailTemplateProvider`
+- `ForumMentionEmailTemplate` provides `FORUM_MENTION_EMAIL_TEMPLATE_ID`.
+  Its only input is `inbox_url`, an HTTPS link to the authenticated inbox.
 - `pub struct RenderedEmail`
 - `pub enum EmailError`
 
@@ -53,13 +56,14 @@
 
 ### Domain Invariants
 - Recipient validation: Recipient addresses must be valid RFC-compliant emails without carriage returns or line feeds to prevent CRLF injection.
-- Required deadline & idempotency: Transactional email delivery requires write policy semantics with non-empty idempotency key and explicit deadline.
+- Required deadline & idempotency: Transactional email delivery requires write policy semantics with non-empty idempotency key and explicit deadline. The SMTP adapter applies the remaining budget after message preparation. The caller owns durable admission for the key and recovery of ambiguous attempts.
 - Safe disabled fallback: When email transport is disabled (`EmailService::Disabled`), delivery port calls succeed gracefully returning `EmailProviderMode::DisabledNoop` without panicking.
 - Template resolution: Template rendering validates that both HTML/text components and requested localization exist before attempting transmission.
+- Debug rendering of delivery requests redacts the mailbox and template variables.
 
 ### Events / Outbox Side Effects
 - Successful or failed transactional deliveries emit structured telemetry log events; future outbox integration records delivery outcomes.
 
 ### Errors / Failure Codes
 - `EmailError` variants: `Disabled`, `Template`, `InvalidAddress`, `Build`, `SmtpConfig`, `Send`.
-- `PortError` mapped uniformly to `PortErrorKind::Validation`, `PortErrorKind::Timeout`, `PortErrorKind::InvariantViolation`, or `PortErrorKind::Unavailable`.
+- `email.deadline_before_send` is retryable because SMTP dispatch has not begun. `email.smtp_outcome_unknown` is a nonretryable conflict. It covers SMTP transport errors and expiration during the exchange, with a stable message suitable for diagnostics.

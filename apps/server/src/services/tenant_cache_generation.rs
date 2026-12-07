@@ -564,13 +564,13 @@ pub async fn start_tenant_cache_generation_listener(
             }
             let Some(()) = await_worker_startup_or_stop(&stop, async {
                 for task in tasks {
-                    if let Err(join_err) = task.await {
-                        if !join_err.is_cancelled() {
-                            tracing::warn!(
-                                failure_code = "tenant_cache_generation_listener_join_failed",
-                                "Aborted stale tenant cache generation listener task failed unexpectedly"
-                            );
-                        }
+                    if let Err(join_err) = task.await
+                        && !join_err.is_cancelled()
+                    {
+                        tracing::warn!(
+                            failure_code = "tenant_cache_generation_listener_join_failed",
+                            "Aborted stale tenant cache generation listener task failed unexpectedly"
+                        );
                     }
                 }
             }).await else {
@@ -1474,7 +1474,7 @@ mod tests {
 
         for task in handle.take_tasks() {
             task.abort();
-            let _ = task.await;
+            drop(task.await);
         }
     }
 
@@ -1490,7 +1490,7 @@ mod tests {
 
         for task in handle.take_tasks() {
             task.abort();
-            let _ = task.await;
+            drop(task.await);
         }
     }
 
@@ -1536,14 +1536,14 @@ mod tests {
         .expect("restarted local worker should reconcile before becoming ready");
 
         task.abort();
-        let _ = task.await;
+        drop(task.await);
     }
 
     #[tokio::test]
     async fn listener_handle_reports_finished_background_tasks() {
         let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            let _ = finished_rx.await;
+            drop(finished_rx.await);
         });
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let ctx = ServerRuntimeContext::new(db, crate::common::settings::RustokSettings::default());
@@ -1578,9 +1578,9 @@ mod tests {
         struct NotifyDrop(Option<tokio::sync::oneshot::Sender<()>>);
         impl Drop for NotifyDrop {
             fn drop(&mut self) {
-                if let Some(sender) = self.0.take() {
-                    let _ = sender.send(());
-                }
+                if let Some(sender) = self.0.take()
+                    && sender.send(()).is_err()
+                {}
             }
         }
 
@@ -1591,8 +1591,8 @@ mod tests {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let _notify_drop = NotifyDrop(Some(stopped_tx));
-            let _ = started_tx.send(());
-            let _ = stop.changed().await;
+            started_tx.send(()).expect("notify listener started");
+            drop(stop.changed().await);
         });
         started_rx.await.expect("listener task must start");
         ctx.shared_insert(TenantCacheGenerationListenerHandle {
@@ -1601,7 +1601,9 @@ mod tests {
             tasks: Arc::new(std::sync::Mutex::new(Some(vec![task]))),
         });
 
-        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx).await;
+        crate::services::app_lifecycle::shutdown_runtime_workers(&ctx)
+            .await
+            .expect("runtime shutdown should succeed");
 
         stopped_rx
             .await

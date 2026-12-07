@@ -220,6 +220,7 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     let admission;
     let ownerReply;
     let forwards = 0;
+    let forwardedHostToken;
     const post = compileFunction(routeSource + '\nreturn POST;', [
       'ADMIN_GRAPHQL_DISPATCH_HEADER',
       'markAdminSessionAdmissionFailure',
@@ -243,20 +244,22 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
       1024,
       (request) => request.text(),
       'https://rustok.example.test',
-      () => {
+      (_url, init) => {
         forwards += 1;
+        forwardedHostToken = init.headers.get('x-rustok-host-token');
         return ownerReply();
       }
     );
     const browserMutation = () =>
       graphqlRequest('mutation SaveDraft { saveDraft { id } }');
-    async function gatewayResponse() {
+    async function gatewayResponse(additionalHeaders = {}) {
       return post(
         new Request('https://admin.example.test/api/rustok/graphql', {
           method: 'POST',
           headers: {
             origin: 'https://admin.example.test',
-            'content-type': 'application/json'
+            'content-type': 'application/json',
+            ...additionalHeaders
           },
           body: '{"query":"mutation SaveDraft { saveDraft { id } }"}'
         })
@@ -399,6 +402,21 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
     assert.equal(forwards, 5);
     assert.equal(sends, 11 + otherFailures.length);
     assert.deepEqual(notices, [currentId]);
+
+    const hostHeader = { 'x-rustok-host-token': 'operator-ingress-test-token' };
+    ownerReply = () => Response.json({ data: { eventDeliveryConfiguration: {} } });
+    const operatorResponse = await gatewayResponse(hostHeader);
+    assert.equal(forwardedHostToken, hostHeader['x-rustok-host-token']);
+    assert.equal(operatorResponse.headers.has('x-rustok-host-token'), false);
+
+    admission = () => ({ headers: new Headers() });
+    await gatewayResponse(hostHeader);
+    assert.equal(forwardedHostToken, null);
+
+    const beforeCrossOrigin = forwards;
+    const crossOrigin = await gatewayResponse({ ...hostHeader, origin: 'https://other.example.test' });
+    assert.equal(crossOrigin.status, 403);
+    assert.equal(forwards, beforeCrossOrigin);
 
     // The identity comes from the actual outbound request, not the current
     // mutable options object when an older response arrives.

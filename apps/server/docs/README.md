@@ -904,9 +904,15 @@ also use this helper when acquiring their initialization mutexes. A queued
 startup exits on stop without waiting for the active initializer; admitted
 operations and published handles retain their existing shutdown contracts.
 Workflow cron also cancels pending startup-mutex acquisition and its read-only
-schema validation. Context bootstrap checks stop before durable SuperAdmin
-provisioning and before returning success; router bootstrap checks stop
-again after the worker starters, which may return a stopped-host no-op.
+schema validation. Context bootstrap checks stop before returning success.
+Application bootstrap selects the Events writer and checks stop before
+provisioning the initial tenant and SuperAdmin. A combined Iggy host starts
+the WAL publisher before these writes to bind its route. API-only startup
+requires the route to be bound already. The Tenant owner publishes tenant
+creation in its transaction, and Auth publishes account registration through
+the same writer. Consumers start after handler composition. Router bootstrap
+checks stop again after the worker starters, which may return a stopped-host
+no-op.
 Readiness and Prometheus use the same runtime snapshot for Outbox relay,
 Outbox retention, and remote-executor reaper, including host-mode admission.
 The cache reconciliation workers retain their independent serving-profile

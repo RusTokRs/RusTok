@@ -55,6 +55,37 @@ fn module_slug_accepts_canonical_underscore_format() {
 }
 
 #[test]
+#[serial]
+fn iggy_connector_entrypoint_is_excluded_from_the_static_module_registry() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
+    let mut connector = manifest.modules.remove("iggy_connector").unwrap();
+    connector.path = Some(
+        workspace
+            .join(connector.path.unwrap())
+            .to_string_lossy()
+            .into_owned(),
+    );
+    manifest.modules = HashMap::from([("iggy_connector".to_string(), connector)]);
+
+    let resolved = super::resolve_module_specs(&manifest).unwrap();
+    assert!(resolved["iggy_connector"].entry_type.is_some());
+    let registry = rustok_core::ModuleRegistry::new();
+    ManifestManager::validate_with_registry(&manifest, &registry).unwrap();
+
+    // Older stored composition snapshots did not serialize the runtime kind.
+    manifest.modules.get_mut("iggy_connector").unwrap().runtime = None;
+    ManifestManager::validate_with_registry(&manifest, &registry).unwrap();
+
+    manifest.modules.get_mut("iggy_connector").unwrap().required = true;
+    assert!(matches!(
+        ManifestManager::validate_with_registry(&manifest, &registry),
+        Err(ManifestError::MissingInRegistry(slug)) if slug == "iggy_connector"
+    ));
+}
+
+#[test]
 fn settings_schema_distinguishes_unknown_module_from_known_empty_schema() {
     let package_dir = tempdir().unwrap();
     write_module_manifest(

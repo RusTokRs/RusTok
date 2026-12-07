@@ -826,7 +826,7 @@ fn order_service_from_context(
     request_context: Option<&rustok_api::RequestContext>,
 ) -> Result<rustok_order::OrderService, ServerFnError> {
     let event_bus = runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .ok_or_else(|| {
             let request_facts = order_change_request_context_facts(request_context);
             tracing::error!(

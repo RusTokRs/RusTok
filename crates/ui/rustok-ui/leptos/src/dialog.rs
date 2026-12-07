@@ -32,18 +32,17 @@ thread_local! {
 fn acquire_page_scroll_lock() {
     MODAL_SCROLL_LOCKS.with(|locks| {
         let current = locks.get();
-        if current == 0 {
-            if let Some(body) = web_sys::window()
+        if current == 0
+            && let Some(body) = web_sys::window()
                 .and_then(|window| window.document())
                 .and_then(|document| document.body())
-            {
-                let previous = body
-                    .style()
-                    .get_property_value("overflow")
-                    .unwrap_or_default();
-                PREVIOUS_BODY_OVERFLOW.with(|value| *value.borrow_mut() = Some(previous));
-                drop(body.style().set_property("overflow", "hidden"));
-            }
+        {
+            let previous = body
+                .style()
+                .get_property_value("overflow")
+                .unwrap_or_default();
+            PREVIOUS_BODY_OVERFLOW.with(|value| *value.borrow_mut() = Some(previous));
+            drop(body.style().set_property("overflow", "hidden"));
         }
         locks.set(current.saturating_add(1));
     });
@@ -57,15 +56,14 @@ fn release_page_scroll_lock() {
             return;
         }
         locks.set(current - 1);
-        if current == 1 {
-            if let Some(body) = web_sys::window()
+        if current == 1
+            && let Some(body) = web_sys::window()
                 .and_then(|window| window.document())
                 .and_then(|document| document.body())
-            {
-                let previous = PREVIOUS_BODY_OVERFLOW.with(|value| value.borrow_mut().take());
-                if let Some(previous) = previous {
-                    drop(body.style().set_property("overflow", &previous));
-                }
+        {
+            let previous = PREVIOUS_BODY_OVERFLOW.with(|value| value.borrow_mut().take());
+            if let Some(previous) = previous {
+                drop(body.style().set_property("overflow", &previous));
             }
         }
     });

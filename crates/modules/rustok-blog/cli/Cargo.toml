@@ -20,8 +20,7 @@ async-trait.workspace = true
 rustok-blog.workspace = true
 rustok-cli-core.workspace = true
 rustok-core.workspace = true
-rustok-iggy.workspace = true
-rustok-outbox-storage.workspace = true
+rustok-events-module = { workspace = true, features = ["database-publisher"] }
 rustok-runtime.workspace = true
 sea-orm.workspace = true
 serde_json.workspace = true

@@ -54,7 +54,7 @@ for (const [value, label] of [
   [".map_err(|error| list_context.map_error(error))", "catalog error mapping"],
   [".map_err(|error| preview_context.map_error(error))", "preview error mapping"],
   [
-    "catalog_list_native::fetch_products(native_locale, native_controls)",
+    "catalog_list_native::fetch_products(native_locale, native_controls, page)",
     "native catalog path preservation",
   ],
   [

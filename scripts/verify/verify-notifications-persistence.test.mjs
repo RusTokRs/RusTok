@@ -70,19 +70,30 @@ const validEntities = `
 #[sea_orm(table_name = "notification_push_subscriptions")] pub struct Push { pub endpoint_hash: String, pub encrypted_endpoint: String }
 `;
 
+const emailMigrationPath = "crates/modules/rustok-notifications/src/migrations/m20261206_000018_create_mention_email_enrollment.rs";
+const validEmailMigration = `
+notification_mention_email_enrollments
+(Enrollment::TenantId, Enrollment::RecipientId)
+(Alias::new("tenant_id"), Alias::new("id"))
+ForeignKeyAction::Cascade
+Expr::col(Enrollment::Revision).gt(0)
+`;
+
 const files = {
   "crates/modules/rustok-notifications/Cargo.toml": `
-    sea-orm.workspace = true
-    sea-orm-migration.workspace = true
-    serde.workspace = true
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde.workspace = true
   `,
   "crates/modules/rustok-notifications/src/lib.rs": `
     pub mod entities;
     pub mod migrations;
     pub mod model;
+  `,
+  "crates/modules/rustok-notifications/src/module.rs": `
     fn migrations() { migrations::migrations(); migrations::migration_dependencies(); }
   `,
-  "crates/modules/rustok-notifications/src/model.rs": `
+  "crates/modules/rustok-notifications/src/domain.rs": `
     DeriveActiveEnum
     NotificationState NotificationPriorityValue NotificationChannel DeliveryStatus
     NotificationJobStatus FanoutItemStatus NotificationDeliveryMode DigestMode
@@ -91,9 +102,11 @@ const files = {
   "crates/modules/rustok-notifications/src/entities.rs": validEntities,
   "crates/modules/rustok-notifications/src/migrations/mod.rs": `
     m20260721_000010_create_notification_persistence
+    m20261206_000018_create_mention_email_enrollment
     m20250101_000002_create_users
   `,
   "crates/modules/rustok-notifications/src/migrations/m20260721_000010_create_notification_persistence.rs": validMigration,
+  [emailMigrationPath]: validEmailMigration,
   "crates/modules/rustok-notifications/tests/persistence_sqlite.rs": `
     source-event recipient dedupe must hold
     recipient tenant mismatch must fail
@@ -113,8 +126,8 @@ const files = {
     pg-oversized
   `,
   "crates/modules/rustok-notifications/docs/implementation-plan.md": `
-    ### Delivered in \`NOTIFY-01A\`
-    Remaining: global server migrator registration.
+    ### \`NOTIFY-01A\`
+    Remaining: global server migration composition.
   `,
 };
 
@@ -125,6 +138,13 @@ try {
   if (baseline.status !== 0) {
     throw new Error(`valid fixture failed:\n${baseline.stdout}\n${baseline.stderr}`);
   }
+
+  write(emailMigrationPath, `${validEmailMigration}\n.default(Expr::current_timestamp())`);
+  const implicitEnrollment = run();
+  if (implicitEnrollment.status === 0 || !implicitEnrollment.stderr.includes("enrollment must require an explicit write")) {
+    throw new Error(`implicit-enrollment fixture did not fail correctly:\n${implicitEnrollment.stdout}\n${implicitEnrollment.stderr}`);
+  }
+  write(emailMigrationPath, validEmailMigration);
 
   write(
     "crates/modules/rustok-notifications/src/migrations/m20260721_000010_create_notification_persistence.rs",

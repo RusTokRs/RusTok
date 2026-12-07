@@ -1,12 +1,12 @@
 use chrono::Utc;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::{
     InventoryIdentityReservationAdoptionItem, InventoryIdentityReservationAdoptionRequest,
     InventoryIdentityReservationAdoptionSnapshot, InventoryReservationIdentityPort,
     MAX_RESERVATION_ADOPTION_ITEMS,
 };
 use rustok_order::OrderStatusKind;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, Set, TransactionTrait,

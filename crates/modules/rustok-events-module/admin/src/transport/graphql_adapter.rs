@@ -1,4 +1,4 @@
-use rustok_graphql::{GRAPHQL_ENDPOINT, GraphqlRequest, execute};
+use rustok_graphql::{GraphqlRequest, execute, graphql_url};
 use serde::{Deserialize, Serialize};
 
 use super::native_server_adapter::ApiError;
@@ -61,7 +61,7 @@ pub(super) async fn fetch_configuration(
     tenant_slug: Option<String>,
 ) -> Result<EventDeliveryConfiguration, ApiError> {
     let response: ConfigurationResponse = execute(
-        GRAPHQL_ENDPOINT,
+        &graphql_url(),
         GraphqlRequest::new(CONFIGURATION_QUERY, Some(EmptyVariables {})),
         token,
         tenant_slug,
@@ -92,7 +92,7 @@ pub(super) async fn update_profile(
         )));
     }
     let response: UpdateResponse = execute(
-        GRAPHQL_ENDPOINT,
+        &graphql_url(),
         GraphqlRequest::new(
             UPDATE_MUTATION,
             Some(UpdateVariables {

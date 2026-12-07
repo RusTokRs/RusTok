@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use rustok_api::{Action, PortContext, Resource};
 use rustok_core::SecurityContext;
-use rustok_events::DomainEvent;
 use rustok_core::events::TransactionalEventBus;
+use rustok_events::DomainEvent;
 
 use crate::dto::{ListTopicsFilter, TopicListItem, TopicPage, TopicResponse};
 use crate::entities::{forum_reply, forum_solution, forum_topic, forum_topic_merge_operation};
@@ -1279,6 +1279,9 @@ impl TopicService {
             .await
     }
 
+    // Retained for quote-command source-contract verification; facade calls
+    // `create_with_audience_authorization` directly so audience admission cannot be bypassed.
+    #[allow(dead_code)]
     #[instrument(skip(self, security, input))]
     pub async fn create_command(
         &self,

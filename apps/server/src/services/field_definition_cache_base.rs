@@ -294,7 +294,7 @@ pub fn field_definition_cache_from_context(
         return ctx
             .shared_get::<SharedFieldDefinitionCache>()
             .map(|shared| (*shared.0).clone())
-            .unwrap_or_else(FieldDefinitionCache::new);
+            .unwrap_or_default();
     }
 
     let cache = match ctx.shared_get::<FieldDefinitionCacheInvalidationHandle>() {
@@ -691,8 +691,9 @@ mod tests {
                         panic!("field definition invalidation regression fixture");
                     }
                     if let Some(ready) = ready {
-                        let _ =
-                            ready.send((before_restart_clear, cache.generation(tenant_id, "user")));
+                        ready
+                            .send((before_restart_clear, cache.generation(tenant_id, "user")))
+                            .expect("notify replacement worker generation");
                     }
                     std::future::pending::<()>().await;
                 }
@@ -749,7 +750,7 @@ mod tests {
         let task = super::take_invalidation_task_for_shutdown(&ctx)
             .expect("replacement task remains registered");
         task.abort();
-        let _ = task.await;
+        drop(task.await);
     }
 
     #[tokio::test]

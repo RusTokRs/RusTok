@@ -70,7 +70,7 @@ async fn fetch_preview_post_native(
         use leptos::prelude::use_context;
         use rustok_api::HostRuntimeContext;
         use rustok_blog::PreviewTokenService;
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_tenant::TenantService;
 
         let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
@@ -297,7 +297,7 @@ async fn storefront_blog_native(
             list_public_comments_with_snapshot, published_post_read_context,
         };
         use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
-        use rustok_outbox::TransactionalEventBus;
+        use rustok_core::events::TransactionalEventBus;
         use rustok_tenant::TenantService;
 
         let runtime_ctx = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;

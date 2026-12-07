@@ -1,11 +1,11 @@
 use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError};
+use rustok_core::events::TransactionalEventBus;
 use rustok_inventory::InventoryReservationIdentityPort;
 use rustok_order::{
     CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CreateCheckoutOrderIdentityInput,
     CreateOrderInput, OrderError, OrderResponse, OrderService, OrderStatusKind,
     ReadCheckoutOrderIdentityByOperationRequest, in_process_checkout_order_identity_port,
 };
-use rustok_outbox::TransactionalEventBus;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{

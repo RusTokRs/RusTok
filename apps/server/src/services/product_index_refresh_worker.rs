@@ -35,8 +35,8 @@ use crate::services::stop_handle::{
 
 const ENABLE_ENV: &str = "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_IDLE_POLL_MS";
-const PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain";
-const PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh";
+pub(crate) const PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain";
+pub(crate) const PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh";
 const DEFAULT_IDLE_POLL_MS: u64 = 500;
 const MAX_IDLE_POLL_MS: u64 = 60_000;
 const METRICS_CONSUMER: &str = "product_index_refresh";

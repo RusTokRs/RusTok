@@ -238,6 +238,17 @@ performed afterwards.
    receipt semantics for an identical manifest.
    **Verification:** HTTP adapter tests and client contract fixtures.
 
+## First production distribution scenario
+
+- [ ] Use an admitted `content` distribution bundle to verify the existing
+  rollout hand-off on clean PostgreSQL. Exercise plan, preflight, apply and
+  status through the production CLI and setup HTTP paths. Retain proof of the
+  exact bundle receipt, recovery after interruption and the supported update
+  and rollback outcome under the
+  [module release and rollback plan](../../../../docs/modules/module-release-rollback-plan.md).
+  Record the [developer quickstart scenario](../../rustok-cli/docs/implementation-plan.md#first-developer-scenario)
+  separately because it provisions a working tree for development.
+
 ## Non-goals
 
 - Per-module physical schema exclusion from the globally composed migrator.

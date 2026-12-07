@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+const connectorSession = readFileSync(resolve(root, "crates/modules/rustok-iggy-connector/src/session.rs"), "utf8");
 const contractPath =
   "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-fair-window-external-scan-runtime-source.json";
 const testPath =
@@ -201,7 +202,8 @@ for (const marker of [
   "Uuid::from_u128(value)",
   "candidate.as_u128() % u128::from(PARTITION_COUNT)",
   "transport.move_to_dlq(entry).await?;",
-  ".get_consumer_offset(consumer, stream_id, topic_id, Some(partition))",
+  ".get_consumer_offset(",
+  "rustok_iggy_connector::broker_partition_id(partition)",
   "domain_partitions: PARTITION_COUNT",
 ]) {
   requireText("fair-window runtime harness", test, marker);
@@ -241,16 +243,14 @@ for (const marker of [
   "pub struct IggyDlqDuplicateScanWindowPolicy",
   "pub async fn summarize_window(",
   "observations.extend(self.collect_observations(&request).await?);",
-  "&PollingStrategy::offset(next_offset)",
-  "requested_count,\n                        false,",
+  ".poll_at(partition_id, next_offset, requested_count)",
 ]) {
   requireText("fair-window scanner", scanner, marker);
 }
 for (const marker of [
-  "let partition = partition_for_message_id(message_id, self.partitions);",
-  ".partitioning(Partitioning::partition_id(partition))",
-  ".id(message_id.as_u128())",
+  "let partition = partition_for_message_id(message_id, self.partitions)",
   "(message_id.as_u128() % u128::from(partitions)) as u32 + 1",
+  ".publish_to_partition(",
 ]) {
   requireText("deterministic DLQ publisher", publisher, marker);
 }
@@ -312,6 +312,17 @@ if (
     "crates/modules/rustok-profiles/docs/poison-duplicate-fair-window-external-runtime-checkpoint.md"
 ) {
   fail("fair-window evidence path drift");
+}
+
+for (const marker of [
+  "ConsumerKind::Consumer",
+  "&PollingStrategy::offset(offset)",
+  "polled.partition_id != partition",
+  "polled.count as usize != polled.messages.len()",
+  "polled.count > count",
+  "auto_commit = false",
+]) {
+  requireText("connector cursorless polling", connectorSession, marker);
 }
 
 if (failures.length) {

@@ -1,8 +1,12 @@
+use std::{fmt, future::Future, time::Duration};
+
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use serde::{Deserialize, Serialize};
 
-use crate::{EmailError, TransactionalEmailSender};
+use tokio::time::Instant;
+
+use crate::EmailError;
 
 /// Require shared write semantics for transactional email delivery calls.
 pub fn require_email_delivery_policy(context: &PortContext) -> Result<(), PortError> {
@@ -28,12 +32,24 @@ pub fn require_email_delivery_policy(context: &PortContext) -> Result<(), PortEr
 }
 
 /// Transport-neutral transactional delivery request owned by the email module.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct EmailDeliveryRequest {
     pub template_id: String,
     pub locale: String,
     pub to: String,
     pub vars: serde_json::Value,
+}
+
+impl fmt::Debug for EmailDeliveryRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EmailDeliveryRequest")
+            .field("template_id", &self.template_id)
+            .field("locale", &self.locale)
+            .field("to", &"<redacted>")
+            .field("vars", &"<redacted>")
+            .finish()
+    }
 }
 
 /// Transport-neutral delivery result exposed to workflow/auth/commerce consumers.
@@ -67,25 +83,56 @@ impl EmailDeliveryPort for crate::EmailService {
         context: PortContext,
         request: EmailDeliveryRequest,
     ) -> Result<EmailDeliveryReceipt, PortError> {
+        let started = Instant::now();
         require_email_delivery_policy(&context)?;
         validate_delivery_request(&request)?;
-        self.send_transactional(
-            &request.template_id,
-            &request.locale,
-            &request.to,
-            &request.vars,
-        )
-        .await
-        .map_err(map_email_error)?;
+        let provider_mode = match self {
+            Self::Disabled => EmailProviderMode::DisabledNoop,
+            Self::Smtp(sender) => {
+                let message = sender
+                    .prepare_transactional(
+                        &request.template_id,
+                        &request.locale,
+                        &request.to,
+                        &request.vars,
+                    )
+                    .map_err(map_email_error)?;
+                let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
+                send_with_budget(started, budget, sender.send_message(message)).await?;
+                EmailProviderMode::Smtp
+            }
+        };
 
         Ok(EmailDeliveryReceipt {
             accepted: true,
-            provider_mode: match self {
-                crate::EmailService::Disabled => EmailProviderMode::DisabledNoop,
-                crate::EmailService::Smtp(_) => EmailProviderMode::Smtp,
-            },
+            provider_mode,
         })
     }
+}
+
+async fn send_with_budget(
+    started: Instant,
+    budget: Duration,
+    send: impl Future<Output = crate::error::Result<()>>,
+) -> Result<(), PortError> {
+    let remaining = budget.saturating_sub(started.elapsed());
+    if remaining.is_zero() {
+        return Err(PortError::timeout(
+            "email.deadline_before_send",
+            "email deadline expired before SMTP dispatch",
+        ));
+    }
+    tokio::time::timeout(remaining, send)
+        .await
+        .map_err(|_| smtp_outcome_unknown())?
+        .map_err(map_email_error)
+}
+
+fn smtp_outcome_unknown() -> PortError {
+    PortError::conflict(
+        "email.smtp_outcome_unknown",
+        "SMTP acceptance could not be determined",
+    )
 }
 
 fn validate_delivery_request(request: &EmailDeliveryRequest) -> Result<(), PortError> {
@@ -139,12 +186,11 @@ fn map_email_error(error: EmailError) -> PortError {
         EmailError::Template(message) => {
             PortError::invariant_violation("email.template_failed", message)
         }
-        EmailError::InvalidAddress(message) | EmailError::Build(message) => {
-            PortError::validation("email.delivery_invalid", message)
+        EmailError::InvalidAddress(_) | EmailError::Build(_) => {
+            PortError::validation("email.delivery_invalid", "email could not be prepared")
         }
-        EmailError::SmtpConfig(message) | EmailError::Send(message) => {
-            PortError::unavailable("email.delivery_failed", message)
-        }
+        EmailError::SmtpConfig(message) => PortError::unavailable("email.delivery_failed", message),
+        EmailError::Send(_) => smtp_outcome_unknown(),
     }
 }
 
@@ -203,6 +249,14 @@ mod tests {
         assert!(require_email_delivery_policy(&write_context()).is_ok());
     }
 
+    #[test]
+    fn delivery_request_debug_omits_mailbox_and_template_values() {
+        let request = delivery_request();
+        let debug = format!("{request:?}");
+        assert!(!debug.contains(&request.to));
+        assert!(!debug.contains("reset?token="));
+    }
+
     #[tokio::test]
     async fn disabled_provider_preserves_noop_receipt_after_policy_and_validation() {
         let receipt = EmailDeliveryPort::send_transactional_email(
@@ -215,6 +269,37 @@ mod tests {
 
         assert!(receipt.accepted);
         assert_eq!(receipt.provider_mode, EmailProviderMode::DisabledNoop);
+    }
+
+    #[tokio::test]
+    async fn expired_budget_refuses_before_smtp_is_polled() {
+        let send = async { panic!("expired delivery reached SMTP") };
+        let error = send_with_budget(Instant::now(), Duration::ZERO, send)
+            .await
+            .expect_err("expired delivery must fail before SMTP");
+        assert_eq!(error.code, "email.deadline_before_send");
+        assert!(error.retryable);
+    }
+
+    #[tokio::test]
+    async fn smtp_timeout_and_transport_failure_have_unknown_outcomes() {
+        use std::cell::Cell;
+
+        let entered = Cell::new(false);
+        let send = async {
+            entered.set(true);
+            std::future::pending().await
+        };
+        let timeout = send_with_budget(Instant::now(), Duration::from_millis(30), send)
+            .await
+            .expect_err("stalled SMTP exchange must expire");
+        assert!(entered.get());
+        assert_eq!(timeout.code, "email.smtp_outcome_unknown");
+        assert!(!timeout.retryable);
+
+        let failure = map_email_error(EmailError::Send("recipient@example.test".into()));
+        assert_eq!(failure, timeout);
+        assert!(!failure.message.contains("recipient@example.test"));
     }
 
     #[tokio::test]

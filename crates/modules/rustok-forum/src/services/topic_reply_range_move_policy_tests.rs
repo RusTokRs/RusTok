@@ -1,12 +1,9 @@
 //! Transactional command policy comparison without Taxonomy storage.
 use super::*;
-use crate as forum_under_test;
 use crate::entities::*;
 use sea_orm::{Database, Schema};
 
-#[path = "../../tests/support/taxonomy_reads.rs"]
-mod taxonomy_reads;
-use taxonomy_reads::TestTaxonomy;
+use crate::services::test_taxonomy_reads::TestTaxonomy;
 
 async fn fixture(
     port: &TestTaxonomy,

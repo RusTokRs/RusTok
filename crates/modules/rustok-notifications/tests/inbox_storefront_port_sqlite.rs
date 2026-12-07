@@ -12,15 +12,16 @@ use rustok_notifications::api::{
     NotificationSourceSlug, NotificationTargetRoute, NotificationTypeKey,
     ResolveNotificationAudienceRequest,
 };
-use rustok_notifications::entities::{delivery_attempt, notification};
+use rustok_notifications::entities::{delivery_attempt, notification, preference};
 use rustok_notifications::model::{NotificationPriorityValue, NotificationState};
 use rustok_notifications::{
-    NotificationInboxGroupStateAction, NotificationInboxStorefrontGroupItemsRequest,
-    NotificationInboxStorefrontGroupStateRequest, NotificationInboxStorefrontGroupSummaryRequest,
-    NotificationInboxStorefrontOpenDecision, NotificationInboxStorefrontOpenRequest,
-    NotificationInboxStorefrontPort, NotificationInboxStorefrontService,
-    NotificationRecipientPolicy, NotificationRecipientPolicyDecision,
-    NotificationRecipientPolicyError, NotificationRecipientPolicyRequest, NotificationsModule,
+    MentionEmailConsent, NotificationInboxGroupStateAction,
+    NotificationInboxStorefrontGroupItemsRequest, NotificationInboxStorefrontGroupStateRequest,
+    NotificationInboxStorefrontGroupSummaryRequest, NotificationInboxStorefrontOpenDecision,
+    NotificationInboxStorefrontOpenRequest, NotificationInboxStorefrontPort,
+    NotificationInboxStorefrontService, NotificationRecipientPolicy,
+    NotificationRecipientPolicyDecision, NotificationRecipientPolicyError,
+    NotificationRecipientPolicyRequest, NotificationsModule, SetMentionEmailConsent,
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
@@ -94,6 +95,147 @@ impl NotificationSourceProvider for AllowSource {
             .expect("test route should remain valid"),
         })
     }
+}
+
+#[tokio::test]
+async fn mention_email_consent_is_explicit_scoped_and_revision_bound() {
+    let db = setup().await;
+    let tenant = Uuid::from_u128(1);
+    let other_tenant = Uuid::from_u128(2);
+    let user = Uuid::from_u128(3);
+    let other_user = Uuid::from_u128(4);
+    insert_tenant(&db, tenant).await;
+    insert_tenant(&db, other_tenant).await;
+    insert_user(&db, tenant, user).await;
+    insert_user(&db, tenant, other_user).await;
+    db.execute_unprepared(&format!(
+        "INSERT INTO notification_preferences (id, tenant_id, user_id, in_app_enabled, email_enabled) \
+         VALUES (X'{}', X'{}', X'{}', FALSE, TRUE)",
+        Uuid::new_v4().simple(), tenant.simple(), user.simple(),
+    ))
+    .await
+    .unwrap();
+    let original_preferences = preference::Entity::find().all(&db).await.unwrap();
+    let service = service(db.clone());
+    let consent = |enabled, expected_revision| SetMentionEmailConsent {
+        enabled,
+        expected_revision,
+    };
+
+    let current = service
+        .mention_email_consent(read_context(tenant, user))
+        .await
+        .unwrap();
+    assert_eq!(current, MentionEmailConsent::default());
+    let (first, competing) = tokio::join!(
+        service.set_mention_email_consent(write_context(tenant, user), consent(true, 0)),
+        service.set_mention_email_consent(write_context(tenant, user), consent(true, 0)),
+    );
+    let (enrollment, rejected) = match (first, competing) {
+        (Ok(value), Err(error)) | (Err(error), Ok(value)) => (value, error),
+        result => panic!("expected one enrollment and one stale write: {result:?}"),
+    };
+    assert_eq!(
+        enrollment,
+        MentionEmailConsent {
+            enabled: true,
+            revision: 1
+        }
+    );
+    assert_eq!(
+        rejected.code,
+        "notifications.mention_email.revision_conflict"
+    );
+
+    let unchanged = service
+        .set_mention_email_consent(write_context(tenant, user), consent(true, 1))
+        .await
+        .unwrap();
+    assert_eq!(unchanged, enrollment);
+    let revoked = service
+        .set_mention_email_consent(write_context(tenant, user), consent(false, 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        revoked,
+        MentionEmailConsent {
+            enabled: false,
+            revision: 2
+        }
+    );
+
+    let stale = service
+        .set_mention_email_consent(write_context(tenant, user), consent(true, 1))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, PortErrorKind::Conflict);
+    assert_eq!(
+        service
+            .mention_email_consent(read_context(tenant, user))
+            .await
+            .unwrap(),
+        revoked
+    );
+    let reenrolled = service
+        .set_mention_email_consent(write_context(tenant, user), consent(true, 2))
+        .await
+        .unwrap();
+    assert_eq!(
+        reenrolled,
+        MentionEmailConsent {
+            enabled: true,
+            revision: 3
+        }
+    );
+
+    let invalid_revision = service
+        .set_mention_email_consent(write_context(tenant, user), consent(false, -1))
+        .await
+        .unwrap_err();
+    assert_eq!(invalid_revision.kind, PortErrorKind::Validation);
+    let mut non_user = write_context(tenant, user);
+    non_user.actor = PortActor::service("worker");
+    let denied = service
+        .set_mention_email_consent(non_user, consent(true, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(denied.kind, PortErrorKind::Forbidden);
+    for (scope_tenant, scope_user) in [(tenant, other_user), (other_tenant, user)] {
+        assert_eq!(
+            service
+                .mention_email_consent(read_context(scope_tenant, scope_user))
+                .await
+                .unwrap(),
+            MentionEmailConsent::default(),
+        );
+    }
+    assert!(
+        service
+            .set_mention_email_consent(write_context(other_tenant, user), consent(true, 0))
+            .await
+            .is_err()
+    );
+    let unenrolled_row = format!(
+        "INSERT INTO notification_mention_email_enrollments (tenant_id, recipient_id, revision) \
+         VALUES (X'{}', X'{}', 1)",
+        tenant.simple(),
+        other_user.simple(),
+    );
+    db.execute_unprepared(&unenrolled_row).await.unwrap();
+    assert_eq!(
+        service
+            .mention_email_consent(read_context(tenant, other_user))
+            .await
+            .unwrap(),
+        MentionEmailConsent {
+            enabled: false,
+            revision: 1
+        },
+    );
+    assert_eq!(
+        preference::Entity::find().all(&db).await.unwrap(),
+        original_preferences
+    );
 }
 
 #[tokio::test]

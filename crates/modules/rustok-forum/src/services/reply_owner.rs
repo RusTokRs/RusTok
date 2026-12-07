@@ -532,8 +532,8 @@ use uuid::Uuid;
 use rustok_api::{Action, PortContext, Resource};
 use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
-use rustok_events::DomainEvent;
 use rustok_core::events::TransactionalEventBus;
+use rustok_events::DomainEvent;
 
 use crate::dto::{
     ListRepliesFilter, ReplyListItem, ReplyPage, ReplyResponse, bounded_forum_read_limit,
@@ -1409,6 +1409,9 @@ impl ReplyService {
             .await
     }
 
+    // Retained for quote-command source-contract verification; facade calls
+    // `create_command_with_audience_authorization` directly so audience admission cannot be bypassed.
+    #[allow(dead_code)]
     #[instrument(skip(self, security, input))]
     pub async fn create_command(
         &self,

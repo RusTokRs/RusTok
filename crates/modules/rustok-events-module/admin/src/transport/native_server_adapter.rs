@@ -37,15 +37,14 @@ pub async fn event_delivery_configuration_native()
             SharedEventDeliveryControl,
         };
 
-        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
         let authority = leptos_axum::extract::<HostAuthorityContext>()
             .await
             .map_err(|_| ServerFnError::new(HOST_AUTHORITY_REQUIRED))?;
         if authority.actor_id().is_nil() || !authority.allows(HostAuthority::Read) {
             return Err(ServerFnError::new(HOST_AUTHORITY_REQUIRED));
         }
-        let control = runtime
-            .shared_get::<SharedEventDeliveryControl>()
+        let control = use_context::<rustok_api::HostRuntimeContext>()
+            .and_then(|runtime| runtime.shared_get::<SharedEventDeliveryControl>())
             .ok_or_else(|| ServerFnError::new("event delivery control is unavailable"))?;
         let snapshot = control
             .0
@@ -88,15 +87,14 @@ pub async fn update_event_delivery_profile_native(
             )));
         }
 
-        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
         let authority = leptos_axum::extract::<HostAuthorityContext>()
             .await
             .map_err(|_| ServerFnError::new(HOST_AUTHORITY_REQUIRED))?;
         if authority.actor_id().is_nil() || !authority.allows(HostAuthority::Manage) {
             return Err(ServerFnError::new(HOST_AUTHORITY_REQUIRED));
         }
-        let control = runtime
-            .shared_get::<SharedEventDeliveryControl>()
+        let control = use_context::<rustok_api::HostRuntimeContext>()
+            .and_then(|runtime| runtime.shared_get::<SharedEventDeliveryControl>())
             .ok_or_else(|| ServerFnError::new("event delivery control is unavailable"))?;
         let outcome = control
             .0

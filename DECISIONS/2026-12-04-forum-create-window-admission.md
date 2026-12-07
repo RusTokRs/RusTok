@@ -23,35 +23,62 @@ the current transaction before the pure evaluator decides. Reuse the exact
 owner-local count query from the read port. No external fact-owner call is
 introduced inside the transaction.
 
-## Sources of truth and invariants
+## Sources of truth and ownership
 
-Forum topic/reply rows remain authoritative, including soft-deleted and
-moderated attempts. Count scope, inclusive time boundaries, action separation,
-system/service exemptions and typed denials do not change. Missing facts are
-not replaced with local success. A refused create may not insert rows,
-allocate reply positions, update projections or publish events.
+Forum owns the create-window count. Persisted topics and replies remain
+authoritative, including soft-deleted and moderated attempts. The preflight
+fact is an observation of those rows.
 
-## Transaction and concurrency
+## Invariants
+
+### Allowed states
+
+The existing inclusive time boundary, per-action count, and system/service
+exemptions apply. A successful refresh supplies the admission evaluator with
+an observation taken inside the write transaction.
+
+### Forbidden states
+
+A missing fact cannot satisfy a required rule. A refused create cannot insert
+rows, allocate reply positions, update projections or publish events.
+
+## Non-goals
+
+The decision covers ordinary Forum-local creates. Direct SQL, exempt imports
+and other writers remain outside that contract. The host composer, edit and
+bump policy, administrative settings UI and global quotas are separate work.
+
+## Data, transaction, and concurrency boundary
 
 PostgreSQL ordinary creates already take the same tenant category-tree
-transaction lock; the refresh follows that lock. SQLite retains existing
-database write serialization and conflict behavior. This is not distributed
-reservation, admission for direct SQL or exempt imports, or a guarantee for
-other writer paths. PostgreSQL and SQLite concurrent-writer runtime proof
-remains pending.
+transaction lock. The refresh follows that lock. SQLite retains existing
+database write serialization and conflict behavior.
 
-## Context and failure behavior
+## Context dimensions
 
-The existing actor, tenant and action validated by the composer are reused.
-A transaction observation failure fails closed as an internal posting-policy
-error, never a zero count. Rate-limit and retry-after semantics are retained.
-No new transport contract, event, index, schema migration or projection.
+The refresh reuses the tenant, actor and action already validated by the
+composer. It evaluates the configured duration against the current UTC time.
 
-## Alternatives and non-goals
+## Events and projections
 
-A separate reservation table or distributed limiter is unnecessary for this
-owner-local correction. Redesign of the host composer, edit/bump policy,
-administrative settings UI and global quotas are separate work.
+Successful creates retain their existing event and projection contracts.
+Admission reads Forum rows directly.
+
+## Failure semantics
+
+A transaction observation failure returns an internal posting-policy error.
+Rate-limit denials retain their typed error and retry-after information.
+
+## Migration and cutover
+
+The cutover replaces the advisory count in ordinary Forum-local create
+transactions. It requires no schema migration or transport change.
+
+## Alternatives considered
+
+Continuing to use the preflight count permits concurrent requests to consume
+the same allowance. A reservation table or distributed limiter would add
+state for a decision that the existing transaction lock can serialize.
 
 ## Verification
 
@@ -62,3 +89,9 @@ Existing real-fact, expiry, actor and missing-dependency regressions remain
 applicable. No tests or compilation were run. Maintainer verification:
 `cargo test -p rustok-forum --test posting_limits_sqlite`, followed by a
 PostgreSQL competing-create scenario using two connections and the same author.
+
+## Consequences
+
+Each create with a resolved window reads the count again under the existing
+transaction lock. Concurrent-writer runtime proof remains pending for SQLite
+and PostgreSQL.

@@ -1,9 +1,8 @@
 use chrono::{Duration, Utc};
-use rustok_auth::CredentialAuthority;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, Set, TransactionTrait};
 use uuid::Uuid;
 
-use crate::auth::{AuthConfig, hash_refresh_token};
+use crate::auth::AuthConfig;
 use crate::models::{_entities::session_refresh_history, sessions, users};
 
 // These isolated SQLite tests intentionally simulate elapsed time without

@@ -1117,6 +1117,39 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
         }
     }
 
+    async fn visible_mention_occurred_at(
+        &self,
+        event: NotificationSourceEventRef,
+        recipient_id: Uuid,
+    ) -> NotificationProviderResult<Option<i64>> {
+        if event.event_type() != &user_mention_added_type() {
+            return Ok(None);
+        }
+        if self.recipient_context_port.is_none() {
+            return Err(NotificationProviderError::CapabilityUnavailable { retryable: true });
+        }
+        let event = self.load_event(&event).await?;
+        let mention = self.parse_user_mention(&event)?;
+        if mention.mentioned_user_id != recipient_id
+            || event.actor_id == Some(recipient_id)
+            || !self
+                .user_mention_relation_exists(event.tenant_id, &mention)
+                .await?
+        {
+            return Ok(None);
+        }
+        match self
+            .load_mention_target_for_recipient(&event, &mention, MENTION_AUDIENCE_ACTOR)
+            .await?
+        {
+            ForumTargetAvailability::Visible(_) => Ok(Some(event.created_at.timestamp_micros())),
+            ForumTargetAvailability::Unavailable => Ok(None),
+            ForumTargetAvailability::Deferred => {
+                Err(NotificationProviderError::Internal { retryable: true })
+            }
+        }
+    }
+
     async fn authorize_target_open(
         &self,
         request: AuthorizeNotificationTargetRequest,

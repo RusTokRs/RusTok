@@ -67,11 +67,10 @@ const { iggyConnectorNavItems } = navModule;
 test('iggyConnectorNavItems specifies admin access and dashboard iggy-connector route', () => {
   assert.equal(iggyConnectorNavItems.length, 1);
   const root = iggyConnectorNavItems[0];
-  assert.equal(root.title, 'Infrastructure');
+  assert.equal(root.title, 'Iggy Connector');
   assert.deepEqual(root.access, { role: 'admin' });
-  assert.equal(root.items.length, 1);
-  assert.equal(root.items[0].title, 'Iggy Connector');
-  assert.equal(root.items[0].url, '/dashboard/iggy-connector');
+  assert.equal(root.moduleSlug, 'events');
+  assert.equal(root.url, '/dashboard/iggy-connector');
 });
 
 test('CONNECTOR_MODES contains bundled and external modes', () => {

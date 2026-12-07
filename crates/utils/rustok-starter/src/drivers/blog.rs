@@ -8,7 +8,7 @@ use rustok_blog::{
     ListCategoriesFilter, PostService, UpdatePostInput,
 };
 use rustok_core::SecurityContext;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 
 use crate::error::StarterResult;
 use crate::model::{BlogPostStarter, TaxonomyCategoryStarter};

@@ -1,8 +1,16 @@
-use sea_orm::{EntityTrait, Set, sea_query::OnConflict};
+use rustok_iggy::{
+    IggyTransport,
+    postgres_journal::{JournalRetirement, PostgresEventJournal, PostgresJournalTransport},
+};
+use rustok_outbox::IggyCutover;
+use sea_orm::{
+    ConnectionTrait, DbBackend, EntityTrait, Set, TransactionTrait, sea_query::OnConflict,
+};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
 use crate::models::_entities::event_delivery_settings::{self, Entity};
+use crate::services::event_transport_factory::{iggy_journal_is_bound, outbox_relay_config};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 const SINGLETON_ID: i32 = 1;
@@ -93,7 +101,14 @@ impl EventDeliverySettingsService {
     pub async fn desired_profile(
         ctx: &ServerRuntimeContext,
     ) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-        match Entity::find_by_id(SINGLETON_ID).one(ctx.db()).await? {
+        Self::desired_profile_on(ctx, ctx.db()).await
+    }
+
+    async fn desired_profile_on(
+        ctx: &ServerRuntimeContext,
+        db: &impl ConnectionTrait,
+    ) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
+        match Entity::find_by_id(SINGLETON_ID).one(db).await? {
             Some(row) => parse_profile(&row.profile),
             None => Ok(ctx.settings().events.delivery_profile),
         }
@@ -115,8 +130,6 @@ impl EventDeliverySettingsService {
                 tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
                 EventDeliverySettingsError::JournalUnavailable
             })?;
-        } else if active_profile == EventDeliveryProfile::Iggy {
-            return Err(EventDeliverySettingsError::ReverseCutoverRequired);
         }
         if profile.requires_iggy()
             && let Some(reason) =
@@ -132,6 +145,62 @@ impl EventDeliverySettingsService {
                     tracing::warn!(%error, "Outbox drain check refused Iggy activation");
                     EventDeliverySettingsError::OutboxDrainRequired
                 })?;
+        }
+
+        let retirement = if profile == EventDeliveryProfile::Outbox
+            && iggy_journal_is_bound(ctx.db())
+                .await
+                .map_err(reverse_error)?
+        {
+            Some(prepare_outbox_return(ctx).await.map_err(reverse_error)?)
+        } else {
+            None
+        };
+
+        let txn = ctx.db().begin().await?;
+        if retirement.is_some() {
+            // The relay policy acquires its fence at READ COMMITTED before
+            // examining other rows in this transaction.
+            outbox_relay_config(ctx.settings())
+                .verify_execution_admission_in_tx(&txn)
+                .await
+                .map_err(reverse_error)?;
+        }
+        if txn.get_database_backend() == DbBackend::Postgres {
+            txn.execute_unprepared("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('rustok.events.profile', 0))").await?;
+        }
+        let retired = PostgresEventJournal::is_retired(&txn)
+            .await
+            .map_err(reverse_error)?;
+        if profile == EventDeliveryProfile::Iggy && retired {
+            return Err(EventDeliverySettingsError::JournalUnavailable);
+        }
+        if let Some((transport, proof)) = retirement {
+            if retired {
+                // A parallel return committed the same transition.
+                if Self::desired_profile_on(ctx, &txn).await? == EventDeliveryProfile::Outbox {
+                    txn.commit().await?;
+                    return Ok(());
+                }
+                return Err(EventDeliverySettingsError::ReverseCutoverRequired);
+            }
+            IggyCutover::verify_standalone_drain_in_tx(&txn)
+                .await
+                .map_err(reverse_error)?;
+            IggyCutover::verify_local_resume(&txn)
+                .await
+                .map_err(reverse_error)?;
+            transport
+                .retire_in_transaction(&txn, proof, actor_id)
+                .await
+                .map_err(reverse_error)?;
+        } else if profile == EventDeliveryProfile::Outbox
+            && !retired
+            && (active_profile == EventDeliveryProfile::Iggy
+                || Self::desired_profile_on(ctx, &txn).await? == EventDeliveryProfile::Iggy
+                || iggy_journal_is_bound(&txn).await.map_err(reverse_error)?)
+        {
+            return Err(EventDeliverySettingsError::ReverseCutoverRequired);
         }
 
         let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
@@ -151,10 +220,78 @@ impl EventDeliverySettingsService {
                 ])
                 .to_owned(),
         )
-        .exec_without_returning(ctx.db())
+        .exec_without_returning(&txn)
         .await?;
+        let saved = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
+        if !saved
+            .is_some_and(|row| row.profile == profile.as_str() && row.updated_by == Some(actor_id))
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "Events delivery profile write did not persist the requested state".into(),
+            )
+            .into());
+        }
+        txn.commit().await?;
         Ok(())
     }
+}
+
+fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
+    tracing::warn!(%error, "Iggy journal reverse cutover refused");
+    EventDeliverySettingsError::ReverseCutoverRequired
+}
+
+async fn prepare_outbox_return(
+    ctx: &ServerRuntimeContext,
+) -> crate::error::Result<(PostgresJournalTransport, JournalRetirement)> {
+    // A fresh Iggy installation must provision Outbox before attempting a return.
+    IggyCutover::verify_standalone_drain(ctx.db()).await?;
+    let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
+        crate::error::Error::BadRequest("Iggy journal settings are missing".into())
+    })?;
+    let broker = ctx
+        .shared_get::<std::sync::Arc<IggyTransport>>()
+        .ok_or_else(|| {
+            crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
+        })?;
+    let transport =
+        PostgresJournalTransport::new(ctx.db_clone(), PostgresEventJournal::new(&settings.slot)?)?;
+    let mut groups = settings.required_consumer_groups.clone();
+    #[cfg(feature = "mod-product")]
+    {
+        use crate::services::product_index_refresh_worker as product;
+        if product::product_index_refresh_consumer_enabled()? {
+            groups
+                .entry(product::PRODUCT_INDEX_REFRESH_TOPIC.into())
+                .or_default()
+                .push(product::PRODUCT_INDEX_REFRESH_CONSUMER_GROUP.into());
+        }
+    }
+    #[cfg(feature = "mod-forum")]
+    if crate::services::forum_search_inbox_worker::forum_search_contract_consumer_enabled()? {
+        groups
+            .entry(rustok_search::FORUM_SEARCH_CONTRACT_TOPIC.into())
+            .or_default()
+            .push(rustok_search::FORUM_SEARCH_CONTRACT_CONSUMER_GROUP.into());
+    }
+    #[cfg(feature = "mod-social_graph")]
+    if crate::services::social_graph_index_worker::social_graph_index_consumer_enabled()? {
+        use rustok_social_graph::index_consumer::{
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC,
+        };
+        groups
+            .entry(SOCIAL_GRAPH_INDEX_TOPIC.into())
+            .or_default()
+            .push(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into());
+    }
+    for topic_groups in groups.values_mut() {
+        topic_groups.sort_unstable();
+        topic_groups.dedup();
+    }
+    let proof = transport
+        .prepare_retirement(&settings.publication, &broker, &groups)
+        .await?;
+    Ok((transport, proof))
 }
 
 async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result<()> {
@@ -171,6 +308,11 @@ async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result
         .verify_initialized_checkpoint(ctx.db(), &journal.publication)
         .await?;
     Ok(())
+}
+
+fn parse_profile(value: &str) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
+    EventDeliveryProfile::parse(value)
+        .ok_or_else(|| EventDeliverySettingsError::InvalidProfile(value.to_string()))
 }
 
 #[cfg(test)]
@@ -246,6 +388,7 @@ mod tests {
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
             outbox_retention: None,
+            owner_receipt_retention: None,
             channel_capacity: 8,
             relay_fallback_active: false,
         }));
@@ -254,9 +397,4 @@ mod tests {
             EventDeliveryProfile::OutboxIggy,
         );
     }
-}
-
-fn parse_profile(value: &str) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-    EventDeliveryProfile::parse(value)
-        .ok_or_else(|| EventDeliverySettingsError::InvalidProfile(value.to_string()))
 }

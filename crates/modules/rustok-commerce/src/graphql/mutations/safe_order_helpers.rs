@@ -264,7 +264,7 @@ fn shipping_profile_graphql_error(
 
 pub(crate) async fn ensure_storefront_order_access(
     db: &sea_orm::DatabaseConnection,
-    event_bus: &rustok_outbox::TransactionalEventBus,
+    event_bus: &rustok_core::events::TransactionalEventBus,
     tenant_id: Uuid,
     ctx: &Context<'_>,
     order_id: Uuid,

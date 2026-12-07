@@ -5,7 +5,7 @@ use std::{
 
 use rustok_api::{PortError, TenantLocale, UNKNOWN_PROVENANCE_LOCALE, sha256_digest};
 use rustok_core::generate_id;
-use rustok_outbox::idempotency;
+use rustok_outbox_storage::idempotency;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, RelationTrait, Statement, TransactionTrait,

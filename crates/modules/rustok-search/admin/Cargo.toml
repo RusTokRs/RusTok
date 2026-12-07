@@ -28,7 +28,6 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-core",
   "dep:rustok-events",
-  "dep:rustok-outbox",
   "dep:rustok-search",
   "dep:sea-orm",
   "dep:rustok-api",
@@ -52,7 +51,6 @@ rustok-api = { workspace = true, default-features = false, optional = true }
 rustok-ui-i18n.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }

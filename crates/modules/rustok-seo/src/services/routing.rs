@@ -907,12 +907,12 @@ mod tests {
     use crate::migrations as seo_migrations;
     use crate::services::{SeoService, normalize_route};
     use rustok_api::TenantContext;
+    use rustok_core::events::TransactionalEventBus;
     use rustok_core::{MemoryTransport, SecurityContext};
     use rustok_forum::{
         CategoryService, CreateCategoryInput, CreateTopicInput, TopicService,
         migrations as forum_migrations,
     };
-    use rustok_core::events::TransactionalEventBus;
     use rustok_taxonomy::migrations as taxonomy_migrations;
     use rustok_tenant::entities::tenant_module;
     use sea_orm::ActiveModelTrait;

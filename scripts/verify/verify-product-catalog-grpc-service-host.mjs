@@ -79,8 +79,8 @@ forbidAll(productionManifest, ["rustok-outbox.workspace", "rustok-outbox ="], "P
 
 requireAll(source, [
   "CatalogService::new(database, event_bus)",
-  "OutboxTransport::new(database.clone())",
-  "TransactionalEventBus::new(outbox)",
+  "database_publisher(&database).await?",
+  "TransactionalEventBus::read_only()",
   "ProductCatalogGrpcService::new(provider.clone())",
   ".with_variant_identity_read_port(provider.clone())",
   ".with_attached_values_read_port(provider)",
@@ -112,18 +112,15 @@ requireAll(source, [
   "Product catalog service TLS is required unless explicit loopback plaintext is enabled",
 ], "Product service fail-closed configuration");
 requireAll(source, [
-  "SysEvents",
   "entities::{Product, ProductVariant}",
   "EntityTrait",
-  "REQUIRED_SCHEMA_TABLES: [&str; 5]",
+  "REQUIRED_SCHEMA_TABLES: [&str; 4]",
   "product_index_refresh_causes",
   "async fn verify_required_schema(database: &DatabaseConnection)",
   "Product::find()",
   "ProductVariant::find()",
-  "SysEvents::find()",
   'schema_preflight_error("products")',
   'schema_preflight_error("product_variants")',
-  'schema_preflight_error("sys_events")',
   'schema_preflight_error("product_attached_localized_values")',
   "run platform migrations before starting the service",
   "Product catalog database schema preflight passed",
@@ -135,8 +132,8 @@ requireOrder(source, [
   "if commands_enabled {",
   "idempotency::verify_readable_schema(&database)",
   'schema_preflight_error("owner_operation_receipts")',
+  "let (delivery, events) = database_publisher(&database).await?;",
   "Product catalog database schema preflight passed",
-  "let outbox = Arc::new(OutboxTransport::new(database.clone()));",
   "let mut server = Server::builder();",
   "TcpListener::bind(config.bind)",
   "Product catalog gRPC service listening",
@@ -161,7 +158,7 @@ requireAll(source, [
 requireAll(source, [
   "secrets_are_redacted_from_debug_output",
   "database_must_be_postgresql_and_debug_target_excludes_credentials",
-  "required_schema_tables_are_owner_and_outbox_tables",
+  "required_schema_tables_belong_to_product",
   "plaintext_requires_explicit_loopback_bind",
   "tls_requires_certificate_and_key_as_a_pair",
   "trusted_service_actor_is_server_configured_and_bounded",
@@ -175,6 +172,8 @@ forbidAll(source, [
   "ALTER TABLE",
   "axum::",
   "async_graphql",
+  "OutboxTransport::new(",
+  "SysEvents::find(",
   "NoopEvent",
   "InMemoryEvent",
   "println!",
@@ -215,6 +214,7 @@ if (registry) {
     provider_host_source: "crates/modules/rustok-product/src/bin/service.rs",
     provider_host_binary: "rustok-product-catalog-service",
     provider_host_database: "postgresql",
+    provider_host_event_transport: "Events database publisher",
     provider_host_transport_security: "tls_or_explicit_loopback",
     provider_host_authenticator: "ProductCatalogGrpcBearerInterceptor",
     provider_host_trusted_actor_env: "RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR",
@@ -227,7 +227,7 @@ if (registry) {
       failures.push(`Product registry ${key} must be ${value}`);
     }
   }
-  const expectedTables = ["products", "product_variants", "sys_events", "product_attached_localized_values"];
+  const expectedTables = ["products", "product_variants", "product_attached_localized_values", "product_index_refresh_causes"];
   if (JSON.stringify(external.provider_host_schema_preflight_tables) !== JSON.stringify(expectedTables)) {
     failures.push("Product registry provider_host_schema_preflight_tables drift");
   }
@@ -245,7 +245,7 @@ if (registry) {
 requireAll(plan, [
   "standalone Product catalog service host is source-complete",
   "rustok-product-catalog-service",
-  "OutboxTransport",
+  "Events publisher",
   "TLS-by-default",
   "schema preflight is source-complete",
   "products",

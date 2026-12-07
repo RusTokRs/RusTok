@@ -44,52 +44,25 @@ cd RusToK
 
 ### 2. Quick Start
 
-The fastest way to get everything running:
+Follow the [local keyring setup](README.md#local-stack-launch), then start the
+server with its embedded Leptos admin and storefront:
 
 ```bash
-# Start all services (server, admin panels, storefronts)
 ./scripts/dev-start.sh
 ```
 
-This will start:
-- PostgreSQL database
-- RusToK server (http://localhost:5150)
-- Next.js Admin (http://localhost:3000)
-- Leptos Admin (http://localhost:3001)
-- Next.js Storefront (http://localhost:3100)
-- Leptos Storefront (http://localhost:3101)
-
-Canonical profile matrix: [`docs/guides/quickstart.md`](docs/guides/quickstart.md).
+Open the [admin](http://localhost:5150/admin) or [storefront](http://localhost:5150/).
+Use `./scripts/dev-start.sh start full-dev` when working on the standalone clients.
+See the [development profile matrix](docs/guides/quickstart.md#launch-profile-matrix-canonical-truth-table).
 
 ### 3. Manual Setup
 
-If you prefer manual setup:
-
-```bash
-# 1. Copy environment configuration
-cp .env.dev.example .env.dev
-
-# 2. Start database
-docker-compose up -d db
-
-# 3. Provision the local database, run migrations and seed development data
-cargo xtask install-dev --create-db
-
-# 4. Start the server according to the canonical local profile
-./scripts/dev-start.sh
-
-# 6. In separate terminals:
-cd apps/next-admin && bun install && bun run dev
-cd apps/admin && trunk serve --port 3001
-cd apps/next-frontend && bun install && bun run dev
-cd apps/storefront && trunk serve --port 3101
-```
+For a non-Docker workflow, use the [local bootstrap guide](docs/guides/quickstart.md#bootstrap-without-docker-compose).
 
 ### 4. Default Login Credentials
 
-After the first startup, you can log in using:
-- **Email**: admin@local
-- **Password**: admin12345
+For a fresh Compose database, use `SUPERADMIN_EMAIL` and `SUPERADMIN_PASSWORD`
+from `server.environment` in [the development Compose configuration](docker-compose.full-dev.yml).
 
 ## Contributing Guidelines
 

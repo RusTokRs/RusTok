@@ -580,7 +580,7 @@ mod pricing_read_owner_boundary {
 
     pub(crate) fn in_process_pricing_read_port(
         db: sea_orm::DatabaseConnection,
-        event_bus: rustok_outbox::TransactionalEventBus,
+        event_bus: rustok_core::events::TransactionalEventBus,
         product_runtime: ::rustok_product::ProductCatalogReadRuntime,
     ) -> Arc<dyn PricingReadPort> {
         Arc::new(ContextualPricingReadPort {

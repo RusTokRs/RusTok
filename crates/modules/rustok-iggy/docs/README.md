@@ -119,6 +119,45 @@ only records the starting position in PostgreSQL. The normal publisher startup
 later binds the selected Iggy route. Run initialization once per journal.
 A repeat exits with an error and leaves the committed checkpoint intact.
 
+### Reverse drain boundary
+
+On an installation created with the Iggy-only schema, complete the admitted
+Outbox provisioning phase while business writers are paused and before saving
+Outbox. The phase extends the installed Iggy journal and keeps the existing
+publication and receipt evidence. Follow the [migration contract](../../../../docs/guides/safe-database-migrations-and-squashing.md)
+for admission and recovery of that phase.
+
+Apply `JournalDrainMigration` and `JournalRetirementMigration` for the write
+admission guard and durable retirement receipt. Each
+publication reservation shares the admission row lock through its owner
+transaction. With business writers paused, `PostgresJournalTransport::begin_drain`
+takes the exclusive lock without waiting and emits a transactional heartbeat.
+A retry returns the same WAL position while that drain is pending. The journal
+publisher continues forwarding through the heartbeat and `drain_status`
+reports when the slot has durably confirmed it. Keep the required consumers
+running through the drain so they can acknowledge any redelivery after a
+publisher restart.
+
+With the same journal database URL and an operator role that can read and
+update `iggy_journal_admission`, use the journal command to close, observe or
+reopen admission. The cancel command takes the boundary printed by `begin-drain`.
+
+```sh
+rustok-iggy-journal begin-drain rustok_events rustok_events_pub
+rustok-iggy-journal drain-status rustok_events rustok_events_pub
+rustok-iggy-journal cancel-drain rustok_events rustok_events_pub "$boundary_lsn"
+```
+
+`verify_drained_group` checks an individual consumer group's durable
+offsets against all partition tails on the admitted broker. `verify_topic_drain`
+requires every named group to exist and checks every registered group on the
+topic. The host saves Outbox only after every journal topic, durable host
+receipt and deployment-declared group passes. The retirement receipt preserves
+the WAL boundary and the broker identities and cursor boundaries checked by
+the host. Its foreign key keeps the journal admission closed. Before retirement,
+`cancel_drain` can reopen the current boundary when a handler needs to publish
+a follow-up event.
+
 ## Verification
 
 - targeted compile/tests for transport configuration, serialization/deserialization, consumer consume path, topology and DLQ abstractions;
@@ -174,7 +213,7 @@ reply followed by SQL failure or process death may also redeliver; the
 existing fenced SQL acknowledgement and consumer idempotency still apply.
 No transaction spans the database and the broker.
 
-## Observed broker topic incarnation (source only)
+## Observed broker topic incarnation
 
 Connector startup admits the actual topic ID, creation time and sorted
 partition ID/creation-time set, checks the configured partition count against
@@ -195,8 +234,9 @@ broker-issued fencing token or evidence of retained deduplication state.
 Metadata-preserving restore, history eviction, broker changes after the
 last check, routing-algorithm changes and SDK reconnect races remain outside
 this guarantee. The dedicated deterministic DLQ publisher has its separate
-existing routing contract and is not covered by the new send checks. Source
-regressions authored; compile and live Iggy tests pending.
+existing routing contract and is not covered by the new send checks.
+The [connector's live verification](../../rustok-iggy-connector/docs/README.md#observed-broker-topic-incarnation)
+covers external connection failover and refusal to publish to a replaced topic.
 
 ## Stable partition routing authority (source only)
 

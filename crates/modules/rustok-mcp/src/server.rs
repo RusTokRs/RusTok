@@ -647,14 +647,14 @@ impl ServerHandler for RusToKMcpServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
-        if request.name.as_ref() != TOOL_MCP_HEALTH {
-            if let Some(binding) = self.resolve_live_binding().await? {
-                let mut refreshed = self.clone();
-                refreshed.access_context = Some(Arc::new(binding.access_context.clone()));
-                refreshed.runtime_binding = Some(Arc::new(binding));
-                refreshed.access_resolver = None;
-                return refreshed.execute_tool(request, _context).await;
-            }
+        if request.name.as_ref() != TOOL_MCP_HEALTH
+            && let Some(binding) = self.resolve_live_binding().await?
+        {
+            let mut refreshed = self.clone();
+            refreshed.access_context = Some(Arc::new(binding.access_context.clone()));
+            refreshed.runtime_binding = Some(Arc::new(binding));
+            refreshed.access_resolver = None;
+            return refreshed.execute_tool(request, _context).await;
         }
 
         self.execute_tool(request, _context).await

@@ -1,7 +1,7 @@
-use iggy::prelude::{Client, IggyClient};
+use rustok_iggy_connector::{BrokerSession, ConnectorError};
 use thiserror::Error;
 
-use crate::config::{ExternalConfig, IggyConfig, IggyMode};
+use crate::config::IggyConfig;
 use crate::dlq_duplicate_external_scan::{
     IggyDlqDuplicateScanError, IggyDlqDuplicateScanRequest, IggyDlqDuplicateScanWindowPolicy,
     IggyDlqDuplicateScanner,
@@ -124,7 +124,7 @@ impl IggyDlqDuplicateAlertScan {
 /// or stops a bundled broker, mutates stored consumer offsets, publishes,
 /// acknowledges, deletes, purges, replays, or changes broker configuration.
 pub struct IggyDlqDuplicateAlertObserver {
-    client: IggyClient,
+    session: BrokerSession,
     stream_name: String,
     scan: IggyDlqDuplicateAlertScan,
 }
@@ -179,34 +179,29 @@ impl IggyDlqDuplicateAlertObserver {
         config: &IggyConfig,
         scan: IggyDlqDuplicateAlertScan,
     ) -> Result<Self, IggyDlqDuplicateAlertObserverError> {
-        let external = read_only_connection_config(config)?;
-        let connection_strings = connection_strings(&external)?;
-        let mut connected = None;
-
-        for connection_string in connection_strings {
-            let client = IggyClient::from_connection_string(&connection_string)
-                .map_err(|_| IggyDlqDuplicateAlertObserverError::InvalidConfiguration)?;
-            if client.connect().await.is_ok() {
-                connected = Some(client);
-                break;
-            }
-        }
-
-        let client = connected.ok_or(IggyDlqDuplicateAlertObserverError::ConnectionUnavailable)?;
+        let session =
+            BrokerSession::connect(&config.into())
+                .await
+                .map_err(|error| match error {
+                    ConnectorError::Config(_) => {
+                        IggyDlqDuplicateAlertObserverError::InvalidConfiguration
+                    }
+                    _ => IggyDlqDuplicateAlertObserverError::ConnectionUnavailable,
+                })?;
         let stream_name = config.topology.stream_name.clone();
         match &scan {
             IggyDlqDuplicateAlertScan::Global(_) | IggyDlqDuplicateAlertScan::FairWindow(_) => {
-                IggyDlqDuplicateScanner::new(&client, &stream_name)
+                IggyDlqDuplicateScanner::new(&session, &stream_name)
                     .map_err(|_| IggyDlqDuplicateAlertObserverError::InvalidConfiguration)?;
             }
             IggyDlqDuplicateAlertScan::MovingWindow(_) => {
-                IggyDlqDuplicateMovingWindowScanner::new(&client, &stream_name)
+                IggyDlqDuplicateMovingWindowScanner::new(&session, &stream_name)
                     .map_err(|_| IggyDlqDuplicateAlertObserverError::InvalidConfiguration)?;
             }
         }
 
         Ok(Self {
-            client,
+            session,
             stream_name,
             scan,
         })
@@ -225,19 +220,19 @@ impl IggyDlqDuplicateAlertObserver {
     pub async fn summarize(
         &mut self,
     ) -> Result<DlqDuplicateSummary, IggyDlqDuplicateAlertObserverError> {
-        let client = &self.client;
+        let session = &self.session;
         let stream_name = &self.stream_name;
         match &mut self.scan {
             IggyDlqDuplicateAlertScan::Global(request) => {
-                let scanner = IggyDlqDuplicateScanner::new(client, stream_name)?;
+                let scanner = IggyDlqDuplicateScanner::new(session, stream_name)?;
                 scanner.summarize(request).await.map_err(Into::into)
             }
             IggyDlqDuplicateAlertScan::FairWindow(policy) => {
-                let scanner = IggyDlqDuplicateScanner::new(client, stream_name)?;
+                let scanner = IggyDlqDuplicateScanner::new(session, stream_name)?;
                 scanner.summarize_window(policy).await.map_err(Into::into)
             }
             IggyDlqDuplicateAlertScan::MovingWindow(state) => {
-                let scanner = IggyDlqDuplicateMovingWindowScanner::new(client, stream_name)?;
+                let scanner = IggyDlqDuplicateMovingWindowScanner::new(session, stream_name)?;
                 let snapshot = scanner.scan_cycle(state).await?;
                 Ok(*snapshot.rolling().summary())
             }
@@ -315,128 +310,9 @@ fn configured_partitions(
     Ok((1..=config.topology.domain_partitions).collect())
 }
 
-fn read_only_connection_config(
-    config: &IggyConfig,
-) -> Result<ExternalConfig, IggyDlqDuplicateAlertObserverError> {
-    let external = config.external.clone();
-    if config.mode == IggyMode::Bundled
-        && (external.protocol != "tcp"
-            || external.tls_enabled
-            || external.addresses.len() != 1
-            || !is_bundled_loopback_address(&external.addresses[0], config.bundled.tcp_port))
-    {
-        return Err(IggyDlqDuplicateAlertObserverError::InvalidConfiguration);
-    }
-    Ok(external)
-}
-
-fn is_bundled_loopback_address(address: &str, expected_port: u16) -> bool {
-    let Some((host, port)) = address.rsplit_once(':') else {
-        return false;
-    };
-    let host = host.trim_matches(['[', ']']);
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
-        && port.parse::<u16>().ok() == Some(expected_port)
-}
-
-fn connection_strings(
-    config: &ExternalConfig,
-) -> Result<Vec<String>, IggyDlqDuplicateAlertObserverError> {
-    if config.protocol != "tcp"
-        || config.addresses.is_empty()
-        || config.username.is_empty() != config.password.is_empty()
-    {
-        return Err(IggyDlqDuplicateAlertObserverError::InvalidConfiguration);
-    }
-    validate_component(&config.username, &[':', '@'])?;
-    validate_component(&config.password, &[':', '@'])?;
-    if let Some(domain) = config.tls_domain.as_deref() {
-        validate_component(domain, &['?', '&', '='])?;
-    }
-    if let Some(ca_file) = config.tls_ca_file.as_deref() {
-        validate_component(ca_file, &['?', '&', '='])?;
-    }
-
-    let mut options = Vec::new();
-    if config.tls_enabled {
-        options.push("tls=true".to_string());
-    }
-    if let Some(domain) = config
-        .tls_domain
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        options.push(format!("tls_domain={domain}"));
-    }
-    if let Some(ca_file) = config
-        .tls_ca_file
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        options.push(format!("tls_ca_file={ca_file}"));
-    }
-
-    config
-        .addresses
-        .iter()
-        .map(|address| {
-            if address.is_empty() {
-                return Err(IggyDlqDuplicateAlertObserverError::InvalidConfiguration);
-            }
-            validate_component(address, &['@', '?', '#'])?;
-            let mut value = if config.username.is_empty() {
-                format!("iggy://{address}")
-            } else {
-                format!("iggy://{}:{}@{address}", config.username, config.password)
-            };
-            if !options.is_empty() {
-                value.push('?');
-                value.push_str(&options.join("&"));
-            }
-            Ok(value)
-        })
-        .collect()
-}
-
-fn validate_component(
-    value: &str,
-    forbidden: &[char],
-) -> Result<(), IggyDlqDuplicateAlertObserverError> {
-    if value
-        .chars()
-        .any(|character| forbidden.contains(&character))
-    {
-        return Err(IggyDlqDuplicateAlertObserverError::InvalidConfiguration);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bundled_mode_requires_matching_loopback_address() {
-        let mut config = IggyConfig {
-            mode: IggyMode::Bundled,
-            bundled: crate::config::BundledConfig {
-                tcp_port: 8091,
-                ..Default::default()
-            },
-            external: crate::config::ExternalConfig {
-                addresses: vec!["127.0.0.1:8091".to_string()],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert!(read_only_connection_config(&config).is_ok());
-
-        config.external.addresses = vec!["127.0.0.1:8090".to_string()];
-        assert_eq!(
-            read_only_connection_config(&config).unwrap_err(),
-            IggyDlqDuplicateAlertObserverError::InvalidConfiguration
-        );
-    }
 
     #[test]
     fn all_configured_partitions_are_included_in_request() {

@@ -24,6 +24,7 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 4. **UI & Frontends:** Consult [UI Architecture](./UI/README.md) and [Fluid Frontend Architecture (FFA)](./UI/module-package-architecture.md).
 5. **Operations & Config:** Use [Platform Configuration & Environment Reference](./operations/configuration-reference.md) and [Operations README](./operations/README.md).
 6. **Continuous Quality & Audits:**
+   - [CodeGraph and GitNexus tool selection and fallback](../AGENTS.md#22-optional-codebase-intelligence-tooling-codegraph-and-gitnexus)
    - [Continuous Code Review (By-Module Crate Audit)](./standards/continuous-review-ledger.md)
    - [Cross-Cutting Architectural Review (CCAR)](./standards/cross-cutting-review-ledger.md)
    - [Architecture & Documentation Governance (DAR)](./standards/docs-governance-ledger.md)

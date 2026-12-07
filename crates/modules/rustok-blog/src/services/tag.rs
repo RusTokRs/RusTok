@@ -40,8 +40,9 @@ use crate::services::rbac::enforce_scope;
 mod relations;
 
 pub(crate) use relations::{
-    initialize_tag_usage_in_tx, load_post_tags_map, publish_blog_reindex_in_tx,
-    remove_post_tag_links_with_port_in_tx, resolve_tag_id_for_posts, sync_post_tags_in_tx,
+    initialize_tag_usage_in_tx, list_tag_post_ids, load_post_tags_map,
+    publish_tag_post_refreshes_in_tx, remove_post_tag_links_with_port_in_tx,
+    resolve_tag_id_for_posts, sync_post_tags_in_tx,
 };
 pub use relations::{
     lock_tag_attachments_writer_in_tx, remove_post_tag_links_in_tx, replace_post_tag_links_in_tx,
@@ -101,8 +102,6 @@ impl TagService {
             .await?;
         let tag_id = created.id;
         initialize_tag_usage_in_tx(&txn, tenant_id, tag_id, &created.canonical_key).await?;
-        relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
-            .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(tag_id)
     }
@@ -183,7 +182,7 @@ impl TagService {
         let effective_locale = tag_effective_locale(&term)?;
         relations::refresh_tag_usage_in_tx(Some(&*self.taxonomy_port), &txn, tenant_id, &[tag_id])
             .await?;
-        relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
+        publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)
             .await?;
         // Build the complete acknowledgement from the same transaction as the
         // Taxonomy update and usage-projection refresh. A post-commit read could
@@ -218,10 +217,11 @@ impl TagService {
             .lock_tag_in_tx(&txn, tenant_id, tag_id)
             .await?;
         relations::bump_posts_for_tag_relation_removal_in_tx(&txn, tenant_id, tag_id).await?;
+        // Deleting the dictionary entry cascades to the attachment rows.
+        publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)
+            .await?;
         self.taxonomy_port
             .delete_tag_in_tx(&txn, tenant_id, tag_id, &security)
-            .await?;
-        relations::publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)
             .await?;
         txn.commit().await.map_err(BlogError::from)?;
         Ok(())

@@ -184,7 +184,7 @@ impl BlogCommentProjectionHandler {
         // commits while this read is in flight, retry with a fresh owner read.
         // This avoids holding a pooled Blog DB connection across a port call.
         const MAX_PROJECTION_ATTEMPTS: usize = 5;
-        for attempt in 0..MAX_PROJECTION_ATTEMPTS {
+        for _attempt in 0..MAX_PROJECTION_ATTEMPTS {
             let observed_revision = blog_comment_projection_delivery::Entity::find()
                 .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
                 .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))

@@ -88,13 +88,14 @@ if (evidence) {
     relation_cleanup_uses_declared_fk_cascade: true,
     tag_service_constructor_changed: false,
     database_schema_changed: false,
-    search_projection_source_changed: false,
+    search_projection_source_changed: true,
+    unattached_tag_creation_requires_events: false,
     ffa_promoted: false,
     fba_promoted: false,
   })) {
     if (contract[key] !== expected) failures.push(`${files.evidence}: ${key} drift`);
   }
-  if (contract.blog_reindex_target_type !== 'blog' || contract.blog_reindex_target_id !== null) {
+  if (contract.blog_reindex_target_type !== 'blog' || contract.blog_reindex_target_id !== 'attached_blog_post_id') {
     failures.push(`${files.evidence}: Blog reindex target drift`);
   }
   if (
@@ -127,27 +128,36 @@ for (const marker of [
   'update_module_term_in_tx',
 ]) need(taxonomyLib, marker, files.taxonomyLib);
 
+const createSection = between(tagService, 'pub async fn create_tag(', 'pub async fn get_tag(');
+forbid(createSection, 'publish_tag_post_refreshes_in_tx(', `${files.tagService} create_tag`);
+forbid(createSection, '.publish_in_tx(', `${files.tagService} create_tag`);
 const updateSection = between(tagService, 'pub async fn update_tag(', 'pub async fn delete_tag(');
 const deleteSection = between(tagService, 'pub async fn delete_tag(', 'pub async fn list_tags(');
 for (const marker of [
   'self.db.begin()',
   '.update_tag_in_tx(',
-  'publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)',
+  'publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)',
   'txn.commit()',
 ]) need(updateSection, marker, `${files.tagService} update_tag`);
 for (const marker of [
   'self.db.begin()',
   '.delete_tag_in_tx(',
-  'publish_blog_reindex_in_tx(&self.events, &txn, tenant_id, security.user_id)',
+  'publish_tag_post_refreshes_in_tx(&self.events, &txn, tenant_id, tag_id, security.user_id)',
   'txn.commit()',
 ]) need(deleteSection, marker, `${files.tagService} delete_tag`);
 forbid(deleteSection, 'blog_post_tag::Entity::delete_many()', `${files.tagService} delete_tag`);
+if (deleteSection.indexOf('publish_tag_post_refreshes_in_tx(') > deleteSection.indexOf('.delete_tag_in_tx(')) {
+  failures.push(`${files.tagService} delete_tag: capture post IDs before deleting the tag`);
+}
+const refresh = between(tagService, 'pub(crate) async fn publish_tag_post_refreshes_in_tx(', 'pub(crate) async fn sync_post_tags_in_tx(');
 for (const marker of [
+  'list_tag_post_ids(txn, tenant_id, tag_id, after, BATCH_SIZE)',
   '.publish_in_tx(',
   'DomainEvent::ReindexRequested {',
-  'target_type: "blog".to_string()',
-  'target_id: None',
-]) need(tagService, marker, files.tagService);
+  'BLOG_SOURCE_MODULE',
+  'target_id: Some(post_id)',
+]) need(refresh, marker, files.tagService);
+forbid(refresh, 'target_id: None', files.tagService);
 need(tagService, 'pub fn new(db: DatabaseConnection, events: TransactionalEventBus) -> Self', files.tagService);
 
 for (const [source, label, name, owner] of [
@@ -168,6 +178,7 @@ for (const [source, label, name, owner] of [
 
 for (const marker of [
   'SysEventsMigration',
+  'tag_creation_without_attachments_needs_no_event_publisher',
   'tag_update_commits_dictionary_change_and_blog_reindex_together',
   'tag_update_rolls_back_when_blog_reindex_outbox_write_fails',
   'DROP TABLE sys_events',

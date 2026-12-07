@@ -891,7 +891,7 @@ impl McpManagementService {
                 )
                 .col_expr(
                     mcp_scaffold_drafts::Column::AppliedAt,
-                    Expr::value(Some(now.clone())),
+                    Expr::value(Some(now)),
                 )
                 .col_expr(mcp_scaffold_drafts::Column::UpdatedAt, Expr::value(now))
                 .exec(&txn)

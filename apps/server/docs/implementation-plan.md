@@ -1,5 +1,21 @@
 # Server App — Implementation Plan
 
+## Targeted feature rollout and database support
+
+- [ ] Revisit runtime rollout flags for the first named feature that needs a
+  staged release within one tenant or across a selected cohort. Use the
+  existing tenant module enablement for whole-module access. If a separate flag
+  contract is needed, specify ownership, scope, stable cohort assignment,
+  operator overrides and retirement in an ADR. Verify consistent resolution
+  across replicas and restarts, tenant isolation, and identical decisions in
+  the supported client paths. Authorization is enforced independently.
+  Generic A/B experiments need a named experiment and a way to measure it.
+- Keep PostgreSQL as the supported production engine. Revisit MySQL, MariaDB
+  or production SQLite only for a deployment that requires one of them and can
+  maintain the selected profile's migration, tenant isolation, transaction,
+  retry and recovery evidence. SQLite continues to serve the documented
+  local/demo/test profile.
+
 ## Production and platform settings validation hardening (2026-11-28)
 
 Production database URIs must include an explicit URL-authority host. Query

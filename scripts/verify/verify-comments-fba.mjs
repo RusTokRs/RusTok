@@ -103,8 +103,8 @@ hasAll(cargo, [
   'rustok-api.workspace = true',
   '"dep:rustok-events"',
   'rustok-events = { workspace = true, optional = true }',
-  '"dep:rustok-outbox"',
-  'rustok-outbox = { workspace = true, optional = true }',
+  '"dep:rustok-outbox-storage"',
+  'rustok-outbox-storage = { workspace = true, optional = true }',
 ], 'Cargo.toml');
 const lib = read('crates/modules/rustok-comments/src/lib.rs');
 {
@@ -180,7 +180,7 @@ hasNone(services, ['Err(_) => comment_thread::Entity::find()'], 'comments owner 
 const lifecycleEvents = registry.events ?? [];
 if (lifecycleEvents.map(event => event.type).sort().join('|') !== 'comment.created|comment.deleted|comment.status_changed|comment.updated') fail('comments lifecycle event registry drift');
 for (const event of lifecycleEvents) {
-  if (event.owner !== 'comments' || event.publication !== 'rustok_outbox::TransactionalEventBus::publish_in_tx' || event.consumer !== 'blog' || event.projection_status !== 'implemented_static_only') fail(`lifecycle event metadata drift for ${event.type}`);
+  if (event.owner !== 'comments' || event.publication !== 'rustok_core::events::TransactionalEventBus::publish_in_tx' || event.consumer !== 'blog' || event.projection_status !== 'implemented_static_only') fail(`lifecycle event metadata drift for ${event.type}`);
 }
 const implStart = ports.indexOf(providerImpl);
 if (implStart === -1) fail('ports.rs missing in-process provider impl');

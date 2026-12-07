@@ -1,6 +1,6 @@
 use chrono::Utc;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::generate_id;
-use rustok_outbox::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     QueryFilter, Set, TransactionTrait,

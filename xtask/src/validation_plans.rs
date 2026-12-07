@@ -2,6 +2,7 @@ use super::*;
 
 pub(crate) fn build_module_test_plan(
     preview: &ModulePublishDryRunPreview,
+    integration_test: Option<&str>,
 ) -> ModuleTestPlanPreview {
     let mut commands = vec![ModuleCommandPreview {
         label: "module validate".to_string(),
@@ -17,18 +18,24 @@ pub(crate) fn build_module_test_plan(
         ],
     }];
 
-    commands.push(package_check_command("module crate", &preview.crate_name));
-
-    if let Some(admin) = preview.ui_packages.admin.as_ref() {
-        commands.push(package_check_command("admin ui crate", &admin.crate_name));
-    }
-
-    if let Some(storefront) = preview.ui_packages.storefront.as_ref() {
-        commands.push(package_check_command(
-            "storefront ui crate",
-            &storefront.crate_name,
-        ));
-    }
+    commands.extend(build_compile_smoke_commands(preview));
+    let mut test_argv = vec![
+        "cargo".to_string(),
+        "test".to_string(),
+        "-p".to_string(),
+        preview.crate_name.clone(),
+        "--lib".to_string(),
+    ];
+    let test_label = if let Some(target) = integration_test {
+        test_argv.extend(["--test".to_string(), target.to_string()]);
+        "module library and integration tests"
+    } else {
+        "module library tests"
+    };
+    commands.push(ModuleCommandPreview {
+        label: test_label.to_string(),
+        argv: test_argv,
+    });
 
     ModuleTestPlanPreview {
         slug: preview.slug.clone(),
@@ -46,7 +53,7 @@ pub(crate) fn build_module_validation_stage_run_preview(
     let normalized_stage = normalize_executable_validation_stage(stage)?;
     let (commands, requires_manual_confirmation) = match normalized_stage {
         "compile_smoke" => (build_compile_smoke_commands(preview), false),
-        "targeted_tests" => (build_module_test_plan(preview).commands, false),
+        "targeted_tests" => (build_module_test_plan(preview, None).commands, false),
         "security_policy_review" => (build_security_policy_review_commands(preview), true),
         _ => unreachable!(),
     };

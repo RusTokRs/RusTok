@@ -2702,10 +2702,8 @@ fn clear_live_subscription_generation(generation: u64) {
             .as_ref()
             .map(|handle| handle.generation == generation)
             .unwrap_or(false);
-        if should_clear {
-            if let Some(handle) = slot.take() {
-                close_live_subscription_handle(handle);
-            }
+        if should_clear && let Some(handle) = slot.take() {
+            close_live_subscription_handle(handle);
         }
     });
 }

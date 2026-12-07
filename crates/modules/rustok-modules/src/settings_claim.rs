@@ -6,7 +6,7 @@
 //! claims require their owner's reconciliation instead of being stolen.
 
 use rustok_api::PortError;
-use rustok_outbox::idempotency::{self, Lease};
+use rustok_outbox_storage::idempotency::{self, Lease};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
 };
@@ -182,7 +182,7 @@ pub(crate) async fn abandon(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustok_outbox::idempotency::{Admission, OwnerOperationScope};
+    use rustok_outbox_storage::idempotency::{Admission, OwnerOperationScope};
     use sea_orm::{Database, DbBackend};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 

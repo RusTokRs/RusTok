@@ -89,9 +89,9 @@ The standalone SSR editor binds the route, browser caches, pending operations,
 peer-write notices, server draft, preview, conditional document save and save
 receipt to that exact document locale. Changing the interface language or Fly
 preview-language controls does not change what receives the save. A missing
-translation does not open a fallback document. An owner can copy JSON from a
-legacy draft or a draft linked to the wrong translation; it cannot be applied
-automatically. The source revision and review-before-publish rules still apply.
+translation does not open a fallback document. A revision conflict or an
+unverified translation binding presents the owned draft as read-only JSON for
+manual recovery. The source revision and review-before-publish rules still apply.
 
 ## Site symbol deletion
 

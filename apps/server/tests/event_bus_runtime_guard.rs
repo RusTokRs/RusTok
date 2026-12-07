@@ -1,8 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustok_core::events::{EventBus, EventDispatcher, HandlerBuilder, MemoryTransport};
+use rustok_core::events::{
+    EventBus, EventDispatcher, HandlerBuilder, MemoryTransport, ReliabilityLevel,
+    TransactionalEventWriter,
+};
 use rustok_events::{DomainEvent, EventEnvelope};
+use rustok_events_module::{DatabaseEventWriter, database_publisher};
 use rustok_outbox::entity::SysEventStatus;
 use rustok_outbox::{OutboxRelay, OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_server::common::settings::{EventDeliveryProfile, RustokSettings};
@@ -427,6 +431,7 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
         publication: "rustok_events".into(),
         tls_ca_file: None,
         disable_tls: false,
+        required_consumer_groups: Default::default(),
     });
     let ctx = ServerRuntimeContext::new(db, settings);
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
@@ -445,14 +450,35 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
 #[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
 async fn configured_iggy_profile_starts_and_delivers_without_outbox()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use rustok_core::events::{EventTransport, ReliabilityLevel};
+    check_configured_iggy_profile(false).await
+}
+
+#[cfg(feature = "mod-notifications")]
+#[tokio::test]
+#[ignore = "requires one fresh PostgreSQL database and a dedicated Iggy stream"]
+async fn drained_iggy_profile_returns_to_outbox()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    check_configured_iggy_profile(true).await
+}
+
+#[cfg(feature = "mod-notifications")]
+async fn check_configured_iggy_profile(
+    reverse: bool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use rustok_iggy::{
         IggyTransport,
-        migrations::{EventEvidenceMigration, JournalCheckpointMigration},
+        migrations::{
+            EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
+            JournalRetirementMigration,
+        },
         postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
         producer::event_topic,
     };
+    use rustok_outbox::idempotency::{self, Admission, OwnerOperationScope};
     use rustok_server::common::settings::IggyJournalSettings;
+    use rustok_server::services::app_lifecycle::{
+        OutboxRetentionWorkerHandle, OwnerReceiptRetentionWorkerHandle,
+    };
     use rustok_server::services::event_delivery_settings_service::{
         EventDeliverySettingsError, EventDeliverySettingsService,
     };
@@ -471,6 +497,14 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
     }
     EventEvidenceMigration.up(&schema).await?;
     JournalCheckpointMigration.up(&schema).await?;
+    JournalDrainMigration.up(&schema).await?;
+    JournalRetirementMigration.up(&schema).await?;
+    if reverse {
+        SysEventsMigration.up(&schema).await?;
+    } else {
+        rustok_outbox::migration::prepare_owner_operation_receipt_schema(&schema).await?;
+        assert!(!schema.has_table("sys_events").await?);
+    }
     db.execute_unprepared("CREATE PUBLICATION rustok_runtime_journal")
         .await?;
     db.execute_unprepared("SELECT pg_catalog.pg_create_logical_replication_slot('rustok_runtime_journal', 'pgoutput')").await?;
@@ -495,6 +529,11 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
         publication: SLOT.into(),
         tls_ca_file: None,
         disable_tls: true,
+        required_consumer_groups: if reverse {
+            [("system".into(), vec!["fixture-required".into()])].into()
+        } else {
+            Default::default()
+        },
     });
     settings.runtime.background_workers.seo_bulk_enabled = false;
     settings.runtime.background_workers.seo_sitemap_enabled = false;
@@ -523,6 +562,30 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
     PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(SLOT)?)?
         .initialize_checkpoint(SLOT)
         .await?;
+
+    let event = EventEnvelope::new(
+        Uuid::new_v4(),
+        None,
+        DomainEvent::UserLoggedIn {
+            user_id: Uuid::new_v4(),
+        },
+    );
+    let writer = DatabaseEventWriter::new(db.clone());
+    let iggy_event_id = event.id;
+    let unavailable = "broker route is not admitted";
+    let publisher_error = database_publisher(&db)
+        .await
+        .err()
+        .ok_or("Events resolved a publisher before broker admission")?;
+    assert!(publisher_error.to_string().contains(unavailable));
+    let txn = db.begin().await?;
+    let write_error = writer
+        .write_event(&txn, event.clone())
+        .await
+        .expect_err("Events wrote through an unadmitted checkpoint");
+    txn.rollback().await?;
+    assert!(write_error.to_string().contains(unavailable));
+
     EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Iggy, operator)
         .await
         .map_err(|error| error.to_string())?;
@@ -540,6 +603,7 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
         ReliabilityLevel::Streaming
     );
     assert!(runtime.relay_config.is_none() && runtime.outbox_retention.is_none());
+    assert!(runtime.owner_receipt_retention.is_some());
     let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
     let mut dispatcher = EventDispatcher::new(runtime.listener_bus.clone());
     dispatcher.register(HandlerBuilder::new(
@@ -556,6 +620,22 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
     let dispatcher = dispatcher.start_with_contract_delivery()?;
     let result = async {
         connect_runtime_workers_with_runtime(ctx.clone()).await?;
+        assert!(!ctx.shared_contains::<OutboxRetentionWorkerHandle>());
+        assert!(ctx.shared_contains::<OwnerReceiptRetentionWorkerHandle>());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let policy = db.query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT retention_ms FROM outbox_owner_receipt_retention_policy WHERE id = 1 AND bound = 1",
+                )).await?;
+                if let Some(policy) = policy {
+                    let window = chrono::Duration::days(90).num_milliseconds();
+                    assert_eq!(policy.try_get::<i64>("", "retention_ms")?, window);
+                    break Ok::<(), sea_orm::DbErr>(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await??;
         assert!(matches!(
             EventDeliverySettingsService::save_profile(
                 &ctx,
@@ -580,21 +660,36 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
             .shared_get::<Arc<IggyTransport>>()
             .ok_or("configured Iggy connector")?;
 
-        let event = EventEnvelope::new(
-            Uuid::new_v4(),
-            None,
-            DomainEvent::UserLoggedIn {
-                user_id: Uuid::new_v4(),
-            },
-        );
         let id = event.id;
         let topic = event_topic(event.event.event_type());
-        let writer = PostgresJournalTransport::from_bound_checkpoint(db.clone())
-            .await?
-            .ok_or("configured Iggy publisher did not bind the writer checkpoint")?;
+        let (delivery, publisher) = database_publisher(&db).await?;
+        assert_eq!(delivery, ReliabilityLevel::Streaming);
+
         let txn = db.begin().await?;
-        writer.write_root_in_transaction(&txn, event).await?;
+        publisher.write_event(&txn, event.clone()).await?;
+        txn.rollback().await?;
+        let publication = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM iggy_event_publications WHERE event_id = $1",
+            [id.into()],
+        );
+        assert!(db.query_one_raw(publication).await?.is_none());
+
+        let scope = OwnerOperationScope::Tenant(event.tenant_id);
+        let operation = "record_login";
+        let key = id.to_string();
+        let admit = || idempotency::admit(&db, scope, "auth", &key, operation, &id);
+        let Admission::Run(lease) = admit().await? else {
+            return Err("fresh owner operation must obtain a receipt lease".into());
+        };
+        let txn = db.begin().await?;
+        writer.write_event(&txn, event).await?;
+        idempotency::complete(&txn, lease, &id).await?;
         txn.commit().await?;
+        let Admission::Replay(receipt) = admit().await? else {
+            return Err("committed owner operation must replay its receipt".into());
+        };
+        assert_eq!(serde_json::from_value::<Uuid>(receipt)?, id);
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(10), received.recv()).await?,
             Some(id)
@@ -661,13 +756,86 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
                 }
             })
             .await??;
-            eprintln!(
+            tracing::info!(
                 "delivery benchmark Iggy: {} events, {:.3} s through acknowledgement",
                 ids.len(),
                 started.elapsed().as_secs_f64()
             );
         }
-        assert!(!schema.has_table("sys_events").await?);
+        if reverse {
+            assert!(SysEvents::find_by_id(iggy_event_id).one(&db).await?.is_none());
+            let transport = PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(SLOT)?)?;
+            let through = transport.begin_drain(SLOT).await?;
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if transport.drain_status(SLOT).await?.is_some_and(|status| status.wal_confirmed()) {
+                        return Ok::<(), rustok_core::Error>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await??;
+            assert!(matches!(EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Outbox, operator).await,
+                Err(EventDeliverySettingsError::ReverseCutoverRequired)));
+            assert!(!PostgresEventJournal::is_retired(&db).await?);
+            broker.open_persistent_contract_consumer_group("fixture-required", "system")
+                .await?.shutdown().await?;
+            rustok_outbox::migration::drop_outbox_consumer_completions(&schema).await?;
+            assert!(matches!(EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Outbox, operator).await,
+                Err(EventDeliverySettingsError::ReverseCutoverRequired)));
+            assert!(!PostgresEventJournal::is_retired(&db).await?);
+            assert_eq!(EventDeliverySettingsService::desired_profile(&ctx).await.map_err(|error| error.to_string())?, EventDeliveryProfile::Iggy);
+            rustok_outbox::migration::create_outbox_consumer_completions(&schema).await?;
+
+            let relay_policy = Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT claim_ttl_ms FROM outbox_execution_policy WHERE id = 1",
+            );
+            db.execute_unprepared(
+                "CREATE FUNCTION reject_outbox_profile_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN IF NEW.profile = 'outbox' THEN RAISE EXCEPTION 'fixture profile failure'; END IF;
+                 RETURN NEW; END $$;
+                 CREATE TRIGGER reject_outbox_profile_fixture BEFORE INSERT OR UPDATE ON event_delivery_settings
+                 FOR EACH ROW EXECUTE FUNCTION reject_outbox_profile_fixture();"
+            ).await?;
+            assert!(matches!(EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Outbox, operator).await,
+                Err(EventDeliverySettingsError::Database(error)) if error.to_string().contains("fixture profile failure")));
+            assert!(!PostgresEventJournal::is_retired(&db).await?);
+            assert_eq!(transport.drain_status(SLOT).await?.ok_or("persisted drain")?.through, through);
+            assert_eq!(EventDeliverySettingsService::desired_profile(&ctx).await.map_err(|error| error.to_string())?, EventDeliveryProfile::Iggy);
+            db.execute_unprepared(
+                "CREATE OR REPLACE FUNCTION reject_outbox_profile_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN IF NEW.profile = 'outbox' THEN RETURN NULL; END IF;
+                 RETURN NEW; END $$;"
+            ).await?;
+            assert!(matches!(EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Outbox, operator).await,
+                Err(EventDeliverySettingsError::Database(_))));
+            assert!(!PostgresEventJournal::is_retired(&db).await?);
+            let policy = db.query_one_raw(relay_policy.clone()).await?.ok_or("missing relay policy")?;
+            assert_eq!(policy.try_get::<Option<i64>>("", "claim_ttl_ms")?, None);
+            db.execute_unprepared("DROP TRIGGER reject_outbox_profile_fixture ON event_delivery_settings; DROP FUNCTION reject_outbox_profile_fixture()")
+                .await?;
+            EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Outbox, operator)
+                .await.map_err(|error| error.to_string())?;
+            assert!(PostgresEventJournal::is_retired(&db).await?);
+            let policy = db.query_one_raw(relay_policy).await?.ok_or("missing relay policy")?;
+            assert_eq!(policy.try_get::<i64>("", "claim_ttl_ms")?, i64::try_from(ctx.settings().events.relay_claim_ttl_ms)?);
+            EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Outbox, operator)
+                .await.map_err(|error| error.to_string())?;
+            let retirement = db.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT drain_lsn::text AS boundary, actor FROM iggy_journal_retirement WHERE singleton",
+            )).await?.ok_or("retirement evidence")?;
+            assert_eq!(retirement.try_get::<String>("", "boundary")?, through.to_string());
+            assert_eq!(retirement.try_get::<Uuid>("", "actor")?, operator);
+            assert!(transport.cancel_drain(SLOT, through).await.is_err());
+            assert!(matches!(EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Iggy, operator).await,
+                Err(EventDeliverySettingsError::JournalUnavailable)));
+            assert!(runtime.transport.publish(EventEnvelope::new(Uuid::new_v4(), None, DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() })).await.is_err());
+            assert_eq!(database_publisher(&db).await?.0, ReliabilityLevel::Outbox);
+            assert!(matches!(received.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+        } else {
+            assert!(!schema.has_table("sys_events").await?);
+        }
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     }
     .await;
@@ -676,6 +844,55 @@ async fn configured_iggy_profile_starts_and_delivers_without_outbox()
     result?;
     shutdown?;
     listeners_stopped?;
+    assert!(!ctx.shared_contains::<OwnerReceiptRetentionWorkerHandle>());
+    if reverse {
+        let restarted = ServerRuntimeContext::new(db.clone(), ctx.settings().clone());
+        restarted.shared_insert(rustok_cache::CacheService::from_url(None));
+        let runtime = build_event_runtime(&restarted).await?;
+        assert_eq!(runtime.delivery_profile, EventDeliveryProfile::Outbox);
+        assert!(!restarted.shared_contains::<Arc<IggyTransport>>());
+        let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let mut dispatcher = EventDispatcher::new(runtime.listener_bus.clone());
+        dispatcher.register(HandlerBuilder::new(
+            "receive login after returning to Outbox",
+            |event: &DomainEvent| matches!(event, DomainEvent::UserLoggedIn { .. }),
+            move |envelope: EventEnvelope| {
+                let sent = sent.clone();
+                async move {
+                    sent.send(envelope.id)
+                        .map_err(|error| rustok_core::Error::External(error.to_string()))
+                }
+            },
+        ));
+        let dispatcher = dispatcher.start_with_contract_delivery()?;
+        let event = EventEnvelope::new(
+            Uuid::new_v4(),
+            None,
+            DomainEvent::UserLoggedIn {
+                user_id: Uuid::new_v4(),
+            },
+        );
+        let txn = db.begin().await?;
+        writer.write_event(&txn, event.clone()).await?;
+        txn.commit().await?;
+        assert!(SysEvents::find_by_id(event.id).one(&db).await?.is_some());
+        assert!(
+            SysEvents::find_by_id(iggy_event_id)
+                .one(&db)
+                .await?
+                .is_none()
+        );
+        let relay = &runtime
+            .relay_config
+            .as_ref()
+            .ok_or("Outbox relay after restart")?
+            .relay;
+        assert_eq!(relay.process_pending_once(Some(1)).await?, 1);
+        assert_eq!(received.try_recv()?, event.id);
+        assert_eq!(relay.process_pending_once(Some(1)).await?, 0);
+        dispatcher.stop().await?;
+        shutdown_runtime_workers(&restarted).await?;
+    }
     Ok(())
 }
 
@@ -729,10 +946,12 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
             user_id: Uuid::new_v4(),
         },
     );
+    let (delivery, publisher) = database_publisher(&db).await.unwrap();
+    assert_eq!(delivery, ReliabilityLevel::Outbox);
+    let writer = DatabaseEventWriter::new(db.clone());
     let transaction = db.begin().await.unwrap();
-    runtime
-        .transport
-        .write_root_in_transaction(&transaction, event.clone())
+    writer
+        .write_event(&transaction, event.clone())
         .await
         .unwrap();
     transaction.rollback().await.unwrap();
@@ -745,9 +964,8 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
     );
 
     let transaction = db.begin().await.unwrap();
-    runtime
-        .transport
-        .write_root_in_transaction(&transaction, event.clone())
+    publisher
+        .write_event(&transaction, event.clone())
         .await
         .unwrap();
     transaction.commit().await.unwrap();
@@ -806,7 +1024,7 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
         })
         .await
         .unwrap();
-        eprintln!(
+        tracing::info!(
             "delivery benchmark Outbox: {} events, {:.3} s through acknowledgement",
             ids.len(),
             started.elapsed().as_secs_f64()
@@ -890,7 +1108,7 @@ fn event_bus_runtime_is_atomically_owned_and_restartable() {
     let source = include_str!("../src/services/event_bus.rs");
 
     let lock_registration = source
-        .find("shared_insert_if_absent(EventBusStartLock::default())")
+        .find("shared_get_or_insert_with(EventBusStartLock::default)")
         .expect("event bus startup must register one context-owned start lock");
     let lock_acquisition = source
         .find("let _start_guard = start_lock")
@@ -902,8 +1120,12 @@ fn event_bus_runtime_is_atomically_owned_and_restartable() {
     assert!(lock_acquisition < bus_lookup);
 
     assert!(source.contains("struct AbortOnDropEventForwarderTask"));
-    assert!(source.contains("impl Drop for AbortOnDropEventForwarderTask"));
-    assert!(source.contains("self.task.abort();"));
+    let forwarder_drop = source
+        .split_once("impl Drop for AbortOnDropEventForwarderTask")
+        .and_then(|(_, tail)| tail.split_once("pub struct EventForwarderHandle"))
+        .expect("an owned forwarder must abort its task when dropped")
+        .0;
+    assert!(forwarder_drop.contains("task.abort();"));
     assert!(source.contains("pub fn is_running(&self) -> bool"));
     assert!(source.contains("Event forwarder stopped; replacing supervised runtime"));
 
@@ -912,7 +1134,7 @@ fn event_bus_runtime_is_atomically_owned_and_restartable() {
     assert!(source.contains("Event forwarder panicked; restarting"));
     assert!(source.contains("Event forwarder exited unexpectedly; restarting"));
     assert!(source.contains("EVENT_FORWARDER_RESTART_DELAY"));
-    assert!(source.contains("Failed to publish domain event to transport"));
+    assert!(source.contains("Failed to persist domain event; retrying the same envelope"));
     assert!(source.contains("\"server_event_forwarder\""));
     assert!(source.contains("\"publish\""));
 
@@ -1005,6 +1227,7 @@ async fn broker_only_relay_waits_for_its_module_delivery_runtime() {
             relay: OutboxRelay::new(db, Arc::new(MemoryTransport::new())),
         }),
         outbox_retention: None,
+        owner_receipt_retention: None,
         channel_capacity: 128,
         relay_fallback_active: false,
     }));

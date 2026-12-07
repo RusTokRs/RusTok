@@ -1,4 +1,5 @@
 use super::*;
+use crate::validation_plans::build_module_validation_stage_run_preview;
 
 #[test]
 fn build_module_test_plan_includes_main_and_ui_crates() {
@@ -33,18 +34,34 @@ fn build_module_test_plan_includes_main_and_ui_crates() {
         },
     };
 
-    let plan = build_module_test_plan(&preview);
+    let plan = build_module_test_plan(&preview, None);
     let commands = plan
         .commands
         .iter()
         .map(|command| command.argv.join(" "))
         .collect::<Vec<_>>();
 
-    assert_eq!(commands.len(), 4);
+    assert_eq!(commands.len(), 5);
     assert!(commands[0].contains("module validate blog"));
-    assert!(commands[1].contains("cargo check -p rustok-blog"));
-    assert!(commands[2].contains("cargo check -p rustok-blog-admin"));
-    assert!(commands[3].contains("cargo check -p rustok-blog-storefront"));
+    assert_eq!(commands[1], "cargo check -p rustok-blog");
+    assert_eq!(commands[2], "cargo check -p rustok-blog-admin");
+    assert_eq!(commands[3], "cargo check -p rustok-blog-storefront");
+    assert_eq!(commands[4], "cargo test -p rustok-blog --lib");
+    let integration = build_module_test_plan(&preview, Some("integration"));
+    assert_eq!(
+        integration.commands[4].argv.join(" "),
+        "cargo test -p rustok-blog --lib --test integration"
+    );
+
+    let compile_smoke =
+        build_module_validation_stage_run_preview(&preview, "rpr_test", "compile_smoke", None)
+            .expect("compile smoke must be valid");
+    let targeted_tests =
+        build_module_validation_stage_run_preview(&preview, "rpr_test", "targeted_tests", None)
+            .expect("targeted tests must be valid");
+    assert_eq!(compile_smoke.commands.len(), 3);
+    assert_eq!(targeted_tests.commands.len(), commands.len());
+    assert_eq!(targeted_tests.commands[4].argv.join(" "), commands[4]);
 }
 
 #[test]
@@ -226,6 +243,25 @@ fn module_test_command_requires_slug() {
         error
             .to_string()
             .contains("module test requires a module slug")
+    );
+}
+
+#[test]
+fn module_test_command_rejects_unrecognized_arguments_before_running_checks() {
+    for args in [["blog", "--dryrun"], ["--dry-run", "blog"]] {
+        let args = args.map(String::from);
+        let error = module_test_command(&args).expect_err("invalid options must fail immediately");
+        assert!(
+            error
+                .to_string()
+                .starts_with("Usage: cargo xtask module test")
+        );
+    }
+    let missing_target = ["blog", "--test", "--dry-run"].map(String::from);
+    let error = module_test_command(&missing_target).expect_err("test target must be explicit");
+    assert_eq!(
+        error.to_string(),
+        "--test requires a Cargo integration test target"
     );
 }
 

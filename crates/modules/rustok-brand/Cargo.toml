@@ -19,7 +19,6 @@ rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-events.workspace = true
 rustok-media-ports.workspace = true
-rustok-outbox.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
@@ -31,9 +30,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-
-[package.metadata.cargo-udeps.ignore]
-normal = ["rustok-outbox"]
 
 [lints]
 workspace = true

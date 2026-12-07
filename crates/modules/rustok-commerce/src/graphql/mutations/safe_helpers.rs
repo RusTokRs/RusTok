@@ -453,7 +453,7 @@ pub(crate) async fn reprice_storefront_cart_line_items(
     db: &sea_orm::DatabaseConnection,
     tenant_id: Uuid,
     request_context: &RequestContext,
-    event_bus: &rustok_outbox::TransactionalEventBus,
+    event_bus: &rustok_core::events::TransactionalEventBus,
     cart_storefront_port: &dyn CartStorefrontPort,
     cart: crate::dto::CartResponse,
 ) -> Result<crate::dto::CartResponse> {

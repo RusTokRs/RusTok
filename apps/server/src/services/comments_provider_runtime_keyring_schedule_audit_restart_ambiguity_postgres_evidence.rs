@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow, ensure};
-use rustok_core::MigrationSource;
+use rustok_core::{MigrationSource, events::TransactionalEventBus};
+use rustok_outbox::OutboxTransport;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, QueryResult,
     Statement,
@@ -10,7 +11,7 @@ use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 use super::super::{
-    keyring_schedule_audit_canonical_writer::RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter,
+    keyring_schedule_audit_canonical_writer::CommentsScheduleAuditEventWriter,
     keyring_schedule_audit_handoff_postgres::{
         CommentsTcpDelegationScheduleAuditHandoffError,
         PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff,
@@ -79,7 +80,7 @@ impl PostgresRestartEvidenceDb {
         let applied = match migration_result {
             Ok(applied) => applied,
             Err(error) => {
-                let _ = drop_schema(&control, &schema_name).await;
+                drop(drop_schema(&control, &schema_name).await);
                 return Err(error.into());
             }
         };
@@ -88,13 +89,13 @@ impl PostgresRestartEvidenceDb {
             .map(|name| (*name).to_string())
             .collect::<Vec<_>>();
         if applied != expected {
-            let _ = drop_schema(&control, &schema_name).await;
+            drop(drop_schema(&control, &schema_name).await);
             return Err(anyhow!(
                 "unexpected Blog audit migration subset: {applied:?}"
             ));
         }
         if let Err(error) = seed_schedule_state(&db).await {
-            let _ = drop_schema(&control, &schema_name).await;
+            drop(drop_schema(&control, &schema_name).await);
             return Err(error);
         }
 
@@ -405,8 +406,9 @@ fn handoff(
     db: DatabaseConnection,
     control_plane_tenant_id: Uuid,
 ) -> Result<PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff> {
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let writer: SharedCommentsTcpDelegationScheduleAuditCanonicalWriter =
-        Arc::new(RustokOutboxCommentsTcpDelegationScheduleAuditCanonicalWriter);
+        Arc::new(CommentsScheduleAuditEventWriter::new(events));
     PostgresCommentsTcpDelegationScheduleAuditCanonicalHandoff::new(
         db,
         control_plane_tenant_id,

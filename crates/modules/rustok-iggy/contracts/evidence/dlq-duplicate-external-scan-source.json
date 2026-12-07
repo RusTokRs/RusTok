@@ -14,7 +14,7 @@
     "IggyDlqDuplicateScanError"
   ],
   "iggy_poll_boundary": {
-    "client": "already_connected_IggyClient_borrow",
+    "client": "already_connected_connector_session_borrow",
     "topic": "dlq",
     "consumer_kind": "standalone_consumer",
     "consumer_name": "rustok-dlq-duplicate-readonly-v1",

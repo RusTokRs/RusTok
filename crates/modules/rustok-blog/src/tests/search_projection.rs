@@ -29,7 +29,7 @@ use crate::ports::taxonomy::NoopBlogTaxonomyPort;
 /// Publishes a draft and returns its id.
 async fn publish(
     db: &DatabaseConnection,
-    event_bus: &rustok_outbox::TransactionalEventBus,
+    event_bus: &rustok_core::events::TransactionalEventBus,
     tenant_id: Uuid,
     slug: &str,
 ) -> Uuid {
@@ -45,7 +45,7 @@ async fn publish(
 /// without emitting a reindex request.
 async fn pin(
     db: &DatabaseConnection,
-    event_bus: &rustok_outbox::TransactionalEventBus,
+    event_bus: &rustok_core::events::TransactionalEventBus,
     tenant_id: Uuid,
     post_id: Uuid,
 ) {

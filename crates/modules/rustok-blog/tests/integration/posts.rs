@@ -4,8 +4,8 @@ use rustok_api::Patch;
 use rustok_blog::dto::{CreatePostInput, PostListQuery, UpdatePostInput};
 use rustok_blog::state_machine::BlogPostStatus;
 use rustok_blog::{BlogError, PostService};
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MemoryTransport, SecurityContext, UserRole};
-use rustok_outbox::TransactionalEventBus;
 use uuid::Uuid;
 
 use super::fixtures::{
@@ -515,6 +515,64 @@ async fn test_cannot_delete_published_post() -> TestResult<()> {
         matches!(err, BlogError::CannotDeletePublished),
         "expected CannotDeletePublished, got: {err}"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_lifecycle_uses_blog_owned_tables() -> TestResult<()> {
+    let db = setup_blog_test_db().await;
+    ensure_blog_schema(&db).await;
+
+    let transport = rustok_outbox::OutboxTransport::new(db.clone());
+    let event_bus = TransactionalEventBus::new(Arc::new(transport));
+    let post_service = PostService::new(db.clone(), event_bus).with_taxonomy_port(
+        rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone()),
+    );
+
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+
+    let post_id = post_service
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            CreatePostInput {
+                command_id: uuid::Uuid::new_v4(),
+                locale: "en".to_string(),
+                title: "Draft Post".to_string(),
+                content: rustok_blog::richtext::article_document_from_plain_text("Content"),
+                excerpt: None,
+                slug: Some("draft-post".to_string()),
+                publish: false,
+                tags: vec!["rust".to_string()],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await?;
+
+    let draft = post_service
+        .get_post(tenant_id, admin.clone(), post_id, "en")
+        .await?;
+    assert_eq!(draft.status, BlogPostStatus::Draft);
+    assert_eq!(draft.tags, vec!["rust"]);
+
+    post_service
+        .publish_post(tenant_id, post_id, admin.clone())
+        .await?;
+
+    let published = post_service
+        .get_post(tenant_id, admin.clone(), post_id, "en")
+        .await?;
+    assert_eq!(published.status, BlogPostStatus::Published);
+    assert_eq!(published.slug, "draft-post");
+    assert!(published.published_at.is_some());
 
     Ok(())
 }

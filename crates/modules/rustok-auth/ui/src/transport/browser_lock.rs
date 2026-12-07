@@ -90,6 +90,5 @@ pub(crate) async fn with_cookie_lock<T: 'static>(
         .await
         .map_err(|_| AuthError::Network)?;
     drop(callback);
-    let outcome = result.borrow_mut().take().ok_or(AuthError::Network)?;
-    outcome
+    result.borrow_mut().take().ok_or(AuthError::Network)?
 }

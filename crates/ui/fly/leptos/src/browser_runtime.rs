@@ -1,4 +1,4 @@
-#[expect(
+#[allow(
     unused_imports,
     reason = "contracted facade re-export for wasm-client surface"
 )]

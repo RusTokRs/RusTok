@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod contract_tests;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, time::Duration};
 
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError};
@@ -20,8 +20,7 @@ use rustok_cli_core::{
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer::CustomerService;
-use rustok_iggy::postgres_journal::PostgresJournalTransport;
-use rustok_outbox_storage::OutboxTransport;
+use rustok_events_module::runtime_publisher;
 use rustok_profiles::{
     ProfileBackfillRequest, ProfileBackfillTimer, ProfileError, ProfileMutationService,
     ProfileService, ProfileVisibility, ProfilesReader,
@@ -134,23 +133,16 @@ impl ProfilesCommandProvider {
         }
         let event_bus = if dry_run {
             TransactionalEventBus::read_only()
-        } else if let Some(events) = host.shared_get::<TransactionalEventBus>() {
-            events
         } else {
-            match PostgresJournalTransport::from_bound_checkpoint(db.clone())
-                .await
-                .map_err(|error| {
-                    backfill_failed(
-                        &telemetry,
-                        "event_publisher",
-                        BACKFILL_HOST_ERROR,
-                        true,
-                        error,
-                    )
-                })? {
-                Some(journal) => TransactionalEventBus::new(Arc::new(journal)),
-                None => TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
-            }
+            runtime_publisher(host).await.map_err(|error| {
+                backfill_failed(
+                    &telemetry,
+                    "event_publisher",
+                    BACKFILL_HOST_ERROR,
+                    true,
+                    error,
+                )
+            })?
         };
         let profile_mutations = ProfileMutationService::new(&db, &event_bus);
         let profiles = ProfileService::new(db.clone());

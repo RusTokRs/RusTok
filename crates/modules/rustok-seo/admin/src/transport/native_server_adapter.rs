@@ -113,7 +113,7 @@ pub(super) async fn seo_service_from_context() -> Result<
 > {
     use leptos::prelude::expect_context;
     use rustok_api::HostRuntimeContext;
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
 
     let runtime_ctx = expect_context::<HostRuntimeContext>();
     let auth = leptos_axum::extract::<rustok_api::AuthContext>()

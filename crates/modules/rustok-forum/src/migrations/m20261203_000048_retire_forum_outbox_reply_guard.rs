@@ -193,7 +193,7 @@ mod tests {
     #[tokio::test]
     async fn postgres_retires_reply_guard_only_in_the_migration_schema() {
         let Ok(url) = std::env::var("RUSTOK_FORUM_TEST_DATABASE_URL") else {
-            eprintln!("skipped: RUSTOK_FORUM_TEST_DATABASE_URL is unset");
+            tracing::info!("skipped: RUSTOK_FORUM_TEST_DATABASE_URL is unset");
             return;
         };
         let db = Database::connect(url).await.unwrap();

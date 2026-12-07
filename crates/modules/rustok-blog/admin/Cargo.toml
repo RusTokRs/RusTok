@@ -26,7 +26,6 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-blog",
   "dep:rustok-core",
-  "dep:rustok-outbox",
   "dep:sea-orm",
   "dep:chrono",
   "rustok-api/server",
@@ -54,7 +53,6 @@ rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
 rustok-blog = { path = "..", default-features = false, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-seo-targets.workspace = true
@@ -73,6 +71,7 @@ toml.workspace = true
 normal = ["rustok-ui-leptos"]
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 axum.workspace = true
 rustok-auth.workspace = true
 rustok-channel.workspace = true

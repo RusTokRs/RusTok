@@ -372,11 +372,10 @@ fn install_resize_listeners(
                     active.resize.component_patch(result),
                 );
             }
-            if let Some(element) = up_element.get_value() {
-                if let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id)
-                {
-                    up_runtime.fail(error.to_string());
-                }
+            if let Some(element) = up_element.get_value()
+                && let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id)
+            {
+                up_runtime.fail(error.to_string());
             }
             up_element.set_value(None);
             up_context.set_value(None);
@@ -511,12 +510,11 @@ fn cancel_active_resize(
     if pointer_id.is_some_and(|pointer_id| pointer_id != active.pointer_id) {
         return;
     }
-    if release_capture {
-        if let Some(element) = captured_element.get_value() {
-            if let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id) {
-                runtime.fail(error.to_string());
-            }
-        }
+    if release_capture
+        && let Some(element) = captured_element.get_value()
+        && let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id)
+    {
+        runtime.fail(error.to_string());
     }
     captured_element.set_value(None);
     resize_context.set_value(None);

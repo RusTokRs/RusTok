@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use once_cell::sync::Lazy;
 use rustok_api::Permission;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::registry::ModuleRegistry;
-use rustok_outbox::TransactionalEventBus;
 use rustok_secrets::{SecretRef, SecretResolverRegistry};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
@@ -287,10 +287,9 @@ impl AiHostRuntime {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&run_id)
+            && sender.send(()).is_err()
         {
-            if sender.send(()).is_err() {
-                tracing::debug!(%run_id, "cancellation receiver was already dropped");
-            }
+            tracing::debug!(%run_id, "cancellation receiver was already dropped");
         }
     }
 

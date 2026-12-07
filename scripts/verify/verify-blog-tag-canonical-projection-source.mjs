@@ -19,7 +19,9 @@ const files = {
   searchHarness: 'crates/modules/rustok-search/tests/blog_projection_postgres_test.rs',
   searchEvidence: 'crates/modules/rustok-search/contracts/evidence/search-blog-projection-postgres-harness.json',
   slice: 'crates/modules/rustok-blog/docs/implementation-plan-slice-103.md',
-  current: 'crates/modules/rustok-blog/docs/implementation-plan-current.md',
+  current: 'crates/modules/rustok-blog/docs/README.md',
+  taxonomyDocs: 'crates/modules/rustok-taxonomy/docs/README.md',
+  forumProjection: 'crates/modules/rustok-forum/src/search_projection.rs',
 };
 function read(relativePath) {
   const target = path.join(repoRoot, relativePath);
@@ -36,7 +38,8 @@ function forbid(source, marker, label) { if (source.includes(marker)) failures.p
 const evidence = json(files.evidence);
 const tagService = read(files.tagService) + '\n' + read('crates/modules/rustok-blog/src/services/tag/relations.rs');
 const taxonomyOwnerRead = read(files.taxonomyOwnerRead);
-const taxonomyService = read(files.taxonomyService);
+const taxonomyTagRefresh = read(files.taxonomyService)
+  .match(/    async fn publish_tag_search_refreshes\([\s\S]*?\n    }/)?.[0] ?? '';
 const taxonomyTranslationTests = read(files.taxonomyTranslationTests);
 const blogReadHarness = read(files.blogReadHarness);
 const searchProjectionSource = read(files.searchProjectionSource);
@@ -44,6 +47,8 @@ const searchHarness = read(files.searchHarness);
 const searchEvidence = json(files.searchEvidence);
 const slice = read(files.slice);
 const current = read(files.current);
+const taxonomyDocs = read(files.taxonomyDocs);
+const forumProjection = read(files.forumProjection);
 
 if (evidence) {
   if (
@@ -73,7 +78,7 @@ if (evidence) {
     evidence.source_contract?.tag_mutation_semantics_changed !== true ||
     evidence.source_contract?.tag_mutation_atomic_reindex_implemented !== true ||
     evidence.source_contract?.global_tag_search_invalidation_implemented !== true ||
-    evidence.source_contract?.global_tag_search_reindex_target !== "search/tenant" ||
+    evidence.source_contract?.global_tag_search_reindex_target !== "attached Blog post and Forum topic IDs" ||
     !Array.isArray(evidence.execution) || evidence.execution.length !== 0
   ) failures.push(`${files.evidence}: source/execution drift`);
   if (evidence.next_source_gap?.status !== "maintainer_execution_pending") failures.push(`${files.evidence}: next source gap drift`);
@@ -82,26 +87,30 @@ if (evidence) {
 for (const marker of [
   'let mut tags_by_post = post_ids', '.map(|post_id| (post_id, Vec::new()))',
   'if relations.is_empty() {', 'return Ok(tags_by_post);',
-  // The tag names are resolved in one batch through the Taxonomy owner reader; the
-  // per-post loop only picks the locale variant out of the resolved names.
-  'TaxonomyOwnerReader',
-  'load_term_names_strict_for_module(',
-  'resolve_name_for_locale_chain(&locale_chain)',
-  'references missing Taxonomy tag',
-  '.load_scoped_terms(',
+  '.load_tags_by_ids(db.into(), tenant_id, &term_ids, locale, fallback_locale)',
+  'names.get(&relation.tag_id)',
 ]) need(tagService, marker, files.tagService);
 for (const marker of [
   'taxonomy_term::Entity',
   'taxonomy_term_translation::Entity',
 ]) forbid(tagService, marker, files.tagService);
 for (const marker of [
-  'pub(crate) async fn publish_global_tag_search_reindex_in_tx(',
+  'async fn publish_tag_search_refreshes(',
   'kind != TaxonomyTermKind::Tag',
   'scope_type != TaxonomyScopeType::Global',
   '.publish_in_tx(',
   'DomainEvent::ReindexRequested {',
-  'target_type: "search".to_string()',
-]) need(taxonomyService, marker, files.taxonomyService);
+  '.list_tag_reindex_ids(txn, term.tenant_id, term.id, after, BATCH_SIZE)',
+  'target_type: target_type.to_string()',
+  'target_id: Some(id)',
+]) need(taxonomyTagRefresh, marker, files.taxonomyService);
+forbid(taxonomyTagRefresh, 'target_id: None', files.taxonomyService);
+for (const marker of [
+  'fn tag_reindex_target(',
+  'Some(FORUM_TOPIC_TAGS_TARGET)',
+  'forum_topic_tag::Column::TenantId.eq(tenant_id)',
+  'forum_topic_tag::Column::TermId.eq(term_id)',
+]) need(forumProjection, marker, files.forumProjection);
 
 for (const marker of [
   'global Taxonomy Tag translation should enqueue a Search reindex event',
@@ -133,6 +142,7 @@ for (const marker of [
   'load_post_tags_map(',
   'load_category_projections_map(',
   'crate::richtext::project_stored_article(',
+  'list_tag_post_ids(transaction, tenant_id, term_id, after, limit)',
 ]) need(searchProjectionSource, marker, files.searchProjectionSource);
 for (const marker of [
   'jsonb_array_elements_text',
@@ -149,7 +159,7 @@ for (const marker of [
 
 for (const marker of [
   'blog_reindex_projects_attached_taxonomy_tags_not_metadata_snapshot', 'stale-metadata-only',
-  'CREATE TABLE taxonomy_terms', 'CREATE TABLE taxonomy_term_translations', 'CREATE TABLE blog_post_tags',
+  '.chain(TaxonomyModule.migrations())', 'CREATE TABLE blog_post_tags',
 ]) need(searchHarness, marker, files.searchHarness);
 if (
   searchEvidence?.production_contract?.blog_tag_attachment_source !== 'blog_post_tags' ||
@@ -165,25 +175,8 @@ for (const marker of [
   'metadata-only rows', 'Implement `tag_mutation_atomic_reindex` as slice 104',
   'No tests, Cargo commands, Node verifiers',
 ]) need(slice, marker, files.slice);
-// The cursor states the retained track as source-complete, which is what the evidence
-// says (`status: source_verified_no_compile` with the only remaining gap being maintainer
-// execution). The token is checked against the evidence so the two cannot drift apart.
-const retainedTrackToken = /`tag_canonical_projection = ([a-z_]+)`/u.exec(current);
-if (retainedTrackToken === null) {
-  failures.push(`${files.current}: missing the tag_canonical_projection track token`);
-} else if (
-  evidence?.next_source_gap?.status === 'maintainer_execution_pending' &&
-  retainedTrackToken[1] !== 'source_complete_maintainer_execution_pending'
-) {
-  failures.push(
-    `${files.current}: tag_canonical_projection = ${retainedTrackToken[1]} disagrees with the evidence's source-verified status`,
-  );
-}
-need(
-  current,
-  '`global_tag_search_invalidation = source_complete_maintainer_execution_pending`',
-  files.current,
-);
+need(current, 'for each attached post in the owner transaction', files.current);
+need(taxonomyDocs, 'projection sources for affected IDs', files.taxonomyDocs);
 
 if (failures.length) {
   console.error('[verify-blog-tag-canonical-projection-source] FAIL');

@@ -306,26 +306,26 @@ RusTok поддерживает несколько топологий из ко�
 ## Быстрый старт
 
 ### Требования
-- **Rust Toolchain** (указан в `rust-toolchain.toml`)
-- **PostgreSQL 16+**
-- **Node.js** или **Bun** (для Next.js)
-- **Trunk** (для Leptos)
+
+Для запуска через Compose нужны Docker Compose, Python 3.9+, OpenSSL и `curl`.
+Запуск без контейнеров описан в [руководстве по локальной установке](docs/guides/quickstart.md#bootstrap-without-docker-compose).
 
 ### Запуск локального стека
+
+Перед первым запуском новой базы [подготовьте RSA keyring](README.md#local-stack-launch).
 
 ```bash
 ./scripts/dev-start.sh
 ```
 
-Локальные URL-адреса:
+По умолчанию запускаются PostgreSQL и сервер со встроенными Leptos-админкой и
+витриной. Для запуска дополнительных клиентов используйте `./scripts/dev-start.sh start full-dev`.
 
 | Поверхность | URL |
 |---|---|
 | **Backend API (Axum / GraphQL / REST)** | `http://localhost:5150` |
-| **Leptos Admin** | `http://localhost:3001` |
-| **Leptos Storefront** | `http://localhost:3101` |
-| **Next.js Admin** | `http://localhost:3000` |
-| **Next.js Storefront** | `http://localhost:3100` |
+| **Leptos Admin** | `http://localhost:5150/admin` |
+| **Leptos Storefront** | `http://localhost:5150` |
 
 ### Команды верификации и тестирования
 

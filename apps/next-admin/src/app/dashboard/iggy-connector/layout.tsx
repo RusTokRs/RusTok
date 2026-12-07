@@ -8,11 +8,11 @@ export default function IggyConnectorLayout({
 }) {
   return (
     <ModuleGuard
-      slug='iggy-connector'
+      slug='events'
       fallback={
         <ModuleUnavailable
-          title='Iggy Connector module is disabled'
-          description='Enable the Iggy connector module on the modules page to manage streaming pipelines.'
+          title='Events is unavailable'
+          description='Iggy Connector settings require the Events capability.'
         />
       }
     >

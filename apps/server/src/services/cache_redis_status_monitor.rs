@@ -31,7 +31,7 @@ impl CacheRedisStatusMonitorRuntime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map_or(false, |task| !task.is_finished())
+            .is_some_and(|task| !task.is_finished())
     }
 
     fn abort(&self) {
@@ -120,13 +120,13 @@ pub async fn start_cache_redis_status_monitor(ctx: &ServerRuntimeContext, cache:
             let Some(result) = await_worker_startup_or_stop(&stop, task).await else {
                 return;
             };
-            if let Err(error) = result {
-                if !error.is_cancelled() {
-                    tracing::warn!(
-                        ?error,
-                        "Old Cache Redis status monitor failed while being replaced"
-                    );
-                }
+            if let Err(error) = result
+                && !error.is_cancelled()
+            {
+                tracing::warn!(
+                    ?error,
+                    "Old Cache Redis status monitor failed while being replaced"
+                );
             }
         }
     }
@@ -430,7 +430,7 @@ mod tests {
             move || {
                 worker_attempts.fetch_add(1, Ordering::SeqCst);
                 if let Some(started) = started_tx.take() {
-                    let _ = started.send(());
+                    started.send(()).expect("notify monitor worker started");
                 }
                 async { std::future::pending::<()>().await }
             },

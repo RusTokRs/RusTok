@@ -576,9 +576,9 @@ fn not_found_metrics_path(path: &str) -> &'static str {
         } else {
             "/"
         }
-    } else if (path == "/api" || path.starts_with("/api/")) {
+    } else if path == "/api" || path.starts_with("/api/") {
         "/api/:not_found"
-    } else if (path == "/admin" || path.starts_with("/admin/")) {
+    } else if path == "/admin" || path.starts_with("/admin/") {
         "/admin/:not_found"
     } else {
         "/:not_found"
@@ -588,9 +588,9 @@ fn not_found_metrics_path(path: &str) -> &'static str {
 /// Unmatched non-404 responses (SPA fallbacks, method errors, redirects) must
 /// not create a new time series per requested URL.
 fn unmatched_metrics_path(path: &str) -> &'static str {
-    if (path == "/api" || path.starts_with("/api/")) {
+    if path == "/api" || path.starts_with("/api/") {
         "/api/:unmatched"
-    } else if (path == "/admin" || path.starts_with("/admin/")) {
+    } else if path == "/admin" || path.starts_with("/admin/") {
         "/admin/:unmatched"
     } else {
         "/:unmatched"
@@ -985,8 +985,8 @@ mod tests {
     async fn streaming_response_retains_permit_until_body_is_dropped() {
         const TEMPLATE: &str = "/stream-permit-next/{id}";
         const NEXT_PATH: &str = "/stream-permit-next/example";
-        let timeout_count = rustok_telemetry::HTTP_REQUESTS_TOTAL
-            .with_label_values(&["GET", TEMPLATE, "504"]);
+        let timeout_count =
+            rustok_telemetry::HTTP_REQUESTS_TOTAL.with_label_values(&["GET", TEMPLATE, "504"]);
         let before = timeout_count.get();
         let router = Router::new()
             .route(

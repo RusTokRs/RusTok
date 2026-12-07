@@ -1,17 +1,10 @@
-use super::fixtures::{
-    age_history_fixture, profile_authority, revocation_authority, rotated_session_fixture,
-    test_auth_config, unleased_test_auth_config,
-};
+use super::fixtures::{profile_authority, test_auth_config, unleased_test_auth_config};
 use super::{
-    AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL, AUTH_FLOW_INCONSISTENCY_TOTAL,
-    AUTH_LOGIN_INACTIVE_USER_ATTEMPT_TOTAL, AUTH_PASSWORD_RESET_SESSIONS_REVOKED_TOTAL, AuthConfig,
-    AuthLifecycleError, AuthLifecycleMetricsSnapshot, AuthLifecycleService, ColumnTrait,
-    ConnectionTrait, Duration, EntityTrait, Error, MAX_FAILED_LOGIN_ATTEMPTS,
-    MAX_PASSWORD_LENGTH_BYTES, Migrator, Ordering, PaginatorTrait, PreparedSessionTokens,
-    ProvingSessionUse, QueryFilter, REFRESH_REUSE_GRACE_SECONDS, ServerRuntimeContext, Set,
-    TimeZone, TransactionTrait, UserStatus, Utc, Uuid, decode_access_token, hash_password,
-    hash_refresh_token, serial, session_refresh_history, sessions, setup_test_db_with_migrations,
-    tenants, unconfirmed_auth_commit, users,
+    ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
+    Duration, EntityTrait, MAX_PASSWORD_LENGTH_BYTES, Migrator, PaginatorTrait, ProvingSessionUse,
+    QueryFilter, ServerRuntimeContext, Set, TimeZone, TransactionTrait, UserStatus, Utc, Uuid,
+    hash_password, hash_refresh_token, serial, sessions, setup_test_db_with_migrations, tenants,
+    users,
 };
 
 #[test]
@@ -53,9 +46,9 @@ fn login_lockout_deadline_uses_subsecond_precision() {
         .single()
         .expect("fixed timestamp");
     let mut user = users::Model::default_service_user(Uuid::new_v4(), Uuid::new_v4());
-    user.locked_until = Some((now.clone() + Duration::nanoseconds(1)).into());
-    assert!(AuthLifecycleService::is_login_locked_at(&user, now.clone()));
-    user.locked_until = Some(now.clone().into());
+    user.locked_until = Some((now + Duration::nanoseconds(1)).into());
+    assert!(AuthLifecycleService::is_login_locked_at(&user, now));
+    user.locked_until = Some(now.into());
     assert!(!AuthLifecycleService::is_login_locked_at(&user, now));
 }
 

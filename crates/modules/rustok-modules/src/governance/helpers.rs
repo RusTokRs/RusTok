@@ -457,7 +457,7 @@ pub(crate) fn validation_child_lock(
 #[cfg(test)]
 mod validation_lock_tests {
     use super::*;
-    use sea_orm::{Database, DatabaseConnection, DbBackend, TransactionTrait};
+    use sea_orm::{Database, DatabaseConnection, DbBackend};
     use std::time::Duration;
 
     async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {

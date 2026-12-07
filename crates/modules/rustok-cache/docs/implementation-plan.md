@@ -391,6 +391,15 @@ None of these are claimed as compiled or live verified until the P0 evidence ste
   workflow command atomically. Do not replace it with an alias or another compatibility feature.
   The workflow edit requires explicit CI/CD authorization under `AGENTS.md` rule 7.
 
+### SQL-backed cache decision
+
+Keep Redis and bounded in-memory caching as the supported choices. Revisit a
+SQL-backed cache only for a deployment that requires shared cache semantics,
+cannot use Redis, and demonstrates that direct owner queries and the local
+cache miss an agreed availability or latency target. Before adding a backend,
+measure the additional database load and verify TTL, CAS, namespace
+invalidation and recovery against the same cache contract.
+
 ## Verification
 
 ```bash

@@ -1,17 +1,9 @@
-use super::fixtures::{
-    age_history_fixture, profile_authority, revocation_authority, rotated_session_fixture,
-    test_auth_config, unleased_test_auth_config,
-};
+use super::fixtures::revocation_authority;
 use super::{
-    AUTH_CHANGE_PASSWORD_SESSIONS_REVOKED_TOTAL, AUTH_FLOW_INCONSISTENCY_TOTAL,
-    AUTH_LOGIN_INACTIVE_USER_ATTEMPT_TOTAL, AUTH_PASSWORD_RESET_SESSIONS_REVOKED_TOTAL, AuthConfig,
-    AuthLifecycleError, AuthLifecycleMetricsSnapshot, AuthLifecycleService, ColumnTrait,
-    ConnectionTrait, Duration, EntityTrait, Error, MAX_FAILED_LOGIN_ATTEMPTS,
-    MAX_PASSWORD_LENGTH_BYTES, Migrator, Ordering, PaginatorTrait, PreparedSessionTokens,
-    ProvingSessionUse, QueryFilter, REFRESH_REUSE_GRACE_SECONDS, ServerRuntimeContext, Set,
-    TimeZone, TransactionTrait, UserStatus, Utc, Uuid, decode_access_token, hash_password,
-    hash_refresh_token, serial, session_refresh_history, sessions, setup_test_db_with_migrations,
-    tenants, unconfirmed_auth_commit, users,
+    ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
+    Duration, EntityTrait, Error, Migrator, PaginatorTrait, QueryFilter, ServerRuntimeContext, Set,
+    TransactionTrait, Utc, Uuid, hash_password, serial, sessions, setup_test_db_with_migrations,
+    tenants, users,
 };
 
 #[tokio::test]

@@ -13,9 +13,16 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+database-publisher = ["dep:rustok-iggy", "dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
+
 [dependencies]
 async-trait.workspace = true
 rustok-core.workspace = true
+rustok-iggy = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+rustok-runtime = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
 sea-orm-migration.workspace = true
 
 [dev-dependencies]

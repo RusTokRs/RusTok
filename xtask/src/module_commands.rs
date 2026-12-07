@@ -1,6 +1,8 @@
 use super::*;
 use crate::manifest_validation::module_validate_command;
 
+const MODULE_TEST_USAGE: &str = "cargo xtask module test <slug> [--test <target>] [--dry-run]";
+
 pub(crate) fn module_command(args: &[String]) -> Result<()> {
     if args.is_empty() {
         print_module_usage();
@@ -39,7 +41,7 @@ pub(crate) fn print_module_usage() {
     println!("  {}", crate::scaffold::cli::USAGE);
     println!("  {}", crate::scaffold::matrix::USAGE);
     println!("  cargo xtask module validate [slug]");
-    println!("  cargo xtask module test <slug> [--dry-run]");
+    println!("  {MODULE_TEST_USAGE}");
     println!(
         "  cargo xtask module stage-run <slug> <request-id> <stage> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--detail <text>] [--confirm-manual-review]"
     );
@@ -118,22 +120,39 @@ pub(crate) fn lint_module_source(root: &Path, slug: &str, selector: &str) -> Res
 }
 
 pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
-    if args.is_empty() {
-        print_module_usage();
+    let Some((slug, options)) = args.split_first() else {
         anyhow::bail!("module test requires a module slug");
+    };
+    anyhow::ensure!(
+        !slug.is_empty() && !slug.starts_with('-'),
+        "Usage: {MODULE_TEST_USAGE}"
+    );
+    let mut dry_run = false;
+    let mut integration_test = None;
+    let mut options = options.iter().map(String::as_str);
+    while let Some(option) = options.next() {
+        match option {
+            "--dry-run" if !dry_run => dry_run = true,
+            "--test" if integration_test.is_none() => {
+                integration_test = Some(
+                    options
+                        .next()
+                        .filter(|target| !target.trim().is_empty() && !target.starts_with('-'))
+                        .context("--test requires a Cargo integration test target")?,
+                );
+            }
+            _ => anyhow::bail!("Usage: {MODULE_TEST_USAGE}"),
+        }
     }
-
-    let slug = args[0].as_str();
-    let dry_run = args.iter().skip(1).any(|arg| arg == "--dry-run");
     let manifest_path = manifest_path();
     let manifest = load_manifest_from(&manifest_path)?;
     let workspace_manifest = load_workspace_manifest()?;
     let spec = manifest
         .modules
-        .get(slug)
+        .get(slug.as_str())
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
     let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
-    let plan = build_module_test_plan(&preview);
+    let plan = build_module_test_plan(&preview, integration_test);
 
     if dry_run {
         let payload = serde_json::to_string_pretty(&plan)?;
@@ -142,7 +161,7 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
     }
 
     println!(
-        "Running local module smoke checks for {slug} v{}...",
+        "Running local checks and tests for {slug} v{}...",
         preview.version
     );
     for command in &plan.commands {

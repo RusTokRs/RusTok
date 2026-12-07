@@ -1,10 +1,7 @@
 use std::collections::BTreeSet;
 
-use iggy::prelude::{
-    Consumer, ConsumerKind, Identifier, IggyClient, MessageClient, PollOptions, PollingStrategy,
-};
+use rustok_iggy_connector::{BrokerSession, BrokerTopicReader, ConnectorError};
 use thiserror::Error;
-use uuid::Uuid;
 
 use crate::dlq_duplicate_inspection::{
     DlqDuplicateInspectionError, DlqDuplicateObservation, DlqDuplicateSummary,
@@ -136,39 +133,19 @@ impl IggyDlqDuplicateScanWindowPolicy {
 /// It returns only the identifier-free [`DlqDuplicateSummary`]. Connection and
 /// authentication lifecycle remain owned by the caller.
 pub struct IggyDlqDuplicateScanner<'a> {
-    client: &'a IggyClient,
-    stream_id: Identifier,
-    topic_id: Identifier,
-    consumer: Consumer,
+    reader: BrokerTopicReader<'a>,
 }
 
 impl<'a> IggyDlqDuplicateScanner<'a> {
     pub fn new(
-        client: &'a IggyClient,
+        session: &'a BrokerSession,
         stream_name: &str,
     ) -> Result<Self, IggyDlqDuplicateScanError> {
         validate_stream_name(stream_name)?;
-        let stream_id: Identifier = stream_name
-            .to_owned()
-            .try_into()
+        let reader = session
+            .topic_reader(stream_name, DLQ_TOPIC, READ_ONLY_CONSUMER)
             .map_err(|_| IggyDlqDuplicateScanError::InvalidRequest)?;
-        let topic_id: Identifier = DLQ_TOPIC
-            .to_owned()
-            .try_into()
-            .map_err(|_| IggyDlqDuplicateScanError::InvalidRequest)?;
-        let consumer_id: Identifier = READ_ONLY_CONSUMER
-            .to_owned()
-            .try_into()
-            .map_err(|_| IggyDlqDuplicateScanError::InvalidRequest)?;
-        Ok(Self {
-            client,
-            stream_id,
-            topic_id,
-            consumer: Consumer {
-                kind: ConsumerKind::Consumer,
-                id: consumer_id,
-            },
-        })
+        Ok(Self { reader })
     }
 
     /// Scans one ordered partition allowlist under a single global message cap.
@@ -212,8 +189,6 @@ impl<'a> IggyDlqDuplicateScanner<'a> {
         let mut observations = Vec::with_capacity(request.max_messages as usize);
 
         for &partition_id in &request.partitions {
-            let broker_partition = rustok_iggy_connector::broker_partition_id(partition_id)
-                .ok_or(IggyDlqDuplicateScanError::InvalidBrokerResponse)?;
             if remaining == 0 {
                 break;
             }
@@ -221,43 +196,31 @@ impl<'a> IggyDlqDuplicateScanner<'a> {
 
             loop {
                 let requested_count = request.batch_size.min(remaining);
-                let polled = self
-                    .client
-                    .poll_messages(
-                        &self.stream_id,
-                        &self.topic_id,
-                        broker_partition,
-                        &self.consumer,
-                        &PollingStrategy::offset(next_offset),
-                        PollOptions {
-                            count: requested_count,
-                            ..Default::default()
-                        },
-                    )
+                let messages = self
+                    .reader
+                    .poll_at(partition_id, next_offset, requested_count)
                     .await
-                    .map_err(|_| IggyDlqDuplicateScanError::PollFailed)?;
-
-                if polled.partition_id != broker_partition
-                    || polled.count as usize != polled.messages.len()
-                    || polled.count > requested_count
-                {
-                    return Err(IggyDlqDuplicateScanError::InvalidBrokerResponse);
-                }
-                if polled.messages.is_empty() {
+                    .map_err(|error| match error {
+                        ConnectorError::Receive(_) => {
+                            IggyDlqDuplicateScanError::InvalidBrokerResponse
+                        }
+                        _ => IggyDlqDuplicateScanError::PollFailed,
+                    })?;
+                if messages.is_empty() {
                     break;
                 }
 
-                let received_count = polled.count;
+                let received_count = messages.len() as u32;
                 let mut previous_offset = None;
-                for message in polled.messages {
-                    let offset = message.header.offset;
+                for message in messages {
+                    let offset = message.offset;
                     if offset < next_offset
                         || previous_offset.is_some_and(|previous| offset <= previous)
                     {
                         return Err(IggyDlqDuplicateScanError::InvalidBrokerResponse);
                     }
                     observations.push(DlqDuplicateObservation::from_payload(
-                        Uuid::from_u128(message.header.id),
+                        message.id,
                         message.payload.as_ref(),
                     )?);
                     remaining = remaining

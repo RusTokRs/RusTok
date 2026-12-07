@@ -124,6 +124,23 @@ async fn standalone_drain_checks_pending_events_and_consumer_settlement_postgres
         .to_string();
     assert!(error.contains("could not obtain lock"), "{error}");
     writer.rollback().await?;
+
+    let cutover = db
+        .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+        .await?;
+    IggyCutover::verify_standalone_drain_in_tx(&cutover).await?;
+    let writer = db.begin().await?;
+    let error = writer
+        .execute_unprepared("LOCK TABLE sys_events IN ROW EXCLUSIVE MODE NOWAIT")
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("could not obtain lock"),
+        "{error}"
+    );
+    writer.rollback().await?;
+    cutover.rollback().await?;
+
     check_standalone_drain(db).await
 }
 
@@ -131,6 +148,19 @@ async fn check_standalone_drain(db: DatabaseConnection) -> Result<()> {
     const ROUTE: &str = "test-drain-route";
     const HANDLER: &str = "test-drain.handlers";
     const CURSOR: &str = "test-drain.cursor";
+
+    let schema = SchemaManager::new(&db);
+    crate::migration::drop_outbox_consumer_completions(&schema).await?;
+    IggyCutover::verify_standalone_drain(&db).await?;
+    let error = IggyCutover::verify_local_resume(&db).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("outbox_consumer_completed_events"),
+        "{error}"
+    );
+    crate::migration::create_outbox_consumer_completions(&schema).await?;
+    IggyCutover::verify_local_resume(&db).await?;
 
     IggyCutover::verify_standalone_drain(&db).await?;
     let event = event();

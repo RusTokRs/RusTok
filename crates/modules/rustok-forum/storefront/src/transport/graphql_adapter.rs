@@ -7,8 +7,7 @@ use std::{
 
 use crate::model::{
     ForumCategoryConnection, ForumMemberCard, ForumReplyPage, ForumTopicDetail, ForumTopicPage,
-    StorefrontForumData, MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH,
-    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, bounded_forum_read_limit,
+    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, StorefrontForumData, bounded_forum_read_limit,
 };
 
 use super::StorefrontForumBulkReadResult;
@@ -360,9 +359,8 @@ pub async fn fetch_storefront_forum_graphql(
         },
     )
     .await?;
-    let categories = category_tree_to_connection(
-        category_tree_response.forum_storefront_category_tree,
-    )?;
+    let categories =
+        category_tree_to_connection(category_tree_response.forum_storefront_category_tree)?;
 
     let mut selected_topic = if let Some(topic_id) = selected_topic_id.clone() {
         let response: StorefrontForumTopicResponse = request(
@@ -385,9 +383,7 @@ pub async fn fetch_storefront_forum_graphql(
                 .as_ref()
                 .map(|topic| topic.category_id.clone())
         })
-        .or_else(|| {
-            categories.items.first().map(|item| item.id.clone())
-        });
+        .or_else(|| categories.items.first().map(|item| item.id.clone()));
 
     let personalized = request_raw::<_, StorefrontForumUnreadTopicsResponse>(
         STOREFRONT_FORUM_UNREAD_TOPICS_QUERY,
@@ -989,16 +985,18 @@ mod revision_tests {
 #[cfg(test)]
 mod category_connection_tests {
     use super::{
+        MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, STOREFRONT_FORUM_CATEGORY_TREE_QUERY,
         StorefrontForumCategoryTree, StorefrontForumCategoryTreeNode, UnreadTopicsVariables,
-        category_tree_to_connection, STOREFRONT_FORUM_CATEGORY_TREE_QUERY,
-        MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH, MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES,
+        category_tree_to_connection,
     };
-    use crate::model::ForumTopicSelection;
+    use crate::model::{ForumTopicSelection, MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH};
 
     #[test]
     fn storefront_tree_query_matches_the_owner_depth_bound() {
         assert_eq!(
-            STOREFRONT_FORUM_CATEGORY_TREE_QUERY.matches("children {").count(),
+            STOREFRONT_FORUM_CATEGORY_TREE_QUERY
+                .matches("children {")
+                .count(),
             MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH
         );
         assert!(STOREFRONT_FORUM_CATEGORY_TREE_QUERY.contains("forumStorefrontCategoryTree"));
@@ -1045,12 +1043,17 @@ mod category_connection_tests {
                     }]
                 }]
             }]
-        })).unwrap();
+        }))
+        .unwrap();
 
         let connection = category_tree_to_connection(tree).unwrap();
         assert_eq!(connection.total, 3);
         assert_eq!(
-            connection.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            connection
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["root", "child", "leaf"]
         );
         assert_eq!(connection.items[2].parent_id.as_deref(), Some("child"));
@@ -1086,10 +1089,13 @@ mod category_connection_tests {
         })).unwrap();
         assert!(category_tree_to_connection(duplicate).is_err());
 
-        assert!(category_tree_to_connection(StorefrontForumCategoryTree {
-            total_nodes: MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES as i32 + 1,
-            roots: Vec::new(),
-        }).is_err());
+        assert!(
+            category_tree_to_connection(StorefrontForumCategoryTree {
+                total_nodes: MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES as i32 + 1,
+                roots: Vec::new(),
+            })
+            .is_err()
+        );
     }
 
     #[test]

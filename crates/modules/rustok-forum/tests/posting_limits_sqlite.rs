@@ -488,10 +488,9 @@ async fn transactional_content_and_cooldown_settings_override_stale_preflight() 
     let category =
         create_category(&CategoryService::new(db.clone()), tenant_id, admin, false).await;
     let providers = stale_preflight_providers(db.clone());
-    let topics = TopicService::new(db.clone(), event_bus.clone())
-        .with_settings_providers(providers.clone());
-    let replies =
-        ReplyService::new(db.clone(), event_bus).with_settings_providers(providers);
+    let topics =
+        TopicService::new(db.clone(), event_bus.clone()).with_settings_providers(providers.clone());
+    let replies = ReplyService::new(db.clone(), event_bus).with_settings_providers(providers);
     set_forum_module_settings(
         &db,
         tenant_id,
@@ -1565,8 +1564,12 @@ async fn posting_policy_create_windows_reject_stale_preflight_observations() {
     .await;
     let composer = Arc::new(
         rustok_forum::ForumPostingPolicyFactsComposer::new(vec![
-            Arc::new(StaleCreateWindowFact(ForumPostingPolicyFactKind::TopicCreatesWindow)),
-            Arc::new(StaleCreateWindowFact(ForumPostingPolicyFactKind::ReplyCreatesWindow)),
+            Arc::new(StaleCreateWindowFact(
+                ForumPostingPolicyFactKind::TopicCreatesWindow,
+            )),
+            Arc::new(StaleCreateWindowFact(
+                ForumPostingPolicyFactKind::ReplyCreatesWindow,
+            )),
         ])
         .expect("distinct window providers"),
     );

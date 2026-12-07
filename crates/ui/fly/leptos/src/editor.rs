@@ -502,13 +502,13 @@ pub fn FlyCanvasPreview(
                 let target = event
                     .target()
                     .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-                if let Some(target) = target {
-                    if let Ok(Some(element)) = target.closest("[data-fly-component-id]") {
-                        event.prevent_default();
-                        let id = element.get_attribute("data-fly-component-id");
-                        on_select.run(id);
-                        return;
-                    }
+                if let Some(target) = target
+                    && let Ok(Some(element)) = target.closest("[data-fly-component-id]")
+                {
+                    event.prevent_default();
+                    let id = element.get_attribute("data-fly-component-id");
+                    on_select.run(id);
+                    return;
                 }
                 on_select.run(None);
             }
@@ -533,13 +533,13 @@ pub fn FlyCanvasPreview(
                 let target = event
                     .target()
                     .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-                if let Some(target) = target {
-                    if let Ok(Some(element)) = target.closest("[data-fly-component-id]") {
-                        event.prevent_default();
-                        if let Some(html_element) = element.dyn_ref::<web_sys::HtmlElement>() {
-                            drop(html_element.set_attribute("contenteditable", "true"));
-                            drop(html_element.focus());
-                        }
+                if let Some(target) = target
+                    && let Ok(Some(element)) = target.closest("[data-fly-component-id]")
+                {
+                    event.prevent_default();
+                    if let Some(html_element) = element.dyn_ref::<web_sys::HtmlElement>() {
+                        drop(html_element.set_attribute("contenteditable", "true"));
+                        drop(html_element.focus());
                     }
                 }
             }
@@ -560,19 +560,19 @@ pub fn FlyCanvasPreview(
             let target = event
                 .target()
                 .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-            if let Some(target) = target {
-                if let Ok(Some(element)) = target.closest("[data-fly-component-id]") {
-                    let is_editable =
-                        element.get_attribute("contenteditable").as_deref() == Some("true");
-                    if is_editable {
-                        drop(element.remove_attribute("contenteditable"));
-                        if let Some(id) = element.get_attribute("data-fly-component-id") {
-                            if let Some(html_element) = element.dyn_ref::<web_sys::HtmlElement>() {
-                                let text = html_element.inner_text();
-                                if let Some(on_patch_content) = on_patch_content {
-                                    on_patch_content.run((id, text));
-                                }
-                            }
+            if let Some(target) = target
+                && let Ok(Some(element)) = target.closest("[data-fly-component-id]")
+            {
+                let is_editable =
+                    element.get_attribute("contenteditable").as_deref() == Some("true");
+                if is_editable {
+                    drop(element.remove_attribute("contenteditable"));
+                    if let Some(id) = element.get_attribute("data-fly-component-id")
+                        && let Some(html_element) = element.dyn_ref::<web_sys::HtmlElement>()
+                    {
+                        let text = html_element.inner_text();
+                        if let Some(on_patch_content) = on_patch_content {
+                            on_patch_content.run((id, text));
                         }
                     }
                 }
@@ -596,12 +596,12 @@ pub fn FlyCanvasPreview(
                     let target = event
                         .target()
                         .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
-                    if let Some(target) = target {
-                        if let Ok(Some(element)) = target.closest("[data-fly-component-id]") {
-                            drop(element.remove_attribute("contenteditable"));
-                            if let Some(html_element) = element.dyn_ref::<web_sys::HtmlElement>() {
-                                drop(html_element.blur());
-                            }
+                    if let Some(target) = target
+                        && let Ok(Some(element)) = target.closest("[data-fly-component-id]")
+                    {
+                        drop(element.remove_attribute("contenteditable"));
+                        if let Some(html_element) = element.dyn_ref::<web_sys::HtmlElement>() {
+                            drop(html_element.blur());
                         }
                     }
                 }

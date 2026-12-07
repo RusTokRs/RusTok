@@ -20,8 +20,9 @@ use crate::{
     },
 };
 use rustok_api::{PortError, PortErrorKind};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox_storage::{TransactionalEventBus, idempotency};
+use rustok_outbox_storage::idempotency;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, ExecResult,
     QueryResult, Statement, TransactionTrait,

@@ -1,6 +1,6 @@
 use rustok_api::{Action, PortContext, Resource};
-use rustok_core::{PermissionScope, SecurityContext};
 use rustok_core::events::TransactionalEventBus;
+use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;

@@ -43,7 +43,8 @@ rustok-build-source.workspace = true
 rustok-runtime.workspace = true
 rustok-sandbox.workspace = true
 rustok-events.workspace = true
-rustok-outbox.workspace = true
+rustok-events-module = { workspace = true, features = ["database-publisher"] }
+rustok-outbox-storage.workspace = true
 rustok-translation-targets.workspace = true
 rustok-storage.workspace = true
 object_store.workspace = true
@@ -58,6 +59,7 @@ url.workspace = true
 reqwest.workspace = true
 
 [dev-dependencies]
+rustok-outbox.workspace = true
 tokio.workspace = true
 rustok-modules = { path = ".", features = ["test-support"] }
 

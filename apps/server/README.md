@@ -242,6 +242,8 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 ## Known Limitations / Pending Implementation
 
+- The current feature settings use a fixed set of boolean keys. Cohort rollout
+  is tracked as a [deployment-driven extension](docs/implementation-plan.md#targeted-feature-rollout-and-database-support).
 - Forum's selected hierarchy provider now reaches base/richer topic/reply reads,
   dependent discovery/read-state consumers, vote/subscription transaction gates
   and report preflights in source, plus create-policy admission/management and

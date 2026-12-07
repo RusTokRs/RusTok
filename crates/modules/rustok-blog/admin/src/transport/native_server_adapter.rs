@@ -114,7 +114,7 @@ pub(super) async fn moderate_comment(
 #[cfg(feature = "ssr")]
 struct NativeContext {
     db: sea_orm::DatabaseConnection,
-    event_bus: rustok_outbox::TransactionalEventBus,
+    event_bus: rustok_core::events::TransactionalEventBus,
     taxonomy_port: Arc<dyn rustok_blog::BlogTaxonomyPort>,
     comments_thread_port: Option<Arc<dyn rustok_blog::CommentsThreadPort>>,
     settings_reader: Option<rustok_api::SharedStaticModuleSettingsReader>,
@@ -145,7 +145,7 @@ impl NativeContext {
 async fn native_context() -> Result<NativeContext, ServerFnError> {
     use leptos::prelude::use_context;
     use rustok_api::HostRuntimeContext;
-    use rustok_outbox::TransactionalEventBus;
+    use rustok_core::events::TransactionalEventBus;
 
     let runtime = use_context::<HostRuntimeContext>().ok_or_else(public_internal_error)?;
     let auth = leptos_axum::extract::<rustok_api::AuthContext>()

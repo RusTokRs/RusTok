@@ -206,7 +206,6 @@ pub fn RichTextEditorFrame(
             drop(set_richtext_editable(&handle, editable));
         });
 
-        let iframe_ref = iframe_ref;
         Effect::new(move |_| {
             if editor_handle.get_value().is_some() {
                 return;
