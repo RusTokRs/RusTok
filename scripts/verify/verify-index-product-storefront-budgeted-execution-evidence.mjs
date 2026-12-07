@@ -54,7 +54,7 @@ const packet = requireMarkers(packetPath, [
   'raw_projection_failure_skips_public_projection_and_tag_hydration',
   'ProductStorefrontIndexShadowProjectionError::InvalidTenant',
   'tag_timeout_preserves_raw_public_pages_and_phase_deadlines',
-  'projected_string(public, "title"), Some("Untitled product")',
+  'projected_string(public, "title"), Some("Covered product")',
   'ProductStorefrontIndexBudgetedTagHydrationError::TimedOut { budget_ms: 1 }',
   'vec![Some(40)]',
   'vec![Some(1)]',
@@ -84,4 +84,4 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
   '#[cfg(test)]\nmod storefront_budgeted_execution_tests;',
 ]);
 
-console.log('[verify-index-product-storefront-budgeted-execution-evidence] retained fake-phase packet covers noneligible, Index timeout/error, tag timeout, phase deadlines and fast-path identity/count; execution remains maintainer-owned');
+console.log('[verify-index-product-storefront-budgeted-execution-evidence] retained fake-phase packet covers noneligible, Index timeout/error, tag timeout, phase deadlines and fast-path identity/count; deployment admission remains separate');

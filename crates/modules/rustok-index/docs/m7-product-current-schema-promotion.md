@@ -1,6 +1,6 @@
 # M7 Product current-schema promotion
 
-Status: `postgres_packet_source_complete_execution_pending`.
+Status: `local_postgres_packet_passed_admission_pending`.
 
 ## Current source identity
 
@@ -81,19 +81,8 @@ Mounted Storefront remains owner-native. Promotion source completeness does not 
 collation admission, timeout/latency admission or tenant readiness. Channel-less and deep-page Storefront
 request shapes remain owner-native under the current key-4 contract.
 
-## Maintainer execution still required
+## Local execution and admission boundary
 
-The new PostgreSQL packet is retained source, not an executed result. Maintainer-owned execution must still
-confirm the packet compiles and passes against PostgreSQL, then review it together with current-key
-readiness/freshness/Storefront/collation evidence before any tenant promotion or traffic switch.
-
-In particular, this source state does not claim:
-
-- a real tenant has been staged/promoted;
-- the old production key3 fingerprint/JSON was reconstructed;
-- key4 replay/restart evidence has passed;
-- collation or Storefront parity has been admitted;
-- latency/cancellation evidence has been admitted.
-
-No Rust tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
-`git diff --check` were executed by the implementation agent.
+The staged registration, materialization, retirement and restart test passed on isolated PostgreSQL 16.13
+using separate connections. This does not claim a real tenant promotion, reconstruction of the historical
+production key3 fingerprint, or admission of Storefront parity, collation or deployment latency.

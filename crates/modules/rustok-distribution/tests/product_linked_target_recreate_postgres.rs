@@ -15,6 +15,7 @@ use rustok_index::{
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -172,12 +173,16 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     // ProductVariant delete -> recreate keeps the same UUID but must not reuse an old source version.
     // The target delete/current mutation is intentionally not delivered yet, so old target payload
     // remains physically materialized while the owner moves through retained tombstone history.
-    delete_variant(&database.writer).await?;
-    let variant_tombstone = variant_tombstone_version(&database.writer)
+    // An axis-less Product must still own a variant at commit. Observe the transient
+    // tombstone within the same owner transaction rather than committing an invalid Product.
+    let tx = database.writer.begin().await?;
+    delete_variant(&tx).await?;
+    let variant_tombstone = variant_tombstone_version(&tx)
         .await?
         .ok_or_else(|| std::io::Error::other("ProductVariant tombstone was not retained"))?;
     assert!(variant_tombstone > old_variant_version);
-    recreate_variant(&database.writer).await?;
+    recreate_variant(&tx).await?;
+    tx.commit().await?;
     let recreated_variant_version = live_variant_revision(&database.writer).await?;
     assert!(recreated_variant_version > variant_tombstone);
     assert!(recreated_variant_version > old_variant_version);
@@ -541,7 +546,7 @@ fn nested_strings(
     Ok(values)
 }
 
-async fn delete_variant(db: &DatabaseConnection) -> TestResult<()> {
+async fn delete_variant(db: &impl ConnectionTrait) -> TestResult<()> {
     let result = db
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -553,7 +558,7 @@ async fn delete_variant(db: &DatabaseConnection) -> TestResult<()> {
     Ok(())
 }
 
-async fn recreate_variant(db: &DatabaseConnection) -> TestResult<()> {
+async fn recreate_variant(db: &impl ConnectionTrait) -> TestResult<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES ($1, $2, $3, $4)",
@@ -616,7 +621,7 @@ async fn live_channel_revision(db: &DatabaseConnection) -> TestResult<u64> {
     .await
 }
 
-async fn variant_tombstone_version(db: &DatabaseConnection) -> TestResult<Option<u64>> {
+async fn variant_tombstone_version(db: &impl ConnectionTrait) -> TestResult<Option<u64>> {
     optional_revision(
         db,
         "SELECT source_version FROM product_variant_index_tombstones WHERE tenant_id = $1 AND variant_id = $2",
@@ -649,7 +654,7 @@ async fn required_revision(
 }
 
 async fn optional_revision(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     sql: &str,
     column: &str,
     entity_id: Uuid,
@@ -785,11 +790,6 @@ async fn create_migration_prerequisites(db: &DatabaseConnection) -> TestResult<(
 CREATE TABLE tenants (
     id UUID PRIMARY KEY
 );
-CREATE TABLE taxonomy_terms (
-    id UUID PRIMARY KEY,
-    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    UNIQUE (tenant_id, id)
-);
 CREATE TABLE oauth_apps (
     id UUID PRIMARY KEY
 );
@@ -797,6 +797,9 @@ CREATE TABLE oauth_apps (
     )
     .await?;
     let manager = SchemaManager::new(db);
+    for migration in rustok_taxonomy::migrations::migrations() {
+        migration.up(&manager).await?;
+    }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
     Ok(())
 }

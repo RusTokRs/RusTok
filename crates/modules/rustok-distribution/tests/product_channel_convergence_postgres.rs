@@ -81,12 +81,17 @@ impl TestDatabase {
             migration_step.up(&manager).await?;
         }
         for migration_step in rustok_product::migrations::migrations() {
+            if migration_step.name() == "m20261202_000050_enforce_product_channel_visibility" {
+                // The earlier normalizer allowed oversized slugs. Reproduce a stored legacy
+                // row before the current validator is installed, without disabling it.
+                seed_owner_rows(&migration).await?;
+            }
             migration_step.up(&manager).await?;
         }
         for migration_step in IndexModule.migrations() {
             migration_step.up(&manager).await?;
         }
-        seed_owner_rows(&migration).await?;
+        assert_current_visibility_write_rejected(&migration).await?;
 
         Ok(Some(Self {
             control,
@@ -782,6 +787,23 @@ CREATE TABLE oauth_apps (
         migration.up(&manager).await?;
     }
     flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
+    Ok(())
+}
+
+async fn assert_current_visibility_write_rejected(db: &DatabaseConnection) -> TestResult<()> {
+    let error = db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE products SET metadata = metadata WHERE tenant_id = $1 AND id = $2",
+            vec![TENANT_ID.into(), MALFORMED_PRODUCT_ID.into()],
+        ))
+        .await
+        .expect_err("the current owner validator must reject an oversized legacy slug");
+    assert!(
+        error
+            .to_string()
+            .contains("Invalid Product channel visibility metadata")
+    );
     Ok(())
 }
 

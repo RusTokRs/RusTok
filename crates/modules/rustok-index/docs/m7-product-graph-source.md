@@ -57,11 +57,10 @@ uses deterministic `COLLATE "C"` while the Product owner query uses its deployme
 Generic Index results remain Product-neutral. When neither requested nor fallback Product translation exists,
 raw `title`/`handle` stay `IndexValue::Null`.
 
-The Product-specific public projection is derived only **after** raw page identity/order/count boundaries are
-fixed:
-
-- `title: Null` -> `"Untitled product"`;
-- `handle: Null` -> `""`.
+The Product-specific public projection is validated only **after** raw page identity/order/count boundaries are
+fixed. A null title or handle yields `TranslationNotCovered`: the localized Index result cannot distinguish
+a Product with another owner translation from one without any translation. Keep the entire page owner-native
+instead of guessing which placeholder to return.
 
 Product tags are also resolved after page selection through `ProductStorefrontTagReadPort`, keyed by the
 already-selected Product IDs rather than only `tag_ids`. That preserves Taxonomy requested->fallback/canonical

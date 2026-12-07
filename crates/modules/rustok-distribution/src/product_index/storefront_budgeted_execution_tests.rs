@@ -124,8 +124,8 @@ fn raw_page(product_id: Uuid) -> IndexQueryPage {
             entity_id: product_id,
             relations: Vec::new(),
             fields: vec![
-                field("title", IndexValue::Null),
-                field("handle", IndexValue::Null),
+                field("title", IndexValue::String("Covered product".to_owned())),
+                field("handle", IndexValue::String("covered-product".to_owned())),
                 field("tag_ids", IndexValue::List(Vec::new())),
             ],
             nested_relations: Vec::new(),
@@ -142,8 +142,8 @@ fn authoritative_page(product_id: Uuid) -> StorefrontProductList {
         items: vec![StorefrontProductListItem {
             id: product_id,
             status: ProductStatus::Active,
-            title: "Untitled product".to_owned(),
-            handle: String::new(),
+            title: "Covered product".to_owned(),
+            handle: "covered-product".to_owned(),
             seller_id: None,
             vendor: None,
             product_type: None,
@@ -322,8 +322,8 @@ async fn tag_timeout_preserves_raw_public_pages_and_phase_deadlines() {
         .unwrap()
         .as_ref()
         .unwrap();
-    assert_eq!(projected_string(public, "title"), Some("Untitled product"));
-    assert_eq!(projected_string(public, "handle"), Some(""));
+    assert_eq!(projected_string(public, "title"), Some("Covered product"));
+    assert_eq!(projected_string(public, "handle"), Some("covered-product"));
     assert!(matches!(
         execution.tag_hydration,
         Some(Err(
@@ -364,8 +364,8 @@ async fn eligible_fast_path_preserves_identity_count_and_owner_tag_projection() 
         .unwrap()
         .as_ref()
         .unwrap();
-    assert_eq!(projected_string(public, "title"), Some("Untitled product"));
-    assert_eq!(projected_string(public, "handle"), Some(""));
+    assert_eq!(projected_string(public, "title"), Some("Covered product"));
+    assert_eq!(projected_string(public, "handle"), Some("covered-product"));
 
     let hydrated = execution.tag_hydration.as_ref().unwrap().as_ref().unwrap();
     assert_eq!(hydrated.items.len(), 1);

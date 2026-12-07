@@ -1,6 +1,6 @@
 # M7 Product Storefront Index parity gate
 
-Status: `budgeted_timeout_evidence_source_complete_execution_pending`.
+Status: `local_evidence_passed_serving_admission_pending`.
 
 ## Current boundary
 
@@ -20,7 +20,11 @@ card parity. Track the [category regression and full comparison](implementation-
 before admitting a serving shape. Eligibility below refers to comparison.
 
 Current-key Storefront core, EAV, collation and materialized-freshness packets passed on isolated
-PostgreSQL 16.13. This is not production admission or end-to-end delivery evidence.
+PostgreSQL 16.13. The same isolated run passed Product/Channel convergence, identity
+transitions, linked target availability/recreation/replay checkpoint redelivery, locale
+absence and key4 promotion (15 PostgreSQL tests across the retained packets). Replay
+checkpoint redelivery uses the attached Index source; this is not broker delivery,
+production admission or a full serving-readiness claim.
 
 ## Request-shape policy — source complete
 
@@ -33,19 +37,20 @@ PostgreSQL 16.13. This is not production admission or end-to-end delivery eviden
 ## Post-page Product projection — source complete
 
 Raw `projected` remains the generic Index page used for identity/order/count/page evidence.
-`public_projected` derives Product title/handle placeholders only after raw page completion.
+`public_projected` validates Product title/handle coverage only after raw page completion.
 `tag_hydration` is Product-owned, bounded to the selected page identities, and preserves Taxonomy
 requested->fallback/canonical-key semantics plus legacy `metadata.tags` fallback.
 
 These layers remain separate; post-page errors cannot replace the authoritative owner result or mutate the raw
 Index page.
 
-The PostgreSQL packet exposes a full-card mismatch when a product has only a third
-locale: Product selects the lexically first available translation, while the Index
-localized fold projects null and the shadow public adapter supplies placeholders.
-Matching identities, totals and page boundaries do not qualify this result for
-serving. Keep the owner authoritative until the translation fallback is covered
-by a Product-owned projection with verified parity.
+The PostgreSQL packet covers a product with only a third locale: Product selects the
+lexically first existing translation, but the Index localized fold returns null.
+The public adapter rejects the entire candidate page with `TranslationNotCovered`
+instead of substituting a placeholder. A covered-locale page remains eligible for
+comparison. The raw Index page and the authoritative Product result remain unchanged.
+Do not admit the excluded shape without Product-owned translation parity and a
+consistent freshness boundary.
 
 ## Serving-budget policy and timeout enforcement — source complete
 
@@ -61,7 +66,7 @@ For an eligible handoff it:
 
 1. sets projected phase `PortContext.deadline_ms` to the admitted Index budget;
 2. applies an outer `tokio::time::timeout` to raw projected Index/EAV execution;
-3. applies Product public placeholders only after a successful raw page;
+3. validates Product public field coverage only after a successful raw page;
 4. sets Product tag phase `PortContext.deadline_ms` to the admitted tag budget;
 5. applies an outer `tokio::time::timeout` to Product-owned tag hydration;
 6. keeps timeout/error outcomes separate while preserving the authoritative owner page.
@@ -70,7 +75,7 @@ The ordinary `ProductStorefrontIndexShadowExecutor::execute` remains the unbudge
 It implements the crate-private `ProductStorefrontIndexProjectionPhases` seam consumed by the budgeted adapter.
 Mounted Storefront references neither budget policy nor budgeted execution.
 
-## Deterministic timeout evidence — source complete, execution pending
+## Deterministic timeout evidence — local execution passed
 
 The retained storage-free packet exercises the real budgeted executor through fake implementations of only the
 post-owner phase seam. It covers:
@@ -80,14 +85,13 @@ post-owner phase seam. It covers:
 - projected error skipping public/tag enrichment;
 - tag timeout preserving successful raw/public pages and comparison;
 - admitted phase `deadline_ms` values reaching both phase boundaries;
-- a fast eligible path preserving Product identity/exact-count/page semantics, public placeholders and Product
+- a fast eligible path preserving Product identity/exact-count/page semantics, covered public fields and Product
   tag projection.
 
 Never-completing phases use `std::future::pending`; timeout cancellation is still performed by the production
-`tokio::time::timeout` wrapper. The packet has not been executed by the implementation agent and therefore is
-not admitted runtime/latency evidence yet.
+`tokio::time::timeout` wrapper. Seven targeted Rust tests passed locally. This is not deployment latency or provider cancellation evidence.
 
-## Current Product key-4 promotion — PostgreSQL packet source complete, execution pending
+## Current Product key-4 promotion — isolated PostgreSQL packet passed
 
 Current Product runtime code publishes one 15-field schema on routing key `4` and derives replay delivery IDs
 with `derive_index_schema_source_event_id`. Lower Product keys are historical persisted identities, not runtime
@@ -105,8 +109,7 @@ Product key3 implementation. No key3 source/factory or runtime dual-read path is
 
 The focused contract/packet is retained in `m7-product-current-schema-promotion.md`,
 `verify-index-product-current-schema-promotion.mjs`, and
-`verify-index-product-current-schema-promotion-postgres-packet.mjs`. The packet has not been executed by the
-implementation agent and does not claim a real tenant promotion.
+`verify-index-product-current-schema-promotion-postgres-packet.mjs`. The packet passed locally on isolated PostgreSQL 16.13 without promoting a real tenant.
 
 ## Search/collation/EAV source state
 
@@ -124,10 +127,9 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
 
 ## Remaining fail-closed parity/evidence gates
 
-1. Maintainer-execute/admit the deterministic budgeted timeout packet and record acceptable latency/cancellation
-   behavior for the selected runtime profile.
-2. Maintainer-execute/admit the Product key4 promotion/restart PostgreSQL packet.
-3. Maintainer execution/review of Storefront core/EAV/collation and actualized retained Product packets.
+1. Verify latency/cancellation against the selected runtime profile.
+2. Review the local key4 evidence before approving any tenant promotion.
+3. Complete Product card/facet and owner snapshot parity and review the retained Storefront packets.
 4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.
 5. Stale locale/readiness/admission/restart evidence outside the focused promotion packet remains maintainer-run.
 6. Any serving router must preserve channel-less/deep-page owner-native branches and traffic switch remains last.
@@ -135,8 +137,8 @@ bind-free `Never`. Current Product Index remains one 15-field schema on routing 
 ## Next source boundary
 
 Do not move mounted Storefront traffic from source inspection alone. The focused promotion/restart packet is now
-retained in source; further authoritative serving composition depends on maintainer execution/admission of that
-packet, timeout evidence, Storefront parity/collation and stale-readiness evidence. Source fixes should respond
+retained in source; further authoritative serving composition depends on deployment admission of the local
+key4 and timeout results alongside Storefront parity/collation and stale-readiness evidence. Source fixes should respond
 to those runs rather than weakening the gate.
 
 ## Source guards
@@ -152,6 +154,3 @@ to those runs rather than weakening the gate.
 - `verify-index-product-storefront-shadow-executor.mjs` keeps the ordinary evidence executor separate;
 - request-shape, public-projection, tag-hydration, collation and key4 guards remain retained;
 - `verify-index-product-storefront-parity-gate.mjs` keeps mounted Storefront owner-native.
-
-No Rust tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
-`git diff --check` were executed by the implementation agent.

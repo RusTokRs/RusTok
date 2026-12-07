@@ -100,11 +100,11 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
   'Lower keys are historical storage identities only.',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-current-schema-promotion.md', [
-  'Status: `postgres_packet_source_complete_execution_pending`',
+  'Status: `local_postgres_packet_passed_admission_pending`',
   'Retained PostgreSQL promotion packet — source complete',
   'storage-only lower-key fixture',
   'does not reconstruct or select the historical key3 Product implementation',
-  'Maintainer execution still required',
+  'Local execution and admission boundary',
 ]);
 
-console.log('[verify-index-product-current-schema-promotion-postgres-packet] retained Product key4 stage/replay/register_current/inactive-old-key/restart PostgreSQL packet source verified; execution remains maintainer-owned');
+console.log('[verify-index-product-current-schema-promotion-postgres-packet] retained Product key4 stage/replay/register_current/inactive-old-key/restart PostgreSQL packet source verified; local execution does not admit a tenant promotion');

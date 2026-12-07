@@ -1,6 +1,6 @@
 # M7 Product Storefront budgeted execution
 
-Status: `source_complete_timeout_evidence_execution_pending`.
+Status: `local_timeout_evidence_passed_serving_admission_pending`.
 
 ## Post-owner only
 
@@ -18,7 +18,7 @@ The admitted Index phase budget is enforced twice:
   bounded phase contract;
 - enforced externally with `tokio::time::timeout` around raw `execute_projected`.
 
-Only a successful raw page reaches Product public placeholder projection and Product tag hydration.
+Only a successful raw page reaches Product public field validation and Product tag hydration.
 
 The admitted tag phase budget is likewise copied into the Product tag `PortContext.deadline_ms` and enforced
 with an outer `tokio::time::timeout` around Product-owned `hydrate_projected_tags`.
@@ -39,7 +39,7 @@ The result retains:
 A raw Index failure skips public projection and tag hydration. A tag failure/timeout leaves the successful raw
 and public pages intact. None of these outcomes changes the authoritative Product owner result.
 
-## Retained deterministic timeout evidence — source complete
+## Retained deterministic timeout evidence — local execution passed
 
 `ProductStorefrontIndexProjectionPhases` is a crate-private seam around the two post-owner phases. Production
 implements it with `ProductStorefrontIndexShadowExecutor`; the budgeted executor stores only this neutral phase
@@ -53,7 +53,7 @@ wrapper** without manufacturing PostgreSQL or `SharedIndexQueryRuntime` setup.
 - raw projected errors skipping public/tag enrichment;
 - a never-completing Product tag phase timing out while raw/public pages and comparison remain intact;
 - exact narrowed `PortContext.deadline_ms` values reaching both phase boundaries;
-- an eligible fast path retaining Product identity/exact-count/page semantics, public placeholders and Product
+- an eligible fast path retaining Product identity/exact-count/page semantics, covered public fields and Product
   tag projection.
 
 The timeout cases use `std::future::pending` rather than scheduler-sensitive sleeps inside the fake phases. The
@@ -64,9 +64,6 @@ outer production `tokio::time::timeout` remains the cancellation boundary under 
 The existing owner-first shadow executor remains the unbudgeted evidence path and production implementation of
 the post-owner phase seam. Mounted Storefront does not call the budgeted adapter.
 
-The retained packet is **source-only** until a maintainer executes it. This source state does not establish a
-passing timeout packet, acceptable production latency, external-provider cancellation/deadline propagation or
-serving readiness. Those remain admission gates before any traffic switch.
-
-No Rust tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
-`git diff --check` were executed by the implementation agent.
+Seven targeted Rust tests passed locally, including the deterministic timeout packet. This does not establish
+acceptable production latency, external-provider cancellation/deadline propagation or serving readiness.
+Those remain admission gates before any traffic switch.

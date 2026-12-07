@@ -106,7 +106,7 @@ requireMarkers('crates/modules/rustok-index/docs/m4-single-current-schema-supers
   'The runtime must not stage or select a Product key `3` implementation',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-current-schema-promotion.md', [
-  'Status: `postgres_packet_source_complete_execution_pending`',
+  'Status: `local_postgres_packet_passed_admission_pending`',
   'Current source identity',
   'Tenant promotion sequence',
   'ordinary-register the exact Product key `4` immutable contract',
@@ -115,10 +115,10 @@ requireMarkers('crates/modules/rustok-index/docs/m7-product-current-schema-promo
   'Retained PostgreSQL promotion packet — source complete',
   'storage-only lower-key',
   'Mounted Storefront remains owner-native',
-  'Maintainer execution still required',
+  'Local execution and admission boundary',
 ]);
 requireMarkers('scripts/verify/verify-index-product-current-schema-promotion-postgres-packet.mjs', [
   'retained Product key4 stage/replay/register_current/inactive-old-key/restart PostgreSQL packet source verified',
 ]);
 
-console.log('[verify-index-product-current-schema-promotion] Product key4 is the only current runtime contract; retained tenant promotion PostgreSQL packet is source-complete and execution remains maintainer-owned');
+console.log('[verify-index-product-current-schema-promotion] Product key4 is the only current runtime contract; retained tenant promotion PostgreSQL packet is source-complete and local execution does not admit a tenant promotion');

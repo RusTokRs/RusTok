@@ -21,7 +21,7 @@ const MAX_INDEX_OFFSET_DEPTH: u64 = 10_000;
 /// Non-serving Product Storefront parity execution result.
 ///
 /// The authoritative owner result is always produced first. `projected` retains the raw generic Index page
-/// for identity/count evidence. `public_projected` derives Product title/handle placeholders from that page.
+/// for identity/count evidence. `public_projected` validates Product title/handle coverage on that page.
 /// `tag_hydration` is a separate Product-owned post-page read keyed only by identities from the raw Index page.
 #[derive(Debug)]
 pub(crate) struct ProductStorefrontIndexShadowExecution {
@@ -130,7 +130,7 @@ pub(crate) fn classify_product_storefront_index_page_scope(
 
 /// Owner-first, non-serving Product Storefront shadow executor.
 ///
-/// All enrichment happens only after a successful raw Index page. Product public placeholder projection and
+/// All enrichment happens only after a successful raw Index page. Product public field validation and
 /// Product-owned tag hydration are retained separately; neither can change raw Index identity/order/count.
 #[derive(Clone)]
 pub(crate) struct ProductStorefrontIndexShadowExecutor {

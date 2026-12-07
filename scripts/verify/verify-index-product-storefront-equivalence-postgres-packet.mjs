@@ -64,7 +64,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-gate.md', [
-  'placeholder',
+  'TranslationNotCovered',
   'routing key `4`',
 ]);
 

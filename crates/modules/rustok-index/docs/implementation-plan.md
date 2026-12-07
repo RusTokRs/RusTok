@@ -819,7 +819,12 @@ depending on Index. `rustok-distribution` owns the selected generic bridges. Ind
 schema/source/runtime contracts, reconciliation, and mutation persistence. Runtime
 capability presence does not establish persisted schema readiness. Incremental event
 delivery and relation convergence still need end-to-end evidence before consumer
-cutover. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+cutover. Local PostgreSQL 16.13 coverage now includes the retained relation
+convergence, delete/recreate, linked target availability and checkpoint retry,
+locale absence and key4 promotion packets. These are not broker acknowledgement
+or release-load evidence. The unserved Storefront comparison rejects a page whose
+requested/fallback locales do not cover all selected titles/handles, retaining the
+authoritative Product result and the raw Index page. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 

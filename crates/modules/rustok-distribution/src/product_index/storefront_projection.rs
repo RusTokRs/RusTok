@@ -3,8 +3,6 @@ use uuid::Uuid;
 
 use rustok_index::{IndexQueryItem, IndexQueryPage, IndexValue};
 
-const UNTITLED_PRODUCT: &str = "Untitled product";
-
 #[derive(Debug, Error, PartialEq, Eq)]
 pub(crate) enum ProductStorefrontIndexPublicProjectionError {
     #[error("Product Storefront Index item {entity_id} is missing projected root field {field}")]
@@ -24,53 +22,58 @@ pub(crate) enum ProductStorefrontIndexPublicProjectionError {
         entity_id: Uuid,
         field: &'static str,
     },
+    #[error(
+        "Product Storefront Index item {entity_id} cannot establish Product translation parity for {field}"
+    )]
+    TranslationNotCovered {
+        entity_id: Uuid,
+        field: &'static str,
+    },
 }
 
-/// Apply Product owner public placeholders only after the generic Index page is fully decoded.
-///
-/// This transform never participates in filtering, sorting, localized identity folding, exact count,
-/// pagination, or cursor construction. It changes only already-projected root `title`/`handle` nulls on the
-/// retained page. `tag_ids` remain untouched until the separate post-page Taxonomy hydration slice.
+/// Admit public fields only after the raw page is fixed. A null localized field means Index did not
+/// project a value in the requested/fallback locales, not that Product has no translation at all.
+/// Keep that page owner-native rather than manufacturing a title or handle.
 pub(crate) fn project_product_storefront_index_page(
-    mut page: IndexQueryPage,
+    page: IndexQueryPage,
 ) -> Result<IndexQueryPage, ProductStorefrontIndexPublicProjectionError> {
-    for item in &mut page.items {
-        apply_string_placeholder(item, "title", UNTITLED_PRODUCT)?;
-        apply_string_placeholder(item, "handle", "")?;
+    for item in &page.items {
+        require_localized_string(item, "title")?;
+        require_localized_string(item, "handle")?;
     }
     Ok(page)
 }
 
-fn apply_string_placeholder(
-    item: &mut IndexQueryItem,
+fn require_localized_string(
+    item: &IndexQueryItem,
     field: &'static str,
-    placeholder: &'static str,
 ) -> Result<(), ProductStorefrontIndexPublicProjectionError> {
-    let mut position = None;
-    for (candidate, projected) in item.fields.iter().enumerate() {
-        if projected.path.links().is_empty()
-            && projected.path.field().as_str() == field
-            && position.replace(candidate).is_some()
-        {
-            return Err(
-                ProductStorefrontIndexPublicProjectionError::DuplicateField {
-                    entity_id: item.entity_id,
-                    field,
-                },
-            );
-        }
+    let mut root_fields = item.fields.iter().filter(|projected| {
+        projected.path.links().is_empty() && projected.path.field().as_str() == field
+    });
+    let value = &root_fields
+        .next()
+        .ok_or(ProductStorefrontIndexPublicProjectionError::MissingField {
+            entity_id: item.entity_id,
+            field,
+        })?
+        .value;
+    if root_fields.next().is_some() {
+        return Err(
+            ProductStorefrontIndexPublicProjectionError::DuplicateField {
+                entity_id: item.entity_id,
+                field,
+            },
+        );
     }
-    let position = position.ok_or(ProductStorefrontIndexPublicProjectionError::MissingField {
-        entity_id: item.entity_id,
-        field,
-    })?;
-    let value = &mut item.fields[position].value;
     match value {
-        IndexValue::Null => {
-            *value = IndexValue::String(placeholder.to_owned());
-            Ok(())
-        }
         IndexValue::String(_) => Ok(()),
+        IndexValue::Null => Err(
+            ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
+                entity_id: item.entity_id,
+                field,
+            },
+        ),
         _ => Err(
             ProductStorefrontIndexPublicProjectionError::InvalidFieldValue {
                 entity_id: item.entity_id,
@@ -113,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_only_public_placeholders_after_page_identity_is_fixed() {
+    fn preserves_the_complete_page_after_validating_public_fields() {
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
         let tag_id = Uuid::new_v4();
@@ -122,8 +125,8 @@ mod tests {
                 item(
                     first,
                     vec![
-                        projected("title", IndexValue::Null),
-                        projected("handle", IndexValue::Null),
+                        projected("title", IndexValue::String("First".to_owned())),
+                        projected("handle", IndexValue::String("first".to_owned())),
                         projected("vendor", IndexValue::Null),
                         projected("tag_ids", IndexValue::List(vec![IndexValue::Uuid(tag_id)])),
                     ],
@@ -157,11 +160,11 @@ mod tests {
         assert_eq!(projected.next_cursor.as_deref(), Some("opaque-cursor"));
         assert_eq!(
             value(&projected.items[0], "title"),
-            &IndexValue::String("Untitled product".to_owned())
+            &IndexValue::String("First".to_owned())
         );
         assert_eq!(
             value(&projected.items[0], "handle"),
-            &IndexValue::String(String::new())
+            &IndexValue::String("first".to_owned())
         );
         assert_eq!(value(&projected.items[0], "vendor"), &IndexValue::Null);
         assert_eq!(
@@ -179,11 +182,46 @@ mod tests {
     }
 
     #[test]
+    fn fails_closed_on_uncovered_title_or_handle() {
+        for missing in ["title", "handle"] {
+            let entity_id = Uuid::new_v4();
+            let page = IndexQueryPage {
+                items: vec![item(
+                    entity_id,
+                    ["title", "handle"]
+                        .into_iter()
+                        .map(|field| {
+                            projected(
+                                field,
+                                if field == missing {
+                                    IndexValue::Null
+                                } else {
+                                    IndexValue::String("known".to_owned())
+                                },
+                            )
+                        })
+                        .collect(),
+                )],
+                exact_count: Some(1),
+                has_more: false,
+                next_cursor: None,
+            };
+            assert_eq!(
+                project_product_storefront_index_page(page).unwrap_err(),
+                ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
+                    entity_id,
+                    field: missing,
+                }
+            );
+        }
+    }
+
+    #[test]
     fn fails_closed_on_missing_duplicate_or_wrong_typed_public_fields() {
         let missing = IndexQueryPage {
             items: vec![item(
                 Uuid::new_v4(),
-                vec![projected("title", IndexValue::Null)],
+                vec![projected("title", IndexValue::String("Title".to_owned()))],
             )],
             exact_count: Some(1),
             has_more: false,

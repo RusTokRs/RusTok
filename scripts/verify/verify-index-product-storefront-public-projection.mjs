@@ -36,19 +36,20 @@ requireMarkers(rawPacketPath, [
 
 const projectionPath = 'crates/modules/rustok-distribution/src/product_index/storefront_projection.rs';
 const projection = requireMarkers(projectionPath, [
-  'const UNTITLED_PRODUCT: &str = "Untitled product";',
+  'TranslationNotCovered',
   'pub(crate) enum ProductStorefrontIndexPublicProjectionError',
   'MissingField',
   'DuplicateField',
   'InvalidFieldValue',
   'pub(crate) fn project_product_storefront_index_page(',
-  'apply_string_placeholder(item, "title", UNTITLED_PRODUCT)?;',
-  'apply_string_placeholder(item, "handle", "")?;',
+  'require_localized_string(item, "title")?;',
+  'require_localized_string(item, "handle")?;',
   'projected.exact_count, Some(9)',
   'projected.next_cursor.as_deref(), Some("opaque-cursor")',
   'value(&projected.items[0], "tag_ids")',
   'IndexValue::List(vec![IndexValue::Uuid(tag_id)])',
   'fails_closed_on_missing_duplicate_or_wrong_typed_public_fields',
+  'fails_closed_on_uncovered_title_or_handle',
 ]);
 for (const forbidden of [
   'FilterExpr',
@@ -92,7 +93,7 @@ if (executeProjectedStart < 0 || compareStart <= executeProjectedStart) {
 }
 const rawExecution = executor.slice(executeProjectedStart, compareStart);
 if (rawExecution.includes('project_product_storefront_index_page')) {
-  fail(`${executorPath} owner public placeholders must be applied after raw Index execution, not inside it`);
+  fail(`${executorPath} owner public fields must be validated after raw Index execution, not inside it`);
 }
 const rawPosition = executor.indexOf('let projected = self');
 const publicPosition = executor.indexOf('let public_projected = projected');
@@ -111,4 +112,4 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
   'project_product_storefront_index_page',
 ]);
 
-console.log('[verify-index-product-storefront-public-projection] Product public placeholders are post-page only; raw Index null evidence and tag_ids remain unchanged');
+console.log('[verify-index-product-storefront-public-projection] Product public fields are checked only post-page; raw Index null evidence and tag_ids remain unchanged');

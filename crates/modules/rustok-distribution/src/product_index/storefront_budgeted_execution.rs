@@ -291,8 +291,8 @@ mod tests {
             items: vec![rustok_product::StorefrontProductListItem {
                 id: entity_id,
                 status: rustok_product::ProductStatus::Active,
-                title: "Untitled product".to_owned(),
-                handle: String::new(),
+                title: "Covered product".to_owned(),
+                handle: "covered-product".to_owned(),
                 seller_id: None,
                 vendor: None,
                 product_type: None,

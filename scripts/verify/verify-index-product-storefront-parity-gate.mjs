@@ -135,7 +135,7 @@ requireMarkers('scripts/verify/verify-index-product-current-schema-promotion-pos
   'retained Product key4 stage/replay/register_current/inactive-old-key/restart PostgreSQL packet source verified',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-current-schema-promotion.md', [
-  'Status: `postgres_packet_source_complete_execution_pending`',
+  'Status: `local_postgres_packet_passed_admission_pending`',
   'Tenant promotion sequence',
   'Retained PostgreSQL promotion packet — source complete',
   'storage-only lower-key',
@@ -144,7 +144,7 @@ requireMarkers('crates/modules/rustok-index/docs/m7-product-current-schema-promo
 ]);
 
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_projection.rs', [
-  'const UNTITLED_PRODUCT: &str = "Untitled product";',
+  'TranslationNotCovered',
   'pub(crate) fn project_product_storefront_index_page(',
   'value(&projected.items[0], "tag_ids")',
 ]);
@@ -178,22 +178,22 @@ requireMarkers('scripts/verify/verify-index-product-postgres-key4-fixtures.mjs',
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-gate.md', [
-  'Status: `budgeted_timeout_evidence_source_complete_execution_pending`',
+  'Status: `local_evidence_passed_serving_admission_pending`',
   'Mounted Storefront remains owner-native',
   'Serving-budget policy and timeout enforcement — source complete',
-  'Deterministic timeout evidence — source complete, execution pending',
-  'Current Product key-4 promotion — PostgreSQL packet source complete, execution pending',
+  'Deterministic timeout evidence — local execution passed',
+  'Current Product key-4 promotion — isolated PostgreSQL packet passed',
   '`ProductStorefrontIndexBudgetedProjectionExecutor`',
-  'The packet has not been executed by the implementation agent',
+  'Seven targeted Rust tests passed locally',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-serving-budget-policy.md', [
   'Status: `policy_and_timeout_enforcement_source_complete_runtime_evidence_pending`',
   '`tokio::time::timeout`',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-budgeted-execution.md', [
-  'Status: `source_complete_timeout_evidence_execution_pending`',
-  'Retained deterministic timeout evidence — source complete',
-  'The retained packet is **source-only** until a maintainer executes it.',
+  'Status: `local_timeout_evidence_passed_serving_admission_pending`',
+  'Retained deterministic timeout evidence — local execution passed',
+  'Seven targeted Rust tests passed locally',
 ]);
 requireMarkers('scripts/verify/verify-index-query-contract.mjs', [
   "'verify-index-product-current-schema-promotion.mjs'",
@@ -203,4 +203,4 @@ requireMarkers('scripts/verify/verify-index-query-contract.mjs', [
   "'verify-index-product-storefront-budgeted-execution-evidence.mjs'",
 ]);
 
-console.log('[verify-index-product-storefront-parity-gate] Storefront remains owner-native; key4 promotion PostgreSQL packet, budget policy, timeout enforcement and deterministic timeout evidence are source-complete while maintainer execution/admission remains pending');
+console.log('[verify-index-product-storefront-parity-gate] Storefront remains owner-native; key4 promotion PostgreSQL packet, budget policy, timeout enforcement and deterministic timeout evidence are source-complete with local evidence recorded separately from deployment admission');

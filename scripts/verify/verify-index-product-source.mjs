@@ -170,7 +170,7 @@ const graphDoc = requireMarkers(graphDocPath, [
   'folds physical rows by logical identity `(tenant_id, schema_ref, entity_id)`',
   'Owner Storefront title search remains across **all Product translations**',
   'Product public projection after the fixed page',
-  '`title: Null` -> `"Untitled product"`',
+  '`TranslationNotCovered`',
   '`ProductStorefrontTagReadPort`',
   'Storefront request-shape policy',
   'channel-less owner requests remain owner-native',

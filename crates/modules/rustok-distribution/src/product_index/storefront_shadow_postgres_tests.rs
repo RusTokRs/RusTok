@@ -407,26 +407,49 @@ async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResul
 
     // C only has a third-locale translation. Product falls back to that translation,
     // while the generic Index fold only considers requested and configured fallback locales.
-    // Retain the mismatch as a serving blocker, not as successful full-card parity.
+    // Reject that raw page as a public candidate without changing the owner response.
     let owner_c = owner_item(&execution.authoritative, PRODUCT_C)?;
     let index_c = index_item(projected, PRODUCT_C)?;
     assert_eq!(owner_c.title, "NeedleZZ");
     assert_eq!(owner_c.handle, "third-c");
     assert_eq!(projected_string(index_c, "title")?, None);
     assert_eq!(projected_string(index_c, "handle")?, None);
+    assert!(matches!(
+        execution.public_projected,
+        Some(Err(
+            super::ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
+                entity_id: PRODUCT_C,
+                field: "title",
+            }
+        ))
+    ));
 
-    let public_projected = execution
+    // A page with covered locales is still admitted as a public projection.
+    let covered = executor
+        .execute(
+            port_context(),
+            "en".to_owned(),
+            Some("online".to_owned()),
+            Some(CHANNEL_ID),
+            storefront_query(None, StorefrontProductSortDirection::Asc, 1, 2)?,
+        )
+        .await?;
+    let public = covered
         .public_projected
         .as_ref()
         .ok_or("missing public projection")?
         .as_ref()
         .map_err(|err| err.to_string())?;
-    let public_c = index_item(public_projected, PRODUCT_C)?;
+    let raw = covered.projected.as_ref().map_err(|err| err.to_string())?;
+    assert_eq!(public, raw);
     assert_eq!(
-        projected_string(public_c, "title")?,
-        Some("Untitled product")
+        public
+            .items
+            .iter()
+            .map(|item| item.entity_id)
+            .collect::<Vec<_>>(),
+        vec![PRODUCT_A, PRODUCT_B]
     );
-    assert_eq!(projected_string(public_c, "handle")?, Some(""));
 
     let tag_hydration = execution
         .tag_hydration
