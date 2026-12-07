@@ -97,6 +97,11 @@ the frame open. A host with no such route keeps the `srcdoc` shape.
 - **What is previewed.** The `draft` query parameter names the draft session the editor is already
   showing; without it the saved page is previewed. The token is `[A-Za-z0-9_-]` by construction
   (`SsrDraftSessionStore::validate_token`), so it needs no escaping to travel in an address.
+- **Saved translation review.** An explicit `?locale=…` selects the persisted working
+  document in that exact locale, not an editor session. The Pages owner reads the document
+  and composes its assigned template and shared symbols in one read snapshot using the
+  page-source grant. This path takes no template key or document from the caller and does
+  not grant access to the template catalog. The preview cannot submit forms or publish.
 - **Who owns it.** The session is loaded with `DraftSessionOwner { tenant_id, user_id }` taken from
   the verified snapshot, so the token alone reads nothing, and a mismatch is `403` rather than a
   silent fallback to the saved page. Unattributed legacy records cannot be claimed by an

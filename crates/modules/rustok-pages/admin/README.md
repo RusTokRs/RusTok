@@ -69,9 +69,11 @@ and can refresh the list on demand. It fences delayed responses by request and
 tenant/session/locale. The standalone SSR workbench exposes the same report via a
 read-only GET form, without relying on hydration. Page titles come from the exact
 document locale. On the standalone admin host the links open that exact locale's
-saved working copy in a separate read-only preview. It uses the existing permission
-checks for document source and layout composition (`pages:manage`), current layout
-and shared symbols. It does not recover an editor session, show another translation,
+saved working copy in a separate read-only preview. Pages checks the caller's
+source access to that page, then composes its assigned layout and current shared
+symbols for that locale. It does not grant access to the template catalog or the
+arbitrary template preview, which still require `pages:manage`. It does not
+recover an editor session, show another translation,
 submit forms or publish. The report covers saved bodies, working copies and current
 layout assignments, not historical published artifacts. “Open in Pages” uses
 the reported document locale without carrying a draft from another translation.

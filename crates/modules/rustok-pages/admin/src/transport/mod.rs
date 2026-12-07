@@ -7,6 +7,8 @@ mod scenario_baseline_cas_adapter;
 mod scenario_release_adapter;
 
 pub use asset_provider_adapter::pages_media_asset_provider;
+#[cfg(feature = "ssr")]
+pub(crate) use graphql_adapter::fetch_saved_page_preview;
 
 use crate::model::{
     CreatePageDraft, PageBuilderScenarioReleaseStatus, PageDetail, PageList, PageMetadataPatch,

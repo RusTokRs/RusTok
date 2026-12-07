@@ -51,6 +51,13 @@ impl GqlPage {
     }
 }
 
+/// Sanitized, composed working document for a single persisted page locale.
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlSavedPagePreview {
+    pub page: GqlPage,
+    pub document: String,
+}
+
 /// Published static landing artifact of one page locale.
 ///
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]

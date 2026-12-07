@@ -13,10 +13,15 @@ use crate::model::{
     PublishPageReceipt, RollbackPageReceipt,
 };
 
+#[cfg(feature = "ssr")]
+use rustok_graphql::{GraphqlOperationError, execute_with_metadata};
+
 pub type ApiError = GraphqlHttpError;
 
 const PAGES_QUERY: &str = "query PagesAdmin($filter: ListGqlPagesFilter) { pages(filter: $filter) { total items { id status template title slug updatedAt } } }";
 const PAGE_QUERY: &str = "query PageAdmin($id: UUID!, $locale: String) { page(id: $id, locale: $locale) { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
+#[cfg(feature = "ssr")]
+const SAVED_PAGE_PREVIEW_QUERY: &str = "query SavedPagePreview($id: UUID!, $locale: String!) { savedPagePreview(id: $id, locale: $locale) { document page { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } } }";
 const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBaseline($pageId: UUID!) { pageBuilderScenarioBaseline(pageId: $pageId) { baseline } }";
 // Exactly the save response projection, so the recovered result cannot
 // silently omit fields the Page Builder needs to acknowledge a save.
@@ -105,6 +110,20 @@ struct CreatePageResponse {
 #[derive(Debug, Deserialize)]
 struct PageResponse {
     page: Option<PageDetail>,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug, Deserialize)]
+pub(crate) struct SavedPagePreview {
+    pub(crate) page: PageDetail,
+    pub(crate) document: String,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug, Deserialize)]
+struct SavedPagePreviewResponse {
+    #[serde(rename = "savedPagePreview")]
+    saved_page_preview: Option<SavedPagePreview>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1064,6 +1083,30 @@ pub async fn fetch_page_templates(
     )
     .await?;
     Ok(response.page_templates)
+}
+
+#[cfg(feature = "ssr")]
+pub(crate) async fn fetch_saved_page_preview(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    id: String,
+    locale: String,
+) -> Result<Option<SavedPagePreview>, GraphqlOperationError> {
+    let response: SavedPagePreviewResponse = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            SAVED_PAGE_PREVIEW_QUERY,
+            Some(PageVariables {
+                id,
+                locale: Some(locale),
+            }),
+        ),
+        token,
+        tenant_slug,
+        None,
+    )
+    .await?;
+    Ok(response.saved_page_preview)
 }
 
 pub async fn preview_page_template_document(
