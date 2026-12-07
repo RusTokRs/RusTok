@@ -45,7 +45,7 @@ const packet = requireMarkers(packetPath, [
   'assert_eq!(owner_b.title, "NeedleXFR");',
   'assert_eq!(projected_string(index_b, "title")?, Some("NeedleXFR"));',
   'assert_eq!(owner_c.title, "NeedleZZ");',
-  'assert_eq!(projected_string(index_c, "title")?, None);',
+  'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
   'product_storefront_localized_postgres_retains_owner_shadow_identity_and_projection_evidence',
   'product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence',
 ]);
@@ -64,7 +64,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-gate.md', [
-  'TranslationNotCovered',
+  'FirstAdmittedLocale',
   'routing key `4`',
 ]);
 

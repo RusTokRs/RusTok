@@ -3,8 +3,8 @@ use uuid::Uuid;
 
 use rustok_index::{
     EntityName, FieldName, FieldPath, FilterExpr, IndexQuery, IndexQueryScope, IndexValue,
-    LocaleKey, LocalizedEntityQuery, ModuleName, OrderDirection, OrderExpr, Pagination, SchemaRef,
-    SchemaVersion,
+    LocaleKey, LocalizedEntityQuery, LocalizedProjectionFallback, ModuleName, OrderDirection,
+    OrderExpr, Pagination, SchemaRef, SchemaVersion,
 };
 use rustok_product::{
     ProductAttributeTermExpr, ProductResolvedAttributeFilter, StorefrontProductListQuery,
@@ -161,6 +161,7 @@ pub(crate) fn build_product_storefront_index_shadow_query(
     Ok(
         LocalizedEntityQuery::new(query, Some(fallback_locale), None)
             .with_localized_projection_fields([root_field("title")?, root_field("handle")?])
+            .with_localized_projection_fallback(LocalizedProjectionFallback::FirstAdmittedLocale)
             .with_identity_order_direction(direction),
     )
 }

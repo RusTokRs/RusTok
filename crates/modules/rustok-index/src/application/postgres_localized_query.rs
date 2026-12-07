@@ -248,7 +248,12 @@ pub(super) fn localized_plan_fingerprint(
         query.localized_projection_fields.iter().collect::<Vec<_>>();
     localized_projection_fields.sort();
     let identity = LocalizedPlanIdentity {
-        mode: "localized_entity_fold_plan_v1",
+        mode: match query.localized_projection_fallback {
+            crate::domain::LocalizedProjectionFallback::Null => "localized_entity_fold_plan_v1",
+            crate::domain::LocalizedProjectionFallback::FirstAdmittedLocale => {
+                "localized_entity_fold_plan_first_admitted_locale"
+            }
+        },
         ordinary_plan_fingerprint: ordinary_plan_fingerprint.as_bytes(),
         fallback_locale: query.canonical_fallback_locale(),
         any_locale_filter: &query.any_locale_filter,
@@ -325,16 +330,22 @@ fn same_identity_predicate(candidate: &str, root: &str) -> String {
 fn localized_projection_sql(query: &LocalizedEntityQuery, field: &PlannedField) -> String {
     let requested = quote_identifier(REQUESTED_ALIAS);
     let requested_raw = field_sql_for_alias(field, REQUESTED_ALIAS).raw;
+    let terminal = match query.localized_projection_fallback {
+        crate::domain::LocalizedProjectionFallback::Null => "NULL::jsonb".to_owned(),
+        crate::domain::LocalizedProjectionFallback::FirstAdmittedLocale => {
+            field_sql_for_alias(field, ROOT_ALIAS).raw
+        }
+    };
     match query.canonical_fallback_locale() {
         Some(_) => {
             let fallback = quote_identifier(FALLBACK_ALIAS);
             let fallback_raw = field_sql_for_alias(field, FALLBACK_ALIAS).raw;
             format!(
-                "CASE WHEN {requested}.entity_id IS NOT NULL THEN {requested_raw} WHEN {fallback}.entity_id IS NOT NULL THEN {fallback_raw} ELSE NULL::jsonb END"
+                "CASE WHEN {requested}.entity_id IS NOT NULL THEN {requested_raw} WHEN {fallback}.entity_id IS NOT NULL THEN {fallback_raw} ELSE {terminal} END"
             )
         }
         None => format!(
-            "CASE WHEN {requested}.entity_id IS NOT NULL THEN {requested_raw} ELSE NULL::jsonb END"
+            "CASE WHEN {requested}.entity_id IS NOT NULL THEN {requested_raw} ELSE {terminal} END"
         ),
     }
 }
@@ -732,6 +743,47 @@ mod tests {
         assert!(count.sql.contains("index_entities AS \"t4\""));
         assert!(count.sql.contains(" LIKE "));
         assert!(!count.sql.contains("index_entities AS \"t1\""));
+    }
+
+    #[test]
+    fn last_resort_projection_changes_no_bind_count_or_page_selection() {
+        let schema = schema();
+        let mut registry = SchemaRegistry::new();
+        registry.register(schema.clone()).unwrap();
+        let input = query(&schema);
+        let plain = registry
+            .compile_postgres_localized_page_query(&input)
+            .unwrap();
+        let selected = registry
+            .compile_postgres_localized_page_query(
+                &input.clone().with_localized_projection_fallback(
+                    crate::domain::LocalizedProjectionFallback::FirstAdmittedLocale,
+                ),
+            )
+            .unwrap();
+        let a = plain.compiled();
+        let b = selected.compiled();
+        let anchor = format!(
+            "ELSE {} END",
+            field_sql_for_alias(
+                &registry.plan_query(&input.query).unwrap().projection[1],
+                ROOT_ALIAS
+            )
+            .raw
+        );
+        assert!(a.sql.contains("ELSE NULL::jsonb END"));
+        assert_eq!(a.sql.replace("ELSE NULL::jsonb END", &anchor), b.sql);
+        assert_eq!(a.binds, b.binds);
+        let (a_count, b_count) = (
+            a.exact_count.as_ref().unwrap(),
+            b.exact_count.as_ref().unwrap(),
+        );
+        assert_eq!(a_count.sql, b_count.sql);
+        assert_eq!(a_count.binds, b_count.binds);
+        assert_ne!(
+            plain.localized_plan_fingerprint(),
+            selected.localized_plan_fingerprint()
+        );
     }
 
     #[test]

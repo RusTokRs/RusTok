@@ -43,7 +43,8 @@ locale-keyed.
 - requested locale in `query.scope.locale`;
 - canonical fallback locale;
 - root-only `any_locale_filter`;
-- explicit `localized_projection_fields` for requested -> fallback -> null projection;
+- explicit `localized_projection_fields` for requested -> fallback -> last-resort projection;
+- `localized_projection_fallback`: null by default, or the first admitted locale when explicitly selected;
 - explicit `identity_order_direction` for the final root entity-ID tie-break.
 
 `identity_order_direction` defaults to `Asc` for compatibility with all localized queries created before
@@ -58,7 +59,11 @@ versa. Existing localized v3 tokens from the earlier query-fingerprint shape fai
 mismatch.
 
 `LocalizedQueryPlanFingerprint` likewise binds `identity_order_direction` in addition to ordinary plan
-fingerprint, fallback, any-locale predicate and localized projection roles.
+fingerprint, fallback, any-locale predicate and localized projection roles. The explicit
+last-resort policy is bound in both plan and cursor fingerprints; the default
+retains its existing identity. Product selects the first admitted locale after the
+preferred pair. The physical root row already provides that binary-lexical anchor:
+no new joins, bind parameters, filters, schema revision or owner lookup are needed.
 
 ## PostgreSQL fold ordering
 

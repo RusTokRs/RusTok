@@ -38,19 +38,27 @@ production admission or a full serving-readiness claim.
 
 Raw `projected` remains the generic Index page used for identity/order/count/page evidence.
 `public_projected` validates Product title/handle coverage only after raw page completion.
-`tag_hydration` is Product-owned, bounded to the selected page identities, and preserves Taxonomy
-requested->fallback/canonical-key semantics plus legacy `metadata.tags` fallback.
+`tag_hydration` is Product-owned, bounded to the selected page identities, and preserves
+Taxonomy requested->fallback/canonical-key semantics via the Product-owned tag attachments.
 
 These layers remain separate; post-page errors cannot replace the authoritative owner result or mutate the raw
 Index page.
 
-The PostgreSQL packet covers a product with only a third locale: Product selects the
-lexically first existing translation, but the Index localized fold returns null.
-The public adapter rejects the entire candidate page with `TranslationNotCovered`
-instead of substituting a placeholder. A covered-locale page remains eligible for
-comparison. The raw Index page and the authoritative Product result remain unchanged.
-Do not admit the excluded shape without Product-owned translation parity and a
-consistent freshness boundary.
+The Product shadow explicitly opts into `FirstAdmittedLocale` for title and handle:
+requested locale, configured fallback, then the deterministic first admitted locale
+in binary lexical order. It uses the same owner-freshness admission as the existing
+Index fold, without a second query or Product runtime lookup. The generic default still returns
+null when neither preferred row is admitted. `TranslationNotCovered` still rejects
+unresolved/null public fields rather than manufacturing placeholders.
+
+The retained fixture compares all covered scalar card fields and Product-owned tag
+hydration against the authoritative page. It exercises two non-preferred locales,
+the unchanged generic default, and delayed removal of the previously selected locale.
+The updated Storefront core, EAV, collation and materialized-freshness packets passed
+on isolated PostgreSQL 16.13.
+This does not establish complete card parity for media and currency/price, facet parity,
+or a shared owner/Index snapshot. A live owner translation not yet materialized can
+still prevent equivalence; this is not serving admission.
 
 ## Serving-budget policy and timeout enforcement — source complete
 

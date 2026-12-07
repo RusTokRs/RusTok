@@ -30,8 +30,10 @@ const rawPacketPath = 'crates/modules/rustok-distribution/src/product_index/stor
 requireMarkers(rawPacketPath, [
   'assert_eq!(owner_c.title, "NeedleZZ");',
   'assert_eq!(owner_c.handle, "third-c");',
-  'assert_eq!(projected_string(index_c, "title")?, None);',
-  'assert_eq!(projected_string(index_c, "handle")?, None);',
+  'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
+  'assert_eq!(projected_string(index_c, "handle")?, Some("third-c"));',
+  'LocalizedProjectionFallback::Null',
+  'assert_eq!(expected.title, "Later C");',
 ]);
 
 const projectionPath = 'crates/modules/rustok-distribution/src/product_index/storefront_projection.rs';

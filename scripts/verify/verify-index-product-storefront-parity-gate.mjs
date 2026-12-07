@@ -151,7 +151,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_postgres_tests.rs', [
   'SchemaVersion::new(PRODUCT_SCHEMA_ROUTING_KEY)',
   'assert_eq!(owner_c.title, "NeedleZZ");',
-  'assert_eq!(projected_string(index_c, "title")?, None);',
+  'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
 ]);
 requireMarkers('crates/modules/rustok-distribution/tests/product_storefront_search_collation_postgres.rs', [
   'translation.title LIKE $2',

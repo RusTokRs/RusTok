@@ -26,6 +26,8 @@ requireMarkers('crates/modules/rustok-index/src/domain/localized_query.rs', [
   'pub localized_projection_fields: Vec<FieldPath>',
   'pub identity_order_direction: OrderDirection',
   'pub fn with_localized_projection_fields(',
+  'pub enum LocalizedProjectionFallback',
+  'pub fn with_localized_projection_fallback(',
   'pub fn with_identity_order_direction(',
   'pub fn canonical_fallback_locale(&self)',
   '.chain(self.any_locale_filter.iter())',
@@ -44,7 +46,8 @@ requireMarkers('crates/modules/rustok-index/src/application/localized_cursor.rs'
   'const LOCALIZED_SCOPED_CURSOR_VERSION: u8 = 3;',
   'identity_order_direction: OrderDirection',
   'identity_order_direction: query.identity_order_direction',
-  'mode: "localized_entity_fold_v1"',
+  'LocalizedProjectionFallback::Null => "localized_entity_fold_v1"',
+  '"localized_entity_fold_first_admitted_locale"',
   'localized_projection_fields.sort();',
 ]);
 

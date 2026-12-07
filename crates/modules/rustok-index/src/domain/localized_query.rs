@@ -8,6 +8,15 @@ fn default_identity_order_direction() -> OrderDirection {
     OrderDirection::Asc
 }
 
+/// Last-resort row for explicitly localized projection fields only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalizedProjectionFallback {
+    #[default]
+    Null,
+    FirstAdmittedLocale,
+}
+
 /// Explicit localized-entity fold request layered on top of the ordinary exact-locale query shape.
 ///
 /// `query.scope.locale` remains the requested locale. `fallback_locale` is a secondary projection
@@ -18,9 +27,9 @@ fn default_identity_order_direction() -> OrderDirection {
 ///
 /// `localized_projection_fields` is explicit because generic Index schema fields intentionally do not
 /// encode owner-specific localization semantics. A listed root field is projected only from the
-/// requested row, then fallback row, then SQL null. Unlisted root fields are read from the deterministic
-/// admitted identity anchor. This prevents a third-locale anchor from becoming visible localized
-/// content when requested/fallback rows are absent without changing the immutable schema fingerprint.
+/// requested row, then fallback row, then the explicit last-resort policy (SQL null by default).
+/// Unlisted root fields are always read from the deterministic admitted identity anchor. The policy
+/// never changes filters, sorting, row identity or which locales are admitted.
 ///
 /// `identity_order_direction` controls only the final root entity UUID tie-break after all explicit
 /// `query.order_by` terms. Ordinary `IndexQuery` keeps its existing always-ascending identity tie-break.
@@ -33,6 +42,8 @@ pub struct LocalizedEntityQuery {
     pub localized_projection_fields: Vec<FieldPath>,
     #[serde(default = "default_identity_order_direction")]
     pub identity_order_direction: OrderDirection,
+    #[serde(default)]
+    pub localized_projection_fallback: LocalizedProjectionFallback,
 }
 
 impl LocalizedEntityQuery {
@@ -46,6 +57,7 @@ impl LocalizedEntityQuery {
             fallback_locale,
             any_locale_filter,
             localized_projection_fields: Vec::new(),
+            localized_projection_fallback: LocalizedProjectionFallback::default(),
             identity_order_direction: OrderDirection::Asc,
         }
     }
@@ -55,6 +67,14 @@ impl LocalizedEntityQuery {
         fields: impl IntoIterator<Item = FieldPath>,
     ) -> Self {
         self.localized_projection_fields = fields.into_iter().collect();
+        self
+    }
+
+    pub fn with_localized_projection_fallback(
+        mut self,
+        fallback: LocalizedProjectionFallback,
+    ) -> Self {
+        self.localized_projection_fallback = fallback;
         self
     }
 

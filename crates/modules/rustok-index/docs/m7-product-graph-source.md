@@ -54,18 +54,16 @@ uses deterministic `COLLATE "C"` while the Product owner query uses its deployme
 
 ## Product public projection after the fixed page
 
-Generic Index results remain Product-neutral. When neither requested nor fallback Product translation exists,
-raw `title`/`handle` stay `IndexValue::Null`.
+Generic Index results remain Product-neutral. With the default policy, title and handle
+are null when neither requested nor configured fallback row is admitted. Product's
+non-serving shadow opts into the first admitted canonical locale as its last resort.
+The compiler projects both fields from the same admitted row without changing page
+identity, ordering, counts or cursor wire format. Unresolved public fields still fail
+with `TranslationNotCovered`; no placeholder is guessed.
 
-The Product-specific public projection is validated only **after** raw page identity/order/count boundaries are
-fixed. A null title or handle yields `TranslationNotCovered`: the localized Index result cannot distinguish
-a Product with another owner translation from one without any translation. Keep the entire page owner-native
-instead of guessing which placeholder to return.
-
-Product tags are also resolved after page selection through `ProductStorefrontTagReadPort`, keyed by the
-already-selected Product IDs rather than only `tag_ids`. That preserves Taxonomy requested->fallback/canonical
-name resolution and Product's legacy normalized `metadata.tags` fallback without adding localized tag names to
-the Product Index schema.
+Product tags are resolved after selection through `ProductStorefrontTagReadPort`,
+keyed by the selected Product IDs. Product-owned tag attachments and Taxonomy's
+requested/fallback/canonical-key resolution stay outside the Index schema.
 
 ## Storefront request-shape policy
 

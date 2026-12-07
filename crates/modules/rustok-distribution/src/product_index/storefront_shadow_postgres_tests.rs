@@ -3,10 +3,11 @@ use std::{env, error::Error, sync::Arc, time::Duration};
 use rustok_api::{PortActor, PortContext};
 use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_index::{
-    EntityKey, EntityName, FieldName, FieldPath, IndexModule, IndexSourceLoadRequest, IndexValue,
-    LocaleKey, ModuleName, MutationApplyOutcome, MutationDelivery, PostgresMutationStore,
-    PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion, SharedIndexQueryRuntime,
-    SharedIndexSchemaRegistry, SharedIndexSourceRegistry, materialize_index_source_registry,
+    EntityKey, EntityName, FieldName, FieldPath, IndexModule, IndexQueryPort,
+    IndexSourceLoadRequest, IndexValue, LocaleKey, LocalizedProjectionFallback, ModuleName,
+    MutationApplyOutcome, MutationDelivery, PostgresMutationStore, PostgresSchemaRegistrationStore,
+    SchemaRef, SchemaVersion, SharedIndexQueryRuntime, SharedIndexSchemaRegistry,
+    SharedIndexSourceRegistry, materialize_index_source_registry,
     materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
@@ -16,7 +17,9 @@ use rustok_product::{
     StorefrontProductSortDirection,
 };
 use rustok_taxonomy_ports::TaxonomyTermNamesReadPort;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use uuid::Uuid;
 
@@ -355,9 +358,32 @@ UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PROD
 }
 
 async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResult<()> {
+    let tag = Uuid::from_u128(0x5901);
+    let tag_translation = Uuid::from_u128(0x5902);
+    database.owner.execute_unprepared(&format!(r#"
+INSERT INTO taxonomy_terms (id, tenant_id, kind, scope_type, scope_value, canonical_key)
+VALUES ('{tag}', '{TENANT_ID}', 'tag', 'module', 'product', 'sale');
+INSERT INTO taxonomy_term_translations (id, term_id, tenant_id, locale, name, slug)
+VALUES ('{tag_translation}', '{tag}', '{TENANT_ID}', 'en', 'Sale', 'sale');
+INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}', '{tag}', '{TENANT_ID}');
+"#)).await?;
+    embedded_relation_resolver(database.owner.clone())
+        .reconcile_product(TENANT_ID, PRODUCT_A)
+        .await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
-    let executor = shadow_executor(database, runtime.query.clone());
+    let executor = ProductStorefrontIndexShadowExecutor::new(
+        ProductCatalogReadRuntime::in_process_with_collaborators(
+            database.owner.clone(),
+            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone()))),
+            None,
+            None,
+            Some(crate::in_process_product_taxonomy_port(
+                database.owner.clone(),
+            )),
+        ),
+        runtime.query.clone(),
+    );
 
     let query = storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?;
     let execution = executor
@@ -405,24 +431,21 @@ async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResul
     assert_eq!(projected_string(index_b, "title")?, Some("NeedleXFR"));
     assert_eq!(projected_string(index_b, "handle")?, Some("fallback-b"));
 
-    // C only has a third-locale translation. Product falls back to that translation,
-    // while the generic Index fold only considers requested and configured fallback locales.
-    // Reject that raw page as a public candidate without changing the owner response.
+    // C only has translations outside the preferred pair. Index and Product use the
+    // same canonical lexical choice even though the later locale was seeded first.
     let owner_c = owner_item(&execution.authoritative, PRODUCT_C)?;
     let index_c = index_item(projected, PRODUCT_C)?;
     assert_eq!(owner_c.title, "NeedleZZ");
     assert_eq!(owner_c.handle, "third-c");
-    assert_eq!(projected_string(index_c, "title")?, None);
-    assert_eq!(projected_string(index_c, "handle")?, None);
-    assert!(matches!(
-        execution.public_projected,
-        Some(Err(
-            super::ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
-                entity_id: PRODUCT_C,
-                field: "title",
-            }
-        ))
-    ));
+    assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));
+    assert_eq!(projected_string(index_c, "handle")?, Some("third-c"));
+    let public = execution
+        .public_projected
+        .as_ref()
+        .ok_or("missing public projection")?
+        .as_ref()
+        .map_err(|err| err.to_string())?;
+    assert_eq!(public, projected);
 
     // A page with covered locales is still admitted as a public projection.
     let covered = executor
@@ -458,8 +481,118 @@ async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResul
         .as_ref()
         .map_err(|err| err.to_string())?;
     assert_eq!(tag_hydration.items.len(), 3);
+    assert_eq!(owner_a.tags, ["Sale"]);
+    for owner in &execution.authoritative.items {
+        let item = index_item(public_for_execution(&execution)?, owner.id)?;
+        for (field, expected) in [
+            ("id", IndexValue::Uuid(owner.id)),
+            ("status", IndexValue::String(owner.status.to_string())),
+            ("title", IndexValue::String(owner.title.clone())),
+            ("handle", IndexValue::String(owner.handle.clone())),
+            ("seller_id", optional_string(owner.seller_id.as_deref())),
+            ("vendor", optional_string(owner.vendor.as_deref())),
+            (
+                "product_type",
+                optional_string(owner.product_type.as_deref()),
+            ),
+            ("created_at", IndexValue::Timestamp(owner.created_at)),
+            (
+                "published_at",
+                owner
+                    .published_at
+                    .map_or(IndexValue::Null, IndexValue::Timestamp),
+            ),
+        ] {
+            let path = FieldPath::new(FieldName::new(field)?);
+            let actual = item.fields.iter().find(|candidate| candidate.path == path);
+            assert_eq!(
+                actual.map(|value| &value.value),
+                Some(&expected),
+                "{field} for {}",
+                owner.id
+            );
+        }
+        let hydrated = tag_hydration
+            .items
+            .iter()
+            .find(|item| item.product_id == owner.id)
+            .ok_or("missing product in tag hydration")?;
+        assert_eq!(hydrated.tags, owner.tags, "tags for {}", owner.id);
+    }
+
+    // The neutral default still does not expose the canonical anchor for localized fields.
+    let neutral = super::build_product_storefront_index_shadow_query(
+        TENANT_ID,
+        "fi",
+        "en",
+        Some(CHANNEL_ID),
+        &storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?,
+        None,
+        Vec::new(),
+    )?
+    .with_localized_projection_fallback(LocalizedProjectionFallback::Null);
+    let neutral_page = runtime.query.execute_localized_query(neutral).await?;
+    assert_eq!(
+        projected_string(index_item(&neutral_page, PRODUCT_C)?, "title")?,
+        None
+    );
+
+    // Keep the old Index row for 'de' to model delayed delete delivery. Its owner
+    // translation no longer exists, so the first still-admitted 'sv' row must win.
+    let deleted = database.owner.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "DELETE FROM product_translations WHERE tenant_id = $1 AND product_id = $2 AND locale = 'de'",
+        vec![TENANT_ID.into(), PRODUCT_C.into()],
+    )).await?;
+    assert_eq!(deleted.rows_affected(), 1);
+    embedded_relation_resolver(database.owner.clone())
+        .reconcile_product(TENANT_ID, PRODUCT_C)
+        .await?;
+    materialize_product_keys(&runtime, vec![product_key(PRODUCT_C, "sv")?]).await?;
+    let after_removal = executor
+        .execute(
+            port_context(),
+            "en".to_owned(),
+            Some("online".to_owned()),
+            Some(CHANNEL_ID),
+            storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?,
+        )
+        .await?;
+    assert!(
+        after_removal
+            .comparison
+            .is_some_and(|result| result.is_match())
+    );
+    let remaining = index_item(public_for_execution(&after_removal)?, PRODUCT_C)?;
+    let expected = owner_item(&after_removal.authoritative, PRODUCT_C)?;
+    assert_eq!(expected.title, "Later C");
+    assert_eq!(
+        projected_string(remaining, "title")?,
+        Some(expected.title.as_str())
+    );
+    assert_eq!(
+        projected_string(remaining, "handle")?,
+        Some(expected.handle.as_str())
+    );
 
     Ok(())
+}
+
+fn optional_string(value: Option<&str>) -> IndexValue {
+    value.map_or(IndexValue::Null, |value| {
+        IndexValue::String(value.to_owned())
+    })
+}
+
+fn public_for_execution(
+    execution: &super::storefront_shadow_executor::ProductStorefrontIndexShadowExecution,
+) -> TestResult<&rustok_index::IndexQueryPage> {
+    Ok(execution
+        .public_projected
+        .as_ref()
+        .ok_or("missing public projection")?
+        .as_ref()
+        .map_err(|error| error.to_string())?)
 }
 
 async fn run_literal_search_and_paging_evidence(database: &TestDatabase) -> TestResult<()> {
@@ -616,15 +749,28 @@ async fn index_runtime(database: &TestDatabase) -> TestResult<EvidenceRuntime> {
 }
 
 async fn materialize_products(runtime: &EvidenceRuntime) -> TestResult<()> {
-    let request = IndexSourceLoadRequest::new(vec![
-        product_key(PRODUCT_A, "fi")?,
-        product_key(PRODUCT_A, "en")?,
-        product_key(PRODUCT_A, "fr")?,
-        product_key(PRODUCT_B, "en")?,
-        product_key(PRODUCT_C, "de")?,
-    ])?;
+    materialize_product_keys(
+        runtime,
+        vec![
+            product_key(PRODUCT_A, "fi")?,
+            product_key(PRODUCT_A, "en")?,
+            product_key(PRODUCT_A, "fr")?,
+            product_key(PRODUCT_B, "en")?,
+            product_key(PRODUCT_C, "sv")?,
+            product_key(PRODUCT_C, "de")?,
+        ],
+    )
+    .await
+}
+
+async fn materialize_product_keys(
+    runtime: &EvidenceRuntime,
+    keys: Vec<EntityKey>,
+) -> TestResult<()> {
+    let expected = keys.len();
+    let request = IndexSourceLoadRequest::new(keys)?;
     let mutations = runtime.sources.load(request).await?.into_mutations();
-    assert_eq!(mutations.len(), 5);
+    assert_eq!(mutations.len(), expected);
     for mutation in mutations {
         let expected_source_version = mutation.source_version();
         let delivery = MutationDelivery::from_event(PRODUCT_SOURCE, mutation)?;
@@ -780,11 +926,14 @@ SET status = 'active',
     metadata = '{{}}'::jsonb
 WHERE tenant_id = '{TENANT_ID}';
 
+UPDATE products SET vendor = 'Owner fixture', product_type = 'fixture-type' WHERE id = '{PRODUCT_A}';
+
 INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle) VALUES
     ('00000000-0000-0000-0000-000000005401', '{PRODUCT_A}', '{TENANT_ID}', 'fi', 'Requested A', 'requested-a'),
     ('00000000-0000-0000-0000-000000005402', '{PRODUCT_A}', '{TENANT_ID}', 'en', 'Fallback A', 'fallback-a'),
     ('00000000-0000-0000-0000-000000005403', '{PRODUCT_A}', '{TENANT_ID}', 'fr', 'Needle_FR 50% ! \ Ångström', 'needle-a-fr'),
     ('00000000-0000-0000-0000-000000005404', '{PRODUCT_B}', '{TENANT_ID}', 'en', 'NeedleXFR', 'fallback-b'),
+    ('00000000-0000-0000-0000-000000005406', '{PRODUCT_C}', '{TENANT_ID}', 'sv', 'Later C', 'later-c'),
     ('00000000-0000-0000-0000-000000005405', '{PRODUCT_C}', '{TENANT_ID}', 'de', 'NeedleZZ', 'third-c');
 "#
     ))

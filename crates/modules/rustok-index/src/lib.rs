@@ -110,8 +110,9 @@ pub use domain::{
     DomainError, EntityKey, EntityName, FieldCardinality, FieldName, FieldPath, FilterExpr,
     IndexField, IndexLink, IndexLinkValue, IndexMutation, IndexQuery, IndexQueryScope, IndexRecord,
     IndexSchema, IndexValue, IndexValueType, LinkCardinality, LinkName, LinkedEntityKey, LocaleKey,
-    LocaleMode, LocalizedEntityQuery, ManyOrderAggregate, ModuleName, OrderDirection, OrderExpr,
-    Pagination, SchemaFingerprint, SchemaIdentity, SchemaRef, SchemaVersion,
+    LocaleMode, LocalizedEntityQuery, LocalizedProjectionFallback, ManyOrderAggregate, ModuleName,
+    OrderDirection, OrderExpr, Pagination, SchemaFingerprint, SchemaIdentity, SchemaRef,
+    SchemaVersion,
 };
 pub use infrastructure::postgres::{
     INDEX_RECONCILIATION_WORKER, INDEX_REPLAY_WORKER, IndexDriftCandidateCompositionError,

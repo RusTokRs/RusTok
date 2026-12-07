@@ -304,7 +304,7 @@ cost and deployment readiness require separate evidence.
 | Registration | [Distribution](../../rustok-distribution/src/lib.rs) selects Channel, localized sources and feature-dependent Product and Inventory bridges. [Product admission](../../rustok-distribution/src/product_index/query_admission.rs) composes owner freshness and target availability. Registration, successful replay and permission to serve a particular page are separate checks. |
 | Dependencies | Direct Cargo dependents in this checkout are Server, Distribution, Social Graph, migrations, Index admin and benchmarks, including optional edges. Keep Product, Pricing, Inventory and other owner implementations out of Index core. Inspect generated bindings as well as manifest edges. |
 | Product entry | [Leptos native](../../rustok-product/storefront/src/transport/catalog_list_native.rs) and [Commerce GraphQL](../../rustok-commerce/src/graphql/product_catalog.rs) reach [ProductCatalogReadPort](../../rustok-product/ports/src/ports.rs). [Leptos headless](../../rustok-product/storefront/src/transport/graphql_adapter.rs) and [Next storefront](../../../../apps/next-frontend/packages/rustok-product/src/api/products.ts) use GraphQL. Facets have a separate operation. |
-| Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) compares one primary category ID. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
+| Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) now consumes the owner-resolved whole subtree. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence, with separate PostgreSQL assertions for supported card fields and tag hydration. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
 | Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) rejects linked paths. [Aggregate ordering](../src/application/aggregate_ordering.rs) rejects cursor continuation. A localized, price-sorted variant query needs all three issues resolved or a narrower admitted shape. |
 | Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
 
@@ -822,9 +822,9 @@ delivery and relation convergence still need end-to-end evidence before consumer
 cutover. Local PostgreSQL 16.13 coverage now includes the retained relation
 convergence, delete/recreate, linked target availability and checkpoint retry,
 locale absence and key4 promotion packets. These are not broker acknowledgement
-or release-load evidence. The unserved Storefront comparison rejects a page whose
-requested/fallback locales do not cover all selected titles/handles, retaining the
-authoritative Product result and the raw Index page. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
+or release-load evidence. The unserved Storefront comparison opts into the first admitted lexical locale
+after the requested and fallback pair, while the generic default stays null.
+Comparison of media, price/currency, facets and concurrent owner reads remains open. See [`m7-product-graph-source.md`](./m7-product-graph-source.md),
 [`m7-product-tombstone-source.md`](./m7-product-tombstone-source.md), and
 [`m7-sales-channel-source.md`](./m7-sales-channel-source.md).
 

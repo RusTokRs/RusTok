@@ -190,7 +190,12 @@ fn query_fingerprint(query: &LocalizedEntityQuery) -> Result<[u8; 32], Localized
         query.localized_projection_fields.iter().collect::<Vec<_>>();
     localized_projection_fields.sort();
     let identity = LocalizedCursorQueryIdentity {
-        mode: "localized_entity_fold_v1",
+        mode: match query.localized_projection_fallback {
+            crate::domain::LocalizedProjectionFallback::Null => "localized_entity_fold_v1",
+            crate::domain::LocalizedProjectionFallback::FirstAdmittedLocale => {
+                "localized_entity_fold_first_admitted_locale"
+            }
+        },
         tenant_id: query.query.scope.tenant_id,
         schema: &query.query.schema,
         requested_locale: query.requested_locale(),
@@ -431,6 +436,18 @@ mod tests {
         changed_projection.localized_projection_fields.clear();
         assert!(matches!(
             LocalizedCursorCodec::decode_scoped_for_query(&encoded, &changed_projection, &registry),
+            Err(LocalizedCursorValidationError::QueryFingerprintMismatch)
+        ));
+
+        let changed_last_resort = original.clone().with_localized_projection_fallback(
+            crate::domain::LocalizedProjectionFallback::FirstAdmittedLocale,
+        );
+        assert!(matches!(
+            LocalizedCursorCodec::decode_scoped_for_query(
+                &encoded,
+                &changed_last_resort,
+                &registry
+            ),
             Err(LocalizedCursorValidationError::QueryFingerprintMismatch)
         ));
 

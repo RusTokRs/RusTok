@@ -12,7 +12,7 @@ pub use identifiers::{
     EntityKey, EntityName, FieldName, FieldPath, LinkName, LocaleKey, ModuleName, SchemaIdentity,
     SchemaRef, SchemaVersion,
 };
-pub use localized_query::LocalizedEntityQuery;
+pub use localized_query::{LocalizedEntityQuery, LocalizedProjectionFallback};
 pub use mutation::IndexMutation;
 pub(crate) use query::MAX_QUERY_CURSOR_BYTES;
 pub use query::{
