@@ -10,10 +10,12 @@ use rustok_index::{
     materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_product::ports::{NoopProductTaxonomyPort, ProductTaxonomyPort};
 use rustok_product::{
     ProductCatalogReadRuntime, StorefrontProductListQuery, StorefrontProductListQueryExt,
     StorefrontProductSortDirection,
 };
+use rustok_taxonomy_ports::TaxonomyTermNamesReadPort;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use uuid::Uuid;
@@ -167,6 +169,184 @@ async fn product_storefront_localized_postgres_retains_wildcard_and_equal_timest
     let cleanup = database.cleanup().await;
     outcome?;
     cleanup
+}
+
+const CATEGORY_ROOT: Uuid = Uuid::from_u128(0x5501);
+const CATEGORY_CHILD: Uuid = Uuid::from_u128(0x5502);
+const CATEGORY_SIBLING: Uuid = Uuid::from_u128(0x5503);
+const CATEGORY_DELETED: Uuid = Uuid::from_u128(0x5504);
+const CATEGORY_UNKNOWN: Uuid = Uuid::from_u128(0x5505);
+
+struct CategoryTaxonomyFixture {
+    reparented: bool,
+}
+
+#[async_trait::async_trait]
+impl TaxonomyTermNamesReadPort for CategoryTaxonomyFixture {
+    async fn read_term_names(
+        &self,
+        context: PortContext,
+        request: rustok_taxonomy_ports::ReadTaxonomyTermNamesRequest,
+    ) -> Result<std::collections::BTreeMap<Uuid, String>, rustok_api::PortError> {
+        NoopProductTaxonomyPort
+            .read_term_names(context, request)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ProductTaxonomyPort for CategoryTaxonomyFixture {
+    async fn resolve_term_names_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        term_ids: &[Uuid],
+        locale: &str,
+        fallback_locale: Option<&str>,
+    ) -> Result<std::collections::HashMap<Uuid, String>, rustok_product::CommerceError> {
+        NoopProductTaxonomyPort
+            .resolve_term_names_in_tx(txn, tenant_id, term_ids, locale, fallback_locale)
+            .await
+    }
+
+    async fn ensure_product_tags_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        locale: &str,
+        tag_names: &[String],
+    ) -> Result<Vec<Uuid>, rustok_product::CommerceError> {
+        NoopProductTaxonomyPort
+            .ensure_product_tags_in_tx(txn, tenant_id, locale, tag_names)
+            .await
+    }
+
+    async fn sync_category_translation_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        input: rustok_product::ports::ProductTaxonomyCategoryTranslationInput,
+    ) -> Result<(), rustok_product::CommerceError> {
+        NoopProductTaxonomyPort
+            .sync_category_translation_in_tx(txn, tenant_id, input)
+            .await
+    }
+
+    async fn load_scoped_categories(
+        &self,
+        _conn: rustok_product::ports::TaxonomyConnection<'_>,
+        tenant_id: Uuid,
+        category_ids: Option<&[Uuid]>,
+        _locale: &str,
+        _fallback_locale: Option<&str>,
+    ) -> Result<
+        Vec<rustok_product::ports::ProductTaxonomyCategorySnapshot>,
+        rustok_product::CommerceError,
+    > {
+        assert_eq!(tenant_id, TENANT_ID);
+        Ok(category_ids
+            .expect("Product requests bounded category identities")
+            .iter()
+            .copied()
+            .map(|id| {
+                let parent_id = match id {
+                    CATEGORY_CHILD if self.reparented => Some(CATEGORY_SIBLING),
+                    CATEGORY_CHILD | CATEGORY_DELETED => Some(CATEGORY_ROOT),
+                    CATEGORY_ROOT | CATEGORY_SIBLING => None,
+                    _ => panic!("unexpected category identity {id}"),
+                };
+                rustok_product::ports::ProductTaxonomyCategorySnapshot {
+                    id,
+                    parent_id,
+                    canonical_key: format!("category-{id}"),
+                    scope_type: "module".to_owned(),
+                    scope_value: Some("product".to_owned()),
+                    slug: format!("category-{id}"),
+                    name: format!("Category {id}"),
+                    description: None,
+                    position: 0,
+                    available_locales: vec!["en".to_owned()],
+                }
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn product_storefront_category_subtree_matches_owner_before_and_after_reparenting()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = query_storefront_category_subtree(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResult<()> {
+    database
+        .source
+        .execute_unprepared(&format!(
+            r#"
+INSERT INTO catalog_categories (id, tenant_id, code, path, deleted_at) VALUES
+    ('{CATEGORY_ROOT}', '{TENANT_ID}', 'root', 'root', NULL),
+    ('{CATEGORY_CHILD}', '{TENANT_ID}', 'child', 'child', NULL),
+    ('{CATEGORY_SIBLING}', '{TENANT_ID}', 'sibling', 'sibling', NULL),
+    ('{CATEGORY_DELETED}', '{TENANT_ID}', 'deleted', 'deleted', now());
+UPDATE products SET primary_category_id = '{CATEGORY_CHILD}' WHERE id = '{PRODUCT_A}';
+UPDATE products SET primary_category_id = '{CATEGORY_SIBLING}' WHERE id = '{PRODUCT_B}';
+UPDATE products SET primary_category_id = '{CATEGORY_DELETED}' WHERE id = '{PRODUCT_C}';
+"#,
+        ))
+        .await?;
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+    for (reparented, category, expected) in [
+        (false, CATEGORY_ROOT, vec![PRODUCT_A]),
+        (false, CATEGORY_DELETED, vec![]),
+        (false, CATEGORY_UNKNOWN, vec![]),
+        (true, CATEGORY_ROOT, vec![]),
+        (true, CATEGORY_SIBLING, vec![PRODUCT_B, PRODUCT_A]),
+    ] {
+        let event_bus =
+            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
+        let owner = ProductCatalogReadRuntime::in_process_with_collaborators(
+            database.owner.clone(),
+            event_bus,
+            None,
+            None,
+            Some(Arc::new(CategoryTaxonomyFixture { reparented })),
+        );
+        let executor = ProductStorefrontIndexShadowExecutor::new(owner, runtime.query.clone());
+        let mut query = storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?;
+        query.category_id = Some(category);
+        let execution = executor
+            .execute(
+                port_context(),
+                "en".to_owned(),
+                Some("online".to_owned()),
+                Some(CHANNEL_ID),
+                query,
+            )
+            .await?;
+        assert_eq!(
+            execution
+                .authoritative
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            expected,
+        );
+        assert_eq!(execution.authoritative.total, expected.len() as u64);
+        assert!(
+            execution
+                .comparison
+                .is_some_and(|comparison| comparison.is_match())
+        );
+    }
+    Ok(())
 }
 
 async fn run_localized_projection_and_search_evidence(database: &TestDatabase) -> TestResult<()> {

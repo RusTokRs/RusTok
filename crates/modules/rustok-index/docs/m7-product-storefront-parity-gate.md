@@ -4,11 +4,17 @@ Status: `budgeted_timeout_evidence_source_complete_execution_pending`.
 
 ## Current boundary
 
-Mounted Storefront remains owner-native and continues to execute
-`CatalogService::list_published_products_with_query`. No Index traffic switch is part of this state.
+Mounted Storefront still uses the typed Product catalog read port. No Index traffic
+switch is part of this state.
 
 The Distribution shadow adapter and comparator are compiled under `cfg(test)`.
-The adapter uses one category equality while Product includes live descendants.
+The adapter now asks Product for its current structural category subtree and uses the
+whole set in the shadow query. An empty subtree produces no matches. Missing owner
+capability or a set beyond the Index query budget leaves the owner result intact; the
+set is never truncated. The retained PostgreSQL category fixture exercises Product
+and Index on descendant, sibling, deleted and unknown categories and reparenting
+through a controlled Taxonomy provider. It has not been run or admitted. Complete
+card and facet parity and concurrent-owner consistency are still open.
 Matching identities, count and next-page presence alone cannot establish complete
 card parity. Track the [category regression and full comparison](implementation-plan.md#first-change-under-the-current-decision)
 before admitting a serving shape. Eligibility below refers to comparison.

@@ -86,6 +86,22 @@ impl ProductCatalogSchemaService {
         self
     }
 
+    /// Resolves the exact category predicate used by Product storefront reads.
+    pub(crate) async fn storefront_category_subtree(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> CommerceResult<Vec<Uuid>> {
+        let taxonomy = self.taxonomy();
+        super::catalog::helpers::load_category_filter_subtree(
+            &self.db,
+            taxonomy.as_ref(),
+            tenant_id,
+            category_id,
+        )
+        .await
+    }
+
     pub(crate) fn taxonomy(&self) -> std::sync::Arc<dyn crate::ports::ProductTaxonomyPort> {
         self.taxonomy_port
             .clone()

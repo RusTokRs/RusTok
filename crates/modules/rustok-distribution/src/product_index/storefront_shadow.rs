@@ -45,6 +45,8 @@ pub(crate) enum ProductStorefrontIndexShadowError {
     AttributeFilterResolutionMismatch,
     #[error("resolved Product attribute term expression is invalid")]
     InvalidAttributeTermPredicate,
+    #[error("resolved Product subtree does not match the requested category")]
+    CategoryResolutionMismatch,
 }
 
 /// Build the Product Storefront query used only for shadow/equivalence work.
@@ -63,6 +65,7 @@ pub(crate) fn build_product_storefront_index_shadow_query(
     fallback_locale: &str,
     public_channel_id: Option<Uuid>,
     owner: &StorefrontProductListQuery,
+    category_subtree: Option<Vec<Uuid>>,
     resolved_attribute_filters: Vec<ProductResolvedAttributeFilter>,
 ) -> Result<LocalizedEntityQuery, ProductStorefrontIndexShadowError> {
     if tenant_id.is_nil() {
@@ -106,11 +109,8 @@ pub(crate) fn build_product_storefront_index_shadow_query(
             IndexValue::Uuid(public_channel_id),
         ),
     ];
-    if let Some(category_id) = owner.category_id {
-        filters.push(FilterExpr::Eq(
-            root_field("primary_category_id")?,
-            IndexValue::Uuid(category_id),
-        ));
+    if let Some(category_filter) = category_filter(owner.category_id, category_subtree)? {
+        filters.push(category_filter);
     }
     filters.extend(attribute_filters);
 
@@ -257,6 +257,23 @@ fn product_term_expr_to_index(
     }
 }
 
+fn category_filter(
+    requested: Option<Uuid>,
+    resolved: Option<Vec<Uuid>>,
+) -> Result<Option<FilterExpr>, ProductStorefrontIndexShadowError> {
+    match (requested, resolved) {
+        (None, None) => Ok(None),
+        (Some(_), Some(ids)) if ids.is_empty() => Ok(Some(FilterExpr::Not(Box::new(
+            FilterExpr::IsNull(root_field("id")?, false),
+        )))),
+        (Some(root), Some(ids)) if ids.contains(&root) => Ok(Some(FilterExpr::In(
+            root_field("primary_category_id")?,
+            ids.into_iter().map(IndexValue::Uuid).collect(),
+        ))),
+        _ => Err(ProductStorefrontIndexShadowError::CategoryResolutionMismatch),
+    }
+}
+
 fn product_schema_ref() -> Result<SchemaRef, ProductStorefrontIndexShadowError> {
     Ok(SchemaRef {
         module: ModuleName::new("rustok-product")
@@ -303,6 +320,54 @@ mod tests {
     }
 
     #[test]
+    fn category_filter_preserves_the_owner_subtree_and_rejects_unresolved_filters() {
+        let root = Uuid::from_u128(1);
+        let child = Uuid::from_u128(2);
+        let sibling = Uuid::from_u128(3);
+        let filter = category_filter(Some(root), Some(vec![root, child])).unwrap();
+        assert_eq!(
+            filter,
+            Some(FilterExpr::In(
+                root_field("primary_category_id").unwrap(),
+                vec![IndexValue::Uuid(root), IndexValue::Uuid(child)],
+            )),
+        );
+        assert!(matches!(
+            category_filter(Some(root), Some(Vec::new())).unwrap(),
+            Some(FilterExpr::Not(_)),
+        ));
+        assert_eq!(category_filter(None, None).unwrap(), None);
+        for missing in [None, Some(vec![sibling])] {
+            assert_eq!(
+                category_filter(Some(root), missing),
+                Err(ProductStorefrontIndexShadowError::CategoryResolutionMismatch),
+            );
+        }
+    }
+
+    #[test]
+    fn category_expansion_over_the_total_query_budget_is_not_truncated() {
+        let owner = owner_query(StorefrontProductSortDirection::Asc);
+        let root = owner.category_id.unwrap();
+        let mut subtree = vec![root];
+        subtree.extend((1..=1023).map(Uuid::from_u128));
+        let query = build_product_storefront_index_shadow_query(
+            Uuid::new_v4(),
+            "fi",
+            "en",
+            Some(Uuid::new_v4()),
+            &owner,
+            Some(subtree),
+            vec![attribute_term()],
+        )
+        .unwrap();
+        assert!(matches!(
+            query.validate_shape(),
+            Err(rustok_index::DomainError::TooManyFilterOperands),
+        ));
+    }
+
+    #[test]
     fn maps_product_owned_terms_projection_order_and_page_to_localized_fold() {
         let tenant = Uuid::new_v4();
         let channel = Uuid::new_v4();
@@ -313,6 +378,7 @@ mod tests {
             "en",
             Some(channel),
             &owner,
+            owner.category_id.map(|category_id| vec![category_id]),
             vec![attribute_term()],
         )
         .unwrap();
@@ -359,6 +425,7 @@ mod tests {
             "en",
             Some(Uuid::new_v4()),
             &owner,
+            owner.category_id.map(|category_id| vec![category_id]),
             vec![resolved],
         )
         .unwrap();
@@ -382,6 +449,7 @@ mod tests {
                 "en",
                 None,
                 &owner,
+                owner.category_id.map(|category_id| vec![category_id]),
                 vec![attribute_term()],
             ),
             Err(ProductStorefrontIndexShadowError::PublicChannelRequired)
@@ -393,6 +461,7 @@ mod tests {
                 "en",
                 Some(Uuid::new_v4()),
                 &owner,
+                owner.category_id.map(|category_id| vec![category_id]),
                 Vec::new(),
             ),
             Err(ProductStorefrontIndexShadowError::AttributeFilterResolutionMismatch)
@@ -408,6 +477,7 @@ mod tests {
                 "en",
                 Some(Uuid::new_v4()),
                 &owner,
+                owner.category_id.map(|category_id| vec![category_id]),
                 vec![wrong],
             ),
             Err(ProductStorefrontIndexShadowError::AttributeFilterResolutionMismatch)
@@ -428,6 +498,7 @@ mod tests {
                 "en",
                 Some(Uuid::new_v4()),
                 &owner,
+                owner.category_id.map(|category_id| vec![category_id]),
                 vec![invalid],
             ),
             Err(ProductStorefrontIndexShadowError::InvalidAttributeTermPredicate)
@@ -445,6 +516,7 @@ mod tests {
                 "en",
                 Some(Uuid::new_v4()),
                 &owner,
+                owner.category_id.map(|category_id| vec![category_id]),
                 vec![attribute_term()],
             ),
             Err(ProductStorefrontIndexShadowError::OffsetTooDeep)
@@ -462,6 +534,7 @@ mod tests {
                 "en",
                 Some(Uuid::new_v4()),
                 &owner,
+                owner.category_id.map(|category_id| vec![category_id]),
                 vec![attribute_term()],
             ),
             Err(ProductStorefrontIndexShadowError::SearchPatternTooLong)

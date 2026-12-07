@@ -139,6 +139,18 @@ pub trait ProductCatalogSchemaReadPort: Send + Sync {
         ))
     }
 
+    /// Resolves the current structural subtree; an empty result matches no products.
+    async fn resolve_storefront_category_subtree(
+        &self,
+        _context: PortContext,
+        _category_id: Uuid,
+    ) -> Result<Vec<Uuid>, PortError> {
+        Err(PortError::unavailable(
+            "product.storefront_category_subtree_unavailable",
+            "product storefront category resolution is unavailable",
+        ))
+    }
+
     /// Optional Product-owned Storefront filter resolver. Consumers receive canonical Product term
     /// expressions and never resolve attribute/option storage identities themselves.
     async fn resolve_storefront_attribute_filters(
@@ -371,6 +383,19 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         )
         .await
         .map_err(|error| schema_error_to_port_error(&context, owner_operation, error))
+    }
+
+    async fn resolve_storefront_category_subtree(
+        &self,
+        context: PortContext,
+        category_id: Uuid,
+    ) -> Result<Vec<Uuid>, PortError> {
+        let operation = "resolve_storefront_category_subtree";
+        require_schema_read_context(&context, operation)?;
+        let tenant_id = parse_tenant_id(&context, operation)?;
+        self.storefront_category_subtree(tenant_id, category_id)
+            .await
+            .map_err(|error| schema_error_to_port_error(&context, operation, error))
     }
 
     async fn resolve_storefront_attribute_filters(

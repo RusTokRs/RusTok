@@ -482,10 +482,25 @@ Contract tests cover public event-contract use cases.
    login with two acknowledgements, and activated Iggy through GraphQL. A login
    committed with its WAL publisher stopped then completed once after restart
    with zero extra Outbox rows.
-   The live first-release boundary check reached GHCR on
-   2026-12-07 and stopped because authenticated package access was unavailable.
-   Release identity, protected replacement admission, and production installer
-   replay remain open under the canonical migration contract.
+
+### Outbox and Iggy cutover status
+
+- [x] Exercise the three delivery modes. Outbox passed on SQLite and
+  PostgreSQL. Standalone Iggy passed on PostgreSQL 16.13 with the bundled and
+  external brokers on schemas without `sys_events`.
+- [x] Verify the local fresh Iggy bootstrap. The stock server initialized the
+  first tenant and SuperAdmin on the replayed candidate schema with automatic
+  migrations disabled.
+- [x] Verify switching and restart recovery. The stock server settled the
+  legacy `outbox_iggy` route before activating Iggy. Both admin clients
+  completed the return to Outbox after interrupted provisioning resumed.
+  Restart checks confirmed delivery through the selected route and preserved
+  the prior Iggy completion evidence.
+- [ ] Admit the migration replacement and replay the production installer on
+  the admitted release inputs. The first-release history check reached GHCR
+  on 2026-12-07 and stopped at authenticated package access. Protected release
+  identity and replacement admission remain open under the
+  [migration contract](../../../../docs/guides/safe-database-migrations-and-squashing.md).
 
 ## Verification
 

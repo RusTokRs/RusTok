@@ -23,6 +23,9 @@ const shadow = requireMarkers(shadowPath, [
   'pub(crate) fn build_product_storefront_index_shadow_query(',
   'resolved_attribute_filters: Vec<ProductResolvedAttributeFilter>',
   'resolved_attribute_filters_to_index(owner, resolved_attribute_filters)?',
+  'category_filter(owner.category_id, category_subtree)?',
+  'root_field("primary_category_id")?',
+  'CategoryResolutionMismatch',
   'group_product_attribute_filters(owner.attribute_filters.as_slice())',
   'resolved.len() != selections.len()',
   'selection.code.eq_ignore_ascii_case(resolved.code.as_str())',
@@ -64,7 +67,17 @@ for (const forbidden of [
 
 requireMarkers('crates/modules/rustok-product/src/catalog_schema_read_port.rs', [
   'async fn resolve_storefront_attribute_filters(',
+  'async fn resolve_storefront_category_subtree(',
+  'self.storefront_category_subtree(tenant_id, category_id)',
   'ProductResolvedAttributeFilter',
+]);
+requireMarkers('crates/modules/rustok-product/src/services/catalog_schema_service.rs', [
+  'pub(crate) async fn storefront_category_subtree(',
+  'super::catalog::helpers::load_category_filter_subtree(',
+]);
+requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_executor.rs', [
+  '.resolve_storefront_category_subtree(context.clone(), category_id)',
+  'ProductStorefrontIndexShadowProjectionError::CategoryResolution',
 ]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
   'mod storefront_shadow;',
@@ -75,11 +88,10 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
 
 const storefrontPath = 'crates/modules/rustok-product/storefront/src/transport/catalog_list_native.rs';
 const storefront = requireMarkers(storefrontPath, [
-  'CatalogService::new(runtime_ctx.db_clone(), event_bus)',
-  '.list_published_products_with_query(',
+  'native_server_adapter::product_read_port(&scope).list_filtered_published_products(',
 ]);
 for (const forbidden of ['rustok_index', 'SharedIndexQueryRuntime', 'execute_localized_query']) {
   if (storefront.includes(forbidden)) fail(`${storefrontPath} must remain owner-native; found ${forbidden}`);
 }
 
-console.log('[verify-index-product-storefront-shadow-adapter] shadow builder consumes only Product-owned resolved terms and remains non-serving/fail-closed');
+console.log('[verify-index-product-storefront-shadow-adapter] shadow builder consumes Product-owned category and attribute predicates and remains non-serving/fail-closed');

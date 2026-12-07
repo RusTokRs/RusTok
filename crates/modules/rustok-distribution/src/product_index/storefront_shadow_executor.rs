@@ -77,6 +77,8 @@ pub(crate) enum ProductStorefrontIndexShadowProjectionError {
     PublicChannelIdentityUnavailable,
     #[error("Product Storefront shadow attribute-filter owner resolution failed: {0}")]
     AttributeFilterResolution(PortError),
+    #[error("Product Storefront shadow category owner resolution failed: {0}")]
+    CategoryResolution(PortError),
     #[error(transparent)]
     QueryBuild(#[from] ProductStorefrontIndexShadowError),
     #[error(transparent)]
@@ -259,6 +261,15 @@ impl ProductStorefrontIndexShadowExecutor {
             .product
             .schema_read_port()
             .ok_or(ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)?;
+        let category_subtree = match query.category_id {
+            Some(category_id) => Some(
+                schema_read
+                    .resolve_storefront_category_subtree(context.clone(), category_id)
+                    .await
+                    .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
+            ),
+            None => None,
+        };
         let resolved = schema_read
             .resolve_storefront_attribute_filters(
                 context.clone(),
@@ -275,6 +286,7 @@ impl ProductStorefrontIndexShadowExecutor {
             fallback_locale.as_str(),
             Some(public_channel_id),
             &query,
+            category_subtree,
             resolved,
         )?;
         self.index
