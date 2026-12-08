@@ -761,6 +761,70 @@ async fn page_publish_schedule_reports_the_latest_job() -> TestResult<()> {
 }
 
 #[tokio::test]
+async fn sweep_limits_recovery_without_using_the_publication_batch() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let now = Utc::now();
+    let mut ids = Vec::new();
+    for (name, minutes) in [
+        ("Oldest stranded", 10),
+        ("Next stranded", 20),
+        ("Normally due", 5),
+    ] {
+        let (page_id, revision, version) = fixture.create_draft_page(name).await?;
+        fixture
+            .service
+            .schedule_publish(
+                fixture.tenant_id,
+                SecurityContext::system(),
+                page_id,
+                fixture.schedule_input(
+                    &(now + ChronoDuration::minutes(minutes)).to_rfc3339(),
+                    page_id,
+                    &revision,
+                    version,
+                ),
+            )
+            .await?;
+        ids.push(page_id);
+    }
+    let [oldest, next, due] = ids
+        .try_into()
+        .map_err(|_| std::io::Error::other("expected three schedules"))?;
+    for page_id in [oldest, next] {
+        strand_job(&fixture, page_id, 1, Some(now.fixed_offset())).await?;
+    }
+
+    let cutoff = (now + ChronoDuration::hours(1)).fixed_offset();
+    let first = fixture
+        .service
+        .sweep_due_publish_jobs_as_of(cutoff, 1)
+        .await?;
+    assert_eq!(first.reaped.requeued, 1);
+    assert_eq!(first.published, 1);
+    assert_eq!(fixture.job(oldest).await?.state, "scheduled");
+    assert_eq!(fixture.job(next).await?.state, "executing");
+    assert_eq!(fixture.job(due).await?.state, "published");
+
+    let second = fixture
+        .service
+        .sweep_due_publish_jobs_as_of(cutoff, 1)
+        .await?;
+    assert_eq!(second.reaped.requeued, 1);
+    assert_eq!(second.published, 1);
+    assert_eq!(fixture.job(oldest).await?.state, "published");
+    assert_eq!(fixture.job(next).await?.state, "scheduled");
+
+    let third = fixture
+        .service
+        .sweep_due_publish_jobs_as_of(cutoff, 1)
+        .await?;
+    assert_eq!(third.reaped.requeued, 0);
+    assert_eq!(third.published, 1);
+    assert_eq!(fixture.job(next).await?.state, "published");
+    Ok(())
+}
+
+#[tokio::test]
 async fn sweep_reclaims_a_stranded_executing_job_and_publishes_it() -> TestResult<()> {
     let fixture = fixture().await?;
     let (page_id, revision, version) = fixture.create_draft_page("Stranded claim").await?;

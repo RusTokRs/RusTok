@@ -36,7 +36,7 @@ use super::reviewed_publish::{
 /// Jobs give up after this many executions and stay `failed`.
 pub const MAX_PAGE_PUBLISH_JOB_ATTEMPTS: i32 = 5;
 
-/// Upper bound of jobs one sweep executes.
+/// Upper bound of job candidates per recovery or publication phase.
 pub const MAX_PAGE_PUBLISH_JOBS_PER_SWEEP: u64 = 50;
 
 /// How long a claimed (`executing`) job holds its lease. The lease must exceed
@@ -314,8 +314,9 @@ impl PageService {
             .map(|outcome| outcome.published)
     }
 
-    /// Reaps expired `executing` jobs and claims and executes at most `limit`
-    /// scheduled jobs that are due at `now`.
+    /// Reaps a batch of expired `executing` jobs, then claims and executes a
+    /// separate batch of scheduled jobs due at `now`. Each batch independently
+    /// considers at most `limit` candidates, clamped to the supported range.
     ///
     /// Candidate discovery is advisory: claim the current row under the page write
     /// lock, and execute only the command from that claim.
@@ -344,8 +345,10 @@ impl PageService {
         now: DateTimeWithTimeZone,
         limit: u64,
     ) -> PagesResult<PagePublishSweepOutcome> {
-        let reaped = self.reap_expired_publish_jobs(tenant_id, now).await?;
         let limit = limit.clamp(1, MAX_PAGE_PUBLISH_JOBS_PER_SWEEP);
+        let reaped = self
+            .reap_expired_publish_jobs(tenant_id, now, limit)
+            .await?;
         let due = page_publish_job::Entity::find()
             .filter(due_scheduled_publish_jobs(now))
             .apply_if(tenant_id, |query, tenant_id| {
@@ -488,8 +491,10 @@ impl PageService {
         Ok(())
     }
 
-    /// Returns expired `executing` jobs to a runnable or terminal state so a
-    /// crashed worker cannot strand a publication forever.
+    /// Returns a batch of expired `executing` jobs to a runnable or terminal
+    /// state so a crashed worker cannot strand a publication forever.
+    /// Each call considers at most [`MAX_PAGE_PUBLISH_JOBS_PER_SWEEP`] candidates;
+    /// later passes handle any remaining backlog.
     ///
     /// - attempts exhausted -> terminal `failed` (operator attention needed);
     /// - a newer `scheduled` job exists for the same page -> terminal
@@ -508,25 +513,29 @@ impl PageService {
         &self,
         now: DateTimeWithTimeZone,
     ) -> PagesResult<PagePublishReapOutcome> {
-        self.reap_expired_publish_jobs(None, now).await
+        self.reap_expired_publish_jobs(None, now, MAX_PAGE_PUBLISH_JOBS_PER_SWEEP)
+            .await
     }
 
     async fn reap_expired_publish_jobs(
         &self,
         tenant_id: Option<Uuid>,
         now: DateTimeWithTimeZone,
+        limit: u64,
     ) -> PagesResult<PagePublishReapOutcome> {
         let expired = Condition::any()
             .add(page_publish_job::Column::LeaseUntil.lte(now))
             .add(page_publish_job::Column::LeaseUntil.is_null());
 
         let stranded = page_publish_job::Entity::find()
-            .filter(page_publish_job::Column::State.eq("executing"))
+            .filter(page_publish_job::Column::State.eq(PagePublishJobState::Executing.as_str()))
             .filter(expired)
             .apply_if(tenant_id, |query, tenant_id| {
                 query.filter(page_publish_job::Column::TenantId.eq(tenant_id))
             })
             .order_by_asc(page_publish_job::Column::PublishAt)
+            .order_by_asc(page_publish_job::Column::Id)
+            .limit(limit)
             .all(&self.db)
             .await?;
 

@@ -181,6 +181,9 @@ behavior from cutover; immediate publishing is unchanged.
   scheduler executes it every poll. A host that compiles the module without that feature must
   run `PagePublishScheduler` (or `process_due_publish_jobs`) itself for schedules to fire;
   documented in the module README Known Limitations.
+- Each sweep takes an independently bounded batch of expired claims and of due scheduled
+  jobs; recovery does not consume the publication budget. Each batch orders candidates by
+  requested publication time and job ID; the next sweep can process any remaining backlog.
 - Discovery claims a tenant for a due `scheduled` job or for an `executing` job whose lease
   expired, so the reaper is reachable while no other work exists. Executions are paced by
   `PAGE_PUBLISH_SWEEP_INTERVAL_SECS` to bound work per host independently of the durable
