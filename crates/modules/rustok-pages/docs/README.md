@@ -76,7 +76,10 @@ channel visibility and deterministic published artifacts.
 - Pages checks current publication and channel visibility and resolves a
   locale binding before using the versioned artifact cache. GraphQL, REST and
   the native storefront share the immutable artifact entry. The native list
-  reads current Pages membership from the owner. See the [owner-local operations
+  reads current Pages membership from the owner. Each list response reads its
+  total, rows, resolved translations and channels from one database snapshot.
+  Each SEO scan batch is likewise consistent; a later page or batch starts a
+  fresh snapshot. See the [owner-local operations
   ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#pages-and-taxonomy-search).
 
 ## Known Limitations

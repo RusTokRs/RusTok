@@ -582,34 +582,60 @@ impl PageService {
         page_number: u64,
         per_page: u64,
     ) -> PagesResult<(Vec<PageListItem>, u64)> {
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
+        let result = Self::page_list_from_snapshot(
+            &snapshot,
+            tenant_id,
+            select,
+            &locale,
+            fallback_locale.as_deref(),
+            page_number,
+            per_page,
+        )
+        .await?;
+        snapshot.commit().await?;
+        Ok(result)
+    }
+
+    async fn page_list_from_snapshot(
+        snapshot: &DatabaseTransaction,
+        tenant_id: Uuid,
+        select: sea_orm::Select<page::Entity>,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        page_number: u64,
+        per_page: u64,
+    ) -> PagesResult<(Vec<PageListItem>, u64)> {
         let per_page = normalize_page_list_size(per_page);
+        // Keep the count, membership and projected fields in the same committed view,
+        // even when a publish or channel update lands between queries.
         let paginator = select
             .order_by_desc(page::Column::UpdatedAt)
             .order_by_desc(page::Column::Id)
-            .paginate(&self.db, per_page);
+            .paginate(snapshot, per_page);
         let total = paginator.num_items().await?;
         let index = page_number.saturating_sub(1);
         if index >= total.div_ceil(per_page) {
             return Ok((Vec::new(), total));
         }
         let pages = paginator.fetch_page(index).await?;
-        let items = self
-            .page_list_items(tenant_id, pages, &locale, fallback_locale.as_deref())
-            .await?;
+        let items =
+            Self::page_list_items(snapshot, tenant_id, pages, locale, fallback_locale).await?;
         Ok((items, total))
     }
 
     /// Maps page rows to list items with their resolved translation and channels.
     async fn page_list_items(
-        &self,
+        snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         pages: Vec<page::Model>,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> PagesResult<Vec<PageListItem>> {
         let page_ids: Vec<Uuid> = pages.iter().map(|item| item.id).collect();
-        let translations_map = self.load_translations_map(tenant_id, &page_ids).await?;
-        let channel_slugs_map = self.load_channel_slugs_map(tenant_id, &page_ids).await?;
+        let translations_map = Self::load_translations_map(snapshot, tenant_id, &page_ids).await?;
+        let channel_slugs_map =
+            Self::load_channel_slugs_map(snapshot, tenant_id, &page_ids).await?;
 
         let mut items = Vec::with_capacity(pages.len());
         for page in pages {
@@ -685,11 +711,12 @@ impl PageService {
                     ),
             );
         }
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
         let mut pages = select
             .order_by_desc(page::Column::UpdatedAt)
             .order_by_desc(page::Column::Id)
             .limit(limit + 1)
-            .all(&self.db)
+            .all(&snapshot)
             .await?;
         let has_next_page = pages.len() as u64 > limit;
         pages.truncate(limit as usize);
@@ -701,7 +728,8 @@ impl PageService {
         } else {
             None
         };
-        let items = self.page_list_items(tenant_id, pages, locale, None).await?;
+        let items = Self::page_list_items(&snapshot, tenant_id, pages, locale, None).await?;
+        snapshot.commit().await?;
         Ok((items, next_cursor))
     }
 
@@ -730,7 +758,7 @@ impl PageService {
     }
 
     async fn load_translations_map(
-        &self,
+        snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         page_ids: &[Uuid],
     ) -> PagesResult<HashMap<Uuid, Vec<page_translation::Model>>> {
@@ -740,7 +768,7 @@ impl PageService {
         let translations = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
             .filter(page_translation::Column::PageId.is_in(page_ids.to_vec()))
-            .all(&self.db)
+            .all(snapshot)
             .await?;
         let mut map: HashMap<Uuid, Vec<page_translation::Model>> = HashMap::new();
         for translation in translations {
@@ -766,7 +794,7 @@ impl PageService {
     }
 
     async fn load_channel_slugs_map(
-        &self,
+        snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         page_ids: &[Uuid],
     ) -> PagesResult<HashMap<Uuid, Vec<String>>> {
@@ -777,7 +805,7 @@ impl PageService {
             .filter(page_channel_visibility::Column::TenantId.eq(tenant_id))
             .filter(page_channel_visibility::Column::PageId.is_in(page_ids.to_vec()))
             .order_by_asc(page_channel_visibility::Column::ChannelSlug)
-            .all(&self.db)
+            .all(snapshot)
             .await?;
         let mut map: HashMap<Uuid, Vec<String>> = HashMap::new();
         for record in records {
@@ -942,5 +970,125 @@ impl PublishedPageCursor {
             updated_at: DateTime::parse_from_rfc3339(updated_at).map_err(|_| invalid())?,
             id: Uuid::parse_str(id).map_err(|_| invalid())?,
         })
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::{CreatePageInput, PageTranslationInput, PatchPageMetadataInput};
+    use rustok_test_utils::mock_transactional_event_bus;
+    use sea_orm::{ConnectOptions, Database};
+    use sea_orm_migration::SchemaManager;
+
+    #[tokio::test]
+    async fn concurrent_metadata_change_keeps_public_list_membership_and_fields_consistent()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let path =
+            std::env::temp_dir().join(format!("pages_list_snapshot_{}.sqlite", Uuid::new_v4()));
+        let mut options = ConnectOptions::new(format!("sqlite:file:{}?mode=rwc", path.display()));
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let reader = Database::connect(options.clone()).await?;
+        // Allow the independent editor to commit while the reader's snapshot is open.
+        reader
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await?;
+        let writer = Database::connect(options).await?;
+        let manager = SchemaManager::new(&writer);
+        for migration in crate::migrations::migrations() {
+            migration.up(&manager).await?;
+        }
+
+        let tenant_id = Uuid::new_v4();
+        let pages = PageService::new(writer, mock_transactional_event_bus());
+        let translation = |title: &str| PageTranslationInput {
+            locale: "en".into(),
+            title: title.into(),
+            slug: Some("about".into()),
+            meta_title: None,
+            meta_description: None,
+        };
+        let draft = pages
+            .create(
+                tenant_id,
+                SecurityContext::system(),
+                CreatePageInput {
+                    translations: vec![translation("Old title")],
+                    channel_slugs: Some(vec!["web".into()]),
+                    template: None,
+                    body: None,
+                    publish: false,
+                },
+            )
+            .await?;
+        let published = pages
+            .publish_non_builder_if_current(
+                tenant_id,
+                SecurityContext::system(),
+                draft.id,
+                Some(draft.version),
+            )
+            .await?;
+
+        let select = apply_public_page_channel_filter(
+            page::Entity::find()
+                .filter(page::Column::TenantId.eq(tenant_id))
+                .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published))),
+            tenant_id,
+            Some("web"),
+        );
+        let snapshot = begin_page_read_snapshot(&reader).await?;
+        assert_eq!(select.clone().count(&snapshot).await?, 1);
+        pages
+            .patch_metadata(
+                tenant_id,
+                SecurityContext::system(),
+                published.id,
+                PatchPageMetadataInput {
+                    expected_version: published.version,
+                    translations: Some(vec![translation("New title")]),
+                    channel_slugs: Some(vec!["mobile".into()]),
+                    template: None,
+                },
+            )
+            .await?;
+
+        let (items, total) =
+            PageService::page_list_from_snapshot(&snapshot, tenant_id, select, "en", None, 1, 1)
+                .await?;
+        assert_eq!(total, 1);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, published.id);
+        assert_eq!(items[0].version, published.version);
+        assert_eq!(items[0].title.as_deref(), Some("Old title"));
+        assert_eq!(items[0].channel_slugs, ["web"]);
+        snapshot.commit().await?;
+
+        let lists = PageService::new(reader, mock_transactional_event_bus());
+        let filter = ListPagesFilter {
+            locale: Some("en".into()),
+            page: 1,
+            per_page: 1,
+            ..Default::default()
+        };
+        let (items, total) = lists
+            .list_public_visible(tenant_id, filter.clone(), Some("web"))
+            .await?;
+        assert_eq!(total, 0);
+        assert!(items.is_empty());
+        let (items, total) = lists
+            .list_public_visible(tenant_id, filter, Some("mobile"))
+            .await?;
+        assert_eq!(total, 1);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title.as_deref(), Some("New title"));
+        assert_eq!(items[0].channel_slugs, ["mobile"]);
+        drop(lists);
+        drop(pages);
+        std::fs::remove_file(path)?;
+        Ok(())
     }
 }
