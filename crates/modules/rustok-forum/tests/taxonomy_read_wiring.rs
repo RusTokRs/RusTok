@@ -478,6 +478,85 @@ async fn provider_failure_after_policy_write_uses_same_transaction_and_rolls_bac
     // No outbox table exists: the failed write cannot reach success invalidation publication.
 }
 
+#[tokio::test]
+async fn category_subscriptions_use_inherited_provider_policy_for_reads_and_writes() {
+    let port = TestTaxonomy::new();
+    let (db, _) = fixture(&port, true).await;
+    let user = Uuid::new_v4();
+    let security = rustok_core::SecurityContext::from_permission_snapshot(
+        Some(user),
+        &[Permission::FORUM_CATEGORIES_READ],
+    );
+    let context = rustok_api::PortContext::new(
+        port.tenant.to_string(),
+        rustok_api::PortActor::user(user.to_string()),
+        "en",
+        "category-subscription",
+    );
+    let reads = rustok_forum::SubscriptionService::new(db.clone())
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let mut transactional = port.clone();
+    transactional.require_transaction = true;
+    let writes = rustok_forum::SubscriptionService::new(db.clone())
+        .with_taxonomy_port(Arc::new(transactional.clone()));
+
+    // A clear of a missing subscription must remain a no-op.
+    writes.clear_category_subscription(
+        port.tenant, port.category, security.clone(), context.clone(),
+    ).await.unwrap();
+    let initial = reads.get_category_subscription(
+        port.tenant, port.category, security.clone(), context.clone(),
+    ).await.unwrap();
+    assert_eq!(initial.revision, 0);
+
+    writes.set_category_subscription(
+        port.tenant, port.category, security.clone(), context.clone(),
+    ).await.unwrap();
+
+    forum_category_audience_policy::ActiveModel {
+        tenant_id: Set(port.tenant),
+        category_id: Set(port.parent),
+        minimum_trust_level: Set(None),
+        updated_at: Set(chrono::Utc::now().into()),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    forum_category_audience_user::ActiveModel {
+        tenant_id: Set(port.tenant),
+        category_id: Set(port.parent),
+        user_id: Set(Uuid::new_v4()),
+        effect: Set(forum_category_audience_user::ForumCategoryAudienceUserEffect::Allow),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        reads.get_category_subscription(port.tenant, port.category, security.clone(), context.clone()).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(matches!(
+        writes.set_category_subscription(port.tenant, port.category, security.clone(), context.clone()).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(matches!(
+        writes.clear_category_subscription(port.tenant, port.category, security.clone(), context.clone()).await,
+        Err(ForumError::CategoryNotFound(id)) if id == port.category
+    ));
+    assert!(writes.category_subscription_flags(port.tenant, &[port.category], Some(user))
+        .await.unwrap()[&port.category]);
+
+    transactional.calls.lock().unwrap().clear();
+    transactional.fail_at = Some("parents");
+    let failing = rustok_forum::SubscriptionService::new(db)
+        .with_taxonomy_port(Arc::new(transactional));
+    assert!(matches!(
+        failing.clear_category_subscription(port.tenant, port.category, security, context).await,
+        Err(ForumError::CapabilityFailure { .. })
+    ));
+}
+
 #[path = "support/taxonomy_topic_reads.rs"]
 mod topic_reads;
 

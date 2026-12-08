@@ -277,6 +277,11 @@ See the canonical settings contract in
   weakening inheritance or panicking. Storefront selection keeps list-only
   admission through metadata loading, while ordinary selected reads still require
   read permission; no caller permissions are synthesized.
+  Category subscription reads, set/update and clear use the selected Taxonomy
+  hierarchy, including inherited audience restrictions. Writes evaluate that
+  policy in the writer transaction; a clear with no row is an authorized no-op
+  and never creates an explicit subscription. The external host facts fence
+  remains outside this transaction. Consumer regressions are authored, unrun.
   **Host adapter source implemented:** `apps/server/src/services/forum_taxonomy.rs`
   delegates to Taxonomy owner APIs and is registered before capability snapshots
   only when both modules are selected in the distribution registry. All reads

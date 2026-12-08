@@ -56,36 +56,24 @@ impl SubscriptionService {
         security: SecurityContext,
         context: PortContext,
     ) -> ForumResult<()> {
-        enforce_scope(&security, Resource::ForumCategories, Action::Read)?;
-        let user_id = require_authenticated_user(&security)?;
-        // Even a no-op clear must not reveal whether an inaccessible category exists.
-        self.require_category_visible(tenant_id, category_id, &security, context.clone())
-            .await?;
-        let existing = self
-            .find_category_subscription(tenant_id, category_id, user_id)
-            .await?;
-        if existing.is_some() {
-            self.update_category_subscription(
-                tenant_id,
-                category_id,
-                security,
-                context,
-                UpdateForumSubscriptionInput {
-                    level: ForumSubscriptionLevel::Normal,
-                    notify_mentions: None,
-                    notify_replies: None,
-                    notify_new_topics: None,
-                    digest_mode: None,
-                    // Blind clear: do not pin the revision observed
-                    // outside the transaction. The writer re-reads the
-                    // row under the subscription scope lock and CASes
-                    // against that revision, so a concurrent update does
-                    // not make an unsubscribe fail.
-                    expected_revision: None,
-                },
-            )
-            .await?;
-        }
+        // Keep the existing category audience requirement, even for a no-op,
+        // and decide whether a subscription exists only under the writer lock.
+        self.write_category_subscription(
+            tenant_id,
+            category_id,
+            security,
+            context,
+            UpdateForumSubscriptionInput {
+                level: ForumSubscriptionLevel::Normal,
+                notify_mentions: None,
+                notify_replies: None,
+                notify_new_topics: None,
+                digest_mode: None,
+                expected_revision: None,
+            },
+            true,
+        )
+        .await?;
         Ok(())
     }
 
@@ -138,6 +126,19 @@ impl SubscriptionService {
         context: PortContext,
         input: UpdateForumSubscriptionInput,
     ) -> ForumResult<ForumSubscriptionResponse> {
+        self.write_category_subscription(tenant_id, category_id, security, context, input, false)
+            .await
+    }
+
+    async fn write_category_subscription(
+        &self,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        security: SecurityContext,
+        context: PortContext,
+        input: UpdateForumSubscriptionInput,
+        clear_only: bool,
+    ) -> ForumResult<ForumSubscriptionResponse> {
         if tenant_id.is_nil() {
             return Err(ForumError::Validation(
                 "Tenant ID must not be nil".to_string(),
@@ -153,8 +154,17 @@ impl SubscriptionService {
         let preferences = resolve_preferences(&input)?;
         let txn = self.db.begin().await?;
         crate::services::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
-        self.require_category_visible(tenant_id, category_id, &security, context)
-            .await?;
+        let viewer = ForumCategoryAudienceViewer::authenticated(security, context)?;
+        if !ForumCategoryAudienceVisibilityService::new(
+            self.db.clone(),
+            self.audience_facts.clone(),
+        )
+        .with_taxonomy_port(self.taxonomy_port.clone())
+        .is_authenticated_category_visible_in_tx(&txn, tenant_id, category_id, &viewer)
+        .await?
+        {
+            return Err(ForumError::CategoryNotFound(category_id));
+        }
         let existing = forum_category_subscription::Entity::find()
             .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
             .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
@@ -197,6 +207,15 @@ impl SubscriptionService {
                             "Forum category subscription disappeared during update".to_string(),
                         )
                     })?
+            }
+            None if clear_only => {
+                txn.commit().await?;
+                return Ok(implicit_response(
+                    tenant_id,
+                    ForumSubscriptionTargetType::Category,
+                    category_id,
+                    user_id,
+                ));
             }
             None => {
                 validate_new_revision(input.expected_revision)?;
@@ -276,6 +295,7 @@ impl SubscriptionService {
             self.db.clone(),
             self.audience_facts.clone(),
         )
+        .with_taxonomy_port(self.taxonomy_port.clone())
         .is_category_visible(tenant_id, category_id, &viewer)
         .await?
         {
