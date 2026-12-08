@@ -59,8 +59,7 @@ test('site languages survive reload and gate published Product translations', as
   await expect(page).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
   await page.goto('/admin/modules/tenant');
   const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Site languages', exact: true }) });
-  const localeRow = (code: string) => panel.getByRole('listitem')
-    .filter({ has: page.getByText(new RegExp(` · ${code}$`)) });
+  const localeRow = (code: string) => panel.locator(`[data-site-locale="${code}"]`);
   const rowButton = (code: string, name: string) => localeRow(code).getByRole('button', { name, exact: true });
   const codeField = panel.getByRole('textbox', { name: 'Language code', exact: true });
   const nameField = panel.getByRole('textbox', { name: 'Name', exact: true });

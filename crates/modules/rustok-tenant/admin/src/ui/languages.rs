@@ -78,10 +78,10 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                             let row_edit = edit_language.clone();
                             let row_make_default = make_default.clone();
                             view! {
-                                <li class="flex flex-wrap items-center gap-3">
+                                <li class="flex flex-wrap items-center gap-3" data-site-locale=language.locale.clone()>
                                     <span>{format!("{} · {}", language.native_name, language.locale)}</span>
-                                    {language.is_default.then(|| primary.clone())}
-                                    {(!language.is_enabled).then(|| disabled.clone())}
+                                    {language.is_default.then(|| view! { <span>{primary.clone()}</span> })}
+                                    {(!language.is_enabled).then(|| view! { <span>{disabled.clone()}</span> })}
                                     {can_manage.then(|| view! {
                                         <Button
                                             disabled=busy

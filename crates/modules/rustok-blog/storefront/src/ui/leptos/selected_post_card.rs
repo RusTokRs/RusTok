@@ -104,6 +104,14 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
         comments_page,
     };
     let serialized_discussion = serde_json::to_string(&discussion).unwrap_or_default();
+    // The host mounts the interactive island in the browser. Server rendering
+    // must not allocate the composer's thread-local action on a Tokio worker.
+    #[cfg(feature = "ssr")]
+    let discussion_view = view! {
+        <crate::ui::comments_list::PublicCommentsList comments=discussion.comments comments_page />
+    };
+    #[cfg(not(feature = "ssr"))]
+    let discussion_view = view! { <crate::ui::comment::BlogDiscussion props=discussion /> };
 
     view! {
         <article class="rounded-2xl border border-border bg-background p-6">
@@ -260,7 +268,7 @@ pub(super) fn SelectedPostCard(post: Option<BlogPostDetail>, comments_page: u64)
                 ().into_any()
             }}
             <div data-blog-comment-island="true" data-discussion=serialized_discussion>
-                <crate::ui::comment::BlogDiscussion props=discussion />
+                {discussion_view}
             </div>
         </article>
     }

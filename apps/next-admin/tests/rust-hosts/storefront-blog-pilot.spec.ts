@@ -58,7 +58,7 @@ test('published Blog block shows the same articles and category names in EN, RU 
   };
   if (!tenant.siteLanguageSelection.enabledLanguages.some(({ locale }) => locale === 'fr')) {
     await openLanguageSettings();
-    const restore = panel.getByRole('listitem').filter({ has: page.getByText(/ · fr$/) }).getByRole('button', { name: 'Enable', exact: true });
+    const restore = panel.locator('[data-site-locale="fr"]').getByRole('button', { name: 'Enable', exact: true });
     if (await restore.isVisible()) {
       await restore.click();
     } else {
@@ -157,7 +157,7 @@ test('published Blog block shows the same articles and category names in EN, RU 
   await test.step('keep English only and verify the whole shared storefront header loses its language menu', async () => {
     await openLanguageSettings();
     for (const locale of ['ru', 'fr'] as const) {
-      const row = panel.getByRole('listitem').filter({ has: page.getByText(new RegExp(` · ${locale}$`)) });
+      const row = panel.locator(`[data-site-locale="${locale}"]`);
       await row.getByRole('button', { name: 'Disable', exact: true }).click();
       await expect(row.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
     }
