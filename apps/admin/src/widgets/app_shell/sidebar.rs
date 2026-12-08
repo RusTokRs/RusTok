@@ -7,7 +7,7 @@ use crate::app::modules::{AdminSlot, components_for_slot, module_navigation_entr
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::{
-    NavChild, build_module_nav_groups, can_inspect_rbac, href_is_active, module_group_icon,
+    ModuleNavAudience, NavChild, build_module_nav_groups, href_is_active, module_group_icon,
 };
 
 #[component]
@@ -17,17 +17,24 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let tenant = use_tenant();
     let enabled_modules = use_enabled_modules();
 
+    let nav_audience = Signal::derive(move || {
+        current_user.with(|user| match user {
+            Some(user) => ModuleNavAudience::new(&user.role, &user.permissions),
+            None => ModuleNavAudience::new("", &[]),
+        })
+    });
     let module_nav_groups = Signal::derive(move || {
-        let mut enabled = enabled_modules.get();
-        // RBAC has its own permission-gated navigation entry below.
-        enabled.remove("rbac");
-        build_module_nav_groups(
-            module_navigation_entries(),
-            &enabled,
-            i18n.current().as_str(),
-            i18n.translate("app.nav.overview").as_ref(),
-            i18n.translate("app.nav.settings").as_ref(),
-        )
+        let enabled = enabled_modules.get();
+        nav_audience.with(|audience| {
+            build_module_nav_groups(
+                module_navigation_entries(),
+                &enabled,
+                audience,
+                i18n.current().as_str(),
+                i18n.translate("app.nav.overview").as_ref(),
+                i18n.translate("app.nav.settings").as_ref(),
+            )
+        })
     });
 
     view! {
@@ -77,12 +84,7 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                 <NavLink sidebar_open=sidebar_open href="/dashboard" icon="grid" label=move || i18n.translate("app.nav.dashboard").to_string() />
 
                 {move || {
-                    let role = current_user
-                        .get()
-                        .map(|u| u.role.to_uppercase())
-                        .unwrap_or_default();
-                    let is_admin = role == "ADMIN" || role == "SUPER_ADMIN";
-                    if !is_admin {
+                    if !nav_audience.with(ModuleNavAudience::is_admin) {
                         return ().into_any();
                     }
 
@@ -113,7 +115,6 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                 let enabled = enabled_modules.get();
                                 let links: Vec<_> = [
                                     ("mcp", "/mcp", "app.nav.mcp"),
-                                    ("email", "/email", "app.nav.email"),
                                 ]
                                 .into_iter()
                                 .filter(|(slug, _, _)| enabled.contains(*slug))
@@ -135,42 +136,6 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                 }.into_any()
                             }}
 
-                            <Show when=move || !module_nav_groups.get().is_empty()>
-                                <div class="pt-3">
-                                    <Show when=move || sidebar_open.get()>
-                                        <NavGroupLabel label=move || i18n.translate("app.nav.modulePlugins").to_string() />
-                                    </Show>
-                                    {move || {
-                                        module_nav_groups
-                                            .get()
-                                            .into_iter()
-                                            .map(|group| {
-                                                let label = module_group_label(group.key);
-                                                view! {
-                                                    <Show when=move || sidebar_open.get()>
-                                                        <NavGroupLabel label=label.clone() />
-                                                    </Show>
-                                                    <div class="space-y-1">
-                                                        {group.items
-                                                            .into_iter()
-                                                            .map(|item| {
-                                                                view! {
-                                                                    <NavContainer
-                                                                        sidebar_open=sidebar_open
-                                                                        label=item.label
-                                                                        icon=module_group_icon(group.key)
-                                                                        children=item.children
-                                                                    />
-                                                                }
-                                                            })
-                                                            .collect_view()}
-                                                    </div>
-                                                }
-                                            })
-                                            .collect_view()
-                                    }}
-                                </div>
-                            </Show>
                             {move || {
                                 let enabled = enabled_modules.get();
                                 components_for_slot(AdminSlot::NavItem, Some(&enabled))
@@ -183,11 +148,41 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                     .into_any()
                 }}
 
-                <Show when=move || {
-                    enabled_modules.get().contains("rbac")
-                        && current_user.get().is_some_and(|user| can_inspect_rbac(&user.permissions))
-                }>
-                    <NavLink sidebar_open=sidebar_open href="/modules/rbac" icon="users" label="RBAC" />
+                <Show when=move || !module_nav_groups.get().is_empty()>
+                    <div class="pt-3">
+                        <Show when=move || sidebar_open.get()>
+                            <NavGroupLabel label=move || i18n.translate("app.nav.modulePlugins").to_string() />
+                        </Show>
+                        {move || {
+                            module_nav_groups
+                                .get()
+                                .into_iter()
+                                .map(|group| {
+                                    let label = module_group_label(group.key);
+                                    view! {
+                                        <Show when=move || sidebar_open.get()>
+                                            <NavGroupLabel label=label.clone() />
+                                        </Show>
+                                        <div class="space-y-1">
+                                            {group.items
+                                                .into_iter()
+                                                .map(|item| {
+                                                    view! {
+                                                        <NavContainer
+                                                            sidebar_open=sidebar_open
+                                                            label=item.label
+                                                            icon=module_group_icon(group.key)
+                                                            children=item.children
+                                                        />
+                                                    }
+                                                })
+                                                .collect_view()}
+                                        </div>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </div>
                 </Show>
 
                 <div class="pt-3">

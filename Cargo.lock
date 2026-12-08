@@ -14250,6 +14250,7 @@ dependencies = [
  "rustok-core",
  "rustok-customer-admin",
  "rustok-deal-admin",
+ "rustok-email-admin",
  "rustok-events-admin",
  "rustok-finance-admin",
  "rustok-forms-admin",
@@ -14259,7 +14260,6 @@ dependencies = [
  "rustok-grid",
  "rustok-grid-leptos",
  "rustok-groups-admin",
- "rustok-iggy-connector-admin",
  "rustok-index-admin",
  "rustok-installer",
  "rustok-inventory-admin",
@@ -15922,6 +15922,25 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-email-admin"
+version = "0.1.0"
+dependencies = [
+ "leptos",
+ "leptos_axum",
+ "rustok-api",
+ "rustok-auth-ui",
+ "rustok-email",
+ "rustok-graphql",
+ "rustok-ui-core",
+ "rustok-ui-i18n",
+ "rustok-ui-leptos",
+ "rustok-ui-transport",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

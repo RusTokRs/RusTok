@@ -287,6 +287,11 @@ Additional sections are allowed, but this minimum must be preserved.
 - If a UI sub-crate is declared in the manifest, its `Cargo.toml` actually exists and the version matches the main module version.
 - `[provides.admin_ui]` requires not only `leptos_crate`, but also non-empty `route_segment`, `nav_label` and `[provides.admin_ui.i18n]` with `default_locale`, `supported_locales`, `leptos_locales_path`.
 - `[provides.admin_ui].nav_group` and `nav_order` are optional navigation metadata for the host sidebar. If not specified, `apps/admin` uses standard groups `Content`, `Commerce`, `Runtime`, `Governance`, `Automation`, `Other`.
+- `[provides.admin_ui].nav_permissions_any` optionally declares the effective
+  permission keys that admit the Leptos menu entry instead of the default
+  administrator role. Empty lists or invalid keys hide the entry. The owner
+  must also be enabled for the tenant. This is a navigation hint; the module
+  route and transport still enforce their own authorization.
 - `[[provides.admin_ui.child_pages]]` is canonical metadata for nested admin navigation: each item declares `subpath`, `title`, `nav_label` and is mounted under `/modules/:route_segment/:subpath`.
 - `[[provides.admin_ui.components]]` with `slot = "nav_item"` registers an
   additional no-prop sidebar component exported by the module's Leptos UI

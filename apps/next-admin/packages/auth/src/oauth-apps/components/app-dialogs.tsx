@@ -1,6 +1,6 @@
 'use client';
 
-import type { OAuthAppSession } from '@/shared/api/oauth-apps';
+import type { OAuthAppSession } from '../api';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -10,13 +10,13 @@ import {
   ManualAppType,
   OAuthApp,
   UpdateOAuthAppInput
-} from '@/entities/oauth-app';
+} from '../model';
 import {
   createOAuthApp,
   revokeOAuthApp,
   rotateOAuthAppSecret,
   updateOAuthApp
-} from '@/shared/api/oauth-apps';
+} from '../api';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
   Dialog,

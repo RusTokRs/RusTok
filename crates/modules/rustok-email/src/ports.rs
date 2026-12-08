@@ -357,3 +357,27 @@ mod tests {
         assert_eq!(error.kind, PortErrorKind::Validation);
     }
 }
+
+/// Platform Settings owner contract for the Email admin adapters. Results must
+/// contain only the settings projection approved for operator display.
+#[derive(Clone)]
+pub struct EmailAdminSettingsSnapshot {
+    pub settings: serde_json::Value,
+    pub schema_version: i32,
+}
+
+#[async_trait]
+pub trait EmailAdminSettings: Send + Sync {
+    async fn read(&self, tenant_id: uuid::Uuid) -> Result<EmailAdminSettingsSnapshot, PortError>;
+
+    async fn write(
+        &self,
+        tenant_id: uuid::Uuid,
+        actor_id: uuid::Uuid,
+        settings: serde_json::Value,
+        expected_schema_version: i32,
+    ) -> Result<EmailAdminSettingsSnapshot, PortError>;
+}
+
+#[derive(Clone)]
+pub struct SharedEmailAdminSettings(pub std::sync::Arc<dyn EmailAdminSettings>);

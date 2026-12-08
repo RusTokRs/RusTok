@@ -24,6 +24,8 @@
       "@rustok/pages-admin": ["./packages/pages/src/index.ts"],
       "@rustok/seo-admin": ["./packages/seo/src/index.ts"],
       "@rustok/seo-admin/register": ["./packages/seo/src/register.ts"],
+      "@rustok/auth-admin": ["./packages/auth/src/index.ts"],
+      "@rustok/auth-admin/register": ["./packages/auth/src/register.ts"],
       "@/shared/*": ["./src/shared/*"],
       "@/entities/*": ["./src/entities/*"],
       "@/widgets/*": ["./src/widgets/*"],

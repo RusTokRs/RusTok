@@ -21,7 +21,6 @@ Host-owned features use explicit model/transport boundaries:
 - `features/installer/model.rs` and `features/installer/transport/`;
 - `features/cache/model.rs` and `features/cache/transport/`;
 - `features/dashboard/model.rs` and `features/dashboard/transport/`;
-- `features/email/model.rs` and `features/email/transport/`;
 - `features/modules/transport/` for module control-plane transport.
 
 Pages and components call public transport facades only. Raw GraphQL, REST and
@@ -69,10 +68,9 @@ owner decision.
 The shell consumes module-owned page descriptors and the `nav_item` slot
 from the generated registry. Both follow the current effective module policy;
 changing a tenant toggle does not require rebuilding the host. Adding a new
-native UI package does require composing it into the build. Existing
-host-mounted Email settings and MCP routes are not a template for custom
-modules and retain their own guarded links until their surface composition
-can use the registry.
+native UI package does require composing it into the build. The Email owner package now registers its settings page. MCP remains a direct
+host-mounted capability route rather than a tenant module declaration. Auth
+account navigation and its public entry routes still use host-specific mounts.
 
 Installed static-module reads use `rustok_api::StaticInstalledModuleView`. The
 server injects `SharedStaticInstalledModuleReader` into the host runtime;

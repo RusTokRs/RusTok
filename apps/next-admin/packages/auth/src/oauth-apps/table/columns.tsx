@@ -5,7 +5,7 @@ import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import { DataTableColumnHeader } from '@/widgets/data-table/data-table-column-header';
-import { OAuthApp, OAuthAppTypeBadge } from '@/entities/oauth-app';
+import { OAuthApp, OAuthAppTypeBadge } from '../model';
 
 export const APP_TYPE_OPTIONS = [
   { label: 'Public', value: 'PUBLIC' },

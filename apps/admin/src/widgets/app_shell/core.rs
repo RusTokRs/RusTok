@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use rustok_api::{Permission, has_any_effective_permission};
+
 use crate::app::modules::{GeneratedModuleNavigationEntry, module_navigation_label};
 pub(super) use rustok_ui_core::navigation::{
     UiChildPageEntry, UiNavChild as NavChild, UiNavGroup as ModuleNavGroup, UiNavigationEntry,
@@ -9,12 +11,14 @@ pub(super) use rustok_ui_core::navigation::{
 pub(super) fn build_module_nav_groups(
     entries: &[GeneratedModuleNavigationEntry],
     enabled_modules: &HashSet<String>,
+    audience: &ModuleNavAudience,
     locale: &str,
     overview_label: &str,
     settings_label: &str,
 ) -> Vec<ModuleNavGroup> {
     let ffa_entries: Vec<UiNavigationEntry> = entries
         .iter()
+        .filter(|entry| audience.can_see(entry.nav_permissions_any))
         .map(|entry| UiNavigationEntry {
             module_slug: entry.module_slug.to_string(),
             route_segment: entry.route_segment.to_string(),
@@ -46,18 +50,40 @@ pub(super) fn build_module_nav_groups(
     )
 }
 
-/// UX hint only: the native RBAC endpoint rechecks direct principal and
-/// tenant admission. Use typed permission semantics, including manage.
-pub(super) fn can_inspect_rbac(permission_keys: &[String]) -> bool {
-    use rustok_api::{Permission, has_any_effective_permission};
-    let permissions: Vec<Permission> = permission_keys
-        .iter()
-        .filter_map(|key| key.parse().ok())
-        .collect();
-    has_any_effective_permission(
-        &permissions,
-        &[Permission::SETTINGS_READ, Permission::USERS_READ],
-    )
+/// Sidebar visibility is a UX hint. The route/owner still enforces authority.
+pub(super) struct ModuleNavAudience {
+    admin: bool,
+    permissions: Vec<Permission>,
+}
+
+impl ModuleNavAudience {
+    pub(super) fn new(role: &str, permission_keys: &[String]) -> Self {
+        Self {
+            admin: role.eq_ignore_ascii_case("admin") || role.eq_ignore_ascii_case("super_admin"),
+            permissions: permission_keys
+                .iter()
+                .filter_map(|key| key.parse().ok())
+                .collect(),
+        }
+    }
+
+    pub(super) fn is_admin(&self) -> bool {
+        self.admin
+    }
+
+    fn can_see(&self, required_keys: Option<&[&str]>) -> bool {
+        let Some(required_keys) = required_keys else {
+            return self.admin;
+        };
+        let Ok(required) = required_keys
+            .iter()
+            .map(|key| key.parse::<Permission>())
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return false;
+        };
+        has_any_effective_permission(&self.permissions, &required)
+    }
 }
 
 pub(super) fn href_is_active(path: &str, module_query: Option<&str>, href: &str) -> bool {
@@ -82,20 +108,24 @@ mod tests {
     use super::{build_module_nav_groups, href_is_active, module_group_icon};
 
     #[test]
-    fn rbac_navigation_uses_effective_permissions_not_role_names() {
+    fn module_navigation_uses_declared_effective_permissions_not_role_names() {
+        let access = Some(&["settings:read", "users:read"][..]);
         for key in [
             "users:read",
             "settings:read",
             "users:manage",
             "settings:manage",
         ] {
-            assert!(super::can_inspect_rbac(&[key.to_string()]));
+            let manager = super::ModuleNavAudience::new("manager", &[key.to_owned()]);
+            assert!(manager.can_see(access));
+            assert!(!manager.can_see(None));
         }
-        assert!(!super::can_inspect_rbac(&[]));
-        assert!(!super::can_inspect_rbac(&[
-            "admin".to_string(),
-            "posts:manage".to_string()
-        ]));
+
+        let admin = super::ModuleNavAudience::new("ADMIN", &["posts:manage".into()]);
+        assert!(admin.can_see(None));
+        assert!(!admin.can_see(access));
+        assert!(!admin.can_see(Some(&[])));
+        assert!(!admin.can_see(Some(&["posts:manage", "invalid"])));
     }
 
     #[test]
@@ -121,12 +151,20 @@ mod tests {
             nav_label: "Sample Scaffold",
             nav_group: "Other",
             nav_order: 10,
+            nav_permissions_any: None,
             has_settings: false,
             child_pages: &[],
         }];
         let mut enabled = HashSet::from(["sample-scaffold".to_owned()]);
         let groups = |enabled: &HashSet<String>| {
-            build_module_nav_groups(&entries, enabled, "en", "Overview", "Settings")
+            build_module_nav_groups(
+                &entries,
+                enabled,
+                &super::ModuleNavAudience::new("admin", &[]),
+                "en",
+                "Overview",
+                "Settings",
+            )
         };
 
         assert!(groups(&enabled).is_empty());
@@ -138,6 +176,39 @@ mod tests {
         );
         enabled.remove("sample_scaffold");
         assert!(groups(&enabled).is_empty());
+    }
+
+    #[test]
+    fn real_owner_manifests_generate_the_right_navigation() {
+        let entries = crate::app::modules::module_navigation_entries();
+        let show = |enabled: &HashSet<String>, role, permissions: &[String]| {
+            let groups = build_module_nav_groups(
+                entries,
+                enabled,
+                &super::ModuleNavAudience::new(role, permissions),
+                "en",
+                "Overview",
+                "Settings",
+            );
+            groups
+                .into_iter()
+                .flat_map(|group| group.items)
+                .flat_map(|item| item.children)
+                .map(|child| child.href)
+                .collect::<Vec<_>>()
+        };
+        let enabled = HashSet::from(["email".into(), "events".into(), "rbac".into()]);
+        let rbac_permission = ["users:read".into()];
+        assert_eq!(
+            show(&enabled, "manager", &rbac_permission),
+            ["/modules/rbac"]
+        );
+        assert!(show(&HashSet::new(), "manager", &rbac_permission).is_empty());
+        let admin = show(&enabled, "admin", &[]);
+        assert!(admin.iter().any(|link| link == "/modules/email"));
+        assert!(admin.iter().any(|link| link == "/modules/events/connector"));
+        assert!(!admin.iter().any(|link| link == "/modules/iggy-connector"));
+        assert!(!admin.iter().any(|link| link == "/modules/rbac"));
     }
 
     #[test]
@@ -154,6 +225,7 @@ mod tests {
                 nav_label: "Pricing",
                 nav_group: "Commerce",
                 nav_order: 20,
+                nav_permissions_any: None,
                 has_settings: false,
                 child_pages: &[],
             },
@@ -163,6 +235,7 @@ mod tests {
                 nav_label: "Blog",
                 nav_group: "Content",
                 nav_order: 10,
+                nav_permissions_any: None,
                 has_settings: true,
                 child_pages: BLOG_CHILDREN,
             },
@@ -172,13 +245,21 @@ mod tests {
                 nav_label: "Workflow",
                 nav_group: "Automation",
                 nav_order: 30,
+                nav_permissions_any: None,
                 has_settings: false,
                 child_pages: &[],
             },
         ];
 
         let enabled = HashSet::from(["pricing".to_string(), "blog".to_string()]);
-        let groups = build_module_nav_groups(ENTRIES, &enabled, "en", "Overview", "Settings");
+        let groups = build_module_nav_groups(
+            ENTRIES,
+            &enabled,
+            &super::ModuleNavAudience::new("admin", &[]),
+            "en",
+            "Overview",
+            "Settings",
+        );
 
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].key, "Content");

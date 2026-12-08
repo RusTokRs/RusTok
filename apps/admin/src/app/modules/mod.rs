@@ -24,6 +24,7 @@ pub struct GeneratedModuleNavigationEntry {
     pub nav_label: &'static str,
     pub nav_group: &'static str,
     pub nav_order: usize,
+    pub nav_permissions_any: Option<&'static [&'static str]>,
     pub has_settings: bool,
     pub child_pages: &'static [AdminChildPageRegistration],
 }

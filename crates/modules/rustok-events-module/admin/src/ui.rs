@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 
-use rustok_iggy_connector_admin::IggyConnectorSettings;
+use rustok_iggy_connector_admin::{IggyConnectorAdmin, IggyConnectorSettings};
 use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
@@ -30,6 +30,16 @@ where
 
 #[component]
 pub fn EventsAdmin() -> impl IntoView {
+    let route = use_context::<UiRouteContext>().unwrap_or_default();
+    if route.subpath_matches("connector") {
+        view! { <IggyConnectorAdmin /> }.into_any()
+    } else {
+        view! { <EventsDeliveryAdmin /> }.into_any()
+    }
+}
+
+#[component]
+fn EventsDeliveryAdmin() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let configuration = loaded_resource(

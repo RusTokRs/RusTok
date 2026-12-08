@@ -252,6 +252,8 @@ pub struct ModuleUiProvides {
     pub nav_group: Option<String>,
     #[serde(default)]
     pub nav_order: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nav_permissions_any: Option<Vec<String>>,
     #[serde(default)]
     pub slot: Option<String>,
     #[serde(default)]

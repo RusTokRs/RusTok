@@ -97,6 +97,9 @@
       "@rustok/ui-grid/*": [
         "../../packages/rustok-ui-grid/src/*"
       ],
+      "@rustok/search-frontend/register": [
+        "./packages/search/src/register.ts"
+      ],
       "@rustok/search-frontend": [
         "./packages/search/src/index.tsx"
       ],

@@ -66,6 +66,7 @@ members = [
     "crates/modules/rustok-outbox/admin",
     "crates/modules/rustok-events-module",
     "crates/modules/rustok-events-module/admin",
+    "crates/modules/rustok-email/admin",
     "crates/modules/rustok-iggy-connector/admin",
     "crates/modules/rustok-messenger/admin",
     "crates/modules/rustok-messenger/storefront",

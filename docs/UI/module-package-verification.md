@@ -16,6 +16,33 @@ For the architectural context, see
 
 ---
 
+## Module-owned navigation inventory
+
+A UI audit must distinguish registering and rendering. The owner package
+defines links and screens. Hosts may mount routes, inject request context,
+compose multiple owners, and render their registered links. A successful
+registration is not browser or transport-parity evidence.
+
+The 2026-12-08 source pass compared the selected `modules.toml` manifests,
+the four host registries, the Next.js package entrypoints, and the remaining
+host-local feature and route adapters. The structural verifier covered
+all 65 selected native path modules, comparing before-and-after findings.
+The broad verifier still reports pre-existing layout and parity findings;
+this pass introduces no additional diagnostics.
+
+| Surface | Boundary and work still open |
+| --- | --- |
+| Leptos Admin | Manifest-owned native pages use the generated registry. Email settings now register from Email; RBAC declares its permission audience without a host exception; Events mounts the Iggy-owned component under its own lifecycle. MCP still has a host route and guard but no selected tenant-module manifest. Do not infer MCP enablement from the presence of its UI. |
+| Next.js Admin | Module groups are registered by packages and filtered by effective slug; package presence alone does not imply a route or link. Auth now owns its login, account, user and OAuth workspaces and links; the host keeps session infrastructure. Product still assembles independent Brand, Bundles and Relations screens in its package. The missing Next surfaces for Leptos-only modules are not certified by this pass. |
+| Leptos storefront | The generated registry mounts declared pages and slots. Comments and Reactions are support packages, so they do not add standalone menu entries; their consuming surfaces own the composition. Host header, locale and checkout composition are not independent module UI. |
+| Next.js storefront | Registered storefront sections are filtered by module availability; route-only packages need not add a menu entry. Search registers its own home-slot identity and accepts the host's cross-owner Search/Product composition. Brand, Pricing and Product also have host route adapters; inspect their responsibilities before moving transport or cross-owner orchestration into a package. |
+
+Verify a completed owner migration through both hosts where a counterpart is
+advertised: enabled and authorized, disabled, denied, and switched tenant.
+For a headless or support-only module, verify that no standalone menu item is
+created. A package discovered in the source tree is not evidence that its
+route is mounted in the deployed composition.
+
 ## Minimum Checks for Any Module UI Change
 
 Run in this order:

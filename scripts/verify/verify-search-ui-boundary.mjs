@@ -605,7 +605,13 @@ function assertSearchUiCatalogTransportContract() {
   }
   assertNotContains(nextStorefrontSearchFeature, '|| "en"', `${nextStorefrontSearchFeaturePath}: Next storefront host composition must not invent a locale fallback`);
   assertNotContains(nextStorefrontSearchFeature, "catalogCategories(", `${nextStorefrontSearchFeaturePath}: Next storefront host composition must use product-owned metadata helper`);
-  assertContains(nextStorefrontModules, "@/features/search", `${nextStorefrontModulesPath}: Next storefront host must register search feature composition`);
+  const nextSearchRegistrationPath = "apps/next-frontend/packages/search/src/register.ts";
+  const nextSearchRegistration = readRepo(nextSearchRegistrationPath);
+  for (const marker of ["registerStorefrontModule", "moduleSlug: 'search'", "slot: 'home:afterHero'"]) {
+    assertContains(nextSearchRegistration, marker, `${nextSearchRegistrationPath}: Search must own ${marker}`);
+  }
+  assertContains(nextStorefrontModules, "@rustok/search-frontend/register", `${nextStorefrontModulesPath}: host must import the Search owner registration`);
+  assertContains(nextStorefrontModules, "registerSearchHomeSection(SearchSection)", `${nextStorefrontModulesPath}: host must supply only the cross-owner Search composition`);
   for (const marker of [
     "getStorefrontTenantSlug",
     "fetchEnabledModules(tenantSlug)",

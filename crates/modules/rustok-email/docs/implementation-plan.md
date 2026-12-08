@@ -2,7 +2,7 @@
 
 ## Current state
 
-`rustok-email` is a capability-only core module. It owns SMTP delivery,
+`rustok-email` is a core module with owner-owned Email admin UI. It owns SMTP delivery,
 template rendering, typed delivery requests and receipts, and the
 `EmailDeliveryPort`; authorization remains with the calling module or host.
 The disabled-provider path returns a typed noop receipt, and the published port
@@ -25,9 +25,9 @@ on one SHA, so they do not count as a completed release fix.
 
 ## FFA/FBA status block
 
-- FFA status: `not_started`
+- FFA status: `in_progress`
 - FBA status: `transport_verified`
-- Structural shape: `no_ui_boundary`
+- Structural shape: `core_transport_ui`
 - FBA provider contract: `EmailDeliveryPort` / `email.delivery.v1` in
   `crates/modules/rustok-email/contracts/email-fba-registry.json`.
 - Runtime and fallback evidence:

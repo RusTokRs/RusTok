@@ -5,9 +5,21 @@ version = "0.1.0"
 description = "SMTP transport, email templates, delivery lifecycle."
 ownership = "first_party"
 trust_level = "core"
-ui_classification = "capability_only"
+ui_classification = "admin_only"
+recommended_admin_surfaces = ["leptos-admin", "next-admin"]
 [crate]
 entry_type = "EmailModule"
+
+[provides.admin_ui]
+leptos_crate = "rustok-email-admin"
+next_package = "@rustok/email-admin"
+route_segment = "email"
+nav_label = "Email"
+
+[provides.admin_ui.i18n]
+default_locale = "en"
+supported_locales = ["en", "ru"]
+leptos_locales_path = "admin/locales"
 
 [fba.provider]
 registry = "contracts/email-fba-registry.json"

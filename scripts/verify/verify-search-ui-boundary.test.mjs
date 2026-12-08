@@ -360,10 +360,16 @@ export function SearchSection({ locale, enabledModules, tenantSlug }) {
   return <SearchStorefrontPage categoryOptions={categoryOptions} attributeOptions={attributeOptions} tenantSlug={tenantSlug} />;
 }
 `);
+  writeFixtureFile(root, "apps/next-frontend/packages/search/src/register.ts", `
+export function registerSearchHomeSection(render) {
+  registerStorefrontModule({ moduleSlug: 'search', slot: 'home:afterHero', render });
+}
+`);
   writeFixtureFile(root, "apps/next-frontend/src/modules/index.ts", `
 import "./core";
 import "@/features/blog";
-import "@/features/search";
+import { registerSearchHomeSection } from "@rustok/search-frontend/register";
+registerSearchHomeSection(SearchSection);
 export * from "./registry";
 `);
   writeFixtureFile(root, "apps/next-frontend/src/app/[locale]/page.tsx", `

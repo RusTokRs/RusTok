@@ -25,5 +25,6 @@ tera.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 url.workspace = true
+uuid.workspace = true
 
 sea-orm-migration = { workspace = true }

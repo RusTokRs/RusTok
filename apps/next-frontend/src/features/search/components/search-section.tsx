@@ -5,7 +5,7 @@ import React from "react";
 import {
   SearchStorefrontPage,
   type SearchCatalogFilterOption,
-} from "../../../../packages/search/src";
+} from "@rustok/search-frontend";
 import { fetchCatalogSearchOptions } from "@rustok/product-frontend";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 

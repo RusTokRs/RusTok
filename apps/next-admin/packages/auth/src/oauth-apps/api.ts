@@ -4,8 +4,8 @@ import type {
   RotateOAuthAppSecretResult,
   OAuthApp,
   UpdateOAuthAppInput
-} from '@/entities/oauth-app';
-import { graphqlRequest, type GraphqlRequestOptions } from './graphql';
+} from './model';
+import { graphqlRequest, type GraphqlRequestOptions } from '@/shared/api/graphql';
 
 const OAUTH_APP_FIELDS = `
   id

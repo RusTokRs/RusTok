@@ -183,7 +183,7 @@ for (const match of layoutRoutes) {
 const adminSources = [
   "apps/admin/src/pages/dashboard.rs",
   "apps/admin/src/pages/modules.rs",
-  "apps/admin/src/pages/email_settings.rs",
+  "crates/modules/rustok-email/admin/src/ui/leptos.rs",
   "apps/admin/src/app/modules/search_composition.rs",
   "apps/admin/src/app/page_builder_contributions.rs",
 ];

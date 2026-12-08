@@ -1,0 +1,30 @@
+[package]
+name = "rustok-email-admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Leptos administration UI for the RusToK Email module"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+csr = ["leptos/csr", "rustok-auth-ui/csr"]
+hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
+ssr = ["leptos/ssr", "rustok-auth-ui/ssr", "rustok-api/server", "dep:leptos_axum", "dep:rustok-email"]
+
+[dependencies]
+leptos.workspace = true
+leptos_axum = { workspace = true, optional = true }
+rustok-api = { workspace = true, default-features = false }
+rustok-auth-ui.workspace = true
+rustok-email = { workspace = true, optional = true }
+rustok-graphql.workspace = true
+rustok-ui-core.workspace = true
+rustok-ui-i18n.workspace = true
+rustok-ui-leptos.workspace = true
+rustok-ui-transport.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

@@ -62,6 +62,7 @@ axum_router = "controllers::axum_router"
 leptos_crate = "rustok-forum-admin"
 route_segment = "forum"
 nav_label = "Forum"
+next_package = "@rustok/forum-admin"
 
 [provides.admin_ui.i18n]
 default_locale = "en"

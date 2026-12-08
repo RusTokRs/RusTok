@@ -1,6 +1,6 @@
 import { PageContainer } from '@/widgets/app-shell';
 import { Metadata } from 'next';
-import UserDetailView from '@/features/users/components/user-detail-view';
+import { UserDetailView } from '@rustok/auth-admin';
 
 export const metadata: Metadata = {
   title: 'Dashboard : User Detail',

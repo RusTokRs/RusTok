@@ -40,3 +40,9 @@ first Notifications consumer are tracked in the
 - [CRATE_API.md](CRATE_API.md)
 - [Module docs](./docs/README.md)
 - [Platform docs index](../../../docs/index.md)
+
+## Administration UI
+
+Email owns the [Leptos admin package](admin/README.md) and the Next.js Email
+package. The Platform Settings service remains the owner of persisted
+configuration, redaction, and schema revisions.

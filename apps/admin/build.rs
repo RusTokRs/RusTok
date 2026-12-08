@@ -62,6 +62,8 @@ struct LeptosUiContract {
     #[serde(default)]
     nav_order: Option<usize>,
     #[serde(default)]
+    nav_permissions_any: Option<Vec<String>>,
+    #[serde(default)]
     child_pages: Vec<AdminNestedPageContract>,
     #[serde(default)]
     components: Vec<AdminUiComponentContract>,
@@ -99,6 +101,7 @@ struct AdminUiEntry {
     nav_label: String,
     nav_group: String,
     nav_order: usize,
+    nav_permissions_any: Option<Vec<String>>,
     has_settings: bool,
     child_pages: Vec<AdminChildPageEntry>,
     components: Vec<AdminUiComponentEntry>,
@@ -230,6 +233,7 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             nav_label: admin_ui.nav_label.unwrap_or_else(|| name.clone()),
             nav_group,
             nav_order,
+            nav_permissions_any: admin_ui.nav_permissions_any,
             has_settings,
             child_pages: admin_ui
                 .child_pages
@@ -377,12 +381,16 @@ fn render_admin_registry_codegen(
     out.push_str("    &[\n");
     for entry in entries {
         out.push_str(&format!(
-            "        super::GeneratedModuleNavigationEntry {{ module_slug: {slug:?}, route_segment: {route_segment:?}, nav_label: {nav_label:?}, nav_group: {nav_group:?}, nav_order: {nav_order}, has_settings: {has_settings}, child_pages: {child_pages} }},\n",
+            "        super::GeneratedModuleNavigationEntry {{ module_slug: {slug:?}, route_segment: {route_segment:?}, nav_label: {nav_label:?}, nav_group: {nav_group:?}, nav_order: {nav_order}, nav_permissions_any: {nav_permissions_any}, has_settings: {has_settings}, child_pages: {child_pages} }},\n",
             slug = entry.slug,
             route_segment = entry.route_segment,
             nav_label = entry.nav_label,
             nav_group = entry.nav_group,
             nav_order = entry.nav_order,
+            nav_permissions_any = entry.nav_permissions_any.as_ref().map_or_else(
+                || "None".to_string(),
+                |keys| format!("Some(&{keys:?})"),
+            ),
             has_settings = entry.has_settings,
             child_pages = if entry.child_pages.is_empty() {
                 "&[]".to_string()

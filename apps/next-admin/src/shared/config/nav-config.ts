@@ -13,23 +13,6 @@ const coreNavItems: NavItem[] = [
     items: []
   },
   {
-    title: 'Access',
-    url: '#',
-    i18nKey: 'access',
-    group: 'management',
-    icon: 'users',
-    isActive: false,
-    items: [
-      {
-        title: 'Users',
-        url: '/dashboard/users',
-        i18nKey: 'users',
-        shortcut: ['u', 'u'],
-        access: { role: 'manager' }
-      }
-    ]
-  },
-  {
     title: 'Platform',
     url: '#',
     i18nKey: 'platform',
@@ -42,13 +25,6 @@ const coreNavItems: NavItem[] = [
         url: '/dashboard/modules',
         i18nKey: 'modules',
         shortcut: ['g', 'm'],
-        access: { role: 'admin' }
-      },
-      {
-        title: 'App Connections',
-        url: '/dashboard/apps',
-        i18nKey: 'appConnections',
-        shortcut: ['a', 'a'],
         access: { role: 'admin' }
       }
     ]
@@ -67,23 +43,6 @@ const coreNavItems: NavItem[] = [
         i18nKey: 'designSystem',
         shortcut: ['d', 's'],
         access: { role: 'admin' }
-      }
-    ]
-  },
-  {
-    title: 'Account',
-    url: '#',
-    i18nKey: 'account',
-    group: 'account',
-    icon: 'account',
-    isActive: true,
-    items: [
-      {
-        title: 'Profile',
-        url: '/dashboard/profile',
-        i18nKey: 'profile',
-        icon: 'profile',
-        shortcut: ['m', 'm']
       }
     ]
   }

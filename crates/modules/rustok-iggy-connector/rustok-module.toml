@@ -6,18 +6,15 @@ description = "Selectable bundled or external Iggy connectivity for event delive
 ownership = "first_party"
 trust_level = "verified"
 runtime = "extension"
-ui_classification = "admin_only"
-recommended_admin_surfaces = ["leptos-admin"]
+ui_classification = "future_ui"
 
 [crate]
 entry_type = "IggyConnectorModule"
 
-[provides.admin_ui]
+[provides.admin_support]
 leptos_crate = "rustok-iggy-connector-admin"
-route_segment = "iggy-connector"
-nav_label = "Iggy Connector"
 
-[provides.admin_ui.i18n]
+[provides.admin_support.i18n]
 default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"

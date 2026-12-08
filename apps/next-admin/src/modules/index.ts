@@ -1,6 +1,7 @@
 // Admin modules register their nav through module-owned package entrypoints.
 // Host shell code should not import business UI feature folders directly.
 import '@rustok/ai-admin';
+import '@rustok/auth-admin/register';
 import '@rustok/blog-admin';
 import '@rustok/cache-admin/register';
 import '@rustok/commerce-admin';

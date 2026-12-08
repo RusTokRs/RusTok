@@ -29,6 +29,7 @@ axum_router = "http::axum_router"
 leptos_crate = "rustok-forms-admin"
 route_segment = "forms"
 nav_label = "Forms"
+next_package = "@rustok/forms-admin"
 
 [provides.admin_ui.i18n]
 default_locale = "en"

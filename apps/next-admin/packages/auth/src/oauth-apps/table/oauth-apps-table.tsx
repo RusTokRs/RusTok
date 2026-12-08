@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import type { OAuthApp } from '@/entities/oauth-app';
+import type { OAuthApp } from '../model';
 import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import { getOAuthAppsColumns } from './columns';
 
