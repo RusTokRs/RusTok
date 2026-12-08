@@ -17,5 +17,7 @@ pub enum ProtectedRouteStatus {
     Admitted,
     VerifyEmail,
     SignIn,
+    /// A logout was not confirmed. Retry is dispatched only for the captured scope.
+    SignOutUnconfirmed(Option<ClientAuthScope>),
     Unconfirmed,
 }

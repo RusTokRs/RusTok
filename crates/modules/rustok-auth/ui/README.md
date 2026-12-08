@@ -107,6 +107,15 @@ generation; transient and conflicting outcomes stay on the original URL with
 a reload action. The no-script host renders recovery links rather than a
 permanent spinner. An empty SSR snapshot remains unconfirmed, not guest proof.
 
+Leptos sign-out marks its in-flight intent on the provider before dispatch.
+The protected shell can unmount without losing the outcome. After an
+unconfirmed response it hides protected content and suppresses background
+restoration in that document. Manual retry is offered only for retryable
+failures and the unchanged tenant/session and scope; a conflict never
+retargets the operation. Successful sign-out or confirmed credential sign-in
+resolves the intent. Reload starts a new document and is not confirmation
+that an earlier logout succeeded.
+
 Native login, registration and rotation (including document SSR) set the BFF
 cookie's absolute `Expires` from the Auth REST receipt's `refresh_expires_at`
 instead of applying a host TTL. A missing, invalid or elapsed deadline

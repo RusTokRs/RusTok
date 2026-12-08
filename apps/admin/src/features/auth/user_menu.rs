@@ -18,8 +18,12 @@ pub fn UserMenu() -> impl IntoView {
     let (logout_failed, set_logout_failed) = signal(false);
     let (logout_busy, set_logout_busy) = signal(false);
     let logout_loading = auth.is_loading();
+    let logout_scope = Signal::derive({
+        let auth = auth.clone();
+        move || auth.client_scope()
+    });
 
-    let handle_logout = Callback::new(move |_| {
+    let handle_logout = Callback::new(move |scope| {
         if auth.is_loading().try_get_untracked().unwrap_or(true)
             || set_logout_busy.try_update(|busy| {
                 if *busy {
@@ -35,10 +39,10 @@ pub fn UserMenu() -> impl IntoView {
         set_logout_failed.set(false);
         let auth = auth.clone();
         spawn_local(async move {
-            if auth.sign_out().await.is_err() {
-                set_logout_failed.set(true);
+            if auth.sign_out(scope).await.is_err() {
+                let _ = set_logout_failed.try_update(|failed| *failed = true);
             }
-            set_logout_busy.set(false);
+            let _ = set_logout_busy.try_update(|busy| *busy = false);
         });
     });
 
@@ -119,14 +123,19 @@ pub fn UserMenu() -> impl IntoView {
                     </div>
 
                     <div class="border-t border-border py-1">
-                        <button
-                            on:click=move |ev| handle_logout.run(ev)
-                            disabled=move || logout_busy.get() || logout_loading.get()
-                            class="flex w-full items-center gap-3 px-4 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
-                        >
-                            <MenuIcon icon="logout" />
-                            <span>{move || i18n.translate("app.menu.signOut")}</span>
-                        </button>
+                        {move || {
+                            let scope = logout_scope.get();
+                            view! {
+                                <button
+                                    on:click=move |_| handle_logout.run(scope)
+                                    disabled=move || !scope.is_ready() || logout_busy.get() || logout_loading.get()
+                                    class="flex w-full items-center gap-3 px-4 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                                >
+                                    <MenuIcon icon="logout" />
+                                    <span>{move || i18n.translate("app.menu.signOut")}</span>
+                                </button>
+                            }
+                        }}
                         <Show when=move || logout_failed.get()>
                             <p role="alert" class="px-4 py-2 text-sm text-destructive">
                                 {move || i18n.translate("app.menu.signOutFailed")}

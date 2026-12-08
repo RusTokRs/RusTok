@@ -136,6 +136,29 @@ fn restore_needs_refresh(session: Option<&AuthSession>, now: i64) -> bool {
     session.is_none_or(|session| session.is_expired(now))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LogoutTarget {
+    tenant: String,
+    session_id: String,
+}
+
+async fn revoke_logout_target(target: LogoutTarget) -> Result<(), AuthError> {
+    transport::sign_out_unlocked(target.tenant, Some(target.session_id)).await
+}
+
+#[derive(Clone)]
+struct LogoutRecovery {
+    target: LogoutTarget,
+    retry_scope: Option<ClientAuthScope>,
+}
+
+fn logout_can_retry(error: &AuthError) -> bool {
+    matches!(
+        error,
+        AuthError::Network | AuthError::Http(408 | 429 | 499 | 500..=599)
+    )
+}
+
 #[derive(Clone)]
 pub struct AuthContext {
     // The handles stay private too: rebinding a public projection on one clone must not let
@@ -150,6 +173,7 @@ pub struct AuthContext {
     error_state: RwSignal<Option<String>>,
     // A definitive renewal denial is evidence for one settled generation only.
     reauthentication_generation: RwSignal<Option<u64>>,
+    logout_recovery: RwSignal<Option<LogoutRecovery>>,
     scope: RwSignal<ClientAuthScope>,
     projection_epoch: RwSignal<browser_epoch::Epoch>,
     source: String,
@@ -178,6 +202,7 @@ impl AuthContext {
             loading_state: is_loading,
             error_state: error,
             reauthentication_generation: RwSignal::new(None),
+            logout_recovery: RwSignal::new(None),
             scope: RwSignal::new(ClientAuthScope::new(!cfg!(target_arch = "wasm32"))),
             projection_epoch: RwSignal::new(observed_epoch),
             source: provider_id(),
@@ -511,6 +536,7 @@ impl AuthContext {
                 self.user_state.set(Some(user));
                 self.session_state.set(Some(session));
                 if transition.complete(true) {
+                    self.logout_recovery.set(None);
                     Ok(())
                 } else {
                     Err(AuthError::Network)
@@ -560,6 +586,7 @@ impl AuthContext {
                 self.user_state.set(Some(user));
                 self.session_state.set(Some(session));
                 if transition.complete(true) {
+                    self.logout_recovery.set(None);
                     Ok(())
                 } else {
                     Err(AuthError::Network)
@@ -573,59 +600,92 @@ impl AuthContext {
         }
     }
 
-    pub async fn sign_out(&self) -> Result<(), AuthError> {
+    pub async fn sign_out(&self, scope: ClientAuthScope) -> Result<(), AuthError> {
         let auth = self.clone();
         self.with_provider_lock(true, async move {
-            let expected = auth.expected_session_id()?;
-            auth.sign_out_with(move |tenant| transport::sign_out_unlocked(tenant, expected))
-                .await
+            if !scope.is_ready()
+                || auth.client_scope_untracked() != scope
+                || auth.logout_is_unconfirmed()
+            {
+                return Err(AuthError::Http(409));
+            }
+            let target = auth.observed_logout_target()?;
+            auth.sign_out_with(target, revoke_logout_target).await
         })
         .await
     }
 
-    async fn sign_out_with<F, Fut>(&self, revoke: F) -> Result<(), AuthError>
+    /// Retry the same explicit logout, never whichever identity the browser
+    /// might now hold. The route captures this scope when offering the action.
+    pub async fn retry_sign_out(&self, scope: ClientAuthScope) -> Result<(), AuthError> {
+        let auth = self.clone();
+        self.with_provider_lock(true, async move {
+            let target = auth.logout_retry_target(scope)?;
+            auth.sign_out_with(target, revoke_logout_target).await
+        })
+        .await
+    }
+
+    fn logout_is_unconfirmed(&self) -> bool {
+        self.logout_recovery.try_get_untracked().flatten().is_some()
+    }
+
+    fn observed_logout_target(&self) -> Result<LogoutTarget, AuthError> {
+        let session = self
+            .session
+            .try_get_untracked()
+            .flatten()
+            .ok_or(AuthError::Unauthorized)?;
+        let session_id = self.expected_session_id()?.ok_or(AuthError::Unauthorized)?;
+        Ok(LogoutTarget {
+            tenant: session.tenant,
+            session_id,
+        })
+    }
+
+    fn logout_retry_target(&self, scope: ClientAuthScope) -> Result<LogoutTarget, AuthError> {
+        let Some(recovery) = self.logout_recovery.try_get_untracked().flatten() else {
+            return Err(AuthError::Http(409));
+        };
+        if recovery.retry_scope != Some(scope)
+            || self.client_scope_untracked() != scope
+            || self.observed_logout_target()? != recovery.target
+        {
+            return Err(AuthError::Http(409));
+        }
+        Ok(recovery.target)
+    }
+
+    async fn sign_out_with<F, Fut>(&self, target: LogoutTarget, revoke: F) -> Result<(), AuthError>
     where
-        F: FnOnce(String) -> Fut,
+        F: FnOnce(LogoutTarget) -> Fut,
         Fut: std::future::Future<Output = Result<(), AuthError>>,
     {
         let transition = self.begin_scope_transition(true)?;
-        if self
-            .loading_state
-            .try_update(|loading| *loading = true)
-            .is_none()
-        {
-            return Err(AuthError::Network);
-        }
-        self.error_state.update(|error| *error = None);
+        let finished_generation = transition.started_scope.generation.checked_add(1);
         if !transition.is_current() {
             return Err(AuthError::Network);
         }
 
-        // The refresh token lives in the server-held cookie, so logout
-        // only needs the tenant; it runs even without in-memory state
-        // (e.g. right after a reload) to clear that cookie.
-        let tenant = self
-            .session
-            .try_get_untracked()
-            .flatten()
-            .map(|session| session.tenant)
-            .or_else(storage::get_tenant);
-        let result = if let Some(tenant) = tenant {
-            revoke(tenant).await
-        } else {
-            Err(AuthError::Unauthorized)
-        };
+        // Record intent on the provider before dispatch. The protected menu
+        // is removed while pending and cannot own recovery state or feedback.
+        self.error_state.set(None);
+        self.logout_recovery.set(Some(LogoutRecovery {
+            target: target.clone(),
+            retry_scope: None,
+        }));
         if !transition.is_current() {
-            // A disposed or replaced owner must not clear shared browser identity or
-            // write to another transition. Drop poisons the abandoned lease.
+            return Err(AuthError::Network);
+        }
+        let result = revoke(target.clone()).await;
+        if !transition.is_current() {
+            // A dropped request may already have reached the owner. Never
+            // clear a replacement identity or enable its logout on retry.
             return Err(AuthError::Network);
         }
 
         match &result {
             Ok(()) => {
-                if !transition.is_current() {
-                    return Err(AuthError::Network);
-                }
                 if self.user_state.try_update(|user| *user = None).is_none()
                     || self
                         .session_state
@@ -636,17 +696,30 @@ impl AuthContext {
                 }
             }
             Err(error) => {
-                // Keep the old in-memory identity for an explicit retry. The cookie may
-                // still be live, so neither that identity nor guest scope is verified.
-                self.error_state
-                    .update(|slot| *slot = Some(error.to_string()));
+                self.error_state.set(Some(error.to_string()));
             }
         }
-        if transition.complete(result.is_ok()) {
-            result
-        } else {
-            Err(AuthError::Network)
+        if !transition.complete(result.is_ok()) {
+            return Err(AuthError::Network);
         }
+
+        match &result {
+            Ok(()) => self.logout_recovery.set(None),
+            Err(error) if logout_can_retry(error) => {
+                let scope = self.client_scope_untracked();
+                if Some(scope.generation) == finished_generation
+                    && scope.generation < u64::MAX
+                    && self.observed_logout_target().as_ref() == Ok(&target)
+                {
+                    self.logout_recovery.set(Some(LogoutRecovery {
+                        target,
+                        retry_scope: Some(scope),
+                    }));
+                }
+            }
+            Err(_) => {}
+        }
+        result
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -728,6 +801,9 @@ impl AuthContext {
     }
 
     async fn refresh_session_locked(&self) -> Result<(), AuthError> {
+        if self.logout_is_unconfirmed() {
+            return Err(AuthError::Http(409));
+        }
         let expected = self.expected_session_id()?;
         let transition = self.begin_scope_transition(false)?;
         if !transition.is_current() {
@@ -804,6 +880,9 @@ impl AuthContext {
     }
 
     async fn fetch_current_user_locked(&self) -> Result<(), AuthError> {
+        if self.logout_is_unconfirmed() {
+            return Err(AuthError::Http(409));
+        }
         let transition = self.begin_scope_transition(false)?;
         if !transition.is_current() {
             return Err(AuthError::Network);
@@ -857,13 +936,29 @@ impl AuthContext {
         use ProtectedRouteStatus::*;
 
         let scope = self.client_scope();
+        if scope.generation < u64::MAX
+            && (self.is_loading.try_get().unwrap_or_default() || scope.is_pending())
+        {
+            return Checking;
+        }
+        if let Some(recovery) = self.logout_recovery.try_get().flatten() {
+            // Track projection changes in the rendered status too; dispatch
+            // independently checks the target again under the browser lock.
+            let matches_target = self.session.try_get().flatten().is_some_and(|session| {
+                session.tenant == recovery.target.tenant
+                    && crate::core::session_id_from_access_token(&session.token).as_ref()
+                        == Some(&recovery.target.session_id)
+            });
+            return SignOutUnconfirmed(
+                recovery
+                    .retry_scope
+                    .filter(|retry| *retry == scope && matches_target),
+            );
+        }
         if scope.generation == u64::MAX {
             // An abandoned transition can retain its pending bit. No active
             // operation will settle this provider; recovery needs a new page.
             return Unconfirmed;
-        }
-        if self.is_loading.try_get().unwrap_or_default() || scope.is_pending() {
-            return Checking;
         }
         if scope.is_ready() {
             return match (
@@ -1018,7 +1113,9 @@ pub fn AuthProvider(
             move || {
                 let auth = auth_for_interval.clone();
                 spawn_local(async move {
-                    if auth.session.try_get_untracked().flatten().is_none() {
+                    if auth.logout_is_unconfirmed()
+                        || auth.session.try_get_untracked().flatten().is_none()
+                    {
                         return;
                     }
                     let secs = auth.secs_until_expiry_untracked();
@@ -1238,26 +1335,36 @@ mod tests {
         });
     }
 
+    fn logout_session() -> AuthSession {
+        AuthSession {
+            token: "header.eyJzZXNzaW9uX2lkIjoiMTExMTExMTEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExIn0.signature".into(),
+            ..session()
+        }
+    }
+
     #[test]
     fn failed_logout_retains_identity_for_retry_without_verifying_guest() {
+        use ProtectedRouteStatus::*;
         use futures_util::FutureExt;
 
         let owner = Owner::new();
         owner.with(|| {
             let auth = AuthContext::new();
-            auth.session_state.set(Some(session()));
+            auth.session_state.set(Some(logout_session()));
             auth.user_state.set(Some(user()));
+            let target = auth.observed_logout_target().unwrap();
             let auth_for_memo = auth.clone();
             let token = Memo::new(move |_| auth_for_memo.get_token());
-            assert_eq!(token.get().as_deref(), Some("access"));
+            assert!(token.get().is_some());
             let failed = auth
-                .sign_out_with(|tenant| {
-                    assert_eq!(tenant, "shop");
+                .sign_out_with(target.clone(), |observed| {
+                    assert_eq!(observed, target);
+                    assert_eq!(observed.tenant, "shop");
                     std::future::ready(Err(AuthError::Network))
                 })
                 .now_or_never();
             assert_eq!(failed, Some(Err(AuthError::Network)));
-            assert_eq!(auth.session.get_untracked(), Some(session()));
+            assert_eq!(auth.session.get_untracked(), Some(logout_session()));
             assert_eq!(auth.user.get_untracked(), Some(user()));
             assert!(auth.error.get_untracked().is_some());
             assert!(!auth.client_scope_untracked().is_ready());
@@ -1265,9 +1372,25 @@ mod tests {
             assert_eq!(token.get(), None);
             assert_eq!(auth.get_tenant(), None);
             assert!(!auth.is_loading.get_untracked());
+            let scope = auth.client_scope_untracked();
+            assert_eq!(
+                auth.protected_route_status_at(100, true),
+                SignOutUnconfirmed(Some(scope))
+            );
+            assert_eq!(
+                auth.refresh_session_locked().now_or_never(),
+                Some(Err(AuthError::Http(409)))
+            );
+            assert_eq!(
+                auth.fetch_current_user_locked().now_or_never(),
+                Some(Err(AuthError::Http(409)))
+            );
 
             let retried = auth
-                .sign_out_with(|_| std::future::ready(Ok(())))
+                .sign_out_with(auth.logout_retry_target(scope).unwrap(), |observed| {
+                    assert_eq!(observed, target);
+                    std::future::ready(Ok(()))
+                })
                 .now_or_never();
             assert_eq!(retried, Some(Ok(())));
             assert_eq!(auth.session.get_untracked(), None);
@@ -1276,6 +1399,44 @@ mod tests {
             assert_eq!(token.get(), None);
             assert_eq!(auth.get_tenant(), None);
             assert!(auth.client_scope_untracked().is_ready());
+            assert_eq!(auth.protected_route_status_at(100, true), SignIn);
+            assert!(auth.logout_retry_target(scope).is_err());
+        });
+    }
+
+    #[test]
+    fn logout_retry_cannot_use_another_lineage_or_a_definitive_conflict() {
+        use ProtectedRouteStatus::*;
+        use futures_util::FutureExt;
+
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            auth.session_state.set(Some(logout_session()));
+            auth.user_state.set(Some(user()));
+            let target = auth.observed_logout_target().unwrap();
+            assert_eq!(
+                auth.sign_out_with(target.clone(), |_| std::future::ready(Err(AuthError::Network)))
+                    .now_or_never(),
+                Some(Err(AuthError::Network))
+            );
+            let scope = auth.client_scope_untracked();
+            assert_eq!(auth.sign_out(scope).now_or_never(), Some(Err(AuthError::Http(409))));
+            auth.session_state.set(Some(AuthSession {
+                token: "header.eyJzZXNzaW9uX2lkIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIn0.signature".into(),
+                ..logout_session()
+            }));
+            assert_eq!(auth.logout_retry_target(scope), Err(AuthError::Http(409)));
+            assert_eq!(auth.protected_route_status_at(100, true), SignOutUnconfirmed(None));
+
+            auth.session_state.set(Some(logout_session()));
+            assert_eq!(
+                auth.sign_out_with(target, |_| std::future::ready(Err(AuthError::Http(409))))
+                    .now_or_never(),
+                Some(Err(AuthError::Http(409)))
+            );
+            assert_eq!(auth.protected_route_status_at(100, true), SignOutUnconfirmed(None));
+            assert!(auth.logout_retry_target(auth.client_scope_untracked()).is_err());
         });
     }
 
@@ -1418,21 +1579,24 @@ mod tests {
         let owner = Owner::new();
         let auth = owner.with(|| {
             let auth = AuthContext::new();
-            auth.session_state.set(Some(session()));
+            auth.session_state.set(Some(logout_session()));
             auth.user_state.set(Some(user()));
             auth
         });
         let ready = Rc::new(Cell::new(false));
         let completed = ready.clone();
-        let mut logout = Box::pin(auth.sign_out_with(move |_| {
-            poll_fn(move |_| {
-                if completed.get() {
-                    Poll::Ready(Ok(()))
-                } else {
-                    Poll::Pending
-                }
-            })
-        }));
+        let mut logout = Box::pin(auth.sign_out_with(
+            auth.observed_logout_target().unwrap(),
+            move |_| {
+                poll_fn(move |_| {
+                    if completed.get() {
+                        Poll::Ready(Ok(()))
+                    } else {
+                        Poll::Pending
+                    }
+                })
+            },
+        ));
         let mut context = Context::from_waker(Waker::noop());
         assert!(logout.as_mut().poll(&mut context).is_pending());
         owner.cleanup();

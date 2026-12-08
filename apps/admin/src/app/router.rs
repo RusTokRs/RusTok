@@ -22,6 +22,7 @@ use rustok_auth_admin::{
 #[component]
 fn AdminProtectedRoute() -> impl IntoView {
     let locale = crate::app::providers::locale::use_admin_locale();
+    let auth = rustok_auth_ui::ui::leptos::hooks::use_auth();
     let fallback = Callback::new(move |status| {
         use ProtectedRouteStatus::*;
         let key = match status {
@@ -29,6 +30,8 @@ fn AdminProtectedRoute() -> impl IntoView {
             SignIn => "app.auth.sign_in_required",
             VerifyEmail => "app.auth.verify_required",
             Unconfirmed => "app.auth.unconfirmed",
+            SignOutUnconfirmed(Some(_)) => "app.auth.sign_out_unconfirmed",
+            SignOutUnconfirmed(None) => "app.auth.sign_out_not_retryable",
             // The Auth-owned guard mounts the protected outlet in this state.
             Admitted => return ().into_any(),
         };
@@ -37,7 +40,24 @@ fn AdminProtectedRoute() -> impl IntoView {
                 <div class="grid max-w-md gap-4 text-center">
                     <p role="status">{move || locale.translate(key)}</p>
                     {match status {
-                        SignIn => view! {
+                        SignOutUnconfirmed(Some(scope)) => {
+                            let auth = auth.clone();
+                            view! {
+                                <rustok_ui_leptos::Button
+                                    on_click=Box::new(move || {
+                                        let auth = auth.clone();
+                                        leptos::task::spawn_local(async move {
+                                            if let Err(error) = auth.retry_sign_out(scope).await {
+                                                tracing::debug!(?error, "admin sign-out retry not confirmed");
+                                            }
+                                        });
+                                    })
+                                >
+                                    {move || locale.translate("app.auth.retry_sign_out")}
+                                </rustok_ui_leptos::Button>
+                            }.into_any()
+                        }
+                        SignOutUnconfirmed(None) | SignIn => view! {
                             <A href=mounted_href("/login") attr:class="text-primary underline">
                                 {move || locale.translate("app.auth.sign_in")}
                             </A>

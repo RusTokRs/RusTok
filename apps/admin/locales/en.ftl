@@ -403,3 +403,6 @@ app-auth-unconfirmed = We could not confirm your session. Reload the page to try
 app-auth-sign_in = Sign in
 app-auth-verify_email = Verify email
 app-auth-reload = Reload this page
+app-auth-sign_out_unconfirmed = Sign-out was not confirmed. The session may still be active. Wait a moment, then try signing out again.
+app-auth-sign_out_not_retryable = Sign-out was not confirmed and cannot be retried from this page. Do not rely on this session being closed.
+app-auth-retry_sign_out = Try signing out again

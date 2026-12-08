@@ -403,3 +403,6 @@ app-auth-unconfirmed = Не удалось подтвердить сеанс. О
 app-auth-sign_in = Войти
 app-auth-verify_email = Подтвердить email
 app-auth-reload = Обновить страницу
+app-auth-sign_out_unconfirmed = Не удалось подтвердить выход. Сеанс может оставаться активным. Подождите немного и повторите выход.
+app-auth-sign_out_not_retryable = Не удалось подтвердить выход. Повторить его с этой страницы нельзя. Не считайте сеанс завершённым.
+app-auth-retry_sign_out = Повторить выход

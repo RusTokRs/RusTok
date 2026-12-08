@@ -25,6 +25,11 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
   `Admitted` state. The host renders all other `ProtectedRouteStatus` values
   via its fallback. Browser redirects are reserved for definitive sign-in
   or email-verification requirements; `Unconfirmed` stays on the current URL.
+- `AuthContext::sign_out(scope)` requires the observed session lineage and
+  the client scope captured by the rendered action. After an
+  unconfirmed logout, `ProtectedRouteStatus::SignOutUnconfirmed` exposes a
+  retry scope only for that same eligible target. Pass it to
+  `AuthContext::retry_sign_out`; background refresh cannot undo the intent.
 - `GuestRoute`: router wrapper restricting views to unauthenticated guests.
 
 ### Reactive Hooks
