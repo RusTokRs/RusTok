@@ -44,6 +44,21 @@ Automatic re-issue of dependent published pages on symbol/template edits is a se
 
 Use additive migrations for `page_templates` and nullable `menu_items.page_id`, with a database check requiring exactly one of nonblank URL or page ID. Backfill: existing rows have `page_id = NULL`, preserve their URL bytes; existing `pages.template = 'default'` uses the virtual empty layout, while other pre-existing labels remain legacy labels until explicitly migrated or a matching template is created. Introduce non-default publish enforcement only after catalog population and an operator audit of existing labels; do not silently break old publications. Template writes use a tenant-scoped revision CAS; deletion must reject live dependents or require explicit reassignment. Menu creation validates target identity with the route port before committing; read-time validation is still required because publication and channel visibility can change independently. Neither menu creation nor template writes may mutate already published artifacts. Retries of reviewed publish retain the existing idempotency key and saved snapshot semantics.
 
+
+The layout write precondition is now a canonical opaque UUID per stored
+revision, compared for the exact tenant, key and locale. A create or edit
+always assigns a new token; deleting and recreating a key cannot reuse its
+previous version. This token is separate from the published artifact and its
+integrity evidence. The owner rejects deletion while any page carries the key,
+including a draft or an assignment in another locale. The native admin asks
+for explicit confirmation before requesting the same owner mutation.
+
+The revision migration runs in a maintenance window: it replaces the previous
+counter, assigns a token to every existing layout, and preserves assignments,
+ordered sections and published artifacts. Deploy server and admin contracts
+together. All pending edit/delete forms must reload after upgrading or
+rolling back the catalog schema.
+
 ## Context dimensions
 
 Tenant and exact locale are mandatory for both layout resolution and page links. Page-link public resolution requires the current channel and checks Pages module/page visibility; absence of a channel is not permission to expose an otherwise hidden page. Navigation and Pages retain their own auth/RBAC on writes and read visibility. Trace context propagates through the host adapter. Timezone and currency are not applicable.

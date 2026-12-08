@@ -14,7 +14,7 @@ pub struct Model {
     pub template_key: String,
     pub header_symbol_ids: Json,
     pub footer_symbol_ids: Json,
-    pub revision: i64,
+    pub revision: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

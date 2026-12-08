@@ -93,7 +93,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     };
     let editor_scope = RwSignal::new(template_scope());
     let editor_epoch = RwSignal::new(0_u64);
-    let template_expected_revision = RwSignal::new(None::<i64>);
+    let template_expected_revision = RwSignal::new(None::<String>);
     let template_is_editing = RwSignal::new(false);
     let template_busy = RwSignal::new(false);
 
@@ -765,12 +765,13 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         footer: template.footer_symbol_ids.clone(),
                                                     };
                                                     let edit_scope = editor_scope.get_untracked();
-                                                    let edit_rev = template.revision;
+                                                    let edit_rev = template.revision.clone();
                                                     let delete_key = template.key.clone();
-                                                    let delete_rev = template.revision;
+                                                    let delete_rev = template.revision.clone();
+                                                    let delete_locale = template.locale.clone();
+                                                    let delete_scope = edit_scope.clone();
                                                     let tok = token;
                                                     let ten = tenant;
-                                                    let loc = selected_locale;
 
                                                     view! {
                                                         <div class="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-5 shadow-sm sm:flex-row sm:items-center">
@@ -788,7 +789,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                     } else {
                                                                         view! {
                                                                             <span class="rounded bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                                                                                {format!("rev {}", template.revision)}
+                                                                                {format!("rev {}", template.revision.chars().take(8).collect::<String>())}
                                                                             </span>
                                                                         }.into_any()
                                                                     }}
@@ -829,7 +830,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                         }
                                                                         template_key.set(edit_key.clone());
                                                                         template_slots.set(edit_slots.clone());
-                                                                        template_expected_revision.set(Some(edit_rev));
+                                                                        template_expected_revision.set(Some(edit_rev.clone()));
                                                                         template_is_editing.set(true);
                                                                     })
                                                                 >
@@ -843,13 +844,30 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                         <Button
                                                                             variant=ButtonVariant::Destructive size=Size::Xs
                                                                             on_click=Box::new(move || {
+                                                                                let scope = delete_scope.clone();
+                                                                                if template_busy.get_untracked()
+                                                                                    || template_scope_now().as_ref() != Some(&scope)
+                                                                                    || scope.2 != delete_locale
+                                                                                {
+                                                                                    return;
+                                                                                }
+                                                                                let epoch = editor_epoch.get_untracked();
                                                                                 let k = delete_key.clone();
+                                                                                let revision = delete_rev.clone();
                                                                                 let t = tok.get_untracked();
                                                                                 let tn = ten.get_untracked();
-                                                                                let l = loc.get_untracked();
+                                                                                let l = delete_locale.clone();
+                                                                                template_busy.set(true);
                                                                                 spawn_local(async move {
-                                                                                    match transport::delete_page_template(t, tn, k.clone(), l, delete_rev).await {
-                                                                                        Ok(_) => {
+                                                                                    let result = transport::delete_page_template(t, tn, k.clone(), l, revision).await;
+                                                                                    if template_scope_now().as_ref() != Some(&scope)
+                                                                                        || editor_epoch.try_get_untracked() != Some(epoch)
+                                                                                    {
+                                                                                        return;
+                                                                                    }
+                                                                                    template_busy.set(false);
+                                                                                    match result {
+                                                                                        Ok(()) => {
                                                                                             feedback.set(Some((false, format!("Template `{k}` deleted"))));
                                                                                             refresh_generation.update(|g| *g = g.wrapping_add(1));
                                                                                         }

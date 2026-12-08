@@ -300,7 +300,7 @@ pub struct PageTemplateSummary {
     pub header_symbol_ids: Vec<String>,
     #[serde(rename = "footerSymbolIds", default)]
     pub footer_symbol_ids: Vec<String>,
-    pub revision: i64,
+    pub revision: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

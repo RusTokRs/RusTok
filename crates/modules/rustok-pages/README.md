@@ -119,6 +119,11 @@ compatibility or drop migration is retained.
 Recorded by earlier page-subsystem audits.
 These are gaps in what the runtime actually does, not accepted design:
 
+- **Full visual layout editing.** The layout catalog arranges references to
+  shared header/footer sections around the page body. The native SSR editor
+  manages this arrangement and edits plain section text; rich text, structure
+  and styles still use the hydrated symbol workspace, not a full layout canvas.
+
 - **Document CAS and receipt recovery (source only, awaiting runtime verification).**
   Save and restore use monotonically advancing microsecond working-copy tokens
   and construct their acknowledgements inside the write transaction.

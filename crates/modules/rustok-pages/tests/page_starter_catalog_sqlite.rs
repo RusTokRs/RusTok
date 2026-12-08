@@ -861,7 +861,7 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
         channel_slugs: None,
         publish: false,
     };
-    catalog
+    let saved_layout = catalog
         .save(tenant, &actor, "site", "en", vec![], vec![], None)
         .await?;
     assert!(
@@ -907,7 +907,7 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
         .await?;
     assert!(
         catalog
-            .delete(tenant, &actor, "site", "en", 1)
+            .delete(tenant, &actor, "site", "en", saved_layout.revision)
             .await
             .is_err()
     );
@@ -921,10 +921,12 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
     pages
         .create(tenant, actor.clone(), input("legacy-label", "en", "legacy"))
         .await?;
-    catalog
+    let unused_layout = catalog
         .save(tenant, &actor, "deleted", "en", vec![], vec![], None)
         .await?;
-    catalog.delete(tenant, &actor, "deleted", "en", 1).await?;
+    catalog
+        .delete(tenant, &actor, "deleted", "en", unused_layout.revision)
+        .await?;
     assert!(
         pages
             .create_with_catalog_layout(tenant, actor, input("deleted", "en", "after-delete"))
@@ -951,7 +953,7 @@ async fn checked_layout_create_and_same_locale_delete_do_not_both_commit() -> Te
     for index in 0..10 {
         let key = format!("race-{index}");
         let slug = format!("page-{index}");
-        catalog
+        let layout = catalog
             .save(tenant, &actor, &key, "en", vec![], vec![], None)
             .await?;
         let input = CreatePageInput {
@@ -971,7 +973,7 @@ async fn checked_layout_create_and_same_locale_delete_do_not_both_commit() -> Te
         // not just the return value (a post-commit response read could also fail).
         let (created, deleted) = tokio::join!(
             pages.create_with_catalog_layout(tenant, actor.clone(), input),
-            catalog.delete(tenant, &actor, &key, "en", 1),
+            catalog.delete(tenant, &actor, &key, "en", layout.revision),
         );
         assert!(!(created.is_ok() && deleted.is_ok()));
         let page_exists = page::Entity::find()

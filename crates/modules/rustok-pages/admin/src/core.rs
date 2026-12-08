@@ -532,14 +532,14 @@ mod tests {
                 locale: "en".to_string(),
                 header_symbol_ids: vec!["site-header".to_string()],
                 footer_symbol_ids: vec!["site-footer".to_string()],
-                revision: 1,
+                revision: "observed-revision".into(),
             },
             crate::model::PageTemplateSummary {
                 key: "landing".to_string(),
                 locale: "en".to_string(),
                 header_symbol_ids: vec!["site-header".to_string()],
                 footer_symbol_ids: vec![],
-                revision: 1,
+                revision: "observed-revision".into(),
             },
         ];
 

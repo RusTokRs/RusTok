@@ -16,6 +16,10 @@ use uuid::Uuid;
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 async fn fixture() -> TestResult<DatabaseConnection> {
+    catalog_fixture(true).await
+}
+
+async fn catalog_fixture(upgrade_revisions: bool) -> TestResult<DatabaseConnection> {
     let mut options = ConnectOptions::new(format!(
         "sqlite:file:page_templates_{}?mode=memory&cache=shared",
         Uuid::new_v4()
@@ -30,7 +34,10 @@ async fn fixture() -> TestResult<DatabaseConnection> {
     // The catalog is an additive migration; create only its two owner tables.
     for migration in PagesModule.migrations() {
         let name = migration.name();
-        if name.ends_with("create_site_symbols") || name.ends_with("create_page_templates") {
+        if name.ends_with("create_site_symbols")
+            || name.ends_with("create_page_templates")
+            || (upgrade_revisions && name.ends_with("replace_page_template_revision"))
+        {
             migration.up(&manager).await?;
         }
     }
@@ -50,6 +57,43 @@ async fn symbol(
         content: Set(json!({"id": id, "components": [{"id": "section", "type": "text", "content": "Shared"}]})),
         created_at: Set(now.into()), updated_at: Set(now.into()),
     }.insert(db).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revision_migration_preserves_existing_layouts_and_allows_cas() -> TestResult<()> {
+    let db = catalog_fixture(false).await?;
+    let tenant = Uuid::new_v4();
+    for locale in ["en", "fr"] {
+        db.execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Sqlite,
+            "INSERT INTO page_templates
+             (tenant_id, locale, template_key, header_symbol_ids, footer_symbol_ids, revision)
+             VALUES (?, ?, 'site', '[\"Header:Fixture\"]', '[]', 3)",
+            [tenant.into(), locale.into()],
+        ))
+        .await?;
+    }
+    let manager = SchemaManager::new(&db);
+    let migration = PagesModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name().ends_with("replace_page_template_revision"))
+        .expect("layout revision migration is registered");
+    migration.up(&manager).await?;
+    let owner = PageTemplateService::new(db);
+    let actor = SecurityContext::system();
+    let english = owner.get(tenant, &actor, "site", "en").await?.unwrap();
+    let french = owner.get(tenant, &actor, "site", "fr").await?.unwrap();
+    assert_eq!(english.header_symbol_ids, ["Header:Fixture"]);
+    assert_eq!(french.header_symbol_ids, english.header_symbol_ids);
+    assert!(!english.revision.is_nil());
+    assert!(!french.revision.is_nil());
+    assert_ne!(english.revision, french.revision);
+    owner
+        .delete(tenant, &actor, "site", "en", english.revision)
+        .await?;
+    assert_eq!(owner.get(tenant, &actor, "site", "fr").await?, Some(french));
     Ok(())
 }
 
@@ -101,7 +145,7 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
             None,
         )
         .await?;
-    assert_eq!(created.revision, 1);
+    assert!(!created.revision.is_nil());
     assert!(
         service
             .save(tenant, &actor, "site", "en", vec![], vec![], None)
@@ -116,13 +160,21 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
             "en",
             vec![],
             vec!["header".into()],
-            Some(1),
+            Some(created.revision),
         )
         .await?;
-    assert_eq!(updated.revision, 2);
+    assert_ne!(updated.revision, created.revision);
     assert!(
         service
-            .save(tenant, &actor, "site", "en", vec![], vec![], Some(1))
+            .save(
+                tenant,
+                &actor,
+                "site",
+                "en",
+                vec![],
+                vec![],
+                Some(created.revision)
+            )
             .await
             .is_err()
     );
@@ -196,7 +248,7 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
     assert!(service.list(tenant, &actor, "ru").await?.is_empty());
     assert!(
         service
-            .delete(tenant, &actor, "site", "en", 1)
+            .delete(tenant, &actor, "site", "en", created.revision)
             .await
             .is_err()
     );
@@ -215,19 +267,44 @@ async fn catalog_is_tenant_and_exact_locale_scoped_with_revision_cas() -> TestRe
     }
     .insert(&db)
     .await?;
-    assert!(
-        service
-            .delete(tenant, &actor, "site", "en", 2)
-            .await
-            .is_err(),
-        "assigned layout cannot be removed"
-    );
+    let error = service
+        .delete(tenant, &actor, "site", "en", updated.revision)
+        .await
+        .expect_err("even an assigned draft prevents layout deletion");
+    assert!(matches!(error, rustok_pages::PagesError::Rich(rich)
+        if rich.error_code.as_deref() == Some("PAGE_LAYOUT_IN_USE")));
     db.execute_unprepared("DELETE FROM pages").await?;
-    service.delete(tenant, &actor, "site", "en", 2).await?;
+    service
+        .delete(tenant, &actor, "site", "en", updated.revision)
+        .await?;
     assert!(service.list(tenant, &actor, "en").await?.is_empty());
     assert_eq!(
         service.list_keys(tenant, &actor, "en").await?,
         vec!["default".to_string()]
+    );
+
+    let recreated = service
+        .save(tenant, &actor, "site", "en", vec![], vec![], None)
+        .await?;
+    assert_ne!(recreated.revision, created.revision);
+    assert_ne!(recreated.revision, updated.revision);
+    for stale in [created.revision, updated.revision] {
+        assert!(
+            service
+                .save(tenant, &actor, "site", "en", vec![], vec![], Some(stale))
+                .await
+                .is_err()
+        );
+        let error = service
+            .delete(tenant, &actor, "site", "en", stale)
+            .await
+            .expect_err("stale revision must not delete the replacement");
+        assert!(matches!(error, rustok_pages::PagesError::Rich(rich)
+            if rich.error_code.as_deref() == Some("PAGE_LAYOUT_REVISION_CONFLICT")));
+    }
+    assert_eq!(
+        service.get(tenant, &actor, "site", "en").await?,
+        Some(recreated)
     );
     Ok(())
 }

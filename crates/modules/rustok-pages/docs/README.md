@@ -120,9 +120,14 @@ submission disabled. Preview neither saves the layout nor republishes pages.
 The standalone SSR editor creates and arranges layouts without JavaScript.
 Add, remove and reorder operate on the submitted draft only. Explicit create
 never replaces an existing layout; editing checks the observed revision.
-Both validate exact-locale symbols and neither republishes pages. Deleting
-layouts still uses the hydrated catalog; a full Fly template canvas remains
-open. Authenticated
+Both validate exact-locale symbols and neither republishes pages. The native
+editor can also delete a saved layout after confirmation, without reassigning
+pages. The owner rejects deletion while any page carries the key, regardless
+of publication status or locale. Layout mutations compare opaque UUID
+revisions that change on every write and are never reset by reusing a key.
+Apply the catalog revision migration during a maintenance window and deploy
+the server and matching admin together; old editor forms must reload. A full Fly template
+canvas remains open. Authenticated
 `pages:create` principals can list usable exact-locale layout keys; without
 `pages:manage` only virtual `default` is returned. Full catalog definitions,
 arbitrary layout previews and catalog changes remain `pages:manage`-only.

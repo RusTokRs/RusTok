@@ -54,8 +54,8 @@ const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayou
 const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt revision } }";
 const SITE_SYMBOL_USAGE_QUERY: &str = "query SiteSymbolUsage($symbolId: String!, $locale: String!) { siteSymbolUsage(symbolId: $symbolId, locale: $locale) }";
 const SITE_SYMBOL_USAGE_PAGES_QUERY: &str = "query SiteSymbolUsagePages($symbolId: String!, $locale: String!) { siteSymbolUsagePages(symbolId: $symbolId, locale: $locale) { id title } }";
-const SAVE_PAGE_TEMPLATE_MUTATION: &str = "mutation SavePageTemplate($key: String!, $locale: String!, $headerSymbolIds: [String!]!, $footerSymbolIds: [String!]!, $expectedRevision: Long) { savePageTemplate(key: $key, locale: $locale, headerSymbolIds: $headerSymbolIds, footerSymbolIds: $footerSymbolIds, expectedRevision: $expectedRevision) { key locale headerSymbolIds footerSymbolIds revision } }";
-const DELETE_PAGE_TEMPLATE_MUTATION: &str = "mutation DeletePageTemplate($key: String!, $locale: String!, $expectedRevision: Long!) { deletePageTemplate(key: $key, locale: $locale, expectedRevision: $expectedRevision) }";
+const SAVE_PAGE_TEMPLATE_MUTATION: &str = "mutation SavePageTemplate($key: String!, $locale: String!, $headerSymbolIds: [String!]!, $footerSymbolIds: [String!]!, $expectedRevision: UUID) { savePageTemplate(key: $key, locale: $locale, headerSymbolIds: $headerSymbolIds, footerSymbolIds: $footerSymbolIds, expectedRevision: $expectedRevision) { key locale headerSymbolIds footerSymbolIds revision } }";
+const DELETE_PAGE_TEMPLATE_MUTATION: &str = "mutation DeletePageTemplate($key: String!, $locale: String!, $expectedRevision: UUID!) { deletePageTemplate(key: $key, locale: $locale, expectedRevision: $expectedRevision) }";
 const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt revision } }";
 const DELETE_SITE_SYMBOL_MUTATION: &str = "mutation DeleteSiteSymbol($symbolId: String!, $locale: String!, $expectedRevision: String!) { deleteSiteSymbol(symbolId: $symbolId, locale: $locale, expectedRevision: $expectedRevision) }";
 const PUBLISH_IDEMPOTENCY_FORMAT: &str = "pages_admin_publish_v1";
@@ -436,7 +436,7 @@ struct SavePageTemplateVariables {
     #[serde(rename = "footerSymbolIds")]
     footer_symbol_ids: Vec<String>,
     #[serde(rename = "expectedRevision")]
-    expected_revision: Option<i64>,
+    expected_revision: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -444,7 +444,7 @@ struct DeletePageTemplateVariables {
     key: String,
     locale: String,
     #[serde(rename = "expectedRevision")]
-    expected_revision: i64,
+    expected_revision: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -1245,7 +1245,7 @@ pub async fn save_page_template(
     locale: String,
     header_symbol_ids: Vec<String>,
     footer_symbol_ids: Vec<String>,
-    expected_revision: Option<i64>,
+    expected_revision: Option<String>,
 ) -> Result<crate::model::PageTemplateSummary, ApiError> {
     let response: SavePageTemplateResponse = request(
         SAVE_PAGE_TEMPLATE_MUTATION,
@@ -1268,20 +1268,29 @@ pub async fn delete_page_template(
     tenant_slug: Option<String>,
     key: String,
     locale: String,
-    expected_revision: i64,
-) -> Result<bool, ApiError> {
-    let response: DeletePageTemplateResponse = request(
-        DELETE_PAGE_TEMPLATE_MUTATION,
-        DeletePageTemplateVariables {
-            key,
-            locale,
-            expected_revision,
-        },
+    expected_revision: String,
+) -> Result<(), GraphqlOperationError> {
+    let response: DeletePageTemplateResponse = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            DELETE_PAGE_TEMPLATE_MUTATION,
+            Some(DeletePageTemplateVariables {
+                key,
+                locale,
+                expected_revision,
+            }),
+        ),
         token,
         tenant_slug,
+        None,
     )
     .await?;
-    Ok(response.delete_page_template)
+    if !response.delete_page_template {
+        return Err(
+            GraphqlHttpError::Graphql("Layout deletion was not acknowledged".into()).into(),
+        );
+    }
+    Ok(())
 }
 
 pub async fn save_site_symbol(

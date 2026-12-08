@@ -1,4 +1,4 @@
-//! Native form adapter for creating and arranging Pages layouts.
+//! Native form adapter for creating, arranging and deleting Pages layouts.
 
 use axum::{
     Extension, Form,
@@ -56,7 +56,7 @@ pub struct NativeLayoutForm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayoutOrigin {
     New,
-    Saved(i64),
+    Saved(uuid::Uuid),
 }
 
 impl LayoutOrigin {
@@ -64,20 +64,19 @@ impl LayoutOrigin {
         if value == "new" {
             return Some(Self::New);
         }
-        let revision: i64 = value.parse().ok()?;
-        (revision > 0).then_some(Self::Saved(revision))
+        let revision = uuid::Uuid::parse_str(value).ok()?;
+        (!revision.is_nil()).then_some(Self::Saved(revision))
     }
 
-    fn expected_revision(self) -> Option<i64> {
+    fn expected_revision(self) -> Option<String> {
         match self {
             Self::New => None,
-            Self::Saved(revision) => Some(revision),
+            Self::Saved(revision) => Some(revision.to_string()),
         }
     }
 
     fn form_value(self) -> String {
-        self.expected_revision()
-            .map_or_else(|| "new".to_owned(), |revision| revision.to_string())
+        self.expected_revision().unwrap_or_else(|| "new".to_owned())
     }
 
     fn save_key(self, key: &str, layouts: &[PageTemplateSummary]) -> Result<String, LayoutProblem> {
@@ -206,6 +205,8 @@ enum LayoutProblem {
     Conflict,
     MissingSymbol,
     SaveUnconfirmed,
+    InUse,
+    DeleteUnconfirmed,
 }
 
 impl LayoutProblem {
@@ -214,8 +215,12 @@ impl LayoutProblem {
             Self::Invalid | Self::InvalidKey | Self::MissingSymbol => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
-            Self::MissingLayout | Self::Conflict | Self::KeyTaken => StatusCode::CONFLICT,
-            Self::Catalog | Self::SaveUnconfirmed => StatusCode::BAD_GATEWAY,
+            Self::MissingLayout | Self::Conflict | Self::KeyTaken | Self::InUse => {
+                StatusCode::CONFLICT
+            }
+            Self::Catalog | Self::SaveUnconfirmed | Self::DeleteUnconfirmed => {
+                StatusCode::BAD_GATEWAY
+            }
         }
     }
 
@@ -243,7 +248,7 @@ impl LayoutProblem {
             ),
             Self::Conflict => (
                 "pages.nativeLayout.conflict",
-                "This layout changed in another editor. Reopen the current version before saving.",
+                "This layout changed in another editor. Reopen the current version before making changes.",
             ),
             Self::MissingSymbol => (
                 "pages.layoutEditor.missing",
@@ -252,6 +257,14 @@ impl LayoutProblem {
             Self::SaveUnconfirmed => (
                 "pages.nativeLayout.saveUnconfirmed",
                 "The save was not confirmed. Check the current version before trying again.",
+            ),
+            Self::InUse => (
+                "pages.nativeLayout.inUse",
+                "A page still uses this layout key. Drafts and other locales can also prevent deletion.",
+            ),
+            Self::DeleteUnconfirmed => (
+                "pages.nativeLayout.deleteUnconfirmed",
+                "Deletion was not confirmed. Check the current catalog before trying again.",
             ),
         };
         i18n::t(locale, key, fallback)
@@ -290,6 +303,18 @@ fn apply_slot_command(
         _ => false,
     };
     changed.then_some(()).ok_or(LayoutProblem::Invalid)
+}
+
+fn deletion_problem(error: &rustok_graphql::GraphqlOperationError) -> LayoutProblem {
+    match error
+        .extensions
+        .as_ref()
+        .and_then(|ext| ext.code.as_deref())
+    {
+        Some("PAGE_LAYOUT_IN_USE") => LayoutProblem::InUse,
+        Some("PAGE_LAYOUT_REVISION_CONFLICT") => LayoutProblem::Conflict,
+        _ => LayoutProblem::DeleteUnconfirmed,
+    }
 }
 
 fn native_response(response: impl IntoResponse) -> Response {
@@ -345,6 +370,17 @@ pub async fn edit_native_layout(
         return native_response((StatusCode::BAD_REQUEST, "Invalid native layout form."));
     }
 
+    let deletion_command = matches!(
+        input.command.as_str(),
+        "review-delete" | "confirm-delete" | "cancel-delete"
+    );
+    if deletion_command && origin == LayoutOrigin::New {
+        return native_response((
+            StatusCode::BAD_REQUEST,
+            "Only saved layouts can be deleted.",
+        ));
+    }
+
     let (layouts, symbols, mut problem) = match load_editor_data(&session, &locale, true).await {
         Ok(data) => (data.layouts, data.symbols, None),
         Err(problem) => (Vec::new(), Vec::new(), Some(problem)),
@@ -354,7 +390,9 @@ pub async fn edit_native_layout(
             let item = layouts.iter().find(|layout| layout.key == input.key);
             problem = match item {
                 None => Some(LayoutProblem::MissingLayout),
-                Some(layout) if layout.revision != revision => Some(LayoutProblem::Conflict),
+                Some(layout) if layout.revision != revision.to_string() => {
+                    Some(LayoutProblem::Conflict)
+                }
                 _ => None,
             };
             item
@@ -365,8 +403,36 @@ pub async fn edit_native_layout(
         None
     };
     let mut blocked = problem.is_some();
+    let mut confirm_delete = false;
     if !blocked {
-        if input.command == "save" {
+        if input.command == "review-delete" {
+            confirm_delete = true;
+        } else if input.command == "confirm-delete" {
+            let LayoutOrigin::Saved(revision) = origin else {
+                return native_response((
+                    StatusCode::BAD_REQUEST,
+                    "Only saved layouts can be deleted.",
+                ));
+            };
+            let result = transport::delete_page_template(
+                Some(session.token),
+                Some(session.tenant),
+                input.key.clone(),
+                locale.clone(),
+                revision.to_string(),
+            )
+            .await;
+            match result {
+                Ok(()) => return native_response(Redirect::to(&layout_address(&locale, None))),
+                Err(error) => {
+                    let outcome = deletion_problem(&error);
+                    blocked = outcome != LayoutProblem::InUse;
+                    problem = Some(outcome);
+                }
+            }
+        } else if input.command == "cancel-delete" {
+            // Re-render the submitted draft without touching the saved layout.
+        } else if input.command == "save" {
             let available = symbols
                 .iter()
                 .map(|symbol| symbol.id.as_str())
@@ -417,6 +483,7 @@ pub async fn edit_native_layout(
         draft,
         symbols,
         blocked,
+        confirm_delete,
     };
     let messages = i18n::native_form_messages(controls.ui_locale.as_deref());
     let (title, lang) = messages
@@ -471,6 +538,7 @@ struct LayoutControls {
     draft: LayoutSlots,
     symbols: Vec<CatalogSymbol>,
     blocked: bool,
+    confirm_delete: bool,
 }
 
 #[component]
@@ -512,8 +580,22 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
         "pages.nativeLayout.help",
         "Add, remove or move sections. Nothing is written until you save; published pages do not change automatically.",
     );
-    let preview_href = (!controls.blocked && !missing)
+    let preview_href = (!controls.blocked && !missing && !controls.confirm_delete)
         .then(|| layout_draft_preview_href(&controls.locale, &controls.draft));
+    let review_delete = label("pages.nativeLayout.reviewDelete", "Delete layout…");
+    let confirm = label(
+        "pages.nativeLayout.confirmDelete",
+        "Permanently delete layout",
+    );
+    let cancel = label(
+        "pages.nativeLayout.cancelDelete",
+        "Keep layout and return to draft",
+    );
+    let delete_help = label(
+        "pages.nativeLayout.deleteHelp",
+        "This deletes the saved layout in the locale shown above and discards this editor draft. Published pages are not rewritten.",
+    );
+    let confirmation = controls.confirm_delete;
     let header = slot_controls(LayoutSlot::Header, &controls);
     let footer = slot_controls(LayoutSlot::Footer, &controls);
     view! {
@@ -541,6 +623,17 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
             <Input r#type="hidden" name="ui_locale" default_value=controls.ui_locale.unwrap_or_default() render_value=true />
             <Input r#type="hidden" name="header" default_value=controls.draft.header.join(",") render_value=true />
             <Input r#type="hidden" name="footer" default_value=controls.draft.footer.join(",") render_value=true />
+            {if confirmation {
+                view! {
+                    <fieldset class="space-y-3">
+                        <legend>{confirm.clone()}</legend>
+                        <p>{delete_help}</p>
+                        <Button size=Size::Sm variant=ButtonVariant::Outline r#type="submit" name="command" attr:value="cancel-delete">{cancel}</Button>
+                        <Button size=Size::Sm variant=ButtonVariant::Destructive r#type="submit" name="command" attr:value="confirm-delete">{confirm}</Button>
+                    </fieldset>
+                }.into_any()
+            } else {
+                view! {
             <fieldset disabled=controls.blocked class="space-y-3">
                 {header}
                 <p class="rounded border border-dashed p-2 text-center">{content}</p>
@@ -548,7 +641,14 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
                 <Button size=Size::Sm r#type="submit" name="command" attr:value="save" disabled=missing>
                     {save}
                 </Button>
+                {(!creating).then(|| view! {
+                    <Button size=Size::Sm variant=ButtonVariant::Outline r#type="submit" name="command" attr:value="review-delete">
+                        {review_delete}
+                    </Button>
+                })}
             </fieldset>
+                }.into_any()
+            }}
         </form>
         {preview_href.map(|href| view! {
             <p><a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer">{preview}</a></p>
@@ -718,12 +818,12 @@ pub(crate) fn NativeSiteLayoutEditor(default_locale: String) -> impl IntoView {
                         let origin = if creating {
                             Some((String::new(), LayoutOrigin::New, LayoutSlots::default()))
                         } else {
-                            selected.map(|layout| (layout.key.clone(), LayoutOrigin::Saved(layout.revision), saved_slots(layout)))
+                            selected.and_then(|layout| LayoutOrigin::parse(&layout.revision).map(|origin| (layout.key.clone(), origin, saved_slots(layout))))
                         };
                         let editor = origin.map(|(key, origin, draft)| {
                             let controls = LayoutControls {
                                 locale, key, origin, csrf: csrf.get_value(), tenant: tenant.get_value(),
-                                ui_locale: ui_locale.get_value(), draft, symbols: data.symbols, blocked: false,
+                                ui_locale: ui_locale.get_value(), draft, symbols: data.symbols, blocked: false, confirm_delete: false,
                             };
                             view! { <NativeLayoutControls controls problem=None /> }
                         });
@@ -749,13 +849,15 @@ pub(crate) fn NativeSiteLayoutEditor(default_locale: String) -> impl IntoView {
 mod tests {
     use super::*;
 
+    const SAVED_REVISION: &str = "876f2812-5513-4f91-a161-4f7d8fed63f6";
+
     fn form(command: &str) -> NativeLayoutForm {
         NativeLayoutForm {
             tenant: "site".into(),
             csrf: String::new(),
             locale: "fr-CA".into(),
             key: "Article:Main".into(),
-            revision: "3".into(),
+            revision: SAVED_REVISION.into(),
             header: "Site:Header,nav".into(),
             footer: String::new(),
             ui_locale: Some("en".into()),
@@ -772,7 +874,7 @@ mod tests {
             locale: "fr-CA".into(),
             header_symbol_ids: vec!["Site:Header".into()],
             footer_symbol_ids: vec![],
-            revision: 3,
+            revision: SAVED_REVISION.into(),
         };
         let layouts = [saved];
         let new = LayoutOrigin::parse("new").unwrap();
@@ -795,14 +897,15 @@ mod tests {
         );
         assert_eq!(new.save_key("", &layouts), Err(LayoutProblem::InvalidKey));
 
-        let edit = LayoutOrigin::parse("3").unwrap();
-        assert_eq!(edit.expected_revision(), Some(3));
+        let edit = LayoutOrigin::parse(SAVED_REVISION).unwrap();
+        assert_eq!(edit.expected_revision().as_deref(), Some(SAVED_REVISION));
         assert_eq!(
             edit.save_key("Article:Main", &layouts),
             Ok("Article:Main".into())
         );
         assert!(LayoutOrigin::parse("").is_none());
         assert!(LayoutOrigin::parse("0").is_none());
+        assert!(LayoutOrigin::parse("00000000-0000-0000-0000-000000000000").is_none());
         assert!(LayoutOrigin::parse("-1").is_none());
     }
 
@@ -826,6 +929,7 @@ mod tests {
                     })
                     .collect(),
                 blocked: false,
+                confirm_delete: false,
             };
             view! { <NativeLayoutControls controls problem=Some(LayoutProblem::KeyTaken) /> }
                 .to_html()
@@ -841,6 +945,7 @@ mod tests {
         assert!(html.contains("value=\"new\""));
         assert!(html.contains("value=\"remove:header:Site:Header\""));
         assert!(html.contains("Create layout"));
+        assert!(!html.contains("value=\"review-delete\""));
         assert!(html.contains("Choose another key"));
         assert!(!html.contains(concat!("<", "fieldset disabled")));
     }
@@ -908,6 +1013,7 @@ mod tests {
                 ui_locale: input.ui_locale,
                 symbols: vec![],
                 blocked: true,
+                confirm_delete: false,
             };
             view! { <NativeLayoutControls controls problem=Some(LayoutProblem::Conflict) /> }
                 .to_html()
@@ -918,6 +1024,33 @@ mod tests {
         assert!(html.contains("value=\"save\""));
         assert!(html.contains(concat!("<", "fieldset disabled")));
         assert!(!html.contains(crate::core::LAYOUT_DRAFT_PREVIEW_PATH));
+    }
+
+    #[test]
+    fn deletion_confirmation_identifies_the_exact_layout_and_preserves_the_draft_on_cancel() {
+        let input = form("review-delete");
+        let html = Owner::new().with(|| {
+            let controls = LayoutControls {
+                draft: form_slots(&input.header, &input.footer).unwrap(),
+                locale: input.locale,
+                key: input.key,
+                origin: LayoutOrigin::parse(&input.revision).unwrap(),
+                csrf: input.csrf,
+                tenant: input.tenant,
+                ui_locale: input.ui_locale,
+                symbols: vec![],
+                blocked: false,
+                confirm_delete: true,
+            };
+            view! { <NativeLayoutControls controls problem=None /> }.to_html()
+        });
+        assert!(html.contains("Article:Main · fr-CA"));
+        assert!(html.contains(SAVED_REVISION));
+        assert!(html.contains("value=\"Site:Header,nav\""));
+        let cancel = html.find("value=\"cancel-delete\"").unwrap();
+        let confirm = html.find("value=\"confirm-delete\"").unwrap();
+        assert!(cancel < confirm);
+        assert!(!html.contains("value=\"save\""));
     }
 
     #[test]

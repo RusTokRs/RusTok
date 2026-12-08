@@ -392,7 +392,7 @@ pub async fn save_page_template(
     locale: String,
     header_symbol_ids: Vec<String>,
     footer_symbol_ids: Vec<String>,
-    expected_revision: Option<i64>,
+    expected_revision: Option<String>,
 ) -> Result<crate::model::PageTemplateSummary, TransportError> {
     graphql_adapter::save_page_template(
         token,
@@ -411,8 +411,8 @@ pub async fn delete_page_template(
     tenant_slug: Option<String>,
     key: String,
     locale: String,
-    expected_revision: i64,
-) -> Result<bool, TransportError> {
+    expected_revision: String,
+) -> Result<(), rustok_graphql::GraphqlOperationError> {
     graphql_adapter::delete_page_template(token, tenant_slug, key, locale, expected_revision).await
 }
 

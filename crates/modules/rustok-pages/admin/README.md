@@ -213,7 +213,7 @@ renders. Nested references and rich-text structures stay unchanged. Adding
 blocks and editing styles still uses the hydrated Fly workspace.
 
 
-## Creating or arranging a layout without JavaScript
+## Managing layouts without JavaScript
 
 In the standalone Pages workbench, open **Arrange layout sections**, choose
 the document locale, then select a saved layout or **New layout**. Add, remove
@@ -224,5 +224,8 @@ catalog's revision-checked mutation. A stale revision blocks saving and the
 draft remains visible for comparison with the current layout. Existing
 published pages do not change automatically. **Create layout** admits only
 an unused key in the selected locale; a detected key collision leaves the
-chosen sections in the draft. Delete remains in the hydrated Templates &
-Symbols catalog.
+chosen sections in the draft. **Delete layout** opens a confirmation showing
+the saved key and its exact locale. Cancel returns to the submitted draft.
+Confirmed deletion checks the same saved revision, and Pages rejects it if
+any page still uses the key, including drafts or pages in other locales.
+Deletion neither reassigns pages nor republishes them.

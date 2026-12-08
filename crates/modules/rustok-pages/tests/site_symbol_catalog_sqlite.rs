@@ -44,7 +44,10 @@ async fn fixture() -> TestResult<DatabaseConnection> {
     let manager = SchemaManager::new(&db);
     for migration in PagesModule.migrations() {
         let name = migration.name();
-        if name.ends_with("create_site_symbols") || name.ends_with("create_page_templates") {
+        if name.ends_with("create_site_symbols")
+            || name.ends_with("create_page_templates")
+            || name.ends_with("replace_page_template_revision")
+        {
             migration.up(&manager).await?;
         }
     }
@@ -406,7 +409,7 @@ async fn deletion_reference_protection() -> TestResult<()> {
         .await?;
 
     // 2. Reference in a page template
-    template_service
+    let layout = template_service
         .save(
             tenant,
             &actor,
@@ -429,7 +432,7 @@ async fn deletion_reference_protection() -> TestResult<()> {
 
     // Remove the template
     template_service
-        .delete(tenant, &actor, "landing-layout", "en", 1)
+        .delete(tenant, &actor, "landing-layout", "en", layout.revision)
         .await?;
 
     // 3. Reference in a page body

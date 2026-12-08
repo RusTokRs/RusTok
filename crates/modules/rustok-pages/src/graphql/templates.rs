@@ -16,7 +16,7 @@ pub struct GqlPageTemplate {
     pub locale: String,
     pub header_symbol_ids: Vec<String>,
     pub footer_symbol_ids: Vec<String>,
-    pub revision: i64,
+    pub revision: Uuid,
 }
 
 impl From<PageTemplateRecord> for GqlPageTemplate {
@@ -199,7 +199,7 @@ impl PageTemplateMutation {
         locale: String,
         header_symbol_ids: Vec<String>,
         footer_symbol_ids: Vec<String>,
-        expected_revision: Option<i64>,
+        expected_revision: Option<Uuid>,
         tenant_id: Option<Uuid>,
     ) -> Result<GqlPageTemplate> {
         require_module_enabled(ctx, "pages").await?;
@@ -224,7 +224,7 @@ impl PageTemplateMutation {
         ctx: &Context<'_>,
         key: String,
         locale: String,
-        expected_revision: i64,
+        expected_revision: Uuid,
         tenant_id: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, "pages").await?;
@@ -233,6 +233,6 @@ impl PageTemplateMutation {
             .delete(tenant_id, &security, &key, &locale, expected_revision)
             .await
             .map(|()| true)
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::mutation::map_pages_error)
     }
 }

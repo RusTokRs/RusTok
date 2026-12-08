@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use rustok_api::{Action, Resource, TenantLocale};
-use rustok_core::{PermissionScope, SecurityContext};
+use rustok_core::{
+    PermissionScope, SecurityContext,
+    error::{ErrorKind, RichError},
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -27,7 +30,7 @@ pub struct PageTemplateRecord {
     pub locale: String,
     pub header_symbol_ids: Vec<String>,
     pub footer_symbol_ids: Vec<String>,
-    pub revision: i64,
+    pub revision: Uuid,
 }
 
 impl TryFrom<page_template::Model> for PageTemplateRecord {
@@ -162,7 +165,7 @@ impl PageTemplateService {
                 locale,
                 header_symbol_ids: Vec::new(),
                 footer_symbol_ids: Vec::new(),
-                revision: 0,
+                revision: Uuid::nil(),
             }));
         }
         let key = normalize_key(key)?;
@@ -358,7 +361,7 @@ impl PageTemplateService {
         locale: &str,
         header: Vec<String>,
         footer: Vec<String>,
-        expected_revision: Option<i64>,
+        expected_revision: Option<Uuid>,
     ) -> PagesResult<PageTemplateRecord> {
         require_all(security, Action::Manage)?;
         let key = normalize_key(key)?;
@@ -389,7 +392,8 @@ impl PageTemplateService {
         let now = Utc::now();
         let header_value = serde_json::json!(header.clone());
         let footer_value = serde_json::json!(footer.clone());
-        let revision = match existing {
+        let revision = Uuid::new_v4();
+        match existing {
             Some(row) => {
                 if expected_revision != Some(row.revision) {
                     tx.rollback().await?;
@@ -397,10 +401,6 @@ impl PageTemplateService {
                         "Template revision changed; reload before saving",
                     ));
                 }
-                let next = row
-                    .revision
-                    .checked_add(1)
-                    .ok_or_else(|| PagesError::validation("Template revision exhausted"))?;
                 let updated = page_template::Entity::update_many()
                     .col_expr(
                         page_template::Column::HeaderSymbolIds,
@@ -410,7 +410,7 @@ impl PageTemplateService {
                         page_template::Column::FooterSymbolIds,
                         Expr::value(footer_value.clone()),
                     )
-                    .col_expr(page_template::Column::Revision, Expr::value(next))
+                    .col_expr(page_template::Column::Revision, Expr::value(revision))
                     .col_expr(page_template::Column::UpdatedAt, Expr::value(now))
                     .filter(page_template::Column::TenantId.eq(tenant_id))
                     .filter(page_template::Column::Locale.eq(&locale))
@@ -424,7 +424,6 @@ impl PageTemplateService {
                         "Template changed during save",
                     ));
                 }
-                next
             }
             None => {
                 if expected_revision.is_some() {
@@ -439,15 +438,14 @@ impl PageTemplateService {
                     template_key: Set(key.clone()),
                     header_symbol_ids: Set(header_value),
                     footer_symbol_ids: Set(footer_value),
-                    revision: Set(1),
+                    revision: Set(revision),
                     created_at: Set(now.into()),
                     updated_at: Set(now.into()),
                 }
                 .insert(&tx)
                 .await?;
-                1
             }
-        };
+        }
         tx.commit().await?;
         Ok(PageTemplateRecord {
             key,
@@ -466,7 +464,7 @@ impl PageTemplateService {
         security: &SecurityContext,
         key: &str,
         locale: &str,
-        expected_revision: i64,
+        expected_revision: Uuid,
     ) -> PagesResult<()> {
         require_all(security, Action::Manage)?;
         let key = normalize_key(key)?;
@@ -489,9 +487,10 @@ impl PageTemplateService {
             .is_some();
         if used {
             tx.rollback().await?;
-            return Err(PagesError::validation(
-                "Cannot delete a template used by a page",
-            ));
+            return Err(PagesError::from(Box::new(
+                RichError::new(ErrorKind::Conflict, "Cannot delete a layout used by a page")
+                    .with_error_code("PAGE_LAYOUT_IN_USE"),
+            )));
         }
         let deleted = page_template::Entity::delete_many()
             .filter(page_template::Column::TenantId.eq(tenant_id))
@@ -502,9 +501,10 @@ impl PageTemplateService {
             .await?;
         if deleted.rows_affected != 1 {
             tx.rollback().await?;
-            return Err(PagesError::translation_conflict(
-                "Template revision changed or template not found",
-            ));
+            return Err(PagesError::from(Box::new(
+                RichError::new(ErrorKind::Conflict, "Layout changed or no longer exists")
+                    .with_error_code("PAGE_LAYOUT_REVISION_CONFLICT"),
+            )));
         }
         tx.commit().await?;
         Ok(())

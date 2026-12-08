@@ -456,6 +456,15 @@
       "mode": "none",
       "owner": "rustok-pages",
       "reason": "Adds a nullable retry deadline without rewriting existing schedules; NULL preserves their previous eligibility until a future failure sets the deadline"
+    },
+    {
+      "id": "pages-page-template-write-revision",
+      "migration": "m20261208_000238_replace_page_template_revision",
+      "mode": "fixture",
+      "owner": "rustok-pages",
+      "reason": "Replaces recyclable counters with distinct opaque write tokens without changing the stored layout slots, page assignments or published artifacts",
+      "setup_sql": "INSERT INTO page_templates (tenant_id, locale, template_key, header_symbol_ids, footer_symbol_ids, revision) VALUES ('78000000-0000-0000-0000-0000000000a1'::uuid, 'en', 'revision-fixture', '[\"Header:Fixture\"]'::jsonb, '[]'::jsonb, 3), ('78000000-0000-0000-0000-0000000000a1'::uuid, 'fr', 'revision-fixture', '[\"Header:Fixture\"]'::jsonb, '[]'::jsonb, 3)",
+      "assertion_sql": "SELECT count(*) = 2 AND count(DISTINCT revision) = 2 AND bool_and(revision <> '00000000-0000-0000-0000-000000000000'::uuid AND header_symbol_ids = '[\"Header:Fixture\"]'::jsonb AND footer_symbol_ids = '[]'::jsonb) AS passed FROM page_templates WHERE tenant_id = '78000000-0000-0000-0000-0000000000a1'::uuid AND template_key = 'revision-fixture' AND locale IN ('en','fr')"
     }
   ]
 }
