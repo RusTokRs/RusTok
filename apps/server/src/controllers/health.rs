@@ -10,12 +10,9 @@ use chrono::Utc;
 use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream};
 use rustok_api::{HostAuthority, HostAuthorityContext};
 use rustok_core::{HealthStatus, ModuleRegistry, RusToKModule};
-use rustok_outbox::entity::{Column as SysEventsColumn, Entity as SysEventsEntity, SysEventStatus};
+use rustok_events_module::OutboxQueueObserver;
 use rustok_web::json_response;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, Statement,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -385,15 +382,16 @@ async fn collect_readiness(
                 async move { check_runtime_guardrails(&ctx).await },
             ));
         }
-        if crate::services::event_delivery_settings_service::EventDeliverySettingsService::active_profile(&ctx)
-            .uses_outbox()
+        if let Some(observer) = ctx
+            .shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
+            .and_then(|runtime| runtime.outbox_queue_observer(ctx.db()))
         {
-            let ctx = ctx.clone();
+            let threshold = settings.readiness.outbox_max_pending_lag_seconds;
             pending.push(PendingReadinessCheck::new(
                 "outbox_pending_lag",
                 "lag",
                 DependencyCriticality::NonCritical,
-                async move { check_outbox_pending_lag(&ctx, ctx.settings()).await },
+                async move { check_outbox_pending_lag(&observer, threshold).await },
             ));
         }
         if settings.features.search_indexing {
@@ -876,20 +874,15 @@ fn lag_exceeds_threshold(lag_seconds: i64, threshold_seconds: u64) -> bool {
 }
 
 async fn check_outbox_pending_lag(
-    ctx: &ServerRuntimeContext,
-    settings: &RustokSettings,
+    observer: &OutboxQueueObserver,
+    threshold: u64,
 ) -> ReadinessCheck {
     let started_at = Instant::now();
-    let threshold = settings.readiness.outbox_max_pending_lag_seconds;
-    let result = SysEventsEntity::find()
-        .filter(SysEventsColumn::Status.eq(SysEventStatus::Pending))
-        .order_by_asc(SysEventsColumn::CreatedAt)
-        .one(ctx.db())
-        .await;
+    let result = observer.oldest_pending_at().await;
 
     let (status, reason) = match result {
-        Ok(Some(event)) => {
-            let lag_seconds = (Utc::now() - event.created_at).num_seconds().max(0);
+        Ok(Some(created_at)) => {
+            let lag_seconds = (Utc::now() - created_at).num_seconds().max(0);
             if lag_exceeds_threshold(lag_seconds, threshold) {
                 (
                     ReadinessStatus::Degraded,
@@ -1871,6 +1864,7 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_outbox_lag_accepts_large_unsigned_thresholds() {
+        use rustok_outbox::entity::SysEventStatus;
         use sea_orm::{ActiveModelTrait, ConnectionTrait, Schema, Set};
 
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
@@ -1900,16 +1894,14 @@ mod tests {
         .insert(&db)
         .await
         .unwrap();
-        let mut settings = RustokSettings::default();
-        settings.readiness.outbox_max_pending_lag_seconds = 1;
-        let ctx = ServerRuntimeContext::new(db, settings.clone());
+        let transport = rustok_outbox::OutboxTransport::new(db.clone());
+        let observer = OutboxQueueObserver::for_transport(&db, &transport).unwrap();
         assert_eq!(
-            check_outbox_pending_lag(&ctx, &settings).await.status,
+            check_outbox_pending_lag(&observer, 1).await.status,
             ReadinessStatus::Degraded
         );
-        settings.readiness.outbox_max_pending_lag_seconds = u64::MAX;
         assert_eq!(
-            check_outbox_pending_lag(&ctx, &settings).await.status,
+            check_outbox_pending_lag(&observer, u64::MAX).await.status,
             ReadinessStatus::Ok
         );
     }

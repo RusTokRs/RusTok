@@ -1194,3 +1194,9 @@ separate follow-up. Stop/drain writers before migration. Regression
 sources cover split-commit rejection, immutable obligations and exact
 audited success on both engines. Server tests use audited replay for
 successful production-schema cases. Compilation and execution pending.
+
+
+Queue diagnostics use `outbox_queue_snapshot` for one read of the pending and
+failed counts, retry sum and oldest pending timestamp. Readiness can call
+`oldest_pending_event_at` for a narrow ordered timestamp lookup without
+loading an event envelope or running the aggregate.

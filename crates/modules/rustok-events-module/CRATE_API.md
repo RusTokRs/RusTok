@@ -17,6 +17,12 @@ without an injected publisher. The transaction writer resolves the journal on
 the transaction connection. The database-backed entry points use the admitted
 journal when bound and surface incomplete admission.
 
+`OutboxQueueObserver::for_transport` exposes the durable queue read side only
+for an admitted Outbox publisher, including an Outbox relay to Iggy. The
+standalone journal and in-memory transports do not expose this observer.
+The full observation uses one database statement; readiness can read only
+the oldest pending timestamp.
+
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.
 - Core lifecycle integration with `rustok-core::module::RusToKModule`.

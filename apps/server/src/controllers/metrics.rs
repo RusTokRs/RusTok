@@ -10,7 +10,6 @@ use crate::error::Result;
 use crate::services::app_lifecycle::{
     RuntimeWorkerLifecycleState, StopHandle, runtime_worker_snapshots,
 };
-use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::event_transport_factory::{
     EventRuntime, OutboxRelaySupervisorMetricsSnapshot, outbox_relay_supervisor_metrics_snapshot,
 };
@@ -20,11 +19,7 @@ use crate::services::outbox_retention_worker::{
 use chrono::Utc;
 use rustok_api::HostAuthorityContext;
 use rustok_outbox::RelayMetricsSnapshot;
-use rustok_outbox::entity::{Column as SysEventsColumn, Entity as SysEventsEntity, SysEventStatus};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    Statement,
-};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -375,61 +370,35 @@ fn render_registry_with_outbox_depth(handle: &MetricsHandle, backlog_size: Optio
 }
 
 async fn collect_outbox_metrics(ctx: &ServerRuntimeContext) -> OutboxMetricsScrape {
-    if !EventDeliverySettingsService::active_profile(ctx).uses_outbox() {
+    let Some(runtime) = ctx.shared_get::<Arc<EventRuntime>>() else {
         return OutboxMetricsScrape::default();
-    }
+    };
+    let Some(observer) = runtime.outbox_queue_observer(ctx.db()) else {
+        return OutboxMetricsScrape::default();
+    };
 
-    let backlog_size = SysEventsEntity::find()
-        .filter(SysEventsColumn::Status.eq(SysEventStatus::Pending))
-        .count(ctx.db())
-        .await
-        .ok();
-
-    let dlq_total = SysEventsEntity::find()
-        .filter(SysEventsColumn::Status.eq(SysEventStatus::Failed))
-        .count(ctx.db())
-        .await
-        .ok();
-
-    let retries_total = ctx
-        .db()
-        .query_one_raw(Statement::from_string(
-            ctx.db().get_database_backend(),
-            "SELECT COALESCE(SUM(retry_count), 0) AS total FROM sys_events".to_string(),
-        ))
-        .await
-        .ok()
-        .flatten()
-        .and_then(|row| row.try_get::<i64>("", "total").ok());
-
-    let pending_lag_seconds = SysEventsEntity::find()
-        .filter(SysEventsColumn::Status.eq(SysEventStatus::Pending))
-        .order_by_asc(SysEventsColumn::CreatedAt)
-        .one(ctx.db())
-        .await
-        // No pending event is a healthy empty queue (lag = 0), not a
-        // metrics query failure. Preserve None only for actual DB errors.
-        .map(|event| pending_event_lag_seconds(event.map(|event| event.created_at), Utc::now()))
-        .ok();
-
-    if backlog_size.is_none()
-        || dlq_total.is_none()
-        || retries_total.is_none()
-        || pending_lag_seconds.is_none()
-    {
-        warn!("failed to collect one or more outbox metrics");
-    }
-
+    let (backlog_size, dlq_total, retries_total, pending_lag_seconds) =
+        match observer.snapshot().await {
+            Ok(snapshot) => (
+                u64::try_from(snapshot.pending_count).ok(),
+                u64::try_from(snapshot.failed_count).ok(),
+                Some(snapshot.retries_total),
+                Some(pending_event_lag_seconds(
+                    snapshot.oldest_pending_at,
+                    Utc::now(),
+                )),
+            ),
+            Err(_) => {
+                warn!("failed to collect outbox queue metrics");
+                (None, None, None, None)
+            }
+        };
     let mut payload =
         format_outbox_metrics_optional(backlog_size, dlq_total, retries_total, pending_lag_seconds);
-    let relay_metrics = ctx
-        .shared_get::<Arc<EventRuntime>>()
-        .and_then(|runtime| {
-            runtime
-                .relay_config
-                .as_ref()
-                .map(|relay_config| relay_config.relay.metrics())
-        })
+    let relay_metrics = runtime
+        .relay_config
+        .as_ref()
+        .map(|relay_config| relay_config.relay.metrics())
         .unwrap_or_default();
     payload.push_str(&format_outbox_relay_runtime_metrics(relay_metrics));
     OutboxMetricsScrape {
@@ -920,9 +889,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn standalone_iggy_omits_outbox_collection() {
+    async fn metrics_do_not_infer_outbox_from_bootstrap_settings() {
         let mut settings = crate::common::settings::RustokSettings::default();
-        settings.events.delivery_profile = crate::common::settings::EventDeliveryProfile::Iggy;
+        settings.events.delivery_profile = crate::common::settings::EventDeliveryProfile::Outbox;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
 
         let scrape = super::collect_outbox_metrics(&ctx).await;

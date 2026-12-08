@@ -73,6 +73,15 @@ pub struct EventRuntime {
     pub relay_fallback_active: bool,
 }
 
+impl EventRuntime {
+    pub(crate) fn outbox_queue_observer(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+    ) -> Option<rustok_events_module::OutboxQueueObserver> {
+        rustok_events_module::OutboxQueueObserver::for_transport(db, self.transport.as_ref())
+    }
+}
+
 #[derive(Clone)]
 pub struct RelayRuntimeConfig {
     pub interval: Duration,

@@ -426,10 +426,6 @@ impl EventDeliveryProfile {
         matches!(self, Self::OutboxIggy | Self::Iggy)
     }
 
-    pub const fn uses_outbox(self) -> bool {
-        matches!(self, Self::Outbox | Self::OutboxIggy)
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "outbox" => Some(Self::Outbox),
