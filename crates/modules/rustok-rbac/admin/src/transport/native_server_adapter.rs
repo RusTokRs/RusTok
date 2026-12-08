@@ -2,7 +2,7 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
-use crate::model::{RbacAdminBootstrap, RbacRoleInfo};
+use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -187,6 +187,7 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             .into_iter()
             .map(|record| RbacRoleInfo {
                 id: record.id.map(|id| id.to_string()),
+                grant_snapshot: record.grant_snapshot,
                 slug: record.slug,
                 display_name: record.display_name,
                 description: record.description,
@@ -298,6 +299,7 @@ async fn execute_owner_mutation(
 #[serde(rename_all = "camelCase")]
 struct OwnerRoleInfo {
     id: Option<String>,
+    grant_snapshot: String,
     slug: String,
     display_name: String,
     description: Option<String>,
@@ -312,6 +314,7 @@ impl From<OwnerRoleInfo> for RbacRoleInfo {
     fn from(role: OwnerRoleInfo) -> Self {
         Self {
             id: role.id,
+            grant_snapshot: role.grant_snapshot,
             slug: role.slug,
             display_name: role.display_name,
             description: role.description,
@@ -388,7 +391,7 @@ pub async fn update_role_native(
     slug: String,
     name: String,
     description: Option<String>,
-    permissions: Option<Vec<String>>,
+    grant_replacement: Option<RbacGrantReplacement>,
 ) -> Result<RbacRoleInfo, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -401,7 +404,8 @@ pub async fn update_role_native(
                     "slug": slug,
                     "name": name,
                     "description": description,
-                    "permissions": permissions,
+                    "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
+                    "expectedGrantSnapshot": grant_replacement.as_ref().map(|patch| &patch.expected_snapshot),
                 }
             }),
         )
@@ -410,7 +414,7 @@ pub async fn update_role_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (slug, name, description, permissions);
+        let _ = (slug, name, description, grant_replacement);
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))

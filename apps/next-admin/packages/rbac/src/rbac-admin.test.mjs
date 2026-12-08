@@ -195,9 +195,14 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
   await api.updateRole({
     slug: 'moderator',
     name: 'Lead Moderator',
-    permissions: ['content:delete']
+    permissions: ['content:delete'],
+    expectedGrantSnapshot: '11111111-1111-4111-8111-111111111111:9223372036854775807'
   });
   assert.deepEqual(capturedVars.input.permissions, ['content:delete']);
+  assert.equal(capturedVars.input.expectedGrantSnapshot,
+    '11111111-1111-4111-8111-111111111111:9223372036854775807');
+  await assert.rejects(() => api.updateRole({ slug: 'moderator', permissions: [] }),
+    /Reopen the role/);
 });
 
 test('updateRole rejects blank name and preserves explicit null description clearing', async () => {

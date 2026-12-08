@@ -96,9 +96,12 @@ export function EditRoleDialog({
       const result = await updateRole(
         {
           slug: role.slug,
-          name: cleanName,
-          description: description.trim() || null,
-          permissions: permissionPatch
+          name: cleanName === role.displayName.trim() ? undefined : cleanName,
+          description: description.trim() === (role.description ?? '').trim()
+            ? undefined
+            : (description.trim() || null),
+          permissions: permissionPatch,
+          expectedGrantSnapshot: role.grantSnapshot
         },
         { token, tenantSlug, tenantId, expectedSessionId }
       );

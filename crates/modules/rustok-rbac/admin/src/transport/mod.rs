@@ -7,7 +7,7 @@ use rustok_ui_transport::{
     UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
 };
 
-use crate::model::{RbacAdminBootstrap, RbacRoleInfo};
+use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo};
 
 pub use native_server_adapter::{
     create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
@@ -92,12 +92,12 @@ pub async fn update_role(
     slug: String,
     name: String,
     description: Option<String>,
-    permissions: Option<Vec<String>>,
+    grant_replacement: Option<RbacGrantReplacement>,
 ) -> UiTransportResult<RbacRoleInfo> {
     let native_slug = slug.clone();
     let native_name = name.clone();
     let native_description = description.clone();
-    let native_permissions = permissions.clone();
+    let native_grant_replacement = grant_replacement.clone();
     execute_transport_policy(
         "rbac.update_role",
         selected_transport_path(),
@@ -108,7 +108,7 @@ pub async fn update_role(
                 native_slug,
                 native_name,
                 native_description,
-                native_permissions,
+                native_grant_replacement,
             )
         },
         || {
@@ -119,7 +119,7 @@ pub async fn update_role(
                 slug,
                 name,
                 description,
-                permissions,
+                grant_replacement,
             )
         },
     )

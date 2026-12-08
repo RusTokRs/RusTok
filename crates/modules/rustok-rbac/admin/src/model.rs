@@ -22,6 +22,7 @@ pub struct RbacModulePermissionGroup {
 pub struct RbacRoleInfo {
     #[serde(default)]
     pub id: Option<String>,
+    pub grant_snapshot: String,
     pub slug: String,
     pub display_name: String,
     #[serde(default)]
@@ -31,4 +32,11 @@ pub struct RbacRoleInfo {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub inactive_permissions: Vec<String>,
+}
+
+/// A complete grant replacement from the role version opened by the operator.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RbacGrantReplacement {
+    pub permissions: Vec<String>,
+    pub expected_snapshot: String,
 }

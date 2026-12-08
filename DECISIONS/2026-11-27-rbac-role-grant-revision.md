@@ -323,3 +323,15 @@ snapshots, and blocked or suppressed successor writes.
 
 Callers can distinguish grant history even after the visible permission set returns to the same
 state.
+
+## Editor grant snapshot
+
+The coherent role overview and owner mutation result project an opaque string
+from the exact role UUID and the existing static grant revision. An editor
+supplies that snapshot on grant replacement. The owner checks it after
+acquiring the existing role lock and before metadata or grant writes. A
+mismatch returns a conflict without automatic rebase or retry. This uses the
+existing revision, not an additional counter, and does not change module
+policy or artifact grant revisions. GraphQL callers can omit the opt-in
+precondition for an intentional unconditional replacement; browser editors
+always submit it when changing the grant set.

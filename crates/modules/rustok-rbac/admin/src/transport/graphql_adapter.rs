@@ -5,7 +5,7 @@ use rustok_graphql::{GraphqlRequest, default_graphql_url, execute};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleInfo};
+use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleInfo};
 
 use super::documents::{
     CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION, RBAC_ADMIN_BOOTSTRAP_QUERY, UPDATE_ROLE_MUTATION,
@@ -15,6 +15,7 @@ use super::documents::{
 #[serde(rename_all = "camelCase")]
 struct GraphqlRoleInfo {
     id: Option<String>,
+    grant_snapshot: String,
     slug: String,
     display_name: String,
     description: Option<String>,
@@ -28,6 +29,7 @@ impl From<GraphqlRoleInfo> for RbacRoleInfo {
     fn from(role: GraphqlRoleInfo) -> Self {
         Self {
             id: role.id,
+            grant_snapshot: role.grant_snapshot,
             slug: role.slug,
             display_name: role.display_name,
             description: role.description,
@@ -205,7 +207,7 @@ pub async fn update_role(
     slug: String,
     name: String,
     description: Option<String>,
-    permissions: Option<Vec<String>>,
+    grant_replacement: Option<RbacGrantReplacement>,
 ) -> Result<RbacRoleInfo, String> {
     let response: GraphqlUpdateRoleData = execute_graphql(
         UPDATE_ROLE_MUTATION,
@@ -214,7 +216,8 @@ pub async fn update_role(
                 "slug": slug,
                 "name": name,
                 "description": description,
-                "permissions": permissions,
+                "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
+                "expectedGrantSnapshot": grant_replacement.as_ref().map(|patch| &patch.expected_snapshot),
             }
         })),
         token,
@@ -262,6 +265,7 @@ mod tests {
     fn graphql_role_projection_decodes_owner_camel_case_without_changing_native_dto() {
         let role: GraphqlRoleInfo = serde_json::from_value(serde_json::json!({
             "id": "role-1",
+            "grantSnapshot": "role-1:0",
             "slug": "support",
             "displayName": "Support",
             "description": "Support operators",

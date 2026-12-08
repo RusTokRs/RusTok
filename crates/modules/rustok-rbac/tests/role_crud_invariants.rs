@@ -85,19 +85,24 @@ fn test_authority(
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
 use uuid::Uuid;
 
-async fn install_static_generation(db: &DatabaseConnection) {
+async fn install_static_grant_tracking(db: &DatabaseConnection) {
     use rustok_core::MigrationSource;
     use sea_orm::TransactionTrait;
     use sea_orm_migration::SchemaManager;
 
-    let migration = rustok_rbac::RbacModule
-        .migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20261127_000207_couple_static_relation_generation")
-        .expect("canonical static generation migration");
-    let tx = db.begin().await.unwrap();
-    migration.up(&SchemaManager::new(&tx)).await.unwrap();
-    tx.commit().await.unwrap();
+    for name in [
+        "m20261127_000003_create_rbac_role_grant_revision",
+        "m20261127_000207_couple_static_relation_generation",
+    ] {
+        let migration = rustok_rbac::RbacModule
+            .migrations()
+            .into_iter()
+            .find(|migration| migration.name() == name)
+            .expect("canonical RBAC grant migration");
+        let tx = db.begin().await.unwrap();
+        migration.up(&SchemaManager::new(&tx)).await.unwrap();
+        tx.commit().await.unwrap();
+    }
 }
 
 async fn setup_test_db() -> DatabaseConnection {
@@ -194,7 +199,7 @@ async fn setup_test_db() -> DatabaseConnection {
     .await
     .expect("create test tables");
 
-    install_static_generation(&db).await;
+    install_static_grant_tracking(&db).await;
     install_role_lifecycle_guards(&db).await;
     db
 }
@@ -2128,7 +2133,7 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
     )
     .await
     .unwrap();
-    install_static_generation(&db).await;
+    install_static_grant_tracking(&db).await;
 
     let schema = test_schema(
         db.clone(),
@@ -2338,4 +2343,52 @@ async fn role_overview_is_read_only_and_shared_by_graphql_and_native() {
         })
         .collect::<Vec<_>>();
     assert_eq!(data["roles"], serde_json::json!(expected));
+}
+
+#[tokio::test]
+async fn role_grant_snapshot_rejects_stale_editor_and_different_identity() {
+    let db = setup_test_db().await;
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    let created = schema.execute(r#"
+        mutation {
+            createRole(input: {name: "Editor", slug: "editor", permissions: ["posts:read"]}) {
+                role { grantSnapshot }
+            }
+        }
+    "#).await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let initial = created.data.into_json().unwrap();
+    let snapshot = initial["createRole"]["role"]["grantSnapshot"].as_str().unwrap();
+    let listed = schema.execute("{ roles { slug grantSnapshot } }").await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    let listed = listed.data.into_json().unwrap();
+    assert_eq!(listed["roles"][0]["grantSnapshot"], snapshot);
+
+    let first = schema.execute(format!(r#"
+        mutation {{
+            updateRole(input: {{slug: "editor", permissions: ["posts:update"],
+                expectedGrantSnapshot: "{snapshot}"}}) {{ role {{ grantSnapshot }} }}
+        }}
+    "#)).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let first = first.data.into_json().unwrap();
+    let current = first["updateRole"]["role"]["grantSnapshot"].as_str().unwrap();
+    assert_ne!(snapshot, current);
+    let unrelated = format!("{}:{}", Uuid::new_v4(), current.rsplit_once(':').unwrap().1);
+    for expected in [snapshot, unrelated.as_str()] {
+        let stale = schema.execute(format!(r#"
+            mutation {{
+                updateRole(input: {{slug: "editor", name: "Stale", permissions: [],
+                    expectedGrantSnapshot: "{expected}"}}) {{ success }}
+            }}
+        "#)).await;
+        assert_eq!(stale.errors.len(), 1);
+        assert!(stale.errors[0].message.contains("Role permissions changed"));
+    }
+    assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:update".to_string()]));
 }

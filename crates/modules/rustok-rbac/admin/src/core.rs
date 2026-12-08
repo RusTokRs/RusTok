@@ -279,6 +279,7 @@ mod tests {
                 }],
                 roles: vec![RbacRoleInfo {
                     id: None,
+                    grant_snapshot: "fixture:0".to_string(),
                     slug: "admin".to_string(),
                     display_name: "Admin".to_string(),
                     description: None,
@@ -347,6 +348,7 @@ mod tests {
     fn role_editor_selection_includes_dormant_grants_without_duplicates() {
         let role = RbacRoleInfo {
             id: None,
+            grant_snapshot: "fixture:0".to_string(),
             slug: "editor".to_string(),
             display_name: "Editor".to_string(),
             description: None,
@@ -370,6 +372,7 @@ mod tests {
         let roles = vec![
             RbacRoleInfo {
                 id: None,
+                grant_snapshot: "fixture:0".to_string(),
                 slug: "admin".to_string(),
                 display_name: "Admin".to_string(),
                 description: None,
@@ -379,6 +382,7 @@ mod tests {
             },
             RbacRoleInfo {
                 id: None,
+                grant_snapshot: "fixture:0".to_string(),
                 slug: "customer".to_string(),
                 display_name: "Customer".to_string(),
                 description: None,
@@ -411,6 +415,7 @@ mod tests {
         ];
         let roles = vec![RbacRoleInfo {
             id: None,
+            grant_snapshot: "fixture:0".to_string(),
             slug: "admin".to_string(),
             display_name: "Admin".to_string(),
             description: None,

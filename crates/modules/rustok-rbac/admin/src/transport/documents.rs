@@ -2,6 +2,7 @@ pub(super) const RBAC_ADMIN_BOOTSTRAP_QUERY: &str = r#"
 query RbacAdminBootstrap {
   roles {
     id
+    grantSnapshot
     slug
     displayName
     description
@@ -26,6 +27,7 @@ mutation RbacAdminCreateRole($input: CreateRoleInput!) {
     success
     role {
       id
+      grantSnapshot
       slug
       displayName
       description
@@ -43,6 +45,7 @@ mutation RbacAdminUpdateRole($input: UpdateRoleInput!) {
     success
     role {
       id
+      grantSnapshot
       slug
       displayName
       description

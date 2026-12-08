@@ -25,6 +25,8 @@ impl From<RbacGraphqlUserRole> for UserRole {
 pub struct RoleInfo {
     /// Role ID if persisted in database
     pub id: Option<String>,
+    /// Opaque identity and revision of the persisted static grant set.
+    pub grant_snapshot: String,
     /// Role slug, e.g. "super_admin", "admin", "manager", "customer"
     pub slug: String,
     /// Human-readable display name
@@ -72,6 +74,8 @@ pub struct UpdateRoleInput {
     pub name: Option<String>,
     pub description: MaybeUndefined<String>,
     pub permissions: Option<Vec<String>>,
+    /// When supplied, replace grants only if this exact snapshot is still current.
+    pub expected_grant_snapshot: Option<String>,
 }
 
 #[derive(Debug, Clone, SimpleObject)]

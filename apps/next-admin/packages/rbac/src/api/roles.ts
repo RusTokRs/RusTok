@@ -11,6 +11,7 @@ export interface GqlOpts {
 
 export interface RoleInfo {
   id?: string | null;
+  grantSnapshot: string;
   slug: string;
   displayName: string;
   description?: string | null;
@@ -43,6 +44,7 @@ export interface UpdateRoleInput {
   name?: string | null;
   description?: string | null;
   permissions?: string[] | null;
+  expectedGrantSnapshot?: string;
 }
 
 export interface RoleMutationPayload {
@@ -71,6 +73,7 @@ export interface AssignUserRolePayload {
 
 const ROLE_FIELDS = `
     id
+    grantSnapshot
     slug
     displayName
     description
@@ -261,6 +264,12 @@ export async function updateRole(
   if (cleanName !== undefined && cleanName.length === 0) {
     throw new Error('Role name cannot be empty');
   }
+  const permissions =
+    cleanSlug === 'super_admin' ? undefined : (input.permissions ?? undefined);
+  const grantSnapshot = input.expectedGrantSnapshot;
+  if (permissions !== undefined && !grantSnapshot) {
+    throw new Error('Reopen the role before changing its permissions');
+  }
   const payload: UpdateRoleInput = {
     slug: cleanSlug,
     name: cleanName,
@@ -270,8 +279,8 @@ export async function updateRole(
           ? null
           : input.description.trim() || null
         : undefined,
-    permissions:
-      cleanSlug === 'super_admin' ? undefined : (input.permissions ?? undefined)
+    permissions,
+    ...(permissions !== undefined && { expectedGrantSnapshot: grantSnapshot })
   };
   const data = await graphqlRequest<
     { input: UpdateRoleInput },

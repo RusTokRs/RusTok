@@ -42,6 +42,19 @@ vocabulary, independent of default-role grants. This does not change parsing,
 bootstrap grants, the authority ceiling, or the typed tenant overlay.
 Regression sources are authored; execution is pending.
 
+## Optimistic grant editing
+
+The role overview returns an opaque `grantSnapshot` containing the persisted
+role identity and static grant revision, observed in the same statement as the
+grants. Next Admin and both Leptos transports send that original value as
+`expectedGrantSnapshot` whenever an editor changes the grant set. The owner
+compares it after locking the exact role in the transaction, before changing
+metadata or grants, and returns a conflict on mismatch without retrying the
+editor's intent. Successful mutations return the resulting snapshot. Metadata
+only edits do not send a grant replacement. Other GraphQL callers can still
+request an unconditional replacement by omitting the optional precondition;
+their live owner authority and transaction rules are unchanged.
+
 ## RBAC navigation admission
 
 GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,

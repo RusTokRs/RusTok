@@ -346,11 +346,11 @@ async fn verify_role_definition_in_tx(
     tenant_id: Uuid,
     role_id: Uuid,
     expected: ExpectedRoleDefinition<'_>,
-) -> std::result::Result<(), RoleAttemptError> {
+) -> std::result::Result<String, RoleAttemptError> {
     let row = tx
         .query_one_raw(prepare_statement(
             backend,
-            "SELECT slug, name, description, is_system FROM roles WHERE tenant_id = ? AND id = ?",
+            "SELECT slug, name, description, is_system, grant_revision FROM roles WHERE tenant_id = ? AND id = ?",
             vec![tenant_id.into(), role_id.into()],
         ))
         .await?
@@ -370,7 +370,10 @@ async fn verify_role_definition_in_tx(
         )
         .into());
     }
-    Ok(())
+    Ok(crate::control_plane::role_grant_snapshot(
+        role_id,
+        row.try_get("", "grant_revision")?,
+    )?)
 }
 
 async fn grant_role_permissions_in_tx(
@@ -543,7 +546,7 @@ impl RbacMutation {
             // The uniqueness check runs inside the creating transaction; the
             // UNIQUE (tenant_id, slug) index remains the final arbiter under
             // concurrency and its violation is reported as a clean conflict.
-            let tx_outcome: std::result::Result<Vec<String>, RoleAttemptError> = async {
+            let tx_outcome: std::result::Result<(Vec<String>, String), RoleAttemptError> = async {
                 authorize_role_permissions(&authority.permissions, availability.as_ref(), &validated_permissions, &[])?;
                 reject_newly_dormant_grants(availability.as_ref(), &validated_permissions, &[])?;
                 let check_sql = "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? LIMIT 1";
@@ -624,7 +627,7 @@ impl RbacMutation {
                 let grants =
                     grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, &validated_permissions)
                         .await?;
-                verify_role_definition_in_tx(
+                let grant_snapshot = verify_role_definition_in_tx(
                     &tx, backend, tenant.id, role_id,
                     ExpectedRoleDefinition {
                         slug: &slug,
@@ -633,12 +636,12 @@ impl RbacMutation {
                         is_system: false,
                     },
                 ).await?;
-                Ok(grants)
+                Ok((grants, grant_snapshot))
             }
             .await;
 
-            let mut granted_permissions = match tx_outcome {
-                Ok(perms) => perms,
+            let (mut granted_permissions, grant_snapshot) = match tx_outcome {
+                Ok(values) => values,
                 Err(err) => {
                     retry_role_attempt(tx, err, attempt).await?;
                     attempt += 1;
@@ -661,6 +664,7 @@ impl RbacMutation {
                 success: true,
                 role: Some(RoleInfo {
                     id: Some(role_id.to_string()),
+                    grant_snapshot,
                     slug,
                     display_name: name.to_string(),
                     description: normalized_description,
@@ -767,6 +771,23 @@ impl RbacMutation {
             None => None,
         };
 
+        let expected_grant_snapshot = input.expected_grant_snapshot.as_deref();
+        if let Some(snapshot) = expected_grant_snapshot {
+            let valid = snapshot.len() <= 56
+                && snapshot.split_once(':').is_some_and(|(id, revision)| {
+                    let (Ok(id), Ok(revision)) = (id.parse::<Uuid>(), revision.parse::<i64>()) else {
+                        return false;
+                    };
+                    crate::control_plane::role_grant_snapshot(id, revision)
+                        .is_ok_and(|canonical| canonical == snapshot)
+                });
+            if parsed_update_permissions.is_none() || !valid {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "A valid expected grant snapshot can only accompany a permission replacement",
+                ));
+            }
+        }
+
         // Dormant grants already on the role are preserved across saves;
         // adding a *new* grant of a disabled module is refused. The existing
         // grants are read under the role row lock below to avoid a concurrent
@@ -828,14 +849,15 @@ impl RbacMutation {
                 Option<String>,
                 bool,
                 Vec<String>,
+                String,
                 Option<u64>,
             ), RoleAttemptError> = async {
                 let lock_role_sql = match backend {
                     sea_orm::DbBackend::Sqlite => {
-                        "UPDATE roles SET updated_at = updated_at WHERE tenant_id = ? AND id = ? AND slug = ? RETURNING name, description, is_system"
+                        "UPDATE roles SET updated_at = updated_at WHERE tenant_id = ? AND id = ? AND slug = ? RETURNING name, description, is_system, grant_revision"
                     }
                     sea_orm::DbBackend::Postgres | sea_orm::DbBackend::MySql | _ => {
-                        "SELECT name, description, is_system FROM roles WHERE tenant_id = ? AND id = ? AND slug = ? LIMIT 1 FOR UPDATE"
+                        "SELECT name, description, is_system, grant_revision FROM roles WHERE tenant_id = ? AND id = ? AND slug = ? LIMIT 1 FOR UPDATE"
                     }
                 };
                 let tx_role = tx
@@ -855,6 +877,18 @@ impl RbacMutation {
                     .try_get("", "description")?;
                 let is_system: bool = tx_role
                     .try_get("", "is_system")?;
+
+                if let Some(expected) = expected_grant_snapshot {
+                    let actual = crate::control_plane::role_grant_snapshot(
+                        role_id,
+                        tx_role.try_get("", "grant_revision")?,
+                    )?;
+                    if actual != expected {
+                        return Err(<FieldError as GraphQLError>::conflict(
+                            "Role permissions changed. Reload the page and reconcile your draft before saving again.",
+                        ).into());
+                    }
+                }
 
                 let mut previous_grant_count = 0;
                 let mut unchanged_grants = None;
@@ -974,7 +1008,7 @@ impl RbacMutation {
                     existing_permissions
                 };
 
-                verify_role_definition_in_tx(
+                let grant_snapshot = verify_role_definition_in_tx(
                     &tx, backend, tenant.id, role_id,
                     ExpectedRoleDefinition {
                         slug: &slug,
@@ -1000,6 +1034,7 @@ impl RbacMutation {
                     new_desc,
                     is_system,
                     final_permissions,
+                    grant_snapshot,
                     committed_generation,
                 ))
             }
@@ -1010,6 +1045,7 @@ impl RbacMutation {
                 new_desc,
                 is_system,
                 mut final_permissions,
+                grant_snapshot,
                 committed_generation,
             ) = match tx_outcome {
                 Ok(values) => values,
@@ -1074,6 +1110,7 @@ impl RbacMutation {
                 success: true,
                 role: Some(RoleInfo {
                     id: Some(role_id.to_string()),
+                    grant_snapshot,
                     slug,
                     display_name: response_display_name,
                     description: new_desc,

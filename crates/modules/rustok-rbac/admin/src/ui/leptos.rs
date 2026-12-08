@@ -13,7 +13,7 @@ use crate::core::{
     role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::RbacRoleInfo;
+use crate::model::{RbacGrantReplacement, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -300,14 +300,13 @@ fn RbacRolesGridSection(
         let description_value = description.get_untracked().trim().to_string();
         let description_value = (!description_value.is_empty()).then_some(description_value);
         let permission_values = parse_role_permission_text(&permissions_text.get_untracked());
-        let update_permissions = if editing
-            .as_ref()
-            .is_some_and(|role| role.slug == "super_admin")
-        {
-            None
-        } else {
-            Some(permission_values.clone())
-        };
+        let grant_replacement = editing.as_ref().and_then(|role| {
+            (role.slug != "super_admin" && role_permissions_for_edit(role) != permission_values)
+                .then(|| RbacGrantReplacement {
+                    permissions: permission_values.clone(),
+                    expected_snapshot: role.grant_snapshot.clone(),
+                })
+        });
 
         let token = token_for_save.clone();
         let tenant = tenant_for_save.clone();
@@ -326,7 +325,7 @@ fn RbacRolesGridSection(
                         role.slug,
                         name_value,
                         description_value,
-                        update_permissions,
+                        grant_replacement,
                     )
                     .await
                 }

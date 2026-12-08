@@ -68,6 +68,7 @@ pub struct TenantPermissionCatalogRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TenantRoleOverviewRecord {
     pub id: Option<Uuid>,
+    pub grant_snapshot: String,
     pub slug: String,
     pub display_name: String,
     pub description: Option<String>,
@@ -193,6 +194,13 @@ pub async fn load_tenant_permission_catalog_on<C: ConnectionTrait>(
     Ok(permissions_map.into_values().collect())
 }
 
+pub(crate) fn role_grant_snapshot(id: Uuid, revision: i64) -> Result<String, sea_orm::DbErr> {
+    if id.is_nil() || revision < 0 {
+        return Err(sea_orm::DbErr::Custom("invalid RBAC grant snapshot".to_string()));
+    }
+    Ok(format!("{id}:{revision}"))
+}
+
 /// Read persisted tenant roles, permission grants, and localized built-in display
 /// names from the authoritative relational store.
 pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
@@ -219,7 +227,7 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
     let rows = db
         .query_all_raw(prepare_control_plane_statement(
             backend,
-            "SELECT r.id, r.slug, r.name, r.description, r.is_system, \
+            "SELECT r.id, r.slug, r.name, r.description, r.is_system, r.grant_revision, \
                     p.id AS permission_id, p.resource, p.action, \
                     exact_copy.name AS exact_name, source_copy.name AS source_name \
              FROM roles r \
@@ -265,6 +273,7 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
                 };
                 entry.insert(TenantRoleOverviewRecord {
                     id: Some(id),
+                    grant_snapshot: role_grant_snapshot(id, row.try_get("", "grant_revision")?)?,
                     slug,
                     display_name,
                     description: row.try_get("", "description")?,
