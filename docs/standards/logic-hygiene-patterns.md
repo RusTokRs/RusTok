@@ -20,6 +20,17 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-FORUM-AUTHOR-EDIT-AUDIENCE — Ownership is not current audience admission
+
+- **Failure:** `Update:Own` still edited content after revocation of the current
+  topic audience; an empty reply update returned a body without the audience gate.
+- **Correction:** enforce the parent/topic audience inside the writer transaction
+  under the category-tree and topic locks. Bind caller context before lookups,
+  and use selected-read admission for empty reply updates. Keep the explicit
+  operator `Update:All` capability distinct.
+- **Evidence:** Forum topic/reply edit owners and `topic_audience_exact_read_sqlite`.
+  Source regressions authored, unrun.
+
 ### P-FORUM-EXACT-TOPIC-READ-ADMISSION — Bind content to the admitted owner identity
 
 - **Category / dimensions:** authorization; identity, concurrent policy changes.

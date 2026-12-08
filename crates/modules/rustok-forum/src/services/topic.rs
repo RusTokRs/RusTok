@@ -1816,6 +1816,14 @@ impl TopicService {
         security: SecurityContext,
         input: UpdateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
+        // The request context already carried by edit/quote commands is also
+        // the authority for owner audience facts; never derive it from input.
+        let visibility = super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
+            self.db.clone(), self.quote_facts.clone(),
+        ).with_taxonomy_port(self.taxonomy_port.clone());
+        let author_viewer = visibility.author_edit_viewer(
+            tenant_id, &security, Resource::ForumTopics, self.quote_context.clone(),
+        )?;
         let editor_expectation =
             super::relation_quote_input::InlineQuoteExpectation::from_editor(
                 input.expected_source_revision_id.as_deref(),
@@ -1937,6 +1945,13 @@ impl TopicService {
             &security,
             Resource::ForumTopics,
         )?;
+        // All audience writers share the category-tree lock above. Check
+        // the current topic policy while that lock and the source row are held.
+        if let Some(viewer) = &author_viewer
+            && !visibility.is_topic_owner_visible_in_tx(&txn, tenant_id, topic_id, viewer).await?
+        {
+            return Err(ForumError::TopicNotFound(topic_id));
+        }
         let claimed_updated_at =
             Self::claim_topic_update_in_tx(&txn, tenant_id, topic_id, expected_updated_at).await?;
         // The claim may wait behind another writer. Use the locked source and

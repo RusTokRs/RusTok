@@ -17,7 +17,7 @@ use rustok_forum::{
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
     ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicMergeService,
     MergeForumTopicInput, ModerationService, CreateReplyInput, ReplyService,
-    ForumReplyAudienceReadService, ListRepliesFilter,
+    ForumReplyAudienceReadService, ListRepliesFilter, UpdateTopicInput, UpdateReplyInput,
     SetForumCategoryAudiencePolicyInput, SetForumTopicAudiencePolicyInput, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -901,4 +901,127 @@ async fn reply_reads_discard_parent_revocation_and_page_cursor() {
         }
         assert!(port.action.lock().unwrap().is_none(), "race must actually execute");
     }
+}
+
+// Both changed and empty author edits must respect the current audience;
+// Update:All remains a distinct operator capability.
+#[tokio::test]
+async fn author_edits_require_current_parent_audience_even_without_new_content() {
+    let (db, event_bus) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let author_id = Uuid::new_v4();
+    for user in [admin_id, author_id] {
+        insert_user(&db, tenant_id, user).await;
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let author = SecurityContext::new(UserRole::Customer, Some(author_id));
+    let category = create_category(&db, tenant_id, admin.clone(), "edit-audience", None).await;
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let replies = ReplyService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let topic = topics.create(
+        tenant_id, author.clone(),
+        CreateTopicInput {
+            locale: "en".into(),
+            category_id: category,
+            title: "Author edit fixture".into(),
+            slug: Some("author-edit-fixture".into()),
+            body: rustok_api::RichTextDocument::single_paragraph("Original topic body"),
+            metadata: serde_json::json!({}),
+            tags: Vec::new(),
+            channel_slugs: None,
+        },
+    ).await.expect("author topic");
+    let reply = replies.create(
+        tenant_id, author.clone(), topic.id,
+        CreateReplyInput {
+            locale: "en".into(),
+            content: rustok_api::RichTextDocument::single_paragraph("Original reply body"),
+            parent_reply_id: None,
+        },
+    ).await.expect("author reply");
+    let topic_edit = || UpdateTopicInput {
+        locale: "en".into(), title: None,
+        body: Some(rustok_api::RichTextDocument::single_paragraph("Edited topic body")),
+        metadata: None, tags: None, channel_slugs: None,
+    };
+    let reply_edit = || UpdateReplyInput {
+        locale: "en".into(),
+        content: Some(rustok_api::RichTextDocument::single_paragraph("Edited reply body")),
+    };
+    let empty_reply_edit = || UpdateReplyInput { locale: "en".into(), content: None };
+    assert_eq!(
+        replies.update(tenant_id, reply.id, author.clone(), empty_reply_edit())
+            .await.expect("admitted empty update").content_plain_text,
+        "Original reply body",
+    );
+
+    let policies = ForumTopicAudiencePolicyService::new(db.clone());
+    policies.set(
+        tenant_id, topic.id, admin.clone(),
+        SetForumTopicAudiencePolicyInput {
+            constraints: ForumAudienceConstraints {
+                deny_user_ids: vec![author_id],
+                ..ForumAudienceConstraints::default()
+            },
+        },
+    ).await.expect("revoke author audience");
+    assert!(matches!(
+        topics.update(tenant_id, topic.id, author.clone(), topic_edit()).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic.id
+    ));
+    assert!(matches!(
+        replies.update(tenant_id, reply.id, author.clone(), reply_edit()).await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply.id
+    ));
+    assert!(matches!(
+        replies.update(tenant_id, reply.id, author.clone(), empty_reply_edit()).await,
+        Err(ForumError::ReplyNotFound(id)) if id == reply.id
+    ));
+    let unchanged = replies.get(tenant_id, admin.clone(), reply.id, "en")
+        .await.expect("operator read");
+    assert_eq!(unchanged.content_plain_text, "Original reply body");
+
+    // Clear the deny rule and require an external fact. Contextless edits
+    // must not invent it, but a real, matching request may satisfy it.
+    policies.set(
+        tenant_id, topic.id, admin.clone(),
+        SetForumTopicAudiencePolicyInput {
+            constraints: ForumAudienceConstraints {
+                minimum_trust_level: Some(5),
+                ..ForumAudienceConstraints::default()
+            },
+        },
+    ).await.expect("trust policy");
+    assert!(matches!(
+        topics.update(tenant_id, topic.id, author.clone(), topic_edit()).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic.id
+    ));
+    let facts = Arc::new(RecordingFactsPort {
+        low_trust_user_id: Uuid::new_v4(),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    });
+    let matching = read_context(tenant_id, author_id, None, "author-edit");
+    let mismatched = read_context(tenant_id, admin_id, None, "wrong-edit-actor");
+    let trusted_topics = TopicService::with_audience_facts(db.clone(), event_bus.clone(), facts.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    assert!(matches!(
+        trusted_topics.with_quote_audience_context(mismatched)
+            .update(tenant_id, topic.id, author.clone(), topic_edit()).await,
+        Err(ForumError::Validation(_))
+    ));
+    TopicService::with_audience_facts(db.clone(), event_bus.clone(), facts.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .with_quote_audience_context(matching.clone())
+        .update(tenant_id, topic.id, author.clone(), topic_edit())
+        .await.expect("admitted author topic edit");
+    ReplyService::with_audience_facts(db.clone(), event_bus.clone(), facts)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .with_quote_audience_context(matching)
+        .update(tenant_id, reply.id, author, reply_edit())
+        .await.expect("admitted author reply edit");
+    replies.update(tenant_id, reply.id, admin, reply_edit())
+        .await.expect("operator Update:All remains available");
 }

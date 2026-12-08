@@ -112,8 +112,19 @@ impl ForumContentMutation {
 
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = resolve_tenant_scope(tenant, tenant_id)?;
+        let request = ctx.data_opt::<RequestContext>();
+        let audience_context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Graphql,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant_id,
+            auth,
+            request,
+            request.map(|r| r.locale.as_str()).filter(|locale| !locale.trim().is_empty())
+                .unwrap_or(tenant.default_locale.as_str()),
+        )?;
         let service =
-            super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone());
+            super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone())
+                .with_quote_audience_context(audience_context);
         let topic = service
             .update_command(
                 tenant_id,

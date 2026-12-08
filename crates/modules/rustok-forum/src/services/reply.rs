@@ -657,6 +657,12 @@ impl ReplyService {
         security: SecurityContext,
         input: UpdateReplyCommandInput,
     ) -> ForumResult<ReplyResponse> {
+        let visibility = super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
+            self.db.clone(), self.quote_facts.clone(),
+        ).with_taxonomy_port(self.taxonomy_port.clone());
+        let author_viewer = visibility.author_edit_viewer(
+            tenant_id, &security, Resource::ForumReplies, self.quote_context.clone(),
+        )?;
         let (input, quote_inputs) = input.into_parts();
         let locale = normalize_locale(&input.locale)?;
         let existing = self.find_reply(tenant_id, reply_id).await?;
@@ -693,7 +699,28 @@ impl ReplyService {
         )?;
         let has_content_change = input.content.is_some();
         if !has_content_change && quote_inputs.is_none() {
-            return self.get(tenant_id, security, reply_id, &locale).await;
+            // An empty update still returns the reply body. It is not a
+            // bypass of the selected read boundary for an author.
+            let admission = if let Some(viewer) = &author_viewer {
+                Some(visibility.admit_exact_read(tenant_id, existing.topic_id, None, viewer)
+                    .await?.ok_or(ForumError::ReplyNotFound(reply_id))?)
+            } else {
+                None
+            };
+            let response = self.get(tenant_id, security, reply_id, &locale).await?;
+            if let (Some(viewer), Some(admission)) = (&author_viewer, &admission)
+                && (response.id != existing.id
+                    || response.topic_id != existing.topic_id
+                    || response.author_id != existing.author_id
+                    || response.status != existing.status.to_string()
+                    || response.is_deleted
+                    || !visibility.exact_read_still_current(
+                        tenant_id, admission, None, viewer,
+                    ).await?)
+            {
+                return Err(ForumError::ReplyNotFound(reply_id));
+            }
+            return Ok(response);
         }
 
         let (document, stored_body) = if let Some(content) = input.content {
@@ -783,6 +810,9 @@ impl ReplyService {
         if existing.updated_at != expected_updated_at {
             return Err(ForumError::TopicUpdateConflict(existing.topic_id));
         }
+        if existing.status == ReplyStatus::Deleted {
+            return Err(ForumError::ReplyNotFound(reply_id));
+        }
         enforce_owned_scope(
             &security,
             Resource::ForumReplies,
@@ -800,6 +830,13 @@ impl ReplyService {
                 .max_edit_window_minutes,
             Utc::now(),
         )?;
+        if let Some(viewer) = &author_viewer
+            && !visibility.is_topic_owner_visible_in_tx(
+                &txn, tenant_id, existing.topic_id, viewer,
+            ).await?
+        {
+            return Err(ForumError::ReplyNotFound(reply_id));
+        }
         if has_content_change {
             ForumContentLimits::resolve_in_tx(&self.settings, &txn, tenant_id)
                 .await?

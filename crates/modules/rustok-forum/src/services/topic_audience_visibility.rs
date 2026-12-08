@@ -1,5 +1,5 @@
-use rustok_api::{PortActorKind, PortContext, Resource};
-use rustok_core::{SecurityActorKind, SecurityContext};
+use rustok_api::{Action, PortActorKind, PortContext, Resource};
+use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
@@ -214,6 +214,24 @@ impl ForumTopicAudienceVisibilityService {
         }
 
         self.policy_allows(tenant_id, topic_id, viewer).await
+    }
+
+    /// Authors exercise Update:Own only while admitted to the current
+    /// topic audience. Update:All is the separate operator boundary.
+    /// Validate the supplied author transport identity before reading rows.
+    pub(super) fn author_edit_viewer(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        resource: Resource,
+        context: Option<PortContext>,
+    ) -> ForumResult<Option<ForumTopicAudienceViewer>> {
+        if security.get_scope(resource, Action::Update) != PermissionScope::Own {
+            return Ok(None);
+        }
+        let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), context)?;
+        self.validate_viewer_context(tenant_id, &viewer)?;
+        Ok(Some(viewer))
     }
 
     /// Capture the exact persisted inputs used by the selected read, then

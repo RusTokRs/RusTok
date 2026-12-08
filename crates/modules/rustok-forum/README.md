@@ -267,6 +267,11 @@ See the canonical settings contract in
   replies remain deleted. Down restores the strict prior target validator without
   rewriting already restored relations.
   See [topic replay decision](../../../DECISIONS/2026-11-26-forum-topic-restore-solution-replay.md).
+- Author `Update:Own` also requires the current topic audience under the same category-tree
+  and topic locks as the edit, including the parent of a reply. Empty reply updates cannot return
+  a revoked author's body; they use the selected-read admission and recheck. The existing
+  request context supplies external facts; contextless callers can satisfy only local selectors.
+  Operator `Update:All` remains a separate capability.
 - Content edits recheck the configured author edit window after waiting for the write
   lock. Topic edits claim the source first, reload it, and only then check current
   ownership/lifecycle and transactional policy/time; rejection rolls back the claim.
