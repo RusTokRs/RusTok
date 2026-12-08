@@ -70,6 +70,19 @@ covered by durable broker acknowledgements. The next startup stops on an
 unrecognized slot or a position beyond that evidence. See the
 [journal contract](../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
+The event payload lives in the PostgreSQL WAL until it is handed off to Iggy,
+where the broker retains it for delivery. PostgreSQL keeps publication identity
+and payload hashes in `iggy_event_publications`, the admitted WAL position in
+`iggy_journal_checkpoint`, and handler acknowledgements in
+`iggy_module_completions`. `owner_operation_receipts` stores command receipts
+shared by the two profiles.
+
+The default installer still applies the full migration history, including
+Outbox's `sys_events` and the historical Forum step that attaches a legacy
+event filter to it. Standalone Iggy bootstrap requires its own admitted
+migration plan. The [first-release checklist](../../crates/libs/rustok-events/docs/implementation-plan.md#before-the-first-stable-release)
+tracks that admission and the production-installer smoke.
+
 Both admin clients offer `outbox` and `iggy`. The transitional `outbox_iggy`
 route writes `sys_events`, then sends to Iggy. Installations draining that route
 can see it in their status. The save endpoint accepts only `outbox` and `iggy`.

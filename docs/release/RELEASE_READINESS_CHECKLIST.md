@@ -74,6 +74,7 @@ cargo audit
 - [ ] Prove the embedded admin launch is visible only for eligible drafts and navigates to the exact-locale same-origin authoring route without credentials in the URL or DOM.
 - [ ] Prove the three authoring assets return expected `200`/`304`, MIME, ETag, cache and CORP headers while anonymous public Pages HTML does not reference them.
 - [ ] Execute fresh, incremental and N-1 PostgreSQL migration scenarios against disposable databases.
+- [ ] For the first stable release, follow the [Iggy delivery acceptance checklist](../../crates/libs/rustok-events/docs/implementation-plan.md#before-the-first-stable-release). Admit the plan for the exact release commit before tagging and verify the stock installer on the resulting image before production deployment.
 - [ ] Verify current backup/PITR evidence and identify the restore point immediately preceding deployment.
 
 ## 4. Tag workflow evidence

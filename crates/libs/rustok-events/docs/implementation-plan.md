@@ -515,18 +515,58 @@ admin suites passed 16 and 17 tests respectively.
   Owner receipt storage, legacy drain consumers, and Workflow signal
   publication remain documented at their owning boundaries.
 
+The fresh Iggy draft was replayed on PostgreSQL 16.13 against `ae3887b909`.
+It retained 709 declarations from the 757-step stock inventory in the same
+order. The 711-step draft used both installer schema phases and the shared
+owner receipt initializer. It preserved the Forum guards and completed after
+an interrupted admission step. The draft's migration journal matched its
+inventory and its schema contained the Iggy evidence and shared receipts
+without `sys_events`. The stock CLI rejected the draft identities and left
+their journal intact. On the same draft plan, bundled and external Iggy
+delivered a Workflow signal committed while the WAL publisher was stopped.
+Replaying the broker messages through a fresh group reused the original
+Workflow execution in both modes.
+
+The Forum consolidation pilot folds the old visibility-filter installation
+and its later retirement into one step for a fresh Iggy schema. The step
+installs the Forum table guards directly. The PostgreSQL fresh-install
+verifier compared the 711-step and 710-step Iggy plans with separate empty
+fixtures and exact migration journals. It found equivalent catalog and data
+results, with eight bootstrap timestamps validated against their respective
+install windows. Both Iggy broker modes delivered and replayed the Workflow
+signals on the 710-step schema after the WAL publisher restarted. The replay
+reused the original executions, and `sys_events` was absent. Both drafts
+are local comparison inputs.
+
+The schema-selection candidate retains the exact 757-step standard inventory.
+It adds one first-step journal identity to the verified Iggy inventory. This
+binds a fresh PostgreSQL installation during the owner phase, so the remaining
+installer phase and migration CLI recover the selected plan from the target
+database. The PostgreSQL run rejected an Iggy request against a standard
+journal, resumed interrupted Iggy migrations through ordinary `migrate up`,
+and completed with `sys_events` present only on the standard schema.
+
 #### Before the first stable release
 
-- [ ] Admit the migration replacement and replay the production installer on
-  the admitted release inputs. On 2026-12-08 GHCR issued a registry bearer
-  token for the exact image read scope, then returned HTTP 404 for its tag
-  list. The authenticated GitHub organization endpoint returned zero visible
-  container packages. The maintainer confirmed the image has never been
-  published. The official `main` at `279ca4eb3e` declares the first-release
-  bootstrap state, and the repository returned zero GitHub Releases and
-  zero Git tag refs. Protected release identity and replacement admission
-  still require the evidence in the
-  [migration contract](../../../../docs/guides/safe-database-migrations-and-squashing.md).
+- [ ] Admit the Iggy migration replacement against the exact release commit
+  under the [migration contract](../../../../docs/guides/safe-database-migrations-and-squashing.md#admit-and-seal).
+  Refresh the candidate and replay evidence against that commit's complete
+  migration inventory. Wire the production installer request to the approved
+  schema selection, including server startup and the reverse Outbox provisioning
+  path. Verify that installer phases and CLI status and upgrade commands
+  share the journal-bound plan.
+- [ ] Run the production installer from the admitted release image by digest
+  against empty PostgreSQL with the Iggy profile selected. Confirm the
+  migration journal matches the admitted plan and `sys_events` is absent.
+  Emit a Workflow signal and confirm the receiving Workflow completes once.
+  Record the release commit, image digest, migration plan and run result.
+
+On 2026-12-08 GHCR issued a registry bearer token for the exact image read
+scope, then returned HTTP 404 for its tag list. The authenticated organization
+endpoint returned zero visible container packages. The maintainer confirmed
+the image had never been published. The official `main` at `279ca4eb3e`
+declared the first-release bootstrap state, and the repository returned zero
+GitHub Releases and zero Git tag refs.
 
 ## Verification
 
