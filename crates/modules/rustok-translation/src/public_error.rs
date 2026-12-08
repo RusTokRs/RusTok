@@ -111,6 +111,8 @@ pub fn map_translation_public_error(
             retryable: true, ..
         }
         | TranslationError::InterchangeArtifactInProgress
+        | TranslationError::ApplyInProgress
+        | TranslationError::CheckpointConflict
         | TranslationError::MachineRecoveryResultUnavailable
         | TranslationError::Database(_) => (
             TranslationPublicErrorKind::Internal,
@@ -175,6 +177,16 @@ mod tests {
         assert_eq!(public.code, "TRANSLATION_REQUEST_INVALID");
         assert!(!public.retryable);
         assert!(!rendered.contains("owner-payload=private"));
+    }
+
+    #[test]
+    fn concurrent_apply_and_checkpoint_conflicts_are_retryable() {
+        for error in [TranslationError::ApplyInProgress, TranslationError::CheckpointConflict] {
+            let public = map_translation_public_error(&error, "test", "translation_test");
+            assert_eq!(public.kind, TranslationPublicErrorKind::Internal);
+            assert_eq!(public.code, "TRANSLATION_TEMPORARILY_UNAVAILABLE");
+            assert!(public.retryable);
+        }
     }
 
     #[test]

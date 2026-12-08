@@ -795,6 +795,51 @@ async fn corrupt_immutable_snapshot_is_rejected_by_export_import_and_manual_save
 }
 
 #[tokio::test]
+async fn direct_save_cannot_claim_machine_or_interchange_provenance() {
+    let (database, service, tenant_id) = fixture().await;
+    let job = service.create_job(write_context(tenant_id, "provenance-job"), job_input("de"))
+        .await.unwrap();
+    let item = service.add_item(write_context(tenant_id, "provenance-item"), AddItemInput {
+        job_id: job.id,
+        identity: identity("provenance-asset"),
+    }).await.unwrap();
+    let actor_id = Uuid::new_v4();
+    for (origin, action, key) in [
+        (ProposalOrigin::Ai, Action::Update, "forged-ai"),
+        (ProposalOrigin::Import, Action::Import, "forged-import"),
+    ] {
+        let result = service.save_proposal(
+            user_write_context(tenant_id, actor_id, action, key),
+            SaveProposalInput {
+                item_id: item.id,
+                origin,
+                values: vec![ProposalValue {
+                    key: FieldKey::new("title").unwrap(),
+                    value: "Held".to_string(),
+                }],
+            },
+        ).await;
+        assert!(matches!(result, Err(TranslationError::InvalidRequest(_))));
+    }
+    assert_eq!(proposal::Entity::find().count(&database).await.unwrap(), 0);
+    let unchanged = job_item::Entity::find_by_id(item.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(unchanged.revision, item.revision);
+    assert!(unchanged.current_proposal_id.is_none());
+    let saved = service.save_proposal(
+        user_write_context(tenant_id, actor_id, Action::Update, "legitimate-manual"),
+        SaveProposalInput {
+            item_id: item.id,
+            origin: ProposalOrigin::Manual,
+            values: vec![ProposalValue {
+                key: FieldKey::new("title").unwrap(),
+                value: "Held".to_string(),
+            }],
+        },
+    ).await.unwrap();
+    assert_eq!(saved.origin, ProposalOrigin::Manual);
+}
+
+#[tokio::test]
 async fn bounded_interchange_exports_owner_snapshot_and_imports_through_canonical_qa() {
     let (_database, service, tenant_id) = fixture().await;
     let job = service

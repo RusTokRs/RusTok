@@ -528,15 +528,41 @@ impl TranslationWorkflowService {
         context: PortContext,
         input: SaveProposalInput,
     ) -> TranslationResult<ProposalRecord> {
-        self.save_proposal_with_assignment(context, input, true)
-            .await
+        // Caller-supplied values cannot attest to a provider execution or a
+        // validated interchange document. Only their owning internal paths can
+        // create proposals with those provenance labels.
+        if matches!(input.origin, ProposalOrigin::Ai | ProposalOrigin::Import) {
+            return Err(TranslationError::InvalidRequest(
+                "AI and import proposals require their dedicated operation".to_string(),
+            ));
+        }
+        self.save_proposal_with_assignment(context, input, true).await
+    }
+
+    pub(crate) async fn save_imported_proposal(
+        &self,
+        context: PortContext,
+        mut input: SaveProposalInput,
+    ) -> TranslationResult<ProposalRecord> {
+        input.origin = ProposalOrigin::Import;
+        self.save_proposal_with_assignment(context, input, true).await
+    }
+
+    pub(crate) async fn save_machine_proposal(
+        &self,
+        context: PortContext,
+        mut input: SaveProposalInput,
+    ) -> TranslationResult<ProposalRecord> {
+        input.origin = ProposalOrigin::Ai;
+        self.save_proposal_with_assignment(context, input, true).await
     }
 
     pub(crate) async fn save_recovered_machine_proposal(
         &self,
         context: PortContext,
-        input: SaveProposalInput,
+        mut input: SaveProposalInput,
     ) -> TranslationResult<ProposalRecord> {
+        input.origin = ProposalOrigin::Ai;
         self.save_proposal_with_assignment(context, input, false)
             .await
     }

@@ -270,7 +270,7 @@ impl TranslationInterchangeService {
             ));
         }
         self.workflow
-            .save_proposal(
+            .save_imported_proposal(
                 context,
                 SaveProposalInput {
                     item_id: input.item_id,

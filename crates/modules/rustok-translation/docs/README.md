@@ -125,7 +125,10 @@ The implemented persistence foundation owns:
   across tombstone and purge restarts;
 - owner-validated proposal drafts, review submission, and approval transitions
   with operation-specific idempotency bindings, item revision CAS, persisted QA
-  evidence, and translator/reviewer separation;
+  evidence, and translator/reviewer separation. Public direct proposal save
+  accepts manual and user-selected memory origins only; AI and import provenance
+  is assigned by the dedicated internal machine and validated interchange paths.
+  GraphQL and native transport share this service-level guard;
 - revisioned required-target-locale policy validated against the current
   Tenant-owned enabled-locale projection. Writes use expected-revision CAS,
   actor-bound durable idempotency receipts, and retain the exact Tenant locale

@@ -264,7 +264,7 @@ impl TranslationMachineService {
             .collect::<TranslationResult<Vec<_>>>()?;
         let proposal = self
             .workflow
-            .save_proposal(
+            .save_machine_proposal(
                 child_write_context(&context, "save-proposal")?,
                 SaveProposalInput {
                     item_id: input.item_id,
