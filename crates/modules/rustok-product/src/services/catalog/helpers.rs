@@ -701,41 +701,68 @@ pub fn pick_product_translation<'a>(
         .or_else(|| translations.iter().min_by(|a, b| a.locale.cmp(&b.locale)))
 }
 
-pub fn pick_response_translation<'a>(
-    translations: &'a [ProductTranslationResponse],
+/// Public Product copy may use only the requested language or the current site
+/// default. Admin/index consumers of the legacy row selector are not changed.
+pub(crate) fn pick_public_product_translation<'a>(
+    translations: &'a [entities::product_translation::Model],
     locale: &str,
-    fallback_locale: &str,
-) -> Option<&'a ProductTranslationResponse> {
-    translations
+    site_default: &str,
+) -> Option<&'a entities::product_translation::Model> {
+    let (exact, default) =
+        public_translation_rows(translations, locale, site_default, |row| &row.locale);
+    exact.or(default)
+}
+
+fn public_translation_rows<'a, T>(
+    rows: &'a [T],
+    requested: &str,
+    site_default: &str,
+    locale_of: impl Fn(&T) -> &str,
+) -> (Option<&'a T>, Option<&'a T>) {
+    let exact = rows
         .iter()
-        .find(|translation| locale_tags_match(&translation.locale, locale))
-        .or_else(|| {
-            (!locale_tags_match(fallback_locale, locale)).then(|| {
-                translations
-                    .iter()
-                    .find(|translation| locale_tags_match(&translation.locale, fallback_locale))
-            })?
-        })
-        // A missing requested/default locale must not depend on unspecified SQL
-        // row order (or the order supplied by an external projection).
-        .or_else(|| translations.iter().min_by(|a, b| a.locale.cmp(&b.locale)))
+        .find(|row| locale_tags_match(locale_of(row), requested));
+    let default = if locale_tags_match(requested, site_default) {
+        exact
+    } else {
+        rows.iter()
+            .find(|row| locale_tags_match(locale_of(row), site_default))
+    };
+    (exact, default)
+}
+
+fn project_public_product_copy(
+    translations: &[ProductTranslationResponse],
+    locale: &str,
+    site_default: &str,
+) -> Option<ProductTranslationResponse> {
+    let (exact, default) =
+        public_translation_rows(translations, locale, site_default, |row| &row.locale);
+    // Title and handle are required translation fields. Keep their row and
+    // locale together; only optional storefront copy can inherit independently.
+    let mut copy = exact.or(default)?.clone();
+    if let Some(source) = default {
+        if copy.description.is_none() {
+            copy.description = source.description.clone();
+        }
+        if copy.meta_title.is_none() {
+            copy.meta_title = source.meta_title.clone();
+        }
+        if copy.meta_description.is_none() {
+            copy.meta_description = source.meta_description.clone();
+        }
+    }
+    Some(copy)
 }
 
 pub fn localize_product_response(
     mut product: ProductResponse,
     locale: &str,
-    fallback_locale: &str,
+    site_default: &str,
 ) -> ProductResponse {
-    let selected_translation =
-        pick_response_translation(product.translations.as_slice(), locale, fallback_locale)
-            .cloned()
-            .into_iter()
-            .collect::<Vec<_>>();
-
-    if !selected_translation.is_empty() {
-        product.translations = selected_translation;
-    }
-
+    product.translations = project_public_product_copy(&product.translations, locale, site_default)
+        .into_iter()
+        .collect();
     product
 }
 
@@ -1613,32 +1640,86 @@ mod product_handle_and_visibility_tests {
     }
 
     #[test]
-    fn missing_locale_uses_deterministic_translation_fallback() {
-        use super::pick_response_translation;
+    fn public_product_copy_inherits_only_missing_fields_from_current_default() {
+        use super::project_public_product_copy;
         use crate::dto::ProductTranslationResponse;
 
-        let translation = |locale: &str| ProductTranslationResponse {
-            locale: locale.to_owned(),
-            title: locale.to_owned(),
-            handle: locale.to_owned(),
+        let translation = |locale: &str, description: Option<&str>, meta: Option<&str>| {
+            ProductTranslationResponse {
+                locale: locale.to_owned(),
+                title: format!("title-{locale}"),
+                handle: format!("handle-{locale}"),
+                description: description.map(str::to_owned),
+                meta_title: meta.map(str::to_owned),
+                meta_description: None,
+            }
+        };
+        let en = translation("en", Some("English description"), Some("English meta"));
+        let ru = translation("ru", Some("Описание"), None);
+        let fr = translation("fr", None, Some(""));
+        let rows = [en, fr, ru];
+
+        let french = project_public_product_copy(&rows, "FR", "en").unwrap();
+        assert_eq!(french.locale, "fr");
+        assert_eq!(french.title, "title-fr");
+        assert_eq!(french.handle, "handle-fr");
+        assert_eq!(french.description.as_deref(), Some("English description"));
+        // A stored empty value is not a missing value.
+        assert_eq!(french.meta_title.as_deref(), Some(""));
+
+        let after_default_change = project_public_product_copy(&rows, "fr", "ru").unwrap();
+        assert_eq!(
+            after_default_change.description.as_deref(),
+            Some("Описание")
+        );
+        assert_eq!(after_default_change.title, french.title);
+        assert!(rows[1].description.is_none());
+        assert_eq!(
+            project_public_product_copy(&rows, "ru", "fr")
+                .unwrap()
+                .meta_title
+                .as_deref(),
+            Some("")
+        );
+        assert!(
+            project_public_product_copy(&rows, "ru", "ru")
+                .unwrap()
+                .meta_title
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn public_product_copy_does_not_use_a_third_language() {
+        use super::project_public_product_copy;
+        use crate::dto::ProductTranslationResponse;
+
+        let rows = [ProductTranslationResponse {
+            locale: "en".into(),
+            title: "English-only title".into(),
+            handle: "english-only".into(),
             description: None,
             meta_title: None,
             meta_description: None,
+        }];
+        assert!(project_public_product_copy(&rows, "fr", "ru").is_none());
+        let fallback = project_public_product_copy(&rows, "fr", "en").unwrap();
+        assert_eq!(fallback.locale, "en");
+        assert_eq!(fallback.title, "English-only title");
+
+        let untranslated = ProductTranslationResponse {
+            locale: "fr".into(),
+            title: "Titre français".into(),
+            handle: "titre-fr".into(),
+            ..rows[0].clone()
         };
-        let reversed = vec![translation("zh"), translation("de"), translation("fr")];
-        let forward = vec![translation("fr"), translation("de"), translation("zh")];
-        for items in [&reversed, &forward] {
-            assert_eq!(
-                pick_response_translation(items, "it", "en")
-                    .map(|translation| translation.locale.as_str()),
-                Some("de"),
-            );
-        }
-        assert_eq!(
-            pick_response_translation(&reversed, "fr", "en")
-                .map(|translation| translation.locale.as_str()),
-            Some("fr"),
-        );
+        let third = ProductTranslationResponse {
+            description: Some("English description".into()),
+            ..rows[0].clone()
+        };
+        let localized = project_public_product_copy(&[third, untranslated], "fr", "ru").unwrap();
+        assert_eq!(localized.title, "Titre français");
+        assert!(localized.description.is_none());
     }
 
     #[test]

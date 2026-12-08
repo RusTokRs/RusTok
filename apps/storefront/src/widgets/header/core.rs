@@ -81,38 +81,67 @@ pub(super) fn build_search_target_url(locale: &str, query: &str, scope: SearchSc
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct HeaderLinks {
-    pub home_href: String,
-    pub english_href: String,
-    pub russian_href: String,
+pub(super) struct LanguageLink {
+    pub locale: String,
+    pub label: String,
+    pub href: String,
 }
 
-pub(super) fn build_header_links(locale: &str) -> HeaderLinks {
-    HeaderLinks {
-        home_href: storefront_root_for_locale(locale),
-        english_href: storefront_root_for_locale("en"),
-        russian_href: storefront_root_for_locale("ru"),
-    }
+pub(super) fn build_language_links<'a>(
+    enabled: impl IntoIterator<Item = &'a str>,
+) -> Vec<LanguageLink> {
+    enabled
+        .into_iter()
+        .filter_map(rustok_ui_i18n::normalize_locale_tag)
+        .map(|locale| {
+            let label = match locale.as_str() {
+                "en" => "English",
+                "ru" => "Русский",
+                "fr" => "Français",
+                other => other,
+            };
+            LanguageLink {
+                label: label.to_owned(),
+                href: storefront_root_for_locale(&locale),
+                locale,
+            }
+        })
+        .collect()
 }
 
-fn storefront_root_for_locale(locale: &str) -> String {
-    let normalized = rustok_ui_core::normalize_ui_text(locale)
-        .map(|s| s.to_lowercase())
-        .unwrap_or_else(|| "en".to_string());
-    format!("/{}", normalized)
+pub(super) fn storefront_root_for_locale(locale: &str) -> String {
+    let normalized =
+        rustok_ui_i18n::normalize_locale_tag(locale).unwrap_or_else(|| "en".to_string());
+    format!("/{normalized}")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SearchScope, build_header_links, build_search_target_url, resolve_default_scope};
+    use super::{
+        SearchScope, build_language_links, build_search_target_url, resolve_default_scope,
+        storefront_root_for_locale,
+    };
 
     #[test]
-    fn header_links_normalize_home_and_language_targets() {
-        let links = build_header_links(" RU ");
+    fn header_language_links_follow_the_site_enabled_list() {
+        assert_eq!(storefront_root_for_locale(" RU "), "/ru");
+        assert_eq!(storefront_root_for_locale("fr_CA"), "/fr-CA");
 
-        assert_eq!(links.home_href, "/ru");
-        assert_eq!(links.english_href, "/en");
-        assert_eq!(links.russian_href, "/ru");
+        let links = build_language_links(["en", "ru", "fr"]);
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| link.href.as_str())
+                .collect::<Vec<_>>(),
+            ["/en", "/ru", "/fr"]
+        );
+        assert_eq!(links[2].label, "Français");
+        assert!(
+            build_language_links(["en", "ru"])
+                .iter()
+                .all(|link| link.locale != "fr")
+        );
+        assert!(build_language_links([]).is_empty());
     }
 
     #[test]

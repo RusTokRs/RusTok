@@ -1793,16 +1793,18 @@ and translating content are distinct operations.
    interface catalogs in the Translation workspace. An enabled site content
    language does not imply a complete interface catalog, and content saves
    never modify UI assets. Check catalog coverage, variable/selector parity,
-   and rendered copy before advertising an interface language. Expand to 20+
-   interface languages only after the four-language pilot works. Machine
+   and rendered copy before advertising an interface language. Keep the
+   development pilot to English, Russian and French. Defer a larger language
+   rollout until the platform is stable; German, Arabic, Chinese and Japanese
+   are outside the pilot. Machine
    translation and downloadable tenant-content artifacts are not required for
    this pilot; add interchange for published content only when needed.
 5. **Verify the operator flow across clients.** Use a disposable PostgreSQL
    tenant and the matching build of each admin and storefront client. Begin
-   with `en` and `ru`, then enable `fr` and `de` once from site settings.
+   with `en` and `ru`, then enable `fr` once from site settings.
    Verify interface labels independently from content selection, including the
    sign-in screen, dashboard, navigation, editor actions, and public pages.
-   Check requested copy in both new languages, not merely a successful HTTP
+   Check localized copy in all three languages, not merely a successful HTTP
    response or an enabled-language entry.
    - Through the owner editors, create and reopen manual translations for a
      blog post, public forum category and supported editorial fields, product
@@ -1817,8 +1819,9 @@ and translating content are distinct operations.
    - For each editable surface, save one exact French value and leave a
      neighboring field untranslated. Check that the French field remains
      exact while the missing field inherits from the current site default
-     only. Switch the default from English to Russian and then German;
-     missing in both requested and default must not display a third language.
+     only. Switch the default from English to Russian while viewing French.
+     Then set French as the default and test a different requested locale.
+     Missing in both requested and default must not display a third language.
      The inline **Translate** action must target only the missing field,
      preserve already translated fields, and disappear after a successful
      manual save.
@@ -1828,7 +1831,7 @@ and translating content are distinct operations.
      browser, owner API, and persistence evidence separately. Do not use
      source/catalog parity alone as proof that end-to-end editing works.
 
-### Four-language pilot evidence
+### Pilot evidence
 
 - Baseline on the disposable embedded Leptos stand: `/en` and `/ru` render
   the correct storefront shell headings. `/fr` and `/de` both render the
@@ -1840,13 +1843,21 @@ and translating content are distinct operations.
 - On that baseline, Chromium rendered an existing French Product title
   even while the storefront shell stayed English. The embedded Product
   editor, categories, attributes, Blog, Forum, and Pages screens opened,
-  but that navigation did not prove a French/German edit-and-save workflow.
+  but that navigation did not prove an edit-and-save workflow.
 - The existing Fluent key and structural parity checks pass for shipped
-  bundles; they do not prove that all four languages are shipped.
+  bundles; they do not prove that all three pilot languages are shipped
+  across every client.
 - The blog/forum/catalog/page editor round trips are a separate release gate.
   The Translation registry records blocked Blog post and forum UGC
   providers, so a taxonomy translation or a direct Product API write is not
   proof of an end-to-end job or editor flow for those content kinds.
+
+- Candidate pilot changes: the Leptos storefront shell includes a bundled
+  French catalog. The Product public read paths select only the requested
+  locale or site default for title/handle. Detail descriptions and SEO copy
+  inherit independently when absent; intentionally empty values survive.
+  This does not certify locale-aware search, Taxonomy or attribute fallback,
+  admin editing, or the end-to-end publish path.
 
 ## Verification matrix
 

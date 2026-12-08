@@ -5,6 +5,7 @@ static MESSAGES: rustok_ui_i18n::UiMessages = rustok_ui_i18n::UiMessages::new(
     &[
         ("en", include_str!("../../locales/en.ftl")),
         ("ru", include_str!("../../locales/ru.ftl")),
+        ("fr", include_str!("../../locales/fr.ftl")),
     ],
 );
 
@@ -173,9 +174,12 @@ mod tests {
         assert!(MESSAGES.initialization_diagnostics().is_empty());
         assert_eq!(locale_strings("en").nav_home, "Home");
         assert_eq!(locale_strings("ru").nav_home, "Главная");
+        assert_eq!(locale_strings("fr").hero_title, "Vitrine RusToK");
+        assert_eq!(locale_strings("fr-FR").nav_home, "Accueil");
         assert_eq!(featured_products("ru")[0].title, "Смарт-аксессуары");
         assert_eq!(module_policy_strings("en").2, "Try again");
         assert_eq!(module_policy_strings("ru").2, "Повторить");
+        assert_eq!(module_policy_strings("fr").2, "Réessayer");
         assert!(module_policy_loading("ru").starts_with("Проверяем"));
     }
 }

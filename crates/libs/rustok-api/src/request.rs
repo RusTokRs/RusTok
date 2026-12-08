@@ -46,6 +46,10 @@ impl SiteLocaleAdmission {
         }
     }
 
+    pub fn enabled_locales(&self) -> impl Iterator<Item = &str> {
+        self.enabled.iter().map(String::as_str)
+    }
+
     /// Transport payload preferences cannot override a disabled site locale.
     /// Without admission data, use the already-negotiated locale, not raw input.
     pub fn resolve(
