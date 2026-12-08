@@ -126,11 +126,19 @@
   An identical admitted vote is an atomic no-op: it preserves the vote row's
   timestamps and does not issue a Search projection invalidation. Inserts,
   changed votes, and effective clears retain transactional invalidation.
+  PostgreSQL topic vote clears take the existing advisory vote scope without
+  probing the topic, serializing with merge/recovery reconciliation. Reply vote
+  clears take the category-tree scope before deleting so a concurrent move,
+  split or merge cannot change the invalidation's parent target.
   Both summary fields come from one grouped SQL statement: a concurrent vote
   cannot split the score and the viewer's own vote across database snapshots.
 - Category and topic subscriptions live in forum-owned services and transport
   adapters; the read-path exposes viewer-specific `is_subscribed`, and GraphQL/REST
   can subscribe or unsubscribe without introducing a new permission family.
+  PostgreSQL subscription policy saves take the category-tree writer scope before
+  reading the implicit or persisted revision, including the first save at
+  revision zero. Competing first saves with the same expected revision report a
+  typed revision conflict; automatic subscription writers share this scope.
 - Per-user forum stats live in forum-owned services and transport adapters; the
   module tracks `topic_count`, `reply_count`, and `solution_count` through topic/reply
   lifecycle and accepted-solution transitions, and exposes a dedicated read-path for

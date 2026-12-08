@@ -72,6 +72,23 @@ automatic diagnostic or requires evidence from the owner.
   [owner unread regression](../../crates/modules/rustok-forum/tests/topic_owner_audience_read_sqlite.rs).
   Tests authored, not executed.
 
+### P-FORUM-BLIND-CLEAR-RECONCILIATION — Serialize clears without a target-existence probe
+
+- **Failure:** a topic vote clear could delete a row selected by merge/recovery
+  reconciliation, and a reply vote clear could publish a Search invalidation
+  against its previous parent while a move was committing. Concurrent initial
+  subscription policy saves could both observe the implicit revision zero and
+  surface a raw unique-key failure instead of the owner revision conflict.
+- **Correction:** use the existing PostgreSQL advisory topic vote scope for blind
+  topic clears; use the category-tree scope for reply clears and subscription
+  policy saves before reading or writing dependent state. Keep missing and
+  inaccessible vote targets indistinguishable and never create a SQLite lock
+  row with a foreign key to a missing target. Preserve transactional invalidation.
+- **Evidence:** [vote owner](../../crates/modules/rustok-forum/src/services/vote.rs),
+  [policy owner](../../crates/modules/rustok-forum/src/services/subscription/policy.rs),
+  [PostgreSQL regressions](../../crates/modules/rustok-forum/tests/vote_subscription_audience_concurrency_postgres.rs).
+  Regression tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

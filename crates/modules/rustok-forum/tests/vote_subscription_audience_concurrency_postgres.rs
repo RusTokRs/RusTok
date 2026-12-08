@@ -8,8 +8,9 @@ use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumAudienceConstraints,
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
-    ForumCategoryAudiencePolicyService, ForumError, SetForumCategoryAudiencePolicyInput,
-    ReplyService, SubscriptionService, TopicService, VoteService,
+    ForumCategoryAudiencePolicyService, ForumError, ForumSubscriptionLevel, ReplyService,
+    SetForumCategoryAudiencePolicyInput, SubscriptionService, TopicService,
+    UpdateForumSubscriptionPolicyInput, VoteService,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
@@ -340,13 +341,116 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
         assert_eq!((topic_vote.score, topic_vote.current_user_vote), (value, Some(value)));
         assert_eq!((reply_vote.score, reply_vote.current_user_vote), (value, Some(value)));
     }
-    for delta in [1, 0] {
-        votes.clear_topic_vote(tenant, topic.id, voter.clone()).await?;
-        expected += delta;
-        assert_eq!(projection_revision(db, tenant).await?, expected);
-        votes.clear_reply_vote(tenant, reply.id, voter.clone()).await?;
-        expected += delta;
-        assert_eq!(projection_revision(db, tenant).await?, expected);
+    // A merge/recovery owns the same topic vote scope while selecting rows.
+    // A clear must wait rather than remove a row from its reconciliation snapshot.
+    let holder = db.begin().await?;
+    holder
+        .execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 28))",
+            [format!("forum-topic-vote:{tenant}:{}", topic.id).into()],
+        ))
+        .await?;
+    let peer = database.peer().await?;
+    let clear_voter = voter.clone();
+    let topic_id = topic.id;
+    let mut clear = tokio::spawn(async move {
+        VoteService::new(peer.clone())
+            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(peer))))
+            .clear_topic_vote(tenant, topic_id, clear_voter)
+            .await
+    });
+    assert!(timeout(Duration::from_millis(120), &mut clear).await.is_err());
+    holder.commit().await?;
+    timeout(Duration::from_secs(5), clear).await???;
+    expected += 1;
+    assert_eq!(projection_revision(db, tenant).await?, expected);
+
+    // A reply move owns the category-tree scope before changing its parent.
+    // The clear must wait before it deletes or selects the projection target.
+    let holder = db.begin().await?;
+    lock_policy_scope(&holder, tenant).await?;
+    let peer = database.peer().await?;
+    let clear_voter = voter.clone();
+    let reply_id = reply.id;
+    let mut clear = tokio::spawn(async move {
+        VoteService::new(peer.clone())
+            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(peer))))
+            .clear_reply_vote(tenant, reply_id, clear_voter)
+            .await
+    });
+    assert!(timeout(Duration::from_millis(120), &mut clear).await.is_err());
+    holder.commit().await?;
+    timeout(Duration::from_secs(5), clear).await???;
+    expected += 1;
+    assert_eq!(projection_revision(db, tenant).await?, expected);
+
+    // Repeated and missing-target clears are still blind no-ops.
+    votes.clear_topic_vote(tenant, topic.id, voter.clone()).await?;
+    votes.clear_reply_vote(tenant, reply.id, voter.clone()).await?;
+    votes.clear_topic_vote(tenant, Uuid::new_v4(), voter.clone()).await?;
+    votes.clear_reply_vote(tenant, Uuid::new_v4(), voter).await?;
+    assert_eq!(projection_revision(db, tenant).await?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_first_subscription_policy_saves_report_revision_conflict() -> TestResult<()> {
+    let Some(database) = PostgresForumTestDb::setup("subscription_policy_race").await? else {
+        return Ok(());
+    };
+    let outcome = exercise_subscription_policy_race(&database).await;
+    database.cleanup().await?;
+    outcome
+}
+
+async fn exercise_subscription_policy_race(database: &PostgresForumTestDb) -> TestResult<()> {
+    let tenant = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let holder = database.db.begin().await?;
+    lock_policy_scope(&holder, tenant).await?;
+    let mut writers = Vec::new();
+    for enabled in [true, false] {
+        let peer = database.peer().await?;
+        let security = admin.clone();
+        writers.push(tokio::spawn(async move {
+            SubscriptionService::new(peer)
+                .update_policy(
+                    tenant,
+                    security,
+                    UpdateForumSubscriptionPolicyInput {
+                        auto_subscribe_topic_authors: enabled,
+                        topic_author_level: ForumSubscriptionLevel::Watching,
+                        auto_subscribe_reply_participants: false,
+                        reply_participant_level: ForumSubscriptionLevel::Tracking,
+                        expected_revision: Some(0),
+                    },
+                )
+                .await
+        }));
     }
+    for writer in &mut writers {
+        assert!(timeout(Duration::from_millis(120), writer).await.is_err());
+    }
+    holder.commit().await?;
+
+    let mut successes = 0;
+    let mut conflicts = 0;
+    for writer in writers {
+        match timeout(Duration::from_secs(5), writer).await?? {
+            Ok(policy) => {
+                assert_eq!(policy.revision, 1);
+                successes += 1;
+            }
+            Err(ForumError::SubscriptionRevisionConflict) => conflicts += 1,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    assert_eq!((successes, conflicts), (1, 1));
+    let stored = SubscriptionService::new(database.db.clone())
+        .get_policy(tenant, admin)
+        .await?;
+    assert!(stored.explicit);
+    assert_eq!(stored.revision, 1);
     Ok(())
 }

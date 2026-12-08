@@ -10,6 +10,7 @@ use rustok_core::SecurityContext;
 use crate::dto::{ForumSubscriptionPolicyResponse, UpdateForumSubscriptionPolicyInput};
 use crate::entities::forum_subscription_policy;
 use crate::error::{ForumError, ForumResult};
+use crate::services::category_audience::lock_category_tree_in_tx;
 
 use super::SubscriptionService;
 use super::helpers::{
@@ -43,6 +44,10 @@ impl SubscriptionService {
         enforce_policy_scope(&security)?;
         validate_policy(&input)?;
         let txn = self.db.begin().await?;
+        // The implicit revision-zero policy has no row to lock. Reuse the
+        // tenant writer scope so concurrent first saves observe the committed
+        // revision, and policy writes serialize with Forum auto-subscription.
+        lock_category_tree_in_tx(&txn, tenant_id).await?;
         let existing = forum_subscription_policy::Entity::find_by_id(tenant_id)
             .one(&txn)
             .await?;
