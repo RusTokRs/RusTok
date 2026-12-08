@@ -35,6 +35,17 @@ shell audience. Route and transport authorization are unchanged.
 - `src/transport/` - module-owned native server-function transport facade.
 - `src/ui/leptos.rs` - Leptos render/bind aggregation adapter.
 
+## Host access-key review
+
+On **App Connections**, an ingress-authenticated host operator can inspect
+the signing generation and choose a verification key to check. Native calls
+use the host request authority and the Auth owner handles; headless calls use
+the same operator GraphQL observations. A tenant admin role alone does not
+grant access. A positive preflight shows only the exact generation and key
+arguments for the isolated development CLI. It does not publish a key or claim
+activation; refresh reads the serving replica again. No UI accepts or returns
+PEM, deployment paths or host credentials.
+
 ## Interactions
 
 - Consumed by `apps/admin` via manifest-driven routing and module registration.

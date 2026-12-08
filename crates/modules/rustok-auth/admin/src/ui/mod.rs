@@ -1,4 +1,5 @@
 mod accept_invite;
+mod access_signing;
 mod auth_admin;
 pub mod components;
 mod invites;

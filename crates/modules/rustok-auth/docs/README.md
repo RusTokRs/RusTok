@@ -562,6 +562,13 @@ returned. This is a replica observation, not proof of cluster convergence or
 a receipt for switching. Verification-only entries are not signing candidates.
 The deployment source remains the only writer of complete key generations.
 
+Both admin clients expose the source observations in **App Connections**.
+A host operator can choose a verification key and ask for an isolated
+preflight. A matching positive reply provides only the generation and key
+arguments for the local deployment command; no file is selected or written
+by the browser. Refresh shows the serving state again, without assuming
+the command ran.
+
 ### Activating a prepared access key on one development host
 
 For an **isolated POSIX development host**, use

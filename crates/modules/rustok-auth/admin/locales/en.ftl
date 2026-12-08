@@ -318,3 +318,16 @@ acceptInvite-tokenUnusable = This link is invalid, expired or already used. If y
 acceptInvite-unconfirmed = We could not confirm whether your invitation was accepted. Try signing in with the password you just chose. If that does not work, contact your administrator.
 acceptInvite-rateLimited = Too many requests. Wait before trying again.
 acceptInvite-rejected = The invitation request was rejected. Check the workspace and password requirements, then try again.
+
+signing-title = Host access-token signing
+signing-refresh = Refresh status
+signing-active = Active signer / generation
+signing-candidate = Verification key to check
+signing-choose = Select a key
+signing-check = Check key
+signing-checking = Checking key…
+signing-arguments = Arguments for the local activation command (no change made)
+signing-notReady = The key is not ready to activate, or the check could not be confirmed.
+signing-noKeys = No verification-only keys are available.
+signing-unavailable = This server has no confirmed active signer.
+signing-guide = Local activation instructions

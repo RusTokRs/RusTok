@@ -6,6 +6,14 @@ injects the shared session scope and GraphQL executor, and imports
 `@rustok/auth-admin/register` for navigation. The app retains session
 infrastructure, shell composition and route-level admission.
 
+On **App Connections**, the host-only signing panel shows the observed access
+signer and lets an operator check one verification key. The server must
+confirm readiness for the same generation and key before the panel displays
+arguments for the local Auth activation command. The admin does not publish a
+key, accept host credentials, or infer success from a passing preflight. It
+uses the signed dashboard session's existing GraphQL gateway and the operator
+authority supplied by trusted ingress.
+
 Public `/accept-invite?token=…&tenant=…` links use the same one-time Auth owner
 operation as Leptos Admin. The host relays only the public request and returns
 an exact success acknowledgement, not the mailbox, role or cookies. A rejected

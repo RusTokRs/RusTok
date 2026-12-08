@@ -2192,6 +2192,30 @@ export type AppMessageKey =
   | 'security.subtitle'
   | 'security-title'
   | 'security.title'
+  | 'signing-active'
+  | 'signing.active'
+  | 'signing-arguments'
+  | 'signing.arguments'
+  | 'signing-candidate'
+  | 'signing.candidate'
+  | 'signing-check'
+  | 'signing.check'
+  | 'signing-checking'
+  | 'signing.checking'
+  | 'signing-choose'
+  | 'signing.choose'
+  | 'signing-guide'
+  | 'signing.guide'
+  | 'signing-noKeys'
+  | 'signing.noKeys'
+  | 'signing-notReady'
+  | 'signing.notReady'
+  | 'signing-refresh'
+  | 'signing.refresh'
+  | 'signing-title'
+  | 'signing.title'
+  | 'signing-unavailable'
+  | 'signing.unavailable'
   | 'translation-action-activateGlossary'
   | 'translation.action.activateGlossary'
   | 'translation-action-addItem'
@@ -5098,6 +5122,30 @@ export interface AppMessageArgs {
   'security.subtitle'?: Record<string, never>;
   'security-title'?: Record<string, never>;
   'security.title'?: Record<string, never>;
+  'signing-active'?: Record<string, never>;
+  'signing.active'?: Record<string, never>;
+  'signing-arguments'?: Record<string, never>;
+  'signing.arguments'?: Record<string, never>;
+  'signing-candidate'?: Record<string, never>;
+  'signing.candidate'?: Record<string, never>;
+  'signing-check'?: Record<string, never>;
+  'signing.check'?: Record<string, never>;
+  'signing-checking'?: Record<string, never>;
+  'signing.checking'?: Record<string, never>;
+  'signing-choose'?: Record<string, never>;
+  'signing.choose'?: Record<string, never>;
+  'signing-guide'?: Record<string, never>;
+  'signing.guide'?: Record<string, never>;
+  'signing-noKeys'?: Record<string, never>;
+  'signing.noKeys'?: Record<string, never>;
+  'signing-notReady'?: Record<string, never>;
+  'signing.notReady'?: Record<string, never>;
+  'signing-refresh'?: Record<string, never>;
+  'signing.refresh'?: Record<string, never>;
+  'signing-title'?: Record<string, never>;
+  'signing.title'?: Record<string, never>;
+  'signing-unavailable'?: Record<string, never>;
+  'signing.unavailable'?: Record<string, never>;
   'translation-action-activateGlossary'?: Record<string, never>;
   'translation.action.activateGlossary'?: Record<string, never>;
   'translation-action-addItem'?: Record<string, never>;
@@ -8005,6 +8053,30 @@ export interface AppMessages {
   'security.subtitle': Record<string, never>;
   'security-title': Record<string, never>;
   'security.title': Record<string, never>;
+  'signing-active': Record<string, never>;
+  'signing.active': Record<string, never>;
+  'signing-arguments': Record<string, never>;
+  'signing.arguments': Record<string, never>;
+  'signing-candidate': Record<string, never>;
+  'signing.candidate': Record<string, never>;
+  'signing-check': Record<string, never>;
+  'signing.check': Record<string, never>;
+  'signing-checking': Record<string, never>;
+  'signing.checking': Record<string, never>;
+  'signing-choose': Record<string, never>;
+  'signing.choose': Record<string, never>;
+  'signing-guide': Record<string, never>;
+  'signing.guide': Record<string, never>;
+  'signing-noKeys': Record<string, never>;
+  'signing.noKeys': Record<string, never>;
+  'signing-notReady': Record<string, never>;
+  'signing.notReady': Record<string, never>;
+  'signing-refresh': Record<string, never>;
+  'signing.refresh': Record<string, never>;
+  'signing-title': Record<string, never>;
+  'signing.title': Record<string, never>;
+  'signing-unavailable': Record<string, never>;
+  'signing.unavailable': Record<string, never>;
   'translation-action-activateGlossary': Record<string, never>;
   'translation.action.activateGlossary': Record<string, never>;
   'translation-action-addItem': Record<string, never>;

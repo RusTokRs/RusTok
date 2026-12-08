@@ -1,3 +1,4 @@
+pub(crate) mod access_signing;
 pub mod native_server_adapter;
 
 pub use native_server_adapter::ApiError;
