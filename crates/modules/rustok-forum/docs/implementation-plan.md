@@ -62,7 +62,7 @@ reference replay after revocation. This applies to every writer using the shared
 relation owner; no transport-specific guard or schema change is required.
 
 Historical quote body resolution is blocked pending review of the proposed
-[Forum quote content history ADR](../../../DECISIONS/2026-12-08-forum-quote-content-history.md).
+[Forum quote content history ADR](../../../../DECISIONS/2026-12-08-forum-quote-content-history.md).
 The proposal keeps relation revision IDs distinct from content history, maps each
 quoteable relation revision to an immutable exact-locale body snapshot, and records
 publication admission against the Forum-owned `forum_domain_events` journal.
