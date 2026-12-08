@@ -211,3 +211,15 @@ separately. The multiline control preserves spaces and line breaks; the
 existing Fly styles still control how whitespace
 renders. Nested references and rich-text structures stay unchanged. Adding
 blocks and editing styles still uses the hydrated Fly workspace.
+
+
+## Arranging an existing layout without JavaScript
+
+In the standalone Pages workbench, open **Arrange layout sections**, choose
+the document locale, then select a saved layout. Add, remove and move build a
+temporary draft above and below the fixed page-content slot. **Preview
+unsaved layout** opens a separate preview. **Save layout** uses the Pages
+catalog's revision-checked mutation. A stale revision blocks saving and the
+draft remains visible for comparison with the current layout. Existing
+published pages do not change automatically. Create and delete remain in the
+hydrated Templates & Symbols catalog.

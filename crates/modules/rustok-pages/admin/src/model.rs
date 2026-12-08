@@ -317,6 +317,15 @@ pub(crate) struct LayoutUsageEntry {
     pub(crate) title: String,
 }
 
+#[cfg(feature = "ssr")]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LayoutSymbolOption {
+    pub(crate) symbol_id: String,
+    pub(crate) locale: String,
+    pub(crate) name: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SiteSymbolSummary {
     #[serde(rename = "symbolId")]

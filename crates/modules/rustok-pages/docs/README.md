@@ -117,7 +117,11 @@ The standalone admin can open an unsaved slot arrangement as a read-only
 preview document with a fixed sample body. It resolves exact-locale symbols
 under `pages:manage` and uses the existing preview response policy with form
 submission disabled. Preview neither saves the layout nor republishes pages.
-A full Fly template canvas and native no-JavaScript layout writes remain open. Authenticated
+The standalone SSR editor also arranges existing layouts without JavaScript.
+Add, remove and reorder operate on the submitted draft only. Explicit save
+checks the layout revision and exact-locale symbols again and does not
+republish pages. Creating and deleting layouts still use the hydrated
+catalog; a full Fly template canvas remains open. Authenticated
 `pages:create` principals can list usable exact-locale layout keys; without
 `pages:manage` only virtual `default` is returned. Full catalog definitions,
 arbitrary layout previews and catalog changes remain `pages:manage`-only.

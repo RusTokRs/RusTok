@@ -76,6 +76,7 @@ fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> b
         path,
         rustok_pages_admin::NATIVE_SYMBOL_TEXT_SAVE_PATH
             | rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH
+            | rustok_pages_admin::NATIVE_LAYOUT_EDIT_PATH
     ) {
         return method == Method::POST;
     }
@@ -330,10 +331,11 @@ mod tests {
     }
 
     #[test]
-    fn native_symbol_text_form_uses_only_a_verified_post_snapshot() {
+    fn native_pages_forms_use_only_a_verified_post_snapshot() {
         for path in [
             rustok_pages_admin::NATIVE_SYMBOL_TEXT_SAVE_PATH,
             rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH,
+            rustok_pages_admin::NATIVE_LAYOUT_EDIT_PATH,
         ] {
             let mut headers = HeaderMap::new();
             assert!(request_needs_snapshot(&Method::POST, path, &headers));

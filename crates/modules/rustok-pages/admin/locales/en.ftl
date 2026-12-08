@@ -222,3 +222,14 @@ pages-nativeSymbol-recoveryRejected = Pages rejected the text edit.
 pages-nativeSymbol-recoveryUnconfirmed = The save could not be confirmed. Check the current version before trying again.
 
 pages-nativeSymbol-lineBreaks = Line breaks are saved in the text. How they display depends on the layer’s style.
+
+pages-nativeLayout-title = Arrange layout sections
+pages-nativeLayout-browse = Show layouts
+pages-nativeLayout-empty = No custom layouts in this locale.
+pages-nativeLayout-invalid = Choose an available symbol or a valid position.
+pages-nativeLayout-missingLayout = This layout no longer exists in this locale.
+pages-nativeLayout-conflict = This layout changed in another editor. Reopen the current version before saving.
+pages-nativeLayout-saveUnconfirmed = The save was not confirmed. Check the current version before trying again.
+pages-nativeLayout-reopen = Open the saved layout
+pages-nativeLayout-save = Save layout
+pages-nativeLayout-help = Add, remove or move sections. Nothing is written until you save; published pages do not change automatically.

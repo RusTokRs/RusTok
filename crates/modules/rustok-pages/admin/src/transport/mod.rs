@@ -374,6 +374,9 @@ pub async fn fetch_page_templates(
     graphql_adapter::fetch_page_templates(token, tenant_slug, locale).await
 }
 
+#[cfg(feature = "ssr")]
+pub(crate) use graphql_adapter::fetch_layout_symbol_options;
+
 pub async fn fetch_site_symbols(
     token: Option<String>,
     tenant_slug: Option<String>,

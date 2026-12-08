@@ -218,3 +218,14 @@ pages-nativeSymbol-recoveryRejected = Модуль страниц отклони
 pages-nativeSymbol-recoveryUnconfirmed = Не удалось подтвердить сохранение. Проверьте текущую версию перед повторной попыткой.
 
 pages-nativeSymbol-lineBreaks = Переносы сохраняются в тексте. Как они отображаются, зависит от стиля слоя.
+
+pages-nativeLayout-title = Собрать шапку и подвал
+pages-nativeLayout-browse = Показать макеты
+pages-nativeLayout-empty = Для этого языка нет пользовательских макетов.
+pages-nativeLayout-invalid = Выберите доступную секцию или допустимую позицию.
+pages-nativeLayout-missingLayout = Этого макета больше нет на выбранном языке.
+pages-nativeLayout-conflict = Макет изменился в другом редакторе. Перед сохранением откройте текущую версию.
+pages-nativeLayout-saveUnconfirmed = Не удалось подтвердить сохранение. Проверьте текущую версию перед повторной попыткой.
+pages-nativeLayout-reopen = Открыть сохранённый макет
+pages-nativeLayout-save = Сохранить макет
+pages-nativeLayout-help = Добавляйте, удаляйте и перемещайте секции. До сохранения макет не меняется, а опубликованные страницы не обновляются автоматически.

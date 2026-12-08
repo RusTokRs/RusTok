@@ -80,6 +80,10 @@ pub(crate) fn layout_draft_preview_href(locale: &str, slots: &LayoutSlots) -> St
         ("header", &header),
         ("footer", &footer),
     ]);
+    // RFC 3986 permits commas and colons in query values. These are solely slot
+    // separators and legal identifier characters, and unescaping them keeps the
+    // largest valid composition below the standalone host's request-line bound.
+    let query = query.replace("%2C", ",").replace("%3A", ":");
     format!("{LAYOUT_DRAFT_PREVIEW_PATH}?{query}")
 }
 
@@ -597,6 +601,10 @@ pub fn validate_template_key(key: &str) -> Result<String, TemplateValidationErro
     Ok(trimmed.to_ascii_lowercase())
 }
 
+// UI capacity follows the Pages layout service. The owning service independently
+// validates requests from every transport against MAX_TEMPLATE_SECTIONS.
+pub(crate) const LAYOUT_EDITOR_SLOT_CAPACITY: usize = 16;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LayoutSlot {
     Header,
@@ -638,8 +646,12 @@ impl LayoutSlots {
             .any(|saved| saved == id)
     }
 
+    pub(crate) fn has_capacity(&self, slot: LayoutSlot) -> bool {
+        self.ids(slot).len() < LAYOUT_EDITOR_SLOT_CAPACITY
+    }
+
     pub(crate) fn add(&mut self, slot: LayoutSlot, id: String) -> bool {
-        if id.is_empty() || self.contains(&id) {
+        if id.is_empty() || self.contains(&id) || !self.has_capacity(slot) {
             return false;
         }
         self.ids_mut(slot).push(id);

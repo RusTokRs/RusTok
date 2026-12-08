@@ -259,7 +259,7 @@ async fn prepare_text_edit(
 fn recover_native_text(input: NativeSymbolTextForm, failure: TextEditFailure) -> Response {
     // The form already passed the session/CSRF checks and Axum's body limit.
     // The draft is returned only to this request, not stored or put in a URL.
-    let messages = i18n::native_text_messages(input.ui_locale.as_deref());
+    let messages = i18n::native_form_messages(input.ui_locale.as_deref());
     let (status, key, fallback) = failure.message();
     let message = messages.t(key, fallback);
     let (title, lang) = messages

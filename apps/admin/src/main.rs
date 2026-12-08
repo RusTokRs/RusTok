@@ -523,6 +523,12 @@ async fn main() {
                 rustok_pages_admin::NATIVE_SYMBOL_TEXT_FORM_LIMIT,
             )),
         )
+        .route(
+            rustok_pages_admin::NATIVE_LAYOUT_EDIT_PATH,
+            post(rustok_pages_admin::edit_native_layout).layer(DefaultBodyLimit::max(
+                rustok_pages_admin::NATIVE_LAYOUT_FORM_LIMIT,
+            )),
+        )
         .leptos_routes_with_context(
             &options,
             unique_routes,
@@ -532,6 +538,7 @@ async fn main() {
                     .unwrap_or_default();
                 provide_server_auth_snapshot(snapshot);
                 provide_context(rustok_pages_admin::NativeSymbolTextEditorMounted);
+                provide_context(rustok_pages_admin::NativeLayoutEditorMounted);
                 provide_context(rustok_ui_transport::UiTransportPath::Graphql);
                 provide_context(index_upstream.clone());
                 if let Some(nonce) = request_csp_nonce() {

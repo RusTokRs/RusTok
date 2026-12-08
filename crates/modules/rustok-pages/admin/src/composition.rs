@@ -192,7 +192,8 @@ pub fn PagesAdmin() -> impl IntoView {
     #[cfg(feature = "ssr")]
     let usage_lookup = shows_workspace.then(|| {
         view! { <crate::templates_admin::SiteSymbolUsageLookup default_locale=default_locale.clone() />
-            <crate::native_symbol_text::NativeSiteSymbolTextEditor default_locale=default_locale.clone() /> }
+            <crate::native_symbol_text::NativeSiteSymbolTextEditor default_locale=default_locale.clone() />
+            <crate::native_layout::NativeSiteLayoutEditor default_locale=default_locale.clone() /> }
     });
     #[cfg(not(feature = "ssr"))]
     let usage_lookup = ();

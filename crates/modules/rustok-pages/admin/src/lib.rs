@@ -28,6 +28,8 @@ mod layout_usage;
 mod metadata_properties;
 mod model;
 #[cfg(feature = "ssr")]
+mod native_layout;
+#[cfg(feature = "ssr")]
 mod native_symbol_text;
 mod preview;
 mod rollback_control;
@@ -84,6 +86,11 @@ pub use core::LAYOUT_DRAFT_PREVIEW_PATH;
 pub use fly_browser::{
     BrowserIntentEnvelope, FLY_CSRF_HEADER_NAME, csrf_secret_from_access_token, derive_csrf_token,
     verify_csrf_token,
+};
+#[cfg(feature = "ssr")]
+pub use native_layout::{
+    NATIVE_LAYOUT_EDIT_PATH, NATIVE_LAYOUT_FORM_LIMIT, NativeLayoutEditorMounted,
+    edit_native_layout,
 };
 #[cfg(feature = "ssr")]
 pub use native_symbol_text::{

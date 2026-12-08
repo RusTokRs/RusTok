@@ -1207,6 +1207,22 @@ pub(crate) async fn preview_assigned_page_layout(
     Ok(response.preview_assigned_page_layout)
 }
 
+#[cfg(feature = "ssr")]
+pub(crate) async fn fetch_layout_symbol_options(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: String,
+) -> Result<Vec<crate::model::LayoutSymbolOption>, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        site_symbols: Vec<crate::model::LayoutSymbolOption>,
+    }
+    const QUERY: &str = "query LayoutSymbolOptions($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name } }";
+    let response: Response = request(QUERY, LocaleVariables { locale }, token, tenant_slug).await?;
+    Ok(response.site_symbols)
+}
+
 pub async fn fetch_site_symbols(
     token: Option<String>,
     tenant_slug: Option<String>,

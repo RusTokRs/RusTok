@@ -74,7 +74,7 @@ fn SlotEditor(
     let can_add = move || {
         let id = selected.get();
         !busy.get()
-            && !slots.get().contains(&id)
+            && slots.with(|draft| draft.has_capacity(position) && !draft.contains(&id))
             && catalog.get().is_some_and(|result| {
                 result.is_ok_and(|symbols| symbols.iter().any(|symbol| symbol.symbol_id == id))
             })
