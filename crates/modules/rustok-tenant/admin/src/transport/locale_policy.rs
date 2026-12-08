@@ -12,14 +12,14 @@ pub struct SiteLanguage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SiteLanguages {
+pub struct SiteLanguagePolicy {
     pub revision: i64,
     pub can_manage: bool,
     pub languages: Vec<SiteLanguage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReplaceSiteLanguages {
+pub struct ReplaceSiteLanguagesInput {
     pub expected_revision: i64,
     pub idempotency_key: uuid::Uuid,
     pub languages: Vec<SiteLanguage>,
@@ -30,7 +30,7 @@ pub struct ReplaceSiteLanguages {
     endpoint = "tenant/languages",
     client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
 )]
-pub async fn site_languages() -> Result<SiteLanguages, ServerFnError> {
+pub async fn site_languages() -> Result<SiteLanguagePolicy, ServerFnError> {
     let (runtime, context, can_manage) = authorized_context(false).await?;
     use rustok_tenant::{TenantLocalePolicyPort, TenantService};
     let policy = TenantService::new(runtime.db_clone())
@@ -46,8 +46,8 @@ pub async fn site_languages() -> Result<SiteLanguages, ServerFnError> {
     client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
 )]
 pub async fn replace_site_languages(
-    input: ReplaceSiteLanguages,
-) -> Result<SiteLanguages, ServerFnError> {
+    input: ReplaceSiteLanguagesInput,
+) -> Result<SiteLanguagePolicy, ServerFnError> {
     use rustok_core::events::TransactionalEventBus;
     use rustok_tenant::{
         ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry,
@@ -151,8 +151,11 @@ async fn authorized_context(
 }
 
 #[cfg(feature = "ssr")]
-fn to_view(policy: rustok_tenant::TenantLocalePolicyProjection, can_manage: bool) -> SiteLanguages {
-    SiteLanguages {
+fn to_view(
+    policy: rustok_tenant::TenantLocalePolicyProjection,
+    can_manage: bool,
+) -> SiteLanguagePolicy {
+    SiteLanguagePolicy {
         revision: policy.revision,
         can_manage,
         languages: policy

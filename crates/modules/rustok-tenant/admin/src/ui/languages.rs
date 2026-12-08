@@ -4,7 +4,7 @@ use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use crate::{
     i18n::t,
     transport::locale_policy::{
-        ReplaceSiteLanguages, SiteLanguage, replace_site_languages, site_languages,
+        ReplaceSiteLanguagesInput, SiteLanguage, replace_site_languages, site_languages,
     },
 };
 
@@ -13,7 +13,8 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let policy = Resource::new(move || (token.get(), tenant.get()), |_| site_languages());
-    let action = Action::new(|input: &ReplaceSiteLanguages| replace_site_languages(input.clone()));
+    let action =
+        Action::new(|input: &ReplaceSiteLanguagesInput| replace_site_languages(input.clone()));
     let code = RwSignal::new(String::new());
     let name = RwSignal::new(String::new());
     let native_name = RwSignal::new(String::new());
@@ -145,8 +146,8 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
     }
 }
 
-fn command(expected_revision: i64, languages: Vec<SiteLanguage>) -> ReplaceSiteLanguages {
-    ReplaceSiteLanguages {
+fn command(expected_revision: i64, languages: Vec<SiteLanguage>) -> ReplaceSiteLanguagesInput {
+    ReplaceSiteLanguagesInput {
         expected_revision,
         languages,
         idempotency_key: uuid::Uuid::new_v4(),
