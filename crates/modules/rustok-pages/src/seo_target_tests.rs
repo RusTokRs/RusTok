@@ -301,6 +301,52 @@ async fn public_seo_and_sitemap_only_link_bound_translations() -> TestResult<()>
 }
 
 #[tokio::test]
+async fn seo_uses_the_actual_locale_when_the_requested_translation_is_missing() -> TestResult<()> {
+    let fixture = reviewed_published_page_in_locale(None, None, "fr").await?;
+    assert!(
+        load(&fixture, SeoTargetLoadScope::PublicRoute, None)
+            .await?
+            .is_none()
+    );
+    let public = load_in_locale(&fixture, SeoTargetLoadScope::PublicRoute, None, "fr")
+        .await?
+        .ok_or("public French SEO record missing")?;
+    assert_eq!(public.canonical_route, "/fr/modules/pages?slug=shop");
+
+    let authoring = load(&fixture, SeoTargetLoadScope::Authoring, None)
+        .await?
+        .ok_or("French page must remain available in the SEO editor")?;
+    assert_eq!(authoring.requested_locale.as_deref(), Some("en"));
+    assert_eq!(authoring.effective_locale, "fr");
+    assert_eq!(authoring.canonical_route, public.canonical_route);
+    assert_eq!(authoring.open_graph.images[0].url, PUBLISHED_IMAGE);
+
+    let runtime = SeoTargetRuntimeContext {
+        runtime_extensions: Default::default(),
+        db: fixture.db.clone(),
+        event_bus: fixture.event_bus.clone(),
+        static_settings_reader: None,
+    };
+    let bulk = PagesSeoTargetProvider
+        .list_bulk_summaries_page(
+            &runtime,
+            SeoTargetBulkPageRequest {
+                tenant_id: fixture.tenant_id,
+                default_locale: "en",
+                locale: "en",
+                after: None,
+                limit: 1,
+            },
+        )
+        .await
+        .map_err(|error| std::io::Error::other(format!("SEO bulk read failed: {error:#}")))?;
+    assert_eq!(bulk.items.len(), 1);
+    assert_eq!(bulk.items[0].effective_locale, "fr");
+    assert_eq!(bulk.items[0].route, public.canonical_route);
+    Ok(())
+}
+
+#[tokio::test]
 async fn seo_reads_do_not_depend_on_the_working_document() -> TestResult<()> {
     let fixture = reviewed_published_page_on(None, None).await?;
     let body = page_body::Entity::find_by_id(fixture.body_id)

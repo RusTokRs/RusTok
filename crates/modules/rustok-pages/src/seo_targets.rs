@@ -66,6 +66,18 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
             return Ok(None);
         }
 
+        let (effective_locale, translation) = match request.scope {
+            SeoTargetLoadScope::PublicRoute => {
+                // Inbound route resolution considers only requested, tenant and
+                // platform candidates. Do not invent a URL from an unrelated locale.
+                let Some(translation) = page.translation.as_ref() else {
+                    return Ok(None);
+                };
+                (page.effective_locale.as_str(), Some(translation))
+            }
+            SeoTargetLoadScope::Authoring => authoring_seo_translation(&page),
+        };
+
         let artifacts = PageBuilderArtifactService::new(runtime.db.clone());
         let channel = landing_channel(request.scope, &page.channel_slugs, request.channel_slug);
         let (landing, bound_locales) = match request.scope {
@@ -74,7 +86,7 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
                     .load_seo_route_landing(
                         request.tenant_id,
                         page.id,
-                        &page.effective_locale,
+                        effective_locale,
                         request.default_locale,
                         channel,
                         &translated_locales(&page),
@@ -91,7 +103,7 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
                     .load_public_bound_artifact_with_fallback(
                         request.tenant_id,
                         page.id,
-                        &page.effective_locale,
+                        effective_locale,
                         Some(request.default_locale),
                         channel,
                     )
@@ -102,8 +114,8 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         };
         let mut record = map_page_metadata(
             &page,
-            &page.effective_locale,
-            seo_translation(&page),
+            effective_locale,
+            translation,
             landing.as_ref().map(|landing| landing.body_html.as_str()),
         );
         if let Some(bound_locales) = bound_locales {
@@ -161,16 +173,16 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         let summaries = items
             .iter()
             .map(|page| {
-                let translation = seo_translation(page);
+                let (effective_locale, translation) = authoring_seo_translation(page);
                 SeoBulkSummaryRecord {
                     target_kind: self.slug(),
                     target_id: page.id,
                     label: seo_title(translation),
                     route: page_route_for_slug(
-                        &page.effective_locale,
+                        effective_locale,
                         translation.and_then(|item| item.slug.as_deref()),
                     ),
-                    effective_locale: page.effective_locale.clone(),
+                    effective_locale: effective_locale.to_owned(),
                 }
             })
             .collect();
@@ -305,10 +317,21 @@ fn translated_locales(page: &PageSeoMetadata) -> Vec<String> {
     locales
 }
 
-fn seo_translation(page: &PageSeoMetadata) -> Option<&PageTranslationResponse> {
-    page.translation
-        .as_ref()
-        .or_else(|| page.translations.first())
+/// Keep a page discoverable in the SEO editor even when the editor's locale
+/// has no translation. The last fallback is deterministic and retains its
+/// own locale, so the operator opens a real address.
+fn authoring_seo_translation(page: &PageSeoMetadata) -> (&str, Option<&PageTranslationResponse>) {
+    if let Some(translation) = page.translation.as_ref() {
+        (page.effective_locale.as_str(), Some(translation))
+    } else if let Some(translation) = page
+        .translations
+        .iter()
+        .min_by_key(|item| item.locale.as_str())
+    {
+        (translation.locale.as_str(), Some(translation))
+    } else {
+        (page.effective_locale.as_str(), None)
+    }
 }
 
 fn seo_title(translation: Option<&PageTranslationResponse>) -> String {

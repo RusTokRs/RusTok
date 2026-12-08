@@ -66,7 +66,9 @@ channel visibility and deterministic published artifacts.
   URL and image describe the same bound translation. Both public SEO and
   sitemap alternate links require an exact published landing for that language;
   a route that can only fall back to another language is not advertised as a
-  translation. The SEO authoring view still lists all translation metadata.
+  translation. Public SEO does not invent a route when the storefront locale
+  chain finds no translation. The SEO editor and bulk tools may then show the
+  first available translation in locale order, with that translation's own URL.
 - The revision journal of a document is readable under the document read rule
   (`pages:update` or `pages:publish` over the page); restoring a revision
   requires `pages:update`.
