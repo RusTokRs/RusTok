@@ -2,7 +2,7 @@
 //!
 //! These scenarios apply complete owner schemas and actual prerequisites.
 
-mod schema;
+pub(crate) mod schema;
 
 pub mod comments;
 

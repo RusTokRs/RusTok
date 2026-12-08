@@ -648,3 +648,121 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
         1
     );
 }
+
+
+/// Exercise the actual predecessor migrations, then seed legacy receipt
+/// history and apply the forward generation migration on both DB profiles.
+async fn blog_projection_generation_upgrade(db: DatabaseConnection) {
+    use rustok_blog::migrations::{
+        m20261208_000001_add_blog_comment_projection_revision::Migration, migrations,
+    };
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    let predecessor = migrations()
+        .into_iter()
+        .filter(|migration| migration.name() != Migration.name())
+        .collect();
+    support::schema::apply_blog_schema(&db, predecessor)
+        .await
+        .expect("predecessor Blog schema");
+    let tenant = insert_tenant(&db).await;
+    let other_tenant = insert_tenant(&db).await;
+    let first = Uuid::new_v4();
+    let empty = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let backend = db.get_database_backend();
+    for (post_id, tenant_id, slug) in [
+        (first, tenant, "legacy-receipts"),
+        (empty, tenant, "legacy-empty"),
+        (foreign, other_tenant, "legacy-foreign"),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO blog_posts (id, tenant_id, author_id, slug, comment_count, version) \
+             VALUES ($1, $2, $3, $4, 9, 4)",
+            [
+                post_id.into(),
+                tenant_id.into(),
+                Uuid::new_v4().into(),
+                slug.to_owned().into(),
+            ],
+        ))
+        .await
+        .expect("legacy post");
+    }
+    for (post_id, tenant_id, revision) in [
+        (first, tenant, 7_i64),
+        (first, tenant, 2_i64),
+        (foreign, other_tenant, 3_i64),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO blog_comment_projection_deliveries \
+             (event_id, tenant_id, comment_id, post_id, delta, projection_revision) \
+             VALUES ($1, $2, $3, $4, 0, $5)",
+            [
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                Uuid::new_v4().into(),
+                post_id.into(),
+                revision.into(),
+            ],
+        ))
+        .await
+        .expect("legacy receipt");
+    }
+    let manager = SchemaManager::new(&db);
+    Migration.up(&manager).await.expect("generation migration");
+
+    for (post_id, expected_revision) in [(first, 7_i64), (empty, 0), (foreign, 3)] {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                "SELECT comment_projection_revision, comment_count, version \
+                 FROM blog_posts WHERE id = $1",
+                [post_id.into()],
+            ))
+            .await
+            .expect("read migrated post")
+            .expect("post exists");
+        assert_eq!(
+            row.try_get::<i64>("", "comment_projection_revision").unwrap(),
+            expected_revision
+        );
+        assert_eq!(row.try_get::<i32>("", "comment_count").unwrap(), 9);
+        assert_eq!(row.try_get::<i32>("", "version").unwrap(), 4);
+    }
+    let receipt_count = db
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT COUNT(*) AS remaining FROM blog_comment_projection_deliveries".to_owned(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt_count.try_get::<i64>("", "remaining").unwrap(), 3);
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "UPDATE blog_posts SET comment_projection_revision = -1 WHERE id = $1",
+            [first.into()],
+        ))
+        .await
+        .is_err(),
+        "negative projection generation must be rejected"
+    );
+}
+
+#[tokio::test]
+async fn sqlite_blog_projection_generation_upgrade_preserves_receipts() {
+    blog_projection_generation_upgrade(rustok_test_utils::setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
+async fn postgres_blog_projection_generation_upgrade_preserves_receipts() {
+    with_postgres_database("blog_projection_generation", |db, _| {
+        blog_projection_generation_upgrade(db)
+    })
+    .await;
+}
