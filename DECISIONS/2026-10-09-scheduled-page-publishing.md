@@ -181,4 +181,6 @@ behavior from cutover; immediate publishing is unchanged.
   expired, so the reaper is reachable while no other work exists. Executions are paced by
   `PAGE_PUBLISH_SWEEP_INTERVAL_SECS`: the host polls every second, and an unpaced sweep would
   spend a transiently failing job's attempt budget in seconds and turn a brief outage into a
-  terminal `failed` publication.
+  terminal `failed` publication. Within each adapter, the pace check, tenant discovery and
+  successful claim update are serialized across concurrent polls; empty or failed discovery
+  does not open a window. This pace is local to the host, not a distributed retry deadline.

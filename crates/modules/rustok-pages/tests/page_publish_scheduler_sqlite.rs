@@ -1197,16 +1197,20 @@ async fn scheduler_adapter_leaves_other_tenants_jobs_untouched() -> TestResult<(
     Ok(())
 }
 
-/// The default cadence is what keeps a per-second host poll from spending a transiently failing
-/// job's whole attempt budget in seconds. This pins the pace to the claim path.
+/// Concurrent polls must share one pace window, even while the job remains runnable.
 #[cfg(feature = "runtime")]
 #[tokio::test]
-async fn scheduler_adapter_paces_executions_at_the_default_interval() -> TestResult<()> {
+async fn scheduler_adapter_paces_concurrent_claims_at_the_default_interval() -> TestResult<()> {
     let fixture = fixture().await?;
     let adapter = PageScheduledPublishWorkAdapter::new(fixture.service.clone());
-    // The pace must outlast a few host polls, otherwise `MAX_PAGE_PUBLISH_JOB_ATTEMPTS` covers
-    // seconds of outage instead of minutes.
     const { assert!(PAGE_PUBLISH_SWEEP_INTERVAL_SECS >= 10) };
+
+    assert!(
+        adapter
+            .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
+            .await?
+            .is_none()
+    );
 
     let (page_id, revision, version) = fixture.create_draft_page("Adapter pace").await?;
     let publish_at = (Utc::now() - ChronoDuration::minutes(1)).to_rfc3339();
@@ -1220,18 +1224,30 @@ async fn scheduler_adapter_paces_executions_at_the_default_interval() -> TestRes
         )
         .await?;
 
-    let first = adapter
-        .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
-        .await?
-        .ok_or_else(|| std::io::Error::other("a due job must be claimed"))?;
-    adapter.execute(first).await?;
+    let other = adapter.clone();
+    let (first, second) = tokio::join!(
+        adapter.claim(PAGE_SCHEDULED_PUBLISH_WORKER),
+        other.claim(PAGE_SCHEDULED_PUBLISH_WORKER),
+    );
+    let (first, second) = (first?, second?);
+    assert_ne!(
+        first.is_some(),
+        second.is_some(),
+        "an empty poll must not arm the window, and only one concurrent poll can claim"
+    );
     assert!(
         adapter
             .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
             .await?
             .is_none(),
-        "a claim immediately after an execution must wait out the pace window"
+        "the still-runnable job must not be claimed again inside the window"
     );
+
+    let item = first
+        .or(second)
+        .ok_or_else(|| std::io::Error::other("missing claim"))?;
+    adapter.execute(item).await?;
+    assert_eq!(fixture.job(page_id).await?.state, "published");
     Ok(())
 }
 

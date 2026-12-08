@@ -51,22 +51,23 @@ use super::schedule::{
 #[derive(Clone)]
 pub struct PageScheduledPublishWorkAdapter {
     service: PageService,
-    // Fairness hint only: the durable job rows remain the source of work. Share the cursor
-    // across adapter clones and serialize local claims so concurrent iterations cannot claim the
-    // same tenant from the same state twice.
-    last_claimed_tenant: Arc<tokio::sync::Mutex<Option<Uuid>>>,
-    // Pace guard for local executions; another host keeps its own.
-    last_execution: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    // Claim admission is shared across adapter clones; the durable rows remain the work owner.
+    claims: Arc<tokio::sync::Mutex<ClaimState>>,
     interval: Duration,
     batch: u64,
+}
+
+#[derive(Default)]
+struct ClaimState {
+    last_tenant: Option<Uuid>,
+    last_claim: Option<Instant>,
 }
 
 impl PageScheduledPublishWorkAdapter {
     pub fn new(service: PageService) -> Self {
         Self {
             service,
-            last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
-            last_execution: Arc::new(tokio::sync::Mutex::new(None)),
+            claims: Arc::new(tokio::sync::Mutex::new(ClaimState::default())),
             interval: Duration::from_secs(PAGE_PUBLISH_SWEEP_INTERVAL_SECS),
             batch: MAX_PAGE_PUBLISH_JOBS_PER_SWEEP,
         }
@@ -122,8 +123,10 @@ impl PageScheduledPublishWorkAdapter {
 
     /// Rotates runnable tenants instead of re-claiming the earliest one forever. The cursor is
     /// only a fairness hint and an instance restart begins a new cycle.
-    async fn next_runnable_tenant(&self) -> Result<Option<Uuid>, ModuleWorkError> {
-        let mut last = self.last_claimed_tenant.lock().await;
+    async fn next_runnable_tenant(
+        &self,
+        last_tenant: Option<Uuid>,
+    ) -> Result<Option<Uuid>, ModuleWorkError> {
         let runnable = || {
             page_publish_job::Entity::find()
                 .filter(Self::runnable_jobs())
@@ -131,7 +134,7 @@ impl PageScheduledPublishWorkAdapter {
                 .column(page_publish_job::Column::TenantId)
         };
 
-        let next = if let Some(last_tenant) = *last {
+        if let Some(last_tenant) = last_tenant {
             let higher = runnable()
                 .filter(page_publish_job::Column::TenantId.gt(last_tenant))
                 .order_by_asc(page_publish_job::Column::TenantId)
@@ -139,44 +142,24 @@ impl PageScheduledPublishWorkAdapter {
                 .one(self.service.database())
                 .await
                 .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
-            match higher {
-                Some(tenant_id) => Some(tenant_id),
-                None => runnable()
-                    .order_by_asc(page_publish_job::Column::TenantId)
-                    .into_tuple::<Uuid>()
-                    .one(self.service.database())
-                    .await
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
+            if higher.is_some() {
+                return Ok(higher);
             }
+        }
+
+        let query = runnable();
+        let query = if last_tenant.is_some() {
+            query.order_by_asc(page_publish_job::Column::TenantId)
         } else {
-            runnable()
+            query
                 .order_by_asc(page_publish_job::Column::PublishAt)
                 .order_by_asc(page_publish_job::Column::Id)
-                .into_tuple::<Uuid>()
-                .one(self.service.database())
-                .await
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?
         };
-
-        if let Some(tenant_id) = next {
-            *last = Some(tenant_id);
-        }
-        Ok(next)
-    }
-
-    /// `true` while the previous execution is still inside the pace window.
-    ///
-    /// An idle poll does not consume the window: the pace is armed per execution, not per poll,
-    /// so work that becomes due is picked up on the next poll instead of waiting out a window
-    /// that an empty queue opened.
-    async fn pace_pending(&self) -> bool {
-        let last = self.last_execution.lock().await;
-        matches!(*last, Some(at) if at.elapsed() < self.interval)
-    }
-
-    /// Arms the pace window for the execution that is about to run.
-    async fn arm_pace(&self) {
-        *self.last_execution.lock().await = Some(Instant::now());
+        query
+            .into_tuple::<Uuid>()
+            .one(self.service.database())
+            .await
+            .map_err(|error| ModuleWorkError::Source(error.to_string()))
     }
 }
 
@@ -206,16 +189,21 @@ impl ModuleWorkSource for PageScheduledPublishWorkAdapter {
         if worker_slug != PAGE_SCHEDULED_PUBLISH_WORKER {
             return Ok(None);
         }
-        // Pacing is per tenant-discovery, so an empty queue costs one indexed query per poll.
-        if self.pace_pending().await {
+        // Checking the pace, selecting the tenant and arming the window must be one local
+        // admission step. A concurrent poll must not pass the pace check during discovery.
+        let mut claims = self.claims.lock().await;
+        if claims
+            .last_claim
+            .is_some_and(|at| at.elapsed() < self.interval)
+        {
             return Ok(None);
         }
-        let Some(tenant_id) = self.next_runnable_tenant().await? else {
+        let Some(tenant_id) = self.next_runnable_tenant(claims.last_tenant).await? else {
             return Ok(None);
         };
-        // The cursor advanced, so this tenant is owed an execution: arm the window now rather
-        // than at the end, where a panic in the host loop could leave it unarmed.
-        self.arm_pace().await;
+        // Empty or failed discovery must not consume the window or advance the cursor.
+        claims.last_tenant = Some(tenant_id);
+        claims.last_claim = Some(Instant::now());
         Ok(Some(ModuleWorkItem {
             id: tenant_id,
             tenant_id,
