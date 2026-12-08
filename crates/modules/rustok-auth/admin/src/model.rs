@@ -207,7 +207,7 @@ pub struct AuthSessionItem {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionListSnapshot {
     pub sessions: Vec<AuthSessionItem>,
-    pub has_more: bool,
+    pub next_after: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

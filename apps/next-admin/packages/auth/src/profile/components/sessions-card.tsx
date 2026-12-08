@@ -39,8 +39,8 @@ interface SessionsResponse {
 const SESSION_DISPLAY_LIMIT = 50;
 
 const SESSIONS_QUERY = `
-query Sessions($limit: Int) {
-  sessions(limit: $limit) {
+query Sessions($limit: Int, $after: String) {
+  sessions(limit: $limit, after: $after) {
     sessions {
       id
       ipAddress
@@ -79,7 +79,12 @@ export type ProfileGraphqlRequest = <V, T>(
 
 type SessionList =
   | { kind: 'loading' | 'failed' }
-  | { kind: 'ready'; sessions: SessionRecord[]; hasMore: boolean };
+  | {
+      kind: 'ready';
+      sessions: SessionRecord[];
+      after: string | null;
+      nextAfter: string | null;
+    };
 
 function isSessionRecord(value: unknown): value is SessionRecord {
   if (typeof value !== 'object' || value === null) return false;
@@ -95,7 +100,8 @@ function isSessionRecord(value: unknown): value is SessionRecord {
 
 function observeSessions(
   value: unknown,
-  expectedSessionId: string
+  expectedSessionId: string,
+  after: string | null
 ): Extract<SessionList, { kind: 'ready' }> | null {
   if (
     !Array.isArray(value) ||
@@ -107,14 +113,17 @@ function observeSessions(
   if (
     !value[0].current ||
     value[0].id !== expectedSessionId ||
-    value.slice(1).some((row) => row.current) ||
+    value.slice(1).some((row) => row.current || row.id === after) ||
     new Set(value.map((row) => row.id)).size !== value.length
   ) return null;
 
   return {
     kind: 'ready',
     sessions: value.slice(0, SESSION_DISPLAY_LIMIT),
-    hasMore: value.length > SESSION_DISPLAY_LIMIT
+    after,
+    nextAfter: value.length > SESSION_DISPLAY_LIMIT
+      ? value[SESSION_DISPLAY_LIMIT - 1].id
+      : null
   };
 }
 
@@ -168,18 +177,18 @@ export function SessionsCard({
     };
   }, []);
 
-  const fetchSessions = React.useCallback(async () => {
+  const fetchSessions = React.useCallback(async (after: string | null = null) => {
     const currentLease = lease.current;
     if (!currentLease || inFlight.current) return;
     inFlight.current = true;
     setList({ kind: 'loading' });
     try {
-      const data = await request<{ limit: number }, SessionsResponse>(
+      const data = await request<{ limit: number; after: string | null }, SessionsResponse>(
         SESSIONS_QUERY,
-        { limit: SESSION_DISPLAY_LIMIT + 1 }
+        { limit: SESSION_DISPLAY_LIMIT + 1, after }
       );
       if (lease.current !== currentLease) return;
-      const observation = observeSessions(data.sessions?.sessions, expectedSessionId);
+      const observation = observeSessions(data.sessions?.sessions, expectedSessionId, after);
       setList(observation ?? { kind: 'failed' });
     } catch {
       if (lease.current === currentLease) setList({ kind: 'failed' });
@@ -290,7 +299,7 @@ export function SessionsCard({
           <CardTitle className='flex items-center gap-2 text-base font-semibold'>
             <IconShieldLock className='text-primary h-4 w-4' />
             Active Sessions
-            {list.kind === 'ready' && !list.hasMore ? ` (${sessions.length})` : ''}
+            {list.kind === 'ready' && !list.after && !list.nextAfter ? ` (${sessions.length})` : ''}
           </CardTitle>
           <CardDescription>
             Devices and locations currently authenticated with your account.
@@ -324,11 +333,6 @@ export function SessionsCard({
         </div>
       </CardHeader>
       <CardContent>
-        {list.kind === 'ready' && list.hasMore && (
-          <p role='status' className='text-muted-foreground mb-3 text-sm'>
-            {securityT('sessionsTruncated')}
-          </p>
-        )}
         {isLoading && sessions.length === 0 ? (
           <div className='text-muted-foreground animate-pulse py-8 text-center text-sm'>
             Loading active sessions...
@@ -416,6 +420,20 @@ export function SessionsCard({
                 </div>
               );
             })}
+          </div>
+        )}
+        {list.kind === 'ready' && (list.after || list.nextAfter) && (
+          <div className='mt-3 flex flex-wrap justify-end gap-2'>
+            {list.after && (
+              <Button variant='outline' size='sm' disabled={actionsDisabled} onClick={() => void fetchSessions()}>
+                {securityT('sessionsFirst')}
+              </Button>
+            )}
+            {list.nextAfter && (
+              <Button variant='outline' size='sm' disabled={actionsDisabled} onClick={() => void fetchSessions(list.nextAfter)}>
+                {securityT('sessionsNext')}
+              </Button>
+            )}
           </div>
         )}
       </CardContent>

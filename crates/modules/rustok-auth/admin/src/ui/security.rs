@@ -93,6 +93,7 @@ pub fn Security() -> impl IntoView {
     let auth_loading = auth.is_loading();
 
     let (refresh_trigger, set_refresh_trigger) = signal(0usize);
+    let (page_after, set_page_after) = signal(None::<(u64, String)>);
     let security_busy = Signal::derive(move || session_action_busy.get() || auth_loading.get());
     let password_auth = auth.clone();
     let on_change_password = Callback::new(move |_| {
@@ -178,6 +179,7 @@ pub fn Security() -> impl IntoView {
                     )));
                     set_current_password.set(String::new());
                     set_new_password.set(String::new());
+                    set_page_after.set(None);
                     set_refresh_trigger.update(|generation| *generation += 1);
                 }
                 Err(err_str) => {
@@ -195,15 +197,24 @@ pub fn Security() -> impl IntoView {
     // `LocalResource` here leaves the reader with the `Suspense` fallback.
     let list_key = Signal::derive({
         let auth = auth.clone();
-        move || (auth.client_scope().generation, refresh_trigger.get())
+        move || {
+            let generation = auth.client_scope().generation;
+            let after = page_after
+                .get()
+                .filter(|(scope, _)| *scope == generation)
+                .map(|(_, id)| id);
+            (generation, refresh_trigger.get(), after)
+        }
     });
     let sessions = Resource::new(
         move || (token.get(), tenant.get(), list_key.get()),
         move |(tok, ten, key)| async move {
             let result = match (tok, ten) {
-                (Some(token), Some(tenant)) => crate::transport::list_sessions(token, tenant)
-                    .await
-                    .map_err(|_| ()),
+                (Some(token), Some(tenant)) => {
+                    crate::transport::list_sessions(token, tenant, key.2.clone())
+                        .await
+                        .map_err(|_| ())
+                }
                 _ => Err(()),
             };
             (key, result)
@@ -310,6 +321,7 @@ pub fn Security() -> impl IntoView {
                 }
                 // Read-only, including on an uncertain outcome. Do not retry the
                 // write or show the previous list as if it were still confirmed.
+                set_page_after.set(None);
                 set_refresh_trigger.update(|generation| *generation += 1);
             }
             let _ = set_session_action_busy.try_update(|busy| *busy = false);
@@ -392,6 +404,7 @@ pub fn Security() -> impl IntoView {
                                 on:click=move |_| {
                                     set_session_action_error.set(None);
                                     set_session_action_notice.set(None);
+                                    set_page_after.set(None);
                                     set_refresh_trigger.update(|n| *n += 1);
                                 }
                                 disabled=move || security_busy.get()
@@ -418,11 +431,6 @@ pub fn Security() -> impl IntoView {
                                     </p>
                                 }.into_any(),
                                 Some(Ok(snapshot)) => view! {
-                                    <Show when=move || snapshot.has_more>
-                                        <p role="status" class="text-sm text-muted-foreground">
-                                            {t_local("security.sessionsTruncated", "Showing 50 sessions. More sessions are active.")}
-                                        </p>
-                                    </Show>
                                     <div class="divide-y divide-border/40 overflow-hidden rounded-lg border border-border">
                                         {snapshot.sessions.into_iter().map(|s| {
                                             let s_id = s.id.clone();
@@ -472,6 +480,36 @@ pub fn Security() -> impl IntoView {
                                                 </div>
                                             }
                                         }).collect_view()}
+                                    </div>
+                                    <div class="flex flex-wrap justify-end gap-2">
+                                        <Show when=move || list_key.get().2.is_some()>
+                                            <Button
+                                                on_click=Callback::new(move |_| {
+                                                    if !security_busy.get_untracked() {
+                                                        set_page_after.set(None);
+                                                        set_refresh_trigger.update(|n| *n += 1);
+                                                    }
+                                                })
+                                                disabled=security_busy
+                                            >{t_local("security.sessionsFirst", "First page")}</Button>
+                                        </Show>
+                                        {snapshot.next_after.map(|after| view! {
+                                            <Button
+                                                on_click=Callback::new(move |_| {
+                                                    if security_busy.get_untracked() {
+                                                        return;
+                                                    }
+                                                    let key = list_key.get_untracked();
+                                                    let still_displayed = displayed_sessions.get_untracked().is_some_and(|result| {
+                                                        result.is_ok_and(|page| page.next_after.as_deref() == Some(after.as_str()))
+                                                    });
+                                                    if still_displayed {
+                                                        set_page_after.set(Some((key.0, after.clone())));
+                                                    }
+                                                })
+                                                disabled=security_busy
+                                            >{t_local("security.sessionsNext", "Next page")}</Button>
+                                        })}
                                     </div>
                                 }.into_any(),
                                 Some(Err(_)) => view! {

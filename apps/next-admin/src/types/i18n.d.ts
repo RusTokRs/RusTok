@@ -2066,12 +2066,14 @@ export type AppMessageKey =
   | 'security.session.lastActiveYesterday'
   | 'security-sessionIp'
   | 'security.sessionIp'
+  | 'security-sessionsFirst'
+  | 'security.sessionsFirst'
+  | 'security-sessionsNext'
+  | 'security.sessionsNext'
   | 'security-sessionsSubtitle'
   | 'security.sessionsSubtitle'
   | 'security-sessionsTitle'
   | 'security.sessionsTitle'
-  | 'security-sessionsTruncated'
-  | 'security.sessionsTruncated'
   | 'security-signOutAll'
   | 'security.signOutAll'
   | 'security-subtitle'
@@ -4858,12 +4860,14 @@ export interface AppMessageArgs {
   'security.session.lastActiveYesterday'?: Record<string, never>;
   'security-sessionIp'?: Record<string, never>;
   'security.sessionIp'?: Record<string, never>;
+  'security-sessionsFirst'?: Record<string, never>;
+  'security.sessionsFirst'?: Record<string, never>;
+  'security-sessionsNext'?: Record<string, never>;
+  'security.sessionsNext'?: Record<string, never>;
   'security-sessionsSubtitle'?: Record<string, never>;
   'security.sessionsSubtitle'?: Record<string, never>;
   'security-sessionsTitle'?: Record<string, never>;
   'security.sessionsTitle'?: Record<string, never>;
-  'security-sessionsTruncated'?: Record<string, never>;
-  'security.sessionsTruncated'?: Record<string, never>;
   'security-signOutAll'?: Record<string, never>;
   'security.signOutAll'?: Record<string, never>;
   'security-subtitle'?: Record<string, never>;
@@ -7651,12 +7655,14 @@ export interface AppMessages {
   'security.session.lastActiveYesterday': Record<string, never>;
   'security-sessionIp': Record<string, never>;
   'security.sessionIp': Record<string, never>;
+  'security-sessionsFirst': Record<string, never>;
+  'security.sessionsFirst': Record<string, never>;
+  'security-sessionsNext': Record<string, never>;
+  'security.sessionsNext': Record<string, never>;
   'security-sessionsSubtitle': Record<string, never>;
   'security.sessionsSubtitle': Record<string, never>;
   'security-sessionsTitle': Record<string, never>;
   'security.sessionsTitle': Record<string, never>;
-  'security-sessionsTruncated': Record<string, never>;
-  'security.sessionsTruncated': Record<string, never>;
   'security-signOutAll': Record<string, never>;
   'security.signOutAll': Record<string, never>;
   'security-subtitle': Record<string, never>;

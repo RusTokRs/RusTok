@@ -104,6 +104,12 @@ pub struct SessionsResponse {
 }
 
 #[derive(Debug, Deserialize, ToSchema, utoipa::IntoParams)]
+pub struct ActiveSessionListParams {
+    pub limit: Option<u64>,
+    pub after: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, ToSchema, utoipa::IntoParams)]
 pub struct SessionListParams {
     pub limit: Option<u64>,
 }

@@ -907,6 +907,7 @@ async fn self_service_session_reads_reject_stale_or_revoked_authority() {
         user.id,
         authority.clone(),
         50,
+        None,
     )
     .await
     .unwrap();
@@ -943,6 +944,7 @@ async fn self_service_session_reads_reject_stale_or_revoked_authority() {
         user.id,
         authority.clone(),
         50,
+        None,
     )
     .await;
     let history =
@@ -979,7 +981,8 @@ async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() 
     .await
     .unwrap();
     let recent = sessions::ActiveModel {
-        created_at: Set((now - Duration::minutes(2)).into()),
+        id: Set(uuid::Uuid::from_u128(2)),
+        created_at: Set((now - Duration::minutes(1)).into()),
         ..sessions::ActiveModel::new(
             tenant.id,
             user.id,
@@ -993,6 +996,7 @@ async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() 
     .await
     .unwrap();
     let newest = sessions::ActiveModel {
+        id: Set(uuid::Uuid::from_u128(3)),
         created_at: Set((now - Duration::minutes(1)).into()),
         ..sessions::ActiveModel::new(
             tenant.id,
@@ -1023,6 +1027,7 @@ async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() 
             user.id,
             authority.clone(),
             limit,
+            None,
         )
         .await
         .unwrap();
@@ -1030,6 +1035,51 @@ async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() 
             rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),
             expected
         );
+    }
+    let mut retired: sessions::ActiveModel = newest.clone().into();
+    retired.revoked_at = Set(Some(Utc::now().into()));
+    retired.update(ctx.db()).await.unwrap();
+    let remaining = AuthLifecycleService::list_sessions_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority.clone(),
+        2,
+        Some(newest.id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        remaining.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![proving.id, recent.id],
+    );
+    let last = AuthLifecycleService::list_sessions_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority.clone(),
+        2,
+        Some(recent.id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        last.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![proving.id]
+    );
+    for invalid_cursor in [proving.id, uuid::Uuid::nil(), uuid::Uuid::new_v4()] {
+        assert!(matches!(
+            AuthLifecycleService::list_sessions_runtime(
+                &ctx,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                2,
+                Some(invalid_cursor),
+            )
+            .await,
+            Err(AuthLifecycleError::Validation(_))
+        ));
     }
     let history =
         AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, authority, 1)

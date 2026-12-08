@@ -1130,6 +1130,15 @@ snapshot. The remaining rows are ordered by creation instant then ID, excluding
 that session before applying the remaining limit. SQLite compares normalized
 instants rather than offset-bearing text, and active lists conservatively
 recheck exact model liveness after SQLite's millisecond-resolution filter.
+The active REST and GraphQL lists accept an optional `after` session ID from
+the previous page. The proving session repeats on every page and does not
+serve as a cursor. The owner resolves the boundary under the same tenant and
+account in the same read snapshot, including retained expired or revoked
+rows, then seeks by the same normalized creation instant and ID ordering used
+for the list. A missing, purged, foreign, or current-session cursor is a
+validation error; restart from the first page. Pages observe live state, not a
+frozen snapshot across requests. A bounded request can use one extra row to
+detect the next page without an account-wide count.
 REST login history keeps chronological ordering without pinning a row or
 excluding expired or revoked sessions. Unparseable creation instants are excluded on SQLite;
 near-boundary rounding can conservatively shorten the active page. Existing

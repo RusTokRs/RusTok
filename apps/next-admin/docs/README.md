@@ -164,8 +164,10 @@ and surface read errors. Runtime and browser verification remain required.
   share one pending mutation lease per displayed session. Token-based password
   reset remains a separate flow that revokes all sessions.
   The session card displays up to 50 entries, verifies the first row's ID
-  against the expected session, and requests one lookahead row to distinguish
-  a truncated list. An incoherent list leaves actions unavailable.
+  against the expected session, and requests one lookahead row before offering
+  the next page. The current session repeats on every page. Refresh and
+  confirmed revocations return to the first page. An incoherent list leaves
+  actions unavailable. Deploy the Auth owner before the updated UI.
   Session revocation requires a confirmed receipt; if the result is unknown,
   refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a

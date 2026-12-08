@@ -1308,8 +1308,8 @@ pub async fn revoke_oauth_app(
 }
 
 pub const SESSIONS_QUERY: &str = r#"
-query Sessions($limit: Int) {
-    sessions(limit: $limit) {
+query Sessions($limit: Int, $after: String) {
+    sessions(limit: $limit, after: $after) {
         sessions {
             id
             ipAddress
@@ -1344,6 +1344,7 @@ mutation RevokeOtherSessions {
 #[derive(Serialize)]
 struct SessionsVariables {
     limit: Option<i32>,
+    after: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1357,6 +1358,7 @@ const SESSION_DISPLAY_LIMIT: usize = 50;
 pub async fn list_sessions(
     token: String,
     tenant: String,
+    after: Option<String>,
 ) -> Result<crate::model::SessionListSnapshot, ApiError> {
     let expected = rustok_auth_ui::core::session_id_from_access_token(&token)
         .filter(|id| rustok_auth_ui::core::canonical_session_id(id))
@@ -1365,6 +1367,7 @@ pub async fn list_sessions(
         SESSIONS_QUERY,
         SessionsVariables {
             limit: Some(SESSION_DISPLAY_LIMIT as i32 + 1),
+            after: after.clone(),
         },
         Some(token),
         Some(tenant),
@@ -1372,7 +1375,7 @@ pub async fn list_sessions(
     .await
     .map_err(|err| ApiError::Graphql(err.to_string()))?;
 
-    project_session_list(response.sessions.sessions, &expected)
+    project_session_list(response.sessions.sessions, &expected, after.as_deref())
 }
 
 fn unconfirmed_session_list() -> ApiError {
@@ -1382,22 +1385,35 @@ fn unconfirmed_session_list() -> ApiError {
 fn project_session_list(
     mut sessions: Vec<crate::model::AuthSessionItem>,
     expected_session_id: &str,
+    after: Option<&str>,
 ) -> Result<crate::model::SessionListSnapshot, ApiError> {
     let mut ids = std::collections::HashSet::with_capacity(sessions.len());
     if sessions.len() > SESSION_DISPLAY_LIMIT + 1
         || !sessions
             .first()
             .is_some_and(|row| row.current && row.id == expected_session_id)
-        || sessions.iter().skip(1).any(|row| row.current)
+        || sessions
+            .iter()
+            .skip(1)
+            .any(|row| row.current || Some(row.id.as_str()) == after)
         || sessions
             .iter()
             .any(|row| !rustok_auth_ui::core::canonical_session_id(&row.id) || !ids.insert(&row.id))
     {
         return Err(unconfirmed_session_list());
     }
-    let has_more = sessions.len() > SESSION_DISPLAY_LIMIT;
+    let next_after = if sessions.len() > SESSION_DISPLAY_LIMIT {
+        sessions
+            .get(SESSION_DISPLAY_LIMIT - 1)
+            .map(|row| row.id.clone())
+    } else {
+        None
+    };
     sessions.truncate(SESSION_DISPLAY_LIMIT);
-    Ok(crate::model::SessionListSnapshot { sessions, has_more })
+    Ok(crate::model::SessionListSnapshot {
+        sessions,
+        next_after,
+    })
 }
 
 pub async fn revoke_session(
@@ -1477,24 +1493,29 @@ mod session_revocation_tests {
         };
         let expected = session(0).id;
         let mut rows: Vec<_> = (0..=super::SESSION_DISPLAY_LIMIT).map(session).collect();
-        let capped = super::project_session_list(rows.clone(), &expected).unwrap();
+        let capped = super::project_session_list(rows.clone(), &expected, None).unwrap();
         assert_eq!(capped.sessions.len(), super::SESSION_DISPLAY_LIMIT);
-        assert!(capped.has_more);
+        assert_eq!(
+            capped.next_after,
+            Some(session(super::SESSION_DISPLAY_LIMIT - 1).id)
+        );
         assert_eq!(capped.sessions[0].id, expected);
 
         rows.pop();
         assert!(
-            !super::project_session_list(rows.clone(), &expected)
+            super::project_session_list(rows.clone(), &expected, None)
                 .unwrap()
-                .has_more
+                .next_after
+                .is_none()
         );
-        assert!(super::project_session_list(rows.clone(), &session(1).id).is_err());
-        assert!(super::project_session_list(vec![], &expected).is_err());
+        assert!(super::project_session_list(rows.clone(), &expected, Some(&rows[1].id)).is_err());
+        assert!(super::project_session_list(rows.clone(), &session(1).id, None).is_err());
+        assert!(super::project_session_list(vec![], &expected, None).is_err());
         rows[1].current = true;
-        assert!(super::project_session_list(rows.clone(), &expected).is_err());
+        assert!(super::project_session_list(rows.clone(), &expected, None).is_err());
         rows[1].current = false;
         rows[1].id = rows[0].id.clone();
-        assert!(super::project_session_list(rows, &expected).is_err());
+        assert!(super::project_session_list(rows, &expected, None).is_err());
     }
 
     #[test]

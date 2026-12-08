@@ -63,9 +63,10 @@ shell audience. Route and transport authorization are unchanged.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most
-  50, and reports when the extra row proves there are more. An inconsistent
-  list does not enable revocation. Deploy the owner and admin UI together for
-  the current-first contract.
+  50, and offers the next page only when the extra row proves there are more.
+  Current-session context repeats on every page. Refresh returns to the first
+  page; it also recovers a cursor whose row has been purged. An inconsistent list
+  does not enable revocation. Deploy the owner before the updated admin UI.
 - The security page matches Next Admin: bulk revocation ends other sessions and
   preserves the current one. The account menu is the separate action for signing
   out of the current session. A confirmed zero count means there were no other
