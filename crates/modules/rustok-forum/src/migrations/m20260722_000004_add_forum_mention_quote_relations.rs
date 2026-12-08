@@ -218,13 +218,13 @@ DECLARE
     event_locale text;
     event_snapshot text;
 BEGIN
-    SELECT aggregate_type, aggregate_id, event_type,
-           payload->>'locale', payload->>'quote_content_snapshot'
+    SELECT event.aggregate_type, event.aggregate_id, event.event_type,
+           event.payload->>'locale', event.payload->>'quote_content_snapshot'
       INTO event_aggregate_type, event_aggregate_id, event_type,
            event_locale, event_snapshot
-    FROM forum_domain_events
-    WHERE tenant_id = NEW.tenant_id
-      AND sequence_no = NEW.content_event_sequence_no;
+    FROM forum_domain_events event
+    WHERE event.tenant_id = NEW.tenant_id
+      AND event.sequence_no = NEW.content_event_sequence_no;
 
     IF event_aggregate_type IS DISTINCT FROM NEW.target_kind
        OR event_aggregate_id IS DISTINCT FROM NEW.target_id
@@ -250,10 +250,11 @@ DECLARE
     event_type text;
     event_new_status text;
 BEGIN
-    SELECT target_kind, target_id, content_event_sequence_no
+    SELECT snapshot.target_kind, snapshot.target_id, snapshot.content_event_sequence_no
       INTO target_kind, target_id, content_event_sequence_no
-    FROM forum_quote_content_snapshots
-    WHERE tenant_id = NEW.tenant_id AND snapshot_id = NEW.snapshot_id;
+    FROM forum_quote_content_snapshots snapshot
+    WHERE snapshot.tenant_id = NEW.tenant_id
+      AND snapshot.snapshot_id = NEW.snapshot_id;
 
     IF target_kind IS NULL
        OR (target_kind = 'topic' AND NEW.public_status <> 'open')
@@ -262,11 +263,12 @@ BEGIN
         RAISE EXCEPTION 'forum quote content publication status mismatch';
     END IF;
 
-    SELECT aggregate_type, aggregate_id, event_type, payload->>'new_status'
+    SELECT event.aggregate_type, event.aggregate_id, event.event_type,
+           event.payload->>'new_status'
       INTO event_aggregate_type, event_aggregate_id, event_type, event_new_status
-    FROM forum_domain_events
-    WHERE tenant_id = NEW.tenant_id
-      AND sequence_no = NEW.evidence_event_sequence_no;
+    FROM forum_domain_events event
+    WHERE event.tenant_id = NEW.tenant_id
+      AND event.sequence_no = NEW.evidence_event_sequence_no;
 
     IF event_aggregate_type IS DISTINCT FROM target_kind
        OR event_aggregate_id IS DISTINCT FROM target_id
