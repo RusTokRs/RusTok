@@ -132,6 +132,20 @@ pages-layout-permissionsHint = Для работы билдера с неста�
 pages-builder-staleDraft = Сохранённая страница изменилась в другом сеансе. Черновик сохранён, но его нельзя записать поверх новой версии. Скопируйте JSON проекта сейчас: срок хранения черновика ограничен. Откройте сохранённую страницу в приватном окне по адресу без fly_draft и вручную перенесите изменения.
 pages-builder-recoveryProject = JSON черновика для копирования
 
+pages-layoutEditor-header = Шапка
+pages-layoutEditor-footer = Подвал
+pages-layoutEditor-content = Содержимое страницы (фиксировано)
+pages-layoutEditor-choose = Выберите компонент
+pages-layoutEditor-add = Добавить
+pages-layoutEditor-empty = В этой секции нет компонентов.
+pages-layoutEditor-up = Поднять
+pages-layoutEditor-down = Опустить
+pages-layoutEditor-remove = Убрать
+pages-layoutEditor-notInCatalog = Недоступен в этом языке
+pages-layoutEditor-catalogLoading = Загружаем компоненты…
+pages-layoutEditor-catalogUnavailable = Не удалось загрузить каталог компонентов. Сохранение отключено.
+pages-layoutEditor-missing = Уберите недоступные компоненты или восстановите их в этом языке перед сохранением.
+
 pages-layoutUsage-title = Опубликованные страницы с макетом
 pages-layoutUsage-key = Ключ макета
 pages-layoutUsage-view = Найти опубликованные страницы

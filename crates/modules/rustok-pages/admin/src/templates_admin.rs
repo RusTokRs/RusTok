@@ -1,11 +1,12 @@
-use crate::core::{self, SymbolValidationError, TemplateValidationError};
+use crate::core::{self, LayoutSlots, SymbolValidationError, TemplateValidationError};
 use crate::i18n::t;
+use crate::layout_slots_editor::{LayoutSlotsEditor, LayoutSymbolCatalog};
 use crate::model::SiteSymbolUsagePage;
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,8 +72,24 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
 
     // Template form state
     let template_key = RwSignal::new(String::new());
-    let template_header_symbols = RwSignal::new(String::new());
-    let template_footer_symbols = RwSignal::new(String::new());
+    let template_slots = RwSignal::new(LayoutSlots::default());
+    let editor_user = use_current_user();
+    let template_scope = move || {
+        (
+            editor_user.get().map(|user| user.id),
+            tenant.get(),
+            selected_locale.get(),
+        )
+    };
+    let template_scope_now = move || {
+        Some((
+            editor_user.try_get_untracked()?.map(|user| user.id),
+            tenant.try_get_untracked()?,
+            selected_locale.try_get_untracked()?,
+        ))
+    };
+    let editor_scope = RwSignal::new(template_scope());
+    let editor_epoch = RwSignal::new(0_u64);
     let template_expected_revision = RwSignal::new(None::<i64>);
     let template_is_editing = RwSignal::new(false);
     let template_busy = RwSignal::new(false);
@@ -335,13 +352,45 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         },
     );
 
+    let layout_catalog: Signal<LayoutSymbolCatalog> = Signal::derive(move || {
+        let scope = (
+            tenant.get(),
+            selected_locale.get(),
+            refresh_generation.get(),
+        );
+        symbols_resource
+            .get()
+            .filter(|(loaded, _)| *loaded == scope)
+            .map(|(_, result)| result.map_err(|error| error.to_string()))
+    });
+    let template_symbols_ready = move || {
+        layout_catalog.get().is_some_and(|result| {
+            result.is_ok_and(|symbols| {
+                let available: Vec<_> = symbols
+                    .iter()
+                    .map(|symbol| symbol.symbol_id.as_str())
+                    .collect();
+                template_slots.get().all_symbols_present(&available)
+            })
+        })
+    };
     let reset_template_form = move || {
         template_key.set(String::new());
-        template_header_symbols.set(String::new());
-        template_footer_symbols.set(String::new());
+        template_slots.set(LayoutSlots::default());
         template_expected_revision.set(None);
         template_is_editing.set(false);
     };
+
+    Effect::new(move |_| {
+        let current = template_scope();
+        if editor_scope.get_untracked() != current {
+            editor_scope.set(current);
+            editor_epoch.update(|value| *value = value.wrapping_add(1));
+            reset_template_form();
+            template_busy.set(false);
+            feedback.set(None);
+        }
+    });
 
     let reset_symbol_form = move || {
         symbol_id.set(String::new());
@@ -352,37 +401,47 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
 
     let save_template_action = move |event: SubmitEvent| {
         event.prevent_default();
-        if template_busy.get_untracked() {
+        let scope = template_scope();
+        if template_busy.get_untracked()
+            || editor_scope.get_untracked() != scope
+            || !template_symbols_ready()
+        {
             return;
         }
-
+        let epoch = editor_epoch.get_untracked();
+        let exp_rev = template_expected_revision.get_untracked();
         let raw_key = template_key.get_untracked();
-        let validated_key = match core::validate_template_key(&raw_key) {
-            Ok(key) => key,
-            Err(TemplateValidationError::EmptyKey) => {
-                feedback.set(Some((true, "Template key cannot be empty".to_string())));
-                return;
-            }
-            Err(TemplateValidationError::InvalidCharacters) => {
-                feedback.set(Some((
+        let validated_key = if exp_rev.is_some() {
+            raw_key
+        } else {
+            match core::validate_template_key(&raw_key) {
+                Ok(key) => key,
+                Err(TemplateValidationError::EmptyKey) => {
+                    feedback.set(Some((true, "Template key cannot be empty".to_string())));
+                    return;
+                }
+                Err(TemplateValidationError::InvalidCharacters) => {
+                    feedback.set(Some((
                     true,
                     "Template key must contain only alphanumeric characters, dashes, and underscores".to_string(),
                 )));
-                return;
-            }
-            Err(TemplateValidationError::KeyTooLong) => {
-                feedback.set(Some((
-                    true,
-                    "Template key must not exceed 64 characters".to_string(),
-                )));
-                return;
+                    return;
+                }
+                Err(TemplateValidationError::KeyTooLong) => {
+                    feedback.set(Some((
+                        true,
+                        "Template key must not exceed 64 characters".to_string(),
+                    )));
+                    return;
+                }
             }
         };
 
-        let loc = selected_locale.get_untracked();
-        let header_ids = core::parse_symbol_id_list(&template_header_symbols.get_untracked());
-        let footer_ids = core::parse_symbol_id_list(&template_footer_symbols.get_untracked());
-        let exp_rev = template_expected_revision.get_untracked();
+        let loc = scope.2.clone();
+        let LayoutSlots {
+            header: header_ids,
+            footer: footer_ids,
+        } = template_slots.get_untracked();
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
 
@@ -390,7 +449,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         feedback.set(None);
 
         spawn_local(async move {
-            match transport::save_page_template(
+            let result = transport::save_page_template(
                 tok,
                 ten,
                 validated_key.clone(),
@@ -399,8 +458,13 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 footer_ids,
                 exp_rev,
             )
-            .await
+            .await;
+            if template_scope_now().as_ref() != Some(&scope)
+                || editor_epoch.try_get_untracked() != Some(epoch)
             {
+                return;
+            }
+            match result {
                 Ok(saved) => {
                     feedback.set(Some((
                         false,
@@ -577,6 +641,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                         type="text"
                         class="w-20 rounded-lg border border-input bg-background px-2 py-1 text-sm text-center"
                         prop:value=move || selected_locale.get()
+                        prop:disabled=move || template_busy.get()
                         on:change=move |event| {
                             let val = event_target_value(&event).trim().to_ascii_lowercase();
                             if !val.is_empty() {
@@ -617,8 +682,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                     let layout_usage_view = layout_usage_view.get_value();
                                                     let is_default = template.key == "default";
                                                     let edit_key = template.key.clone();
-                                                    let edit_headers = template.header_symbol_ids.join(", ");
-                                                    let edit_footers = template.footer_symbol_ids.join(", ");
+                                                    let edit_slots = LayoutSlots {
+                                                        header: template.header_symbol_ids.clone(),
+                                                        footer: template.footer_symbol_ids.clone(),
+                                                    };
+                                                    let edit_scope = editor_scope.get_untracked();
                                                     let edit_rev = template.revision;
                                                     let delete_key = template.key.clone();
                                                     let delete_rev = template.revision;
@@ -679,9 +747,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                     type="button"
                                                                     class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
                                                                     on:click=move |_| {
+                                                                        if template_busy.get_untracked() || template_scope() != edit_scope {
+                                                                            return;
+                                                                        }
                                                                         template_key.set(edit_key.clone());
-                                                                        template_header_symbols.set(edit_headers.clone());
-                                                                        template_footer_symbols.set(edit_footers.clone());
+                                                                        template_slots.set(edit_slots.clone());
                                                                         template_expected_revision.set(Some(edit_rev));
                                                                         template_is_editing.set(true);
                                                                     }
@@ -759,43 +829,12 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                         "Alphanumeric key identifying the layout frame."
                                     </p>
                                 </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-card-foreground">
-                                        "Header Symbol IDs"
-                                    </label>
-                                    <input
-                                        type="text"
-                                        class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono"
-                                        placeholder="site-header, promo-bar"
-                                        prop:value=move || template_header_symbols.get()
-                                        prop:disabled=move || template_busy.get()
-                                        on:input=move |event| template_header_symbols.set(event_target_value(&event))
-                                    />
-                                    <p class="mt-1 text-[11px] text-muted-foreground">
-                                        "Comma-separated symbol IDs rendered above the page slot."
-                                    </p>
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-card-foreground">
-                                        "Footer Symbol IDs"
-                                    </label>
-                                    <input
-                                        type="text"
-                                        class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono"
-                                        placeholder="site-footer"
-                                        prop:value=move || template_footer_symbols.get()
-                                        prop:disabled=move || template_busy.get()
-                                        on:input=move |event| template_footer_symbols.set(event_target_value(&event))
-                                    />
-                                    <p class="mt-1 text-[11px] text-muted-foreground">
-                                        "Comma-separated symbol IDs rendered below the page slot."
-                                    </p>
-                                </div>
+                                <LayoutSlotsEditor slots=template_slots catalog=layout_catalog busy=template_busy />
                                 <div class="flex items-center gap-2 pt-2">
                                     <button
                                         type="submit"
                                         class="flex-1 rounded-lg bg-primary py-2 text-center text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                                        prop:disabled=move || template_busy.get()
+                                        prop:disabled=move || template_busy.get() || !template_symbols_ready()
                                     >
                                         {move || if template_busy.get() { "Saving..." } else { "Save Template" }}
                                     </button>

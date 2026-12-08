@@ -99,7 +99,10 @@ channel visibility and deterministic published artifacts.
 Pages owns an exact-locale, revision-guarded layout catalog. Non-default layouts
 compose their header and footer symbols into the page body for builder preview,
 review and reviewed publish; published artifacts remain immutable. The Leptos
-admin manages layout symbol IDs, but is not a full visual layout editor. Authenticated
+admin's interactive layout form arranges named catalog symbols above and below
+a fixed page-content slot, with keyboard-accessible move and remove controls.
+It edits slot order and membership, not the contents of a reusable symbol.
+A full Fly template canvas and native no-JavaScript layout writes remain open. Authenticated
 `pages:create` principals can list usable exact-locale layout keys; without
 `pages:manage` only virtual `default` is returned. Full catalog definitions,
 arbitrary layout previews and catalog changes remain `pages:manage`-only.

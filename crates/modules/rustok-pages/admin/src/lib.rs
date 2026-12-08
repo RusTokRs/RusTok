@@ -23,6 +23,7 @@ mod core;
 mod i18n;
 #[cfg(feature = "inline-edit-launch")]
 mod inline_edit_launch;
+mod layout_slots_editor;
 mod layout_usage;
 mod metadata_properties;
 mod model;

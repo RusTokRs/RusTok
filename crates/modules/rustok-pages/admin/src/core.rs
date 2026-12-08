@@ -462,15 +462,22 @@ mod tests {
     }
 
     #[test]
-    fn parse_symbol_id_list_splits_and_normalizes() {
-        assert_eq!(
-            parse_symbol_id_list("header, footer, nav-bar "),
-            vec![
-                "header".to_string(),
-                "footer".to_string(),
-                "nav-bar".to_string()
-            ]
-        );
+    fn layout_slots_preserve_order_and_reject_duplicate_symbols() {
+        let mut layout = LayoutSlots::default();
+        for id in ["menu", "notice"] {
+            assert!(layout.add(LayoutSlot::Header, id.to_owned()));
+        }
+        assert!(!layout.add(LayoutSlot::Footer, "menu".into()));
+        assert!(layout.add(LayoutSlot::Footer, "legal".into()));
+        assert!(!layout.shift(LayoutSlot::Header, "menu", LayoutMove::Up));
+        assert!(layout.shift(LayoutSlot::Header, "notice", LayoutMove::Up));
+        assert_eq!(layout.ids(LayoutSlot::Header), ["notice", "menu"]);
+        assert_eq!(layout.ids(LayoutSlot::Footer), ["legal"]);
+        layout.remove(LayoutSlot::Header, "menu");
+        assert!(layout.add(LayoutSlot::Footer, "menu".into()));
+        assert_eq!(layout.ids(LayoutSlot::Footer), ["legal", "menu"]);
+        assert!(!layout.all_symbols_present(&["legal", "menu"]));
+        assert!(layout.all_symbols_present(&["notice", "legal", "menu"]));
     }
 
     #[test]
@@ -574,12 +581,82 @@ pub fn validate_template_key(key: &str) -> Result<String, TemplateValidationErro
     Ok(trimmed.to_ascii_lowercase())
 }
 
-pub fn parse_symbol_id_list(input: &str) -> Vec<String> {
-    parse_ui_csv(input)
-        .into_iter()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect()
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutSlot {
+    Header,
+    Footer,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LayoutMove {
+    Up,
+    Down,
+}
+
+/// The page body is implicit and fixed between the two ordered symbol lists.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct LayoutSlots {
+    pub(crate) header: Vec<String>,
+    pub(crate) footer: Vec<String>,
+}
+
+impl LayoutSlots {
+    pub(crate) fn ids(&self, slot: LayoutSlot) -> &[String] {
+        match slot {
+            LayoutSlot::Header => &self.header,
+            LayoutSlot::Footer => &self.footer,
+        }
+    }
+
+    fn ids_mut(&mut self, slot: LayoutSlot) -> &mut Vec<String> {
+        match slot {
+            LayoutSlot::Header => &mut self.header,
+            LayoutSlot::Footer => &mut self.footer,
+        }
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.header
+            .iter()
+            .chain(&self.footer)
+            .any(|saved| saved == id)
+    }
+
+    pub(crate) fn add(&mut self, slot: LayoutSlot, id: String) -> bool {
+        if id.is_empty() || self.contains(&id) {
+            return false;
+        }
+        self.ids_mut(slot).push(id);
+        true
+    }
+
+    pub(crate) fn remove(&mut self, slot: LayoutSlot, id: &str) {
+        self.ids_mut(slot).retain(|saved| saved != id);
+    }
+
+    pub(crate) fn shift(&mut self, slot: LayoutSlot, id: &str, direction: LayoutMove) -> bool {
+        let ids = self.ids_mut(slot);
+        let Some(index) = ids.iter().position(|saved| saved == id) else {
+            return false;
+        };
+        let next = match direction {
+            LayoutMove::Up => index.checked_sub(1),
+            LayoutMove::Down => index.checked_add(1).filter(|next| *next < ids.len()),
+        };
+        if let Some(next) = next {
+            ids.swap(index, next);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn all_symbols_present(&self, available: &[&str]) -> bool {
+        self.header
+            .iter()
+            .chain(&self.footer)
+            .all(|id| available.contains(&id.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

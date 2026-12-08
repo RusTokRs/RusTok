@@ -136,6 +136,20 @@ pages-layout-permissionsHint = Non-default layouts require pages:manage for buil
 pages-builder-staleDraft = The saved page changed in another session. This draft is preserved but cannot be saved over the newer page. Copy the project JSON now; it can expire. Open the saved page in a private window using an address without fly_draft and merge your changes manually.
 pages-builder-recoveryProject = Draft project JSON to copy
 
+pages-layoutEditor-header = Header
+pages-layoutEditor-footer = Footer
+pages-layoutEditor-content = Page content (fixed)
+pages-layoutEditor-choose = Choose a symbol
+pages-layoutEditor-add = Add
+pages-layoutEditor-empty = No symbols in this section.
+pages-layoutEditor-up = Move up
+pages-layoutEditor-down = Move down
+pages-layoutEditor-remove = Remove
+pages-layoutEditor-notInCatalog = Unavailable in this locale
+pages-layoutEditor-catalogLoading = Loading symbols…
+pages-layoutEditor-catalogUnavailable = The symbol catalog could not be loaded. Saving is disabled.
+pages-layoutEditor-missing = Remove unavailable symbols or restore them in this locale before saving.
+
 pages-layoutUsage-title = Published pages using a layout
 pages-layoutUsage-key = Layout key
 pages-layoutUsage-view = Find published pages
