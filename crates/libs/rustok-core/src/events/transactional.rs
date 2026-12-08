@@ -1,4 +1,6 @@
-use super::{ContractEventWriteOnceError, EventTransport, TransactionalEventWriter};
+use super::{
+    ContractEventWriteOnceError, EventTransport, ReliabilityLevel, TransactionalEventWriter,
+};
 use crate::{Error, Result};
 use rustok_events::{
     ContractEventEnvelope, DomainEvent, EventContract, EventEnvelope, ValidateEvent,
@@ -44,6 +46,14 @@ impl TransactionalEventBus {
     /// An unexpected write fails even when the test transport fallback is enabled.
     pub fn read_only() -> Self {
         Self { transport: None }
+    }
+
+    /// Identifies the selected delivery transport for capability-specific
+    /// diagnostics. A read-only bus has not admitted a publisher.
+    pub fn reliability_level(&self) -> Option<ReliabilityLevel> {
+        self.transport
+            .as_ref()
+            .map(|transport| transport.reliability_level())
     }
 
     fn transport(&self) -> Result<&dyn EventTransport> {

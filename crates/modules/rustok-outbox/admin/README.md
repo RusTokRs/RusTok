@@ -22,7 +22,9 @@ Leptos admin UI package for the `rustok-outbox` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/outbox`.
-- Reads outbox relay counters directly from the server runtime instead of going through GraphQL.
+- Reads tenant-scoped outbox relay counters only when the host-selected Events
+  writer uses Outbox. With Iggy, the page reports that Outbox is inactive
+  without querying its tables.
 
 ## Documentation
 

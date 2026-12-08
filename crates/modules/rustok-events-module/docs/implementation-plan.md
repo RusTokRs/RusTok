@@ -29,6 +29,24 @@ evolves in its owning crates.
   dependency, while server translations are resolved by the host route and
   passed into the package boundary.
 
+## Single-transport native builds
+
+Events is required; one durable delivery transport is sufficient. Outbox and
+Iggy are deployment choices, not tenant modules to toggle or stages of the
+same steady-state pipeline. Keep transaction-coupled publication and reject
+a configured transport that the binary does not support. Historical work
+must drain on its pinned route; it must not trigger a fallback.
+
+Runtime selection already separates the two active paths, and Outbox admin
+queries now require an admitted Outbox writer. Build-time separation remains
+open: the shipped manifest still requires the Outbox module, and the server
+and Events database adapter link both backends. Remove that requirement
+together with the native installer and migration closure, rather than only
+hiding a module in the UI. Verify both single-transport builds and their clean
+installations: Outbox without an Iggy process or journal, and Iggy without
+Outbox queue tables or workers. Check the normal Cargo dependency graph for
+both builds as well as startup, rollback, and durable delivery after restart.
+
 ## Host-global authority boundary
 
 Events delivery and Iggy connector controls are host-global. They must never

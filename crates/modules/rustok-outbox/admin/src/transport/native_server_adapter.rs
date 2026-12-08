@@ -38,7 +38,10 @@ async fn outbox_bootstrap_native() -> Result<OutboxAdminBootstrap, ServerFnError
         use rustok_api::{
             AuthContext, HostRuntimeContext, OptionalTenant, Permission, has_effective_permission,
         };
-        use rustok_core::{HealthStatus, RusToKModule};
+        use rustok_core::{
+            HealthStatus, RusToKModule,
+            events::{ReliabilityLevel, TransactionalEventBus},
+        };
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let auth = leptos_axum::extract::<AuthContext>()
@@ -67,6 +70,13 @@ async fn outbox_bootstrap_native() -> Result<OutboxAdminBootstrap, ServerFnError
             return Err(ServerFnError::new(
                 "logs:read required to inspect outbox operational state",
             ));
+        }
+
+        let reliability = runtime_ctx
+            .shared_get::<TransactionalEventBus>()
+            .and_then(|writer| writer.reliability_level());
+        if reliability != Some(ReliabilityLevel::Outbox) {
+            return Err(ServerFnError::new("Events is not using Outbox"));
         }
 
         let db = runtime_ctx.db_clone();

@@ -6,6 +6,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use rustok_api::{Action, Permission, PortError, Resource, has_effective_permission};
+use rustok_core::events::{ReliabilityLevel, TransactionalEventBus};
 use rustok_outbox::{
     entity::{self, SysEventStatus},
     idempotency::{self, Admission, OwnerOperationScope},
@@ -74,6 +75,7 @@ pub struct DlqReplayResponse {
         (status = 200, description = "Tenant-scoped DLQ event list", body = DlqListResponse),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"),
+        (status = 404, description = "Events is not using Outbox"),
     ),
     security(("bearer_auth" = [])),
     tag = "admin"
@@ -90,6 +92,8 @@ pub async fn list_dlq(
         limit = query.limit,
         "Handling list DLQ events request"
     );
+
+    require_outbox_delivery(&ctx)?;
 
     let requested_limit = Some(query.limit);
     let limit = query.limit.clamp(1, 200);
@@ -186,7 +190,7 @@ struct ReplayGeneration {
         (status = 400, description = "Event is not in failed status"),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "logs:manage required"),
-        (status = 404, description = "Tenant-owned event not found"),
+        (status = 404, description = "Tenant-owned event not found or Events is not using Outbox"),
         (status = 409, description = "Stale replay generation or conflicting idempotency key"),
         (status = 503, description = "Replay admission or settlement is temporarily unavailable"),
     ),
@@ -212,9 +216,10 @@ pub async fn replay_dlq_event(
         return Err(forbidden_error("Permission denied: logs:manage required"));
     }
 
+    let ctx = auth_runtime.runtime_ctx();
+    require_outbox_delivery(ctx)?;
     let key = crate::common::idempotency::optional_uuid_header(&headers)?
         .ok_or_else(|| Error::BadRequest("Idempotency-Key header is required".into()))?;
-    let ctx = auth_runtime.runtime_ctx();
     let config = auth_runtime.require_auth_config()?.clone();
     let context = bind_admin_context(tenant.id, user.user.id, user.principal_kind, None)
         .map_err(|error| http_error(rustok_web::port_error_to_http_error(operator_error(error))))?;
@@ -753,6 +758,20 @@ fn sys_event_tenant_sql(backend: DbBackend) -> &'static str {
     }
 }
 
+fn require_outbox_delivery(ctx: &ServerRuntimeContext) -> Result<()> {
+    let reliability = ctx
+        .shared_get::<TransactionalEventBus>()
+        .and_then(|writer| writer.reliability_level());
+    if reliability == Some(ReliabilityLevel::Outbox) {
+        return Ok(());
+    }
+
+    Err(http_error(rustok_web::HttpError::not_found(
+        "outbox_inactive",
+        "Events is not using Outbox",
+    )))
+}
+
 fn forbidden_error(description: impl Into<String>) -> Error {
     http_error(rustok_web::HttpError::forbidden("forbidden", description))
 }
@@ -771,6 +790,35 @@ mod tests {
     use uuid::Uuid;
 
     use super::{Error, requeue_failed_event, sys_event_tenant_sql};
+
+    #[test]
+    fn dlq_requires_an_admitted_outbox_writer() {
+        use axum::response::IntoResponse;
+        use rustok_core::events::{MemoryTransport, TransactionalEventBus};
+
+        let db = DatabaseConnection::default();
+        let ctx = super::ServerRuntimeContext::new(db.clone(), Default::default());
+        let status = || {
+            super::require_outbox_delivery(&ctx)
+                .unwrap_err()
+                .into_response()
+                .status()
+        };
+        assert_eq!(status(), axum::http::StatusCode::NOT_FOUND);
+
+        ctx.shared_insert(TransactionalEventBus::read_only());
+        assert_eq!(status(), axum::http::StatusCode::NOT_FOUND);
+
+        ctx.shared_insert(TransactionalEventBus::new(Arc::new(
+            MemoryTransport::with_capacity(8),
+        )));
+        assert_eq!(status(), axum::http::StatusCode::NOT_FOUND);
+
+        ctx.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+            db,
+        ))));
+        super::require_outbox_delivery(&ctx).unwrap();
+    }
 
     async fn seed_failed_event(
         db: &DatabaseConnection,
