@@ -20,6 +20,27 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
+
+- **Failure:** selected-topic and bulk storefront read-state paths evaluated the
+  category/topic audience before opening the transaction that wrote the
+  read-state high-water marks. A concurrent policy revocation could therefore
+  commit between authorization and persistence. The old bulk path also used
+  separate candidate and write transactions, so a stale visible candidate set
+  could be persisted after access changed.
+- **Canonical correction:** acquire the category-tree advisory scope first,
+  lock the selected topic rows in stable ID order, re-evaluate the exact owner
+  audience and (for storefront operations) open-status and route-channel
+  predicate on that transaction, then acquire read-state scopes and upsert.
+  Category-scoped bulk marking must recheck category visibility in the same
+  transaction. Derive current reply/revision high-water marks from that same
+  transaction rather than from a preflight read.
+- **Detection:** `rg -n 'mark_topic_read_with_audience_context|mark_scope_read_with_audience_context|is_topic_owner_visible_in_tx' crates/modules/rustok-forum/src/services`.
+- **Evidence:** [read-state owner](../../crates/modules/rustok-forum/src/services/read_tracking.rs),
+  [storefront composition](../../crates/modules/rustok-forum/src/services/storefront_read_state.rs),
+  [PostgreSQL revocation race](../../crates/modules/rustok-forum/tests/read_state_audience_concurrency_postgres.rs).
+  Regression tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do
