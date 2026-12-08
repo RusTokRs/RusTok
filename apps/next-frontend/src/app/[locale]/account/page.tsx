@@ -11,12 +11,14 @@
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
-import { setRequestLocale } from '@rustok/next-fluent/server';
+import { getTranslations, setRequestLocale } from '@rustok/next-fluent/server';
 import { storefrontGraphql } from '@/shared/lib/graphql';
 import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { buildSeoMetadata } from '@/shared/seo/metadata';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchStorefrontOrders } from '@rustok/order-frontend';
+import { fetchProfileLocaleSettings, ProfileLocaleForm } from '@rustok/profiles-frontend';
+import { saveAccountProfileLocale } from './profile-locale-action';
 import { ADMIN_TOKEN_KEY, ADMIN_USER_KEY, type AuthUser } from '@/shared/lib/auth';
 import {
   Package,
@@ -76,10 +78,15 @@ export default async function AccountPage({ params }: AccountPageProps) {
     }
   }
 
-  const ordersData = token
-    ? await fetchStorefrontOrders(storefrontGraphql, { perPage: 3 }, tenantSlug, token)
-    : null;
-
+  const [ordersData, profileSettings, profileText] = await Promise.all([
+    token ? fetchStorefrontOrders(storefrontGraphql, { perPage: 3 }, tenantSlug, token) : null,
+    token && tenantSlug
+      ? fetchProfileLocaleSettings(storefrontGraphql, token, tenantSlug)
+          .then((profile) => ({ kind: 'loaded' as const, profile }))
+          .catch(() => ({ kind: 'unavailable' as const }))
+      : null,
+    getTranslations('ProfilesSettings')
+  ]);
   const recentOrders = ordersData?.items ?? [];
 
   return (
@@ -125,6 +132,28 @@ export default async function AccountPage({ params }: AccountPageProps) {
             </div>
           </div>
         </section>
+
+        {profileSettings?.kind === 'loaded' && profileSettings.profile && (
+          <ProfileLocaleForm
+            key={profileSettings.profile.tenantId + ':' + profileSettings.profile.userId}
+            initial={profileSettings.profile.preferredLocale}
+            action={saveAccountProfileLocale.bind(null, {
+              userId: profileSettings.profile.userId,
+              tenantId: profileSettings.profile.tenantId
+            })}
+            text={{
+              label: profileText('label'),
+              hint: profileText('hint'),
+              save: profileText('save'),
+              saved: profileText('saved'),
+              invalid: profileText('invalid'),
+              failed: profileText('failed')
+            }}
+          />
+        )}
+        {profileSettings?.kind === 'unavailable' && (
+          <p role='alert' className='text-sm text-destructive'>{profileText('unavailable')}</p>
+        )}
 
         {/* Quick Nav Cards Grid */}
         <section className='grid gap-6 sm:grid-cols-2 lg:grid-cols-4'>

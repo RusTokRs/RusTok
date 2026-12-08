@@ -17,6 +17,10 @@ import {
   setProfilesStorefrontFollow,
   PROFILE_QUERY,
   FOLLOW_STATE_QUERY,
+  fetchProfileLocaleSettings,
+  saveProfileLocaleSettings,
+  PROFILE_LOCALE_SETTINGS_QUERY,
+  PROFILE_LOCALE_SETTINGS_MUTATION,
 } from "./api.ts";
 
 test("getProfileInitials handles various displayName and handle formats", () => {
@@ -146,4 +150,33 @@ test("setProfilesStorefrontFollow and fetchProfileByHandle throw on GraphQL erro
       message: "Mutation rejected",
     }
   );
+});
+
+test("profile locale settings never send a write for a stale account form", async () => {
+  const calls = [];
+  const graphql = async (input) => {
+    calls.push(input.query);
+    return { data: { meProfile: { userId: "new", tenantId: "site", preferredLocale: "en" } } };
+  };
+  await assert.rejects(saveProfileLocaleSettings(graphql, "bearer", "store",
+    { userId: "old", tenantId: "site" }, "ru"));
+  assert.deepEqual(calls, [PROFILE_LOCALE_SETTINGS_QUERY]);
+});
+
+test("profile locale clearing is explicit and requires a complete owner receipt", async () => {
+  const own = { userId: "me", tenantId: "site" };
+  for (const complete of [true, false]) {
+    const graphql = async (input) => {
+      if (input.query === PROFILE_LOCALE_SETTINGS_QUERY) {
+        return { data: { meProfile: { ...own, preferredLocale: "ru" } } };
+      }
+      assert.equal(input.query, PROFILE_LOCALE_SETTINGS_MUTATION);
+      assert.deepEqual(input.variables, { preferredLocale: null });
+      return { data: { updateMyProfileLocale: complete ? { ...own, preferredLocale: null } : own } };
+    };
+    assert.deepEqual(await fetchProfileLocaleSettings(graphql, "bearer", "store"), { ...own, preferredLocale: "ru" });
+    const action = saveProfileLocaleSettings(graphql, "bearer", "store", own, null);
+    if (complete) assert.deepEqual(await action, { ...own, preferredLocale: null });
+    else await assert.rejects(action);
+  }
 });

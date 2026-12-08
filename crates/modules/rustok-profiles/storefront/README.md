@@ -12,8 +12,16 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 - authenticated human users can read and mutate directional follow state through Social Graph owner ports;
 - follow-state reads include the current optional optimistic revision without exposing relation ids;
 - self profiles never render a follow action;
+- authenticated owners can save or clear their preferred profile language on
+  their own profile; the native and GraphQL transports require the bound
+  owner and confirm the canonical locale returned by Profiles;
+- a profile language does not change the interface language; image editing
+  is not exposed until a Media-owned asset picker is available;
 - missing, restricted, hidden, blocked, and cross-tenant profiles share one unavailable state;
 - native and GraphQL transports are selected explicitly and never fall back to each other;
+- the native public profile read stays anonymous; for a ready browser session
+  the separate authenticated read and write functions use the shared
+  AuthorizedBrowserClient, so own-profile and follow controls see the verified actor;
 - missing `RUSTOK_UI_TRANSPORT_PROFILE` deliberately selects Native, while explicit values are limited to `native` and `graphql`; unknown configured values fail closed instead of silently changing transport;
 - optimistic revisions are retained after successful writes and revision-bearing reads;
 - after a failed write, the UI performs one read-only state refresh and never retries the mutation automatically;

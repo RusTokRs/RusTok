@@ -36,6 +36,25 @@ pub(crate) async fn update_profile_locale_with_event(
         .await?
         .ok_or(ProfileError::ProfileNotFound(user_id))?;
 
+    // A preference change must not remove the last reachable profile copy for
+    // the new preferred/default locale order. Reject before publishing any write.
+    let usable_locales = ProfileService::locale_candidates(
+        Some(requested_locale.as_str()),
+        preferred_locale.as_deref(),
+        tenant_default_locale,
+    )?;
+    if entities::profile_translation::Entity::find()
+        .filter(entities::profile_translation::Column::ProfileUserId.eq(user_id))
+        .filter(entities::profile_translation::Column::Locale.is_in(usable_locales))
+        .one(&txn)
+        .await?
+        .is_none()
+    {
+        return Err(ProfileError::Validation(
+            "profile copy is unavailable in the new preferred or tenant default language".into(),
+        ));
+    }
+
     let mut active: entities::profile::ActiveModel = profile.into();
     active.preferred_locale = Set(preferred_locale);
     active.updated_at = Set(Utc::now().into());

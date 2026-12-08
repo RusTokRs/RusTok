@@ -469,3 +469,11 @@ Blog-reactions-updateError = Не удалось изменить реакцию
 ModulePolicy-title = Не удалось проверить доступность модулей
 ModulePolicy-description = Магазин временно недоступен. Повторите попытку.
 ModulePolicy-retry = Повторить
+
+ProfilesSettings-label = Предпочитаемый язык профиля
+ProfilesSettings-hint = Укажите код языка, например ru или pt-BR. Пустое поле оставляет язык по умолчанию для рабочего пространства.
+ProfilesSettings-save = Сохранить язык
+ProfilesSettings-saved = Язык профиля сохранён.
+ProfilesSettings-invalid = Укажите один код языка.
+ProfilesSettings-failed = Не удалось подтвердить сохранение языка профиля.
+ProfilesSettings-unavailable = Настройки профиля недоступны.

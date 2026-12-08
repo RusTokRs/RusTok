@@ -190,3 +190,30 @@ mod tests {
         assert!(recovered_follow_state(page, "00000000-0000-0000-0000-000000000000").is_none());
     }
 }
+
+/// Empty editor input clears the preference; a nonempty value must be a language tag.
+pub fn prepare_preferred_locale(input: &str) -> Result<Option<String>, &'static str> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(None);
+    }
+    rustok_api::normalize_locale_tag(input)
+        .filter(|locale| locale.len() <= 32)
+        .map(Some)
+        .ok_or("invalid profile language tag")
+}
+
+#[cfg(test)]
+mod preferred_locale_tests {
+    use super::prepare_preferred_locale;
+
+    #[test]
+    fn editor_clears_blank_input_and_normalizes_language_tags() {
+        assert_eq!(prepare_preferred_locale(" "), Ok(None));
+        assert_eq!(
+            prepare_preferred_locale(" pt-BR "),
+            Ok(Some("pt-BR".into()))
+        );
+        assert!(prepare_preferred_locale("not a locale").is_err());
+    }
+}

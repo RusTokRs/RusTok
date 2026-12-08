@@ -27,3 +27,13 @@ Run host type check:
 npm run typecheck:next-frontend
 ```
 
+
+## Preferred profile language
+
+Next mounts `ProfileLocaleForm` in the account page for an authenticated
+account with a Profiles record. A server action reads the current bearer on
+every submit, checks the current tenant and owner with `meProfile`, and sends
+`updateMyProfileLocale` through the canonical storefront GraphQL executor.
+The bearer never becomes a form prop. Blank input clears the preference; the
+owner-returned canonical value is displayed only after confirmation. The
+setting does not replace the interface locale or add avatar editing.

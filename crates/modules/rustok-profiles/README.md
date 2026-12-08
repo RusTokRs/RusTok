@@ -76,10 +76,9 @@
 
 ## Known limitations / pending implementation
 
-The self-service GraphQL API can update the preferred locale and change either
-media slot without replacing the other one. The storefront does not yet mount
-these editors. A future editor must bind the current tenant and actor and use
-a Media-owned asset picker for avatars; Auth keeps its separate account form.
+The storefront preferred-locale editor uses the Profiles owner API, separate
+from the Auth account form and the interface language. Avatar and banner
+editing are not yet mounted; they still need a Media-owned asset picker.
 
 ## Docs
 

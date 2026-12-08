@@ -7,7 +7,8 @@ use rustok_ui_transport::{UiTransportPath, UiTransportResult, execute_selected_t
 
 use crate::core::ProfilesStorefrontTransportProfile;
 use crate::model::{
-    ProfilesStorefrontFollowState, ProfilesStorefrontPage, SetProfilesStorefrontFollowCommand,
+    ProfileLocaleReceipt, ProfilesStorefrontFollowState, ProfilesStorefrontPage,
+    SetProfilesStorefrontFollowCommand,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,12 +58,15 @@ pub async fn load_profiles_storefront_page(
     let token = context.access_token.clone();
     let tenant = context.tenant_slug.clone();
     let current_user_id = context.current_user_id.clone();
+    let native_authenticated = current_user_id.is_some();
     let native_handle = handle.clone();
     let native_locale = locale.clone();
     execute_selected_transport(
         "profiles.storefront.page",
         context.path(),
-        move || native_server_adapter::load_profile(native_handle, native_locale),
+        move || {
+            native_server_adapter::load_profile(native_handle, native_locale, native_authenticated)
+        },
         move || graphql_adapter::load_profile(token, tenant, current_user_id, handle, locale),
     )
     .await
@@ -80,6 +84,24 @@ pub async fn set_profiles_storefront_follow(
         context.path(),
         move || native_server_adapter::set_follow(native_command),
         move || graphql_adapter::set_follow(token, tenant, command),
+    )
+    .await
+}
+
+pub async fn set_profiles_storefront_locale(
+    context: ProfilesStorefrontTransportContext,
+    user_id: String,
+    locale: Option<String>,
+) -> UiTransportResult<ProfileLocaleReceipt> {
+    let token = context.access_token.clone();
+    let tenant = context.tenant_slug.clone();
+    let native_locale = locale.clone();
+    let native_user_id = user_id.clone();
+    execute_selected_transport(
+        "profiles.storefront.locale.set",
+        context.path(),
+        move || native_server_adapter::set_locale(native_user_id, native_locale),
+        move || graphql_adapter::set_locale(token, tenant, user_id, locale),
     )
     .await
 }

@@ -31,9 +31,11 @@ MIME constraints and exposes only Media-selected descriptors; storage keys,
 provider endpoints, and ingress construction remain outside Profiles.
 The self-service GraphQL media mutation distinguishes omitted slots from
 explicit removal, so editing an avatar does not overwrite the banner.
-The preferred-locale and media editors are not yet mounted in the client
-surface; a follow-up must use the self-service owner ports and a Media-backed
-asset chooser instead of restoring the old Auth form fields.
+The preferred-locale editor is mounted on the self profile in Leptos and
+the account page in Next, using the Profiles owner mutation. Blank input
+clears the preference; a change that would hide the only localized profile
+copy is rejected before the write. Media editing still needs a Media-backed
+asset chooser rather than restoring the old Auth form fields.
 
 The storefront mounts `/modules/profiles?handle=<handle>`, supports SSR-first
 native and explicit GraphQL transports, package i18n, approved avatar/banner

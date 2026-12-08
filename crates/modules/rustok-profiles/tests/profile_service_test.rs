@@ -555,6 +555,32 @@ async fn targeted_updates_modify_existing_profile() {
 }
 
 #[tokio::test]
+async fn locale_change_that_would_hide_the_only_profile_copy_does_not_commit() {
+    let (db, service, event_bus) = setup_context().await;
+    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let context = mutation_context(tenant_id, user_id, Some("en"));
+    let initial = mutations
+        .upsert_profile_with_event(context, profile_input())
+        .await
+        .unwrap();
+    for locale in [Some("de"), None] {
+        assert!(matches!(
+            mutations
+                .update_profile_locale_with_event(context, locale)
+                .await,
+            Err(ProfileError::Validation(_))
+        ));
+    }
+    let persisted = service
+        .get_profile(tenant_id, user_id, Some("ru"), Some("en"))
+        .await
+        .unwrap();
+    assert_eq!(persisted, initial);
+}
+
+#[tokio::test]
 async fn media_patch_only_changes_the_supplied_slots() {
     let (db, service, event_bus) = setup_context().await;
     let mutations = ProfileMutationService::new(&db, &event_bus);

@@ -6,13 +6,13 @@ use rustok_ui_core::UiRouteContext;
 
 use crate::core::{
     ProfilesStorefrontTransportProfile, normalize_profile_handle, prepare_follow_command,
-    recovered_follow_state, selected_transport_profile,
+    prepare_preferred_locale, recovered_follow_state, selected_transport_profile,
 };
 use crate::i18n::t;
 use crate::model::{ProfilesStorefrontImage, ProfilesStorefrontPage, ProfilesStorefrontProfile};
 use crate::transport::{
     ProfilesStorefrontTransportContext, load_profiles_storefront_page,
-    set_profiles_storefront_follow,
+    set_profiles_storefront_follow, set_profiles_storefront_locale,
 };
 
 #[component]
@@ -27,7 +27,6 @@ pub fn ProfilesView() -> impl IntoView {
         .unwrap_or_else(|| "profiles".to_string());
     let module_route_base = route_context.module_route_base(route_segment.as_str());
     let profile = selected_transport_profile(option_env!("RUSTOK_UI_TRANSPORT_PROFILE"));
-    let transport = transport_context(profile, auth_context.as_ref());
     let requested_handle = read_route_query_value(&route_context, "handle")
         .and_then(|value| normalize_profile_handle(value.as_str()).ok());
 
@@ -110,13 +109,16 @@ pub fn ProfilesView() -> impl IntoView {
         .into_any();
     };
 
-    let page_transport = transport.clone();
     let page_locale = locale.clone();
     let page = LocalResource::new(move || {
-        let transport = page_transport.clone();
+        let transport = transport_context(profile, auth_context.as_ref());
         let handle = handle.clone();
         let locale = page_locale.clone();
-        async move { load_profiles_storefront_page(transport, handle, locale).await }
+        async move {
+            load_profiles_storefront_page(transport.clone(), handle, locale)
+                .await
+                .map(|page| (page, transport))
+        }
     });
 
     view! {
@@ -140,10 +142,9 @@ pub fn ProfilesView() -> impl IntoView {
                 </div>
             }>
                 {move || {
-                    let transport = transport.clone();
                     let locale = locale.clone();
                     page.get().map(|result| match result {
-                        Ok(page) => view! {
+                        Ok((page, transport)) => view! {
                             <ProfilePanel page transport locale />
                         }.into_any(),
                         Err(_) => view! {
@@ -297,6 +298,10 @@ fn ProfilePanel(
     let avatar_image = profile.avatar_image.clone();
     let banner_image = profile.banner_image.clone();
     let avatar_alt = profile.display_name.clone();
+    let settings_user_id = profile.user_id.clone();
+    let settings_locale = profile.preferred_locale.clone();
+    let settings_transport = transport.profile;
+    let settings_ui_locale = locale.clone();
 
     view! {
         <article class="overflow-hidden rounded-[2rem] border border-border bg-card shadow-sm">
@@ -356,6 +361,14 @@ fn ProfilePanel(
                     </div>
                 </div>
 
+                {is_self.then(|| view! {
+                    <ProfileLocaleEditor
+                        user_id=settings_user_id
+                        initial=settings_locale
+                        transport_profile=settings_transport
+                        locale=settings_ui_locale
+                    />
+                })}
                 <div class="mt-8 grid gap-4 md:grid-cols-2">
                     <section class="rounded-2xl border border-border bg-background/60 p-4">
                         <p class="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{visibility_label}</p>
@@ -426,12 +439,144 @@ fn ProfileAvatar(
     }
 }
 
+#[component]
+fn ProfileLocaleEditor(
+    user_id: String,
+    initial: Option<String>,
+    transport_profile: ProfilesStorefrontTransportProfile,
+    locale: Option<String>,
+) -> impl IntoView {
+    let label = t(
+        locale.as_deref(),
+        "profiles.storefront.localeLabel",
+        "Preferred profile language",
+    );
+    let hint = t(
+        locale.as_deref(),
+        "profiles.storefront.localeHint",
+        "Use a language tag, e.g. en or pt-BR. Leave blank for the workspace default.",
+    );
+    let save = t(
+        locale.as_deref(),
+        "profiles.storefront.localeSave",
+        "Save language",
+    );
+    let saved = t(
+        locale.as_deref(),
+        "profiles.storefront.localeSaved",
+        "Profile language saved.",
+    );
+    let failed = t(
+        locale.as_deref(),
+        "profiles.storefront.localeFailed",
+        "Profile language could not be confirmed.",
+    );
+    let invalid = t(
+        locale.as_deref(),
+        "profiles.storefront.localeInvalid",
+        "Enter a valid language tag.",
+    );
+    let auth = use_context::<AuthContext>();
+    let (value, set_value) = signal(initial.unwrap_or_default());
+    let (busy, set_busy) = signal(false);
+    let (status, set_status) = signal(Option::<(bool, String)>::None);
+
+    let on_submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
+        let Some(auth) = auth.as_ref().filter(|auth| auth.is_authenticated()) else {
+            set_status.set(Some((false, failed.clone())));
+            return;
+        };
+        if !auth
+            .user()
+            .try_get_untracked()
+            .flatten()
+            .is_some_and(|user| user.id == user_id)
+        {
+            set_status.set(Some((false, failed.clone())));
+            return;
+        }
+        let preferred_locale = match prepare_preferred_locale(&value.get_untracked()) {
+            Ok(locale) => locale,
+            Err(_) => {
+                set_status.set(Some((false, invalid.clone())));
+                return;
+            }
+        };
+        let request = transport_context(transport_profile, Some(auth));
+        let scope = auth.client_scope_untracked();
+        let auth = auth.clone();
+        let user_id = user_id.clone();
+        let failed = failed.clone();
+        let saved = saved.clone();
+        set_busy.set(true);
+        set_status.set(None);
+        spawn_local(async move {
+            let result = if auth.client_scope_untracked() == scope {
+                Some(
+                    set_profiles_storefront_locale(
+                        request,
+                        user_id.clone(),
+                        preferred_locale.clone(),
+                    )
+                    .await,
+                )
+            } else {
+                None
+            };
+            if set_busy.try_update(|busy| *busy = false).is_none()
+                || auth.client_scope_untracked() != scope
+            {
+                return;
+            }
+            match result {
+                Some(Ok(receipt))
+                    if receipt.user_id == user_id
+                        && receipt.preferred_locale == preferred_locale =>
+                {
+                    set_value.set(receipt.preferred_locale.unwrap_or_default());
+                    set_status.set(Some((true, saved)));
+                }
+                _ => set_status.set(Some((false, failed))),
+            }
+        });
+    };
+    view! {
+        <form on:submit=on_submit class="mt-6 space-y-3 rounded-xl border border-border p-4">
+            <label class="block text-sm font-medium">
+                <span class="block mb-1">{label}</span>
+                <input type="text" maxlength="32" autocomplete="off" disabled=move || busy.get()
+                    class="w-full rounded-md border border-input bg-background px-3 py-2"
+                    prop:value=move || value.get()
+                    on:input=move |ev| set_value.set(event_target_value(&ev))
+                />
+            </label>
+            <p class="text-sm text-muted-foreground">{hint}</p>
+            <button type="submit" disabled=move || busy.get() class="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground">
+                {save}
+            </button>
+            {move || status.get().map(|(confirmed, message)| view! {
+                <p role=if confirmed { "status" } else { "alert" } class="text-sm">{message}</p>
+            })}
+        </form>
+    }
+}
+
 fn transport_context(
     profile: ProfilesStorefrontTransportProfile,
     auth_context: Option<&AuthContext>,
 ) -> ProfilesStorefrontTransportContext {
     match profile {
-        ProfilesStorefrontTransportProfile::Native => ProfilesStorefrontTransportContext::native(),
+        ProfilesStorefrontTransportProfile::Native => {
+            let mut context = ProfilesStorefrontTransportContext::native();
+            context.current_user_id = auth_context
+                .filter(|auth| auth.is_authenticated())
+                .and_then(|auth| auth.user().get().map(|user| user.id));
+            context
+        }
         ProfilesStorefrontTransportProfile::Graphql => {
             let access_token = auth_context.and_then(AuthContext::get_token);
             let tenant_slug = auth_context

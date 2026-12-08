@@ -788,6 +788,20 @@ export type AppMessageKey =
   | 'Product.sku'
   | 'Product-vendor'
   | 'Product.vendor'
+  | 'ProfilesSettings-failed'
+  | 'ProfilesSettings.failed'
+  | 'ProfilesSettings-hint'
+  | 'ProfilesSettings.hint'
+  | 'ProfilesSettings-invalid'
+  | 'ProfilesSettings.invalid'
+  | 'ProfilesSettings-label'
+  | 'ProfilesSettings.label'
+  | 'ProfilesSettings-save'
+  | 'ProfilesSettings.save'
+  | 'ProfilesSettings-saved'
+  | 'ProfilesSettings.saved'
+  | 'ProfilesSettings-unavailable'
+  | 'ProfilesSettings.unavailable'
   | 'richText-apply_link'
   | 'richText.apply_link'
   | 'richText-blockquote'
@@ -1652,6 +1666,20 @@ export interface AppMessageArgs {
   'Product.sku'?: Record<string, never>;
   'Product-vendor'?: Record<string, never>;
   'Product.vendor'?: Record<string, never>;
+  'ProfilesSettings-failed'?: Record<string, never>;
+  'ProfilesSettings.failed'?: Record<string, never>;
+  'ProfilesSettings-hint'?: Record<string, never>;
+  'ProfilesSettings.hint'?: Record<string, never>;
+  'ProfilesSettings-invalid'?: Record<string, never>;
+  'ProfilesSettings.invalid'?: Record<string, never>;
+  'ProfilesSettings-label'?: Record<string, never>;
+  'ProfilesSettings.label'?: Record<string, never>;
+  'ProfilesSettings-save'?: Record<string, never>;
+  'ProfilesSettings.save'?: Record<string, never>;
+  'ProfilesSettings-saved'?: Record<string, never>;
+  'ProfilesSettings.saved'?: Record<string, never>;
+  'ProfilesSettings-unavailable'?: Record<string, never>;
+  'ProfilesSettings.unavailable'?: Record<string, never>;
   'richText-apply_link'?: Record<string, never>;
   'richText.apply_link'?: Record<string, never>;
   'richText-blockquote'?: Record<string, never>;
@@ -2517,6 +2545,20 @@ export interface AppMessages {
   'Product.sku': Record<string, never>;
   'Product-vendor': Record<string, never>;
   'Product.vendor': Record<string, never>;
+  'ProfilesSettings-failed': Record<string, never>;
+  'ProfilesSettings.failed': Record<string, never>;
+  'ProfilesSettings-hint': Record<string, never>;
+  'ProfilesSettings.hint': Record<string, never>;
+  'ProfilesSettings-invalid': Record<string, never>;
+  'ProfilesSettings.invalid': Record<string, never>;
+  'ProfilesSettings-label': Record<string, never>;
+  'ProfilesSettings.label': Record<string, never>;
+  'ProfilesSettings-save': Record<string, never>;
+  'ProfilesSettings.save': Record<string, never>;
+  'ProfilesSettings-saved': Record<string, never>;
+  'ProfilesSettings.saved': Record<string, never>;
+  'ProfilesSettings-unavailable': Record<string, never>;
+  'ProfilesSettings.unavailable': Record<string, never>;
   'richText-apply_link': Record<string, never>;
   'richText.apply_link': Record<string, never>;
   'richText-blockquote': Record<string, never>;

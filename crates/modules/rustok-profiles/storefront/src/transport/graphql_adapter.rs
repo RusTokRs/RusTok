@@ -2,8 +2,8 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ProfilesStorefrontFollowState, ProfilesStorefrontImage, ProfilesStorefrontPage,
-    ProfilesStorefrontProfile, SetProfilesStorefrontFollowCommand,
+    ProfileLocaleReceipt, ProfilesStorefrontFollowState, ProfilesStorefrontImage,
+    ProfilesStorefrontPage, ProfilesStorefrontProfile, SetProfilesStorefrontFollowCommand,
 };
 
 pub type GraphqlProfilesStorefrontError = String;
@@ -12,6 +12,48 @@ const PROFILE_QUERY: &str = "query ProfilesStorefrontProfile($handle: String!, $
 const FOLLOW_STATE_QUERY: &str = "query ProfilesStorefrontFollowState($userId: UUID!) { state: followState(userId: $userId) { user_id: userId following revision } }";
 const FOLLOW_MUTATION: &str = "mutation ProfilesStorefrontFollow($idempotencyKey: String!, $userId: UUID!, $expectedRevision: String) { state: followUser(idempotencyKey: $idempotencyKey, userId: $userId, expectedRevision: $expectedRevision) { user_id: userId following revision } }";
 const UNFOLLOW_MUTATION: &str = "mutation ProfilesStorefrontUnfollow($idempotencyKey: String!, $userId: UUID!, $expectedRevision: String) { state: unfollowUser(idempotencyKey: $idempotencyKey, userId: $userId, expectedRevision: $expectedRevision) { user_id: userId following revision } }";
+
+const PROFILE_LOCALE_MUTATION: &str = "mutation UpdateProfilesStorefrontLocale($preferredLocale: String) { profile: updateMyProfileLocale(preferredLocale: $preferredLocale) { user_id: userId preferred_locale: preferredLocale } }";
+
+#[derive(Serialize)]
+struct ProfileLocaleVariables {
+    #[serde(rename = "preferredLocale")]
+    locale: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileLocaleResponse {
+    profile: ProfileLocaleReceipt,
+}
+
+pub async fn set_locale(
+    access_token: Option<String>,
+    tenant_slug: Option<String>,
+    expected_user_id: String,
+    locale: Option<String>,
+) -> Result<ProfileLocaleReceipt, GraphqlProfilesStorefrontError> {
+    let (Some(token), Some(tenant)) = (access_token, tenant_slug) else {
+        return Err("authenticated profile context is required".into());
+    };
+
+    let response: ProfileLocaleResponse = execute_graphql(
+        &graphql_url(),
+        GraphqlRequest::new(
+            PROFILE_LOCALE_MUTATION,
+            Some(ProfileLocaleVariables { locale }),
+        ),
+        Some(token),
+        Some(tenant),
+        None,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    if response.profile.user_id != expected_user_id {
+        return Err("profile language receipt had an unexpected owner".into());
+    }
+
+    Ok(response.profile)
+}
 
 #[derive(Debug, Serialize)]
 struct ProfileVariables {

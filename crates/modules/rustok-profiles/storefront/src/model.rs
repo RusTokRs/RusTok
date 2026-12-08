@@ -46,3 +46,17 @@ pub struct SetProfilesStorefrontFollowCommand {
     pub expected_revision: Option<String>,
     pub idempotency_key: String,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileLocaleReceipt {
+    pub user_id: String,
+    #[serde(deserialize_with = "present_nullable_locale")]
+    pub preferred_locale: Option<String>,
+}
+
+fn present_nullable_locale<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer)
+}

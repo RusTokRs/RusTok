@@ -31,3 +31,6 @@ export { ProfileAvatar, getProfileInitials } from './components/profile-avatar';
 export { ProfileBanner } from './components/profile-banner';
 export { ProfilePanel } from './components/profile-panel';
 export { ProfilesView, type ProfilesViewProps } from './components/profiles-view';
+
+export { fetchProfileLocaleSettings, saveProfileLocaleSettings, type ProfileLocaleSettings } from './api';
+export { ProfileLocaleForm, type ProfileLocaleActionState } from './components/profile-locale-form';

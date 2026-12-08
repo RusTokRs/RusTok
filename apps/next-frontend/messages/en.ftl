@@ -466,3 +466,11 @@ Blog-reactions-updateError = Could not update this reaction.
 ModulePolicy-title = Module availability could not be verified
 ModulePolicy-description = The store is temporarily unavailable. Please try again.
 ModulePolicy-retry = Try again
+
+ProfilesSettings-label = Preferred profile language
+ProfilesSettings-hint = Use a language tag, e.g. en or pt-BR. Leave blank for the workspace default.
+ProfilesSettings-save = Save language
+ProfilesSettings-saved = Profile language saved.
+ProfilesSettings-invalid = Enter one language tag.
+ProfilesSettings-failed = Profile language could not be confirmed.
+ProfilesSettings-unavailable = Profile settings are unavailable.

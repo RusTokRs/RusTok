@@ -2,7 +2,8 @@ use leptos::prelude::*;
 use std::fmt::{Display, Formatter};
 
 use crate::model::{
-    ProfilesStorefrontFollowState, ProfilesStorefrontPage, SetProfilesStorefrontFollowCommand,
+    ProfileLocaleReceipt, ProfilesStorefrontFollowState, ProfilesStorefrontPage,
+    SetProfilesStorefrontFollowCommand,
 };
 #[cfg(feature = "ssr")]
 use crate::model::{ProfilesStorefrontImage, ProfilesStorefrontProfile};
@@ -27,10 +28,14 @@ impl From<ServerFnError> for NativeProfilesStorefrontError {
 pub async fn load_profile(
     handle: String,
     locale: Option<String>,
+    authenticated: bool,
 ) -> Result<ProfilesStorefrontPage, NativeProfilesStorefrontError> {
-    profiles_storefront_profile_native(handle, locale)
-        .await
-        .map_err(Into::into)
+    if authenticated {
+        profiles_storefront_authenticated_profile_native(handle, locale).await
+    } else {
+        profiles_storefront_profile_native(handle, locale).await
+    }
+    .map_err(Into::into)
 }
 
 pub async fn set_follow(
@@ -39,6 +44,106 @@ pub async fn set_follow(
     profiles_storefront_follow_native(command)
         .await
         .map_err(Into::into)
+}
+
+pub async fn set_locale(
+    expected_user_id: String,
+    locale: Option<String>,
+) -> Result<ProfileLocaleReceipt, NativeProfilesStorefrontError> {
+    profiles_storefront_locale_native(expected_user_id, locale)
+        .await
+        .map_err(Into::into)
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "profiles/storefront/locale",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn profiles_storefront_locale_native(
+    expected_user_id: String,
+    locale: Option<String>,
+) -> Result<ProfileLocaleReceipt, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+        use rustok_core::events::TransactionalEventBus;
+        use rustok_profiles::{ProfileMutationContext, ProfileMutationService};
+
+        let runtime = expect_context::<HostRuntimeContext>();
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        if auth.is_service_principal()
+            || auth.tenant_id != tenant.id
+            || auth.user_id.to_string() != expected_user_id
+        {
+            return Err(ServerFnError::new("profile owner changed"));
+        }
+        let enabled = rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, "profiles")
+            .await
+            .map_err(|_| {
+                ServerFnError::new("profiles module availability could not be verified")
+            })?;
+        if !enabled {
+            return Err(ServerFnError::new("profiles module is disabled"));
+        }
+        let event_bus = runtime
+            .shared_get::<TransactionalEventBus>()
+            .ok_or_else(|| ServerFnError::new("Profiles transactional event bus is unavailable"))?;
+        let profile = ProfileMutationService::new(runtime.db(), &event_bus)
+            .update_profile_locale_with_event(
+                ProfileMutationContext {
+                    tenant_id: tenant.id,
+                    actor_id: auth.user_id,
+                    user_id: auth.user_id,
+                    tenant_default_locale: Some(tenant.default_locale.as_str()),
+                },
+                locale.as_deref(),
+            )
+            .await
+            .map_err(|_| ServerFnError::new("profile language could not be confirmed"))?;
+
+        Ok(ProfileLocaleReceipt {
+            user_id: profile.user_id.to_string(),
+            preferred_locale: profile.preferred_locale,
+        })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (expected_user_id, locale);
+        Err(ServerFnError::new(
+            "profiles storefront native transport requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "profiles/storefront/authenticated-profile",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn profiles_storefront_authenticated_profile_native(
+    handle: String,
+    locale: Option<String>,
+) -> Result<ProfilesStorefrontPage, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        leptos_axum::extract::<rustok_api::AuthContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        profiles_storefront_profile_native(handle, locale).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (handle, locale);
+        Err(ServerFnError::new(
+            "profiles storefront native transport requires the `ssr` feature",
+        ))
+    }
 }
 
 #[server(prefix = "/api/fn", endpoint = "profiles/storefront/profile")]
@@ -210,7 +315,11 @@ async fn profiles_storefront_profile_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "profiles/storefront/follow")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "profiles/storefront/follow",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn profiles_storefront_follow_native(
     command: SetProfilesStorefrontFollowCommand,
 ) -> Result<ProfilesStorefrontFollowState, ServerFnError> {

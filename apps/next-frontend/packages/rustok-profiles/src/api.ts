@@ -164,3 +164,85 @@ export async function loadProfilesStorefrontPage(
     isSelf
   };
 }
+
+export const PROFILE_LOCALE_SETTINGS_QUERY = `
+  query MyProfileLocaleSettings {
+    meProfile { userId tenantId preferredLocale }
+  }
+`;
+
+export const PROFILE_LOCALE_SETTINGS_MUTATION = `
+  mutation SaveMyProfileLocale($preferredLocale: String) {
+    updateMyProfileLocale(preferredLocale: $preferredLocale) {
+      userId tenantId preferredLocale
+    }
+  }
+`;
+
+export interface ProfileLocaleSettings {
+  userId: string;
+  tenantId: string;
+  preferredLocale: string | null;
+}
+
+function readLocaleSettings(value: unknown): ProfileLocaleSettings {
+  if (
+    !value || typeof value !== 'object' ||
+    !('userId' in value) || typeof value.userId !== 'string' || !value.userId ||
+    !('tenantId' in value) || typeof value.tenantId !== 'string' || !value.tenantId ||
+    !('preferredLocale' in value) ||
+    (value.preferredLocale !== null && typeof value.preferredLocale !== 'string')
+  ) {
+    throw new Error('Unconfirmed profile settings');
+  }
+  return {
+    userId: value.userId,
+    tenantId: value.tenantId,
+    preferredLocale: value.preferredLocale
+  };
+}
+
+export async function fetchProfileLocaleSettings(
+  graphql: GraphqlExecutor,
+  token: string,
+  tenant: string
+): Promise<ProfileLocaleSettings | null> {
+  const result = await graphql<{ meProfile: unknown }>({
+    query: PROFILE_LOCALE_SETTINGS_QUERY,
+    token,
+    tenant
+  });
+  if (result.errors?.length) throw new Error('Profile settings are unavailable');
+  if (result.data?.meProfile === null) return null;
+  return readLocaleSettings(result.data?.meProfile);
+}
+
+export async function saveProfileLocaleSettings(
+  graphql: GraphqlExecutor,
+  token: string,
+  tenant: string,
+  expected: Pick<ProfileLocaleSettings, 'userId' | 'tenantId'>,
+  preferredLocale: string | null
+): Promise<ProfileLocaleSettings> {
+  // A stale form must not change the newly signed-in account. Both requests
+  // use the same server-held bearer and tenant, never browser identity hints.
+  const current = await fetchProfileLocaleSettings(graphql, token, tenant);
+  if (current?.userId !== expected.userId || current.tenantId !== expected.tenantId) {
+    throw new Error('Profile owner changed');
+  }
+  const result = await graphql<{ updateMyProfileLocale: unknown }>({
+    query: PROFILE_LOCALE_SETTINGS_MUTATION,
+    variables: { preferredLocale },
+    token,
+    tenant
+  });
+  if (result.errors?.length) throw new Error('Profile locale could not be confirmed');
+  const saved = readLocaleSettings(result.data?.updateMyProfileLocale);
+  if (
+    saved.userId !== expected.userId || saved.tenantId !== expected.tenantId ||
+    (saved.preferredLocale === null) !== (preferredLocale === null)
+  ) {
+    throw new Error('Unconfirmed profile locale');
+  }
+  return saved;
+}
