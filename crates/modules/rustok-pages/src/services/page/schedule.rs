@@ -57,11 +57,12 @@ pub const PAGE_SCHEDULED_PUBLISH_WORKER: &str = "page_scheduled_publish";
 
 /// How often one host executes the queue.
 ///
-/// This is the cadence of [`PagePublishScheduler`]'s own loop, kept because the module-work
-/// scheduler polls every second: without the pace a transiently failing job would spend its
-/// whole attempt budget in seconds and become terminally `failed` instead of outlasting a short
-/// outage.
+/// This is also the cadence of [`PagePublishScheduler`]'s own loop. It bounds work per host,
+/// independently of the durable per-job retry deadline.
 pub const PAGE_PUBLISH_SWEEP_INTERVAL_SECS: u64 = 30;
+
+/// Minimum time before any worker may retry a job after a handled transient failure.
+const PAGE_PUBLISH_RETRY_DELAY: chrono::TimeDelta = chrono::TimeDelta::seconds(30);
 
 /// What one reaper pass did with expired `executing` jobs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -154,6 +155,18 @@ fn publish_failure_signature(error: PagesError) -> (ErrorKind, Option<String>, S
     (rich.kind, Some(code), rich.message)
 }
 
+/// Shared readiness predicate for the Pages sweep and host worker discovery.
+pub(super) fn due_scheduled_publish_jobs(now: DateTimeWithTimeZone) -> Condition {
+    Condition::all()
+        .add(page_publish_job::Column::State.eq(PagePublishJobState::Scheduled.as_str()))
+        .add(page_publish_job::Column::PublishAt.lte(now))
+        .add(
+            Condition::any()
+                .add(page_publish_job::Column::RetryNotBefore.is_null())
+                .add(page_publish_job::Column::RetryNotBefore.lte(now)),
+        )
+}
+
 impl PageService {
     /// Captures one reviewed publish command for later execution.
     ///
@@ -180,6 +193,7 @@ impl PageService {
             let updated_at = next_body_revision_timestamp(clock, Some(&existing.updated_at))?;
             let mut active: page_publish_job::ActiveModel = existing.into();
             active.publish_at = Set(publish_at);
+            active.retry_not_before = Set(None);
             active.command = Set(command);
             active.attempts = Set(0);
             active.lease_until = Set(None);
@@ -194,6 +208,7 @@ impl PageService {
                 tenant_id: Set(tenant_id),
                 page_id: Set(page_id),
                 publish_at: Set(publish_at),
+                retry_not_before: Set(None),
                 state: Set(PagePublishJobState::Scheduled.as_str().to_string()),
                 command: Set(command),
                 attempts: Set(0),
@@ -246,6 +261,7 @@ impl PageService {
         let updated_at = next_body_revision_timestamp(Utc::now(), Some(&job.updated_at))?;
         let mut active: page_publish_job::ActiveModel = job.into();
         active.state = Set(PagePublishJobState::Canceled.as_str().to_string());
+        active.retry_not_before = Set(None);
         active.updated_at = Set(updated_at);
         let model = active.update(&txn).await?;
         txn.commit().await?;
@@ -331,8 +347,7 @@ impl PageService {
         let reaped = self.reap_expired_publish_jobs(tenant_id, now).await?;
         let limit = limit.clamp(1, MAX_PAGE_PUBLISH_JOBS_PER_SWEEP);
         let due = page_publish_job::Entity::find()
-            .filter(page_publish_job::Column::State.eq(PagePublishJobState::Scheduled.as_str()))
-            .filter(page_publish_job::Column::PublishAt.lte(now))
+            .filter(due_scheduled_publish_jobs(now))
             .apply_if(tenant_id, |query, tenant_id| {
                 query.filter(page_publish_job::Column::TenantId.eq(tenant_id))
             })
@@ -356,7 +371,7 @@ impl PageService {
             };
             match result {
                 Ok(_) => published += 1,
-                Err(error) => self.fail_publish_job(&job, error).await?,
+                Err(error) => self.fail_publish_job(&job, error, now).await?,
             }
         }
         Ok(PagePublishSweepOutcome { published, reaped })
@@ -388,7 +403,11 @@ impl PageService {
         let Some(job) = find_publish_job(&txn, candidate).await? else {
             return Ok(None);
         };
-        if job.state != PagePublishJobState::Scheduled.as_str() || job.publish_at > now {
+        // Repeat readiness under the page lock: discovery may predate another worker's failure.
+        if job.state != PagePublishJobState::Scheduled.as_str()
+            || job.publish_at > now
+            || job.retry_not_before.is_some_and(|deadline| deadline > now)
+        {
             return Ok(None);
         }
         let attempt = job.attempts.checked_add(1).ok_or_else(|| {
@@ -407,6 +426,7 @@ impl PageService {
         active.state = Set(PagePublishJobState::Executing.as_str().to_string());
         active.attempts = Set(attempt);
         active.lease_until = Set(Some(lease_until));
+        active.retry_not_before = Set(None);
         active.updated_at = Set(updated_at);
         let claimed = active.update(&txn).await?;
         txn.commit().await?;
@@ -417,6 +437,7 @@ impl PageService {
         &self,
         claim: &page_publish_job::Model,
         error: PagesError,
+        sweep_as_of: DateTimeWithTimeZone,
     ) -> PagesResult<()> {
         let Some(txn) = self.lock_publish_job_page(claim).await? else {
             return Ok(());
@@ -444,10 +465,21 @@ impl PageService {
         } else {
             PagePublishJobState::Scheduled
         };
-        let updated_at = next_body_revision_timestamp(Utc::now(), Some(&job.updated_at))?;
+        let failed_at = Utc::now();
+        let retry_not_before = if state == PagePublishJobState::Scheduled {
+            let deadline = failed_at
+                .max(sweep_as_of.with_timezone(&Utc))
+                .checked_add_signed(PAGE_PUBLISH_RETRY_DELAY)
+                .ok_or_else(|| PagesError::validation("Page publish retry deadline overflowed"))?;
+            Some(body_revision_timestamp(deadline))
+        } else {
+            None
+        };
+        let updated_at = next_body_revision_timestamp(failed_at, Some(&job.updated_at))?;
         let mut active: page_publish_job::ActiveModel = job.into();
         active.state = Set(state.as_str().to_string());
         active.lease_until = Set(None);
+        active.retry_not_before = Set(retry_not_before);
         active.last_error_code = Set(code);
         active.last_error_message = Set(Some(message));
         active.updated_at = Set(updated_at);

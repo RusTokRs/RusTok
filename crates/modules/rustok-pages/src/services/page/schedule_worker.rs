@@ -12,11 +12,8 @@
 //!   has expired, and no due job exists while it is stranded. Claiming only for due jobs would
 //!   leave that publication unreachable until unrelated work appeared, so a claim is served for
 //!   either condition.
-//! * **Claims are paced.** [`PAGE_PUBLISH_SWEEP_INTERVAL_SECS`] spaces executions the way the
-//!   standalone [`super::PagePublishScheduler`] loop did. The module-work scheduler polls every
-//!   second; without this pace a transiently failing job would spend all
-//!   [`super::MAX_PAGE_PUBLISH_JOB_ATTEMPTS`] attempts in a handful of seconds and become
-//!   terminally `failed` instead of outlasting a short outage.
+//! * **Claims are locally paced.** [`PAGE_PUBLISH_SWEEP_INTERVAL_SECS`] bounds work on one
+//!   host. Pages separately persists each failed job's retry deadline across hosts.
 //!
 //! Discovery is a read-only hint and carries no exclusive lease, so two hosts may claim the same
 //! tenant concurrently. Execution is safe under duplicate runs: the claim in
@@ -44,7 +41,7 @@ use super::PageService;
 use super::helpers::body_revision_timestamp;
 use super::schedule::{
     MAX_PAGE_PUBLISH_JOBS_PER_SWEEP, PAGE_PUBLISH_SWEEP_INTERVAL_SECS,
-    PAGE_SCHEDULED_PUBLISH_WORKER,
+    PAGE_SCHEDULED_PUBLISH_WORKER, due_scheduled_publish_jobs,
 };
 
 /// Pages-owned bridge between the scheduled-publish queue and the generic scheduler.
@@ -100,25 +97,15 @@ impl PageScheduledPublishWorkAdapter {
     /// unrelated Pages work, which on a quiet tenant may be never.
     fn runnable_jobs() -> Condition {
         let now = body_revision_timestamp(Utc::now());
-        Condition::any()
-            .add(
-                Condition::all()
-                    .add(
-                        page_publish_job::Column::State.eq(PagePublishJobState::Scheduled.as_str()),
-                    )
-                    .add(page_publish_job::Column::PublishAt.lte(now)),
-            )
-            .add(
-                Condition::all()
-                    .add(
-                        page_publish_job::Column::State.eq(PagePublishJobState::Executing.as_str()),
-                    )
-                    .add(
-                        Condition::any()
-                            .add(page_publish_job::Column::LeaseUntil.lte(now))
-                            .add(page_publish_job::Column::LeaseUntil.is_null()),
-                    ),
-            )
+        Condition::any().add(due_scheduled_publish_jobs(now)).add(
+            Condition::all()
+                .add(page_publish_job::Column::State.eq(PagePublishJobState::Executing.as_str()))
+                .add(
+                    Condition::any()
+                        .add(page_publish_job::Column::LeaseUntil.lte(now))
+                        .add(page_publish_job::Column::LeaseUntil.is_null()),
+                ),
+        )
     }
 
     /// Rotates runnable tenants instead of re-claiming the earliest one forever. The cursor is
