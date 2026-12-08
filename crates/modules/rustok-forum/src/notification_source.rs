@@ -31,7 +31,7 @@ use crate::error::ForumError;
 use crate::notification_recipient::{
     ForumNotificationRecipientContextResolver, SharedForumNotificationRecipientContextPort,
 };
-use crate::services::rbac::enforce_scope;
+use crate::services::enforce_scope;
 use crate::services::{
     ForumSettingsProviders, ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
