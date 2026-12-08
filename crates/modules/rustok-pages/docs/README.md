@@ -101,10 +101,12 @@ compose their header and footer symbols into the page body for builder preview,
 review and reviewed publish; published artifacts remain immutable. The Leptos
 admin manages layout symbol IDs, but is not a full visual layout editor. Authenticated
 `pages:create` principals can list usable exact-locale layout keys; without
-`pages:manage` only virtual `default` is returned, because builder composition of
-non-default layouts currently requires that grant. Full definitions and authoring
-remain `pages:manage`-only. Editors without it cannot compose existing non-default
-pages in the builder; a page-scoped preview authorization path remains open. Both create
+`pages:manage` only virtual `default` is returned. Full catalog definitions,
+arbitrary layout previews and catalog changes remain `pages:manage`-only.
+The builder preview of an existing page takes only its page ID, exact document
+locale and transient body; Pages rechecks source authority and resolves the
+assigned layout itself in a read snapshot. Saved previews still read their body
+from storage. Neither preview writes the working copy or published artifact. Both create
 forms check the chosen key against the catalog and recheck immediately before
 creation, failing visibly on lookup errors. Both request opt-in `checkedLayout`
 creation: for a single translation it checks exact tenant/locale existence while

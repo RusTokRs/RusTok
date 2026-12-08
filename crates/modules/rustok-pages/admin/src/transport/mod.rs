@@ -8,7 +8,7 @@ mod scenario_release_adapter;
 
 pub use asset_provider_adapter::pages_media_asset_provider;
 #[cfg(feature = "ssr")]
-pub(crate) use graphql_adapter::fetch_saved_page_preview;
+pub(crate) use graphql_adapter::{fetch_saved_page_preview, preview_assigned_page_layout};
 
 use crate::model::{
     CreatePageDraft, PageBuilderScenarioReleaseStatus, PageDetail, PageList, PageMetadataPatch,
@@ -368,16 +368,6 @@ pub async fn fetch_page_templates(
     locale: String,
 ) -> Result<Vec<crate::model::PageTemplateSummary>, TransportError> {
     graphql_adapter::fetch_page_templates(token, tenant_slug, locale).await
-}
-
-pub async fn preview_page_template_document(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    key: String,
-    locale: String,
-    document: String,
-) -> Result<String, TransportError> {
-    graphql_adapter::preview_page_template_document(token, tenant_slug, key, locale, document).await
 }
 
 pub async fn fetch_site_symbols(

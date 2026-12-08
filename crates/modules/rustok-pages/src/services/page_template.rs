@@ -158,6 +158,29 @@ impl PageTemplateService {
         Self::compose_preview_document(&self.db, tenant_id, key, &locale, document).await
     }
 
+    /// Re-compose a scoped editor preview even if its input is already
+    /// decorated (for example a saved preview). Never keep old layout nodes.
+    pub(super) async fn compose_assigned_preview_document(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        key: &str,
+        locale: &str,
+        document: &str,
+    ) -> PagesResult<serde_json::Value> {
+        Self::validate_preview_size(document)?;
+        let document = crate::services::page::strip_layout_nodes(document)?;
+        Self::compose_preview_document(conn, tenant_id, key, locale, &document).await
+    }
+
+    fn validate_preview_size(document: &str) -> PagesResult<()> {
+        if document.len() > 2 * 1024 * 1024 {
+            return Err(PagesError::validation(
+                "Template preview document exceeds 2 MiB",
+            ));
+        }
+        Ok(())
+    }
+
     // The arbitrary-document API above requires manage. The other caller has
     // already checked the page source grant and uses only persisted inputs.
     pub(super) async fn compose_preview_document(
@@ -167,11 +190,7 @@ impl PageTemplateService {
         locale: &str,
         document: &str,
     ) -> PagesResult<serde_json::Value> {
-        if document.len() > 2 * 1024 * 1024 {
-            return Err(PagesError::validation(
-                "Template preview document exceeds 2 MiB",
-            ));
-        }
+        Self::validate_preview_size(document)?;
         let (header, footer) = if key == "default" {
             (Vec::new(), Vec::new())
         } else {

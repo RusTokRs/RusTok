@@ -47,7 +47,8 @@ const DELETE_PAGE_MUTATION: &str = "mutation DeletePage($id: UUID!) { deletePage
 const PAGE_TEMPLATE_KEYS_QUERY: &str =
     "query PageTemplateKeys($locale: String!) { pageTemplateKeys(locale: $locale) }";
 const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { pageTemplates(locale: $locale) { key locale headerSymbolIds footerSymbolIds revision } }";
-const PREVIEW_PAGE_TEMPLATE_DOCUMENT_QUERY: &str = "query PreviewPageTemplateDocument($key: String!, $locale: String!, $document: String!) { previewPageTemplateDocument(key: $key, locale: $locale, document: $document) }";
+#[cfg(feature = "ssr")]
+const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayout($id: UUID!, $locale: String!, $document: String!) { previewAssignedPageLayout(id: $id, locale: $locale, document: $document) }";
 const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt } }";
 const SITE_SYMBOL_USAGE_QUERY: &str = "query SiteSymbolUsage($symbolId: String!, $locale: String!) { siteSymbolUsage(symbolId: $symbolId, locale: $locale) }";
 const SITE_SYMBOL_USAGE_PAGES_QUERY: &str = "query SiteSymbolUsagePages($symbolId: String!, $locale: String!) { siteSymbolUsagePages(symbolId: $symbolId, locale: $locale) { id title } }";
@@ -241,10 +242,11 @@ struct PageTemplatesResponse {
     page_templates: Vec<crate::model::PageTemplateSummary>,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Deserialize)]
-struct PreviewPageTemplateDocumentResponse {
-    #[serde(rename = "previewPageTemplateDocument")]
-    preview_page_template_document: String,
+struct PreviewAssignedPageLayoutResponse {
+    #[serde(rename = "previewAssignedPageLayout")]
+    preview_assigned_page_layout: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -415,9 +417,10 @@ struct LocaleVariables {
     locale: String,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Serialize)]
-struct PreviewPageTemplateVariables {
-    key: String,
+struct PreviewAssignedPageLayoutVariables {
+    id: String,
     locale: String,
     document: String,
 }
@@ -1109,17 +1112,18 @@ pub(crate) async fn fetch_saved_page_preview(
     Ok(response.saved_page_preview)
 }
 
-pub async fn preview_page_template_document(
+#[cfg(feature = "ssr")]
+pub(crate) async fn preview_assigned_page_layout(
     token: Option<String>,
     tenant_slug: Option<String>,
-    key: String,
+    id: String,
     locale: String,
     document: String,
-) -> Result<String, ApiError> {
-    let response: PreviewPageTemplateDocumentResponse = request(
-        PREVIEW_PAGE_TEMPLATE_DOCUMENT_QUERY,
-        PreviewPageTemplateVariables {
-            key,
+) -> Result<Option<String>, ApiError> {
+    let response: PreviewAssignedPageLayoutResponse = request(
+        PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY,
+        PreviewAssignedPageLayoutVariables {
+            id,
             locale,
             document,
         },
@@ -1127,7 +1131,7 @@ pub async fn preview_page_template_document(
         tenant_slug,
     )
     .await?;
-    Ok(response.preview_page_template_document)
+    Ok(response.preview_assigned_page_layout)
 }
 
 pub async fn fetch_site_symbols(

@@ -468,6 +468,10 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
       savedPagePreview(id: $id, locale: $locale) { document page { id body { locale state } } }
     }";
 
+    const ASSIGNED: &str = "query Assigned($id: UUID!, $locale: String!, $document: String!) {
+      previewAssignedPageLayout(id: $id, locale: $locale, document: $document)
+    }";
+
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
@@ -482,6 +486,9 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         .expect("working body");
     let mut project: Value = serde_json::from_str(&body.content)?;
     project["pages"][0]["component"]["components"][0]["content"] = json!("Unpublished edit");
+    let mut transient = project.clone();
+    transient["pages"][0]["component"]["components"][0]["content"] = json!("Unsaved preview text");
+    let transient = transient.to_string();
     let saved = service
         .save_document(
             tenant_id,
@@ -555,6 +562,26 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         assert_eq!(data["savedPagePreview"], Value::Null);
     }
 
+    let assigned_variables = |locale: &str, document: &str| json!({ "id": fixture.page_id.to_string(), "locale": locale, "document": document });
+    let assigned = execute(&editor, ASSIGNED, assigned_variables("en", &transient)).await?;
+    let assigned_document = assigned["previewAssignedPageLayout"]
+        .as_str()
+        .expect("assigned preview contains the transient document");
+    assert!(assigned_document.contains("Unsaved preview text"));
+    assert!(assigned_document.contains("Review header"));
+    let repeated = execute(
+        &editor,
+        ASSIGNED,
+        assigned_variables("en", assigned_document),
+    )
+    .await?;
+    assert_eq!(
+        repeated["previewAssignedPageLayout"],
+        json!(assigned_document)
+    );
+    let missing = execute(&editor, ASSIGNED, assigned_variables("en-GB", &transient)).await?;
+    assert_eq!(missing["previewAssignedPageLayout"], Value::Null);
+
     let arbitrary_preview = editor.execute(
         r#"query { previewPageTemplateDocument(key: "review-layout", locale: "en", document: "{}") }"#,
     ).await;
@@ -572,11 +599,23 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         )),
         Some(auth_with_grant(Uuid::new_v4(), owner, "direct", grants)),
     ] {
-        let response = schema(&db, tenant_id, Some("web"), forbidden)
+        let client = schema(&db, tenant_id, Some("web"), forbidden);
+        let response = client
             .execute(GraphqlRequest::new(PREVIEW).variables(Variables::from_json(variables("en"))))
             .await;
         assert_eq!(response.errors.len(), 1, "{response:?}");
         assert_eq!(response.data.into_json()?["savedPagePreview"], Value::Null);
+        let response = client
+            .execute(
+                GraphqlRequest::new(ASSIGNED)
+                    .variables(Variables::from_json(assigned_variables("en", &transient))),
+            )
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert_eq!(
+            response.data.into_json()?["previewAssignedPageLayout"],
+            Value::Null
+        );
     }
 
     let unchanged = service.get(tenant_id, system, fixture.page_id).await?;

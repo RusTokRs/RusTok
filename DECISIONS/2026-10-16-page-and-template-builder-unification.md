@@ -45,7 +45,7 @@ Introduce a canonical AST primitive `page_content_slot` in `fly::builtin_blocks`
 ### 3. In-Context Visual Authoring (WYSIWYG Page Editing)
 
 When an editor opens a page that specifies a non-default `template_key`:
-- The Page Builder host fetches the composed projection via `previewPageTemplateDocument` (or the contextual preview port).
+- The Page Builder preview renderer fetches the composed projection via `previewAssignedPageLayout`. Pages verifies page-source access and the exact document locale, then resolves the assigned layout itself. Arbitrary layout previews remain an administrative catalog operation.
 - The canvas mounts the composite document:
   - Header and footer sections from the layout are rendered in-place, visually enclosed with subtle boundary indicators and marked as **read-only / locked**.
   - A contextual toolbar button allows authorized operators to *"Edit Layout"* directly.

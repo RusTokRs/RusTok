@@ -105,6 +105,36 @@ impl PagesQuery {
         }))
     }
 
+    /// Preview transient editor content with the page's assigned layout only.
+    /// The caller needs source authority for the page, not catalog management.
+    async fn preview_assigned_page_layout(
+        &self,
+        ctx: &Context<'_>,
+        id: Uuid,
+        locale: String,
+        document: String,
+    ) -> Result<Option<String>> {
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| map_pages_error(crate::PagesError::forbidden("Permission denied")))?;
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        require_public_pages_channel_enabled(ctx).await?;
+        let tenant_id = query_tenant_id(ctx.data::<TenantContext>()?, Some(auth.tenant_id), None)?;
+        let db = ctx.data::<DatabaseConnection>()?;
+        let bus = ctx.data::<TransactionalEventBus>()?;
+        let result = PageService::new(db.clone(), bus.clone())
+            .preview_assigned_page_layout(
+                tenant_id,
+                &request_security_context(ctx),
+                id,
+                &locale,
+                &document,
+            )
+            .await
+            .map_err(map_pages_error)?;
+        Ok(result.map(|document| document.to_string()))
+    }
+
     /// Resolve a lost save acknowledgement without submitting a second write.
     /// A missing receipt means unknown, not "the request definitely failed".
     async fn page_document_save_receipt(

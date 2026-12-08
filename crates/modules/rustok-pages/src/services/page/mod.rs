@@ -15,6 +15,7 @@ mod metadata;
 mod persistence;
 pub(crate) mod publish_manifest;
 mod read;
+pub(super) use layout::strip_layout_nodes;
 pub(crate) use read::normalize_page_list_size;
 mod reviewed_publish;
 mod rollback;
