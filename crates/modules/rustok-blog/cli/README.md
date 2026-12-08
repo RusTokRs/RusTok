@@ -16,13 +16,28 @@ journal initialization. Count reconciliation requires the host-composed Comments
 owner port; it never reads Comments-owned tables. Dry runs do not mutate Blog or
 Comments state.
 
+## Reconcile persisted comment counts
+
+Run a dry-run page for each tenant first:
+
+```bash
+blog reconcile-comment-counts --tenant-id <tenant-uuid> --dry-run
+```
+
+Review the returned `changes` entries (post ID, previous count and
+authoritative count), then run without `--dry-run` to apply the repairs. If
+`next_after_post_id` is non-null, continue with
+`--after-post-id <cursor>` until a page returns a null cursor. The default
+and maximum page size are 100 posts. The command requires the host-composed
+Comments owner port and fails closed if it is unavailable.
+
 ## Source layout
 
 - [`src/lib.rs`](src/lib.rs) exposes the provider factory and public command options.
 - [`src/provider.rs`](src/provider.rs) declares and dispatches the `blog` commands.
 - [`src/commands/`](src/commands/) contains one adapter per operation and the
   shared option parsing for tenant IDs and batch limits.
-- `blog reconcile-comment-counts` repairs persisted public reply counts through
+- `blog reconcile-comment-counts` repairs persisted public comment counts through
   the host-composed Comments owner port, in bounded tenant-scoped cursor pages.
 - [`src/runtime.rs`](src/runtime.rs) resolves the database, event bus and host-composed
   Comments owner port for the owner service calls.
