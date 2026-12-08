@@ -55,6 +55,7 @@ requires an admitted migration replacement under the
 - `CategoryService`, `TopicService`, `ReplyService`, `ModerationService`;
 - Forum-owned storage for categories, topics, replies, votes, solutions, subscriptions and user stats;
 - transport surfaces: GraphQL, REST, Leptos admin/storefront packages and the module-owned Next-admin package;
+- historical quote-content reads through one immutable-snapshot owner with GraphQL, REST and Leptos Native Server adapters;
 - Forum widget contract-freeze and Page Builder consumer evidence;
 - tag attachments via `forum_topic_tags` with shared vocabulary in `rustok-taxonomy`;
 - visibility, moderation and user-facing derived fields in Forum read/write contracts;

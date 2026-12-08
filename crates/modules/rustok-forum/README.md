@@ -603,7 +603,8 @@ wrappers. Each one has an owner decision or a follow-up task in
   identify the public status at capture or a later transition admitting the latest localized
   snapshot. The shared historical quote read owner is source-wired with exact locale,
   current target/parent Read and audience checks, storefront channel scope, and no
-  current-body fallback. Transport integration and runtime verification remain open.
+  current-body fallback. GraphQL, REST and Leptos Native Server adapters are source-wired;
+  mounted runtime verification and storefront UI consumption remain open.
 - Attachment relations have a service but no transport or UI.
 - Widget list previews (`forum.topic_list`) run under owner read semantics, which
   `DECISIONS/2026-10-09-forum-widget-preview-owner-audience.md` chose deliberately: the candidate
@@ -865,8 +866,10 @@ the current target, parent topic, channel and audience checks still allow access
 - GraphQL author/moderator: `forumQuoteContentOwner`.
 - REST storefront: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...`.
 - REST author/moderator: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner?locale=...`.
-- Native Rust API: `ForumQuoteContentReadService`, shared by the same DTO and
-  authorization owner.
+- Native Leptos Server: `forum/storefront-quote-content` and
+  `forum/storefront-quote-content-owner`, exposed through
+  `fetch_storefront_quote_content` and `fetch_storefront_quote_content_owner`. Both call
+  `ForumQuoteContentReadService`; the selected transport never falls back after failure.
 
 Reply quote reads require both reply Read and parent-topic Read. Automatic
 content-trigger revisions preserve prior mention and quote links; only genuinely

@@ -25,7 +25,7 @@ use crate::services::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
 use crate::services::topic_visibility::{ForumTopicVisibilityScope, apply_storefront_visibility};
-use crate::state_machine::{ReplyStatus, TopicStatus};
+use crate::state_machine::ReplyStatus;
 
 /// Canonical quote-content resolver. It never trusts a relation revision alone:
 /// the revision must map to an immutable body snapshot with publication evidence,
@@ -243,9 +243,10 @@ async fn resolve_in_tx(
         return Ok(None);
     };
     // Parent Read is mandatory even when the caller can read the reply itself.
+    // Archived topics are denied by the storefront predicate, while the canonical
+    // owner audience below may still admit their author or a moderator.
     if enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id).is_err()
         || topic.deleted_at.is_some()
-        || topic.status == TopicStatus::Archived
     {
         return Ok(None);
     }

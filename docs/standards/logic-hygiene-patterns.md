@@ -175,10 +175,13 @@ automatic diagnostic or requires evidence from the owner.
   and current non-public target/parent admission; preserve already-stored exact references when editing. New references also require the canonical
   transaction-local topic audience, including inherited category layers, topic-local policy and
   owner-supplied facts. All mounted quote-writing transports must pass the authenticated context;
-  contextless owner commands cannot satisfy external-fact-only constraints. The historical
-  publication decision remains a separate open boundary.
+  contextless owner commands cannot satisfy external-fact-only constraints. Historical reads
+  require the exact immutable snapshot mapping and Forum-journal publication proof, followed by
+  current target/parent Read and audience rechecks in one database snapshot. GraphQL, REST and
+  Native Server are adapters over that owner; no current-body or locale fallback is allowed.
 - **Evidence:** [revision service](../../crates/modules/rustok-forum/src/services/revision.rs),
   [relation persistence](../../crates/modules/rustok-forum/src/services/mention_relation.rs),
+  [historical quote read owner](../../crates/modules/rustok-forum/src/services/quote_content_read.rs),
   [history regression](../../crates/modules/rustok-forum/tests/quote_revision_read_sqlite.rs).
   Regressions authored, not executed.
 

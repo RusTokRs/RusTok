@@ -7,12 +7,14 @@
 
 ### Models
 - `ForumTopicSelection`, `ForumTopicFeedOrder`: Public typed owner-feed selection accepted by `fetch_storefront_forum`; search, ranking, solved and unread predicates are evaluated by the owner, not on loaded cards.
+- `StorefrontForumQuoteTargetKind`, `StorefrontForumQuoteContent`: Typed target and exact immutable quote-content response; response content is returned only after current access and publication checks.
 - `StorefrontForumCategoryRouteDescriptor`, `StorefrontForumCategoryRouteDisposition`, `StorefrontForumCategoryRouteResolution`: Category route resolution models.
 - `StorefrontForumTopicRouteDescriptor`, `StorefrontForumTopicRouteDisposition`, `StorefrontForumTopicRouteResolution`: Topic route resolution models.
 
 ### Transport & Resolvers
 - `StorefrontForumBulkReadResult`, `TransportError`: Result and error representations for forum transport.
 - `fetch_storefront_forum`, `fetch_storefront_reply_current_revision`, `fetch_storefront_topic_current_revision`: Forum data query functions.
+- `fetch_storefront_quote_content`, `fetch_storefront_quote_content_owner`: Exact-locale historical quote reads through the selected Native Server or GraphQL transport; failures never switch transports.
 - `mark_all_storefront_topics_read`, `mark_storefront_category_read`, `mark_storefront_topic_read`: Read state tracking functions.
 - `resolve_storefront_category_route`, `resolve_storefront_topic_route`: Canonical route resolution functions.
 
@@ -22,7 +24,7 @@
 - Internationalization via `rustok-ui-i18n` supporting English, Russian, and Arabic catalogs.
 
 ## Domain Collaborations
-- Collaborates with `rustok-forum` domain services for topic feed queries and reply authoring.
+- Collaborates with `rustok-forum` domain services for topic feed queries, reply authoring and `ForumQuoteContentReadService` historical quote resolution.
 - Coordinates with `rustok-channel` and `rustok-outbox` for visibility checking and events.
 
 ## Minimum Contract Set
@@ -30,10 +32,12 @@
 ### Input DTOs/Commands
 - `ForumView`: Entrypoint storefront view mounting forum discussions.
 - Topic and reply creation commands with inline quote support.
+- Historical quote content reads pin target kind, target ID, relation revision ID and exact locale; no current-body or locale fallback is permitted.
 - Mark-read commands for topics and categories.
 
 ### Domain Invariants
 - Only channel-visible categories and topics are accessible to users.
+- Public quote reads enforce storefront channel/audience visibility; owner quote reads use the current author/moderator audience policy, including policy-admitted archived topics.
 - Anonymous users do not mutate read-state tracking rows.
 - Zero business logic inside UI view templates; route resolution and mapping live in `core`.
 

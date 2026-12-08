@@ -1,7 +1,9 @@
 use leptos::prelude::*;
 
 use super::graphql_adapter::ApiError;
-use crate::model::StorefrontForumData;
+use crate::model::{
+    StorefrontForumData, StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
+};
 
 #[cfg(feature = "ssr")]
 const _: () = {
@@ -1516,6 +1518,28 @@ pub async fn fetch_storefront_reply_quote_revision_server(
         .map_err(|error| ApiError::ServerFn(error.to_string()))
 }
 
+pub async fn fetch_storefront_quote_content_server(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
+    storefront_quote_content_native(target_kind, target_id, revision_id, locale)
+        .await
+        .map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
+pub async fn fetch_storefront_quote_content_owner_server(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
+    storefront_quote_content_owner_native(target_kind, target_id, revision_id, locale)
+        .await
+        .map_err(|error| ApiError::ServerFn(error.to_string()))
+}
+
 pub async fn report_storefront_topic_server(
     topic_id: String,
     reason_code: String,
@@ -1845,6 +1869,191 @@ async fn storefront_reply_quote_revision_native(
             "forum/storefront-reply-quote-revision requires the `ssr` feature",
         ))
     }
+}
+
+#[server(prefix = "/api/fn", endpoint = "forum/storefront-quote-content")]
+async fn storefront_quote_content_native(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        resolve_quote_content_native(target_kind, target_id, revision_id, locale, false).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (target_kind, target_id, revision_id, locale);
+        Err(ServerFnError::new(
+            "forum/storefront-quote-content requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "forum/storefront-quote-content-owner")]
+async fn storefront_quote_content_owner_native(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        resolve_quote_content_native(target_kind, target_id, revision_id, locale, true).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (target_kind, target_id, revision_id, locale);
+        Err(ServerFnError::new(
+            "forum/storefront-quote-content-owner requires the `ssr` feature",
+        ))
+    }
+}
+
+#[cfg(feature = "ssr")]
+async fn resolve_quote_content_native(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+    owner_read: bool,
+) -> Result<Option<StorefrontForumQuoteContent>, ServerFnError> {
+    use rustok_api::{
+        HostRuntimeContext, OptionalAuthContext, Permission, RequestContext, TenantContext,
+        has_any_effective_permission, normalize_locale_tag,
+    };
+    use rustok_core::SecurityContext;
+    use rustok_forum::{
+        ForumContentTarget, ForumQuoteContentReadService, ForumTopicReadOperation,
+        ForumTopicReadTransport, SharedForumAudienceFactsPort, topic_read_audience_port_context,
+    };
+
+    let runtime = expect_context::<HostRuntimeContext>();
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(ServerFnError::new)?;
+    if tenant.id.is_nil() {
+        return Err(ServerFnError::new("Invalid Forum tenant"));
+    }
+    let auth = leptos_axum::extract::<OptionalAuthContext>()
+        .await
+        .map_err(ServerFnError::new)?
+        .0;
+    let request = leptos_axum::extract::<RequestContext>()
+        .await
+        .map_err(ServerFnError::new)?;
+    if !owner_read && !forum_channel_enabled(&runtime, tenant.id, &request).await? {
+        return Err(ServerFnError::new(
+            "Forum module is not enabled for this channel",
+        ));
+    }
+    let target_id = uuid::Uuid::parse_str(target_id.trim())
+        .map_err(|_| ServerFnError::new("target_id must be a valid UUID"))?;
+    if target_id.is_nil() || revision_id <= 0 {
+        return Ok(None);
+    }
+    let target = match target_kind {
+        StorefrontForumQuoteTargetKind::Topic => ForumContentTarget::topic(target_id),
+        StorefrontForumQuoteTargetKind::Reply => ForumContentTarget::reply(target_id),
+    };
+    let locale = normalize_locale_tag(locale.trim())
+        .ok_or_else(|| ServerFnError::new("Quote content locale is invalid"))?;
+    let db = runtime.db_clone();
+    let service = ForumQuoteContentReadService::new(
+        db,
+        runtime.shared_get::<SharedForumAudienceFactsPort>(),
+    )
+    .with_settings_providers(forum_settings_providers(&runtime))
+    .with_taxonomy_port(forum_taxonomy_port(&runtime));
+
+    let response = if owner_read {
+        let auth = auth.ok_or_else(|| ServerFnError::new("Authentication required"))?;
+        if auth.user_id.is_nil() || auth.tenant_id != tenant.id {
+            return Err(ServerFnError::new("Invalid Forum authenticated identity"));
+        }
+        let permissions: &[Permission] = match target_kind {
+            StorefrontForumQuoteTargetKind::Topic => &[Permission::FORUM_TOPICS_READ],
+            StorefrontForumQuoteTargetKind::Reply => &[
+                Permission::FORUM_REPLIES_READ,
+                Permission::FORUM_TOPICS_READ,
+            ],
+        };
+        if !permissions.iter().all(|permission| {
+            has_any_effective_permission(&auth.permissions, &[*permission])
+        }) {
+            return Err(ServerFnError::new(
+                "Permission denied: forum target and parent topic read permissions required",
+            ));
+        }
+        let context = topic_read_audience_port_context(
+            ForumTopicReadTransport::NativeServer,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant.id,
+            &auth,
+            Some(&request),
+            &locale,
+        )
+        .map_err(server_error)?;
+        service
+            .resolve_authenticated_owner_visible(
+                tenant.id,
+                SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
+                context,
+                target,
+                revision_id,
+                &locale,
+            )
+            .await
+            .map_err(server_error)?
+    } else if let Some(auth) = auth {
+        if auth.user_id.is_nil() || auth.tenant_id != tenant.id {
+            return Err(ServerFnError::new("Invalid Forum authenticated identity"));
+        }
+        let context = topic_read_audience_port_context(
+            ForumTopicReadTransport::NativeServer,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant.id,
+            &auth,
+            Some(&request),
+            &locale,
+        )
+        .map_err(server_error)?;
+        service
+            .resolve_authenticated_storefront_visible(
+                tenant.id,
+                SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
+                context,
+                target,
+                revision_id,
+                &locale,
+            )
+            .await
+            .map_err(server_error)?
+    } else {
+        service
+            .resolve_public_storefront_visible(
+                tenant.id,
+                target,
+                revision_id,
+                &locale,
+                request.channel_slug.as_deref(),
+            )
+            .await
+            .map_err(server_error)?
+    };
+
+    Ok(response.map(|value| StorefrontForumQuoteContent {
+        target_kind: value.target_kind,
+        target_id: value.target_id.to_string(),
+        revision_id: value.revision_id,
+        snapshot_id: value.snapshot_id,
+        locale: value.locale,
+        title: value.title,
+        content: value.content,
+        content_html: value.content_html,
+        content_plain_text: value.content_plain_text,
+    }))
 }
 
 #[server(prefix = "/api/fn", endpoint = "forum/storefront-report-topic")]

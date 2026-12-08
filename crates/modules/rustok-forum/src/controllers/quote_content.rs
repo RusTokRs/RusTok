@@ -1,10 +1,11 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
+    http::StatusCode,
 };
 use rustok_api::{
-    AuthContext, Permission, RequestContext, TenantContext, has_any_effective_permission,
-    normalize_locale_tag,
+    AuthContext, OptionalAuthContext, Permission, RequestContext, TenantContext,
+    has_any_effective_permission, normalize_locale_tag,
 };
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
@@ -62,6 +63,34 @@ fn ensure_owner_permission(auth: &AuthContext, target: ForumContentTarget) -> Ht
     }
 }
 
+async fn ensure_public_channel_enabled(
+    runtime: &crate::controllers::ForumHttpRuntime,
+    tenant_id: Uuid,
+    request: Option<&RequestContext>,
+) -> HttpResult<()> {
+    let Some(channel_id) = request.and_then(|request| request.channel_id) else {
+        return Ok(());
+    };
+    match rustok_channel::ChannelService::new(runtime.db_clone())
+        .is_module_enabled_for_tenant(tenant_id, channel_id, "forum")
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) | Err(rustok_channel::ChannelError::NotFound(_)) => Err(HttpError::forbidden(
+            "FORBIDDEN",
+            "Forum module is not enabled for this channel",
+        )),
+        Err(error) => {
+            tracing::warn!(error = %error, "forum quote channel admission failed");
+            Err(HttpError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "The Forum operation could not be completed",
+            ))
+        }
+    }
+}
+
 fn not_found() -> HttpError {
     HttpError::not_found(
         "forum_quote_content_not_found",
@@ -69,7 +98,7 @@ fn not_found() -> HttpError {
     )
 }
 
-/// Resolve a quote snapshot through current storefront visibility.
+/// Resolve a quote snapshot through current storefront visibility for anonymous or authenticated readers.
 #[utoipa::path(
     get,
     path = "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}",
@@ -89,6 +118,7 @@ fn not_found() -> HttpError {
 pub async fn get_public_quote_content(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
+    auth: OptionalAuthContext,
     request: Option<RequestContext>,
     Path((target_kind, target_id, revision_id)): Path<(String, Uuid, i64)>,
     Query(query): Query<ForumQuoteContentQuery>,
@@ -103,18 +133,41 @@ pub async fn get_public_quote_content(
     let locale = normalize_locale_tag(&query.locale).ok_or_else(|| {
         HttpError::bad_request("invalid_locale", "Quote content locale is invalid")
     })?;
-    let response = runtime
-        .quote_content_read_service()
-        .resolve_public_storefront_visible(
+    ensure_public_channel_enabled(&runtime, tenant.id, request.as_ref()).await?;
+    let service = runtime.quote_content_read_service();
+    let response = if let Some(auth) = auth.0.as_ref() {
+        let context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Rest,
+            ForumTopicReadOperation::QuoteTarget,
             tenant.id,
-            target,
-            revision_id,
+            auth,
+            request.as_ref(),
             &locale,
-            request.as_ref().and_then(|request| request.channel_slug.as_deref()),
         )
-        .await
-        .map_err(crate::controllers::map_forum_error)?
-        .ok_or_else(not_found)?;
+        .map_err(crate::controllers::map_forum_error)?;
+        service
+            .resolve_authenticated_storefront_visible(
+                tenant.id,
+                forum_security(auth),
+                context,
+                target,
+                revision_id,
+                &locale,
+            )
+            .await
+    } else {
+        service
+            .resolve_public_storefront_visible(
+                tenant.id,
+                target,
+                revision_id,
+                &locale,
+                request.as_ref().and_then(|request| request.channel_slug.as_deref()),
+            )
+            .await
+    }
+    .map_err(crate::controllers::map_forum_error)?
+    .ok_or_else(not_found)?;
     Ok(Json(response))
 }
 

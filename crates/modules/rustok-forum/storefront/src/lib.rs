@@ -13,12 +13,14 @@ pub mod ui;
 
 pub use model::{
     ForumTopicFeedOrder, ForumTopicSelection, StorefrontForumCategoryRouteDescriptor,
+    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
     StorefrontForumCategoryRouteDisposition, StorefrontForumCategoryRouteResolution,
     StorefrontForumTopicRouteDescriptor, StorefrontForumTopicRouteDisposition,
     StorefrontForumTopicRouteResolution,
 };
 pub use transport::{
     StorefrontForumBulkReadResult, TransportError, fetch_storefront_forum,
+    fetch_storefront_quote_content, fetch_storefront_quote_content_owner,
     fetch_storefront_reply_current_revision, fetch_storefront_topic_current_revision,
     mark_all_storefront_topics_read, mark_storefront_category_read, mark_storefront_topic_read,
     resolve_storefront_category_route, resolve_storefront_topic_route,

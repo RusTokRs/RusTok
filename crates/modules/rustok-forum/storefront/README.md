@@ -12,7 +12,7 @@ Leptos storefront UI package for the `rustok-forum` module.
 - Exposes the forum storefront root view used by `apps/storefront`.
 - Keeps forum-specific storefront UX inside the module package.
 - Participates in the manifest-driven UI composition path through `rustok-module.toml`.
-- Owns dual-path storefront data access for category feeds, selected threads, reply rendering, authenticated visible-topic unread state, canonical topic-route admission, and composer topic/reply writes with inline quotes.
+- Owns dual-path storefront data access for category feeds, selected threads, reply rendering, authenticated visible-topic unread state, canonical topic-route admission, composer topic/reply writes with inline quotes, and exact historical quote-content reads.
 - Provides native Leptos `#[server]` calls and GraphQL as required parallel transports selected by build profile, never as runtime fallbacks.
 - Builds topic-card links with the localized canonical route `/{locale}/forum/t/{short_id}/{slug}` instead of UUID query links.
 - Presents the module as a NodeBB-inspired public discussion surface.
@@ -54,12 +54,14 @@ fixtures exercise the category mapping. See the
 
 - `ForumView` - root storefront view rendered from the host storefront slot registry.
 - `resolve_storefront_topic_route` - selected-path canonical/redirect resolver used by the storefront host.
+- `fetch_storefront_quote_content` / `fetch_storefront_quote_content_owner` - exact-locale historical quote reads through the selected Native Server or GraphQL transport.
 
 ## Interactions
 
 - Consumed by `apps/storefront` via manifest-driven `build.rs` code generation.
 - Uses build-profile-selected native `#[server]` calls with GraphQL selected path and shared host libraries such as `UiRouteContext`.
 - Keeps GraphQL `forumStorefrontTopicRoute` and native `forum/storefront-topic-route` aligned on `ForumTopicRouteService` plus `ForumTopicAudienceReadService`.
+- Keeps GraphQL `forumQuoteContent` / `forumQuoteContentOwner` and native `forum/storefront-quote-content` / `forum/storefront-quote-content-owner` aligned on `ForumQuoteContentReadService`. Both paths pass exact target, relation revision and locale; neither falls back to current content or another locale.
 - Keeps GraphQL `createForumTopicWithQuotes`/`createForumReplyWithQuotes` and native `forum/storefront-topic-create`/`forum/storefront-reply-create` aligned on `TopicService::create_command_with_audience_context` and `ReplyService::create_command_with_audience_context`, each pinning its own `Forum{Topic,Reply}CreateTransport` label in the audience context. A failed selected transport never falls back to the other path.
 - Should remain compatible with the host storefront slot and generic module page contract, including locale-prefixed routes via `UiRouteContext::module_route_base()`.
 - Reads the effective locale from `UiRouteContext.locale` for chrome copy and renders server-sanitized richtext projections.

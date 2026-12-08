@@ -345,6 +345,19 @@ remains mandatory in the canonical plan.
 - Invalid or unavailable relation identity returns `FORUM_RELATION_REVISION_UNAVAILABLE` without disclosing cross-tenant existence.
 - No REST or GraphQL relation endpoint is added in FORUM-12C.
 - Run `node scripts/verify/verify-forum-mention-events.mjs` after changing this boundary.
+### Historical quote content read
+- `ForumQuoteContentReadService` is the single Forum owner for exact historical quote-body resolution. It accepts a target kind/ID, relation revision ID and exact locale; transports never read snapshot tables directly.
+- `resolve_public_storefront_visible` enforces anonymous-read settings, open-topic status, route-channel visibility, inherited category/topic audience and publication proof.
+- `resolve_authenticated_storefront_visible` applies the same storefront status/channel rules with authenticated target and parent Read grants plus audience facts.
+- `resolve_authenticated_owner_visible` uses current owner visibility for authors/moderators, including policy-admitted closed or archived topics and moderated content; deleted targets remain unavailable.
+- PostgreSQL reads use one read-only Repeatable Read transaction; SQLite reads use one transaction. External audience-facts providers are not part of a distributed database snapshot.
+- GraphQL fields: `forumQuoteContent` and `forumQuoteContentOwner`.
+- REST endpoints: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...` and the authenticated owner variant with `/owner`.
+- Leptos Native Server endpoints: `forum/storefront-quote-content` and `forum/storefront-quote-content-owner`; the storefront facade selects exactly one native or GraphQL transport and never falls back after failure.
+- The public REST and GraphQL storefront paths support anonymous and authenticated readers. Authenticated requests still use storefront visibility; owner paths are separate.
+- Missing mapping/publication proof, wrong locale, invalid snapshot, revoked target/parent Read or denied audience return the privacy-safe unavailable result. No current-body or locale fallback is permitted.
+- Runtime verification and storefront UI consumption remain release work.
+
 ### Topic slug rename
 - `TopicService::rename_slug` owns localized slug mutation and is exposed as `renameForumTopicSlug` with `RenameForumTopicSlugGraphqlInput` and `GqlForumTopicSlugRename`.
 - GraphQL requires the enabled Forum module and `forum_topics:update`; tenant authority comes from routed `TenantContext`, and any optional tenant argument must match it. Ownership remains owner-defined, never bypassed by the adapter.

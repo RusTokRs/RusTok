@@ -9,6 +9,31 @@ fn topic_selection_is_available_through_the_public_crate_api() {
     assert_eq!(selection.order, crate::ForumTopicFeedOrder::Top);
 }
 
+
+#[test]
+fn historical_quote_content_contract_is_public_and_exact() {
+    let target_kind = crate::StorefrontForumQuoteTargetKind::Reply;
+    assert_eq!(
+        serde_json::to_value(target_kind).unwrap(),
+        serde_json::json!("REPLY")
+    );
+    let quote = crate::StorefrontForumQuoteContent {
+        target_kind: "reply".into(),
+        target_id: "00000000-0000-0000-0000-000000000001".into(),
+        revision_id: 7,
+        snapshot_id: 11,
+        locale: "en".into(),
+        title: None,
+        content: "{}".into(),
+        content_html: "<p>quoted</p>".into(),
+        content_plain_text: "quoted".into(),
+    };
+    let encoded = serde_json::to_value(quote).unwrap();
+    assert_eq!(encoded["revisionId"], serde_json::json!(7));
+    assert_eq!(encoded["snapshotId"], serde_json::json!(11));
+    assert_eq!(encoded["locale"], serde_json::json!("en"));
+}
+
 #[test]
 fn test_crate_api_compliance() {
     let api_doc = include_str!("../CRATE_API.md");

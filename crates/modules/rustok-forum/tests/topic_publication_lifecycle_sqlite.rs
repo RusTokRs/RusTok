@@ -6,10 +6,12 @@ mod forum_public_settings;
 use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_api::{AuthContext, Permission};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumModule,
     ForumContentTarget, ForumQuoteContentReadService, ForumSettingsProviders,
-    ModerationService, ReplyService, RevisionService, TopicService, UpdateReplyInput,
+    ForumTopicReadOperation, ForumTopicReadTransport, ModerationService, ReplyService,
+    RevisionService, TopicService, UpdateReplyInput, topic_read_audience_port_context,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -652,7 +654,8 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
 async fn historical_quote_read_pins_published_body_and_rechecks_current_access() -> TestResult<()> {
     let (db, events) = setup().await?;
     let tenant = Uuid::new_v4();
-    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let admin_user = Uuid::new_v4();
+    let admin = security(UserRole::Admin, admin_user);
     let author = security(UserRole::Customer, Uuid::new_v4());
     let category_id = category(&db, tenant, admin.clone(), true).await?;
     let topic_id = topic(&db, &events, tenant, admin.clone(), category_id, false).await?;
@@ -695,7 +698,69 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .ok_or("edited quote is unavailable")?.content_plain_text, "New version");
     assert!(reader.resolve_public_storefront_visible(tenant, target, original, "ru", None).await?.is_none());
     assert!(reader.resolve_public_storefront_visible(Uuid::new_v4(), target, original, "en", None).await?.is_none());
-    moderation.hide_reply(tenant, reply.id, topic_id, admin).await?;
+    moderation.hide_reply(tenant, reply.id, topic_id, admin.clone()).await?;
     assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?.is_none());
+
+    // The owner audience policy admits an archived topic only to its author/moderators.
+    let archived_topic_target = ForumContentTarget::topic(topic_id);
+    let archived_topic_revision = revision.current_quote_revision(tenant, archived_topic_target, "en").await?
+        .ok_or("missing topic quote revision")?;
+    moderation.archive_topic(tenant, topic_id, admin).await?;
+    let owner_auth = AuthContext {
+        user_id: admin_user,
+        session_id: Uuid::new_v4(),
+        tenant_id: tenant,
+        permissions: vec![
+            Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_TOPICS_MODERATE,
+        ],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "direct".into(),
+    };
+    let owner_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::NativeServer,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant,
+        &owner_auth,
+        None,
+        "en",
+    )?;
+    let owner = reader.resolve_authenticated_owner_visible(
+        tenant,
+        SecurityContext::from_permission_snapshot(Some(admin_user), &owner_auth.permissions),
+        owner_context,
+        archived_topic_target,
+        archived_topic_revision,
+        "en",
+    ).await?;
+    assert!(owner.is_some(), "authorized moderator can read a quote from an archived topic");
+
+    let other_auth = AuthContext {
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        tenant_id: tenant,
+        permissions: vec![Permission::FORUM_TOPICS_READ],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "direct".into(),
+    };
+    let other_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::NativeServer,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant,
+        &other_auth,
+        None,
+        "en",
+    )?;
+    let denied = reader.resolve_authenticated_owner_visible(
+        tenant,
+        SecurityContext::from_permission_snapshot(Some(other_auth.user_id), &other_auth.permissions),
+        other_context,
+        archived_topic_target,
+        archived_topic_revision,
+        "en",
+    ).await?;
+    assert!(denied.is_none(), "ordinary reader cannot see an archived topic");
     Ok(())
 }

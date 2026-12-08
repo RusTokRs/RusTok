@@ -183,8 +183,8 @@ The host `sys_events` outbox is not a historical source of truth.
 - GraphQL owner query: `forumQuoteContentOwner`.
 - REST storefront read: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...`.
 - REST owner read: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner?locale=...`.
-- Native Rust callers use the public `ForumQuoteContentReadService` methods; no
-  separate native resolver is permitted.
+- Leptos Native Server functions and native Rust callers use the public
+  `ForumQuoteContentReadService` methods; no separate native resolver is permitted.
 - Every surface returns the same exact snapshot and privacy-safe unavailable
   result. Reply reads require both reply and parent-topic Read authority.
 

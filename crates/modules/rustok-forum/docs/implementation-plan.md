@@ -68,8 +68,11 @@ Implementation is in progress (source-ready, verification pending): the
 existing initial PostgreSQL and SQLite schema definitions capture content from
 the first write, with immutable revision mappings and publication evidence. The
 shared historical quote resolver, GraphQL query and REST routes are source-wired.
-The Native Rust API exposes the same `ForumQuoteContentReadService`; no adapter
-may reconstruct content or apply locale fallback. No project database has been
+Leptos Native Server functions now expose storefront and owner reads through the same
+`ForumQuoteContentReadService`; the storefront facade selects exactly one Native or
+GraphQL transport and never falls back after failure. The public REST path supports
+optional authenticated context and channel-module admission. No adapter may
+reconstruct content or apply locale fallback. No project database has been
 deployed, so no forward data migration or historical backfill was added. Missing
 mappings or publication proof fail closed.
 
@@ -88,15 +91,17 @@ are source-wired. Publication guards require capture-time public status or a
 later transition for which the snapshot was the latest localized body, on both
 database backends. The shared quote read owner checks exact mapping and
 publication, current target and parent Read/ownership, audience, storefront channel
-and anonymous settings in a consistent database snapshot. Archived/deleted targets
-fail closed; the authenticated owner path permits closed and authorized moderated
-content. External audience facts are not a distributed database snapshot. Quote
+and anonymous settings in a consistent database snapshot. Deleted targets fail closed;
+public storefront reads require an open topic, while the authenticated owner path
+retains canonical author/moderator visibility for closed, pending and archived topics
+and authorized moderated content. External audience facts are not a distributed database snapshot. Quote
 writes reuse the immutable publication admission helper. SQLite source regressions now cover exact snapshot admission, automatic
 content-revision copying of user/audience mentions and quote links, and unchanged
 mention-event counts. The GraphQL SDL test checks both quote-content fields.
 The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
-Native adapter authorization tests remain open. Compilation and tests were not
-run.
+Native adapter authorization tests remain open. The SQLite lifecycle regression now
+covers archived-topic owner access versus an ordinary reader. Compilation and tests
+were not run.
 
 ## Notification recipient Read authority — 2026-12-08
 
