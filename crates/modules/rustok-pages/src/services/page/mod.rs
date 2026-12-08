@@ -82,7 +82,7 @@ pub use inline_edit_runtime::{
     PAGES_INLINE_EDIT_HMAC_KEY_ID_ENV, page_inline_edit_keyring_from_environment,
 };
 pub use lifecycle::PAGE_BUILDER_REVIEWED_PUBLISH_REQUIRED;
-pub(crate) use read::PublishedPageCursor;
+pub(crate) use read::{PageSeoMetadata, PublishedPageCursor};
 pub use route::{
     PAGE_ROUTE_NOT_FOUND, PAGE_ROUTE_RESOLUTION_CONFLICT, PageRouteDescriptor,
     PageRouteDisposition, PageRouteResolution, PageRouteService,

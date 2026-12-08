@@ -13,8 +13,9 @@ use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_page_builder::PageBuilderReviewedPublishRuntime;
 use rustok_seo_targets::{
-    SeoLoadedTargetRecord, SeoSitemapCandidateRecord, SeoTargetLoadRequest, SeoTargetLoadScope,
-    SeoTargetProvider, SeoTargetRuntimeContext, SeoTargetSitemapRequest,
+    SeoLoadedTargetRecord, SeoSitemapCandidateRecord, SeoTargetBulkPageRequest,
+    SeoTargetLoadRequest, SeoTargetLoadScope, SeoTargetProvider, SeoTargetRuntimeContext,
+    SeoTargetSitemapRequest,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
@@ -221,6 +222,61 @@ async fn the_sitemap_lists_a_page_with_its_landing_image_and_omits_a_page_withou
         .exec(&fixture.db)
         .await?;
     assert!(sitemap(&fixture).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn seo_reads_do_not_depend_on_the_working_document() -> TestResult<()> {
+    let fixture = reviewed_published_page_on(None, None).await?;
+    let body = page_body::Entity::find_by_id(fixture.body_id)
+        .one(&fixture.db)
+        .await?
+        .ok_or("working page body is missing")?;
+    let mut broken: page_body::ActiveModel = body.into();
+    // Simulate unreadable editor state without changing the immutable published landing.
+    broken.content = Set("not JSON".into());
+    broken.update(&fixture.db).await?;
+
+    for scope in [
+        SeoTargetLoadScope::PublicRoute,
+        SeoTargetLoadScope::Authoring,
+    ] {
+        let record = load(&fixture, scope, None)
+            .await?
+            .ok_or("SEO record missing")?;
+        assert_eq!(record.title, PAGE_TITLE);
+        assert_eq!(record.open_graph.images[0].url, PUBLISHED_IMAGE);
+    }
+    let candidates = sitemap(&fixture).await?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].target_id, fixture.page_id);
+    assert_eq!(candidates[0].images[0].url, PUBLISHED_IMAGE);
+
+    let runtime = SeoTargetRuntimeContext {
+        runtime_extensions: Default::default(),
+        db: fixture.db.clone(),
+        event_bus: fixture.event_bus.clone(),
+        static_settings_reader: None,
+    };
+    let bulk = PagesSeoTargetProvider
+        .list_bulk_summaries_page(
+            &runtime,
+            SeoTargetBulkPageRequest {
+                tenant_id: fixture.tenant_id,
+                default_locale: "en",
+                locale: "fr",
+                after: None,
+                limit: 1,
+            },
+        )
+        .await
+        .map_err(|error| std::io::Error::other(format!("SEO bulk read failed: {error:#}")))?;
+    assert_eq!(bulk.items.len(), 1);
+    assert_eq!(bulk.items[0].target_id, fixture.page_id);
+    assert_eq!(bulk.items[0].label, PAGE_TITLE);
+    assert_eq!(bulk.items[0].effective_locale, "en");
+    assert_eq!(bulk.items[0].route, "/en/modules/pages?slug=shop");
+    assert!(bulk.next_cursor.is_none());
     Ok(())
 }
 

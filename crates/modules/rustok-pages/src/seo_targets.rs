@@ -13,11 +13,8 @@ use rustok_seo_targets::{
 use url::Url;
 
 use crate::search_projection::strip_html_tags;
-use crate::services::page::page_route_path;
-use crate::{
-    PageBuilderArtifactService, PageListItem, PageResponse, PageService, PageTranslationResponse,
-    PagesError,
-};
+use crate::services::page::{PageSeoMetadata, page_route_path};
+use crate::{PageBuilderArtifactService, PageService, PageTranslationResponse};
 
 const BULK_FETCH_SIZE: u64 = 48;
 
@@ -49,15 +46,15 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         request: SeoTargetLoadRequest<'_>,
     ) -> AnyResult<Option<SeoLoadedTargetRecord>> {
         let service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
-        let page = load_page_if_present(
-            &service,
-            request.tenant_id,
-            request.target_id,
-            request.locale,
-            request.default_locale,
-        )
-        .await
-        .map_err(SeoTargetError::provider)?;
+        let page = service
+            .seo_metadata_by_id(
+                request.tenant_id,
+                request.target_id,
+                request.locale,
+                request.default_locale,
+            )
+            .await
+            .map_err(SeoTargetError::provider)?;
         let Some(page) = page else {
             return Ok(None);
         };
@@ -73,7 +70,6 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
             runtime,
             request.tenant_id,
             &page,
-            request.locale,
             request.default_locale,
             landing_channel(
                 request.scope,
@@ -81,14 +77,9 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
                 request.channel_slug,
             ),
         )
-        .await
-        .map_err(SeoTargetError::provider)?;
+        .await?;
 
-        Ok(Some(map_page_response(
-            page,
-            request.locale,
-            landing_markup.as_deref(),
-        )))
+        Ok(Some(map_page_metadata(&page, landing_markup.as_deref())))
     }
 
     async fn resolve_route(
@@ -128,26 +119,29 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
             .scan_published_pages(
                 request.tenant_id,
                 request.locale,
+                request.default_locale,
                 request.after,
                 request.limit,
             )
             .await
             .map_err(SeoTargetError::provider)?;
 
-        let mut summaries = Vec::with_capacity(items.len());
-        for item in items {
-            if let Some(summary) = load_page_summary(
-                &service,
-                request.tenant_id,
-                request.locale,
-                request.default_locale,
-                item,
-            )
-            .await?
-            {
-                summaries.push(summary);
-            }
-        }
+        let summaries = items
+            .iter()
+            .map(|page| {
+                let translation = seo_translation(page);
+                SeoBulkSummaryRecord {
+                    target_kind: self.slug(),
+                    target_id: page.id,
+                    label: seo_title(translation),
+                    route: page_route_for_slug(
+                        &page.effective_locale,
+                        translation.and_then(|item| item.slug.as_deref()),
+                    ),
+                    effective_locale: page.effective_locale.clone(),
+                }
+            })
+            .collect();
         Ok(SeoBulkSummaryPage {
             items: summaries,
             next_cursor,
@@ -177,10 +171,9 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
             for item in items {
                 if let Some(candidate) = load_page_sitemap_candidate(
                     runtime,
-                    &service,
                     request.tenant_id,
                     request.default_locale,
-                    item,
+                    &item,
                 )
                 .await?
                 {
@@ -198,81 +191,22 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
     }
 }
 
-/// Loads a page for SEO. A missing page is `None`; every other error propagates.
-async fn load_page_if_present(
-    service: &PageService,
-    tenant_id: uuid::Uuid,
-    page_id: uuid::Uuid,
-    locale: &str,
-    default_locale: &str,
-) -> AnyResult<Option<PageResponse>> {
-    match service
-        .get_with_locale_fallback(
-            tenant_id,
-            SecurityContext::system(),
-            page_id,
-            locale,
-            Some(default_locale),
-        )
-        .await
-    {
-        Ok(page) => Ok(Some(page)),
-        Err(PagesError::PageNotFound(_)) => Ok(None),
-        Err(error) => Err(SeoTargetError::provider(error)),
-    }
-}
-
-async fn load_page_summary(
-    service: &PageService,
-    tenant_id: uuid::Uuid,
-    locale: &str,
-    default_locale: &str,
-    item: PageListItem,
-) -> AnyResult<Option<SeoBulkSummaryRecord>> {
-    let page = load_page_if_present(service, tenant_id, item.id, locale, default_locale).await?;
-    let Some(page) = page else {
-        return Ok(None);
-    };
-    // A bulk summary carries the label and the route only; neither depends on page content.
-    let mapped = map_page_response(page, locale, None);
-    Ok(Some(SeoBulkSummaryRecord {
-        target_kind: mapped.target_kind,
-        target_id: mapped.target_id,
-        effective_locale: mapped.effective_locale,
-        label: mapped.title,
-        route: mapped.canonical_route,
-    }))
-}
-
 async fn load_page_sitemap_candidate(
     runtime: &SeoTargetRuntimeContext,
-    service: &PageService,
     tenant_id: uuid::Uuid,
     default_locale: &str,
-    item: PageListItem,
+    page: &PageSeoMetadata,
 ) -> AnyResult<Option<SeoSitemapCandidateRecord>> {
-    let page =
-        load_page_if_present(service, tenant_id, item.id, default_locale, default_locale).await?;
-    let Some(page) = page else {
-        return Ok(None);
-    };
     // Sitemap candidates come from `scan_public_published_pages`: pages without a channel
     // restriction, so the landing is the one a visitor without a channel gets.
-    let landing_markup = load_published_landing_markup(
-        runtime,
-        tenant_id,
-        &page,
-        default_locale,
-        default_locale,
-        None,
-    )
-    .await?;
+    let landing_markup =
+        load_published_landing_markup(runtime, tenant_id, page, default_locale, None).await?;
     // A published page without a published landing has no storefront route. Listing its URL
     // would send crawlers to "not found".
     let Some(landing_markup) = landing_markup else {
         return Ok(None);
     };
-    let mapped = map_page_response(page, default_locale, Some(landing_markup.as_str()));
+    let mapped = map_page_metadata(page, Some(landing_markup.as_str()));
     Ok(Some(SeoSitemapCandidateRecord {
         target_kind: mapped.target_kind,
         target_id: mapped.target_id,
@@ -316,21 +250,15 @@ fn landing_channel<'a>(
 async fn load_published_landing_markup(
     runtime: &SeoTargetRuntimeContext,
     tenant_id: uuid::Uuid,
-    page: &PageResponse,
-    requested_locale: &str,
+    page: &PageSeoMetadata,
     default_locale: &str,
     channel_slug: Option<&str>,
 ) -> AnyResult<Option<String>> {
-    let locale = page
-        .effective_locale
-        .as_deref()
-        .or(page.requested_locale.as_deref())
-        .unwrap_or(requested_locale);
     let landing = PageBuilderArtifactService::new(runtime.db.clone())
         .load_public_bound_artifact_with_fallback(
             tenant_id,
             page.id,
-            locale,
+            &page.effective_locale,
             Some(default_locale),
             channel_slug,
         )
@@ -339,47 +267,52 @@ async fn load_published_landing_markup(
     Ok(landing.map(|landing| landing.body_html))
 }
 
-/// Maps a page to its SEO record. `landing_markup` is the body markup of the published landing
-/// (see [`load_published_landing_markup`]); without it the record has no content-derived
-/// description and no image. Nothing here reads `page.body`.
-fn map_page_response(
-    page: PageResponse,
-    requested_locale: &str,
+fn seo_translation(page: &PageSeoMetadata) -> Option<&PageTranslationResponse> {
+    page.translation
+        .as_ref()
+        .or_else(|| page.translations.first())
+}
+
+fn seo_title(translation: Option<&PageTranslationResponse>) -> String {
+    translation
+        .and_then(|item| item.meta_title.as_ref().or(item.title.as_ref()))
+        .cloned()
+        .unwrap_or_else(|| "Untitled page".to_string())
+}
+
+/// Build the SEO record using metadata and, for content-derived values, the published landing.
+fn map_page_metadata(
+    page: &PageSeoMetadata,
     landing_markup: Option<&str>,
 ) -> SeoLoadedTargetRecord {
-    let effective_locale = page
-        .effective_locale
-        .clone()
-        .or_else(|| page.requested_locale.clone())
-        .unwrap_or_else(|| requested_locale.to_string());
-    let translation = page
-        .translation
-        .clone()
-        .or_else(|| page.translations.first().cloned())
-        .unwrap_or_else(fallback_page_translation);
-    let title = translation
-        .meta_title
-        .clone()
-        .or_else(|| translation.title.clone())
-        .unwrap_or_else(|| "Untitled page".to_string());
+    let effective_locale = &page.effective_locale;
+    let translation = seo_translation(page);
+    let title = seo_title(translation);
     let description = translation
-        .meta_description
-        .clone()
+        .and_then(|item| item.meta_description.clone())
         .or_else(|| {
             landing_markup.and_then(|markup| summarize_text(strip_html_tags(markup).as_str()))
         })
-        .or_else(|| translation.title.as_deref().and_then(summarize_text));
+        .or_else(|| {
+            translation
+                .and_then(|item| item.title.as_deref())
+                .and_then(summarize_text)
+        })
+        .or_else(|| translation.is_none().then(|| title.clone()));
     let primary_image =
         landing_markup.and_then(|markup| landing_primary_image(markup, title.as_str()));
     let open_graph_images = primary_image.clone().into_iter().collect::<Vec<_>>();
-    let canonical_route = page_route_for_slug(&effective_locale, translation.slug.as_deref());
-    let structured_name = translation.title.clone().unwrap_or_else(|| title.clone());
+    let slug = translation.and_then(|item| item.slug.as_deref());
+    let canonical_route = page_route_for_slug(effective_locale, slug);
+    let structured_name = translation
+        .and_then(|item| item.title.as_deref())
+        .unwrap_or(&title);
     let mut template_fields = SeoTemplateFieldMap::default();
     template_fields.insert("title", title.clone());
     template_fields.insert("description", description.clone().unwrap_or_default());
     template_fields.insert("locale", effective_locale.clone());
     template_fields.insert("route", canonical_route.clone());
-    if let Some(slug) = translation.slug.as_deref() {
+    if let Some(slug) = slug {
         template_fields.insert("slug", slug);
     }
     populate_image_template_fields(&mut template_fields, open_graph_images.as_slice());
@@ -391,7 +324,7 @@ fn map_page_response(
     SeoLoadedTargetRecord {
         target_kind,
         target_id: page.id,
-        requested_locale: page.requested_locale.clone(),
+        requested_locale: Some(page.requested_locale.clone()),
         effective_locale: effective_locale.clone(),
         title: title.clone(),
         description: description.clone(),
@@ -416,7 +349,7 @@ fn map_page_response(
             images: open_graph_images,
         },
         structured_data: schema::web_page_with_image(
-            structured_name.as_str(),
+            structured_name,
             description.as_deref(),
             primary_image.as_ref(),
             effective_locale.as_str(),
@@ -554,16 +487,6 @@ fn normalize_image_text(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-}
-
-fn fallback_page_translation() -> PageTranslationResponse {
-    PageTranslationResponse {
-        locale: "en".to_string(),
-        title: Some("Untitled page".to_string()),
-        slug: None,
-        meta_title: None,
-        meta_description: None,
-    }
 }
 
 fn page_route_for_slug(locale: &str, slug: Option<&str>) -> String {

@@ -55,8 +55,10 @@ channel visibility and deterministic published artifacts.
   effective locale. Write commands answer with the caller's read, so the same
   rule applies to their responses. The Leptos admin opens the editor only when
   the field is `true`.
-- SEO values that describe page content (the fallback description, the primary
-  image) are derived from the published landing, never from the page body.
+- SEO target, bulk, and sitemap reads project metadata without loading editor
+  documents, drafts, or the site symbol catalog. Bulk and sitemap batches resolve
+  metadata in one owner snapshot rather than re-reading each page. The fallback
+  description and primary image still come from the current published landing.
 - The search document of a page carries the text of the landing bound to the
   page locale. A published page without a bound landing has no search document
   and no sitemap entry.

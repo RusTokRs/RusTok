@@ -104,7 +104,8 @@ const pagesSeo = read('crates/modules/rustok-pages/src/seo_targets.rs');
 const productSeo = read('crates/modules/rustok-product/src/seo_targets.rs');
 requireText(pagesSeo, 'scan_public_published_pages(', 'pages sitemap keyset');
 forbidText(pagesSeo, 'list_public_visible(', 'pages sitemap offset');
-requireText(read('crates/modules/rustok-pages/src/services/page/read.rs'),
+const pagesRead = read('crates/modules/rustok-pages/src/services/page/read.rs');
+requireText(pagesRead,
   'apply_public_page_channel_filter(select, tenant_id, None)', 'pages public scan channel scope');
 requireText(productSeo, 'scan_published_product_ids(request.tenant_id, None, after, BULK_FETCH_SIZE)',
   'product sitemap keyset');
@@ -114,7 +115,14 @@ forbidText(productSeo, 'list_published_products_with_locale_fallback(', 'product
 for (const [source, label] of [[pagesSeo, 'pages'], [productSeo, 'product']]) {
   forbidText(source, '.ok();', `${label} provider silent error`);
 }
-requireText(pagesSeo, 'Err(PagesError::PageNotFound(_)) => Ok(None),', 'pages not-found only');
+requireText(pagesSeo, '.seo_metadata_by_id(', 'pages lean SEO projection load');
+forbidText(pagesSeo, '.get_with_locale_fallback(', 'pages SEO must not load authoring documents');
+const pagesProjection = pagesRead.split('async fn seo_metadata_by_id(')[1]
+  ?.split('pub(crate) async fn scan_published_pages(')[0] ?? '';
+requireText(pagesProjection, 'page::Entity::find_by_id(page_id)', 'pages SEO looks up the owner row');
+requireText(pagesProjection, '.one(&snapshot)\n            .await?;', 'pages SEO lookup errors propagate');
+requireText(pagesProjection, 'if let Some(page) = page', 'pages SEO maps only absent rows to None');
+requireText(pagesProjection, '} else {\n            None\n        };', 'pages SEO absent-row result');
 // The lean SEO projection reads the product row directly: absence maps to `Ok(None)`
 // at the `find_by_id` boundary, so the detail-projection not-found translation is no
 // longer part of the product SEO path.

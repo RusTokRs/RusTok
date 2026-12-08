@@ -14,7 +14,9 @@ use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_content::entities::node::ContentStatus;
 use rustok_core::SecurityContext;
 
-use crate::dto::{ListPagesFilter, PageBodyState, PageListItem, PageResponse};
+use crate::dto::{
+    ListPagesFilter, PageBodyState, PageListItem, PageResponse, PageTranslationResponse,
+};
 use crate::entities::{
     page, page_body, page_body_draft, page_channel_visibility, page_translation,
 };
@@ -52,6 +54,38 @@ fn validate_page_read(
         normalize_locale(locale)?,
         fallback_locale.map(normalize_locale).transpose()?,
     ))
+}
+
+/// Metadata needed by the registered SEO provider. It cannot carry editor source.
+pub(crate) struct PageSeoMetadata {
+    pub(crate) id: Uuid,
+    pub(crate) status: ContentStatus,
+    pub(crate) requested_locale: String,
+    pub(crate) effective_locale: String,
+    pub(crate) translation: Option<PageTranslationResponse>,
+    pub(crate) translations: Vec<PageTranslationResponse>,
+    pub(crate) channel_slugs: Vec<String>,
+}
+
+impl PageSeoMetadata {
+    fn from_page(
+        page: page::Model,
+        translations: &[page_translation::Model],
+        channel_slugs: Vec<String>,
+        locale: &str,
+        fallback_locale: Option<&str>,
+    ) -> PagesResult<Self> {
+        let resolved = resolve_translation_record(translations, locale, fallback_locale);
+        Ok(Self {
+            id: page.id,
+            status: storage_to_status(&page.status)?,
+            requested_locale: locale.to_owned(),
+            effective_locale: resolved.effective_locale,
+            translation: resolved.translation.map(page_translation_response),
+            translations: translations.iter().map(page_translation_response).collect(),
+            channel_slugs,
+        })
+    }
 }
 
 impl PageService {
@@ -615,6 +649,38 @@ impl PageService {
         Ok(items)
     }
 
+    /// Internal SEO read: metadata and channels only, independently of authoring state.
+    pub(crate) async fn seo_metadata_by_id(
+        &self,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        locale: &str,
+        fallback_locale: &str,
+    ) -> PagesResult<Option<PageSeoMetadata>> {
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = normalize_locale(fallback_locale)?;
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
+        let page = page::Entity::find_by_id(page_id)
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .one(&snapshot)
+            .await?;
+        let result = if let Some(page) = page {
+            let translations = Self::load_translations(&snapshot, tenant_id, page_id).await?;
+            let channels = Self::load_channel_slugs(&snapshot, tenant_id, page_id).await?;
+            Some(PageSeoMetadata::from_page(
+                page,
+                &translations,
+                channels,
+                &locale,
+                Some(&fallback_locale),
+            )?)
+        } else {
+            None
+        };
+        snapshot.commit().await?;
+        Ok(result)
+    }
+
     /// Keyset scan of published pages ordered `updated_at DESC, id DESC`, for batch
     /// readers (SEO bulk). `after` is the opaque cursor from the previous page; the
     /// returned cursor is `None` when the scan is finished.
@@ -622,10 +688,11 @@ impl PageService {
         &self,
         tenant_id: Uuid,
         locale: &str,
+        fallback_locale: &str,
         after: Option<&str>,
         limit: u64,
-    ) -> PagesResult<(Vec<PageListItem>, Option<String>)> {
-        self.scan_published_pages_inner(tenant_id, locale, after, limit, false)
+    ) -> PagesResult<(Vec<PageSeoMetadata>, Option<String>)> {
+        self.scan_published_pages_inner(tenant_id, locale, fallback_locale, after, limit, false)
             .await
     }
 
@@ -638,8 +705,8 @@ impl PageService {
         locale: &str,
         after: Option<&str>,
         limit: u64,
-    ) -> PagesResult<(Vec<PageListItem>, Option<String>)> {
-        self.scan_published_pages_inner(tenant_id, locale, after, limit, true)
+    ) -> PagesResult<(Vec<PageSeoMetadata>, Option<String>)> {
+        self.scan_published_pages_inner(tenant_id, locale, locale, after, limit, true)
             .await
     }
 
@@ -647,10 +714,13 @@ impl PageService {
         &self,
         tenant_id: Uuid,
         locale: &str,
+        fallback_locale: &str,
         after: Option<&str>,
         limit: u64,
         public_only: bool,
-    ) -> PagesResult<(Vec<PageListItem>, Option<String>)> {
+    ) -> PagesResult<(Vec<PageSeoMetadata>, Option<String>)> {
+        let locale = normalize_locale(locale)?;
+        let fallback_locale = normalize_locale(fallback_locale)?;
         let limit = normalize_page_list_size(limit);
         let mut select = page::Entity::find()
             .filter(page::Column::TenantId.eq(tenant_id))
@@ -687,7 +757,23 @@ impl PageService {
         } else {
             None
         };
-        let items = Self::page_list_items(&snapshot, tenant_id, pages, locale, None).await?;
+        let page_ids: Vec<_> = pages.iter().map(|page| page.id).collect();
+        let mut translations = Self::load_translations_map(&snapshot, tenant_id, &page_ids).await?;
+        let mut channels = Self::load_channel_slugs_map(&snapshot, tenant_id, &page_ids).await?;
+        let items = pages
+            .into_iter()
+            .map(|page| {
+                let page_translations = translations.remove(&page.id).unwrap_or_default();
+                let page_channels = channels.remove(&page.id).unwrap_or_default();
+                PageSeoMetadata::from_page(
+                    page,
+                    &page_translations,
+                    page_channels,
+                    &locale,
+                    Some(&fallback_locale),
+                )
+            })
+            .collect::<PagesResult<Vec<_>>>()?;
         snapshot.commit().await?;
         Ok((items, next_cursor))
     }
