@@ -502,7 +502,10 @@ wrappers. Each one has an owner decision or a follow-up task in
 - `pre_moderation_enabled = true` holds every new topic and reply as `Pending` until a moderator approves it. The
   per-category `moderated` flag still holds replies only, as before. A topic in `Pending` accepts no replies
   (`FORUM_TOPIC_AWAITING_MODERATION`). A pending topic or reply is visible only to its author and to viewers with the
-  moderation scope `All`, on every owner read and list. Storefront reads and storefront search return only `Open` topics
+  moderation scope `All`, on every owner read and list. Authorized owner replies retain their localized body;
+  other readers receive not-found or an omitted row, never a successful empty-body placeholder. A selected
+  audience read rejects a hydrated reply whose parent, author or status changed after admission.
+  Storefront reads and storefront search return only `Open` topics
   and `Approved` replies, so held content is excluded there. Moderators approve a pending topic with the reopen
   transition (`Pending` to `Open`, requires `ForumTopics:Moderate`) and reject it with the archive transition
   (`Pending` to `Archived`). A pending topic cannot be promoted to a Blog post. The creation

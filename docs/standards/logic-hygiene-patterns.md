@@ -151,6 +151,21 @@ automatic diagnostic or requires evidence from the owner.
 - **Evidence:** [Forum Search eligibility owner and regressions](../../crates/modules/rustok-forum/src/services/search_result_eligibility.rs).
   Regression tests authored, not executed.
 
+### P-FORUM-REPLY-ADMITTED-BODY — Do not replace authorized content with an invalid placeholder
+
+- **Category / dimensions:** authorization; branch completeness, response parity and mutation outcome.
+- **Failure:** unconditional non-approved reply redaction erased the body even for admitted authors and
+  moderators. The facade then rejected the empty localized document after a create/edit had committed;
+  full owner lists also failed while preview lists retained the authorized text.
+- **Correction:** enforce the existing non-public owner admission on the exact reply row before loading
+  and projecting content. Return not-found for unauthorized selected reads; retain the real body for
+  admitted readers. Reject a selected audience response when its parent, author or status differs
+  from the row admitted before hydration.
+- **Detection:** `rg -n 'ensure_reply_readable|reply_owner_read_condition|matches_authorized_reply' crates/modules/rustok-forum/src/services`.
+- **Evidence:** [reply owner](../../crates/modules/rustok-forum/src/services/reply.rs),
+  [premoderation regression](../../crates/modules/rustok-forum/tests/posting_limits_sqlite.rs).
+  Regression extended, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

@@ -91,9 +91,14 @@ impl ForumReplyAudienceReadService {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
 
-        self.reply_service
+        let response = self
+            .reply_service
             .get_with_locale_fallback(tenant_id, security, reply_id, &locale, fallback_locale)
-            .await
+            .await?;
+        if !matches_authorized_reply(&reply, &response) {
+            return Err(ForumError::ReplyNotFound(reply_id));
+        }
+        Ok(response)
     }
 
     /// Exact anonymous public read for one reply. Typed status and parent-topic
@@ -140,7 +145,8 @@ impl ForumReplyAudienceReadService {
             .get_with_locale_fallback(tenant_id, security, reply_id, locale, fallback_locale)
             .await
         {
-            Ok(reply) => Ok(Some(reply)),
+            Ok(response) if matches_authorized_reply(&reply, &response) => Ok(Some(response)),
+            Ok(_) => Ok(None),
             Err(ForumError::ReplyNotFound(_)) => Ok(None),
             Err(error) => Err(error),
         }
@@ -188,7 +194,8 @@ impl ForumReplyAudienceReadService {
             .get_with_locale_fallback(tenant_id, security, reply_id, &locale, fallback_locale)
             .await
         {
-            Ok(reply) => Ok(Some(reply)),
+            Ok(response) if matches_authorized_reply(&reply, &response) => Ok(Some(response)),
+            Ok(_) => Ok(None),
             Err(ForumError::ReplyNotFound(_)) => Ok(None),
             Err(error) => Err(error),
         }
@@ -345,6 +352,18 @@ impl ForumReplyAudienceReadService {
             Err(ForumError::TopicNotFound(topic_id))
         }
     }
+}
+
+// The facade reloads the row while hydrating the response. A concurrent move
+// or moderation transition must not reuse admission for the previous row.
+fn matches_authorized_reply(
+    authorized: &crate::entities::forum_reply::Model,
+    response: &ReplyResponse,
+) -> bool {
+    response.id == authorized.id
+        && response.topic_id == authorized.topic_id
+        && response.author_id == authorized.author_id
+        && response.status == authorized.status.to_string()
 }
 
 fn required_context_locale(context: &PortContext) -> ForumResult<String> {

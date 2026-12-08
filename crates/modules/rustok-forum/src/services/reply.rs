@@ -24,7 +24,7 @@ use crate::entities::{forum_reply, forum_reply_body, forum_solution};
 use crate::error::{ForumError, ForumResult};
 use crate::richtext::project_stored_discussion;
 use crate::services::engagement_mode::ForumSettingsProviders;
-use crate::services::pending_visibility::reply_owner_read_condition;
+use crate::services::pending_visibility::{can_read_non_public, reply_owner_read_condition};
 use crate::services::rbac::{enforce_owned_scope, enforce_scope};
 use crate::services::topic_engagement_guard::{TopicEngagementKind, enforce_topic_engagement};
 use crate::services::vote::{VoteService, VoteSummary};
@@ -75,6 +75,7 @@ impl ReplyService {
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         let reply = self.find_reply(tenant_id, reply_id).await?;
+        ensure_reply_readable(&reply, &security)?;
         let bodies = self.load_bodies(tenant_id, reply_id).await?;
         let solution_reply_id = self
             .load_solution_reply_id_for_topic(tenant_id, reply.topic_id)
@@ -90,6 +91,7 @@ impl ReplyService {
             solution_reply_id,
             &locale,
             fallback_locale.as_deref(),
+            &security,
         )
     }
 
@@ -129,6 +131,7 @@ impl ReplyService {
         let items = replies
             .into_iter()
             .map(|reply| {
+                ensure_reply_readable(&reply, &security)?;
                 let bodies = bodies_map.get(&reply.id).cloned().unwrap_or_default();
                 let resolved = resolve_reply_body(&bodies, &locale, fallback_locale.as_deref());
                 let body = resolved.item.ok_or_else(|| {
@@ -210,6 +213,7 @@ impl ReplyService {
                     solution_reply_id,
                     &locale,
                     fallback_locale.as_deref(),
+                    &security,
                 )
             })
             .collect::<ForumResult<Vec<_>>>()?;
@@ -446,14 +450,14 @@ fn to_reply_response(
     solution_reply_id: Option<Uuid>,
     locale: &str,
     fallback_locale: Option<&str>,
+    security: &SecurityContext,
 ) -> ForumResult<ReplyResponse> {
+    ensure_reply_readable(&reply, security)?;
     let resolved = resolve_reply_body(&bodies, locale, fallback_locale);
     let body = resolved
         .item
         .ok_or_else(|| ForumError::Validation("Forum reply body is unavailable".to_string()))?;
     let content = project_stored_discussion(&body.body)?;
-    let (content, content_plain_text) =
-        redact_non_public_reply_content(reply.status, content.view, content.plain_text);
 
     Ok(ReplyResponse {
         id: reply.id,
@@ -463,8 +467,8 @@ fn to_reply_response(
         available_locales: available_locales_from(&bodies, |body| body.locale.as_str()),
         topic_id: reply.topic_id,
         author_id: reply.author_id,
-        content,
-        content_plain_text,
+        content: content.view,
+        content_plain_text: content.plain_text,
         status: reply.status.to_string(),
         is_deleted: reply.status == ReplyStatus::Deleted,
         vote_score: vote_summary.score,
@@ -481,27 +485,19 @@ fn normalize_locale(locale: &str) -> ForumResult<String> {
         .ok_or_else(|| ForumError::Validation("Invalid locale".to_string()))
 }
 
-/// Library-level redaction for reply content returned outside its visibility
-/// guard: a non-`Approved` reply yields no stored body. Query-level filters
-/// and per-item checks already keep non-public replies away from readers
-/// without moderation scope; this guard additionally protects responses whose
-/// status changed between read and response composition and any future owner
-/// read path that forgets the status gate.
-fn redact_non_public_reply_content(
-    status: ReplyStatus,
-    view: rustok_api::RichTextView,
-    plain_text: String,
-) -> (rustok_api::RichTextView, String) {
-    if status == ReplyStatus::Approved {
-        return (view, plain_text);
+/// Authorize the exact owner row rather than manufacturing an empty body for
+/// non-public content. Authorized authors and moderators need its real text;
+/// other readers must not receive the row or any of its localized content.
+fn ensure_reply_readable(
+    reply: &forum_reply::Model,
+    security: &SecurityContext,
+) -> ForumResult<()> {
+    if reply.status != ReplyStatus::Approved
+        && !can_read_non_public(security, Resource::ForumReplies, reply.author_id)
+    {
+        return Err(ForumError::ReplyNotFound(reply.id));
     }
-    (
-        rustok_api::RichTextView {
-            document: rustok_api::RichTextDocument::empty(),
-            html: String::new(),
-        },
-        String::new(),
-    )
+    Ok(())
 }
 
 fn resolve_reply_body<'a>(

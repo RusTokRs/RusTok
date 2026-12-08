@@ -86,6 +86,11 @@ This is ordinary scoped remediation, not advancement of an audit ledger.
   UUID interpolation that matches no SQLite BLOB rows. The shared repair regression
   includes a real deleted thread, repeated repair, unchanged content/history and
   rejection of subsequent tombstone mutation on SQLite and PostgreSQL.
+- Owner reply hydration now preserves non-public bodies for the admitted author or
+  moderation-All reader, rejects unauthorized selected rows before loading bodies,
+  and rejects a selected audience response with a changed parent/author/status.
+  The existing SQLite pre-moderation regression covers write acknowledgement,
+  selected reads, full lists and publication. Source regression authored, unrun.
 - Slug rename uses the configured GraphQL runtime owner and transactional lifecycle /
   edit-window admission. Standalone quote commands recheck source/parent state and
   the window under the write fence; ordinary content commands recheck the window too.

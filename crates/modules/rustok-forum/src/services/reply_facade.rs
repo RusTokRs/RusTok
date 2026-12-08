@@ -231,6 +231,9 @@ impl ReplyService {
             .inner
             .get_with_locale_fallback(tenant_id, security, reply_id, locale, fallback_locale)
             .await?;
+        if response.topic_id != reply.topic_id {
+            return Err(ForumError::ReplyNotFound(reply_id));
+        }
         require_localized_reply_response(response)
     }
 

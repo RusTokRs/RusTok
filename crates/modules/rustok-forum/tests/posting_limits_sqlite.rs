@@ -1200,10 +1200,11 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
     )
     .await;
 
+    let author = author_security(Uuid::new_v4());
     let reply = replies
         .create(
             tenant_id,
-            author_security(Uuid::new_v4()),
+            author.clone(),
             topic.id,
             CreateReplyInput {
                 locale: "en".to_string(),
@@ -1219,6 +1220,43 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
         "a reply under tenant pre-moderation must be held"
     );
 
+    assert_eq!(reply.status, "pending");
+    assert_eq!(reply.content_plain_text, "Held");
+    let filter = ListRepliesFilter {
+        locale: Some("en".into()),
+        after: None,
+        per_page: 20,
+    };
+    for reader in [author.clone(), admin.clone()] {
+        let selected = replies
+            .get(tenant_id, reader.clone(), reply.id, "en")
+            .await
+            .expect("authorized reader must see the held reply body");
+        assert_eq!(selected.content_plain_text, "Held");
+        let page = replies
+            .list_response_for_topic_with_locale_fallback(
+                tenant_id, reader, topic.id, filter.clone(), None,
+            )
+            .await
+            .expect("held reply must not break owner list hydration");
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].content_plain_text, "Held");
+    }
+    let outsider = author_security(Uuid::new_v4());
+    for reader in [outsider, SecurityContext::public_read()] {
+        assert!(matches!(
+            replies.get(tenant_id, reader.clone(), reply.id, "en").await,
+            Err(ForumError::ReplyNotFound(id)) if id == reply.id
+        ));
+        let page = replies
+            .list_response_for_topic_with_locale_fallback(
+                tenant_id, reader, topic.id, filter.clone(), None,
+            )
+            .await
+            .expect("unauthorized held reply must be omitted, not redacted");
+        assert!(page.items.is_empty());
+    }
+
     ModerationService::new(db.clone(), event_bus.clone())
         .approve_reply(tenant_id, reply.id, topic.id, admin)
         .await
@@ -1227,6 +1265,11 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
         stored_reply_status(&db, reply.id).await,
         ReplyStatus::Approved
     );
+    let published = replies
+        .get(tenant_id, SecurityContext::public_read(), reply.id, "en")
+        .await
+        .expect("approved reply must be readable publicly");
+    assert_eq!(published.content_plain_text, "Held");
 }
 
 async fn stored_topic_status(db: &DatabaseConnection, topic_id: Uuid) -> TopicStatus {
