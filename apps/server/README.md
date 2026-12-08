@@ -10,7 +10,10 @@ RBAC generation-watchdog pre-migration diagnostics distinguish the
 RBAC generation table from unrelated missing relations. Shutdown
 interrupts pending watchdog admission, and multi-stage module
 transition/artifact maintenance stops before entering additional
-independent durable operations.
+independent durable operations. On graceful artifact-maintenance exit, the
+owner closes local published-key CAS admission and records a drain-bound
+shutdown acknowledgement only when a current drain and settled effects
+permit it. This is not a process-exit or provider-quiescence certificate.
 
 
 Cache listener startup for Channel/RBAC invalidation, tenant generation,

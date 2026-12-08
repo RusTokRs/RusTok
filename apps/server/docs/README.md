@@ -872,6 +872,14 @@ and discard samples completed after shutdown; position observation rechecks
 admission between connection and snapshot. Already-admitted durable
 maintenance operations still finish before the next independent phase.
 
+At graceful exit, the module artifact maintenance worker closes its local
+legacy published-key CAS composition and attempts a durable acknowledgement
+for the current cutover drain. The owner checks live permits and settled
+effects; an acknowledgement failure is logged and leaves the worker pending.
+Normal shutdown outside cutover creates no receipt, and abort/crash cannot
+synthesize one. Other compositions and external process/provider proof
+remain distinct cutover gates.
+
 The module artifact maintenance worker also retains a UUID keyset cursor for
 tenant data-object GC across its 60-second passes. A full page advances the
 cursor; a short or empty page wraps to the first page. Discovery and retention

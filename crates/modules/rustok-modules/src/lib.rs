@@ -270,7 +270,7 @@ pub use artifact_capability_router::{
 pub use artifact_cas::StorageArtifactBlobStore;
 pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
     LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation, LegacyCasReconciliationDisposition,
-    LegacyCasReconciliationReceipt};
+    LegacyCasReconciliationReceipt, LegacyWorkerShutdownReceipt, LegacyWorkerShutdownAttestation, LegacyWorkerShutdownSource, UnacknowledgedLegacyWorker};
 pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,

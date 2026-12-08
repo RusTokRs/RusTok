@@ -1933,6 +1933,14 @@ backend preflight.
   UUID/digest. Original terminal return and reconciliation are exclusive;
   exact replay is durable. Trusted offline proof acquisition/verification
   is not implemented by the receipt, and no production verifier is wired.
+  Migration 000241 adds immutable local-composition shutdown receipts bound
+  to a registered worker and drain. Held permits and unresolved effects
+  block acknowledgement. Graceful maintenance-loop exit attempts it;
+  unacknowledged worker inventory remains separate from database-drained.
+  Crashed/previously stopped writers and other host compositions need
+  separately attested external process evidence with a unique evidence
+  identity and digest. No production proof verifier is wired; neither
+  source is a provider fence.
   This is not a provider quiescence or fleet-shutdown certificate: rollout,
   complete worker shutdown/credential fences, reconciliation of unresolved effects, inventory
   and activation remain open. Staging/generation keys and unbound clients

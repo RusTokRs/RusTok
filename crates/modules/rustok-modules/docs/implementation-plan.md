@@ -153,6 +153,15 @@ unique evidence UUID/digest, exclusive settlement and immutable replay
 are enforced. External proof acquisition, authentication and retention
 remain the responsibility of the trusted maintenance authority; no
 production verifier/caller is wired.
+Migration 000241 delivers local worker shutdown acknowledgement with a
+clone-shared admission gate, durable effect settlement check, exact
+drain-bound receipt and unacknowledged worker inventory. The server
+maintenance loop attempts the receipt after its graceful exit from work.
+Other compositions, crashed/previously stopped workers and whole-process
+shutdown evidence still require independent proof. The separate trusted
+offline attestation command binds that proof to the exact registration and
+drain, but does not authenticate it; no production verifier or automatic
+recovery acknowledgement is wired. No timeout substitutes.
 The remaining cutover must establish complete worker shutdown evidence
 and provider/credential fencing, externally verify unresolved effects and settle outstanding
 claims without timeout takeover, freeze and

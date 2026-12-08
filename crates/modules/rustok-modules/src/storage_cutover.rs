@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
 use std::sync::{Arc, OnceLock};
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, OwnedRwLockReadGuard, RwLock};
 use uuid::Uuid;
 
 use crate::backend::{SupportedBackend, begin_fenced_transaction, set_platform_scope};
@@ -29,6 +29,9 @@ pub struct ArtifactStorageCutoverStatus {
     pub deleting_gc_candidates: u64,
     pub active_node_claims: u64,
     pub unresolved_legacy_effects: u64,
+    /// A separate worker shutdown gate; not part of SQL admission drain.
+    pub registered_legacy_workers: u64,
+    pub unacknowledged_legacy_workers: u64,
 }
 
 impl ArtifactStorageCutoverStatus {
@@ -46,6 +49,9 @@ impl ArtifactStorageCutoverStatus {
 pub(crate) struct LegacyWorkerRegistration {
     instance_id: Arc<OnceLock<Uuid>>,
     identity: Arc<OnceCell<LegacyWorkerIdentity>>,
+    // Shared local gate: an outstanding permit owns a read guard until drop.
+    // An exclusive guard permanently closes this composition on acknowledgement.
+    admission: Arc<RwLock<bool>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,6 +101,7 @@ async fn ensure_complete_visibility(
                  OR row_security_active('module_artifact_legacy_cas_effects'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_workers'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_reconciliations'::regclass)
+                 OR row_security_active('module_artifact_legacy_cas_worker_shutdowns'::regclass)
                  AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
@@ -116,7 +123,11 @@ async fn read_status(
           (SELECT COUNT(*) FROM module_artifact_node_reconciliation_assignments
            WHERE active_claim_id IS NOT NULL) AS active_node_claims,
           (SELECT COUNT(*) FROM module_artifact_legacy_cas_effects
-           WHERE returned_at IS NULL AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_reconciliations r WHERE r.effect_id=module_artifact_legacy_cas_effects.effect_id)) AS unresolved_legacy_effects
+           WHERE returned_at IS NULL AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_reconciliations r WHERE r.effect_id=module_artifact_legacy_cas_effects.effect_id)) AS unresolved_legacy_effects,
+          (SELECT COUNT(*) FROM module_artifact_legacy_cas_workers) AS registered_legacy_workers,
+          (SELECT COUNT(*) FROM module_artifact_legacy_cas_workers w
+           WHERE NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_worker_shutdowns s
+              WHERE s.worker_instance_id=w.worker_instance_id)) AS unacknowledged_legacy_workers
          FROM module_artifact_storage_cutover WHERE state_id='current'",
     )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
     let phase: String = row.try_get("", "phase").map_err(store_error)?;
@@ -141,6 +152,8 @@ async fn read_status(
         deleting_gc_candidates: count("deleting_gc_candidates")?,
         active_node_claims: count("active_node_claims")?,
         unresolved_legacy_effects: count("unresolved_legacy_effects")?,
+        registered_legacy_workers: count("registered_legacy_workers")?,
+        unacknowledged_legacy_workers: count("unacknowledged_legacy_workers")?,
     };
     let has_drain = status.drain_id.is_some_and(|id| !id.is_nil())
         && status.drain_started_at.is_some();
@@ -296,6 +309,7 @@ pub(crate) struct LegacyCasEffect {
     key: String,
     started_at: DateTime<Utc>,
     worker: LegacyWorkerIdentity,
+    _in_flight: OwnedRwLockReadGuard<bool>,
 }
 
 impl ArtifactStorageCutoverService {
@@ -341,6 +355,11 @@ impl ArtifactStorageCutoverService {
         if key != expected {
             return Err(conflict("invalid legacy CAS effect physical key"));
         }
+        let in_flight = self.worker.admission.clone().try_read_owned()
+            .map_err(|_| conflict("legacy CAS worker shutdown is in progress"))?;
+        if *in_flight {
+            return Err(conflict("legacy CAS worker admission is permanently closed"));
+        }
         let worker = self.legacy_worker_identity().await?;
         let id = self.infrastructure.new_id();
         if id.is_nil() { return Err(conflict("nil legacy CAS effect identity")); }
@@ -364,7 +383,7 @@ impl ArtifactStorageCutoverService {
             return Err(store_error("legacy CAS effect was not admitted"));
         }
         transaction.commit().await.map_err(store_error)?;
-        Ok(LegacyCasEffect { id, kind, digest: digest.to_owned(), key: key.to_owned(), started_at, worker })
+        Ok(LegacyCasEffect { id, kind, digest: digest.to_owned(), key: key.to_owned(), started_at, worker, _in_flight: in_flight })
     }
 
     /// The caller observed a terminal provider response. This is not a
@@ -604,5 +623,272 @@ impl ArtifactStorageCutoverService {
         };
         transaction.commit().await.map_err(store_error)?;
         Ok(LegacyCasReconciliationReceipt { attestation, recorded_at })
+    }
+}
+
+
+/// Durable acknowledgement of one owner-composition's local CAS shutdown.
+/// This is not a process-exit, credential-revocation or provider certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyWorkerShutdownReceipt {
+    pub worker_instance_id: Uuid,
+    pub admission_revision: u64,
+    pub drain_id: Uuid,
+    pub acknowledged_at: DateTime<Utc>,
+    pub source: LegacyWorkerShutdownSource,
+}
+
+/// Local admission closure and externally established process termination
+/// are distinct evidence sources. External evidence is retained and verified
+/// by the trusted offline maintenance authority, not by this receipt API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LegacyWorkerShutdownSource {
+    LocalComposition,
+    ExternalAttestation {
+        evidence_id: Uuid,
+        evidence_digest: String,
+        attestor_id: Uuid,
+    },
+}
+
+/// A registered writer without a durable shutdown acknowledgement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnacknowledgedLegacyWorker {
+    pub worker_instance_id: Uuid,
+    pub admission_revision: u64,
+    pub registered_at: DateTime<Utc>,
+}
+
+/// Trusted offline evidence for an exact registered worker instance that
+/// can no longer issue any published-key dispatch. The caller must establish
+/// the process/instance identity and irreversible cessation independently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyWorkerShutdownAttestation {
+    pub worker: UnacknowledgedLegacyWorker,
+    pub drain_id: Uuid,
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+    pub attestor_id: Uuid,
+}
+
+async fn persist_worker_shutdown(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    worker_instance_id: Uuid,
+    admission_revision: i64,
+    drain_id: Uuid,
+    source: LegacyWorkerShutdownSource,
+    now: DateTime<Utc>,
+) -> Result<LegacyWorkerShutdownReceipt, ModuleInstallationError> {
+    let (source_name, evidence_id, evidence_digest, attestor_id) = match &source {
+        LegacyWorkerShutdownSource::LocalComposition => ("local_composition", None, None, None),
+        LegacyWorkerShutdownSource::ExternalAttestation { evidence_id, evidence_digest, attestor_id } =>
+            ("external_attestation", Some(*evidence_id), Some(evidence_digest.clone()), Some(*attestor_id)),
+    };
+    // Both acknowledgement sources serialize on the same permanent worker row.
+    let suffix = if backend == SupportedBackend::Postgres { " FOR UPDATE NOWAIT" } else { "" };
+    transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT worker_instance_id FROM module_artifact_legacy_cas_workers
+                 WHERE worker_instance_id={} AND admission_revision={}{suffix}",
+                 backend.placeholder(1), backend.placeholder(2)),
+        vec![backend.uuid_value(worker_instance_id), admission_revision.into()],
+    )).await.map_err(store_error)?.ok_or_else(|| conflict("legacy worker registration is missing"))?;
+    let existing = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT admission_revision,drain_id,acknowledged_at,source,evidence_id,evidence_digest,attestor_id
+                 FROM module_artifact_legacy_cas_worker_shutdowns WHERE worker_instance_id={}", backend.placeholder(1)),
+        vec![backend.uuid_value(worker_instance_id)],
+    )).await.map_err(store_error)?;
+    let acknowledged_at = if let Some(row) = existing {
+        if row.try_get::<i64>("", "admission_revision").map_err(store_error)? != admission_revision
+            || backend.uuid_from_row(&row, "drain_id").map_err(store_error)? != drain_id
+            || row.try_get::<String>("", "source").map_err(store_error)? != source_name
+            || backend.optional_uuid_from_row(&row, "evidence_id").map_err(store_error)? != evidence_id
+            || row.try_get::<Option<String>>("", "evidence_digest").map_err(store_error)? != evidence_digest
+            || backend.optional_uuid_from_row(&row, "attestor_id").map_err(store_error)? != attestor_id
+        {
+            return Err(conflict("legacy worker shutdown conflicts with permanent acknowledgement"));
+        }
+        backend.datetime_from_row(&row, "acknowledged_at").map_err(store_error)?
+    } else {
+        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO module_artifact_legacy_cas_worker_shutdowns
+                     (worker_instance_id,admission_revision,drain_id,acknowledged_at,source,evidence_id,evidence_digest,attestor_id)
+                     VALUES ({},{},{},{},{},{},{},{})",
+                     backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4),
+                     backend.placeholder(5), backend.placeholder(6), backend.placeholder(7), backend.placeholder(8)),
+            vec![backend.uuid_value(worker_instance_id), admission_revision.into(), backend.uuid_value(drain_id),
+                 backend.datetime_value(now), source_name.into(), backend.optional_uuid_value(evidence_id),
+                 evidence_digest.into(), backend.optional_uuid_value(attestor_id)],
+        )).await.map_err(store_error)?;
+        if inserted.rows_affected()!=1 {
+            return Err(store_error("legacy worker shutdown was not acknowledged"));
+        }
+        now
+    };
+    Ok(LegacyWorkerShutdownReceipt {
+        worker_instance_id,
+        admission_revision: u64::try_from(admission_revision).map_err(store_error)?,
+        drain_id, acknowledged_at, source,
+    })
+}
+
+impl ArtifactStorageCutoverService {
+    /// Enumerate registered writers that still lack an acknowledgement.
+    /// The inventory is live and not a complete fleet/process census.
+    pub async fn unacknowledged_legacy_workers_after(
+        &self,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<Vec<UnacknowledgedLegacyWorker>, ModuleInstallationError> {
+        if limit == 0 || limit > 1000 {
+            return Err(conflict("legacy worker shutdown page limit must be 1..=1000"));
+        }
+        let (transaction, backend) = self.transaction().await?;
+        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT w.worker_instance_id,w.admission_revision,w.registered_at
+                     FROM module_artifact_legacy_cas_workers w
+                     WHERE w.worker_instance_id>{}
+                     AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_worker_shutdowns s
+                         WHERE s.worker_instance_id=w.worker_instance_id)
+                     ORDER BY w.worker_instance_id LIMIT {}", backend.placeholder(1), backend.placeholder(2)),
+            vec![backend.uuid_value(after.unwrap_or_else(Uuid::nil)), i64::from(limit).into()],
+        )).await.map_err(store_error)?;
+        let workers = rows.iter().map(|row| {
+            let revision: i64 = row.try_get("", "admission_revision").map_err(store_error)?;
+            Ok(UnacknowledgedLegacyWorker {
+                worker_instance_id: backend.uuid_from_row(row, "worker_instance_id").map_err(store_error)?,
+                admission_revision: u64::try_from(revision).map_err(store_error)?,
+                registered_at: backend.datetime_from_row(row, "registered_at").map_err(store_error)?,
+            })
+        }).collect::<Result<Vec<_>, ModuleInstallationError>>()?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(workers)
+    }
+
+    /// Called by the original owner composition after it stops issuing work.
+    /// A normal shutdown in legacy phase does not create cutover evidence.
+    pub async fn acknowledge_legacy_worker_shutdown_if_draining(
+        &self,
+    ) -> Result<Option<LegacyWorkerShutdownReceipt>, ModuleInstallationError> {
+        self.close_legacy_worker(None).await
+    }
+
+    /// Close this composition irrevocably for published legacy CAS writes,
+    /// then acknowledge its exact registered identity and drain. No other
+    /// composition can use this API to attest for an absent/crashed writer.
+    /// A live dispatch permit prevents acknowledgement even if SQL has a
+    /// reconciliation receipt. Dropped/cancelled permits still need durable
+    /// terminal or external reconciliation evidence.
+    pub async fn acknowledge_legacy_worker_shutdown(
+        &self,
+        drain_id: Uuid,
+    ) -> Result<Option<LegacyWorkerShutdownReceipt>, ModuleInstallationError> {
+        if drain_id.is_nil() {
+            return Err(conflict("legacy worker shutdown requires a non-nil drain identity"));
+        }
+        self.close_legacy_worker(Some(drain_id)).await
+    }
+
+    async fn close_legacy_worker(
+        &self,
+        expected_drain_id: Option<Uuid>,
+    ) -> Result<Option<LegacyWorkerShutdownReceipt>, ModuleInstallationError> {
+        let mut closed = self.worker.admission.try_write()
+            .map_err(|_| conflict("legacy worker still holds an in-flight dispatch permit"))?;
+        // A host shutdown closes the adapter even outside cutover or when
+        // the database is unavailable. It never creates speculative evidence.
+        if expected_drain_id.is_none() {
+            *closed = true;
+            if self.worker.instance_id.get().is_none() {
+                return Ok(None);
+            }
+        }
+        let (transaction, backend) = self.transaction().await?;
+        let suffix = if backend == SupportedBackend::Postgres { " FOR SHARE NOWAIT" } else { "" };
+        let authority = transaction.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover WHERE state_id='current'{suffix}"),
+        )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
+        let phase: String = authority.try_get("", "phase").map_err(store_error)?;
+        let revision: i64 = authority.try_get("", "revision").map_err(store_error)?;
+        let actual_drain_id = backend.optional_uuid_from_row(&authority, "drain_id").map_err(store_error)?;
+        if expected_drain_id.is_none() && phase == "legacy" && revision == 0 && actual_drain_id.is_none() {
+            transaction.commit().await.map_err(store_error)?;
+            return Ok(None);
+        }
+        let drain_id = actual_drain_id.filter(|id| !id.is_nil())
+            .ok_or_else(|| conflict("legacy worker shutdown requires a current drain identity"))?;
+        if !matches!((phase.as_str(), revision), ("draining", 1) | ("database_drained", 2))
+            || expected_drain_id.is_some_and(|expected| expected != drain_id)
+        {
+            return Err(conflict("legacy worker shutdown requires the current drain"));
+        }
+        // Never reopen, including after a failed or ambiguous acknowledgement.
+        *closed = true;
+        let Some(worker) = self.worker.identity.get().copied() else {
+            if self.worker.instance_id.get().is_some() {
+                return Err(conflict("legacy worker registration is unconfirmed; external shutdown evidence is required"));
+            }
+            transaction.commit().await.map_err(store_error)?;
+            return Ok(None);
+        };
+        let receipt = persist_worker_shutdown(&transaction, backend, worker.id, worker.admission_revision,
+            drain_id, LegacyWorkerShutdownSource::LocalComposition, self.infrastructure.now()).await?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(Some(receipt))
+    }
+
+    /// Trusted offline maintenance only. Never call based on lost heartbeat,
+    /// timeout, an object observation, or a worker's unverified claim. The
+    /// caller independently establishes irreversible worker cessation and
+    /// retains an authenticated evidence package for this exact registration
+    /// and drain. This API records that assertion, not its verification.
+    pub async fn attest_legacy_worker_shutdown(
+        &self,
+        attestation: LegacyWorkerShutdownAttestation,
+    ) -> Result<LegacyWorkerShutdownReceipt, ModuleInstallationError> {
+        if attestation.worker.worker_instance_id.is_nil() || attestation.drain_id.is_nil()
+            || attestation.evidence_id.is_nil() || attestation.attestor_id.is_nil()
+            || !crate::installation::valid_digest(&attestation.evidence_digest)
+        {
+            return Err(conflict("invalid external legacy worker shutdown evidence"));
+        }
+        let (transaction, backend) = self.transaction().await?;
+        let suffix = if backend == SupportedBackend::Postgres { " FOR SHARE NOWAIT" } else { "" };
+        let authority = transaction.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover WHERE state_id='current'{suffix}"),
+        )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
+        let phase: String = authority.try_get("", "phase").map_err(store_error)?;
+        let revision: i64 = authority.try_get("", "revision").map_err(store_error)?;
+        if !matches!((phase.as_str(), revision), ("draining", 1) | ("database_drained", 2))
+            || backend.optional_uuid_from_row(&authority, "drain_id").map_err(store_error)? != Some(attestation.drain_id)
+        {
+            return Err(conflict("legacy worker shutdown requires the current drain"));
+        }
+        let worker = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT admission_revision,registered_at FROM module_artifact_legacy_cas_workers
+                     WHERE worker_instance_id={}", backend.placeholder(1)),
+            vec![backend.uuid_value(attestation.worker.worker_instance_id)],
+        )).await.map_err(store_error)?.ok_or_else(|| conflict("legacy worker registration is missing"))?;
+        let admission_revision: i64 = worker.try_get("", "admission_revision").map_err(store_error)?;
+        if u64::try_from(admission_revision).map_err(store_error)? != attestation.worker.admission_revision
+            || backend.datetime_from_row(&worker, "registered_at").map_err(store_error)? != attestation.worker.registered_at
+        {
+            return Err(conflict("external shutdown evidence does not match worker registration"));
+        }
+        let receipt = persist_worker_shutdown(&transaction, backend, attestation.worker.worker_instance_id,
+            admission_revision, attestation.drain_id, LegacyWorkerShutdownSource::ExternalAttestation {
+                evidence_id: attestation.evidence_id,
+                evidence_digest: attestation.evidence_digest,
+                attestor_id: attestation.attestor_id,
+            }, self.infrastructure.now()).await?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(receipt)
     }
 }

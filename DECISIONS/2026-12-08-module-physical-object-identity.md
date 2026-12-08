@@ -234,6 +234,39 @@ effects require proof covering all possible original dispatchers. No
 production caller, credential fencing or FROZEN transition is introduced.
 SQLite and PostgreSQL regression sources are authored, not executed.
 
+Migration 000241 adds permanent, drain-bound shutdown acknowledgements
+for registered owner compositions. The shared local admission gate is held
+by every in-flight permit from before registration until the permit drops.
+Only the originating composition may close its gate and self-acknowledge
+its registered worker UUID and epoch; clones share the gate, and an ambiguous
+registration cannot be adopted. A held permit blocks acknowledgement even
+if the effect was externally reconciled. A dropped or cancelled permit does
+not settle SQL; the database additionally requires every effect attributed
+to that worker to have terminal or reconciliation evidence. The cutover
+row is locked before checking the immutable worker registration and effect
+set. Shutdown receipts are permanent and exact replay returns the original
+timestamp. Ordinary host shutdown closes the local gate without minting
+cutover evidence; after a matching drain, the server maintenance loop
+attempts acknowledgement only once it has ceased accepting work and
+awaited its current pass. Errors leave the durable worker unacknowledged.
+
+Status exposes registered and unacknowledged worker counts independently
+of database-drained admission status; bounded keyset inventory enumerates
+unacknowledged identities. Database-drained may precede acknowledgement.
+These are local published-key adapter shutdown facts, not authenticated
+process exit, credential revocation or provider quiescence. Earlier
+normal restarts, crashes, abandoned or ambiguous compositions, and
+other host composition shutdown paths still need externally established
+evidence. The separate trusted offline `attest_legacy_worker_shutdown`
+command records the exact registered identity and drain with unique
+evidence UUID/digest and attestor UUID. Local and external sources are
+mutually exclusive, immutable, and serialized on the worker row.
+The offline caller must authenticate and retain its evidence package;
+the API cannot independently prove process termination. No automatic
+recovery acknowledgement or production verifier is introduced. Staging,
+generation and direct storage operations are not covered. FROZEN remains
+unavailable. SQLite and PostgreSQL regression sources are authored, unrun.
+
 ## Context and projections
 
 Private allocations use tenant/owner/namespace context and PostgreSQL tenant

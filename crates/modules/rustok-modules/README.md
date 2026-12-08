@@ -241,6 +241,16 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   return and reconciliation are mutually exclusive. No fabricated provider
   outcome is recorded. The trusted caller must independently verify and retain
   external evidence; no production verifier or transport is wired.
+  Migration 000241 adds permanent worker shutdown acknowledgements bound
+  to the exact registered worker and drain. A clone-shared local gate closes
+  published-key admission, a live permit blocks acknowledgement, and SQL
+  requires all worker-attributed effects to settle. The server maintenance
+  loop attempts acknowledgement at its graceful exit; failures remain
+  unacknowledged. Historical/crashed compositions and other host shutdown
+  paths require separate trusted offline attestation with exact registration,
+  unique evidence UUID/digest and attestor. No production verifier is wired.
+  Counts and keyset
+  inventory are separate from SQL admission drain status.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

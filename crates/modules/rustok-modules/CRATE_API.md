@@ -81,6 +81,20 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   no future dispatch/provider effect is possible and retain the evidence
   externally. Exact replay returns the original receipt; the API does not
   authenticate external evidence or expose a production transport.
+  `acknowledge_legacy_worker_shutdown(drain_id)` permanently closes the
+  originating composition's shared published-key admission gate and
+  returns its immutable worker/drain receipt only with no held permits
+  and no unresolved worker-attributed effects. The graceful host helper
+  `acknowledge_legacy_worker_shutdown_if_draining` closes local admission
+  even outside cutover but only records a receipt for a matching drain.
+  `unacknowledged_legacy_workers_after` lists pending registered identities
+  (exclusive UUID cursor, 1..=1000); status reports separate worker counts.
+  `attest_legacy_worker_shutdown` is trusted offline maintenance only:
+  exact registration/drain, unique evidence UUID/digest and attestor UUID.
+  Local and externally attested receipts have distinct sources; exact
+  replay is supported, replacement is forbidden. Evidence authentication
+  and retention are external responsibilities. These methods do not
+  independently prove process exit or revoke provider credentials.
   Terminal responses settle exact attempt evidence; unresolved attempts
   block drain confirmation. Staging remains a separate namespace.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent

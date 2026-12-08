@@ -4521,3 +4521,21 @@ Detect: `rg -n 'reconcile_legacy_effect|module_artifact_legacy_cas_reconciliatio
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000240](../../crates/modules/rustok-modules/src/migrations/m20261208_000240_legacy_cas_reconciliation.rs).
 SQLite and PostgreSQL regression sources authored, not executed.
+
+### P-LEGACY-CAS-WORKER-SHUTDOWN — local permit drain and durable acknowledgement
+
+Category: maintenance cutover. Dimensions: concurrency, lifecycle, evidence.
+An empty unresolved-effect count does not prove that the local writer no
+longer holds a dispatch permit. Hold a clone-shared read guard throughout
+each admitted attempt; only an exclusive local gate can irrevocably close
+admission and record the exact worker/epoch/drain acknowledgement. Require
+durable settlement of all attributed effects in the same SQL command.
+Keep unacknowledged-worker inventory distinct from database drain. A
+normal restart, heartbeat expiry, crash or unverified reconciliation is
+not process-exit or provider-quiescence evidence. Record independently
+established offline shutdown evidence as a distinct immutable source,
+never as a self-acknowledgement; do not infer proof from its digest alone.
+Detect: `rg -n 'acknowledge_legacy_worker_shutdown|module_artifact_legacy_cas_worker_shutdowns' crates/modules/rustok-modules apps/server/src`.
+Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
+[migration 000241](../../crates/modules/rustok-modules/src/migrations/m20261208_000241_legacy_cas_worker_shutdown.rs).
+SQLite and PostgreSQL regression sources authored, not executed.

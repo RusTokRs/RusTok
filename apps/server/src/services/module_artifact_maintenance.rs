@@ -544,6 +544,28 @@ pub fn spawn_module_artifact_maintenance_handle(
                 }
             }
         }
+
+        // The loop has stopped admitting work and awaited its current pass.
+        // Only a current durable cutover may receive the local CAS receipt.
+        // Failure remains visible and must not be interpreted as shutdown proof.
+        match control_plane.artifact_storage_cutover()
+            .acknowledge_legacy_worker_shutdown_if_draining().await
+        {
+            Ok(Some(receipt)) => info!(
+                worker = "module_artifact_maintenance",
+                instance_id,
+                worker_instance_id = %receipt.worker_instance_id,
+                drain_id = %receipt.drain_id,
+                "Acknowledged local legacy CAS writer shutdown"
+            ),
+            Ok(None) => {}
+            Err(err) => error!(
+                worker = "module_artifact_maintenance",
+                instance_id,
+                error = %err,
+                "Legacy CAS writer shutdown acknowledgement failed"
+            ),
+        }
     });
 
     Ok(ModuleArtifactMaintenanceHandle {
