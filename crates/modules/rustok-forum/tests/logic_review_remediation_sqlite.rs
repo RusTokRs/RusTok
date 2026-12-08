@@ -1412,3 +1412,117 @@ async fn sqlite_category_counters_exclude_archived_threads_and_restore_them_once
         .unwrap();
     assert_eq!((restored.topic_count, restored.reply_count), (1, 1));
 }
+
+#[tokio::test]
+async fn solution_commands_preserve_replay_provenance_and_author_counts_sqlite() {
+    let (db, events, tenant) = setup().await;
+    assert_solution_commands(db, events, tenant).await;
+}
+
+#[tokio::test]
+async fn solution_commands_preserve_replay_provenance_and_author_counts_postgres() -> support::TestResult<()> {
+    let Some(context) = support::postgres::PostgresForumTestDb::setup("solution_replay").await?
+    else {
+        return Ok(());
+    };
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(context.db.clone())));
+    assert_solution_commands(context.db.clone(), events, Uuid::new_v4()).await;
+    context.cleanup().await?;
+    Ok(())
+}
+
+async fn assert_solution_commands(
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+    tenant: Uuid,
+) {
+    use rustok_forum::entities::{forum_domain_event, forum_solution, forum_user_stat};
+
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let moderator = SecurityContext::new(UserRole::Manager, Some(Uuid::new_v4()));
+    let author_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
+    let author = SecurityContext::new(UserRole::Customer, Some(author_id));
+    let other = SecurityContext::new(UserRole::Customer, Some(other_id));
+    let categories = CategoryService::new(db.clone()).with_event_bus(events.clone());
+    let topics = TopicService::new(db.clone(), events.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let replies = ReplyService::new(db.clone(), events.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let moderation = ModerationService::new(db.clone(), events);
+    let category = make_category(&categories, tenant, &admin, "solution-replay", false).await;
+    let topic = make_topic(&topics, tenant, &author, category, "solution-replay").await;
+    let first = replies.create(tenant, author.clone(), topic, reply_input("First", None))
+        .await.unwrap();
+    let second = replies.create(tenant, author, topic, reply_input("Second", None))
+        .await.unwrap();
+    let third = replies.create(tenant, other, topic, reply_input("Third", None))
+        .await.unwrap();
+
+    let read_solution = || async {
+        forum_solution::Entity::find_by_id((topic, tenant)).one(&db).await.unwrap()
+    };
+    let read_stats = |user_id| {
+        let db = &db;
+        async move {
+            forum_user_stat::Entity::find_by_id((tenant, user_id))
+                .one(db).await.unwrap().unwrap()
+        }
+    };
+    let journal_count = || async {
+        forum_domain_event::Entity::find()
+            .filter(forum_domain_event::Column::TenantId.eq(tenant))
+            .filter(forum_domain_event::Column::AggregateId.eq(topic))
+            .filter(forum_domain_event::Column::EventType.is_in([
+                "forum.solution.marked", "forum.solution.unmarked",
+            ]))
+            .count(&db).await.unwrap()
+    };
+    let invalidation_count = || async {
+        let row = db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            "SELECT COUNT(*) AS value FROM sys_events WHERE event_type = 'index.reindex_requested'".to_owned(),
+        )).await.unwrap().unwrap();
+        row.try_get::<i64>("", "value").unwrap()
+    };
+
+    let journal_before = journal_count().await;
+    let projection_before = invalidation_count().await;
+    moderation.clear_solution(tenant, topic, admin.clone()).await.unwrap();
+    assert_eq!(journal_count().await, journal_before);
+    assert_eq!(invalidation_count().await, projection_before);
+
+    moderation.mark_solution(tenant, topic, first.id, admin.clone()).await.unwrap();
+    let original = read_solution().await.unwrap();
+    let journal = journal_count().await;
+    let projection = invalidation_count().await;
+    let stats = read_stats(author_id).await;
+    assert_eq!(stats.solution_count, 1);
+
+    // Replayed by another authorized actor: provenance still belongs to
+    // the original moderation decision, not to the retry.
+    moderation.mark_solution(tenant, topic, first.id, moderator.clone()).await.unwrap();
+    assert_eq!(read_solution().await, Some(original));
+    assert_eq!(journal_count().await, journal);
+    assert_eq!(invalidation_count().await, projection);
+    assert_eq!(read_stats(author_id).await, stats);
+
+    moderation.mark_solution(tenant, topic, second.id, moderator.clone()).await.unwrap();
+    assert_eq!(read_solution().await.unwrap().reply_id, second.id);
+    assert_eq!(read_stats(author_id).await, stats);
+    assert_eq!(journal_count().await, journal + 2);
+
+    moderation.mark_solution(tenant, topic, third.id, moderator.clone()).await.unwrap();
+    assert_eq!(read_solution().await.unwrap().reply_id, third.id);
+    assert_eq!(read_stats(author_id).await.solution_count, 0);
+    assert_eq!(read_stats(other_id).await.solution_count, 1);
+    moderation.clear_solution(tenant, topic, moderator.clone()).await.unwrap();
+    assert!(read_solution().await.is_none());
+    assert_eq!(read_stats(other_id).await.solution_count, 0);
+
+    let journal = journal_count().await;
+    let projection = invalidation_count().await;
+    moderation.clear_solution(tenant, topic, moderator).await.unwrap();
+    assert_eq!(journal_count().await, journal);
+    assert_eq!(invalidation_count().await, projection);
+}

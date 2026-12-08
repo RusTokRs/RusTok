@@ -106,6 +106,21 @@ automatic diagnostic or requires evidence from the owner.
   [SQLite regression](../../crates/modules/rustok-forum/tests/subscription_levels_sqlite.rs).
   Regression tests authored, not executed.
 
+### P-FORUM-SOLUTION-REPLAY — Preserve accepted-answer provenance on a no-op
+
+- **Failure:** a repeated mark deleted and reinserted the same solution,
+  rewriting its moderator and timestamp and emitting misleading unmarked/marked
+  journal entries plus a Search invalidation. An empty clear also invalidated
+  Search. Switching between replies by one author issued fictitious counter
+  decrement/increment writes even though their accepted-answer count was unchanged.
+- **Correction:** after authorization, parent/subject validation and owner
+  locking, return success for the already-selected reply or absent clear.
+  Transfer statistics only between different authors and retain transactional
+  journal and invalidation effects for real relation changes.
+- **Evidence:** [moderation owner](../../crates/modules/rustok-forum/src/services/moderation_owner.rs),
+  [SQLite and PostgreSQL regressions](../../crates/modules/rustok-forum/tests/logic_review_remediation_sqlite.rs).
+  Regression tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

@@ -720,6 +720,12 @@ impl ModerationService {
             .one(&txn)
             .await?
             .map(|solution| solution.reply_id);
+        // An admitted replay is not a new moderation decision. Preserve the
+        // original marker and timestamp, and do not emit journal or Search work.
+        if previous_solution_reply_id == Some(reply_id) {
+            txn.commit().await?;
+            return Ok(());
+        }
         let previous_solution_author_id =
             if let Some(previous_reply_id) = previous_solution_reply_id {
                 ReplyService::find_reply_in_tx(&txn, tenant_id, previous_reply_id)
@@ -742,7 +748,9 @@ impl ModerationService {
         }
         .insert(&txn)
         .await?;
-        if previous_solution_reply_id != Some(reply_id) {
+        // Moving the accepted marker between replies by one author does
+        // not change that author's count. Do not write a fictitious -1/+1.
+        if previous_solution_author_id != reply.author_id {
             UserStatsService::adjust_solution_count_in_tx(
                 &txn,
                 tenant_id,
@@ -805,22 +813,21 @@ impl ModerationService {
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .one(&txn)
             .await?;
-        let solution_author_id = if let Some(solution) = solution.as_ref() {
-            ReplyService::find_reply_in_tx(&txn, tenant_id, solution.reply_id)
-                .await?
-                .author_id
-        } else {
-            None
+        let Some(solution) = solution else {
+            // No relation to clear: no statistics mutation or invalidation.
+            txn.commit().await?;
+            return Ok(());
         };
+        let solution_author_id = ReplyService::find_reply_in_tx(&txn, tenant_id, solution.reply_id)
+            .await?
+            .author_id;
         forum_solution::Entity::delete_many()
             .filter(forum_solution::Column::TenantId.eq(tenant_id))
             .filter(forum_solution::Column::TopicId.eq(topic_id))
             .exec(&txn)
             .await?;
-        if solution.is_some() {
-            UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, solution_author_id, -1)
-                .await?;
-        }
+        UserStatsService::adjust_solution_count_in_tx(&txn, tenant_id, solution_author_id, -1)
+            .await?;
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,

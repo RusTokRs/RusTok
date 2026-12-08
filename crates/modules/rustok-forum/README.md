@@ -119,7 +119,11 @@
   transport bugs cannot bypass forum mutation or moderation policy.
 - Topic solution marking lives in forum-owned services and transport adapters; only
   approved replies can become solutions, and the read-path exposes `solution_reply_id`
-  on topics plus `is_solution` on replies.
+  on topics plus `is_solution` on replies. Repeating an admitted mark for the
+  current reply preserves its original marker and timestamp; clearing an absent
+  solution is a no-op. Neither replay emits journal entries or Search invalidation.
+  Switching the accepted answer between replies by the same author leaves their
+  statistics untouched; a different author receives the actual count transfer.
 - Topic and reply voting lives in forum-owned services and transport adapters; the
   read-path exposes `vote_score` plus viewer-specific `current_user_vote`, while
   GraphQL/REST can set or clear votes without expanding the module permission surface.
