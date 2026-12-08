@@ -62,6 +62,8 @@ pub struct ArtifactRollbackRequest {
     pub expected_revision: u64,
     pub context: ModuleCommandContext,
     pub reason: String,
+    /// Expected current predecessor grant revision; rollback must not rewrite
+    /// the predecessor's grant authority.
     pub target_capability_grant_revision: u64,
 }
 

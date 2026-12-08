@@ -762,7 +762,7 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
         expected_revision: 2,
         context: lifecycle_context(None),
         reason: "restore predecessor after failed upgrade".to_string(),
-        target_capability_grant_revision: 7,
+        target_capability_grant_revision: 1,
     };
     // 1. Verify that irreversible migration prohibits rollback:
     database
@@ -812,10 +812,37 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
         .await
         .unwrap();
 
+    // A caller cannot mint an arbitrary grant revision through rollback.
+    assert!(matches!(
+        store
+            .rollback_artifact(ArtifactRollbackRequest {
+                target_capability_grant_revision: 7,
+                ..request.clone()
+            })
+            .await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason == "rollback predecessor capability grant revision is stale"
+    ));
     let result = store
         .rollback_artifact(request.clone())
         .await
         .expect("rollback");
+    let grant_row = database
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT installation.capability_grant_revision AS installation_revision,
+                    policy.capability_grant_revision AS policy_revision
+             FROM module_artifact_installations installation
+             JOIN module_artifact_sandbox_policies policy
+               ON policy.installation_id = installation.installation_id
+             WHERE installation.installation_id = ?1",
+            vec![predecessor.installation_id.to_string().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(grant_row.try_get::<i64>("", "installation_revision").unwrap(), 1);
+    assert_eq!(grant_row.try_get::<i64>("", "policy_revision").unwrap(), 1);
     assert_eq!(result.source_installation_id, successor.installation_id);
     assert_eq!(result.target_installation_id, predecessor.installation_id);
     assert_eq!(result.source_revision, 3);

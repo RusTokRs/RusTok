@@ -89,6 +89,19 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Artifact rollback admission
+
+The direct rollback command discovers the scoped immutable slug, acquires
+the serving fences, then rechecks its durable receipt and current source
+admission, predecessor and migration evidence. The target capability-grant
+revision supplied by the caller is a positive expected revision, not a
+grant update: a mismatch is rejected and rollback never rewrites the
+installation grant revision or sandbox policy. The selected predecessor
+descriptor must match the fenced slug. These checks do not replace the
+RBAC-owner grant continuity/epoch gate or the complete governed recovery
+protocol. The extended owner regression is authored, not run; concurrent
+PostgreSQL replay and rollback ordering remain unverified.
+
 ### Artifact tenant lifecycle admission
 
 Tenant enable/disable discovers the scoped immutable installation slug before
