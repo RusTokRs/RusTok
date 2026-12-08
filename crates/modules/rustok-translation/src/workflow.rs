@@ -395,7 +395,7 @@ impl TranslationWorkflowService {
                 context.clone(),
                 ReadTranslationResourceRequest {
                     identity: input.identity.clone(),
-                    source_locale,
+                    source_locale: source_locale.clone(),
                     target_locale: target_locale.clone(),
                 },
             )
@@ -412,6 +412,11 @@ impl TranslationWorkflowService {
         }
         if snapshot.summary.identity != input.identity {
             return Err(TranslationError::ProviderIdentityMismatch);
+        }
+        if snapshot.source_locale != source_locale || snapshot.target_locale != target_locale {
+            return Err(TranslationError::InvalidRequest(
+                "translation provider returned a different locale pair".to_string(),
+            ));
         }
         let source_snapshot = serde_json::to_value(&snapshot)?;
         let source_digest = hash_manifest(&snapshot)?;
@@ -559,8 +564,7 @@ impl TranslationWorkflowService {
         ) {
             return Err(TranslationError::ItemNotWritable(item.status));
         }
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = load_item_snapshot(&self.database, &item).await?;
         let proposal_id = generate_id();
         let validation_receipt = format!("validation:{proposal_id}");
         let patch = build_patch(&snapshot, &input.values, proposal_id, &validation_receipt)?;
@@ -675,8 +679,7 @@ impl TranslationWorkflowService {
         if proposal.submitted_at.is_some() {
             return Err(TranslationError::WorkflowRevisionConflict);
         }
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = load_item_snapshot(&self.database, &item).await?;
         let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
         let patch = patch_from_persisted(
             &snapshot,
@@ -805,8 +808,7 @@ impl TranslationWorkflowService {
         }
 
         let approval_receipt_id = format!("translation-approval:{}", generate_id());
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = load_item_snapshot(&self.database, &item).await?;
         let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
         let patch = patch_from_persisted(&snapshot, values, proposal.id, &approval_receipt_id)?;
         let provider = proposal_provider(&self.providers, &patch.identity)?;
@@ -1384,8 +1386,7 @@ impl TranslationWorkflowService {
             .approval_receipt_id
             .as_deref()
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = load_item_snapshot(&self.database, &item).await?;
         let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
         let patch = patch_from_persisted(&snapshot, values, proposal.id, approval_receipt_id)?;
         apply_provider(&self.providers, &patch.identity)?;
@@ -2121,8 +2122,7 @@ impl TranslationWorkflowService {
             operation.proposal_id,
         )
         .await?;
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = load_item_snapshot(&transaction, &item).await?;
         let reviewer_actor_kind = proposal
             .approved_by_actor_kind
             .clone()
@@ -2892,6 +2892,54 @@ where
         .one(database)
         .await?
         .ok_or(TranslationError::ItemNotFound)
+}
+
+/// Read immutable owner evidence against the tenant-scoped job contract.
+pub(crate) async fn load_item_snapshot<C>(
+    database: &C,
+    item: &job_item::Model,
+) -> TranslationResult<TranslationResourceSnapshot>
+where
+    C: sea_orm::ConnectionTrait,
+{
+    let job = find_job(database, item.tenant_id, item.job_id).await?;
+    let source_locale = TenantLocale::new(&job.source_locale)
+        .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
+    let target_locale = TenantLocale::new(&job.target_locale)
+        .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
+    validate_item_snapshot(item, &source_locale, &target_locale)
+}
+
+/// Verify immutable source evidence, not the current resource/target revisions:
+/// successful apply updates those two columns while retaining source evidence.
+pub(crate) fn validate_item_snapshot(
+    item: &job_item::Model,
+    source_locale: &TenantLocale,
+    target_locale: &TenantLocale,
+) -> TranslationResult<TranslationResourceSnapshot> {
+    let snapshot: TranslationResourceSnapshot =
+        serde_json::from_value(item.source_snapshot.clone())?;
+    snapshot
+        .validate()
+        .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
+    let identity = &snapshot.summary.identity;
+    if &snapshot.source_locale != source_locale
+        || &snapshot.target_locale != target_locale
+        || identity.owner_slug.as_str() != item.owner_slug
+        || identity.resource_kind.as_str() != item.resource_kind
+        || identity.resource_id.as_str() != item.resource_id
+        || identity
+            .subresource_id
+            .as_ref()
+            .map(|value| value.as_str())
+            .unwrap_or_default()
+            != item.subresource_key
+        || snapshot.source_revision.as_str() != item.source_revision
+        || hash_manifest(&snapshot)? != item.source_digest
+    {
+        return Err(TranslationError::WorkflowRevisionConflict);
+    }
+    Ok(snapshot)
 }
 
 async fn find_job<C>(database: &C, tenant_id: Uuid, job_id: Uuid) -> TranslationResult<job::Model>

@@ -6,7 +6,7 @@ use rustok_core::{PermissionScope, SecurityContext};
 use rustok_tenant::TenantLocalePolicyPort;
 use rustok_translation_targets::{
     FieldKey, OpaqueRevision, TranslationDataClassification, TranslationResourceIdentity,
-    TranslationResourceSnapshot, TranslationStrategy, TranslationTargetRegistry,
+    TranslationStrategy, TranslationTargetRegistry,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -194,9 +194,8 @@ impl TranslationInterchangeService {
 
         let mut items = Vec::with_capacity(rows.len());
         for row in rows {
-            let snapshot: TranslationResourceSnapshot =
-                serde_json::from_value(row.source_snapshot.clone())?;
-            validate_snapshot_binding(&row, &snapshot, &source_locale, &target_locale)?;
+            let snapshot =
+                crate::workflow::validate_item_snapshot(&row, &source_locale, &target_locale)?;
             let fields = snapshot
                 .fields
                 .iter()
@@ -250,8 +249,7 @@ impl TranslationInterchangeService {
             .one(&self.database)
             .await?
             .ok_or(TranslationError::ItemNotFound)?;
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(row.source_snapshot.clone())?;
+        let snapshot = crate::workflow::load_item_snapshot(&self.database, &row).await?;
         if snapshot.summary.identity != input.identity || row.source_digest != input.source_digest {
             return Err(TranslationError::WorkflowRevisionConflict);
         }
@@ -339,26 +337,6 @@ fn export_safe(field: &rustok_translation_targets::TranslationFieldSnapshot) -> 
             field.descriptor.classification,
             TranslationDataClassification::Public | TranslationDataClassification::TenantPrivate
         )
-}
-
-fn validate_snapshot_binding(
-    row: &job_item::Model,
-    snapshot: &TranslationResourceSnapshot,
-    source_locale: &TenantLocale,
-    target_locale: &TenantLocale,
-) -> TranslationResult<()> {
-    snapshot
-        .validate()
-        .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
-    if &snapshot.source_locale != source_locale
-        || &snapshot.target_locale != target_locale
-        || snapshot.summary.identity.owner_slug.as_str() != row.owner_slug
-        || snapshot.summary.identity.resource_kind.as_str() != row.resource_kind
-        || snapshot.summary.identity.resource_id.as_str() != row.resource_id
-    {
-        return Err(TranslationError::WorkflowRevisionConflict);
-    }
-    Ok(())
 }
 
 fn authorize(

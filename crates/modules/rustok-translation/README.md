@@ -31,7 +31,9 @@ machine-translation orchestration.
   to delete expired interchange documents independently of later tenant
   requests while retaining content-free lifecycle metadata.
 - Persist tenant-scoped jobs, immutable owner source snapshots, proposal and
-  approval records, and owner-application receipts.
+  approval records, and owner-application receipts. Owner snapshots must match the
+  exact job locale pair; content-bearing workflow, machine, and interchange
+  reads verify the immutable snapshot digest and full stored resource identity.
 - Run deterministic platform QA on every proposal save, submission, and
   approval while preserving owner validation as the authoritative domain gate.
 - Call owner modules only through `rustok-translation-targets`; never read or

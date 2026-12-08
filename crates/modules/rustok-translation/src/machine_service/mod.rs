@@ -136,8 +136,7 @@ impl TranslationMachineService {
         ) {
             return Err(TranslationError::ItemNotWritable(item.status));
         }
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = crate::workflow::load_item_snapshot(&self.database, &item).await?;
         let mut request = self
             .build_request(
                 tenant_id,
@@ -282,8 +281,7 @@ impl TranslationMachineService {
         ) {
             return Err(TranslationError::ItemNotWritable(item.status));
         }
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = crate::workflow::load_item_snapshot(&self.database, &item).await?;
         let request = self
             .build_request(tenant_id, &item, &snapshot, &input, None)
             .await?;
@@ -452,8 +450,7 @@ impl TranslationMachineService {
         input: &GenerateMachineProposalInput,
     ) -> TranslationResult<MachineTranslationBatchRequest> {
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
-        let snapshot: TranslationResourceSnapshot =
-            serde_json::from_value(item.source_snapshot.clone())?;
+        let snapshot = crate::workflow::load_item_snapshot(&self.database, &item).await?;
         let request = self
             .build_request(tenant_id, &item, &snapshot, input, Some(operation))
             .await?;

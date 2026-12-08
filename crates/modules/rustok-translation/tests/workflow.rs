@@ -76,6 +76,8 @@ use rustok_translation::{
 struct ApplyProviderState {
     calls: AtomicUsize,
     fail_after_commit: AtomicBool,
+    wrong_source_locale: AtomicBool,
+    wrong_target_locale: AtomicBool,
     next_error: Mutex<Option<PortError>>,
     receipts: Mutex<BTreeMap<String, TranslationApplicationReceipt>>,
 }
@@ -150,16 +152,26 @@ impl TranslationTargetProvider for SnapshotProvider {
         _context: PortContext,
         request: ReadTranslationResourceRequest,
     ) -> Result<TranslationResourceSnapshot, PortError> {
+        let source_locale = if self.apply_state.wrong_source_locale.load(Ordering::SeqCst) {
+            TenantLocale::new("fr").unwrap()
+        } else {
+            request.source_locale
+        };
+        let target_locale = if self.apply_state.wrong_target_locale.load(Ordering::SeqCst) {
+            TenantLocale::new("fr").unwrap()
+        } else {
+            request.target_locale
+        };
         Ok(TranslationResourceSnapshot {
             summary: TranslationResourceSummary {
                 identity: request.identity,
                 display_label: "Hero".to_string(),
                 lifecycle: TranslationResourceLifecycle::Active,
                 resource_revision: OpaqueRevision::new("resource-7").unwrap(),
-                exact_locales: vec![request.source_locale.clone()],
+                exact_locales: vec![source_locale.clone()],
             },
-            source_locale: request.source_locale,
-            target_locale: request.target_locale,
+            source_locale,
+            target_locale,
             rendered_fallback_locale: None,
             source_revision: OpaqueRevision::new("source-3").unwrap(),
             target_revision: None,
@@ -646,6 +658,135 @@ async fn submit_item(
         .await
         .unwrap();
     proposal.id
+}
+
+#[tokio::test]
+async fn add_item_rejects_mismatched_owner_snapshot_locales() {
+    let (database, service, tenant_id, state) = fixture_with_apply_state().await;
+    let job = service
+        .create_job(write_context(tenant_id, "locale-job"), job_input("de"))
+        .await
+        .unwrap();
+    for (key, wrong_source, wrong_target) in [
+        ("wrong-source", true, false),
+        ("wrong-target", false, true),
+    ] {
+        state.wrong_source_locale.store(wrong_source, Ordering::SeqCst);
+        state.wrong_target_locale.store(wrong_target, Ordering::SeqCst);
+        assert!(matches!(
+            service
+                .add_item(
+                    write_context(tenant_id, key),
+                    AddItemInput {
+                        job_id: job.id,
+                        identity: identity("asset-locale"),
+                    },
+                )
+                .await
+                .unwrap_err(),
+            TranslationError::InvalidRequest(_)
+        ));
+    }
+    assert_eq!(
+        job_item::Entity::find()
+            .filter(job_item::Column::JobId.eq(job.id))
+            .count(&database)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn corrupt_immutable_snapshot_is_rejected_by_export_import_and_manual_save() {
+    let (database, service, tenant_id) = fixture().await;
+    let job = service
+        .create_job(write_context(tenant_id, "integrity-job"), job_input("de"))
+        .await
+        .unwrap();
+    let item = service
+        .add_item(
+            write_context(tenant_id, "integrity-item"),
+            AddItemInput {
+                job_id: job.id,
+                identity: identity("asset-integrity"),
+            },
+        )
+        .await
+        .unwrap();
+    let interchange = service.interchange_service();
+    let export = ExportTranslationJobInput {
+        job_id: job.id,
+        max_items: 10,
+    };
+    let document = interchange
+        .export_job(read_context(tenant_id), export.clone())
+        .await
+        .unwrap();
+    let values = vec![ProposalValue {
+        key: FieldKey::new("title").unwrap(),
+        value: "Titel".to_string(),
+    }];
+
+    // First corrupt the digest; then restore it and corrupt the row's subresource binding.
+    for (digest, subresource) in [
+        ("0".repeat(64), String::new()),
+        (item.source_digest.clone(), "other-subresource".to_string()),
+    ] {
+        job_item::Entity::update_many()
+            .col_expr(job_item::Column::SourceDigest, Expr::value(digest))
+            .col_expr(job_item::Column::SubresourceKey, Expr::value(subresource))
+            .filter(job_item::Column::Id.eq(item.id))
+            .exec(&database)
+            .await
+            .unwrap();
+        assert!(matches!(
+            interchange
+                .export_job(read_context(tenant_id), export.clone())
+                .await
+                .unwrap_err(),
+            TranslationError::WorkflowRevisionConflict
+        ));
+        assert!(matches!(
+            interchange
+                .import_item(
+                    write_context(tenant_id, "integrity-import"),
+                    ImportTranslationItemInput {
+                        schema_version: document.schema_version,
+                        job_id: job.id,
+                        item_id: item.id,
+                        identity: document.items[0].identity.clone(),
+                        source_digest: item.source_digest.clone(),
+                        values: values.clone(),
+                    },
+                )
+                .await
+                .unwrap_err(),
+            TranslationError::WorkflowRevisionConflict
+        ));
+        assert!(matches!(
+            service
+                .save_proposal(
+                    write_context(tenant_id, "integrity-save"),
+                    SaveProposalInput {
+                        item_id: item.id,
+                        origin: ProposalOrigin::Manual,
+                        values: values.clone(),
+                    },
+                )
+                .await
+                .unwrap_err(),
+            TranslationError::WorkflowRevisionConflict
+        ));
+    }
+    assert_eq!(
+        proposal::Entity::find()
+            .filter(proposal::Column::ItemId.eq(item.id))
+            .count(&database)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]

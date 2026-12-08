@@ -57,7 +57,12 @@ The implemented persistence foundation owns:
   separate-process outage recovery that resumes cursor sync before an atomic
   full-rescan;
 - idempotent job creation and owner-provider-backed immutable item snapshots
-  with request hashes and job revision CAS;
+  with request hashes and job revision CAS. Admission rejects mismatched owner
+  locale pairs; content-bearing reads verify the stored digest, full resource
+  identity (including subresource), immutable source revision, and job locale pair
+  before QA, machine export, interchange, or memory ingestion. Current resource
+  and target revisions may advance on successful apply without changing the
+  immutable source snapshot;
 - tenant-scoped glossary metadata and lifecycle CAS, durable actor-bound
   idempotency receipts, bounded concept/variant validation, and append-only term
   rows whose revision windows preserve every job-readable terminology snapshot;
