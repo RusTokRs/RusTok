@@ -237,15 +237,24 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         request: NotificationInboxStorefrontGroupSummaryRequest,
     ) -> Result<NotificationInboxGroupSummaryPage, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        self.group_summaries
-            .list_page(NotificationInboxGroupSummaryRequest {
+        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        tokio::time::timeout(
+            deadline,
+            self.group_summaries.list_page(NotificationInboxGroupSummaryRequest {
                 tenant_id: scope.tenant_id,
                 recipient_id: scope.recipient_id,
                 cursor: request.cursor,
                 limit: request.limit,
-            })
-            .await
-            .map_err(notification_error_to_port_error)
+            }),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "notifications.storefront.aggregate_deadline",
+                "notification inbox aggregate deadline exceeded",
+            )
+        })?
+        .map_err(notification_error_to_port_error)
     }
 
     async fn list_group_items(

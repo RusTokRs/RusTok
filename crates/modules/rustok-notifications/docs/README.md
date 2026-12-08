@@ -262,17 +262,17 @@ advancing pages. The read changes no state or delivery attempt.
 
 ### Bounded group summaries
 
-`NotificationInboxGroupSummaryService` returns groups with at least one non-archived
-row, ordered by their latest non-archived `created_at DESC, id DESC` row. Requests
-default to 20 raw groups and are capped at 64. Each result contains the opaque group
-key, exact stored non-archived `item_count`, exact stored `unread_count`, and the
-typed latest inbox item without a route.
+`NotificationInboxGroupSummaryService` returns groups with at least one authorized
+non-archived row, ordered by latest visible `created_at DESC, id DESC`. Requests
+default to 20 visible groups and are capped at 64. Each result contains the opaque group
+key, authorized non-archived `item_count`, authorized `unread_count`, and the
+typed latest visible inbox item without a route.
 
-The latest row passes current recipient privacy before source authorization.
-Suppressed groups are omitted while continuation advances from the last raw group.
-Retryable failures abort without a partial result. Counts intentionally reflect
-stored owner state and converge after reconciliation. The read mutates no inbox
-state or delivery attempt.
+Each member passes current recipient privacy before source authorization. Raw
+candidate positions are internal upper bounds; public cursor and lookahead use
+visible groups only. A hidden newest member does not hide older visible members.
+Dependency failures or the storefront deadline abort without a partial result.
+The read mutates no inbox state or delivery attempt.
 
 ### Bounded group state commands
 

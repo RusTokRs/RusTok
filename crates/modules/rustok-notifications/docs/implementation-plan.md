@@ -21,10 +21,25 @@ Native and GraphQL unread counts both delegate to the composed storefront port,
 which reuses the current recipient privacy and source target-open checks for
 all unread rows in bounded keyset batches. A suppressed batch cannot end the
 scan; dependency errors and the request deadline (capped at five seconds) refuse
-partial totals. No schema or wire shape changes. Group summary counts and raw
-pagination metadata remain a separate privacy remediation. SQLite revocation
+partial totals. No schema or wire shape changes. SQLite revocation
 regression authored, not executed; verify with `cargo test -p rustok-notifications
 --test inbox_storefront_port_sqlite` and `cargo check -p rustok-notifications`.
+
+## Storefront group-summary privacy remediation — 2026-12-08
+
+**Status: source-ready, verification pending.** Supersedes the stored-count and
+raw-public-cursor semantics of FORUM-20AE. Every counted non-archived group member
+must pass current open-time policy. Groups are ordered by their latest visible
+member; the public cursor and lookahead expose only authorized positions. Hidden
+newest members cannot conceal older visible members. Hidden-only groups do not
+produce continuation. Raw candidates are selected in bounded keyset batches using
+their latest raw row as an internal upper bound, and the result buffer retains at
+most the visible page plus lookahead (with one temporary insertion). The same
+storefront deadline caps both aggregate reads. There is no schema or wire-shape
+change. The group-items and group-state commands still use raw pagination and
+need their own metadata review. Runtime policy is evaluated per row rather than
+a distributed serializable snapshot. Regressions authored, not executed:
+`cargo test -p rustok-notifications --test inbox_group_summary_sqlite --test inbox_storefront_port_sqlite`.
 
 ## Current state
 

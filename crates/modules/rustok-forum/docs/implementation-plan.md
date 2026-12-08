@@ -90,7 +90,9 @@ revocation independently of the audience role. Required checks (not executed):
 
 The Notifications storefront unread-count correction now delegates native and GraphQL
 to the same visibility-authorized owner scan. Internal stored-state counts remain
-separate. Per-group counts and raw cursor metadata still need remediation. Historical quote text
+separate. The group-summary owner now also reauthorizes each member and derives
+latest-item ordering, cursor and lookahead from visible rows only. Raw pagination
+metadata in item lists and state commands still needs review. Historical quote text
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 

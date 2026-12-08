@@ -68,8 +68,10 @@ for (const key of [
   "recipient_privacy_before_source",
   "shared_page_bounds",
   "shared_versioned_cursor",
-  "raw_group_progress_cursor",
-  "sparse_group_pages",
+  "internal_raw_group_progress",
+  "visible_group_progress_cursor",
+  "all_group_members_reauthorized",
+  "visible_lookahead",
   "retryable_failure_aborts_page",
   "missing_foreign_archived_empty",
   "dedicated_partial_summary_index",
@@ -85,6 +87,8 @@ for (const key of [
   }
 }
 for (const key of [
+  "raw_group_progress_cursor",
+  "sparse_group_pages",
   "group_level_state_commands",
   "external_transport_adapter",
   "grouped_ui",
@@ -141,17 +145,17 @@ for (const marker of [
   "MAX_NOTIFICATION_INBOX_PAGE_SIZE",
   "latest.group_key IS NOT NULL",
   "latest.state <> 'archived'",
-  "counted.state <> 'archived'",
-  "unread.state = 'unread'",
+  ".filter(notification::Column::State.ne(NotificationState::Archived))",
+  "if stored.state == NotificationState::Unread",
   "NOT EXISTS",
   "newer.created_at > latest.created_at",
   "newer.created_at = latest.created_at AND newer.id > latest.id",
   "ORDER BY latest.created_at DESC, latest.id DESC",
-  "rows.len() > limit as usize",
-  "rows.truncate(limit as usize)",
-  "encode_summary_cursor",
-  ".authorize_open(NotificationInboxOpenRequest",
-  "NotificationInboxOpenDecision::Allowed",
+  "groups.len() > limit",
+  "groups.truncate(limit)",
+  "encode_summary_cursor(&group.latest_item.created_at, group.latest_item.id)",
+  ".scan_authorized_rows(",
+  "summary_position(&summary)",
   "notification inbox group summary identity must not be nil",
 ]) {
   requireText(owner, marker, `group-summary owner is missing ${marker}`);
@@ -166,11 +170,15 @@ for (const forbidden of [
   rejectText(owner, forbidden, `group-summary owner must not use ${forbidden}`);
 }
 
-const rawQuery = owner.indexOf("let query_rows = self.db.query_all_raw(statement).await?");
-const authorize = owner.indexOf(".authorize_open(NotificationInboxOpenRequest", rawQuery);
+const rawQuery = owner.indexOf("self.load_raw_page(&request, raw_cursor.as_ref()).await?");
+const authorize = owner.indexOf("self.visible_summary(&request, row).await?");
 if (rawQuery < 0 || authorize < 0 || rawQuery >= authorize) {
   failures.push("group-summary owner must select bounded raw groups before authorization");
 }
+rejectText(owner, "AS item_count", "group-summary owner must not expose raw aggregate counts");
+rejectText(owner, "AS unread_count", "group-summary owner must not expose raw unread totals");
+requireText(openOwner, "pub(crate) async fn scan_authorized_rows(", "shared authorization scan missing");
+requireText(openOwner, "accept(stored)?", "only authorized rows may enter aggregates");
 
 for (const marker of [
   "pub struct NotificationInboxOpenService",
@@ -244,14 +252,16 @@ requireText(
 );
 
 for (const marker of [
-  "summaries_count_non_archived_rows_order_latest_and_preserve_sparse_progress",
+  "summaries_count_authorized_rows_and_use_visible_lookahead",
+  "mixed_visibility_groups_hide_revoked_counts_and_raw_cursor_positions",
   "missing_foreign_archived_and_invalid_summary_requests_fail_closed",
   "retryable_summary_authorization_failure_aborts_without_partial_result_or_mutation",
   "group_summary_limits_reuse_shared_inbox_bounds",
   "assert_eq!(first.groups[0].item_count, 3)",
   "assert_eq!(first.groups[0].unread_count, 1)",
   "assert_eq!(first.groups[0].latest_item.id, Uuid::from_u128(108))",
-  "assert!(second.groups.is_empty())",
+  "assert_eq!(second.groups[0].item_count, 2)",
+  "assert!(!second.has_more)",
   "Some(\"invalid-cursor\".to_string())",
   "delivery_attempt::Entity::find()",
 ]) {

@@ -198,6 +198,22 @@ automatic diagnostic or requires evidence from the owner.
   [revocation regression](../../crates/modules/rustok-forum/tests/notification_recipient_target_open_sqlite.rs).
   Regressions authored, not executed.
 
+### P-NOTIFICATION-VISIBLE-AGGREGATES — Stored owner state is not recipient-visible state
+
+- **Failure:** a raw unread count and raw group count disclosed inaccessible
+  notifications after current privacy or source access was revoked. A raw group
+  cursor and lookahead also exposed hidden row identity and activity.
+- **Correction:** separate the internal stored-state count from storefront totals.
+  Reuse the canonical open-time privacy/source pipeline for every contributing
+  row, keep raw scan positions internal, and derive group order and continuation
+  from the latest visible member. Bound scans by the storefront deadline and
+  reject partial results. The group-item and group-state metadata paths need
+  separate review; the per-row checks are not a distributed policy snapshot.
+- **Evidence:** [inbox owner](../../crates/modules/rustok-notifications/src/inbox.rs),
+  [group summary owner](../../crates/modules/rustok-notifications/src/inbox_group_summary.rs),
+  [group summary regression](../../crates/modules/rustok-notifications/tests/inbox_group_summary_sqlite.rs).
+  Regressions authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do
