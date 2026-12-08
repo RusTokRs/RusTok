@@ -89,6 +89,30 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Published CAS GC worker authority
+
+Migration m20261208_000228 introduces a permanent per-digest revision row.
+Mark and claim allocate strictly increasing signed database revisions from
+this row even after candidate revocation or successful completion. The
+publication reservation also locks the row before inspecting the candidate,
+so candidate absence is no longer an unlocked gap. The lock order for
+these operations is digest authority, candidate, reservation. Keep the
+revision rows indefinitely; do not prune them with GC candidates.
+
+Unconditional digest deletion cannot revoke an in-flight storage request
+by expiring its lease. A stalled deleting candidate therefore remains
+claimed and blocks republishing; the former 300-second lease is now a
+warning threshold, not automatic takeover authority. This deliberately
+sacrifices automatic crash recovery until generation-conditioned physical
+delete is supported. Operators must drain/fence old workers and reconcile
+the physical object and durable claim offline before clearing a stalled
+claim. No new automatic claim-recovery API is introduced. Drain all old
+writers and collectors before migration: deleted legacy candidate revisions
+are not reconstructible. Other storage writers bypassing the publication
+reservation protocol and separate data-object GC are not fenced by this
+change. Regression tests are authored but not executed; PostgreSQL
+concurrency remains unverified.
+
 ### Durable CAS retention/collection admission
 
 Migration m20261208_000227 makes a durable published-blob delete claim and
@@ -109,8 +133,8 @@ block the migration and require offline storage reconciliation.
 This protects published-blob GC claims, not all GC adapters or independent
 data-object storage. A hold is not proof of byte existence after a claim
 has completed. The external store still lacks a generation-conditioned
-delete; a stalled worker that resumes after its lease was reclaimed and
-bytes were republished remains a separate storage-authority risk.
+delete; automatic reclaim is now disabled as described above, pending
+a storage-authority protocol that can safely resume interrupted claims.
 Regression tests are authored, not executed; PostgreSQL concurrency
 and migration execution remain unverified.
 

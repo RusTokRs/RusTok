@@ -29,6 +29,8 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             ));
         }
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        lock_blob_gc_revision(&transaction, backend, digest).await?;
+        let existing_candidate = load_blob_gc_candidate(&transaction, backend, digest, true).await?;
         delete_expired_blob_publication_reservations(
             &transaction,
             backend,
@@ -52,6 +54,17 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                 .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
             return Ok(ArtifactBlobGcMarkOutcome::Referenced);
         }
+        if let Some(candidate) = existing_candidate {
+            transaction
+                .commit()
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            return Ok(match candidate.state {
+                ArtifactBlobGcCandidateState::Marked => ArtifactBlobGcMarkOutcome::AlreadyMarked(candidate),
+                ArtifactBlobGcCandidateState::Deleting => ArtifactBlobGcMarkOutcome::AlreadyDeleting(candidate),
+            });
+        }
+        let revision = advance_blob_gc_revision(&transaction, backend, digest).await?;
         let inserted = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -59,18 +72,19 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                     "INSERT INTO module_artifact_blob_gc_candidates \
                      (digest, first_seen_unreferenced_at, grace_ends_at, state, revision, \
                       delete_started_at, created_at, updated_at) \
-                     VALUES ({}, {}, {}, 'marked', 1, NULL, {}, {}) \
-                     ON CONFLICT (digest) DO NOTHING",
+                     VALUES ({}, {}, {}, 'marked', {}, NULL, {}, {})",
                     backend.placeholder(1),
                     backend.placeholder(2),
                     backend.placeholder(3),
                     backend.placeholder(4),
                     backend.placeholder(5),
+                    backend.placeholder(6),
                 ),
                 vec![
                     digest.into(),
                     backend.datetime_value(first_seen_unreferenced_at),
                     backend.datetime_value(grace_ends_at),
+                    revision.into(),
                     backend.datetime_value(first_seen_unreferenced_at),
                     backend.datetime_value(first_seen_unreferenced_at),
                 ],
@@ -84,22 +98,12 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                     "artifact blob GC candidate disappeared inside its marking transaction".into(),
                 )
             })?;
-        let outcome = match inserted.rows_affected() {
-            1 => ArtifactBlobGcMarkOutcome::Marked(candidate),
-            0 => match candidate.state {
-                ArtifactBlobGcCandidateState::Marked => {
-                    ArtifactBlobGcMarkOutcome::AlreadyMarked(candidate)
-                }
-                ArtifactBlobGcCandidateState::Deleting => {
-                    ArtifactBlobGcMarkOutcome::AlreadyDeleting(candidate)
-                }
-            },
-            rows => {
-                return Err(ModuleInstallationError::Store(format!(
-                    "artifact blob GC candidate insert affected {rows} rows"
-                )));
-            }
-        };
+        if inserted.rows_affected() != 1 {
+            return Err(ModuleInstallationError::Store(
+                "artifact blob GC candidate insert did not affect exactly one row".into(),
+            ));
+        }
+        let outcome = ArtifactBlobGcMarkOutcome::Marked(candidate);
         transaction
             .commit()
             .await
@@ -114,6 +118,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
     ) -> Result<ArtifactBlobGcClaimOutcome, ModuleInstallationError> {
         validate_blob_gc_digest(digest)?;
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        lock_blob_gc_revision(&transaction, backend, digest).await?;
         let Some(candidate) = load_blob_gc_candidate(&transaction, backend, digest, true).await?
         else {
             transaction
@@ -172,23 +177,34 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                                 .into(),
                         )
                     })?;
-                if now < stale_at {
-                    transaction
-                        .commit()
-                        .await
-                        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-                    return Ok(ArtifactBlobGcClaimOutcome::ClaimInProgress(candidate));
+                // The storage delete is unconditional by digest. A lease
+                // timeout cannot revoke an already issued external effect.
+                // Keep the durable claim until its original completion or
+                // offline reconciliation after all old workers are drained.
+                if now >= stale_at {
+                    tracing::warn!(
+                        %digest, revision = candidate.revision,
+                        "Stalled CAS GC claim requires storage reconciliation; automatic reclaim is unsafe"
+                    );
                 }
+                transaction
+                    .commit()
+                    .await
+                    .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+                return Ok(ArtifactBlobGcClaimOutcome::ClaimInProgress(candidate));
             }
             ArtifactBlobGcCandidateState::Marked => {}
         }
 
-        let claimed_revision = candidate.revision.checked_add(1).ok_or_else(|| {
+        let claimed_revision_value = advance_blob_gc_revision(&transaction, backend, digest).await?;
+        let claimed_revision = u64::try_from(claimed_revision_value).map_err(|_| {
             ModuleInstallationError::Store("artifact blob GC candidate revision overflow".into())
         })?;
-        let claimed_revision_value = i64::try_from(claimed_revision).map_err(|_| {
-            ModuleInstallationError::Store("artifact blob GC candidate revision overflow".into())
-        })?;
+        if claimed_revision <= candidate.revision {
+            return Err(ModuleInstallationError::Store(
+                "artifact blob GC revision authority is behind its candidate".into(),
+            ));
+        }
         let expected_revision_value = i64::try_from(candidate.revision).map_err(|_| {
             ModuleInstallationError::Store("artifact blob GC candidate revision overflow".into())
         })?;
@@ -346,6 +362,52 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         Ok(completed)
     }
+}
+
+/// Permanent per-digest authority also fences the absent-candidate case.
+/// Acquire before reading candidate or inserting a publication reservation.
+pub(super) async fn lock_blob_gc_revision<C: ConnectionTrait>(
+    connection: &C,
+    backend: SupportedBackend,
+    digest: &str,
+) -> Result<(), ModuleInstallationError> {
+    connection
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "INSERT INTO module_artifact_blob_gc_revisions (digest, last_revision) \
+                 VALUES ({}, 0) ON CONFLICT (digest) DO UPDATE \
+                 SET last_revision = module_artifact_blob_gc_revisions.last_revision",
+                backend.placeholder(1),
+            ),
+            vec![digest.into()],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    Ok(())
+}
+
+async fn advance_blob_gc_revision<C: ConnectionTrait>(
+    connection: &C,
+    backend: SupportedBackend,
+    digest: &str,
+) -> Result<i64, ModuleInstallationError> {
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_artifact_blob_gc_revisions SET last_revision = last_revision + 1 \
+                 WHERE digest = {} AND last_revision < 9223372036854775807 \
+                 RETURNING last_revision",
+                backend.placeholder(1),
+            ),
+            vec![digest.into()],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        .ok_or_else(|| ModuleInstallationError::Store("artifact blob GC revision exhausted or absent".into()))?;
+    row.try_get("", "last_revision")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))
 }
 
 fn validate_blob_gc_digest(digest: &str) -> Result<(), ModuleInstallationError> {

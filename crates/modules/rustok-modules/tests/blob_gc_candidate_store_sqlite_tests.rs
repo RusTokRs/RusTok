@@ -162,7 +162,7 @@ async fn blob_gc_candidate_requires_grace_and_final_unreferenced_claim() {
         other => panic!("expected claimed candidate, got {other:?}"),
     };
     assert_eq!(claimed.state, ArtifactBlobGcCandidateState::Deleting);
-    assert_eq!(claimed.revision, 2);
+    assert_eq!(claimed.revision, 3);
     assert_eq!(claimed.delete_started_at, Some(second_grace_ends));
 
     let concurrent_claim = store
@@ -174,6 +174,12 @@ async fn blob_gc_candidate_requires_grace_and_final_unreferenced_claim() {
         ArtifactBlobGcClaimOutcome::ClaimInProgress(_)
     ));
 
+    let stalled_claim = store
+        .claim_unreferenced_blob_gc(&digest, second_grace_ends + Duration::days(1))
+        .await
+        .expect("expired claim cannot authorize a second unconditional delete");
+    assert_eq!(stalled_claim, ArtifactBlobGcClaimOutcome::ClaimInProgress(claimed.clone()));
+    let old_claim_revision = claimed.revision;
     assert!(
         !store
             .complete_blob_gc(&digest, claimed.revision - 1)
@@ -235,6 +241,8 @@ async fn blob_gc_candidate_requires_grace_and_final_unreferenced_claim() {
         ArtifactBlobGcClaimOutcome::Claimed(candidate) => candidate,
         other => panic!("expected claimed candidate, got {other:?}"),
     };
+    assert!(claimed.revision > old_claim_revision);
+    assert!(!store.complete_blob_gc(&digest, old_claim_revision).await.unwrap());
     let blocked_stage = StagedArtifactBlob {
         stage_id: Uuid::new_v4(),
         digest: digest.clone(),

@@ -28,7 +28,7 @@ use super::super::ui_resources::insert_artifact_ui_resources;
 use super::SeaOrmArtifactInstallationStore;
 use super::blob_gc::{
     delete_expired_blob_publication_reservations, fence_blob_gc_candidate_for_admission,
-    load_blob_gc_candidate, validate_blob_publication_reservation,
+    load_blob_gc_candidate, lock_blob_gc_revision, validate_blob_publication_reservation,
 };
 
 #[async_trait]
@@ -228,9 +228,10 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 )
             })?;
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
-        // Lock the candidate before inserting the reservation. A GC claim
-        // takes the same lock before checking reservations, so the two
-        // transactions cannot both conclude that the other side is absent.
+        // A missing candidate row cannot be locked. Serialize reservation
+        // admission with candidate birth and claim on the permanent digest
+        // authority, then lock any existing candidate in the same order.
+        lock_blob_gc_revision(&transaction, backend, &staged.digest).await?;
         if let Some(candidate) =
             load_blob_gc_candidate(&transaction, backend, &staged.digest, true).await?
             && candidate.state == ArtifactBlobGcCandidateState::Deleting

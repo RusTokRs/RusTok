@@ -17,8 +17,9 @@ use super::traits::{
 /// before their admission transaction commits.
 pub const ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS: i64 = 24 * 60 * 60;
 
-/// Lease for one durable blob-collection claim. A claim older than this lease
-/// may be reclaimed and its idempotent external delete retried.
+/// Age at which an unfinished blob-collection claim needs operator attention.
+/// Unconditional storage deletes cannot be fenced by time, so this is not
+/// authority for a second worker to reclaim an external effect.
 pub const ARTIFACT_BLOB_GC_CLAIM_LEASE_SECONDS: i64 = 300;
 
 /// Lease for one staged blob's pre-publish admission reservation. The
@@ -356,8 +357,9 @@ where
         {
             ArtifactBlobGcClaimOutcome::Claimed(candidate) => {
                 // The claim transaction has committed. No database lock
-                // is held across this external storage effect, and a
-                // crash leaves a stale claim that a later pass retries.
+                // is held across this external storage effect. A crash
+                // leaves a durable claim that blocks republishing until
+                // the original completion or offline reconciliation.
                 self.blobs.delete(digest).await?;
                 if !self
                     .admissions
