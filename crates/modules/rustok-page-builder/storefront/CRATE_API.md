@@ -8,7 +8,7 @@ Canonical public contract and domain architecture specification for `rustok-page
 
 ### Storefront Components
 - `PageBuilderStorefront`: Dynamic SSR/hydrate component rendering Page Builder project documents with scoped CSS and Fly actions.
-- `StaticLandingStorefront`: Direct SSR renderer for pre-compiled static landing artifact HTML and scoped CSS without `<iframe>`.
+- `StaticLandingStorefront`: Direct SSR renderer for pre-compiled static landing artifact HTML and scoped CSS without `<iframe>`. Hosts may pass `content_locale` to set `lang` on the landing markup only; controls and feedback still inherit the storefront shell language.
 - `PageBuilderView`: Routable storefront page view component with localized metadata and error fallbacks.
 - `PageBuilderAuthenticatedInlineStorefront` (feature = `inline-edit`): Authenticated, grant-bound inline editing of eligible static text nodes.
 

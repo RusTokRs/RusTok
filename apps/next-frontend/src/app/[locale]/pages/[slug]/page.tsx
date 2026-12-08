@@ -89,7 +89,12 @@ export default async function StorefrontCustomPage({
 
   return (
     <main className="rustok-page-wrapper min-h-screen">
-      <PageBuilderContent html={landing.html} css={landing.css} nonce={nonce} />
+      <PageBuilderContent
+        html={landing.html}
+        css={landing.css}
+        contentLocale={landing.locale}
+        nonce={nonce}
+      />
     </main>
   );
 }

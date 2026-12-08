@@ -25,6 +25,8 @@ const LANDING_CONTAINMENT_CSS =
 export interface PageBuilderContentProps {
   html: string;
   css: string;
+  /** Locale of the rendered content, which can differ from the shell locale. */
+  contentLocale?: string;
   className?: string;
   /** Request-local CSP nonce issued by the storefront proxy. */
   nonce?: string;
@@ -33,6 +35,7 @@ export interface PageBuilderContentProps {
 export function PageBuilderContent({
   html,
   css,
+  contentLocale,
   className = "",
   nonce,
 }: PageBuilderContentProps) {
@@ -52,6 +55,7 @@ export function PageBuilderContent({
       <div
         className="fly-page-body"
         data-fly-page-body="true"
+        lang={contentLocale}
         dangerouslySetInnerHTML={{ __html: html }}
       />
       <FlyActionBridge />

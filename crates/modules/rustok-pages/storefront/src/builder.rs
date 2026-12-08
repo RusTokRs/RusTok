@@ -19,6 +19,7 @@ pub fn PublishedLandingBody(
         <StaticLandingStorefront
             html=landing.html
             css=landing.css
+            content_locale=landing.locale
             class=class
         />
     }
@@ -37,5 +38,32 @@ mod tests {
             artifact_hash: "hash".to_string(),
         };
         let _view = view! { <PublishedLandingBody landing=landing /> };
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn published_landing_marks_the_artifact_language_not_the_shell_language() {
+        use rustok_ui_core::UiRouteContext;
+
+        let html = Owner::new().with(|| {
+            provide_context(UiRouteContext {
+                locale: Some("fr".to_string()),
+                ..UiRouteContext::default()
+            });
+            let landing = PublishedLanding {
+                locale: "en".to_string(),
+                html: "<h1>Fallback content</h1>".to_string(),
+                css: String::new(),
+                artifact_hash: "hash".to_string(),
+            };
+            view! { <PublishedLandingBody landing=landing /> }.to_html()
+        });
+
+        let (_, after_marker) = html
+            .split_once("data-fly-page-body=\"true\"")
+            .expect("landing scope root");
+        let (attributes, body) = after_marker.split_once('>').expect("landing opening tag");
+        assert!(attributes.contains("lang=\"en\""), "{html}");
+        assert!(body.starts_with("<h1>Fallback content</h1>"), "{html}");
     }
 }
