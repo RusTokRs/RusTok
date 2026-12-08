@@ -117,7 +117,8 @@ pub async fn save_native_symbol_text(
             "A verified admin session is required.",
         ));
     };
-    if !effective_permissions_grant(&user.permissions, "pages:manage")
+    if user.email_verification_required
+        || !effective_permissions_grant(&user.permissions, "pages:manage")
         || !crate::csrf_secret_from_access_token(&session.token)
             .is_some_and(|secret| crate::verify_csrf_token(&secret, &input.csrf))
     {
@@ -248,7 +249,9 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
     else {
         return ().into_any();
     };
-    if !effective_permissions_grant(&user.permissions, "pages:manage") {
+    if user.email_verification_required
+        || !effective_permissions_grant(&user.permissions, "pages:manage")
+    {
         return ().into_any();
     }
     let Some(secret) = crate::csrf_secret_from_access_token(&session.token) else {
