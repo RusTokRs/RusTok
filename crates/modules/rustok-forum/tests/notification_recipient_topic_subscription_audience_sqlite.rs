@@ -34,6 +34,7 @@ use uuid::Uuid;
 #[derive(Clone)]
 struct RecordingRecipientContextPort {
     roles: BTreeMap<Uuid, &'static str>,
+    revoked_topic_read: Uuid,
     calls: Arc<Mutex<Vec<Uuid>>>,
 }
 
@@ -69,7 +70,10 @@ impl ForumNotificationRecipientContextPort for RecordingRecipientContextPort {
             context.correlation_id.clone(),
         )
         .with_role(*role)
-        .with_claim(Permission::FORUM_TOPICS_READ.to_string());
+        .with_claim(Permission::USERS_READ.to_string());
+        if request.recipient_id != self.revoked_topic_read {
+            recipient = recipient.with_claim(Permission::FORUM_TOPICS_READ.to_string());
+        }
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -175,6 +179,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
                 (denied_fourth, "customer"),
                 (allowed_fifth, "customer"),
             ]),
+            revoked_topic_read: denied_first,
             calls: calls.clone(),
         });
     let registry = ModuleRegistry::new()
@@ -210,7 +215,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
             SetForumTopicAudiencePolicyInput {
                 constraints: ForumAudienceConstraints {
                     roles_any: vec![UserRole::Customer],
-                    deny_user_ids: vec![denied_first, denied_fourth],
+                    // The first recipient retains this role and is denied
+                    // only by the revoked resource Read permission.
+                    deny_user_ids: vec![denied_fourth],
                     ..ForumAudienceConstraints::default()
                 },
             },

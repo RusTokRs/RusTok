@@ -5,6 +5,7 @@ mod forum_public_settings;
 mod posting_cooldown;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -37,6 +38,8 @@ use uuid::Uuid;
 struct StaticRecipientContextPort {
     customer_id: Uuid,
     manager_id: Uuid,
+    topic_read: Arc<AtomicBool>,
+    reply_read: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -71,8 +74,13 @@ impl ForumNotificationRecipientContextPort for StaticRecipientContextPort {
             context.correlation_id.clone(),
         )
         .with_role(role)
-        .with_claim(Permission::FORUM_TOPICS_READ.to_string())
-        .with_claim(Permission::FORUM_REPLIES_READ.to_string());
+        .with_claim(Permission::USERS_READ.to_string());
+        if self.topic_read.load(Ordering::SeqCst) {
+            recipient = recipient.with_claim(Permission::FORUM_TOPICS_READ.to_string());
+        }
+        if self.reply_read.load(Ordering::SeqCst) {
+            recipient = recipient.with_claim(Permission::FORUM_REPLIES_READ.to_string());
+        }
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -167,10 +175,14 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     let mut extensions = registry
         .build_runtime_extensions()
         .expect("Notifications and Forum runtime extensions should initialize");
+    let topic_read = Arc::new(AtomicBool::new(true));
+    let reply_read = Arc::new(AtomicBool::new(true));
     let recipient_port: SharedForumNotificationRecipientContextPort =
         Arc::new(StaticRecipientContextPort {
             customer_id,
             manager_id,
+            topic_read: topic_read.clone(),
+            reply_read: reply_read.clone(),
         });
     extensions.insert(recipient_port);
     let host = extensions.apply_to_host_runtime(
@@ -230,8 +242,8 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert_eq!(reply_descriptor.target.kind.as_str(), "forum.reply");
     let reply_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
-            event: reply_customer_ref,
-            descriptor: reply_descriptor,
+            event: reply_customer_ref.clone(),
+            descriptor: reply_descriptor.clone(),
             cursor: None,
             limit: 1,
         })
@@ -240,6 +252,56 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert_eq!(reply_page.recipients().len(), 1);
     assert_eq!(reply_page.recipients()[0].recipient_id, customer_id);
     assert!(reply_page.is_complete());
+
+    reply_read.store(false, Ordering::SeqCst);
+    assert!(
+        provider
+            .describe_event(DescribeNotificationRequest {
+                event: reply_customer_ref.clone(),
+            })
+            .await
+            .expect("revoked reply Read should refuse description")
+            .is_none()
+    );
+    let revoked_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: reply_customer_ref.clone(),
+            descriptor: reply_descriptor,
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("stale descriptor should not grant revoked reply Read");
+    assert!(revoked_page.recipients().is_empty());
+    assert!(revoked_page.is_complete());
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(reply_customer_ref, customer_id)
+            .await
+            .expect("mention delivery must recheck reply Read"),
+        None,
+    );
+    reply_read.store(true, Ordering::SeqCst);
+
+    topic_read.store(false, Ordering::SeqCst);
+    let revoked_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: topic_customer_ref.clone(),
+            descriptor: topic_descriptor.clone(),
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("stale descriptor should not grant revoked topic Read");
+    assert!(revoked_page.recipients().is_empty());
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("mention delivery must recheck topic Read"),
+        None,
+    );
+    topic_read.store(true, Ordering::SeqCst);
 
     assert!(
         provider

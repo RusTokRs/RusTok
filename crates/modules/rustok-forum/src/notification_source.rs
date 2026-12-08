@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_api::{HostRuntimeContext, PortActor, PortContext, SharedStaticModuleSettingsReader};
+use rustok_api::{
+    Action, HostRuntimeContext, PortActor, PortContext, Resource, SharedStaticModuleSettingsReader,
+};
 use rustok_notifications::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCandidate,
     NotificationAudienceCursor, NotificationAudiencePage, NotificationOpenAuthorization,
@@ -29,6 +31,7 @@ use crate::error::ForumError;
 use crate::notification_recipient::{
     ForumNotificationRecipientContextResolver, SharedForumNotificationRecipientContextPort,
 };
+use crate::services::rbac::enforce_scope;
 use crate::services::{
     ForumSettingsProviders, ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
@@ -241,6 +244,11 @@ impl ForumNotificationSourceProvider {
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
+        // Audience admission does not grant resource Read authority. A recipient
+        // can retain unrelated claims after the Forum permission is revoked.
+        if enforce_scope(viewer.security(), Resource::ForumTopics, Action::Read).is_err() {
+            return Ok(None);
+        }
         if !self
             .visibility_service()
             .is_topic_visible(tenant_id, topic_id, None, viewer)
@@ -341,6 +349,9 @@ impl ForumNotificationSourceProvider {
                 }))
             }
             "reply" => {
+                if enforce_scope(viewer.security(), Resource::ForumReplies, Action::Read).is_err() {
+                    return Ok(ForumTargetAvailability::Unavailable);
+                }
                 let reply = forum_reply::Entity::find()
                     .filter(forum_reply::Column::TenantId.eq(tenant_id))
                     .filter(forum_reply::Column::Id.eq(source_id))

@@ -5,6 +5,7 @@ mod forum_public_settings;
 mod posting_cooldown;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use rustok_api::{Permission, PortActor, PortCallPolicy, PortContext, PortError};
@@ -30,6 +31,8 @@ use uuid::Uuid;
 struct StaticRecipientContextPort {
     customer_id: Uuid,
     manager_id: Uuid,
+    topic_read: Arc<AtomicBool>,
+    reply_read: Arc<AtomicBool>,
 }
 
 #[async_trait]
@@ -58,8 +61,13 @@ impl ForumNotificationRecipientContextPort for StaticRecipientContextPort {
             context.correlation_id.clone(),
         )
         .with_role(role)
-        .with_claim(Permission::FORUM_TOPICS_READ.to_string())
-        .with_claim(Permission::FORUM_REPLIES_READ.to_string());
+        .with_claim(Permission::USERS_READ.to_string());
+        if self.topic_read.load(Ordering::SeqCst) {
+            recipient = recipient.with_claim(Permission::FORUM_TOPICS_READ.to_string());
+        }
+        if self.reply_read.load(Ordering::SeqCst) {
+            recipient = recipient.with_claim(Permission::FORUM_REPLIES_READ.to_string());
+        }
         recipient.causation_id = context.causation_id;
         recipient.traceparent = context.traceparent;
         recipient.deadline_ms = context.deadline_ms;
@@ -152,10 +160,14 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
     let mut extensions = registry
         .build_runtime_extensions()
         .expect("Notifications and Forum runtime extensions should initialize");
+    let topic_read = Arc::new(AtomicBool::new(true));
+    let reply_read = Arc::new(AtomicBool::new(true));
     let recipient_port: SharedForumNotificationRecipientContextPort =
         Arc::new(StaticRecipientContextPort {
             customer_id,
             manager_id,
+            topic_read: topic_read.clone(),
+            reply_read: reply_read.clone(),
         });
     extensions.insert(recipient_port);
     let host = extensions.apply_to_host_runtime(
@@ -203,6 +215,57 @@ async fn notification_target_open_uses_exact_recipient_role_for_topics_and_repli
             })
             .await
             .expect("manager target-open authorization should fail closed");
+        assert_eq!(denied, NotificationOpenAuthorization::Unavailable);
+    }
+
+    // Keep an unrelated permission and the same audience role. A revoked
+    // Forum Read grant must independently deny both fanout and target opening.
+    reply_read.store(false, Ordering::SeqCst);
+    let allowed_topic = provider
+        .authorize_target_open(AuthorizeNotificationTargetRequest {
+            tenant_id,
+            recipient_id: customer_id,
+            target: NotificationTargetRef {
+                owner: NotificationSourceSlug::new("forum").expect("source slug"),
+                kind: NotificationTargetKind::new("forum.topic").expect("topic target kind"),
+                id: topic.id,
+            },
+        })
+        .await
+        .expect("topic Read remains granted");
+    assert!(matches!(
+        allowed_topic,
+        NotificationOpenAuthorization::Allowed { .. }
+    ));
+    let denied_reply = provider
+        .authorize_target_open(AuthorizeNotificationTargetRequest {
+            tenant_id,
+            recipient_id: customer_id,
+            target: NotificationTargetRef {
+                owner: NotificationSourceSlug::new("forum").expect("source slug"),
+                kind: NotificationTargetKind::new("forum.reply").expect("reply target kind"),
+                id: reply.id,
+            },
+        })
+        .await
+        .expect("revoked reply Read should fail closed");
+    assert_eq!(denied_reply, NotificationOpenAuthorization::Unavailable);
+
+    reply_read.store(true, Ordering::SeqCst);
+    topic_read.store(false, Ordering::SeqCst);
+    for (kind, id) in [("forum.topic", topic.id), ("forum.reply", reply.id)] {
+        let denied = provider
+            .authorize_target_open(AuthorizeNotificationTargetRequest {
+                tenant_id,
+                recipient_id: customer_id,
+                target: NotificationTargetRef {
+                    owner: NotificationSourceSlug::new("forum").expect("source slug"),
+                    kind: NotificationTargetKind::new(kind).expect("target kind"),
+                    id,
+                },
+            })
+            .await
+            .expect("revoked parent topic Read should fail closed");
         assert_eq!(denied, NotificationOpenAuthorization::Unavailable);
     }
 

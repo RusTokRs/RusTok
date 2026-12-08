@@ -34,6 +34,27 @@ integration, migration/backfill, tests, public contracts, documentation and
 required runtime evidence are complete. Source-ready slices remain
 `in_progress`.
 
+## Notification recipient Read authority — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The Forum provider
+resolved an exact current recipient principal but only used its role and audience
+facts for visibility. An unrelated remaining permission could therefore keep
+notification fanout, mention delivery and target-open admission working after
+Forum Read was revoked. Require the canonical resource Read scope before audience
+evaluation: topic targets require topic Read, and reply targets require both
+reply and parent topic Read. The existing public-only profile uses the explicit
+public-read principal, not a broader authenticated claim. No transport/schema
+change is needed for this correction. The target-open, topic subscription and
+mention integration regressions retain unrelated permissions and exercise grant
+revocation independently of the audience role. Required checks (not executed):
+`cargo check -p rustok-forum` and `cargo test -p rustok-forum --test notification_recipient_target_open_sqlite --test notification_recipient_topic_subscription_audience_sqlite --test notification_recipient_mention_audience_sqlite`.
+
+The Notifications owner's raw stored unread count and per-group counts still need
+an explicit visibility-authorized aggregate contract; the provider gate protects
+item/open admission but cannot change those owner queries. Historical quote text
+publication and remaining moderation concurrency validation are not closed by this
+packet.
+
 ## Reply notification audience pagination — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The category subscription

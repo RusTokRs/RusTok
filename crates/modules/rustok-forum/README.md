@@ -548,6 +548,13 @@ wrappers. Each one has an owner decision or a follow-up task in
   files the same mutations from topic and reply report actions. Not yet implemented: automatic flags
   (a `rustok-moderation` policy, not a forum setting), free-text descriptions, report rate limits, and REST transport.
   See [`DECISIONS/2026-10-09-forum-user-reports-via-moderation.md`](../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
+- Forum notification target admission requires current resource Read in addition to
+  the category/topic audience. Reply notifications require both parent topic and
+  reply Read; the shared provider gate covers fanout, mention delivery and inbox
+  target authorization. A retained role or unrelated permission cannot replace
+  a revoked Forum grant. The public-only profile retains its anonymous admission.
+  Notifications-owned stored unread/group counts are still a separate privacy gap;
+  current target authorization does not make those aggregate values visibility-filtered.
 - Reply notification audience pagination advances over raw subscription rows even when
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is

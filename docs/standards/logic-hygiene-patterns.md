@@ -182,6 +182,22 @@ automatic diagnostic or requires evidence from the owner.
   [history regression](../../crates/modules/rustok-forum/tests/quote_revision_read_sqlite.rs).
   Regressions authored, not executed.
 
+### P-NOTIFICATION-RESOURCE-READ-AUTHORITY — Audience membership is not resource Read
+
+- **Category / dimensions:** authorization; branch completeness and revocation.
+- **Failure:** Forum notification fanout and target-open resolved a current
+  recipient with an unrelated surviving permission, then evaluated topic audience
+  without checking the current Forum Read grant.
+- **Correction:** before evaluating the target audience, apply the resource
+  owner's canonical Read check (`enforce_scope(viewer.security(), Resource::ForumTopics, Action::Read)`).
+  Reply targets additionally require reply Read; deny missing grants without
+  returning target data. Reuse this check for fanout, mentions and open admission.
+  Audience policies can restrict an existing grant, not create one.
+- **Detection:** `rg -n 'load_topic_for_viewer|load_target_for_viewer|enforce_scope' crates/modules/rustok-forum/src/notification_source.rs`.
+- **Evidence:** [Forum source provider](../../crates/modules/rustok-forum/src/notification_source.rs),
+  [revocation regression](../../crates/modules/rustok-forum/tests/notification_recipient_target_open_sqlite.rs).
+  Regressions authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do
