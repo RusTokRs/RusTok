@@ -47,9 +47,7 @@ async fn list_schemas(
     RequireFlexSchemasList(_user): RequireFlexSchemasList,
 ) -> Result<Json<Vec<FlexSchemaResponse>>> {
     tracing::debug!(tenant_id = %tenant.id, "Handling list Flex schemas request");
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let rows = flex::list_schemas(&service, tenant.id)
         .await
@@ -83,9 +81,7 @@ async fn get_schema(
         schema_id = %schema_id,
         "Handling get Flex schema request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let row = flex::find_schema(&service, tenant.id, schema_id)
         .await
@@ -117,9 +113,7 @@ async fn create_schema(
         slug_len = input.slug.len(),
         "Handling create Flex schema request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let row = flex::create_schema(
         &service,
@@ -159,9 +153,7 @@ async fn update_schema(
         schema_id = %schema_id,
         "Handling update Flex schema request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let row = flex::update_schema(
         &service,
@@ -200,9 +192,7 @@ async fn delete_schema(
         schema_id = %schema_id,
         "Handling delete Flex schema request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     flex::delete_schema(&service, tenant.id, Some(user.user.id), schema_id)
         .await
@@ -234,9 +224,7 @@ async fn list_entries(
         schema_id = %schema_id,
         "Handling list Flex entries request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let rows = flex::list_entries(&service, tenant.id, schema_id)
         .await
@@ -274,9 +262,7 @@ async fn get_entry(
         entry_id = %entry_id,
         "Handling get Flex entry request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let row = flex::find_entry(&service, tenant.id, schema_id, entry_id)
         .await
@@ -310,9 +296,7 @@ async fn create_entry(
         schema_id = %schema_id,
         "Handling create Flex entry request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let row = flex::create_entry(
         &service,
@@ -356,9 +340,7 @@ async fn update_entry(
         entry_id = %entry_id,
         "Handling update Flex entry request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     let row = flex::update_entry(
         &service,
@@ -402,9 +384,7 @@ async fn delete_entry(
         entry_id = %entry_id,
         "Handling delete Flex entry request"
     );
-    flex::rest::ensure_module_enabled(ctx.db(), tenant.id)
-        .await
-        .map_err(map_flex_module_availability_error)?;
+    require_flex_module(&ctx, tenant.id).await?;
     let service = standalone_service(&ctx);
     flex::delete_entry(&service, tenant.id, Some(user.user.id), schema_id, entry_id)
         .await
@@ -439,6 +419,28 @@ pub fn router() -> crate::routes::ServerRouter {
             "/api/v1/flex/schemas/{schema_id}/entries/{entry_id}",
             get(get_entry).patch(update_entry).delete(delete_entry),
         )
+}
+
+async fn require_flex_module(ctx: &ServerRuntimeContext, tenant_id: Uuid) -> Result<()> {
+    use rustok_api::module_policy::{
+        ModuleEffectivePolicyReaderError, SharedModuleEffectivePolicyReader,
+    };
+
+    let unavailable = || {
+        map_flex_module_availability_error(
+            flex::rest::FlexModuleAvailabilityError::Unavailable(
+                ModuleEffectivePolicyReaderError::Unavailable,
+            ),
+        )
+    };
+    let host = crate::services::host_runtime::host_runtime_context_from_context(ctx)
+        .map_err(|_| unavailable())?;
+    let reader = host
+        .shared_get::<SharedModuleEffectivePolicyReader>()
+        .ok_or_else(unavailable)?;
+    flex::rest::ensure_module_enabled(reader.0.as_ref(), tenant_id)
+        .await
+        .map_err(map_flex_module_availability_error)
 }
 
 fn map_flex_module_availability_error(
@@ -495,8 +497,55 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
 
-    fn test_runtime_context(db: sea_orm::DatabaseConnection) -> ServerRuntimeContext {
-        ServerRuntimeContext::new(db, crate::common::settings::RustokSettings::default())
+    struct TestPolicy {
+        tenant_id: Uuid,
+        enabled: Option<bool>,
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_api::module_policy::ModuleEffectivePolicyReader for TestPolicy {
+        async fn resolve(
+            &self,
+            tenant_id: Uuid,
+        ) -> std::result::Result<
+            rustok_api::module_policy::ModuleEffectivePolicyView,
+            rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            use rustok_api::module_policy::{
+                ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReaderError,
+                ModuleEffectivePolicyView,
+            };
+            assert_eq!(tenant_id, self.tenant_id);
+            let enabled = self.enabled.ok_or(ModuleEffectivePolicyReaderError::Unavailable)?;
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "flex".into(),
+                    enabled,
+                    policy_revision: "test".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
+    fn test_runtime_context(
+        db: sea_orm::DatabaseConnection,
+        tenant_id: Uuid,
+        enabled: Option<bool>,
+    ) -> ServerRuntimeContext {
+        use crate::services::host_runtime::SharedHostRuntimeContext;
+        use rustok_api::{HostRuntimeContext, module_policy::SharedModuleEffectivePolicyReader};
+
+        let ctx = ServerRuntimeContext::new(db.clone(), crate::common::settings::RustokSettings::default());
+        let host = HostRuntimeContext::new(db).with_shared_value(
+            SharedModuleEffectivePolicyReader(std::sync::Arc::new(TestPolicy {
+                tenant_id,
+                enabled,
+            })),
+        );
+        ctx.shared_insert(SharedHostRuntimeContext(host));
+        ctx
     }
 
     async fn enable_flex_module(db: &sea_orm::DatabaseConnection, tenant_id: Uuid) {
@@ -592,12 +641,14 @@ mod tests {
     #[tokio::test]
     async fn rest_handlers_reject_disabled_flex_module() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let ctx = test_runtime_context(db.clone());
         let tenant = tenants::ActiveModel::new("Disabled Flex Tenant", "flex-rest-disabled")
             .insert(&db)
             .await
             .expect("tenant should insert");
         let tenant_ctx = tenant_context(&tenant);
+        // Explicit enablement cannot bypass the effective owner policy.
+        enable_flex_module(&db, tenant.id).await;
+        let ctx = test_runtime_context(db.clone(), tenant.id, Some(false));
 
         let error = list_schemas(
             State(ctx),
@@ -617,9 +668,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rest_gate_fails_closed_when_authority_is_missing_or_unavailable() {
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("database fixture");
+        let tenant_id = Uuid::new_v4();
+        let missing = ServerRuntimeContext::new(
+            db.clone(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let unavailable = test_runtime_context(db, tenant_id, None);
+        for ctx in [missing, unavailable] {
+            assert!(matches!(
+                require_flex_module(&ctx, tenant_id).await,
+                Err(crate::error::Error::InternalServerError)
+            ));
+        }
+    }
+
+    #[tokio::test]
     async fn rest_handlers_roundtrip_standalone_schema_and_entry() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let ctx = test_runtime_context(db.clone());
 
         let mut tenant = tenants::ActiveModel::new("Flex Tenant", "flex-rest");
         tenant.default_locale = Set("ru".to_string());
@@ -629,7 +698,8 @@ mod tests {
             .expect("tenant should insert for flex rest tests");
         let tenant_ctx = tenant_context(&tenant);
         let user = current_user(tenant.id);
-        enable_flex_module(&db, tenant.id).await;
+        // Inherited/default enablement is sufficient without an explicit row.
+        let ctx = test_runtime_context(db.clone(), tenant.id, Some(true));
 
         let Json(created_schema) = create_schema(
             State(ctx.clone()),
@@ -785,12 +855,11 @@ mod tests {
     #[tokio::test]
     async fn create_schema_rejects_invalid_fields_config_payload() {
         let db = setup_test_db_with_migrations::<Migrator>().await;
-        let ctx = test_runtime_context(db.clone());
         let tenant = tenants::ActiveModel::new("Flex Tenant", "flex-rest-invalid")
             .insert(&db)
             .await
             .expect("tenant should insert for invalid payload test");
-        enable_flex_module(&db, tenant.id).await;
+        let ctx = test_runtime_context(db.clone(), tenant.id, Some(true));
 
         let error = create_schema(
             State(ctx),

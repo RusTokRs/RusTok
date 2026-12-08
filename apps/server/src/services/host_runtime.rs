@@ -75,6 +75,11 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
             )
         })?;
 
+    let policy_reader =
+        super::effective_module_policy::ServerEffectiveModulePolicyReader::shared(
+            ctx.db_clone(),
+            registry.clone(),
+        );
     let host = HostRuntimeContext::new(ctx.db_clone())
         .with_shared_value(transactional_event_bus_from_context(ctx))
         .with_shared_value(registry);
@@ -163,6 +168,10 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         ));
     }
 
+    // Request transports share the uncached owner policy reader from this
+    // immutable host composition. Publish it after extension composition so
+    // no extension can substitute a competing availability authority.
+    let host = host.with_shared_value(policy_reader);
     ctx.shared_insert(SharedHostRuntimeContext(host));
     Ok(())
 }

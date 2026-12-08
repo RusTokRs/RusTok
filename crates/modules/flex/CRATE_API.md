@@ -47,7 +47,7 @@
 ### Domain Invariants
 
 - **Strict Tenant Isolation**: All schema definitions, entries, and values are strictly partitioned by tenant ID without cross-tenant bleed.
-- **Attached administrative admission**: GraphQL definition, policy and attached-value operations require Flex RBAC, an authenticated matching tenant, effective enablement of both Flex and the explicitly mapped donor owner in one policy snapshot, and a registered adapter. Standalone operations do not require a donor. This is request admission, not an in-transaction lifecycle fence; ordinary donor operations and owner cleanup are separate.
+- **Attached administrative admission**: GraphQL definition, policy and attached-value operations require Flex RBAC, an authenticated matching tenant, effective enablement of both Flex and the explicitly mapped donor owner in one policy snapshot, and a registered adapter. Standalone operations do not require a donor; REST and GraphQL use the same host-composed uncached effective-policy reader and deny unavailable authority. This is request admission, not an in-transaction lifecycle fence; ordinary donor operations and owner cleanup are separate.
 - **Field Type Invariants**: Values must conform to the defined field type (text, number, boolean, json, date, relation) before persistence.
 - **Migration Safety Classes**: All migrations declare explicit safety constraints (`ExpandContract`, `PreActivation`).
 - **Translation Clock Isolation**: Localized fields maintain exact change journal clocks decoupled from host persistence timestamps.

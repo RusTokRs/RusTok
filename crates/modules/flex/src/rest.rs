@@ -1,4 +1,4 @@
-use sea_orm::DatabaseConnection;
+use rustok_api::module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -159,24 +159,33 @@ impl From<FlexEntryView> for FlexEntryResponse {
     }
 }
 
-/// Owner-side tenant lifecycle gate for the standalone Flex REST surface.
+/// Request admission for the standalone Flex REST surface.
 ///
-/// Transport adapters must call this before exposing Flex schemas or entries.
-/// A missing/disabled tenant module row is a stable `MODULE_NOT_ENABLED`
-/// denial; storage failures are never treated as enabled.
+/// Transport adapters supply the same effective-policy authority as GraphQL.
+/// A missing or denied Flex decision is a stable `MODULE_NOT_ENABLED`
+/// denial; unavailable policy never falls back to explicit tenant intent.
+/// This is not a transaction-held lifecycle fence.
 #[derive(Debug)]
 pub enum FlexModuleAvailabilityError {
     Disabled,
-    Unavailable(sea_orm::DbErr),
+    Unavailable(ModuleEffectivePolicyReaderError),
 }
 
 pub async fn ensure_module_enabled(
-    db: &DatabaseConnection,
+    reader: &dyn ModuleEffectivePolicyReader,
     tenant_id: Uuid,
 ) -> Result<(), FlexModuleAvailabilityError> {
-    match rustok_api::is_tenant_module_enabled(db, tenant_id, "flex").await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(FlexModuleAvailabilityError::Disabled),
-        Err(error) => Err(FlexModuleAvailabilityError::Unavailable(error)),
+    let policy = reader
+        .resolve(tenant_id)
+        .await
+        .map_err(FlexModuleAvailabilityError::Unavailable)?;
+    if policy
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == "flex" && decision.enabled)
+    {
+        Ok(())
+    } else {
+        Err(FlexModuleAvailabilityError::Disabled)
     }
 }
