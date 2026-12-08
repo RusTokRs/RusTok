@@ -505,7 +505,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   event is emitted on first publication (direct `Open` create, `Pending` to `Open`,
   or first-ever reopen of a rejected pending topic). A second archive/reopen
   never duplicates that event; the append-only Forum status journal is the
-  publication-history source. Dedicated approve/reject transports remain unimplemented. See
+  publication-history source. Content edits that actually return an Open topic or Approved reply to Pending
+  also publish the existing status-changed root event atomically with the edit and its derived effects.
+  The editor is the envelope actor, not a moderator; the payload moderator ID is absent.
+  No-op saves and edits to already-pending content emit no additional status-change event.
+  Dedicated approve/reject transports remain unimplemented. See
   [`DECISIONS/2026-10-09-forum-topic-pre-moderation.md`](../../../DECISIONS/2026-10-09-forum-topic-pre-moderation.md) and
   [`DECISIONS/2026-10-09-forum-reply-pre-moderation-setting.md`](../../../DECISIONS/2026-10-09-forum-reply-pre-moderation-setting.md).
 - `show_locked_topics_in_lists = false` hides locked topics from the storefront topic list. The widget preview

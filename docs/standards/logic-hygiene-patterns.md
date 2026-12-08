@@ -121,6 +121,22 @@ automatic diagnostic or requires evidence from the owner.
   [SQLite and PostgreSQL regressions](../../crates/modules/rustok-forum/tests/logic_review_remediation_sqlite.rs).
   Regression tests authored, not executed.
 
+### P-FORUM-EDIT-STATUS-EVENT-PARITY — Publish status transitions on every owner path
+
+- **Failure:** content edits returned published topics and replies to Pending
+  and recorded the local journal transition, but skipped the existing root
+  status-changed event that explicit moderation publishes. Search invalidation
+  alone is not a substitute for the lifecycle event.
+- **Correction:** publish the same root event inside the edit transaction only
+  when the status actually changes, with the editor as envelope actor and no
+  moderator attribution. Preserve explicit projection invalidation and
+  first-publication history; no duplicate event for unchanged or already-held
+  content.
+- **Evidence:** [topic owner](../../crates/modules/rustok-forum/src/services/topic.rs),
+  [reply owner](../../crates/modules/rustok-forum/src/services/reply.rs),
+  [SQLite and PostgreSQL regression](../../crates/modules/rustok-forum/tests/logic_review_remediation_sqlite.rs).
+  Regression authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

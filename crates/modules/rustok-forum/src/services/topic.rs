@@ -2008,6 +2008,23 @@ impl TopicService {
                 .await?;
         }
 
+        if repend_for_moderation {
+            // The edit, canonical journal and host event describe the same
+            // transition. The editor is the actor, not a moderator decision.
+            self.event_bus
+                .publish_in_tx(
+                    &txn,
+                    tenant_id,
+                    security.user_id,
+                    DomainEvent::ForumTopicStatusChanged {
+                        topic_id,
+                        old_status: TopicStatus::Open.to_string(),
+                        new_status: TopicStatus::Pending.to_string(),
+                        moderator_id: None,
+                    },
+                )
+                .await?;
+        }
         super::projection_invalidation::publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,

@@ -15,6 +15,7 @@ use rustok_content::{
 };
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
+use rustok_events::DomainEvent;
 
 use crate::dto::{
     ListRepliesFilter, MAX_FORUM_READ_LIMIT, ReplyCursor, ReplyListItem, ReplyPage, ReplyResponse,
@@ -813,6 +814,22 @@ impl ReplyService {
                 &txn, tenant_id, &updated, false,
             )
             .await?;
+            // Publish the actual transition alongside the content, journal,
+            // counter and solution changes. An edit is not a moderator action.
+            self.event_bus
+                .publish_in_tx(
+                    &txn,
+                    tenant_id,
+                    security.user_id,
+                    DomainEvent::ForumReplyStatusChanged {
+                        reply_id,
+                        topic_id,
+                        old_status: ReplyStatus::Approved.to_string(),
+                        new_status: ReplyStatus::Pending.to_string(),
+                        moderator_id: None,
+                    },
+                )
+                .await?;
             super::projection_invalidation::publish_forum_category_projection_in_tx(
                 &self.event_bus,
                 &txn,
