@@ -13,6 +13,7 @@ use rustok_seo_targets::{
 use url::Url;
 
 use crate::search_projection::strip_html_tags;
+use crate::services::page::page_route_path;
 use crate::{
     PageBuilderArtifactService, PageListItem, PageResponse, PageService, PageTranslationResponse,
     PagesError,
@@ -567,7 +568,7 @@ fn fallback_page_translation() -> PageTranslationResponse {
 
 fn page_route_for_slug(locale: &str, slug: Option<&str>) -> String {
     match slug.filter(|value| !value.trim().is_empty()) {
-        Some(slug) => format!("/{locale}/modules/pages?slug={slug}"),
+        Some(slug) => page_route_path(locale, slug),
         None => format!("/{locale}/modules/pages"),
     }
 }
@@ -598,7 +599,11 @@ fn parse_page_route(route: &str) -> AnyResult<Option<String>> {
     }
 
     if segments.len() == 2 && segments[0] == "pages" {
-        let slug = segments[1].trim();
+        // Next.js uses a path segment, which must be decoded without treating '+' as a space.
+        let Ok(slug) = percent_encoding::percent_decode_str(segments[1]).decode_utf8() else {
+            return Ok(None);
+        };
+        let slug = slug.trim();
         if !slug.is_empty() {
             return Ok(Some(slug.to_string()));
         }
@@ -632,6 +637,52 @@ fn summarize_text(value: &str) -> Option<String> {
         None
     } else {
         Some(rustok_core::truncate(normalized.as_str(), 180))
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::{page_route_for_slug, parse_page_route};
+
+    #[test]
+    fn seo_routes_encode_unicode_slugs_and_parse_them_back_once() {
+        let path = page_route_for_slug("ru", Some("о-нас"));
+        assert_eq!(path, "/ru/modules/pages?slug=%D0%BE-%D0%BD%D0%B0%D1%81");
+        assert_eq!(
+            parse_page_route(&path)
+                .expect("canonical route parses")
+                .as_deref(),
+            Some("о-нас")
+        );
+    }
+
+    #[test]
+    fn next_path_decodes_the_slug_as_a_path_segment_once() {
+        for (path, expected) in [
+            ("/ru/pages/%D0%BE-%D0%BD%D0%B0%D1%81", Some("о-нас")),
+            ("/pages/a+b%2520", Some("a+b%20")),
+            ("/pages/%FF", None),
+        ] {
+            assert_eq!(
+                parse_page_route(path).expect("route parses").as_deref(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_path_encodes_query_separators_instead_of_adding_parameters() {
+        let path = page_route_for_slug("pt-br", Some("sobre nós/ç?x=y"));
+        assert_eq!(
+            path,
+            "/pt-br/modules/pages?slug=sobre+n%C3%B3s%2F%C3%A7%3Fx%3Dy"
+        );
+        assert_eq!(
+            parse_page_route(&path)
+                .expect("canonical route parses")
+                .as_deref(),
+            Some("sobre nós/ç?x=y")
+        );
     }
 }
 

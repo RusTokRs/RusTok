@@ -326,7 +326,13 @@ if (queriesIn(renameLoop, "::Entity::find()") > 0 || queriesIn(renameLoop, ".all
 }
 
 for (const marker of [
-  'format!("/{locale}/modules/pages?slug={slug}")',
+  'url::form_urlencoded::Serializer::new(String::new())',
+  '.append_pair("slug", slug)',
+  'format!("/{locale}/modules/pages?{query}")',
+]) need(route, marker, "Pages-owned canonical route encoding");
+
+for (const marker of [
+  "Some(slug) => page_route_path(locale, slug)",
   "page_route_for_slug(&effective_locale, translation.slug.as_deref())",
   "page_route_for_slug(&item.locale, Some(slug.as_str()))",
   'None => format!("/{locale}/modules/pages")',

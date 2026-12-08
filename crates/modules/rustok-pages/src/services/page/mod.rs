@@ -19,6 +19,7 @@ pub(crate) use read::normalize_page_list_size;
 mod reviewed_publish;
 mod rollback;
 mod route;
+pub(crate) use route::page_route_path;
 mod route_history_import;
 mod schedule;
 #[cfg(feature = "runtime")]

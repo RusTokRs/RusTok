@@ -216,10 +216,7 @@ async fn storefront_page_route_native(
             };
             return Ok(StorefrontPageRouteDecision {
                 disposition,
-                canonical_path: Some(encoded_page_route_path(
-                    canonical.locale.as_str(),
-                    canonical.slug.as_str(),
-                )),
+                canonical_path: Some(canonical.path),
                 canonical_slug: Some(canonical.slug),
                 canonical_page_id: Some(canonical.page_id.to_string()),
                 canonical_locale: Some(canonical.locale),
@@ -280,49 +277,4 @@ fn is_visible_for_public_channel(
     channel_slugs
         .iter()
         .any(|slug| slug.eq_ignore_ascii_case(public_channel_slug))
-}
-
-#[cfg(feature = "ssr")]
-fn encoded_page_route_path(locale: &str, slug: &str) -> String {
-    format!(
-        "/{locale}/modules/pages?slug={}",
-        form_urlencode_component(slug)
-    )
-}
-
-#[cfg(feature = "ssr")]
-fn form_urlencode_component(value: &str) -> String {
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                encoded.push(byte as char);
-            }
-            b' ' => encoded.push('+'),
-            _ => {
-                encoded.push('%');
-                if let Some(c) = char::from_digit((byte >> 4) as u32, 16) {
-                    encoded.push(c.to_ascii_uppercase());
-                }
-                if let Some(c) = char::from_digit((byte & 0x0F) as u32, 16) {
-                    encoded.push(c.to_ascii_uppercase());
-                }
-            }
-        }
-    }
-    encoded
-}
-
-#[cfg(all(test, feature = "ssr"))]
-mod tests {
-    use super::{encoded_page_route_path, form_urlencode_component};
-
-    #[test]
-    fn host_route_location_percent_encodes_unicode_and_reserved_bytes() {
-        assert_eq!(
-            encoded_page_route_path("pt-BR", "sobre nós/ç"),
-            "/pt-BR/modules/pages?slug=sobre+n%C3%B3s%2F%C3%A7"
-        );
-        assert_eq!(form_urlencode_component("a?b=c"), "a%3Fb%3Dc");
-    }
 }

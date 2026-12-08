@@ -92,6 +92,10 @@ fn core_view_model_helpers_operate_without_ui_runtime() {
     assert_eq!(count_label("Pages: {count}", 42), "Pages: 42");
     assert_eq!(open_link_label("Open", "about-us"), "Open about-us");
     assert_eq!(page_link_href("/pages", "about-us"), "/pages?slug=about-us");
+    assert_eq!(
+        page_link_href("/ru/modules/pages?view=list&slug=old#items", "о-нас"),
+        "/ru/modules/pages?view=list&slug=%D0%BE-%D0%BD%D0%B0%D1%81#items"
+    );
 }
 
 #[test]

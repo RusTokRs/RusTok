@@ -151,6 +151,53 @@ async fn published_slug_renames_create_immutable_redirects_and_reserve_old_claim
 }
 
 #[tokio::test]
+async fn canonical_and_redirect_paths_encode_unicode_but_keep_the_raw_slug() {
+    let (db, service, tenant_id) = setup().await;
+    let draft = create_draft(&service, tenant_id, "About", "about").await;
+    let published = service
+        .publish_non_builder_if_current(
+            tenant_id,
+            SecurityContext::system(),
+            draft.id,
+            Some(draft.version),
+        )
+        .await
+        .expect("page publishes");
+    service
+        .patch_metadata(
+            tenant_id,
+            SecurityContext::system(),
+            published.id,
+            PatchPageMetadataInput {
+                expected_version: published.version,
+                translations: Some(vec![translation("en", "About us", "о-нас")]),
+                template: None,
+                channel_slugs: None,
+            },
+        )
+        .await
+        .expect("published rename");
+
+    let routes = PageRouteService::new(db);
+    for (incoming, expected) in [
+        ("о-нас", PageRouteDisposition::Canonical),
+        ("about", PageRouteDisposition::Redirect),
+    ] {
+        let resolved = routes
+            .resolve(tenant_id, "en", incoming)
+            .await
+            .expect("public route");
+        assert_eq!(resolved.disposition, expected);
+        let canonical = resolved.canonical.expect("canonical descriptor");
+        assert_eq!(canonical.slug, "о-нас");
+        assert_eq!(
+            canonical.path,
+            "/en/modules/pages?slug=%D0%BE-%D0%BD%D0%B0%D1%81"
+        );
+    }
+}
+
+#[tokio::test]
 async fn draft_only_slug_renames_do_not_create_public_route_history() {
     let (_db, service, tenant_id) = setup().await;
     let draft = create_draft(&service, tenant_id, "Draft old", "draft-old").await;

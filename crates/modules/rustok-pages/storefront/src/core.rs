@@ -1,3 +1,5 @@
+use rustok_ui_core::ui::apply_ui_query_pairs;
+
 use crate::model::{PageDetail, PageListItem, PublishedLanding};
 
 pub fn selected_page_title(page: &PageDetail, default_title: String) -> String {
@@ -45,7 +47,7 @@ pub fn open_link_label(prefix: &str, slug: &str) -> String {
 }
 
 pub fn page_link_href(module_route_base: &str, slug: &str) -> String {
-    format!("{module_route_base}?slug={slug}")
+    apply_ui_query_pairs(module_route_base, &[("slug", Some(slug.to_string()))])
 }
 
 pub fn page_status_label(status: &str) -> &str {

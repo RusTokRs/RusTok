@@ -39,6 +39,7 @@ pub struct PageRouteDescriptor {
     pub page_id: Uuid,
     pub locale: String,
     pub slug: String,
+    /// A locale-prefixed URL whose slug is encoded as a query value.
     pub path: String,
 }
 
@@ -565,8 +566,11 @@ async fn load_current_published_routes(
         .collect::<PagesResult<Vec<_>>>()
 }
 
-fn page_route_path(locale: &str, slug: &str) -> String {
-    format!("/{locale}/modules/pages?slug={slug}")
+pub(crate) fn page_route_path(locale: &str, slug: &str) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("slug", slug)
+        .finish();
+    format!("/{locale}/modules/pages?{query}")
 }
 
 fn normalize_alias_reason(reason: &str) -> PagesResult<String> {

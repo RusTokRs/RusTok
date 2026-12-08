@@ -162,8 +162,7 @@ for (const marker of [
   "is_visible_for_public_channel(",
   "PagesError::PageNotFound(_)",
   "PagesError::Forbidden(_)",
-  "encoded_page_route_path(",
-  "form_urlencode_component(",
+  "canonical_path: Some(canonical.path)",
 ]) need(adapter, marker, "Pages host route adapter");
 
 const serverFn = between(
