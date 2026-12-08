@@ -185,6 +185,13 @@ fn StarterDocumentEditor(
         "pages.starter.visualCopyHelp",
         "Select all and copy this JSON somewhere safe before closing or reloading. It contains the starter body, not its catalog settings or the definitions of shared sections.",
     );
+    #[cfg(target_arch = "wasm32")]
+    let download_label = message("pages.starter.visualDownloadJson", "Download JSON");
+    #[cfg(target_arch = "wasm32")]
+    let download_failed = message(
+        "pages.starter.visualDownloadFailed",
+        "Could not prepare the download. You can still copy the JSON below.",
+    );
     let saved_copy_help = message(
         "pages.starter.visualSavedCopyHelp",
         "This is the version last opened or saved in this tab, without any unsaved edits.",
@@ -395,22 +402,38 @@ fn StarterDocumentEditor(
                         </Show>
                     </div>
                     {move || {
-                        let (document, label) = match copy_source.get()? {
+                        let source = copy_source.get()?;
+                        let (document, label) = match source {
                             JsonCopySource::Saved => (saved_document, saved_json_label),
                             JsonCopySource::Draft if dirty.get() => (draft, draft_label),
                             JsonCopySource::Draft => return None,
                         };
                         document.with(|document| document.as_ref().map(starter_blueprint_json)).map(|result| match result {
-                            Ok(json) => view! {
-                                <div class="space-y-2">
-                                    {(copy_source.get_untracked() == Some(JsonCopySource::Saved)).then(|| view! {
-                                        <p class="text-sm">{saved_copy_help.get_value()}</p>
-                                    })}
-                                    <p class="text-sm">{copy_help.get_value()}</p>
-                                    <Textarea aria_label=label.get_value() default_value=json
-                                        rows=8 class="font-mono text-xs" attr:readonly=true />
-                                </div>
-                            }.into_any(),
+                            Ok(json) => {
+                                #[cfg(target_arch = "wasm32")]
+                                let download = crate::starter_json_download::json_download_link(
+                                    &json,
+                                    crate::core::starter_json_filename(
+                                        &key.get_value(),
+                                        source == JsonCopySource::Draft,
+                                    ),
+                                    download_label.get_value(),
+                                    download_failed.get_value(),
+                                );
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let download = ();
+                                view! {
+                                    <div class="space-y-2">
+                                        {(source == JsonCopySource::Saved).then(|| view! {
+                                            <p class="text-sm">{saved_copy_help.get_value()}</p>
+                                        })}
+                                        <p class="text-sm">{copy_help.get_value()}</p>
+                                        {download}
+                                        <Textarea aria_label=label.get_value() default_value=json
+                                            rows=8 class="font-mono text-xs" attr:readonly=true />
+                                    </div>
+                                }.into_any()
+                            },
                             Err(_) => view! { <p role="alert">{copy_failed.get_value()}</p> }.into_any(),
                         })
                     }}

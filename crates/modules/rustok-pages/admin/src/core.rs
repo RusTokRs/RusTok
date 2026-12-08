@@ -10,6 +10,27 @@ pub(crate) fn starter_body_is_dirty(
     draft.is_some() && draft != saved
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn starter_json_filename(key: &str, draft: bool) -> String {
+    // Use a single portable filename segment. Catalog keys can contain ':',
+    // which is valid in URLs but not in filenames on all operating systems.
+    let key: String = key
+        .chars()
+        .take(128)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let key = key.trim_matches(['.', '-']);
+    let key = if key.is_empty() { "template" } else { key };
+    let source = if draft { "draft" } else { "saved" };
+    format!("starter-{key}-{source}.json")
+}
+
 /// Export a compact starter body, not the shared catalog projected into the editor.
 pub(crate) fn starter_blueprint_json(document: &fly::ProjectDocument) -> fly::FlyResult<String> {
     let mut body = document.clone();
@@ -874,6 +895,23 @@ pub fn compute_symbol_usage(
 #[cfg(test)]
 mod starter_draft_tests {
     use super::*;
+
+    #[test]
+    fn download_filename_distinguishes_saved_and_draft_without_path_characters() {
+        assert_eq!(
+            starter_json_filename("home", false),
+            "starter-home-saved.json"
+        );
+        assert_eq!(
+            starter_json_filename("brand:main", true),
+            "starter-brand-main-draft.json"
+        );
+        assert_eq!(
+            starter_json_filename("../", true),
+            "starter-template-draft.json"
+        );
+        assert_eq!(starter_json_filename(&"a".repeat(200), false).len(), 147);
+    }
 
     #[test]
     fn only_a_matching_saved_snapshot_clears_the_dirty_starter() {

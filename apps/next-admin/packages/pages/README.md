@@ -19,7 +19,8 @@ changed. **Edit in Fly** opens the selected tenant starter revision in
 the configured interactive Rust admin, in a new tab; Next does not
 implement a parallel editor. Use **Show saved starter JSON** to copy the
 saved body without editing, or **Show draft JSON** to copy unsaved starter
-content before closing or reloading. **Open saved
+content before closing or reloading. Either JSON panel offers a local
+**Download JSON** link. **Open saved
 version in a new tab** lets you compare the saved version without closing
 the draft. **Recover starter from JSON** uses the same Rust admin to create
 a separate starter, even when the original has been deleted. It never writes

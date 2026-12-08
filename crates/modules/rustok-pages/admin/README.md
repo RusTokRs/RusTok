@@ -41,9 +41,11 @@ returned with its own saved body; it never merges or imports the other tab's edi
 **Show saved starter JSON** exposes the body at the last revision opened or
 acknowledged in this tab, even without edits. **Show draft JSON** separately
 exposes the latest unsaved body before refreshing or closing the tab. Both
-are read-only compact JSON for manual copying, include all blueprint pages,
-and keep shared-section references without copying their definitions or
-catalog settings. Neither saves to the server or to browser storage. A save
+expose read-only compact JSON, with a **Download JSON** link for the same
+body. The local file includes all blueprint pages and shared-section
+references, but no section definitions or catalog settings. The download link
+is released when the JSON panel closes or its body changes. Copying or
+downloading does not write to the server or browser storage. A save
 acknowledges only the submitted body; later edits still count as unsaved.
 While a draft differs from the acknowledged body, Fly requests the browser's
 leave confirmation on document reload or close. The JSON recovery form

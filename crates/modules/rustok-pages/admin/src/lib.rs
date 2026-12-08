@@ -39,6 +39,8 @@ mod standalone_metadata;
 mod starter_admin;
 mod starter_editor;
 #[cfg(target_arch = "wasm32")]
+mod starter_json_download;
+#[cfg(target_arch = "wasm32")]
 mod starter_leave_guard;
 mod starter_recovery;
 mod symbol_workspace;

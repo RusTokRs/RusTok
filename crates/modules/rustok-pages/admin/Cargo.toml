@@ -79,7 +79,7 @@ url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["BeforeUnloadEvent"] }
+web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPropertyBag", "Url"] }
 
 [build-dependencies]
 serde = { workspace = true, features = ["derive"] }
