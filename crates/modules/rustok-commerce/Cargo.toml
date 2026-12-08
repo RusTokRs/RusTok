@@ -52,7 +52,7 @@ rustok-marketplace = { path = "../rustok-marketplace", optional = true }
 rustok-marketplace-allocation = { path = "../rustok-marketplace-allocation", optional = true }
 rustok-marketplace-commission = { path = "../rustok-marketplace-commission", optional = true }
 rustok-marketplace-balance = { path = "../rustok-marketplace-balance", optional = true }
-flex.workspace = true
+flex-migrations.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 rust_decimal.workspace = true
@@ -76,6 +76,7 @@ uuid.workspace = true
 validator.workspace = true
 
 [dev-dependencies]
+flex-ports.workspace = true
 rustok-outbox.workspace = true
 async-trait.workspace = true
 rustok-test-utils.workspace = true
