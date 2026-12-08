@@ -5,6 +5,7 @@ import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import {
   ADMIN_GRAPHQL_DISPATCH_HEADER,
+  ADMIN_SESSION_CHANGED,
   ADMIN_SESSION_SIGN_IN_REQUIRED,
   ADMIN_SESSION_STATE_HEADER,
   RUSTOK_AUTH_ADMISSION_HEADER,
@@ -12,7 +13,7 @@ import {
   isSameOriginRequest,
   markAdminSessionAdmissionFailure,
   markAdminSignInRequired,
-  subscribeAdminSignInRequired
+  subscribeAdminSessionState
 } from './auth-session.ts';
 import {
   AdminGraphqlGatewayError,
@@ -103,12 +104,12 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
   const currentId = '11111111-1111-4111-8111-111111111111';
   const otherId = '22222222-2222-4222-8222-222222222222';
   const notices = [];
-  const unsubscribe = subscribeAdminSignInRequired(currentId, () =>
-    notices.push(currentId)
-  );
-  const unsubscribeOther = subscribeAdminSignInRequired(otherId, () =>
-    notices.push(otherId)
-  );
+  const unsubscribe = subscribeAdminSessionState(currentId, (state) => {
+    if (state === ADMIN_SESSION_SIGN_IN_REQUIRED) notices.push(currentId);
+  });
+  const unsubscribeOther = subscribeAdminSessionState(otherId, (state) => {
+    if (state === ADMIN_SESSION_SIGN_IN_REQUIRED) notices.push(otherId);
+  });
   globalThis.window = {};
   globalThis.fetch = async (url, options) => {
     sends += 1;
@@ -441,6 +442,48 @@ test('browser GraphQL separates gateway dispatch, sign-in and owner outcomes', a
       currentId
     );
     assert.deepEqual(notices, [currentId, currentId]);
+
+    const changes = [];
+    const subscribeChanges = (id) => subscribeAdminSessionState(id, (state) => {
+      if (state === ADMIN_SESSION_CHANGED) changes.push(id);
+    });
+    const stopCurrent = subscribeChanges(currentId);
+    const stopOther = subscribeChanges(otherId);
+    try {
+      // Only a pre-dispatch, same-intent response may invalidate this tab.
+      const beforeReplacement = forwards;
+      admission = () => ({
+        error: {
+          status: 409,
+          code: 'SESSION_REPLACED',
+          message: 'Reload this page.',
+          retryable: false
+        }
+      });
+      response = await gatewayResponse();
+      assert.equal(response.headers.get(ADMIN_SESSION_STATE_HEADER), ADMIN_SESSION_CHANGED);
+      assert.equal(forwards, beforeReplacement);
+      const oldOptions = { expectedSessionId: currentId };
+      const rejected = graphqlRequest(query, { slug: 'x' }, undefined, 'tenant-a', oldOptions);
+      oldOptions.expectedSessionId = otherId;
+      await assert.rejects(
+        rejected,
+        (e) => e instanceof AdminGraphqlGatewayError && e.code === 'SESSION_REPLACED' && !e.retryable
+      );
+      assert.deepEqual(changes, [currentId]);
+      for (const [status, redirected, dispatch] of [
+        [409, true, 'not-forwarded'],
+        [409, false, 'unknown'],
+        [503, false, 'not-forwarded']
+      ]) {
+        response = errorResponse(status, ADMIN_SESSION_CHANGED, redirected, dispatch);
+        await assert.rejects(request(currentId));
+      }
+      assert.deepEqual(changes, [currentId]);
+    } finally {
+      stopOther();
+      stopCurrent();
+    }
     unsubscribe();
     response = errorResponse(401, ADMIN_SESSION_SIGN_IN_REQUIRED);
     await assert.rejects(() => request(currentId), AdminSignInRequiredError);

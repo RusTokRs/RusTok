@@ -1,5 +1,5 @@
 import {
-  notifyAdminSignInRequired,
+  notifyAdminSessionState,
   RUSTOK_EXPECTED_SESSION_ID_HEADER
 } from './auth-session';
 import { graphqlRequest, type GqlOpts } from './graphql';
@@ -1387,7 +1387,7 @@ async function governanceRestRequest<B, T>(
   });
 
   if (!response.ok) {
-    notifyAdminSignInRequired(response, expectedSessionId);
+    notifyAdminSessionState(response, expectedSessionId);
     throw await readHttpError(
       response,
       `Registry request failed with status ${response.status}`

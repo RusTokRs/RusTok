@@ -6,6 +6,11 @@ export const RUSTOK_SESSION_REQUEST_HEADER = 'x-rustok-session-request';
 export const RUSTOK_EXPECTED_SESSION_ID_HEADER = 'x-rustok-expected-session-id';
 export const ADMIN_SESSION_STATE_HEADER = 'x-rustok-admin-session-state';
 export const ADMIN_SESSION_SIGN_IN_REQUIRED = 'sign-in-required';
+export const ADMIN_SESSION_CHANGED = 'session-changed';
+export const ADMIN_SESSION_REPLACED_CODE = 'SESSION_REPLACED';
+export type AdminSessionState =
+  | typeof ADMIN_SESSION_SIGN_IN_REQUIRED
+  | typeof ADMIN_SESSION_CHANGED;
 // Response-only evidence from the Next Admin GraphQL gateway, not the owner.
 export const ADMIN_GRAPHQL_DISPATCH_HEADER = 'x-rustok-admin-graphql-dispatch';
 export type AdminGraphqlDispatch = 'not-forwarded' | 'not-executed' | 'unknown';
@@ -33,50 +38,54 @@ export function markAdminSessionAdmissionFailure(
   response: Response,
   failure: { code: string; retryable: boolean }
 ): Response {
-  return response.status === 401 &&
-    failure.code === 'UNAUTHORIZED' &&
-    failure.retryable === false
-    ? markAdminSignInRequired(response)
-    : response;
+  if (failure.retryable !== false) return response;
+  if (response.status === 401 && failure.code === 'UNAUTHORIZED') {
+    return markAdminSignInRequired(response);
+  }
+  if (response.status === 409 && failure.code === ADMIN_SESSION_REPLACED_CODE) {
+    response.headers.set(ADMIN_SESSION_STATE_HEADER, ADMIN_SESSION_CHANGED);
+  }
+  return response;
+}
+
+function readAdminSessionState(response: Response): AdminSessionState | null {
+  if (response.redirected) return null;
+  const state = response.headers.get(ADMIN_SESSION_STATE_HEADER);
+  if (response.status === 401 && state === ADMIN_SESSION_SIGN_IN_REQUIRED) return state;
+  if (response.status === 409 && state === ADMIN_SESSION_CHANGED) return state;
+  return null;
 }
 
 export function isAdminSignInRequiredResponse(response: Response): boolean {
-  return (
-    response.status === 401 &&
-    !response.redirected &&
-    response.headers.get(ADMIN_SESSION_STATE_HEADER) ===
-      ADMIN_SESSION_SIGN_IN_REQUIRED
-  );
+  return readAdminSessionState(response) === ADMIN_SESSION_SIGN_IN_REQUIRED;
 }
 
 /** Document-local UI notification only; it cannot grant or revoke authority. */
-export function subscribeAdminSignInRequired(
+export function subscribeAdminSessionState(
   expectedSessionId: string,
-  onSignInRequired: () => void
+  onState: (state: AdminSessionState) => void
 ): () => void {
   if (!isCanonicalSessionId(expectedSessionId)) return () => {};
   const listener = (event: Event) => {
-    if ((event as CustomEvent<string>).detail === expectedSessionId) {
-      onSignInRequired();
-    }
+    const { sessionId, state } = (event as CustomEvent<{
+      sessionId: string;
+      state: AdminSessionState;
+    }>).detail;
+    if (sessionId === expectedSessionId) onState(state);
   };
-  adminSessionEvents.addEventListener(ADMIN_SESSION_SIGN_IN_REQUIRED, listener);
-  return () =>
-    adminSessionEvents.removeEventListener(ADMIN_SESSION_SIGN_IN_REQUIRED, listener);
+  adminSessionEvents.addEventListener(ADMIN_SESSION_STATE_HEADER, listener);
+  return () => adminSessionEvents.removeEventListener(ADMIN_SESSION_STATE_HEADER, listener);
 }
 
 /** Call only for the fixed, same-origin admin gateway response. */
-export function notifyAdminSignInRequired(
-  response: Response,
-  expectedSessionId: unknown
-): void {
-  if (
-    typeof window !== 'undefined' &&
-    isCanonicalSessionId(expectedSessionId) &&
-    isAdminSignInRequiredResponse(response)
-  ) {
+export function notifyAdminSessionState(response: Response, expectedSessionId: unknown): void {
+  if (typeof window === 'undefined' || !isCanonicalSessionId(expectedSessionId)) return;
+  const state = readAdminSessionState(response);
+  if (state) {
     adminSessionEvents.dispatchEvent(
-      new CustomEvent(ADMIN_SESSION_SIGN_IN_REQUIRED, { detail: expectedSessionId })
+      new CustomEvent(ADMIN_SESSION_STATE_HEADER, {
+        detail: { sessionId: expectedSessionId, state }
+      })
     );
   }
 }
@@ -203,6 +212,11 @@ export function isCanonicalSessionId(value: unknown): value is string {
   return typeof value === 'string' && value.length === 36
     && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
     && value !== '00000000-0000-0000-0000-000000000000';
+}
+
+/** Callers must obtain the actual lineage from the signed host session. */
+export function isAdminSessionReplacement(expected: unknown, actual: unknown): boolean {
+  return isCanonicalSessionId(expected) && isCanonicalSessionId(actual) && expected !== actual;
 }
 
 /** An explicitly bound browser intent must still belong to the current session.
@@ -368,6 +382,11 @@ export async function handleConfirmedLogout(
 
   try {
     const identity = await dependencies.readIdentity();
+    if (isAdminSessionReplacement(expected, identity?.sessionId)) {
+      return markAdminSessionAdmissionFailure(logoutResponse(409, ADMIN_SESSION_REPLACED_CODE), {
+        code: ADMIN_SESSION_REPLACED_CODE, retryable: false
+      });
+    }
     if (!identity || identity.sessionId !== expected ||
         !identity.tenantSlug || !isCanonicalSessionId(identity.tenantId)) {
       return logoutResponse(409, 'SESSION_LINEAGE_MISMATCH');
@@ -421,6 +440,7 @@ export async function requestConfirmedLogout(
     signal: AbortSignal.timeout(15_000)
   });
   if (response.status !== 200 || response.redirected) {
+    notifyAdminSessionState(response, expectedSessionId);
     throw new Error('Sign-out could not be confirmed');
   }
   const body: unknown = await response.json();

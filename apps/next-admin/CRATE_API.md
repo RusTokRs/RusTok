@@ -25,6 +25,10 @@
 2. **Fail-Closed Module Filtering:** Disabled or unassigned tenant modules are hidden from navigation and reject direct route access with `notFound()`.
 3. **Exact Decimal Monetary Math:** Currency calculations and discount values use exact string/decimal arithmetic without floating-point cent conversions or scientific notation.
 4. **Idempotency & Journal Safety:** Write operations track client attempt tokens and journal state machines to prevent accidental duplicate mutations during network retries.
+5. **Dashboard Session Binding:** A dashboard document renders only its
+   initial signed session projection. A mismatched signed lineage or tagged
+   pre-dispatch replacement stops the old shell; only a new document can
+   select the current session. No action is replayed.
 
 ## Dependencies & Boundaries
 

@@ -268,6 +268,12 @@ export type AppMessageKey =
   | 'auth.resumeDescription'
   | 'auth-resumeTitle'
   | 'auth.resumeTitle'
+  | 'auth-sessionChangedAction'
+  | 'auth.sessionChangedAction'
+  | 'auth-sessionChangedDescription'
+  | 'auth.sessionChangedDescription'
+  | 'auth-sessionChangedTitle'
+  | 'auth.sessionChangedTitle'
   | 'auth-sessionUnavailable'
   | 'auth.sessionUnavailable'
   | 'auth-submit'
@@ -3144,6 +3150,12 @@ export interface AppMessageArgs {
   'auth.resumeDescription'?: Record<string, never>;
   'auth-resumeTitle'?: Record<string, never>;
   'auth.resumeTitle'?: Record<string, never>;
+  'auth-sessionChangedAction'?: Record<string, never>;
+  'auth.sessionChangedAction'?: Record<string, never>;
+  'auth-sessionChangedDescription'?: Record<string, never>;
+  'auth.sessionChangedDescription'?: Record<string, never>;
+  'auth-sessionChangedTitle'?: Record<string, never>;
+  'auth.sessionChangedTitle'?: Record<string, never>;
   'auth-sessionUnavailable'?: Record<string, never>;
   'auth.sessionUnavailable'?: Record<string, never>;
   'auth-submit'?: Record<string, never>;
@@ -6021,6 +6033,12 @@ export interface AppMessages {
   'auth.resumeDescription': Record<string, never>;
   'auth-resumeTitle': Record<string, never>;
   'auth.resumeTitle': Record<string, never>;
+  'auth-sessionChangedAction': Record<string, never>;
+  'auth.sessionChangedAction': Record<string, never>;
+  'auth-sessionChangedDescription': Record<string, never>;
+  'auth.sessionChangedDescription': Record<string, never>;
+  'auth-sessionChangedTitle': Record<string, never>;
+  'auth.sessionChangedTitle': Record<string, never>;
   'auth-sessionUnavailable': Record<string, never>;
   'auth.sessionUnavailable': Record<string, never>;
   'auth-submit': Record<string, never>;

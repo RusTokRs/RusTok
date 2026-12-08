@@ -10,8 +10,8 @@ import {
   isCanonicalSessionId,
   isSameOriginRequest,
   markAdminSessionAdmissionFailure,
-  notifyAdminSignInRequired,
-  subscribeAdminSignInRequired
+  notifyAdminSessionState,
+  subscribeAdminSessionState
 } from '../../../../../shared/api/auth-session.ts';
 
 const source = stripTypeScriptTypes(
@@ -149,9 +149,9 @@ test('the AI reader reports an admission refusal for its own session before open
   let opens = 0;
   let prompts = 0;
   const read = compileFunction(readerSource + '\nreturn readAiSessionEvents;', [
-    'RUSTOK_EXPECTED_SESSION_ID_HEADER', 'notifyAdminSignInRequired', 'fetch'
+    'RUSTOK_EXPECTED_SESSION_ID_HEADER', 'notifyAdminSessionState', 'fetch'
   ])(
-    RUSTOK_EXPECTED_SESSION_ID_HEADER, notifyAdminSignInRequired,
+    RUSTOK_EXPECTED_SESSION_ID_HEADER, notifyAdminSessionState,
     async (url, init) => {
       opens++;
       assert.equal(url, '/api/rustok/ai/session-events');
@@ -162,8 +162,8 @@ test('the AI reader reports an admission refusal for its own session before open
   );
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   globalThis.window = {};
-  const unsubscribe = subscribeAdminSignInRequired(sessionId, () => { prompts++; });
-  const unsubscribeOther = subscribeAdminSignInRequired(otherSessionId, () => assert.fail('wrong lineage'));
+  const unsubscribe = subscribeAdminSessionState(sessionId, () => { prompts++; });
+  const unsubscribeOther = subscribeAdminSessionState(otherSessionId, () => assert.fail('wrong lineage'));
   const load = (signal) => read({
     sessionId: otherSessionId,
     expectedSessionId: sessionId,

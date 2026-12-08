@@ -7,7 +7,15 @@ import {
   refreshRustokSession,
   RustokSessionError
 } from './auth-server';
-import { RUSTOK_EXPECTED_SESSION_ID_HEADER, isCanonicalSessionId, isRustokAccessTokenExpiring, matchesExpectedRustokSession, matchesRustokDirectSession } from './auth-session';
+import {
+  ADMIN_SESSION_REPLACED_CODE,
+  RUSTOK_EXPECTED_SESSION_ID_HEADER,
+  isAdminSessionReplacement,
+  isCanonicalSessionId,
+  isRustokAccessTokenExpiring,
+  matchesExpectedRustokSession,
+  matchesRustokDirectSession
+} from './auth-session';
 
 export const RUSTOK_API_BASE_URL = (
   process.env.RUSTOK_API_URL ??
@@ -42,6 +50,11 @@ export async function gatewaySessionHeaders(
     requestedSessionId,
     session?.user?.rustokSessionId
   )) {
+    if (isAdminSessionReplacement(requestedSessionId, session?.user?.rustokSessionId)) {
+      // A different signed Auth.js projection is evidence that this
+      // document is stale, not that its previous owner session was revoked.
+      return rejectGatewaySession(ADMIN_SESSION_REPLACED_CODE, 'The browser session changed. Reload this page.', 409);
+    }
     return rejectGatewaySession('SESSION_LINEAGE_MISMATCH', 'Session identity does not match. Reopen the operation.', 409);
   }
   const stored = await readRustokSessionCookies();

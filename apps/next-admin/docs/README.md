@@ -147,6 +147,12 @@ and surface read errors. Runtime and browser verification remain required.
   operations, and Product workspaces use the GraphQL gateway.
   Requests carry tenant scope and the expected session ID so the gateway can
   reject actions prepared before an account switch.
+  The dashboard is pinned to the document's initial signed session. A
+  different Auth.js observation, or a gateway pre-dispatch refusal proving
+  the browser session was replaced, hides the old shell and requires a full
+  reload on the same address. It must not continue with a new identity in an
+  old tab, infer that the old owner session was revoked, or replay a write.
+  A generic 409, owner error or ambiguous refresh is not replacement evidence.
 - Account profile, password, email, and active-session operations use the same
   observed session ID and tenant scope. A scope change drops the previous
   forms, session list and pending UI results. The profile uses the verified

@@ -68,8 +68,12 @@ test('dashboard module policy is loaded through cookie BFF and cannot reuse a pr
   assert.match(wrapper, /observationKey=\{crypto.randomUUID\(\)\}/);
   assert.match(source, /expectedSessionId: request.scope.sessionId/);
   assert.match(source, /observation\?\.request !== request/);
-  assert.match(source, /subscribeAdminSignInRequired\(sessionId,/);
-  assert.match(source, /sessionId === rejectedSessionId/);
+  assert.match(source, /subscribeAdminSessionState\(documentSessionId,/);
+  assert.match(source, /previous === ADMIN_SESSION_CHANGED \? previous : state/);
+  assert.ok(
+    source.indexOf('if (requiresReload) return <DashboardSignInRequired sessionChanged') <
+      source.indexOf('observation?.request !== request')
+  );
   assert.match(source, /if \(!request \|\| requiresSignIn\) return <DashboardSignInRequired/);
   assert.ok(
     source.indexOf('if (!request || requiresSignIn) return <DashboardSignInRequired') <
@@ -82,4 +86,14 @@ test('dashboard module policy is loaded through cookie BFF and cannot reuse a pr
   );
   assert.match(source, /observation.result.kind !== 'ready'\)\s*\{?\s*return <ModulePolicyError/);
   assert.doesNotMatch(source, /initialModules=\{\[\]\}/);
+});
+
+test('a document keeps its original dashboard scope and only reload admits a new login', async () => {
+  const root = await readFile(new URL('../../widgets/app-shell/providers.tsx', import.meta.url), 'utf8');
+  const scope = await readFile(new URL('../../shared/hooks/use-dashboard-session-scope.ts', import.meta.url), 'utf8');
+  const prompt = await readFile(new URL('./dashboard-sign-in-required.tsx', import.meta.url), 'utf8');
+  assert.match(root, /useState\(\(\) => dashboardSessionScope\(session\?\.user\)\)/);
+  assert.match(scope, /observed\.key !== documentScope\?\.key/);
+  assert.match(scope, /!sessionChanged \? documentScope : null/);
+  assert.match(prompt, /if \(sessionChanged\) \{\s*\/\/.*\n\s*window\.location\.reload\(\);/);
 });

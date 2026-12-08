@@ -1,5 +1,5 @@
 import {
-  notifyAdminSignInRequired,
+  notifyAdminSessionState,
   RUSTOK_EXPECTED_SESSION_ID_HEADER
 } from '@/shared/api/auth-session';
 
@@ -33,7 +33,7 @@ export async function readAiSessionEvents<T>({
     signal
   });
   if (!response.ok) {
-    if (!signal.aborted) notifyAdminSignInRequired(response, expectedSessionId);
+    if (!signal.aborted) notifyAdminSessionState(response, expectedSessionId);
     throw new Error('AI event stream unavailable.');
   }
   if (!response.body) throw new Error('AI event stream unavailable.');

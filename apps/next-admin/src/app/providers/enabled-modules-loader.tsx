@@ -2,7 +2,12 @@
 
 import * as React from 'react';
 import { DashboardProfileProvider } from '@/entities/user/dashboard-profile';
-import { subscribeAdminSignInRequired } from '@/shared/api/auth-session';
+import {
+  ADMIN_SESSION_CHANGED,
+  ADMIN_SESSION_SIGN_IN_REQUIRED,
+  subscribeAdminSessionState,
+  type AdminSessionState
+} from '@/shared/api/auth-session';
 import { AdminSignInRequiredError } from '@/shared/api/graphql';
 import { fetchEnabledModules } from '@/shared/api/modules';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
@@ -18,20 +23,25 @@ export function EnabledModulesLoader({
   observationKey: string;
   children: React.ReactNode;
 }) {
-  const { scope, loading } = useDashboardSessionScope();
-  const sessionId = scope?.sessionId;
-  const [rejectedSessionId, setRejectedSessionId] = React.useState<
-    string | null
-  >(null);
-  const requiresSignIn =
-    sessionId !== undefined && sessionId === rejectedSessionId;
+  const { scope, loading, sessionChanged, documentSessionId } = useDashboardSessionScope();
+  const [blockedState, setBlockedState] = React.useState<AdminSessionState | null>(null);
+  const requiresReload = sessionChanged || blockedState === ADMIN_SESSION_CHANGED;
+  const requiresSignIn = blockedState === ADMIN_SESSION_SIGN_IN_REQUIRED;
+
+  if (sessionChanged && blockedState !== ADMIN_SESSION_CHANGED) {
+    // Latch during render so a later stale Auth.js observation cannot
+    // restore this document even if the gateway was never called.
+    setBlockedState(ADMIN_SESSION_CHANGED);
+  }
 
   React.useLayoutEffect(() => {
-    if (!sessionId) return;
-    return subscribeAdminSignInRequired(sessionId, () => {
-      setRejectedSessionId(sessionId);
+    if (!documentSessionId) return;
+    return subscribeAdminSessionState(documentSessionId, (state) => {
+      // A late refusal for the previous session cannot turn a confirmed
+      // account switch into a sign-in prompt.
+      setBlockedState((previous) => previous === ADMIN_SESSION_CHANGED ? previous : state);
     });
-  }, [sessionId]);
+  }, [documentSessionId]);
 
   const [attempt, setAttempt] = React.useState(0);
   const retry = () => setAttempt((n) => n + 1);
@@ -47,7 +57,7 @@ export function EnabledModulesLoader({
   } | null>(null);
 
   React.useEffect(() => {
-    if (!request || requiresSignIn) return;
+    if (!request || requiresSignIn || requiresReload) return;
     let active = true;
     fetchEnabledModules({
       tenantSlug: request.scope.tenantSlug,
@@ -73,8 +83,9 @@ export function EnabledModulesLoader({
     return () => {
       active = false;
     };
-  }, [request, requiresSignIn]);
+  }, [request, requiresSignIn, requiresReload]);
 
+  if (requiresReload) return <DashboardSignInRequired sessionChanged />;
   if (loading) return <DataTableSkeleton columnCount={3} rowCount={4} />;
   if (!request || requiresSignIn) return <DashboardSignInRequired />;
   if (observation?.request !== request)

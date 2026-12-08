@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  ADMIN_SESSION_CHANGED,
+  ADMIN_SESSION_STATE_HEADER,
+  isAdminSessionReplacement,
+  markAdminSessionAdmissionFailure,
+  subscribeAdminSessionState
+} from './auth-session.ts';
 import { adminSignInDestination, adminSignInHref, isRustokAccessTokenExpiring, isSameOriginRequest, parseRustokSessionCookie, encodeRustokRefreshCredential, parseRustokRefreshCredential, parseRustokHostCookies, retryAmbiguousRefresh, isCanonicalSessionId, rustokDirectSessionClaims, matchesRustokDirectSession, matchesExpectedRustokSession, authRouteAction, handleConfirmedLogout, requestConfirmedLogout } from './auth-session.ts';
 
 const refreshToken = '0123456789abcdef'.repeat(4);
@@ -236,6 +243,46 @@ test('logout rejects cross-origin, malformed, duplicate and stale intent before 
     assert.ok(!calls.includes('cookies') && !calls.includes('revoke'));
   }
 });
+test('a replaced logout lineage is announced without revoking or clearing its replacement', async () => {
+  const { calls, dependencies } = logoutDependencies();
+  const response = await handleConfirmedLogout(logoutRequest({ expected: logoutTenantId }), dependencies);
+  assert.equal(response.status, 409);
+  assert.equal(response.headers.get(ADMIN_SESSION_STATE_HEADER), ADMIN_SESSION_CHANGED);
+  assert.deepEqual(await response.clone().json(), { status: 'rejected', code: 'SESSION_REPLACED' });
+  assert.deepEqual(response.headers.getSetCookie(), []);
+  assert.deepEqual(calls, ['identity']);
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  globalThis.window = {};
+  const old = [];
+  const stop = subscribeAdminSessionState(logoutTenantId, (state) => old.push(state));
+  const stopReplacement = subscribeAdminSessionState(logoutSessionId, () => assert.fail('replacement notified'));
+  try {
+    await assert.rejects(requestConfirmedLogout(logoutTenantId, async () => response));
+    assert.deepEqual(old, [ADMIN_SESSION_CHANGED]);
+  } finally {
+    stop();
+    stopReplacement();
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  }
+});
+
+test('missing lineage or a generic conflict is not replacement evidence', () => {
+  assert.ok(isAdminSessionReplacement(logoutSessionId, logoutTenantId));
+  for (const actual of [null, 'bad', logoutSessionId]) {
+    assert.equal(isAdminSessionReplacement(logoutSessionId, actual), false);
+  }
+  for (const [status, code, retryable] of [
+    [409, 'SESSION_REFRESH_CONFLICT', false],
+    [409, 'SESSION_REPLACED', true],
+    [503, 'SESSION_REPLACED', false]
+  ]) {
+    const response = markAdminSessionAdmissionFailure(new Response(null, { status }), { code, retryable });
+    assert.equal(response.headers.get(ADMIN_SESSION_STATE_HEADER), null);
+  }
+});
+
 test('unconfirmed or conflicting revocation never clears cookies and can be retried', async () => {
   for (const [error,status] of [[new Error('timeout'),503],[{status:409},409],[{status:429},429]]) {
     const {calls,dependencies}=logoutDependencies({revocationError:error});

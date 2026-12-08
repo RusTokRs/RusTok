@@ -6,8 +6,8 @@ import {
   ADMIN_SESSION_SIGN_IN_REQUIRED,
   ADMIN_SESSION_STATE_HEADER,
   RUSTOK_EXPECTED_SESSION_ID_HEADER,
-  notifyAdminSignInRequired,
-  subscribeAdminSignInRequired
+  notifyAdminSessionState,
+  subscribeAdminSessionState
 } from './auth-session.ts';
 
 const source = await readFile(new URL('./modules.ts', import.meta.url), 'utf8');
@@ -15,7 +15,7 @@ const js =
   stripTypeScriptTypes(source)
     .replace(
       /import \{[^}]*\} from ['"]\.\/auth-session['"];?/,
-      "const { notifyAdminSignInRequired, RUSTOK_EXPECTED_SESSION_ID_HEADER } = require('./auth-session');"
+      "const { notifyAdminSessionState, RUSTOK_EXPECTED_SESSION_ID_HEADER } = require('./auth-session');"
     )
     .replace(
       /import \{[^}]*\} from ['\"]\.\/graphql['\"];?/,
@@ -48,7 +48,7 @@ function client(
   const require = (name) => {
     if (name === './graphql') return { graphqlRequest };
     if (name === './http') return { readHttpError };
-    if (name === './auth-session') return { notifyAdminSignInRequired, RUSTOK_EXPECTED_SESSION_ID_HEADER };
+    if (name === './auth-session') return { notifyAdminSessionState, RUSTOK_EXPECTED_SESSION_ID_HEADER };
     assert.fail(`unexpected require: ${name}`);
   };
   const crypto = { randomUUID: () => 'generated-key' };
@@ -316,8 +316,8 @@ test('registry signals the dispatched session on a marked 401 without replaying 
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   globalThis.window = {};
   let notices = 0;
-  const unsubscribe = subscribeAdminSignInRequired(first, () => { notices++; });
-  const unsubscribeNext = subscribeAdminSignInRequired(next, () => assert.fail('wrong lineage'));
+  const unsubscribe = subscribeAdminSessionState(first, () => { notices++; });
+  const unsubscribeNext = subscribeAdminSessionState(next, () => assert.fail('wrong lineage'));
   const requestId = 'rpr_' + 'a'.repeat(64);
   try {
     const { api, requests } = client(undefined, () => {

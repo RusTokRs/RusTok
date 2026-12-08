@@ -10,7 +10,7 @@ import {
   ADMIN_GRAPHQL_DISPATCH_HEADER,
   RUSTOK_EXPECTED_SESSION_ID_HEADER,
   isAdminSignInRequiredResponse,
-  notifyAdminSignInRequired,
+  notifyAdminSessionState,
   type AdminGraphqlDispatch
 } from './auth-session.ts';
 
@@ -322,8 +322,9 @@ export async function graphqlRequest<V, T>(
   // Keep proven gateway dispatch distinct from any owner outcome.
   if (!isServerRequest && ServerError.is(result.error)) {
     const gatewayError = readGatewayError(result.error);
-    if (gatewayError instanceof AdminSignInRequiredError) {
-      notifyAdminSignInRequired(result.error.response, expectedSessionId);
+    if (gatewayError?.dispatch === 'not-forwarded' ||
+        gatewayError instanceof AdminSignInRequiredError) {
+      notifyAdminSessionState(result.error.response, expectedSessionId);
     }
     if (gatewayError) throw gatewayError;
   }
