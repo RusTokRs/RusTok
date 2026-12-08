@@ -37,7 +37,7 @@ composition = [
     "dep:rustok-modules",
     "dep:rustok-tenant",
     "dep:alloy-migrations",
-    "dep:flex",
+    "dep:flex-migrations",
     "dep:rustok-auth",
     "dep:rustok-rbac",
     "dep:rustok-channel",
@@ -103,7 +103,7 @@ rustok-modules = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 # Module crates — each owns its own migration files
 alloy-migrations = { workspace = true, optional = true }
-flex = { workspace = true, optional = true }
+flex-migrations = { workspace = true, optional = true }
 rustok-auth = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 rustok-channel = { workspace = true, optional = true }

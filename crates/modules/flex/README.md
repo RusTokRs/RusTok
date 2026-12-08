@@ -1,6 +1,11 @@
 # flex
 
 `flex` contains shared Flex contracts for attached and standalone modes.
+Its [schema-only contribution](src/migrations/README.md) supplies the nine
+historical migrations, their ordering and safety declarations, and shared
+field-definition cache-generation DDL. Existing runtime imports remain
+compatible. The global migrator uses this contribution without a direct
+Flex runtime dependency.
 
 ## Purpose
 

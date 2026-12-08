@@ -547,7 +547,10 @@ mod composition {
                 alloy_migrations::MODULE_SLUG,
                 &alloy_migrations::AlloyMigrationSource,
             ),
-            super::ModuleMigrationSource::new(&flex::FlexModule),
+            super::ModuleMigrationSource::from_source(
+                flex_migrations::MODULE_SLUG,
+                &flex_migrations::FlexMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_auth::AuthModule),
             super::ModuleMigrationSource::new(&rustok_rbac::RbacModule),
             super::ModuleMigrationSource::new(&rustok_channel::ChannelModule),
@@ -1131,6 +1134,42 @@ mod composition {
                 ]),
                 "descriptor aggregation must cover every module crate whose migrations are included in the server migrator"
             );
+        }
+
+        #[test]
+        fn composed_flex_migrations_keep_owner_dependencies_and_safety_metadata() {
+            use rustok_core::MigrationSource;
+            use super::super::MigrationOwner;
+
+            let inventory = Migrator::inventory().unwrap();
+            let source = flex_migrations::FlexMigrationSource;
+            let expected = source.migrations();
+            let owner = MigrationOwner::Module {
+                slug: flex_migrations::MODULE_SLUG.to_owned(),
+            };
+            let entries: Vec<_> = inventory.entries().iter()
+                .filter(|entry| entry.owner == owner)
+                .collect();
+            assert_eq!(entries.len(), 9);
+            assert_eq!(
+                entries.iter().map(|entry| entry.migration.as_str()).collect::<Vec<_>>(),
+                expected.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            );
+            let dependencies = source.migration_dependencies();
+            let safety = source.migration_safety_metadata();
+            for (entry, migration) in entries.iter().zip(&expected) {
+                let after = dependencies.iter().find(|value| value.migration == entry.migration)
+                    .map(|value| value.after.as_slice()).unwrap_or_default();
+                assert_eq!(
+                    entry.after.iter().map(String::as_str).collect::<Vec<_>>(),
+                    after,
+                );
+                assert_eq!(
+                    entry.safety.as_ref(),
+                    safety.iter().find(|value| value.migration == entry.migration),
+                );
+                assert_eq!(entry.use_transaction, migration.use_transaction());
+            }
         }
 
         #[test]

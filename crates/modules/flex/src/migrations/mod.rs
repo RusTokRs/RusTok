@@ -8,7 +8,72 @@ mod m20260911_000006_add_standalone_field_policies;
 mod m20260911_000007_prune_standalone_field_policies;
 mod m20260911_000008_enforce_standalone_field_policy_integrity;
 
+pub mod cache_generation;
+
+use rustok_core::{
+    MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
+    MigrationSafetyMetadata, MigrationSource,
+};
 use sea_orm_migration::MigrationTrait;
+
+pub const MODULE_SLUG: &str = "flex";
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FlexMigrationSource;
+
+impl MigrationSource for FlexMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        vec![
+            MigrationDependencyDescriptor::new(
+                "m20260909_000003_add_attached_translation_change_journal",
+                vec![
+                    "m20260405_000004_create_flex_attached_localized_values",
+                    "m20260822_000001_create_generic_attached_donor_storage",
+                ],
+            ),
+            MigrationDependencyDescriptor::new(
+                "m20260910_000005_add_standalone_translation_change_journal",
+                vec![
+                    "m20260317_000001_create_flex_standalone_tables",
+                    "m20260407_000001_split_flex_entry_localized_values",
+                ],
+            ),
+            MigrationDependencyDescriptor::new(
+                "m20260911_000006_add_standalone_field_policies",
+                vec!["m20260317_000001_create_flex_standalone_tables"],
+            ),
+        ]
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        vec![
+            MigrationSafetyMetadata::new(
+                "m20260909_000003_add_attached_translation_change_journal",
+                MigrationSafetyClass::ExpandContract,
+                MigrationPhaseConstraint::PreActivation,
+            ),
+            MigrationSafetyMetadata::new(
+                "m20260910_000004_add_attached_field_policies",
+                MigrationSafetyClass::ExpandContract,
+                MigrationPhaseConstraint::PreActivation,
+            ),
+            MigrationSafetyMetadata::new(
+                "m20260910_000005_add_standalone_translation_change_journal",
+                MigrationSafetyClass::ExpandContract,
+                MigrationPhaseConstraint::PreActivation,
+            ),
+            MigrationSafetyMetadata::new(
+                "m20260911_000006_add_standalone_field_policies",
+                MigrationSafetyClass::ExpandContract,
+                MigrationPhaseConstraint::PreActivation,
+            ),
+        ]
+    }
+}
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
@@ -22,4 +87,39 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260911_000007_prune_standalone_field_policies::Migration),
         Box::new(m20260911_000008_enforce_standalone_field_policy_integrity::Migration),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_source_preserves_flex_migration_history_and_declarations() {
+        let expected = [
+            "m20260716_000000_create_field_definition_cache_generation",
+            "m20260822_000001_create_generic_attached_donor_storage",
+            "m20260909_000002_add_schema_translation_change_journal",
+            "m20260909_000003_add_attached_translation_change_journal",
+            "m20260910_000004_add_attached_field_policies",
+            "m20260910_000005_add_standalone_translation_change_journal",
+            "m20260911_000006_add_standalone_field_policies",
+            "m20260911_000007_prune_standalone_field_policies",
+            "m20260911_000008_enforce_standalone_field_policy_integrity",
+        ];
+        let source = FlexMigrationSource;
+        let migrations = source.migrations();
+        assert_eq!(
+            migrations.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            expected,
+        );
+        let dependencies = source.migration_dependencies();
+        assert_eq!(dependencies.len(), 3);
+        assert_eq!(dependencies.iter().map(|entry| entry.after.len()).sum::<usize>(), 5);
+        let safety = source.migration_safety_metadata();
+        assert_eq!(safety.len(), 4);
+        assert!(safety.iter().all(|entry| {
+            entry.safety_class == MigrationSafetyClass::ExpandContract
+                && entry.phase_constraint == MigrationPhaseConstraint::PreActivation
+        }));
+    }
 }

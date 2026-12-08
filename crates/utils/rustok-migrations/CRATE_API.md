@@ -31,9 +31,10 @@
 - `ModuleMigrationSource::from_source(slug, &dyn MigrationSource)`: registers
   an owner-issued slug with a schema-only source, without linking its runtime.
   Inventory composition still rejects invalid or duplicate owners. Blog,
-  Forum, Forms, AI and Alloy use this path; the AI and Alloy schema sources
-  preserve existing names, metadata and owner slugs without selecting the
-  full capability runtimes.
+  Forum, Forms, AI, Alloy and Flex use this path; the schema sources
+  preserve existing names, metadata and owner slugs without directly selecting
+  their full capability runtimes. Flex preserves explicit dependency and safety
+  declarations and shares the cache-generation DDL with donor owners.
 - `MigrationEntry`, `MigrationOwner`: platform/module ownership, declared
   dependency edges, optional `MigrationSafetyMetadata`, and exact optional
   transaction policy. Missing safety is unknown; declarations are not safety

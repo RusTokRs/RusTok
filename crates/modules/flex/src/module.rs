@@ -1,8 +1,7 @@
 use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
-    MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
-    MigrationSafetyMetadata, MigrationSource, RusToKModule,
+    MigrationDependencyDescriptor, MigrationSafetyMetadata, MigrationSource, RusToKModule,
 };
 use sea_orm_migration::MigrationTrait;
 
@@ -21,58 +20,18 @@ impl MigrationSource for FlexModule {
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        vec![
-            MigrationDependencyDescriptor::new(
-                "m20260909_000003_add_attached_translation_change_journal",
-                vec![
-                    "m20260405_000004_create_flex_attached_localized_values",
-                    "m20260822_000001_create_generic_attached_donor_storage",
-                ],
-            ),
-            MigrationDependencyDescriptor::new(
-                "m20260910_000005_add_standalone_translation_change_journal",
-                vec![
-                    "m20260317_000001_create_flex_standalone_tables",
-                    "m20260407_000001_split_flex_entry_localized_values",
-                ],
-            ),
-            MigrationDependencyDescriptor::new(
-                "m20260911_000006_add_standalone_field_policies",
-                vec!["m20260317_000001_create_flex_standalone_tables"],
-            ),
-        ]
+        crate::migrations::FlexMigrationSource.migration_dependencies()
     }
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
-        vec![
-            MigrationSafetyMetadata::new(
-                "m20260909_000003_add_attached_translation_change_journal",
-                MigrationSafetyClass::ExpandContract,
-                MigrationPhaseConstraint::PreActivation,
-            ),
-            MigrationSafetyMetadata::new(
-                "m20260910_000004_add_attached_field_policies",
-                MigrationSafetyClass::ExpandContract,
-                MigrationPhaseConstraint::PreActivation,
-            ),
-            MigrationSafetyMetadata::new(
-                "m20260910_000005_add_standalone_translation_change_journal",
-                MigrationSafetyClass::ExpandContract,
-                MigrationPhaseConstraint::PreActivation,
-            ),
-            MigrationSafetyMetadata::new(
-                "m20260911_000006_add_standalone_field_policies",
-                MigrationSafetyClass::ExpandContract,
-                MigrationPhaseConstraint::PreActivation,
-            ),
-        ]
+        crate::migrations::FlexMigrationSource.migration_safety_metadata()
     }
 }
 
 #[async_trait]
 impl RusToKModule for FlexModule {
     fn slug(&self) -> &'static str {
-        "flex"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {

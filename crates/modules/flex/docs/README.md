@@ -1,5 +1,12 @@
 # Flex — Custom Fields System
 
+The [Flex schema contribution](../src/migrations/README.md) is independently
+compiled and shared by the runtime and global migrator. It retains all nine
+migration identities, three dependency declarations, four safety declarations
+and the existing cache-generation DDL. Auth and other field-definition owners
+still require their shared generation table and triggers; schema isolation
+does not remove those tables, runtime dependencies or historical journal rows.
+
 > **Attached mode status:** Phases 0–4 implemented. Phase 4.5 (extraction to `crates/modules/flex`) — in progress.
 > **Standalone mode status:** Phase 5 — in active implementation (transport-agnostic contracts, persistence/service layer, GraphQL and REST surfaces already live; rollout/governance contract already fixed, full integration verification remains as separate verification debt).
 > **Module-system wiring status:** Phase 4.6 is now live: `flex` is registered in `modules.toml` as a `capability_only` ghost module with `rustok-module.toml` and runtime `FlexModule`; GraphQL roots/runtime/DTO and REST contract DTO belong to `crates/modules/flex`, while `apps/server` remains the HTTP/persistence/composition adapter.
