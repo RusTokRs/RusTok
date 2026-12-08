@@ -306,16 +306,23 @@ The AWS S3 operator tool implements concrete provider-side policy
 application for conventional commercial AWS general-purpose buckets:
 an unconditional deny of legacy published-object non-read actions, a
 generation mutation deny except for exact dedicated same-account IAM role
-ARNs, and bucket-wide denial of lifecycle, replication and ownership-control
-reconfiguration. It grants no privileges. Existing lifecycle or replication
+ARNs and a separate deny unless the immutable IAM RoleId matches the
+reviewed role session identity, plus bucket-wide denial of lifecycle,
+replication and ownership-control reconfiguration. Plan v2 binds the
+GetRole identity and trust policy and rechecks both around application and
+inspection. Recreated roles with the same ARN do not inherit mutation
+access through this exception. Existing v1 plans require fresh review;
+installed v1 policies can be strengthened without removing their Denies. It grants no privileges. Existing lifecycle or replication
 configuration blocks application, and BucketOwnerEnforced is mandatory.
 The tool preserves existing statements, binds the plan to the drain and
 manifest digest, checks expected bucket owner and region, requires explicit
 exclusive policy administration and reviewed plan digest, then re-reads
 the resulting policy and preconditions. There is no atomic provider CAS for
-bucket policy writes. AWS root/policy administrators, role assumption and
-recreation, already accepted requests, scheduled work and other targets
-remain separate evidence requirements. The tool is never called by the
+bucket policy writes. Role identity/trust observations do not prevent
+assumption of an admitted role, later IAM policy changes or credential
+issuance. AWS root/policy administrators, actual effective permissions,
+already accepted requests, scheduled work and other targets remain
+separate evidence requirements. The tool is never called by the
 serving host and emits a policy observation, not a complete fence receipt.
 
 The generation owner additionally exposes an explicit separated-client

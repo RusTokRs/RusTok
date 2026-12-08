@@ -22,14 +22,24 @@ and principal inventory). Use an isolated trusted deployment-admin session.
 Review the manifest's generation-writer IAM roles: all must be dedicated
 same-account roles inaccessible to old workers, including via AssumeRole
 and credential refresh. This tool does not create, grant, rotate or delete
-credentials. Do not reuse a generation role ARN after deletion.
+credentials. Plan v2 reads each exact role with IAM GetRole at the fixed
+commercial IAM endpoint (requires iam:GetRole), binds its immutable RoleId
+and full trust policy to the reviewed plan, and checks both before and after
+policy application or inspection. Review trust policies and the IDs against
+the authenticated deployment manifest. A v1 plan is not accepted; create a
+new reviewed v2 plan from the actual current policy. An installed v1 policy
+can be strengthened by adding the new Deny without replacing its existing
+reserved statements. A conflicting installed v2 identity Deny is rejected.
 
-The policy adds three explicit Deny statements, preserving other statements:
+The policy adds four explicit Deny statements, preserving other statements:
 
 - all principals: deny object actions except the enumerated read-only
   actions under `module-artifact/objects/platform/sha256/*`;
 - all principals except the exact generation IAM role ARNs: deny object
   actions except reads under `module-artifact/objects/platform/generations/*`;
+- independently deny generation mutations unless `aws:userid` matches a
+  reviewed immutable IAM RoleId followed by a role session name; recreating
+  the same ARN cannot inherit the exception. Both Denies must be passed;
 - all principals: deny lifecycle, replication and ownership-control changes
   **at bucket scope**, not just for module artifacts. This intentionally
   affects other workloads sharing the bucket. No new Allow is granted.
@@ -55,7 +65,8 @@ python3 aws-s3-cas-credential-fence.py --profile deployment-admin plan \
   --drain-id "$DRAIN_ID" --manifest-digest "$MANIFEST_DIGEST" \
   --generation-writer-role "$GENERATION_ROLE_ARN" > "$PRIVATE_DIR/plan.json"
 
-# Review exact previous/desired policies and the SHA-256 printed on stderr.
+# Review exact previous/desired policies, role identities and trust policies,
+# and the SHA-256 printed on stderr.
 # Obtain exclusive policy administration across all operators/automation;
 # PutBucketPolicy does not offer a conditional compare-and-swap.
 python3 aws-s3-cas-credential-fence.py --profile deployment-admin apply \
@@ -75,6 +86,11 @@ same plan rather than automatically rolling back or rebuilding it.
 AWS policy administrators (including the bucket owner's root) can still
 change the policy. Exclusive administration is an operator requirement,
 not a provider-side compare-and-swap or a durable administrator fence.
+Role identity/trust readback is a point-in-time observation, not an IAM
+issuance lock or an effective permission test; isolate IAM administration
+throughout maintenance. The policy does not stop old principals assuming an
+already admitted role if trust or other authorization permits it. The
+private plan contains IAM trust metadata; retain it outside the checkout.
 
 Successful observations explicitly mark complete credential fencing and
 external quiescence as false. Retain the observation with the authenticated

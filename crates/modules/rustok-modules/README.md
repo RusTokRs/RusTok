@@ -269,8 +269,8 @@ digests and cannot change the active composition or an existing intake record.
   URLs and generation separation. A receipt is trusted offline evidence,
   not a live provider/OS denial or proof of quiescence. The
   [AWS S3 operator tool](../../utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
-  supports reviewed explicit policy application and exact readback for
-  supported buckets. The generation owner can use a separate generation
+  supports reviewed explicit policy application, immutable IAM RoleId
+  generation-writer fencing and trust-policy readback for supported buckets. The generation owner can use a separate generation
   client without fallback to legacy storage. Other targets, credential
   reissuance, privileged policy changes and independent live verification
   remain deployment gates; no serving activation is wired.

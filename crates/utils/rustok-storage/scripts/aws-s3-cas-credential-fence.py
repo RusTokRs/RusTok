@@ -16,6 +16,7 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import unquote
 
 LEGACY = "module-artifact/objects/platform/sha256/"
 GENERATION = "module-artifact/objects/platform/generations/"
@@ -24,7 +25,7 @@ READ_ACTIONS = [
     "s3:GetObjectTagging", "s3:GetObjectVersionTagging", "s3:GetObjectVersionAttributes",
 ]
 SIDS = ("RusTokLegacyCasMutationDeny", "RusTokGenerationCasWriterDeny",
-        "RusTokCasBucketConfigurationDeny")
+        "RusTokCasBucketConfigurationDeny", "RusTokGenerationCasRoleIdentityDeny")
 MAX_PLAN_BYTES = 256 * 1024
 MAX_POLICY_BYTES = 20 * 1024
 
@@ -98,7 +99,26 @@ def validate_roles(roles, owner):
     return sorted(roles)
 
 
-def fence_statements(target, roles):
+def validate_role_identities(roles, identities):
+    if not isinstance(identities, dict) or set(identities) != set(roles):
+        raise FenceError("exact generation role identity inventory required")
+    ids = set()
+    for identity in identities.values():
+        if not isinstance(identity, dict) or set(identity) != {"role_id", "trust_policy"}:
+            raise FenceError("invalid generation role identity")
+        role_id, trust = identity["role_id"], identity["trust_policy"]
+        if (not isinstance(role_id, str)
+                or not re.fullmatch(r"AROA[A-Z0-9]{12,124}", role_id)
+                or role_id in ids):
+            raise FenceError("invalid or duplicate immutable IAM role ID")
+        ids.add(role_id)
+        if (not isinstance(trust, dict) or not isinstance(trust.get("Statement"), (dict, list))
+                or not trust["Statement"]):
+            raise FenceError("invalid IAM role trust policy")
+    return copy.deepcopy(identities)
+
+
+def fence_statements(target, roles, identities):
     resource = "arn:aws:s3:::" + target["bucket"]
     return [
         {"Sid": SIDS[0], "Effect": "Deny", "Principal": "*",
@@ -112,10 +132,16 @@ def fence_statements(target, roles):
          "Action": ["s3:PutLifecycleConfiguration", "s3:PutReplicationConfiguration",
                     "s3:PutBucketOwnershipControls"],
          "Resource": resource},
+        # Independent Deny: both the ARN and permanent role ID must match.
+        # STS sessions use role-id:session-name as aws:userid.
+        {"Sid": SIDS[3], "Effect": "Deny", "Principal": "*",
+         "NotAction": READ_ACTIONS[:], "Resource": resource + "/" + GENERATION + "*",
+         "Condition": {"StringNotLike": {"aws:userid": sorted(
+             identity["role_id"] + ":*" for identity in identities.values())}}},
     ]
 
 
-def merge_policy(previous, target, roles):
+def merge_policy(previous, target, roles, identities):
     if previous is None:
         result = {"Version": "2012-10-17", "Statement": []}
     else:
@@ -130,7 +156,7 @@ def merge_policy(previous, target, roles):
     statements = result["Statement"]
     if any(not isinstance(statement, dict) for statement in statements):
         raise FenceError("invalid existing bucket policy statement")
-    for required in fence_statements(target, roles):
+    for required in fence_statements(target, roles, identities):
         found = [statement for statement in statements if statement.get("Sid") == required["Sid"]]
         if found:
             if len(found) != 1 or found[0] != required:
@@ -142,28 +168,34 @@ def merge_policy(previous, target, roles):
     return result
 
 
-def make_plan(target, drain_id, manifest_digest, roles, previous):
+def make_plan(target, drain_id, manifest_digest, roles, previous, identities):
     validate_target(target)
     validate_identity(drain_id, manifest_digest)
     roles = validate_roles(roles, target["owner"])
-    return {
-        "schema": "rustok-aws-s3-cas-fence-v1",
+    identities = validate_role_identities(roles, identities)
+    plan = {
+        "schema": "rustok-aws-s3-cas-fence-v2",
         "target": copy.deepcopy(target),
         "drain_id": drain_id, "manifest_digest": manifest_digest,
         "generation_writer_roles": roles,
+        "generation_role_identities": identities,
         "previous_policy": copy.deepcopy(previous),
-        "desired_policy": merge_policy(previous, target, roles),
+        "desired_policy": merge_policy(previous, target, roles, identities),
     }
+    if len(canonical(plan)) > MAX_PLAN_BYTES:
+        raise FenceError("fence plan exceeds size limit")
+    return plan
 
 
 def validate_plan(plan, expected_digest):
     if not isinstance(plan, dict) or set(plan) != {
         "schema", "target", "drain_id", "manifest_digest", "generation_writer_roles",
-        "previous_policy", "desired_policy"
+        "generation_role_identities", "previous_policy", "desired_policy"
     }:
         raise FenceError("invalid fence plan shape")
     reconstructed = make_plan(plan["target"], plan["drain_id"], plan["manifest_digest"],
-                              plan["generation_writer_roles"], plan["previous_policy"])
+                              plan["generation_writer_roles"], plan["previous_policy"],
+                              plan["generation_role_identities"])
     if plan != reconstructed or digest(plan) != expected_digest:
         raise FenceError("plan content or operator-confirmed SHA-256 mismatch")
 
@@ -205,6 +237,30 @@ class AwsS3:
             raise FenceError(f"AWS {operation} returned invalid response shape")
         return payload
 
+    def get_role_identities(self, roles):
+        identities = {}
+        for arn in validate_roles(roles, self.target["owner"]):
+            args = ["aws", "--no-cli-pager", "--no-cli-auto-prompt", "--output", "json",
+                    "--region", "us-east-1", "--endpoint-url", "https://iam.amazonaws.com"]
+            if self.profile:
+                args += ["--profile", self.profile]
+            args += ["iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]]
+            try:
+                result = subprocess.run(args, capture_output=True, timeout=90, check=False)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise FenceError("AWS GetRole unavailable; identity unconfirmed") from exc
+            if result.returncode or len(result.stdout) > MAX_PLAN_BYTES:
+                raise FenceError("AWS GetRole failed; identity unconfirmed")
+            response = parse_json(result.stdout)
+            role = response.get("Role") if isinstance(response, dict) else None
+            if not isinstance(role, dict) or role.get("Arn") != arn:
+                raise FenceError("AWS GetRole returned a different role")
+            trust = role.get("AssumeRolePolicyDocument")
+            if isinstance(trust, str):
+                trust = parse_json(unquote(trust))
+            identities[arn] = {"role_id": role.get("RoleId"), "trust_policy": trust}
+        return validate_role_identities(roles, identities)
+
     def verify_preconditions(self):
         location = self.call("get-bucket-location")
         if not isinstance(location, dict) or "LocationConstraint" not in location:
@@ -245,6 +301,12 @@ class AwsS3:
             self.call("put-bucket-policy", extra=("--policy", "file://" + str(path)))
 
 
+def verify_role_identities(client, plan):
+    observed = client.get_role_identities(plan["generation_writer_roles"])
+    if observed != plan["generation_role_identities"]:
+        raise FenceError("generation IAM role identity or trust policy drifted; outcome unconfirmed")
+
+
 def execute_plan(client, plan, expected_digest, *, apply=False, exclusive=False):
     validate_plan(plan, expected_digest)
     if client.target != plan["target"]:
@@ -252,6 +314,7 @@ def execute_plan(client, plan, expected_digest, *, apply=False, exclusive=False)
     if apply and not exclusive:
         raise FenceError("exclusive bucket policy administration must be explicitly confirmed")
     client.verify_preconditions()
+    verify_role_identities(client, plan)
     live = client.get_policy()
     desired = plan["desired_policy"]
     if live != desired:
@@ -263,15 +326,18 @@ def execute_plan(client, plan, expected_digest, *, apply=False, exclusive=False)
         # operator's exclusive administration guarantee is mandatory.
         client.put_policy(desired)
     client.verify_preconditions()
+    verify_role_identities(client, plan)
     if client.get_policy() != desired:
         raise FenceError("AWS bucket policy readback did not match; outcome unconfirmed")
     return {
-        "schema": "rustok-aws-s3-cas-policy-observation-v1",
+        "schema": "rustok-aws-s3-cas-policy-observation-v2",
         "target": plan["target"], "drain_id": plan["drain_id"],
         "manifest_digest": plan["manifest_digest"],
         "plan_digest": expected_digest, "policy_digest": digest(desired),
         "observed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "policy_readback_matches": True,
+        "generation_role_identities_digest": digest(plan["generation_role_identities"]),
+        "generation_role_identity_readback_matches": True,
         "complete_credential_fence_verified": False,
         "external_quiescence_verified": False,
     }
@@ -309,7 +375,8 @@ def main(argv=None):
             client = AwsS3(target, args.profile)
             client.verify_preconditions()
             result = make_plan(target, args.drain_id, args.manifest_digest,
-                               args.generation_writer_role, client.get_policy())
+                               args.generation_writer_role, client.get_policy(),
+                               client.get_role_identities(args.generation_writer_role))
             print("Plan SHA-256: " + digest(result), file=sys.stderr)
         else:
             plan = read_plan(args.plan)
