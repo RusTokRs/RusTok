@@ -1497,7 +1497,11 @@ pages-starter-replaceCheck = Check the catalog before retrying. The response may
 pages-starter-visualEdit = Edit in Fly
 
 pages-starter-manageTitle = Manage starter catalog
-pages-starter-manageHint = Only tenant starters can be changed. The document and thumbnail are preserved; suggested layouts are not applied automatically.
+pages-starter-manageHint = Only tenant starters can be changed. Editing metadata does not change the document or apply the suggested layout.
+pages-starter-cover = Cover image URL
+pages-starter-coverHelp = Paste a public HTTPS image URL. The image is opened only when requested.
+pages-starter-coverOpen = Open cover
+pages-starter-coverClear = Remove cover
 pages-starter-builtin = Built-in (read only)
 pages-starter-copy = Copy starter
 pages-starter-copyHelp = Choose a new key and name. The original starter and its pages are not changed.

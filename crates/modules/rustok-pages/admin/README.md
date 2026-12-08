@@ -16,7 +16,9 @@ existence, not a layout revision. The page workspace can
 create a new starter from a saved exact-locale working body and displays its revision;
 unsaved editor changes are not included. Managers can edit tenant starter metadata
 and confirm deletion at the observed revision; built-ins remain read-only, and the
-starter document and thumbnail are not changed by metadata edits. **Copy starter**
+starter document is not changed by metadata edits. **Cover image URL** sets a
+public HTTPS cover for a tenant starter, **Remove cover** clears it on save, and
+**Open cover** opens the saved link on request. **Copy starter**
 in the interactive catalog copies a built-in or tenant starter's observed
 snapshot to a new key and name. The original, its previously created pages and
 shared definitions are unchanged. In the interactive page workspace,

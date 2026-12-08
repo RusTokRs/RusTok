@@ -1184,6 +1184,14 @@ export type AppMessageKey =
   | 'pages.starter.copy'
   | 'pages-starter-copyHelp'
   | 'pages.starter.copyHelp'
+  | 'pages-starter-cover'
+  | 'pages.starter.cover'
+  | 'pages-starter-coverClear'
+  | 'pages.starter.coverClear'
+  | 'pages-starter-coverHelp'
+  | 'pages.starter.coverHelp'
+  | 'pages-starter-coverOpen'
+  | 'pages.starter.coverOpen'
   | 'pages-starter-delete'
   | 'pages.starter.delete'
   | 'pages-starter-deleted'
@@ -4164,6 +4172,14 @@ export interface AppMessageArgs {
   'pages.starter.copy'?: Record<string, never>;
   'pages-starter-copyHelp'?: Record<string, never>;
   'pages.starter.copyHelp'?: Record<string, never>;
+  'pages-starter-cover'?: Record<string, never>;
+  'pages.starter.cover'?: Record<string, never>;
+  'pages-starter-coverClear'?: Record<string, never>;
+  'pages.starter.coverClear'?: Record<string, never>;
+  'pages-starter-coverHelp'?: Record<string, never>;
+  'pages.starter.coverHelp'?: Record<string, never>;
+  'pages-starter-coverOpen'?: Record<string, never>;
+  'pages.starter.coverOpen'?: Record<string, never>;
   'pages-starter-delete'?: Record<string, never>;
   'pages.starter.delete'?: Record<string, never>;
   'pages-starter-deleted'?: Record<string, never>;
@@ -7145,6 +7161,14 @@ export interface AppMessages {
   'pages.starter.copy': Record<string, never>;
   'pages-starter-copyHelp': Record<string, never>;
   'pages.starter.copyHelp': Record<string, never>;
+  'pages-starter-cover': Record<string, never>;
+  'pages.starter.cover': Record<string, never>;
+  'pages-starter-coverClear': Record<string, never>;
+  'pages.starter.coverClear': Record<string, never>;
+  'pages-starter-coverHelp': Record<string, never>;
+  'pages.starter.coverHelp': Record<string, never>;
+  'pages-starter-coverOpen': Record<string, never>;
+  'pages.starter.coverOpen': Record<string, never>;
   'pages-starter-delete': Record<string, never>;
   'pages.starter.delete': Record<string, never>;
   'pages-starter-deleted': Record<string, never>;

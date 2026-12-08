@@ -141,10 +141,19 @@ Tenant rows carry an opaque UUID revision; built-ins have a null revision. A
 save with no expected revision creates a tenant row (including an override of a
 built-in); update and delete require the last observed token. Stale, missing,
 or concurrently replaced rows fail with `PAGE_STARTER_REVISION_CONFLICT`.
-`updatePageStarterMetadata` requires a non-null observed revision and updates only
-name, category, description and suggested layout key; document and thumbnail are
-untouched. It cannot create or override a built-in. Layout keys are syntax-checked,
-not resolved for a locale. Deleting an override reveals the built-in. `instantiatePageStarter` also compares
+`updatePageStarterMetadata` requires the observed tenant starter revision.
+It updates the name, category, description, suggested layout key, and
+optionally the cover without rewriting the document. For `thumbnailUrl`,
+omission preserves the stored value, null clears it, and a string must be
+a public HTTPS URL without userinfo (up to 1024 bytes). The full GraphQL save
+validates newly supplied URLs too. Catalog responses omit unsupported legacy
+values without rewriting them; copying a starter still copies its stored
+metadata. The server does not fetch cover URLs and the admin links to them
+only on explicit open.
+It cannot create or override a built-in. Suggested layout keys are checked for
+syntax, not availability. Deleting an override reveals the built-in.
+
+`instantiatePageStarter` also compares
 `expectedRevision`: null selects a built-in and a UUID selects that exact tenant
 revision. Instantiation requires the intended page locale. An unlinked starter's
 embedded symbol catalog and revision are discarded; a linked starter receives the

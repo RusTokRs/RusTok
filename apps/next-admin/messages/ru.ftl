@@ -1487,7 +1487,11 @@ pages-starter-replaceCheck = Перед повтором обновите кат
 pages-starter-visualEdit = Редактировать в Fly
 
 pages-starter-manageTitle = Управление каталогом шаблонов
-pages-starter-manageHint = Изменять можно только шаблоны организации. Документ и миниатюра сохраняются; рекомендуемый макет автоматически не применяется.
+pages-starter-manageHint = Изменять можно только шаблоны организации. Правка настроек не меняет документ и не применяет рекомендуемый макет.
+pages-starter-cover = Ссылка на обложку
+pages-starter-coverHelp = Вставьте публичную HTTPS-ссылку на изображение. Обложка открывается только по нажатию.
+pages-starter-coverOpen = Открыть обложку
+pages-starter-coverClear = Убрать обложку
 pages-starter-builtin = Встроенный (только чтение)
 pages-starter-copy = Копировать стартовый шаблон
 pages-starter-copyHelp = Укажите новый ключ и название. Исходный шаблон и созданные из него страницы не изменятся.

@@ -37,7 +37,7 @@ pub(crate) fn StarterCatalogManager(
     let title = text("pages.starter.manageTitle", "Manage starter catalog");
     let hint = text(
         "pages.starter.manageHint",
-        "Only tenant starters can be changed. The document and thumbnail are preserved; suggested layouts are not applied automatically.",
+        "Only tenant starters can be changed. Editing metadata does not change the document or apply the suggested layout.",
     );
     let copy_label = StoredValue::new(text("pages.starter.copy", "Copy starter"));
     let copy_key_label = StoredValue::new(text("pages.starter.key", "Starter key"));
@@ -54,6 +54,13 @@ pub(crate) fn StarterCatalogManager(
     let name_label = text("pages.starter.name", "Starter name");
     let category_label = text("pages.starter.category", "Category");
     let description_label = text("pages.starter.description", "Description");
+    let cover_label = StoredValue::new(text("pages.starter.cover", "Cover image URL"));
+    let cover_help = StoredValue::new(text(
+        "pages.starter.coverHelp",
+        "Paste a public HTTPS image URL. The image is opened only when requested.",
+    ));
+    let cover_open = StoredValue::new(text("pages.starter.coverOpen", "Open cover"));
+    let cover_clear = StoredValue::new(text("pages.starter.coverClear", "Remove cover"));
     let layout_label = text("pages.starter.layoutKey", "Suggested layout key");
     let save_label = text("pages.starter.saveChanges", "Save changes");
     let delete_label = text("pages.starter.delete", "Delete starter");
@@ -94,6 +101,8 @@ pub(crate) fn StarterCatalogManager(
     let category = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
     let layout = RwSignal::new(String::new());
+    let cover = RwSignal::new(String::new());
+    let cover_edited = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let confirming = RwSignal::new(false);
     let feedback = RwSignal::new(None::<(bool, String)>);
@@ -196,6 +205,11 @@ pub(crate) fn StarterCatalogManager(
                 name: name.get_untracked(),
                 category: category.get_untracked(),
                 description: (!description_value.trim().is_empty()).then_some(description_value),
+                thumbnail_url: cover_edited.get_untracked().then(|| {
+                    let url = cover.get_untracked();
+                    let url = url.trim();
+                    (!url.is_empty()).then(|| url.to_owned())
+                }),
                 default_template_key: layout.get_untracked(),
             };
             let context_error = context_error.clone();
@@ -308,8 +322,14 @@ pub(crate) fn StarterCatalogManager(
                                     let visual_href = revision.as_deref().map(|revision| {
                                         crate::starter_editor::editor_href(&workspace_path.get_value(), &item.key, revision)
                                     });
+                                    // Older servers returned unfiltered thumbnail metadata.
+                                    let cover_href = item.thumbnail_url.clone().filter(|url| {
+                                        url.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+                                    });
                                     let select_item = item.clone();
                                     let copy_item = item;
+                                    let edit_tenant = loaded_tenant.clone();
+                                    let edit_actor = actor.clone();
                                     let row_tenant = loaded_tenant.clone();
                                     let row_actor = actor.clone();
                                     let label = if revision.is_some() { tenant_label.clone() } else { built_in.clone() };
@@ -319,13 +339,25 @@ pub(crate) fn StarterCatalogManager(
                                             <div>{display}</div><div class="text-xs text-muted-foreground">{label}</div>
                                             {revision.map(|revision| view! {
                                                 <button type="button" class="text-xs underline" disabled=move || busy.get() on:click=move |_| {
+                                                    if busy.get_untracked() || !allowed.get_untracked()
+                                                        || edit_tenant != tenant.get_untracked()
+                                                        || edit_actor != user.get_untracked().map(|viewer| viewer.id)
+                                                        || generation != starter_generation.get_untracked()
+                                                    {
+                                                        return;
+                                                    }
                                                     let item = select_item.clone();
                                                     name.set(item.name); category.set(item.category);
                                                     description.set(item.description.unwrap_or_default());
                                                     layout.set(item.default_template_key);
+                                                    cover.set(item.thumbnail_url.unwrap_or_default());
+                                                    cover_edited.set(false);
                                                     selection.set(Some((item.key, revision.clone(), token.get_untracked(), tenant.get_untracked())));
                                                     copy_selection.set(None); confirming.set(false); feedback.set(None);
                                                 }>{edit}</button>
+                                            })}
+                                            {cover_href.map(|href| view! {
+                                                <a class="ml-2 text-xs underline" href=href target="_blank" rel="noopener noreferrer">{cover_open.get_value()}</a>
                                             })}
                                             {interactive.get().then_some(visual_href).flatten().map(|href| view! {
                                                 <a class="ml-2 text-xs underline" href=href target="_blank" rel="noopener noreferrer">{visual_edit.get_value()}</a>
@@ -363,7 +395,9 @@ pub(crate) fn StarterCatalogManager(
                     }
                 })}
             </Suspense>
-            {move || selection.get().map(|(key, _, _, _)| {
+            {move || selection.get()
+                .filter(|(_, _, selected_token, selected_tenant)| *selected_token == token.get() && *selected_tenant == tenant.get())
+                .map(|(key, _, _, _)| {
                 let name_label = name_label.clone(); let category_label = category_label.clone();
                 let description_label = description_label.clone(); let layout_label = layout_label.clone();
                 let save_label = save_label.clone(); let delete_label = delete_label.clone();
@@ -376,6 +410,19 @@ pub(crate) fn StarterCatalogManager(
                         <label class="block text-xs">{category_label}<input required disabled=move || busy.get() class="w-full rounded border border-input bg-background p-2" prop:value=move || category.get() on:input=move |event| category.set(event_target_value(&event)) /></label>
                         <label class="block text-xs">{description_label}<textarea disabled=move || busy.get() class="w-full rounded border border-input bg-background p-2" prop:value=move || description.get() on:input=move |event| description.set(event_target_value(&event)) /></label>
                         <label class="block text-xs">{layout_label}<input required disabled=move || busy.get() class="w-full rounded border border-input bg-background p-2" prop:value=move || layout.get() on:input=move |event| layout.set(event_target_value(&event)) /></label>
+                        <label class="block text-xs">
+                            {cover_label.get_value()}
+                            <Input r#type="url" value=cover.read_only() attr:maxlength=1024 disabled=Signal::derive(move || busy.get())
+                                on_change=Callback::new(move |value| {
+                                    cover.set(value);
+                                    cover_edited.set(true);
+                                }) />
+                        </label>
+                        <p class="text-xs text-muted-foreground">{cover_help.get_value()}</p>
+                        <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                            disabled=move || busy.get() on_click=Box::new(move || {
+                                cover.set(String::new()); cover_edited.set(true);
+                            })>{cover_clear.get_value()}</Button>
                         <button type="submit" disabled=move || busy.get() class="rounded bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">{save_label}</button>
                         <button type="button" disabled=move || busy.get() class="ml-2 text-xs text-destructive underline" on:click=move |_| confirming.set(true)>{delete_label}</button>
                         {move || confirming.get().then(|| view! {

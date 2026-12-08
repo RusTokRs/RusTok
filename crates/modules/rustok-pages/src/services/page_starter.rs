@@ -77,13 +77,15 @@ pub struct CopyPageStarterInput {
     pub name: String,
 }
 
-/// Update metadata without replacing the starter document or its thumbnail.
+/// Update metadata without replacing the starter document.
 #[derive(Clone, Debug)]
 pub struct UpdatePageStarterMetadataInput {
     pub key: String,
     pub category: String,
     pub name: String,
     pub description: Option<String>,
+    /// None preserves the stored cover; Some(None) clears it.
+    pub thumbnail_url: Option<Option<String>>,
     pub default_template_key: String,
     pub expected_revision: Uuid,
 }
@@ -611,7 +613,7 @@ impl PageStarterService {
         let layout = input.default_template_key.trim();
         validate_metadata(category, name, layout)?;
         let revision = Uuid::new_v4();
-        let result = page_starter::Entity::update_many()
+        let mut update = page_starter::Entity::update_many()
             .col_expr(
                 page_starter::Column::Category,
                 Expr::value(category.to_string()),
@@ -629,9 +631,12 @@ impl PageStarterService {
             .col_expr(page_starter::Column::UpdatedAt, Expr::value(Utc::now()))
             .filter(page_starter::Column::TenantId.eq(tenant_id))
             .filter(page_starter::Column::StarterKey.eq(key))
-            .filter(page_starter::Column::Revision.eq(input.expected_revision))
-            .exec(&self.db)
-            .await?;
+            .filter(page_starter::Column::Revision.eq(input.expected_revision));
+        if let Some(thumbnail) = input.thumbnail_url {
+            let url = validate_starter_thumbnail(thumbnail.as_deref())?;
+            update = update.col_expr(page_starter::Column::ThumbnailUrl, Expr::value(url));
+        }
+        let result = update.exec(&self.db).await?;
         if result.rows_affected != 1 {
             return Err(starter_conflict());
         }
@@ -907,6 +912,29 @@ fn validate_metadata(category: &str, name: &str, layout: &str) -> PagesResult<()
     fly::validate_identifier(layout)
         .map_err(|err| PagesError::validation(format!("Invalid default template key: {err}")))?;
     Ok(())
+}
+
+/// A stored cover is a user-opened link, never fetched by Pages. Keep this
+/// read filter at the boundary as older rows may hold arbitrary values.
+pub(crate) fn starter_thumbnail_link(value: &str) -> Option<&str> {
+    let candidate = fly::normalized_url_candidate(value)?;
+    if candidate.len() > 1024 || !fly::absolute_url_has_authority(candidate, "https://") {
+        return None;
+    }
+    use rustok_core::security::{SsrfProtection, ValidationResult};
+    matches!(
+        SsrfProtection::new().validate_url(candidate),
+        ValidationResult::Valid
+    )
+    .then_some(candidate)
+}
+
+pub(crate) fn validate_starter_thumbnail(value: Option<&str>) -> PagesResult<Option<String>> {
+    value.map(|value| {
+        starter_thumbnail_link(value).map(str::to_owned).ok_or_else(|| {
+            PagesError::validation("Starter cover requires a public HTTPS URL without credentials (maximum 1024 bytes)")
+        })
+    }).transpose()
 }
 
 fn starter_conflict() -> PagesError {

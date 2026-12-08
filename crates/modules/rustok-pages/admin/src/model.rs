@@ -7,6 +7,8 @@ pub struct PageStarterSummary {
     pub name: String,
     pub category: String,
     pub description: Option<String>,
+    #[serde(rename = "thumbnailUrl")]
+    pub thumbnail_url: Option<String>,
     #[serde(rename = "defaultTemplateKey")]
     pub default_template_key: String,
     pub revision: Option<String>,
@@ -28,6 +30,8 @@ pub struct PageStarterMetadataUpdate {
     pub category: String,
     pub name: String,
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail_url: Option<Option<String>>,
     pub default_template_key: String,
     pub expected_revision: String,
 }

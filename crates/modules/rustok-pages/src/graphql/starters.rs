@@ -1,5 +1,7 @@
 //! GraphQL query and mutation surface for starter presets.
-use async_graphql::{Context, ErrorExtensions, InputObject, Object, Result, SimpleObject};
+use async_graphql::{
+    Context, ErrorExtensions, InputObject, MaybeUndefined, Object, Result, SimpleObject,
+};
 use rustok_api::{
     AuthContext, Permission, TenantContext, graphql::require_module_enabled,
     has_any_effective_permission,
@@ -9,7 +11,8 @@ use uuid::Uuid;
 
 use crate::services::page_starter::{
     CopyPageStarterInput, ReplacePageStarterFromPageInput, SavePageStarterFromPageInput,
-    SavedPageStarterSnapshot, UpdatePageStarterMetadataInput,
+    SavedPageStarterSnapshot, UpdatePageStarterMetadataInput, starter_thumbnail_link,
+    validate_starter_thumbnail,
 };
 use crate::{PageStarterRecord, PageStarterService, PagesError, SavePageStarterInput};
 
@@ -45,7 +48,11 @@ impl From<PageStarterRecord> for GqlPageStarter {
             category: value.category,
             name: value.name,
             description: value.description,
-            thumbnail_url: value.thumbnail_url,
+            thumbnail_url: value
+                .thumbnail_url
+                .as_deref()
+                .and_then(starter_thumbnail_link)
+                .map(str::to_owned),
             default_template_key: value.default_template_key,
             content_json: serde_json::to_string(&value.content).unwrap_or_default(),
             revision: value.revision,
@@ -79,6 +86,8 @@ pub struct UpdateGqlPageStarterMetadataInput {
     pub category: String,
     pub name: String,
     pub description: Option<String>,
+    /// Omit to keep the current cover; null removes it.
+    pub thumbnail_url: MaybeUndefined<String>,
     pub default_template_key: String,
     pub expected_revision: Uuid,
 }
@@ -334,7 +343,8 @@ impl PageStarterMutation {
                     category: input.category,
                     name: input.name,
                     description: input.description,
-                    thumbnail_url: input.thumbnail_url,
+                    thumbnail_url: validate_starter_thumbnail(input.thumbnail_url.as_deref())
+                        .map_err(starter_error)?,
                     default_template_key: input.default_template_key,
                     content,
                     expected_revision: input.expected_revision,
@@ -388,6 +398,11 @@ impl PageStarterMutation {
                     category: input.category,
                     name: input.name,
                     description: input.description,
+                    thumbnail_url: match input.thumbnail_url {
+                        MaybeUndefined::Undefined => None,
+                        MaybeUndefined::Null => Some(None),
+                        MaybeUndefined::Value(url) => Some(Some(url)),
+                    },
                     default_template_key: input.default_template_key,
                     expected_revision: input.expected_revision,
                 },
@@ -430,5 +445,39 @@ impl PageStarterMutation {
             .instantiate_selected(tenant_id, &security, &key, expected_revision, &locale)
             .await
             .map_err(starter_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_graphql::InputType;
+
+    #[test]
+    fn metadata_cover_distinguishes_omission_clear_and_replace() {
+        let parse = |patch: Option<serde_json::Value>| {
+            let mut input = serde_json::json!({
+                "key": "team",
+                "category": "custom",
+                "name": "Team",
+                "defaultTemplateKey": "default",
+                "expectedRevision": Uuid::new_v4(),
+            });
+            if let Some(value) = patch {
+                input["thumbnailUrl"] = value;
+            }
+            UpdateGqlPageStarterMetadataInput::parse(Some(
+                async_graphql::Value::from_json(input).unwrap(),
+            ))
+            .unwrap()
+            .thumbnail_url
+        };
+        assert_eq!(parse(None), MaybeUndefined::Undefined);
+        assert_eq!(parse(Some(serde_json::Value::Null)), MaybeUndefined::Null);
+        let url = "https://cdn.example.com/cover.png";
+        assert_eq!(
+            parse(Some(serde_json::json!(url))),
+            MaybeUndefined::Value(url.to_owned())
+        );
     }
 }

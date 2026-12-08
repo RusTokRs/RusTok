@@ -82,6 +82,7 @@ fn selected_starter_requires_an_exact_catalog_key() {
         name: "Team".into(),
         category: "about".into(),
         description: None,
+        thumbnail_url: None,
         default_template_key: "default".into(),
         revision: Some("revision".into()),
     };
@@ -158,14 +159,31 @@ fn starter_metadata_update_uses_required_revision_and_no_document() {
         category: "custom".into(),
         name: "Team".into(),
         description: None,
+        thumbnail_url: None,
         default_template_key: "default".into(),
         expected_revision: "observed-revision".into(),
     };
-    let value = serde_json::to_value(input).expect("serialize metadata");
+    let value = serde_json::to_value(&input).expect("serialize metadata");
     assert_eq!(value["expectedRevision"], "observed-revision");
     assert_eq!(value["defaultTemplateKey"], "default");
     assert!(value.get("contentJson").is_none());
     assert!(value.get("thumbnailUrl").is_none());
+    let clear = crate::model::PageStarterMetadataUpdate {
+        thumbnail_url: Some(None),
+        ..input.clone()
+    };
+    assert_eq!(
+        serde_json::to_value(clear).unwrap().get("thumbnailUrl"),
+        Some(&serde_json::Value::Null)
+    );
+    let replace = crate::model::PageStarterMetadataUpdate {
+        thumbnail_url: Some(Some("https://cdn.example.com/cover.png".into())),
+        ..input
+    };
+    assert_eq!(
+        serde_json::to_value(replace).unwrap()["thumbnailUrl"],
+        "https://cdn.example.com/cover.png"
+    );
 }
 
 #[test]

@@ -42,6 +42,8 @@ export function StarterCatalogManager({
   const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
   const [layout, setLayout] = useState('');
+  const [cover, setCover] = useState('');
+  const [coverEdited, setCoverEdited] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -58,6 +60,8 @@ export function StarterCatalogManager({
     setCategory(item.category);
     setDescription(item.description ?? '');
     setLayout(item.defaultTemplateKey);
+    setCover(item.thumbnailUrl ?? '');
+    setCoverEdited(false);
     setConfirming(false);
     setFeedback(null);
   }
@@ -119,6 +123,11 @@ export function StarterCatalogManager({
             <li key={item.key}>
               {item.name} ({item.key}) — {item.revision ? t('starter.tenant') : t('starter.builtin')}{' '}
               {item.revision ? <button type='button' disabled={pending} onClick={() => select(item)}>{t('starter.edit')}</button> : null}
+              {item.thumbnailUrl && /^https:\/\//i.test(item.thumbnailUrl) ? (
+                <a className='ml-2 underline' href={item.thumbnailUrl} target='_blank' rel='noopener noreferrer'>
+                  {t('starter.coverOpen')}
+                </a>
+              ) : null}
               {item.revision && builderBaseUrl ? (
                 <a className='ml-2 underline' href={builderUrlForStarter(builderBaseUrl, item.key, item.revision)} target='_blank' rel='noopener noreferrer'>
                   {t('starter.visualEdit')}
@@ -129,14 +138,15 @@ export function StarterCatalogManager({
           ))}
         </ul>
       )}
-      {selection ? (
+      {selection && matchesContext(selection) ? (
         <form onSubmit={(event) => {
           event.preventDefault();
           const chosen = selection;
           run(chosen, async () => {
             await updateStarterMetadata({
               key: chosen.key, expectedRevision: chosen.revision, name, category,
-              description: description.trim() ? description : null, defaultTemplateKey: layout
+              description: description.trim() ? description : null, defaultTemplateKey: layout,
+              ...(coverEdited ? { thumbnailUrl: cover.trim() || null } : {})
             }, { expectedSessionId: chosen.expectedSessionId, tenantId: chosen.tenantId, tenantSlug: chosen.tenantSlug });
           }, t('starter.updated'));
         }}>
@@ -145,6 +155,19 @@ export function StarterCatalogManager({
           <label>{t('starter.category')} <input required disabled={pending} value={category} onChange={(event) => setCategory(event.target.value)} /></label>{' '}
           <label>{t('starter.description')} <textarea disabled={pending} value={description} onChange={(event) => setDescription(event.target.value)} /></label>{' '}
           <label>{t('starter.layoutKey')} <input required disabled={pending} value={layout} onChange={(event) => setLayout(event.target.value)} /></label>{' '}
+          <label>
+            {t('starter.cover')}{' '}
+            <input type='url' maxLength={1024} disabled={pending} value={cover}
+              onChange={(event) => {
+                setCover(event.target.value);
+                setCoverEdited(true);
+              }} />
+          </label>{' '}
+          <button type='button' disabled={pending} onClick={() => {
+            setCover('');
+            setCoverEdited(true);
+          }}>{t('starter.coverClear')}</button>
+          <p>{t('starter.coverHelp')}</p>
           <button type='submit' disabled={pending}>{t('starter.saveChanges')}</button>{' '}
           <button type='button' disabled={pending} onClick={() => setConfirming(true)}>{t('starter.delete')}</button>
           {confirming ? (

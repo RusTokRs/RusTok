@@ -372,6 +372,7 @@ async fn copies_preserve_the_observed_source_and_never_replace_a_catalog_key() -
                 key: copy.key,
                 category: copy.category,
                 description: copy.description,
+                thumbnail_url: None,
                 default_template_key: copy.default_template_key,
                 name: "Changed after selection".into(),
                 expected_revision: copy.revision.unwrap(),
@@ -1219,6 +1220,7 @@ async fn metadata_updates_are_cas_guarded_and_preserve_document_and_thumbnail() 
         category: "news".into(),
         name: "Updated".into(),
         description: Some("New description".into()),
+        thumbnail_url: None,
         default_template_key: "new-layout".into(),
         expected_revision: revision,
     };
@@ -1279,6 +1281,40 @@ async fn metadata_updates_are_cas_guarded_and_preserve_document_and_thumbnail() 
     assert_eq!(updated.thumbnail_url, created.thumbnail_url);
     assert_eq!(updated.content, created.content);
     assert_eq!(updated.revision, Some(new_revision));
+    let mut cover = input.clone();
+    cover.expected_revision = new_revision;
+    for invalid in [
+        "/static/old.svg",
+        "https://localhost/image.png",
+        "https://name:secret@example.com/x",
+        "javascript:void(0)",
+    ] {
+        cover.thumbnail_url = Some(Some(invalid.into()));
+        assert!(matches!(
+            service.update_metadata(tenant, &actor, cover.clone()).await,
+            Err(PagesError::Validation(_))
+        ));
+    }
+    cover.thumbnail_url = Some(Some(" https://cdn.example.com/new.png ".into()));
+    let covered_revision = service
+        .update_metadata(tenant, &actor, cover.clone())
+        .await?;
+    let covered = service.get(tenant, &actor, &input.key).await?.unwrap();
+    assert_eq!(
+        covered.thumbnail_url.as_deref(),
+        Some("https://cdn.example.com/new.png")
+    );
+    assert_eq!(covered.content, created.content);
+    cover.thumbnail_url = Some(None);
+    assert!(matches!(
+        service.update_metadata(tenant, &actor, cover.clone()).await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    cover.expected_revision = covered_revision;
+    let new_revision = service.update_metadata(tenant, &actor, cover).await?;
+    let cleared = service.get(tenant, &actor, &input.key).await?.unwrap();
+    assert_eq!(cleared.thumbnail_url, None);
+    assert_eq!(cleared.content, created.content);
     let mut left = input.clone();
     left.expected_revision = new_revision;
     left.name = "Left".into();

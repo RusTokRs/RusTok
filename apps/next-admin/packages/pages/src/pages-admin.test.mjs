@@ -427,7 +427,12 @@ test('starter metadata and delete send the observed tenant revision and do not s
   assert.equal(calls[1].slug, 'demo');
   await assert.rejects(() => api.updateStarterMetadata({ ...input, expectedRevision: '' }, opts), /revision/);
   await assert.rejects(() => api.deleteStarter('team', '', opts), /revision/);
-  assert.equal(calls.length, 2);
+  assert.ok(!Object.hasOwn(calls[0].vars.input, 'thumbnailUrl'));
+  await api.updateStarterMetadata({ ...input, thumbnailUrl: 'https://cdn.example.com/cover.png' }, opts);
+  assert.equal(calls[2].vars.input.thumbnailUrl, 'https://cdn.example.com/cover.png');
+  await api.updateStarterMetadata({ ...input, thumbnailUrl: null }, opts);
+  assert.equal(calls[3].vars.input.thumbnailUrl, null);
+  assert.equal(calls.length, 4);
 });
 
 

@@ -46,6 +46,7 @@ export interface PageStarterSummary {
   name: string;
   category: string;
   description: string | null;
+  thumbnailUrl: string | null;
   defaultTemplateKey: string;
   revision: string | null;
 }
@@ -62,6 +63,8 @@ export interface PageStarterMetadataUpdate {
   name: string;
   category: string;
   description: string | null;
+  /** Omit to preserve the cover; null removes it. */
+  thumbnailUrl?: string | null;
   defaultTemplateKey: string;
   expectedRevision: string;
 }
@@ -131,14 +134,14 @@ export const PAGE_LAYOUT_KEYS_QUERY = `
 export const PAGE_STARTERS_QUERY = `
   query PageStarters($tenantId: UUID) {
     pageStarters(tenantId: $tenantId) {
-      key name category description defaultTemplateKey revision
+      key name category description thumbnailUrl defaultTemplateKey revision
     }
   }
 `;
 
 export const COPY_PAGE_STARTER_MUTATION = `
   mutation CopyPageStarter($input: CopyGqlPageStarterInput!, $tenantId: UUID) {
-    copyPageStarter(input: $input, tenantId: $tenantId) { key name category description defaultTemplateKey revision }
+    copyPageStarter(input: $input, tenantId: $tenantId) { key name category description thumbnailUrl defaultTemplateKey revision }
   }
 `;
 

@@ -10,7 +10,9 @@ uses the selected starter's observed revision and fails visibly when the catalog
 Managers can create a starter from the exact-locale saved working copy; unsaved
 builder changes are not included. They can edit tenant starter metadata and confirm
 deletion at the observed revision. Built-ins remain read-only; metadata updates
-preserve document and thumbnail. **Replace starter content** on the source
+preserve the document. Managers can set or clear a public HTTPS cover in the
+metadata form. **Open cover** does not fetch anything until selected.
+**Replace starter content** on the source
 page uses its exact-locale saved working body and updates only the selected
 tenant starter at its observed revision. No existing page or shared symbol is
 changed. **Edit in Fly** opens the selected tenant starter revision in
