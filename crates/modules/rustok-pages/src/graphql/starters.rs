@@ -7,7 +7,9 @@ use rustok_api::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::services::page_starter::{SavePageStarterFromPageInput, UpdatePageStarterMetadataInput};
+use crate::services::page_starter::{
+    CopyPageStarterInput, SavePageStarterFromPageInput, UpdatePageStarterMetadataInput,
+};
 use crate::{PageStarterRecord, PageStarterService, PagesError, SavePageStarterInput};
 
 fn starter_error(error: PagesError) -> async_graphql::Error {
@@ -60,6 +62,14 @@ pub struct SaveGqlPageStarterInput {
     pub default_template_key: Option<String>,
     pub content_json: String,
     pub expected_revision: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct CopyGqlPageStarterInput {
+    pub source_key: String,
+    pub expected_source_revision: Option<Uuid>,
+    pub key: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, InputObject)]
@@ -212,6 +222,31 @@ impl PageStarterMutation {
                     default_template_key: input.default_template_key,
                     content,
                     expected_revision: input.expected_revision,
+                },
+            )
+            .await
+            .map(Into::into)
+            .map_err(starter_error)
+    }
+
+    /// Copy the observed source into a new tenant key. Null selects a built-in source.
+    async fn copy_page_starter(
+        &self,
+        ctx: &Context<'_>,
+        input: CopyGqlPageStarterInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<GqlPageStarter> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .copy(
+                tenant_id,
+                &security,
+                CopyPageStarterInput {
+                    source_key: input.source_key,
+                    expected_source_revision: input.expected_source_revision,
+                    key: input.key,
+                    name: input.name,
                 },
             )
             .await

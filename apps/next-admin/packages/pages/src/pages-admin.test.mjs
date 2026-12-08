@@ -41,6 +41,7 @@ const createApiModule = (mockGraphqlRequest) => {
       PAGE_LAYOUT_KEYS_QUERY,
       INSTANTIATE_PAGE_STARTER_MUTATION,
       SAVE_STARTER_FROM_PAGE_MUTATION,
+      COPY_PAGE_STARTER_MUTATION,
       UPDATE_STARTER_METADATA_MUTATION,
       DELETE_STARTER_MUTATION,
       CREATE_PAGE_MUTATION,
@@ -54,6 +55,7 @@ const createApiModule = (mockGraphqlRequest) => {
       instantiatePageStarter,
       saveStarterFromPage,
       updateStarterMetadata,
+      copyPageStarter,
       deleteStarter,
       createPage,
       unpublishPage,
@@ -391,6 +393,24 @@ test('starter metadata and delete send the observed tenant revision and do not s
   assert.equal(calls.length, 2);
 });
 
+
+test('starter copy passes the observed source revision and requires a tenant copy acknowledgement', async () => {
+  const calls = [];
+  const destination = { key: 'team-copy', revision: 'new-revision' };
+  const api = createApiModule(async (...args) => {
+    calls.push(args);
+    return { copyPageStarter: destination };
+  });
+  const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
+  const input = { sourceKey: 'team', expectedSourceRevision: 'old-revision', key: 'team-copy', name: 'Team copy' };
+  assert.deepEqual(await api.copyPageStarter(input, opts), destination);
+  assert.deepEqual(calls[0], [api.COPY_PAGE_STARTER_MUTATION, { input, tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]);
+  const builtin = { ...input, sourceKey: 'blank', expectedSourceRevision: null };
+  await api.copyPageStarter(builtin, opts);
+  assert.deepEqual(calls[1][1].input, builtin);
+  const unconfirmed = createApiModule(async () => ({ copyPageStarter: { key: 'team-copy', revision: null } }));
+  await assert.rejects(() => unconfirmed.copyPageStarter(input, opts), /not acknowledged/);
+});
 
 test('layout catalog request uses exact locale and tenant and rejects malformed results', async () => {
   const calls = [];

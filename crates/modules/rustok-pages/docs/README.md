@@ -199,7 +199,11 @@ source selection and insertion are not revision-locked as one transaction. This 
 cannot replace existing or built-in keys. Both admin UIs also provide tenant-only
 metadata editing and confirmed deletion with observed revision tokens; metadata
 updates leave the document and thumbnail untouched. Built-ins are read-only and
-deleting an override reveals its built-in. In both interactive create forms (Leptos
+deleting an override reveals its built-in. Both interactive catalogs can copy
+an observed tenant or built-in starter into a new tenant key. Copying saves the
+same document and suggested layout, without creating a page or changing the
+source; a stale selection or an occupied destination is rejected.
+In both interactive create forms (Leptos
 and classic Next), **Use suggested layout** selects the suggested key only if the
 current exact-locale catalog lists it. This is an explicit choice, not a side effect
 of selecting a starter. The chosen key still passes the normal checked-layout

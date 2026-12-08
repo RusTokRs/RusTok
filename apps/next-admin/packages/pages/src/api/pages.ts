@@ -50,6 +50,13 @@ export interface PageStarterSummary {
   revision: string | null;
 }
 
+export interface PageStarterCopy {
+  sourceKey: string;
+  expectedSourceRevision: string | null;
+  key: string;
+  name: string;
+}
+
 export interface PageStarterMetadataUpdate {
   key: string;
   name: string;
@@ -119,6 +126,12 @@ export const PAGE_STARTERS_QUERY = `
     pageStarters(tenantId: $tenantId) {
       key name category description defaultTemplateKey revision
     }
+  }
+`;
+
+export const COPY_PAGE_STARTER_MUTATION = `
+  mutation CopyPageStarter($input: CopyGqlPageStarterInput!, $tenantId: UUID) {
+    copyPageStarter(input: $input, tenantId: $tenantId) { key name category description defaultTemplateKey revision }
   }
 `;
 
@@ -236,6 +249,18 @@ export async function listPageStarters(opts: GqlOpts = {}): Promise<PageStarterS
     { pageStarters: PageStarterSummary[] }
   >(PAGE_STARTERS_QUERY, { tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.pageStarters;
+}
+
+export async function copyPageStarter(
+  input: PageStarterCopy,
+  opts: GqlOpts = {}
+): Promise<PageStarterSummary> {
+  const data = await graphqlRequest<
+    { input: PageStarterCopy; tenantId?: string },
+    { copyPageStarter: PageStarterSummary }
+  >(COPY_PAGE_STARTER_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  if (!data.copyPageStarter?.revision) throw new Error('Starter copy was not acknowledged');
+  return data.copyPageStarter;
 }
 
 export async function updateStarterMetadata(

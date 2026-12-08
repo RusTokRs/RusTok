@@ -3,16 +3,17 @@
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useRef, useState, useTransition } from 'react';
 
-import { deleteStarter, updateStarterMetadata } from '../api/pages';
+import { copyPageStarter, deleteStarter, updateStarterMetadata } from '../api/pages';
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
 
-type Selection = {
-  key: string;
-  revision: string;
+type CatalogContext = {
   expectedSessionId: string | null | undefined;
   tenantId: string | null | undefined;
   tenantSlug: string | null | undefined;
 };
+
+type Selection = CatalogContext & { key: string; revision: string };
+type CopySelection = CatalogContext & { key: string; revision: string | null };
 
 export function StarterCatalogManager({
   starters,
@@ -31,6 +32,9 @@ export function StarterCatalogManager({
   const latestOpts = useRef(opts);
   latestOpts.current = opts;
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [copySelection, setCopySelection] = useState<CopySelection | null>(null);
+  const [copyKey, setCopyKey] = useState('');
+  const [copyName, setCopyName] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
@@ -38,13 +42,14 @@ export function StarterCatalogManager({
   const [confirming, setConfirming] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const matchesContext = (selected: Selection) =>
+  const matchesContext = (selected: CatalogContext) =>
     selected.expectedSessionId === latestOpts.current.expectedSessionId &&
     selected.tenantId === latestOpts.current.tenantId &&
     selected.tenantSlug === latestOpts.current.tenantSlug;
 
   function select(item: PageStarterSummary) {
     if (!item.revision || inFlight.current) return;
+    setCopySelection(null);
     setSelection({ key: item.key, revision: item.revision, expectedSessionId: opts.expectedSessionId, tenantId: opts.tenantId, tenantSlug: opts.tenantSlug });
     setName(item.name);
     setCategory(item.category);
@@ -54,7 +59,17 @@ export function StarterCatalogManager({
     setFeedback(null);
   }
 
-  function run(selected: Selection, action: () => Promise<void>, success: string) {
+  function selectCopy(item: PageStarterSummary) {
+    if (inFlight.current) return;
+    setSelection(null);
+    setConfirming(false);
+    setFeedback(null);
+    setCopyKey('');
+    setCopyName(item.name);
+    setCopySelection({ key: item.key, revision: item.revision, expectedSessionId: opts.expectedSessionId, tenantId: opts.tenantId, tenantSlug: opts.tenantSlug });
+  }
+
+  function run(selected: CatalogContext, action: () => Promise<void>, success: string) {
     if (inFlight.current) return;
     if (!matchesContext(selected)) {
       setFeedback({ ok: false, message: t('starter.contextError') });
@@ -70,6 +85,7 @@ export function StarterCatalogManager({
           return;
         }
         setSelection(null);
+        setCopySelection(null);
         setConfirming(false);
         setFeedback({ ok: true, message: success });
         onChanged();
@@ -89,6 +105,7 @@ export function StarterCatalogManager({
       <p>{t('starter.manageHint')}</p>
       <button type='button' disabled={pending} onClick={() => {
         setSelection(null);
+        setCopySelection(null);
         setConfirming(false);
         setFeedback(null);
         onChanged();
@@ -99,6 +116,7 @@ export function StarterCatalogManager({
             <li key={item.key}>
               {item.name} ({item.key}) — {item.revision ? t('starter.tenant') : t('starter.builtin')}{' '}
               {item.revision ? <button type='button' disabled={pending} onClick={() => select(item)}>{t('starter.edit')}</button> : null}
+              <button type='button' className='ml-2' disabled={pending} onClick={() => selectCopy(item)}>{t('starter.copy')}</button>
             </li>
           ))}
         </ul>
@@ -134,6 +152,27 @@ export function StarterCatalogManager({
               <button type='button' disabled={pending} onClick={() => setConfirming(false)}>{t('starter.cancel')}</button>
             </div>
           ) : null}
+        </form>
+      ) : null}
+      {copySelection ? (
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          const source = copySelection;
+          run(source, async () => {
+            await copyPageStarter({
+              sourceKey: source.key,
+              expectedSourceRevision: source.revision,
+              key: copyKey,
+              name: copyName
+            }, { expectedSessionId: source.expectedSessionId, tenantId: source.tenantId, tenantSlug: source.tenantSlug });
+          }, t('starter.copied'));
+        }}>
+          <p>{copySelection.key}</p>
+          <p>{t('starter.copyHelp')}</p>
+          <label>{t('starter.key')} <input required disabled={pending} value={copyKey} onChange={(event) => setCopyKey(event.target.value)} /></label>{' '}
+          <label>{t('starter.name')} <input required disabled={pending} value={copyName} onChange={(event) => setCopyName(event.target.value)} /></label>{' '}
+          <button type='submit' disabled={pending}>{t('starter.copy')}</button>{' '}
+          <button type='button' disabled={pending} onClick={() => setCopySelection(null)}>{t('starter.cancel')}</button>
         </form>
       ) : null}
       {feedback ? <p role={feedback.ok ? 'status' : 'alert'}>{feedback.message}</p> : null}

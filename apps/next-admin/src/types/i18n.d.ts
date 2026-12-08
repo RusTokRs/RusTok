@@ -1172,6 +1172,12 @@ export type AppMessageKey =
   | 'pages.starter.confirmDelete'
   | 'pages-starter-contextError'
   | 'pages.starter.contextError'
+  | 'pages-starter-copied'
+  | 'pages.starter.copied'
+  | 'pages-starter-copy'
+  | 'pages.starter.copy'
+  | 'pages-starter-copyHelp'
+  | 'pages.starter.copyHelp'
   | 'pages-starter-delete'
   | 'pages.starter.delete'
   | 'pages-starter-deleted'
@@ -4104,6 +4110,12 @@ export interface AppMessageArgs {
   'pages.starter.confirmDelete'?: Record<string, never>;
   'pages-starter-contextError'?: Record<string, never>;
   'pages.starter.contextError'?: Record<string, never>;
+  'pages-starter-copied'?: Record<string, never>;
+  'pages.starter.copied'?: Record<string, never>;
+  'pages-starter-copy'?: Record<string, never>;
+  'pages.starter.copy'?: Record<string, never>;
+  'pages-starter-copyHelp'?: Record<string, never>;
+  'pages.starter.copyHelp'?: Record<string, never>;
   'pages-starter-delete'?: Record<string, never>;
   'pages.starter.delete'?: Record<string, never>;
   'pages-starter-deleted'?: Record<string, never>;
@@ -7037,6 +7049,12 @@ export interface AppMessages {
   'pages.starter.confirmDelete': Record<string, never>;
   'pages-starter-contextError': Record<string, never>;
   'pages.starter.contextError': Record<string, never>;
+  'pages-starter-copied': Record<string, never>;
+  'pages.starter.copied': Record<string, never>;
+  'pages-starter-copy': Record<string, never>;
+  'pages.starter.copy': Record<string, never>;
+  'pages-starter-copyHelp': Record<string, never>;
+  'pages.starter.copyHelp': Record<string, never>;
   'pages-starter-delete': Record<string, never>;
   'pages.starter.delete': Record<string, never>;
   'pages-starter-deleted': Record<string, never>;

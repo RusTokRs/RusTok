@@ -14,7 +14,10 @@ existence, not a layout revision. The page workspace can
 create a new starter from a saved exact-locale working body and displays its revision;
 unsaved editor changes are not included. Managers can edit tenant starter metadata
 and confirm deletion at the observed revision; built-ins remain read-only, and the
-starter document and thumbnail are not changed by metadata edits. Content editing
+starter document and thumbnail are not changed by metadata edits. **Copy starter**
+in the interactive catalog copies a built-in or tenant starter's observed
+snapshot to a new key and name. The original, its previously created pages and
+shared definitions are unchanged. Content editing
 is not provided by this catalog UI. The integration has not yet been compiled or
 verified against a running server.
 

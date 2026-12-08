@@ -14,6 +14,15 @@ pub struct PageStarterSummary {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct PageStarterCopy {
+    pub source_key: String,
+    pub expected_source_revision: Option<String>,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PageStarterMetadataUpdate {
     pub key: String,
     pub category: String,

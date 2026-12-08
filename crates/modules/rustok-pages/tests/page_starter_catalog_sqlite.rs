@@ -5,6 +5,8 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_pages::dto::{CreatePageInput, PageBodyInput, PageTranslationInput};
+use rustok_pages::error::PagesError;
+use rustok_pages::services::page_starter::{CopyPageStarterInput, UpdatePageStarterMetadataInput};
 use rustok_pages::{PageService, PageStarterService, PagesModule, SavePageStarterInput};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -139,6 +141,115 @@ async fn starter_catalog_returns_builtins_when_tenant_has_no_overrides() -> Test
     assert!(about.is_some());
     assert_eq!(about.unwrap().category, "about");
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn copies_preserve_the_observed_source_and_never_replace_a_catalog_key() -> TestResult<()> {
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{other}')"))
+        .await?;
+    let service = PageStarterService::new(db);
+    let actor = SecurityContext::system();
+    let builtin = service.get(tenant, &actor, "about-company").await?.unwrap();
+    let from_builtin = CopyPageStarterInput {
+        source_key: builtin.key.clone(),
+        expected_source_revision: None,
+        key: "team-starter".into(),
+        name: "Team starter".into(),
+    };
+    let copy = service.copy(tenant, &actor, from_builtin.clone()).await?;
+    assert_eq!(copy.content, builtin.content);
+    assert_eq!(copy.category, builtin.category);
+    assert_eq!(copy.description, builtin.description);
+    assert_eq!(copy.thumbnail_url, builtin.thumbnail_url);
+    assert_eq!(copy.default_template_key, builtin.default_template_key);
+    assert!(copy.revision.is_some());
+    assert_eq!(
+        service.get(tenant, &actor, &builtin.key).await?,
+        Some(builtin)
+    );
+    assert!(
+        service
+            .copy(tenant, &actor, from_builtin.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .copy(
+                tenant,
+                &actor,
+                CopyPageStarterInput {
+                    key: "blank".into(),
+                    ..from_builtin
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service.get(tenant, &actor, &copy.key).await?,
+        Some(copy.clone())
+    );
+
+    let from_custom = CopyPageStarterInput {
+        source_key: copy.key.clone(),
+        expected_source_revision: copy.revision,
+        key: "team-variant".into(),
+        name: "Team variant".into(),
+    };
+    let variant = service.copy(tenant, &actor, from_custom.clone()).await?;
+    assert_ne!(variant.id, copy.id);
+    assert_eq!(variant.content, copy.content);
+    assert_eq!(variant.name, "Team variant");
+    assert!(
+        service
+            .copy(other, &actor, from_custom.clone())
+            .await
+            .is_err()
+    );
+    assert!(service.get(other, &actor, &variant.key).await?.is_none());
+
+    service
+        .update_metadata(
+            tenant,
+            &actor,
+            UpdatePageStarterMetadataInput {
+                key: copy.key,
+                category: copy.category,
+                description: copy.description,
+                default_template_key: copy.default_template_key,
+                name: "Changed after selection".into(),
+                expected_revision: copy.revision.unwrap(),
+            },
+        )
+        .await?;
+    assert!(matches!(
+        service
+            .copy(
+                tenant,
+                &actor,
+                CopyPageStarterInput {
+                    key: "stale-variant".into(),
+                    ..from_custom
+                }
+            )
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(
+        service
+            .get(tenant, &actor, "stale-variant")
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        service.get(tenant, &actor, &variant.key).await?,
+        Some(variant)
+    );
     Ok(())
 }
 

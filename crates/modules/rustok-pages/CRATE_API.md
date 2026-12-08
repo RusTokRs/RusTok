@@ -112,6 +112,15 @@ is page metadata and does not rewrite the preset's example content. The additive
 migration backfills existing revisions from row IDs; stop old writers while
 migrating and deploying, since old binaries cannot honor the CAS contract.
 
+`copyPageStarter` inserts a new tenant starter from the exact selected
+`sourceKey` and `expectedSourceRevision` (null selects a built-in). It
+requires tenant-wide Pages management and catalog read access. The caller
+supplies a new key and name; category, description, thumbnail, suggested
+layout key, and the saved document are copied from the server-read source
+snapshot. Built-in destination keys are reserved, and an existing tenant
+destination is never overwritten. The copy has a new identity and revision.
+This does not instantiate a page, alter a shared symbol, or write the source.
+
 `savePageStarterFromPage` creates a new tenant key from the persisted exact-locale
 working body (draft if present, otherwise current), requiring `pages:manage` and
 source access. It rejects built-in keys, existing keys, missing or non-builder

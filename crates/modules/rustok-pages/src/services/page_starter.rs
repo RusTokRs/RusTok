@@ -64,6 +64,15 @@ pub struct SavePageStarterInput {
     pub expected_revision: Option<Uuid>,
 }
 
+/// Create a new tenant starter from the exact selected catalog source.
+#[derive(Clone, Debug)]
+pub struct CopyPageStarterInput {
+    pub source_key: String,
+    pub expected_source_revision: Option<Uuid>,
+    pub key: String,
+    pub name: String,
+}
+
 /// Update metadata without replacing the starter document or its thumbnail.
 #[derive(Clone, Debug)]
 pub struct UpdatePageStarterMetadataInput {
@@ -172,12 +181,7 @@ impl PageStarterService {
     ) -> PagesResult<SavedPageStarterSnapshot> {
         require_scope(security, Action::Manage)?;
         let locale = normalize_locale(&input.locale)?;
-        let key = input.key.trim();
-        if builtin_starters()?.iter().any(|starter| starter.key == key) {
-            return Err(PagesError::validation(
-                "Choose a key that does not belong to a built-in starter",
-            ));
-        }
+        require_unused_builtin_key(&input.key)?;
         let page = page::Entity::find_by_id(input.page_id)
             .filter(page::Column::TenantId.eq(tenant_id))
             .one(&self.db)
@@ -252,6 +256,49 @@ impl PageStarterService {
         })
     }
 
+    /// Insert a distinct tenant-owned snapshot; never replace any catalog key.
+    /// The source precondition is checked against the exact row being copied,
+    /// not re-read after picking its document and metadata.
+    pub async fn copy(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        input: CopyPageStarterInput,
+    ) -> PagesResult<PageStarterRecord> {
+        require_scope(security, Action::Manage)?;
+        require_unused_builtin_key(&input.key)?;
+        let source = self
+            .get_selected(
+                tenant_id,
+                security,
+                &input.source_key,
+                input.expected_source_revision,
+            )
+            .await?;
+        self.save(
+            tenant_id,
+            security,
+            SavePageStarterInput {
+                key: input.key,
+                name: input.name,
+                category: source.category,
+                description: source.description,
+                thumbnail_url: source.thumbnail_url,
+                default_template_key: Some(source.default_template_key),
+                content: source.content,
+                expected_revision: None,
+            },
+        )
+        .await
+        .map_err(|error| {
+            if matches!(error, PagesError::StarterRevisionConflict) {
+                PagesError::validation("A starter already uses the destination key")
+            } else {
+                error
+            }
+        })
+    }
+
     /// Saves a starter preset into the tenant's library (creates or updates).
     pub async fn save(
         &self,
@@ -275,7 +322,7 @@ impl PageStarterService {
 
         // A decodable document can still have ambiguous identities and cannot be cloned.
         // Reject it before replacing a usable starter in the tenant catalog.
-        let decoded = fly::GrapesJsCodec::decode_value(input.content.clone()).map_err(|error| {
+        let decoded = fly::GrapesJsCodec::decode_ref(&input.content).map_err(|error| {
             PagesError::validation(format!("Invalid starter content document: {error}"))
         })?;
         decoded
@@ -455,12 +502,8 @@ impl PageStarterService {
     ) -> PagesResult<String> {
         let locale = normalize_locale(locale)?;
         let starter = self
-            .get(tenant_id, security, key)
-            .await?
-            .ok_or_else(|| PagesError::validation("Starter preset not found"))?;
-        if starter.revision != expected_revision {
-            return Err(starter_conflict());
-        }
+            .get_selected(tenant_id, security, key, expected_revision)
+            .await?;
         let document = Self::instantiate_starter(&starter)?;
         if !content_has_symbol_instances(&document)? {
             // A catalog embedded in a starter is not authority to modify site symbols.
@@ -495,13 +538,32 @@ impl PageStarterService {
         Ok(document)
     }
 
+    async fn get_selected(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        expected_revision: Option<Uuid>,
+    ) -> PagesResult<PageStarterRecord> {
+        let starter = self.get(tenant_id, security, key).await?.ok_or_else(|| {
+            if expected_revision.is_some() {
+                starter_conflict()
+            } else {
+                PagesError::validation("Starter preset not found")
+            }
+        })?;
+        if starter.revision != expected_revision {
+            return Err(starter_conflict());
+        }
+        Ok(starter)
+    }
+
     /// Raw identity-remapping helper. Use `instantiate_selected` before creating a page:
     /// this helper does not reconcile embedded site symbols with the target locale.
     pub fn instantiate_starter(starter: &PageStarterRecord) -> PagesResult<String> {
-        let document =
-            fly::GrapesJsCodec::decode_value(starter.content.clone()).map_err(|error| {
-                PagesError::validation(format!("Invalid starter document: {error}"))
-            })?;
+        let document = fly::GrapesJsCodec::decode_ref(&starter.content).map_err(|error| {
+            PagesError::validation(format!("Invalid starter document: {error}"))
+        })?;
         let mut generator = fly::UniqueIdGenerator::new("page");
         let page_doc = document.clone_as_page(&mut generator).map_err(|error| {
             PagesError::validation(format!("Cannot instantiate starter: {error}"))
@@ -513,6 +575,18 @@ impl PageStarterService {
             PagesError::validation(format!("Cannot serialize instantiated page: {error}"))
         })
     }
+}
+
+fn require_unused_builtin_key(key: &str) -> PagesResult<()> {
+    if builtin_starters()?
+        .iter()
+        .any(|starter| starter.key == key.trim())
+    {
+        return Err(PagesError::validation(
+            "Choose a key that does not belong to a built-in starter",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_metadata(category: &str, name: &str, layout: &str) -> PagesResult<()> {

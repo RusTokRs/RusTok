@@ -31,6 +31,14 @@ pub async fn fetch_page_starters(
     graphql_adapter::fetch_page_starters(token, tenant_slug).await
 }
 
+pub(crate) async fn copy_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterCopy,
+) -> Result<crate::model::PageStarterSummary, TransportError> {
+    graphql_adapter::copy_page_starter(token, tenant_slug, input).await
+}
+
 pub async fn update_starter_metadata(
     token: Option<String>,
     tenant_slug: Option<String>,

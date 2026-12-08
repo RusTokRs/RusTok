@@ -1,14 +1,23 @@
 use crate::access::effective_permissions_grant;
 use crate::i18n::t;
-use crate::model::{PageStarterMetadataUpdate, PageStarterSummary};
+use crate::model::{PageStarterCopy, PageStarterMetadataUpdate, PageStarterSummary};
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Size};
 
 // The selection keeps the observed revision and request context, not merely the key.
 type Selection = (String, String, Option<String>, Option<String>);
+
+#[derive(Clone)]
+struct CopySelection {
+    key: String,
+    revision: Option<String>,
+    token: Option<String>,
+    tenant: Option<String>,
+}
 
 #[component]
 pub(crate) fn StarterCatalogManager(
@@ -28,6 +37,15 @@ pub(crate) fn StarterCatalogManager(
         "pages.starter.manageHint",
         "Only tenant starters can be changed. The document and thumbnail are preserved; suggested layouts are not applied automatically.",
     );
+    let copy_label = StoredValue::new(text("pages.starter.copy", "Copy starter"));
+    let copy_key_label = StoredValue::new(text("pages.starter.key", "Starter key"));
+    let copy_help = StoredValue::new(text(
+        "pages.starter.copyHelp",
+        "Choose a new key and name. The original starter and its pages are not changed.",
+    ));
+    let copied = StoredValue::new(text("pages.starter.copied", "Starter copied"));
+    let copy_cancel_label = StoredValue::new(text("pages.starter.cancel", "Cancel"));
+    let copy_name_label = StoredValue::new(text("pages.starter.name", "Starter name"));
     let built_in = text("pages.starter.builtin", "Built-in (read only)");
     let tenant_label = text("pages.starter.tenant", "Tenant starter");
     let edit_label = text("pages.starter.edit", "Edit");
@@ -59,6 +77,11 @@ pub(crate) fn StarterCatalogManager(
     let unavailable = text("pages.starter.unavailable", "Starter catalog unavailable");
 
     let selection = RwSignal::new(None::<Selection>);
+    let copy_selection = RwSignal::new(None::<CopySelection>);
+    let copy_key = RwSignal::new(String::new());
+    let copy_name = RwSignal::new(String::new());
+    let interactive = RwSignal::new(false);
+    Effect::new(move |_| interactive.set(true));
     let name = RwSignal::new(String::new());
     let category = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
@@ -74,9 +97,10 @@ pub(crate) fn StarterCatalogManager(
                 tenant.get(),
                 starter_generation.get(),
                 allowed.get(),
+                user.get().map(|viewer| viewer.id),
             )
         },
-        move |(token, tenant, generation, allowed)| async move {
+        move |(token, tenant, generation, allowed, actor)| async move {
             let result: Result<Vec<PageStarterSummary>, String> = if allowed {
                 transport::fetch_page_starters(token, tenant.clone())
                     .await
@@ -84,10 +108,63 @@ pub(crate) fn StarterCatalogManager(
             } else {
                 Ok(Vec::new())
             };
-            (tenant, generation, result)
+            (tenant, generation, actor, result)
         },
     );
 
+    let copy = Callback::new({
+        let context_error = context_error.clone();
+        let operation_error = operation_error.clone();
+        move |event: SubmitEvent| {
+            event.prevent_default();
+            if busy.get_untracked() || !allowed.get_untracked() {
+                return;
+            }
+            let Some(chosen) = copy_selection.get_untracked() else {
+                return;
+            };
+            if token.get_untracked() != chosen.token || tenant.get_untracked() != chosen.tenant {
+                feedback.set(Some((false, context_error.clone())));
+                return;
+            }
+            let context_error = context_error.clone();
+            let operation_error = operation_error.clone();
+            let copied = copied.get_value();
+            busy.set(true);
+            feedback.set(None);
+            let input = PageStarterCopy {
+                source_key: chosen.key,
+                expected_source_revision: chosen.revision,
+                key: copy_key.get_untracked(),
+                name: copy_name.get_untracked(),
+            };
+            spawn_local(async move {
+                let result = transport::copy_page_starter(
+                    chosen.token.clone(),
+                    chosen.tenant.clone(),
+                    input,
+                )
+                .await;
+                if token.get_untracked() != chosen.token || tenant.get_untracked() != chosen.tenant
+                {
+                    feedback.set(Some((false, context_error)));
+                } else {
+                    match result {
+                        Ok(created) => {
+                            copy_selection.set(None);
+                            feedback.set(Some((true, format!("{copied}: {}", created.key))));
+                            starter_generation
+                                .update(|generation| *generation = generation.wrapping_add(1));
+                        }
+                        Err(error) => {
+                            feedback.set(Some((false, format!("{operation_error}: {error}"))))
+                        }
+                    }
+                }
+                busy.set(false);
+            });
+        }
+    });
     let save = Callback::new({
         let context_error = context_error.clone();
         let operation_error = operation_error.clone();
@@ -204,12 +281,13 @@ pub(crate) fn StarterCatalogManager(
             <h2 class="font-semibold">{title}</h2>
             <p class="mt-1 text-xs text-muted-foreground">{hint}</p>
             <button type="button" class="mt-2 text-xs underline" disabled=move || busy.get() on:click=move |_| {
-                selection.set(None); confirming.set(false); feedback.set(None);
+                selection.set(None); copy_selection.set(None); confirming.set(false); feedback.set(None);
                 starter_generation.update(|generation| *generation = generation.wrapping_add(1));
             }>{reload_label}</button>
             <Suspense fallback=move || view! { <p>{loading.clone()}</p> }>
-                {move || catalog.get().map(|(loaded_tenant, generation, result)| {
-                    if loaded_tenant != tenant.get() || generation != starter_generation.get() {
+                {move || catalog.get().map(|(loaded_tenant, generation, actor, result)| {
+                    if loaded_tenant != tenant.get() || generation != starter_generation.get()
+                        || actor != user.get().map(|viewer| viewer.id) {
                         return view! { <p role="alert">{unavailable.clone()}</p> }.into_any();
                     }
                     match result {
@@ -220,6 +298,9 @@ pub(crate) fn StarterCatalogManager(
                                     let display = format!("{} ({})", item.name, item.key);
                                     let revision = item.revision.clone();
                                     let select_item = item.clone();
+                                    let copy_item = item;
+                                    let row_tenant = loaded_tenant.clone();
+                                    let row_actor = actor.clone();
                                     let label = if revision.is_some() { tenant_label.clone() } else { built_in.clone() };
                                     let edit = edit_label.clone();
                                     view! {
@@ -232,8 +313,33 @@ pub(crate) fn StarterCatalogManager(
                                                     description.set(item.description.unwrap_or_default());
                                                     layout.set(item.default_template_key);
                                                     selection.set(Some((item.key, revision.clone(), token.get_untracked(), tenant.get_untracked())));
-                                                    confirming.set(false); feedback.set(None);
+                                                    copy_selection.set(None); confirming.set(false); feedback.set(None);
                                                 }>{edit}</button>
+                                            })}
+                                            {interactive.get().then(|| view! {
+                                                <Button r#type="button" class="ml-2" size=Size::Xs variant=ButtonVariant::Outline
+                                                    disabled=move || busy.get()
+                                                    on_click=Box::new(move || {
+                                                        if busy.get_untracked() || !allowed.get_untracked()
+                                                            || row_tenant != tenant.get_untracked()
+                                                            || row_actor != user.get_untracked().map(|viewer| viewer.id)
+                                                            || generation != starter_generation.get_untracked()
+                                                        {
+                                                            return;
+                                                        }
+                                                        selection.set(None);
+                                                        confirming.set(false);
+                                                        feedback.set(None);
+                                                        copy_key.set(String::new());
+                                                        copy_name.set(copy_item.name.clone());
+                                                        copy_selection.set(Some(CopySelection {
+                                                            key: copy_item.key.clone(),
+                                                            revision: copy_item.revision.clone(),
+                                                            token: token.get_untracked(),
+                                                            tenant: tenant.get_untracked(),
+                                                        }));
+                                                    })
+                                                >{copy_label.get_value()}</Button>
                                             })}
                                         </li>
                                     }
@@ -267,6 +373,23 @@ pub(crate) fn StarterCatalogManager(
                         })}
                     </form>
                 }
+            })}
+            {move || copy_selection.get().map(|source| view! {
+                <form class="mt-3 space-y-2" on:submit=move |event| copy.run(event)>
+                    <p class="text-xs font-semibold">{source.key}</p>
+                    <p class="text-xs">{copy_help.get_value()}</p>
+                    <label class="block text-xs">
+                        {copy_key_label.get_value()}
+                        <Input required=true value=copy_key.read_only() set_value=copy_key.write_only() disabled=Signal::derive(move || busy.get()) />
+                    </label>
+                    <label class="block text-xs">
+                        {copy_name_label.get_value()}
+                        <Input required=true value=copy_name.read_only() set_value=copy_name.write_only() disabled=Signal::derive(move || busy.get()) />
+                    </label>
+                    <Button r#type="submit" size=Size::Sm disabled=move || busy.get()>{copy_label.get_value()}</Button>
+                    <Button r#type="button" variant=ButtonVariant::Outline size=Size::Sm disabled=move || busy.get()
+                        on_click=Box::new(move || copy_selection.set(None))>{copy_cancel_label.get_value()}</Button>
+                </form>
             })}
             {move || feedback.get().map(|(ok, message)| view! { <p class="mt-2 text-xs" role=if ok { "status" } else { "alert" }>{message}</p> })}
         </section>

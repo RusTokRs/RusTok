@@ -29,6 +29,7 @@ const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBas
 const PAGE_DOCUMENT_SAVE_RECEIPT_QUERY: &str = "query PageDocumentSaveReceipt($id: UUID!, $idempotencyKey: String!) { pageDocumentSaveReceipt(id: $id, idempotencyKey: $idempotencyKey) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
 const PAGE_BODY_REVISIONS_QUERY: &str = "query PageBodyRevisions($id: UUID!, $locale: String!) { pageBodyRevisions(id: $id, locale: $locale) { id locale source bodyRevision createdAt createdBy } }";
 const CREATE_PAGE_MUTATION: &str = "mutation CreatePage($input: CreateGqlPageInput!) { createPage(input: $input) { id version status updatedAt translation { locale title slug } } }";
+const COPY_PAGE_STARTER_MUTATION: &str = "mutation CopyPageStarter($input: CopyGqlPageStarterInput!) { copyPageStarter(input: $input) { key name category description defaultTemplateKey revision } }";
 const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetadata($input: UpdateGqlPageStarterMetadataInput!) { updatePageStarterMetadata(input: $input) }";
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
@@ -70,6 +71,17 @@ struct PagesResponse {
 struct PageStartersResponse {
     #[serde(rename = "pageStarters")]
     page_starters: Vec<crate::model::PageStarterSummary>,
+}
+
+#[derive(Debug, Serialize)]
+struct CopyPageStarterVariables {
+    input: crate::model::PageStarterCopy,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyPageStarterResponse {
+    copy_page_starter: crate::model::PageStarterSummary,
 }
 
 #[derive(Debug, Deserialize)]
@@ -505,6 +517,26 @@ pub async fn fetch_page_starters(
     )
     .await?;
     Ok(response.page_starters)
+}
+
+pub(super) async fn copy_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterCopy,
+) -> Result<crate::model::PageStarterSummary, ApiError> {
+    let response: CopyPageStarterResponse = request(
+        COPY_PAGE_STARTER_MUTATION,
+        CopyPageStarterVariables { input },
+        token,
+        tenant_slug,
+    )
+    .await?;
+    if response.copy_page_starter.revision.is_none() {
+        return Err(GraphqlHttpError::Graphql(
+            "Starter copy was not acknowledged".into(),
+        ));
+    }
+    Ok(response.copy_page_starter)
 }
 
 pub async fn update_starter_metadata(
