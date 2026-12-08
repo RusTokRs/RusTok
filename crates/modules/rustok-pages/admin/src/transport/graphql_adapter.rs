@@ -21,6 +21,8 @@ pub type ApiError = GraphqlHttpError;
 const PAGES_QUERY: &str = "query PagesAdmin($filter: ListGqlPagesFilter) { pages(filter: $filter) { total items { id status template title slug updatedAt } } }";
 const PAGE_QUERY: &str = "query PageAdmin($id: UUID!, $locale: String) { page(id: $id, locale: $locale) { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
 #[cfg(feature = "ssr")]
+const PREVIEW_PAGE_LAYOUT_DRAFT_QUERY: &str = "query PreviewPageLayoutDraft($locale: String!, $header: [String!]!, $footer: [String!]!) { previewPageLayoutDraft(locale: $locale, headerSymbolIds: $header, footerSymbolIds: $footer) }";
+#[cfg(feature = "ssr")]
 const SAVED_PAGE_PREVIEW_QUERY: &str = "query SavedPagePreview($id: UUID!, $locale: String!) { savedPagePreview(id: $id, locale: $locale) { document page { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } } }";
 const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBaseline($pageId: UUID!) { pageBuilderScenarioBaseline(pageId: $pageId) { baseline } }";
 // Exactly the save response projection, so the recovered result cannot
@@ -1117,6 +1119,43 @@ pub async fn fetch_page_templates(
     )
     .await?;
     Ok(response.page_templates)
+}
+
+#[cfg(feature = "ssr")]
+pub async fn fetch_layout_draft_preview(
+    token: String,
+    tenant_slug: String,
+    locale: String,
+    header: Vec<String>,
+    footer: Vec<String>,
+) -> Result<String, GraphqlOperationError> {
+    #[derive(Serialize)]
+    struct Variables {
+        locale: String,
+        header: Vec<String>,
+        footer: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Response {
+        #[serde(rename = "previewPageLayoutDraft")]
+        preview_page_layout_draft: String,
+    }
+    let response: Response = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            PREVIEW_PAGE_LAYOUT_DRAFT_QUERY,
+            Some(Variables {
+                locale,
+                header,
+                footer,
+            }),
+        ),
+        Some(token),
+        Some(tenant_slug),
+        None,
+    )
+    .await?;
+    Ok(response.preview_page_layout_draft)
 }
 
 #[cfg(feature = "ssr")]

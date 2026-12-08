@@ -132,6 +132,7 @@ pages-layout-permissionsHint = Для работы билдера с неста�
 pages-builder-staleDraft = Сохранённая страница изменилась в другом сеансе. Черновик сохранён, но его нельзя записать поверх новой версии. Скопируйте JSON проекта сейчас: срок хранения черновика ограничен. Откройте сохранённую страницу в приватном окне по адресу без fly_draft и вручную перенесите изменения.
 pages-builder-recoveryProject = JSON черновика для копирования
 
+pages-layoutEditor-previewDraft = Предпросмотр без сохранения
 pages-layoutEditor-header = Шапка
 pages-layoutEditor-footer = Подвал
 pages-layoutEditor-content = Содержимое страницы (фиксировано)

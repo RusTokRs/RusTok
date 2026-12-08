@@ -407,6 +407,72 @@ async fn main() {
         Ok(response)
     }
 
+    /// Read-only, authenticated preview of the layout form's unsaved slots.
+    async fn page_layout_draft_preview(
+        Extension(auth): Extension<ServerAuthSnapshot>,
+        axum::extract::RawQuery(query): axum::extract::RawQuery,
+    ) -> Result<axum::response::Response, (StatusCode, Json<Value>)> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct DraftLayoutQuery {
+            locale: String,
+            header: String,
+            footer: String,
+        }
+
+        let session = auth
+            .session
+            .as_ref()
+            .filter(|_| auth.user.is_some())
+            .ok_or_else(|| {
+                auth_error(
+                    StatusCode::UNAUTHORIZED,
+                    "Layout preview requires an authenticated session",
+                )
+            })?;
+        let query = query
+            .as_deref()
+            .filter(|query| query.len() <= 8192)
+            .ok_or_else(|| {
+                auth_error(
+                    StatusCode::BAD_REQUEST,
+                    "Missing or oversized layout preview address",
+                )
+            })?;
+        let query: DraftLayoutQuery = serde_urlencoded::from_str(query)
+            .map_err(|_| auth_error(StatusCode::BAD_REQUEST, "Invalid layout preview address"))?;
+        // Fly symbol identifiers cannot contain a comma; the Pages owner
+        // validates identifiers, slot bounds, locale and catalog scope.
+        let split_slots = |ids: &str| {
+            if ids.is_empty() {
+                Vec::new()
+            } else {
+                ids.split(',').map(str::to_owned).collect()
+            }
+        };
+        let html = rustok_pages_admin::fetch_layout_draft_preview(
+            session.token.clone(),
+            session.tenant.clone(),
+            query.locale,
+            split_slots(&query.header),
+            split_slots(&query.footer),
+        )
+        .await
+        .map_err(|error| {
+            auth_error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("Layout preview could not be rendered: {}", error.error),
+            )
+        })?;
+        let mut response = rustok_pages_admin::pages_server_preview_response(&html)
+            .map_err(|error| auth_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        response.headers_mut().append(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static("form-action 'none'"),
+        );
+        Ok(response)
+    }
+
     // INVARIANT: security profile must be valid on startup; failure indicates configuration corruption
     validate_admin_security_profile().expect("valid standalone admin security profile");
     let cargo_toml = if std::path::Path::new("apps/admin/Cargo.toml").exists() {
@@ -440,6 +506,10 @@ async fn main() {
         .route(
             "/api/admin/pages/{page_id}/preview",
             get(page_builder_preview),
+        )
+        .route(
+            rustok_pages_admin::LAYOUT_DRAFT_PREVIEW_PATH,
+            get(page_layout_draft_preview),
         )
         .leptos_routes_with_context(
             &options,

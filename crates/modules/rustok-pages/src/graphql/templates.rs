@@ -93,6 +93,28 @@ impl PageTemplateQuery {
         serde_json::to_string(&project).map_err(|err| async_graphql::Error::new(err.to_string()))
     }
 
+    /// Render unsaved layout slots without modifying the catalog or a page.
+    async fn preview_page_layout_draft(
+        &self,
+        ctx: &Context<'_>,
+        locale: String,
+        header_symbol_ids: Vec<String>,
+        footer_symbol_ids: Vec<String>,
+    ) -> Result<String> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, None, Permission::PAGES_MANAGE)?;
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .render_draft_layout_preview(
+                tenant_id,
+                &security,
+                &locale,
+                &header_symbol_ids,
+                &footer_symbol_ids,
+            )
+            .await
+            .map_err(super::map_pages_error)
+    }
+
     async fn page_templates(
         &self,
         ctx: &Context<'_>,

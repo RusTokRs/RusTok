@@ -8,6 +8,8 @@ mod scenario_release_adapter;
 
 pub use asset_provider_adapter::pages_media_asset_provider;
 #[cfg(feature = "ssr")]
+pub use graphql_adapter::fetch_layout_draft_preview;
+#[cfg(feature = "ssr")]
 pub(crate) use graphql_adapter::{fetch_saved_page_preview, preview_assigned_page_layout};
 
 use crate::model::{

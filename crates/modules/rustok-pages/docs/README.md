@@ -102,6 +102,10 @@ review and reviewed publish; published artifacts remain immutable. The Leptos
 admin's interactive layout form arranges named catalog symbols above and below
 a fixed page-content slot, with keyboard-accessible move and remove controls.
 It edits slot order and membership, not the contents of a reusable symbol.
+The standalone admin can open an unsaved slot arrangement as a read-only
+preview document with a fixed sample body. It resolves exact-locale symbols
+under `pages:manage` and uses the existing preview response policy with form
+submission disabled. Preview neither saves the layout nor republishes pages.
 A full Fly template canvas and native no-JavaScript layout writes remain open. Authenticated
 `pages:create` principals can list usable exact-locale layout keys; without
 `pages:manage` only virtual `default` is returned. Full catalog definitions,

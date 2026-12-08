@@ -107,6 +107,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let usage_report = RwSignal::new(None::<SymbolUsageReport>);
     let usage_request_id = RwSignal::new(0_u64);
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let draft_preview_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.layoutEditor.previewDraft",
+        "Preview unsaved layout",
+    ));
     let layout_usage_view = StoredValue::new(t(
         ui_locale.as_deref(),
         "pages.layoutUsage.view",
@@ -828,6 +833,16 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                     </p>
                                 </div>
                                 <LayoutSlotsEditor slots=template_slots catalog=layout_catalog busy=template_busy />
+                                {move || template_symbols_ready().then(|| {
+                                    let href = core::layout_draft_preview_href(
+                                        &selected_locale.get(), &template_slots.get(),
+                                    );
+                                    view! {
+                                        <a class="text-sm text-primary underline" href=href target="_blank" rel="noopener noreferrer">
+                                            {draft_preview_label.get_value()}
+                                        </a>
+                                    }
+                                })}
                                 <div class="flex items-center gap-2 pt-2">
                                     <Button
                                         r#type="submit" class="flex-1"

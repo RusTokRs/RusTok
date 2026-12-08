@@ -463,6 +463,81 @@ async fn a_service_token_never_owns_a_page_by_its_subject_id() -> TestResult<()>
 }
 
 #[tokio::test]
+async fn unsaved_layout_preview_renders_order_without_saving_or_crossing_locale() -> TestResult<()>
+{
+    const PREVIEW: &str = r#"query DraftLayout($locale: String!) {
+      previewPageLayoutDraft(locale: $locale, headerSymbolIds: ["top"], footerSymbolIds: ["bottom"])
+    }"#;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let system = SecurityContext::system();
+    let symbols = SiteSymbolService::new(db.clone());
+    for (id, text) in [
+        ("top", "Unsaved header position"),
+        ("bottom", "Unsaved footer position"),
+    ] {
+        symbols
+            .save(
+                tenant_id,
+                &system,
+                SaveSiteSymbolInput {
+                    symbol_id: id.into(),
+                    locale: "en".into(),
+                    name: None,
+                    content: json!({"components": [{"id": id, "type": "text", "content": text}]}),
+                },
+            )
+            .await?;
+    }
+    let manager = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let response = execute(&manager, PREVIEW, json!({"locale": "en"})).await?;
+    let html = response["previewPageLayoutDraft"]
+        .as_str()
+        .expect("preview HTML");
+    let header = html.find("Unsaved header position").expect("header");
+    let body = html.find("<main").expect("sample body");
+    let footer = html.find("Unsaved footer position").expect("footer");
+    assert!(header < body && body < footer);
+    assert!(
+        PageTemplateService::new(db.clone())
+            .list(tenant_id, &system, "en")
+            .await?
+            .is_empty()
+    );
+
+    let response = manager
+        .execute(
+            GraphqlRequest::new(PREVIEW)
+                .variables(Variables::from_json(json!({"locale": "en-GB"}))),
+        )
+        .await;
+    assert_eq!(response.errors.len(), 1);
+    let no_manage = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_READ])),
+    );
+    let response = no_manage
+        .execute(
+            GraphqlRequest::new(PREVIEW).variables(Variables::from_json(json!({"locale": "en"}))),
+        )
+        .await;
+    assert_eq!(response.errors.len(), 1);
+    assert_eq!(
+        response.data.into_json()?["previewPageLayoutDraft"],
+        Value::Null
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn layout_usage_is_manage_only_and_lists_exact_published_translations() -> TestResult<()> {
     const USAGE: &str = r#"query Usage($locale: String!, $after: UUID) {
       pageTemplatePublishedUsage(key: "site", locale: $locale, after: $after) {
