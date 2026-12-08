@@ -1,7 +1,9 @@
 #![recursion_limit = "512"]
 
 use async_graphql::{EmptyMutation, EmptySubscription, Schema};
-use rustok_forum::{ForumContentTarget, ForumQuery, RevisionService};
+use rustok_api::Permission;
+use rustok_core::SecurityContext;
+use rustok_forum::{ForumContentTarget, ForumQuery, ForumRelationReadService, ForumRelationSnapshotQuery, RevisionService};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -111,4 +113,41 @@ async fn quote_revision_uses_global_relation_primary_key_scoped_to_exact_target_
             .unwrap(),
         1
     );
+}
+
+#[tokio::test]
+async fn ordinary_resource_read_cannot_access_history_or_relation_snapshots() {
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    // No tables: denial must precede all persistence reads.
+    let tenant = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    let revisions = RevisionService::new(db.clone());
+    let relations = ForumRelationReadService::new(db);
+    let read_only = SecurityContext::from_permission_snapshot(
+        Some(Uuid::new_v4()),
+        &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
+    );
+    for security in [SecurityContext::public_read(), read_only] {
+        assert_eq!(
+            revisions.list_topic_revisions(tenant, target, None, 10, security.clone())
+                .await.unwrap_err().stable_code(),
+            "FORUM_FORBIDDEN"
+        );
+        assert_eq!(
+            revisions.list_reply_revisions(tenant, target, None, 10, security.clone())
+                .await.unwrap_err().stable_code(),
+            "FORUM_FORBIDDEN"
+        );
+        for kind in ["topic", "reply"] {
+            assert_eq!(
+                relations.get(tenant, security.clone(), ForumRelationSnapshotQuery {
+                    target_kind: kind.into(),
+                    target_id: target,
+                    locale: "en".into(),
+                    revision_id: None,
+                }).await.unwrap_err().stable_code(),
+                "FORUM_FORBIDDEN"
+            );
+        }
+    }
 }

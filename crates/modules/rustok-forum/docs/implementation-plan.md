@@ -86,6 +86,11 @@ This is ordinary scoped remediation, not advancement of an audit ledger.
   UUID interpolation that matches no SQLite BLOB rows. The shared repair regression
   includes a real deleted thread, repeated repair, unchanged content/history and
   rejection of subsequent tombstone mutation on SQLite and PostgreSQL.
+- Historical revision and relation snapshot reads now require resource Read plus Manage-All;
+  ordinary readers cannot enumerate old content. Newly added quotes require target Read and
+  current non-public target/parent admission before relation writes; unchanged exact references
+  remain preservable. Full quote-target audience and historical publication checks remain open.
+  SQLite regressions authored, unrun.
 - Owner reply hydration now preserves non-public bodies for the admitted author or
   moderation-All reader, rejects unauthorized selected rows before loading bodies,
   and rejects a selected audience response with a changed parent/author/status.

@@ -340,7 +340,7 @@ remains mandatory in the canonical plan.
 - Only `MentionRelationSyncResult.added_user_ids` and `added_audiences` are published. Identical replay, removed targets and unchanged targets emit nothing.
 - Each event is written through `TransactionalEventBus` to the canonical outbox and to `forum_domain_events` with the same event UUID inside the source owner transaction.
 - PostgreSQL and SQLite journal constraints accept both event types and keep the journal append-only.
-- `ForumRelationReadService` returns latest or exact tenant/source/locale revision snapshots, bounded to 32 mention targets and 32 quotes.
+- `ForumRelationReadService` returns latest or exact tenant/source/locale revision snapshots, bounded to 32 mention targets and 32 quotes. This is an operator history boundary: the selected resource requires Read and Manage at scope All. The same admission applies to full topic/reply history in `RevisionService`; current revision identifiers remain separately authorized by their caller.
 - Relation owner reads expose user IDs, audiences and revision-bound quotes, but not `handle_snapshot` or `projection_fingerprint`.
 - Invalid or unavailable relation identity returns `FORUM_RELATION_REVISION_UNAVAILABLE` without disclosing cross-tenant existence.
 - No REST or GraphQL relation endpoint is added in FORUM-12C.
@@ -361,7 +361,7 @@ remains mandatory in the canonical plan.
 - `ForumQuoteCommandService` requires the corresponding topic/reply update owner scope, prepares outside the transaction, persists the immutable relation revision and materializes the bounded response before commit.
 - Standalone quote commands recheck source ownership, deletion, parent lifecycle and the author edit window inside the write transaction under category -> topic -> source locking. Archived parents reject all quote edits; locked parents reject reply quote edits. Failed transactional settings reads reject the command without a new relation revision.
 - REST and GraphQL obtain the quote owner from their configured runtime, including both static and transactional settings providers, rather than constructing an unconfigured service. Omitting the required standalone quote list is rejected; inline omitted-update semantics remain separate.
-- Identical replacement replays the current relation revision; missing, cross-tenant or mismatched quote targets use `FORUM_QUOTE_TARGET_UNAVAILABLE`.
+- Identical replacement replays the current relation revision; missing, cross-tenant or mismatched quote targets use `FORUM_QUOTE_TARGET_UNAVAILABLE`. New references also require target-resource Read authority (including Own ownership) and current non-public target/parent admission. Existing exact references may be preserved without re-admission; full quote-target category/topic audience and historical publication checks remain follow-up scope.
 - REST entry points: `PUT /api/forum/topics/{id}/quotes` and `PUT /api/forum/replies/{id}/quotes`.
 - GraphQL entry points: `setForumTopicQuotes` and `setForumReplyQuotes`.
 - Run `node scripts/verify/verify-forum-quote-commands.mjs` after changing this boundary.

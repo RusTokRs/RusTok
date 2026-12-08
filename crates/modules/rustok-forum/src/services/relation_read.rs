@@ -1,4 +1,4 @@
-use rustok_api::{Action, Resource, normalize_locale_tag};
+use rustok_api::{Resource, normalize_locale_tag};
 use rustok_core::SecurityContext;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use uuid::Uuid;
@@ -10,7 +10,7 @@ use crate::entities::{
     forum_audience_mention, forum_quote, forum_relation_revision, forum_user_mention,
 };
 use crate::error::{ForumError, ForumResult};
-use crate::services::rbac::enforce_scope;
+use crate::services::rbac::enforce_history_scope;
 
 const MAX_MENTIONS_PER_REVISION: usize = 32;
 const MAX_QUOTES_PER_REVISION: usize = 32;
@@ -25,6 +25,7 @@ impl ForumRelationReadService {
         Self { db }
     }
 
+    /// Operator-only historical relation snapshot; not a public quote resolver.
     pub async fn get(
         &self,
         tenant_id: Uuid,
@@ -32,11 +33,7 @@ impl ForumRelationReadService {
         query: ForumRelationSnapshotQuery,
     ) -> ForumResult<ForumRelationSnapshotResponse> {
         let target_kind = normalize_target_kind(&query.target_kind)?;
-        enforce_scope(
-            &security,
-            resource_for_target_kind(target_kind),
-            Action::Read,
-        )?;
+        enforce_history_scope(&security, resource_for_target_kind(target_kind))?;
         if tenant_id.is_nil() || query.target_id.is_nil() {
             return Err(ForumError::relation_revision_unavailable());
         }

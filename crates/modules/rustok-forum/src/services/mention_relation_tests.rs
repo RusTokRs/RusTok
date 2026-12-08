@@ -473,6 +473,91 @@ async fn relation_revision_replay_diff_quotes_and_guards_are_atomic() {
 }
 
 #[tokio::test]
+async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved() {
+    use rustok_api::Permission;
+
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let reply = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Quoted topic").await;
+    insert_reply_source(&db, tenant, topic, reply, "Consumer").await;
+    apply_relation_migrations(&db).await;
+    let revision = forum_relation_revision::Entity::find()
+        .filter(forum_relation_revision::Column::TenantId.eq(tenant))
+        .filter(forum_relation_revision::Column::TargetKind.eq("topic"))
+        .filter(forum_relation_revision::Column::TargetId.eq(topic))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let quote = ForumQuoteReference::new(ForumContentTarget::topic(topic), revision.revision_id)
+        .unwrap();
+    let actor = Uuid::new_v4();
+    let writer = SecurityContext::from_permission_snapshot(
+        Some(actor),
+        &[Permission::FORUM_REPLIES_UPDATE],
+    );
+    let reader = SecurityContext::from_permission_snapshot(
+        Some(actor),
+        &[Permission::FORUM_REPLIES_UPDATE, Permission::FORUM_TOPICS_READ],
+    );
+    let service = MentionRelationService::with_profiles(Arc::new(FakeProfilesReader {
+        records: HashMap::new(),
+    }));
+    let before = relation_revision_count(&db, tenant).await;
+    for (security, allowed) in [(&writer, false), (&reader, true), (&writer, true)] {
+        let prepared = service
+            .prepare(
+                tenant,
+                ForumContentTarget::reply(reply),
+                "en",
+                &document("Consumer"),
+                security,
+                [quote.clone()],
+            )
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        let result = service.persist_in_tx(&txn, prepared).await;
+        if allowed {
+            assert_eq!(result.unwrap().quote_count(), 1);
+        } else {
+            assert_eq!(
+                result.unwrap_err().stable_code(),
+                "FORUM_QUOTE_TARGET_UNAVAILABLE"
+            );
+        }
+        txn.commit().await.unwrap();
+        assert_eq!(
+            relation_revision_count(&db, tenant).await,
+            before + if allowed { 1 } else { 0 }
+        );
+    }
+    // A replay of an existing relation is not authorization to add a different
+    // revision of the same target.
+    let other = ForumQuoteReference::new(ForumContentTarget::topic(topic), i64::MAX).unwrap();
+    let prepared = service
+        .prepare(
+            tenant,
+            ForumContentTarget::reply(reply),
+            "en",
+            &document("Consumer"),
+            &writer,
+            [other],
+        )
+        .await
+        .unwrap();
+    let txn = db.begin().await.unwrap();
+    assert_eq!(
+        service.persist_in_tx(&txn, prepared).await.unwrap_err().stable_code(),
+        "FORUM_QUOTE_TARGET_UNAVAILABLE"
+    );
+    txn.commit().await.unwrap();
+    assert_eq!(relation_revision_count(&db, tenant).await, before + 1);
+}
+
+#[tokio::test]
 async fn new_source_rows_must_receive_one_legacy_relation_identity_before_forum_12b2() {
     let db = setup_db().await;
     apply_relation_migrations(&db).await;

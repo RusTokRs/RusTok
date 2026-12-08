@@ -166,6 +166,19 @@ automatic diagnostic or requires evidence from the owner.
   [premoderation regression](../../crates/modules/rustok-forum/tests/posting_limits_sqlite.rs).
   Regression extended, not executed.
 
+### P-FORUM-HISTORY-AND-QUOTE-READ-AUTHORITY — Revision identity is not read authority
+
+- **Failure:** ordinary resource Read admitted unrestricted historical body and relation snapshot
+  reads; newly added quote references verified only a tenant/target/revision tuple.
+- **Correction:** unmounted operator history requires Read plus Manage-All on the exact resource.
+  New quote references require target Read/ownership and current non-public target/parent admission;
+  preserve already-stored exact references when editing. Do not equate this with the full
+  category/topic audience or historical publication decision, which still needs owner composition.
+- **Evidence:** [revision service](../../crates/modules/rustok-forum/src/services/revision.rs),
+  [relation persistence](../../crates/modules/rustok-forum/src/services/mention_relation.rs),
+  [history regression](../../crates/modules/rustok-forum/tests/quote_revision_read_sqlite.rs).
+  Regressions authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

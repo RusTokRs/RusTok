@@ -5,14 +5,14 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_api::{Action, Resource};
+use rustok_api::Resource;
 use rustok_core::SecurityContext;
 
 use crate::dto::{ReplyRevisionResponse, TopicRevisionResponse};
 use crate::entities::{forum_relation_revision, forum_reply_revision, forum_topic_revision};
 use crate::error::{ForumError, ForumResult};
 use crate::mentions::{ForumContentTarget, ForumContentTargetKind};
-use crate::services::rbac::enforce_scope;
+use crate::services::rbac::enforce_history_scope;
 
 const MAX_REVISION_PAGE_SIZE: u64 = 100;
 
@@ -108,6 +108,7 @@ impl RevisionService {
         current_revision_after(latest)
     }
 
+    /// Operator-only historical content, not a storefront audience read.
     #[instrument(skip(self, security))]
     pub async fn list_topic_revisions(
         &self,
@@ -117,7 +118,10 @@ impl RevisionService {
         limit: u64,
         security: SecurityContext,
     ) -> ForumResult<Vec<TopicRevisionResponse>> {
-        enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
+        enforce_history_scope(&security, Resource::ForumTopics)?;
+        if tenant_id.is_nil() || topic_id.is_nil() {
+            return Err(ForumError::relation_revision_unavailable());
+        }
 
         let mut query = forum_topic_revision::Entity::find()
             .filter(forum_topic_revision::Column::TenantId.eq(tenant_id))
@@ -148,6 +152,7 @@ impl RevisionService {
             .collect::<ForumResult<Vec<_>>>()
     }
 
+    /// Operator-only historical content, not a storefront audience read.
     #[instrument(skip(self, security))]
     pub async fn list_reply_revisions(
         &self,
@@ -157,7 +162,10 @@ impl RevisionService {
         limit: u64,
         security: SecurityContext,
     ) -> ForumResult<Vec<ReplyRevisionResponse>> {
-        enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
+        enforce_history_scope(&security, Resource::ForumReplies)?;
+        if tenant_id.is_nil() || reply_id.is_nil() {
+            return Err(ForumError::relation_revision_unavailable());
+        }
 
         let mut query = forum_reply_revision::Entity::find()
             .filter(forum_reply_revision::Column::TenantId.eq(tenant_id))

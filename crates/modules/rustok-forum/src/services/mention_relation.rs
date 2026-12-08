@@ -141,6 +141,7 @@ impl MentionRelationService {
                 let prepared = PreparedMentionRelations {
                     tenant_id,
                     actor_id,
+                    quote_security: None,
                     target: relation.target,
                     locale,
                     projection_fingerprint,
@@ -207,6 +208,7 @@ pub(crate) struct MentionRelationService {
 pub(crate) struct PreparedMentionRelations {
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
+    quote_security: Option<SecurityContext>,
     target: ForumContentTarget,
     locale: String,
     projection_fingerprint: String,
@@ -372,6 +374,7 @@ impl MentionRelationService {
         Ok(PreparedMentionRelations {
             tenant_id,
             actor_id: security.user_id,
+            quote_security: Some(security.clone()),
             target,
             locale,
             projection_fingerprint,
@@ -391,18 +394,22 @@ impl MentionRelationService {
         // profile that became blocked/private/deleted between prepare and persist
         // does not create a stale mention.
         self.revalidate_resolved(&prepared).await?;
-        validate_quote_targets_in_tx(txn, prepared.tenant_id, &prepared.quotes).await?;
         let latest =
             latest_revision_in_tx(txn, prepared.tenant_id, prepared.target, &prepared.locale)
                 .await?;
+        let previous_snapshot = if let Some(latest) = latest.as_ref() {
+            load_snapshot_in_tx(txn, prepared.tenant_id, latest.revision_id).await?
+        } else {
+            ProjectionSnapshot::default()
+        };
+        validate_new_quote_read_access_in_tx(txn, &prepared, &previous_snapshot).await?;
+        validate_quote_targets_in_tx(txn, prepared.tenant_id, &prepared.quotes).await?;
         let current_snapshot = ProjectionSnapshot::from_prepared(&prepared);
 
         if let Some(latest) = latest.as_ref()
             && latest.projection_fingerprint == prepared.projection_fingerprint
         {
-            let persisted =
-                load_snapshot_in_tx(txn, prepared.tenant_id, latest.revision_id).await?;
-            if persisted != current_snapshot {
+            if previous_snapshot != current_snapshot {
                 return Err(ForumError::Validation(
                     "Forum relation replay fingerprint does not match persisted targets"
                         .to_string(),
@@ -422,12 +429,6 @@ impl MentionRelationService {
                 quote_count: current_snapshot.quotes.len(),
             });
         }
-
-        let previous_snapshot = if let Some(latest) = latest.as_ref() {
-            load_snapshot_in_tx(txn, prepared.tenant_id, latest.revision_id).await?
-        } else {
-            ProjectionSnapshot::default()
-        };
 
         let revision = forum_relation_revision::ActiveModel {
             revision_id: NotSet,
@@ -763,6 +764,66 @@ async fn load_snapshot_in_tx(
         audiences,
         quotes,
     })
+}
+
+// Preserve previously admitted immutable references on an ordinary edit, but
+// never let a newly added reference use a revision ID as read authority.
+async fn validate_new_quote_read_access_in_tx(
+    txn: &DatabaseTransaction,
+    prepared: &PreparedMentionRelations,
+    previous: &ProjectionSnapshot,
+) -> ForumResult<()> {
+    use crate::services::pending_visibility::can_read_non_public;
+    use crate::services::rbac::enforce_owned_scope;
+    use crate::state_machine::{ReplyStatus, TopicStatus};
+
+    for quote in &prepared.quotes {
+        let target = quote.target();
+        if previous.quotes.contains(&(target, quote.revision_id())) {
+            continue;
+        }
+        let security = prepared
+            .quote_security
+            .as_ref()
+            .ok_or_else(ForumError::quote_target_unavailable)?;
+        let resource = source_resource(target.kind());
+        if security.get_scope(resource, Action::Read) == PermissionScope::None {
+            return Err(ForumError::quote_target_unavailable());
+        }
+        let topic_id = match target.kind() {
+            ForumContentTargetKind::Topic => target.id(),
+            ForumContentTargetKind::Reply => {
+                let reply = forum_reply::Entity::find_by_id(target.id())
+                    .filter(forum_reply::Column::TenantId.eq(prepared.tenant_id))
+                    .one(txn)
+                    .await?
+                    .ok_or_else(ForumError::quote_target_unavailable)?;
+                enforce_owned_scope(security, resource, Action::Read, reply.author_id)
+                    .map_err(|_| ForumError::quote_target_unavailable())?;
+                if reply.status != ReplyStatus::Approved
+                    && !can_read_non_public(security, resource, reply.author_id)
+                {
+                    return Err(ForumError::quote_target_unavailable());
+                }
+                reply.topic_id
+            }
+        };
+        let topic = forum_topic::Entity::find_by_id(topic_id)
+            .filter(forum_topic::Column::TenantId.eq(prepared.tenant_id))
+            .one(txn)
+            .await?
+            .ok_or_else(ForumError::quote_target_unavailable)?;
+        if target.kind() == ForumContentTargetKind::Topic {
+            enforce_owned_scope(security, resource, Action::Read, topic.author_id)
+                .map_err(|_| ForumError::quote_target_unavailable())?;
+        }
+        if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+            && !can_read_non_public(security, Resource::ForumTopics, topic.author_id)
+        {
+            return Err(ForumError::quote_target_unavailable());
+        }
+    }
+    Ok(())
 }
 
 async fn validate_quote_targets_in_tx(

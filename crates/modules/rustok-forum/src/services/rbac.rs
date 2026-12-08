@@ -34,6 +34,19 @@ pub(crate) fn enforce_scope(
     Ok(())
 }
 
+/// Historical content is an operator boundary, not the current audience read.
+/// Old revisions may contain text removed by moderation or an audience change.
+pub(crate) fn enforce_history_scope(
+    security: &SecurityContext,
+    resource: Resource,
+) -> ForumResult<()> {
+    enforce_scope(security, resource, Action::Read)?;
+    if security.get_scope(resource, Action::Manage) != PermissionScope::All {
+        return Err(ForumError::forbidden("Forum history requires resource management scope All"));
+    }
+    Ok(())
+}
+
 /// Author self-deletion is a tenant policy (`allow_user_content_deletion`). It limits only the
 /// author path, which is the scope `Own`. Callers with scope `All` (moderators and administrators)
 /// delete through their own permissions and are not affected.
