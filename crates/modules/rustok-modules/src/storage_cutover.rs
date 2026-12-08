@@ -32,6 +32,10 @@ pub struct ArtifactStorageCutoverStatus {
     /// A separate worker shutdown gate; not part of SQL admission drain.
     pub registered_legacy_workers: u64,
     pub unacknowledged_legacy_workers: u64,
+    /// A declared external fencing plan, not a provider acknowledgement.
+    pub credential_fence_plan_id: Option<Uuid>,
+    /// An offline attestation exists; independent live verification is still required.
+    pub credential_fence_attested: bool,
 }
 
 impl ArtifactStorageCutoverStatus {
@@ -102,6 +106,8 @@ async fn ensure_complete_visibility(
                  OR row_security_active('module_artifact_legacy_cas_workers'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_reconciliations'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_worker_shutdowns'::regclass)
+                 OR row_security_active('module_artifact_legacy_cas_credential_fence_plans'::regclass)
+                 OR row_security_active('module_artifact_legacy_cas_credential_fence_receipts'::regclass)
                  AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
@@ -127,7 +133,11 @@ async fn read_status(
           (SELECT COUNT(*) FROM module_artifact_legacy_cas_workers) AS registered_legacy_workers,
           (SELECT COUNT(*) FROM module_artifact_legacy_cas_workers w
            WHERE NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_worker_shutdowns s
-              WHERE s.worker_instance_id=w.worker_instance_id)) AS unacknowledged_legacy_workers
+              WHERE s.worker_instance_id=w.worker_instance_id)) AS unacknowledged_legacy_workers,
+          (SELECT plan_id FROM module_artifact_legacy_cas_credential_fence_plans
+           WHERE drain_id=module_artifact_storage_cutover.drain_id) AS credential_fence_plan_id,
+          EXISTS (SELECT 1 FROM module_artifact_legacy_cas_credential_fence_receipts
+                  WHERE drain_id=module_artifact_storage_cutover.drain_id) AS credential_fence_attested
          FROM module_artifact_storage_cutover WHERE state_id='current'",
     )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
     let phase: String = row.try_get("", "phase").map_err(store_error)?;
@@ -154,6 +164,8 @@ async fn read_status(
         unresolved_legacy_effects: count("unresolved_legacy_effects")?,
         registered_legacy_workers: count("registered_legacy_workers")?,
         unacknowledged_legacy_workers: count("unacknowledged_legacy_workers")?,
+        credential_fence_plan_id: backend.optional_uuid_from_row(&row, "credential_fence_plan_id").map_err(store_error)?,
+        credential_fence_attested: row.try_get("", "credential_fence_attested").map_err(store_error)?,
     };
     let has_drain = status.drain_id.is_some_and(|id| !id.is_nil())
         && status.drain_started_at.is_some();
@@ -166,7 +178,9 @@ async fn read_status(
                 (Some(start), Some(end)) if end >= start)
             && !status.has_outstanding_admissions(),
     };
-    if !valid {
+    if !valid || (status.credential_fence_attested && status.credential_fence_plan_id.is_none())
+        || (status.phase == ArtifactStorageCutoverPhase::Legacy && status.credential_fence_plan_id.is_some())
+    {
         return Err(store_error("CAS cutover state contradicts its durable evidence"));
     }
     Ok(status)
@@ -888,6 +902,238 @@ impl ArtifactStorageCutoverService {
                 evidence_digest: attestation.evidence_digest,
                 attestor_id: attestation.attestor_id,
             }, self.infrastructure.now()).await?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(receipt)
+    }
+}
+
+
+/// The immutable manifest covers every physical target and every principal,
+/// credential issuance path, signed URL and filesystem access path capable of
+/// mutating the legacy published namespace. It also specifies generation
+/// writer isolation. The package is held outside SQL; never include secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCredentialFencePlan {
+    pub plan_id: Uuid,
+    pub drain_id: Uuid,
+    pub manifest_digest: String,
+    pub planner_id: Uuid,
+}
+
+/// An immutable declaration, not proof that any provider policy is applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCredentialFencePlanReceipt {
+    pub plan: LegacyCredentialFencePlan,
+    pub recorded_at: DateTime<Utc>,
+}
+
+/// Offline trusted authority assertion that the exact manifest has been
+/// externally enforced, including denial of all legacy published-key
+/// mutations by old/direct clients, reissuance paths and signed URLs,
+/// and separation from generation writers. This does not prove that
+/// previously accepted provider requests have completed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCredentialFenceAttestation {
+    pub plan: LegacyCredentialFencePlan,
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+    pub attestor_id: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCredentialFenceReceipt {
+    pub attestation: LegacyCredentialFenceAttestation,
+    pub recorded_at: DateTime<Utc>,
+}
+
+async fn lock_credential_fence_drain(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    drain_id: Uuid,
+) -> Result<(), ModuleInstallationError> {
+    // All credential fence commands serialize on the permanent authority
+    // row. No storage I/O or credential administration runs in this txn.
+    let suffix = if backend == SupportedBackend::Postgres { " FOR UPDATE NOWAIT" } else { "" };
+    let row = transaction.query_one_raw(Statement::from_string(
+        backend.db_backend(),
+        format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover
+                 WHERE state_id='current'{suffix}"),
+    )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
+    let phase: String = row.try_get("", "phase").map_err(store_error)?;
+    let revision: i64 = row.try_get("", "revision").map_err(store_error)?;
+    if !matches!((phase.as_str(), revision), ("draining", 1) | ("database_drained", 2))
+        || backend.optional_uuid_from_row(&row, "drain_id").map_err(store_error)? != Some(drain_id)
+    {
+        return Err(conflict("legacy credential fencing requires the current drain"));
+    }
+    Ok(())
+}
+
+async fn load_credential_fence_plan(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    drain_id: Uuid,
+) -> Result<Option<LegacyCredentialFencePlanReceipt>, ModuleInstallationError> {
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT plan_id,manifest_digest,planner_id,recorded_at
+                 FROM module_artifact_legacy_cas_credential_fence_plans WHERE drain_id={}", backend.placeholder(1)),
+        vec![backend.uuid_value(drain_id)],
+    )).await.map_err(store_error)?;
+    row.map(|row| Ok(LegacyCredentialFencePlanReceipt {
+        plan: LegacyCredentialFencePlan {
+            plan_id: backend.uuid_from_row(&row, "plan_id").map_err(store_error)?,
+            drain_id,
+            manifest_digest: row.try_get("", "manifest_digest").map_err(store_error)?,
+            planner_id: backend.uuid_from_row(&row, "planner_id").map_err(store_error)?,
+        },
+        recorded_at: backend.datetime_from_row(&row, "recorded_at").map_err(store_error)?,
+    })).transpose()
+}
+
+async fn load_credential_fence_receipt(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    plan: LegacyCredentialFencePlan,
+) -> Result<Option<LegacyCredentialFenceReceipt>, ModuleInstallationError> {
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT plan_id,evidence_id,evidence_digest,attestor_id,recorded_at
+                 FROM module_artifact_legacy_cas_credential_fence_receipts WHERE drain_id={}", backend.placeholder(1)),
+        vec![backend.uuid_value(plan.drain_id)],
+    )).await.map_err(store_error)?;
+    row.map(|row| {
+        if backend.uuid_from_row(&row, "plan_id").map_err(store_error)? != plan.plan_id {
+            return Err(store_error("legacy credential fence receipt contradicts permanent plan"));
+        }
+        Ok(LegacyCredentialFenceReceipt {
+            attestation: LegacyCredentialFenceAttestation {
+                plan,
+                evidence_id: backend.uuid_from_row(&row, "evidence_id").map_err(store_error)?,
+                evidence_digest: row.try_get("", "evidence_digest").map_err(store_error)?,
+                attestor_id: backend.uuid_from_row(&row, "attestor_id").map_err(store_error)?,
+            },
+            recorded_at: backend.datetime_from_row(&row, "recorded_at").map_err(store_error)?,
+        })
+    }).transpose()
+}
+
+impl ArtifactStorageCutoverService {
+    /// Trusted offline maintenance only. Declare the complete immutable
+    /// deployment manifest before applying any externally managed fence.
+    /// No credentials or raw provider configuration are persisted.
+    pub async fn declare_legacy_credential_fence(
+        &self,
+        plan: LegacyCredentialFencePlan,
+    ) -> Result<LegacyCredentialFencePlanReceipt, ModuleInstallationError> {
+        if plan.plan_id.is_nil() || plan.drain_id.is_nil() || plan.planner_id.is_nil()
+            || !crate::installation::valid_digest(&plan.manifest_digest)
+        {
+            return Err(conflict("invalid legacy credential fence plan identity"));
+        }
+        let (transaction, backend) = self.transaction().await?;
+        lock_credential_fence_drain(&transaction, backend, plan.drain_id).await?;
+        let receipt = if let Some(existing) = load_credential_fence_plan(&transaction, backend, plan.drain_id).await? {
+            if existing.plan != plan {
+                return Err(conflict("legacy credential fence plan conflicts with permanent manifest"));
+            }
+            existing
+        } else {
+            let recorded_at = self.infrastructure.now();
+            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("INSERT INTO module_artifact_legacy_cas_credential_fence_plans
+                         (drain_id,plan_id,manifest_digest,planner_id,recorded_at)
+                         VALUES ({},{},{},{},{})",
+                         backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                         backend.placeholder(4), backend.placeholder(5)),
+                vec![backend.uuid_value(plan.drain_id), backend.uuid_value(plan.plan_id),
+                     plan.manifest_digest.clone().into(), backend.uuid_value(plan.planner_id),
+                     backend.datetime_value(recorded_at)],
+            )).await.map_err(store_error)?;
+            if inserted.rows_affected()!=1 {
+                return Err(store_error("legacy credential fence plan was not recorded"));
+            }
+            load_credential_fence_plan(&transaction, backend, plan.drain_id).await?
+                .ok_or_else(|| store_error("legacy credential fence plan disappeared"))?
+        };
+        transaction.commit().await.map_err(store_error)?;
+        Ok(receipt)
+    }
+
+    /// Read the immutable declared plan independently of its attestation.
+    pub async fn legacy_credential_fence_plan(
+        &self,
+        drain_id: Uuid,
+    ) -> Result<Option<LegacyCredentialFencePlanReceipt>, ModuleInstallationError> {
+        let (transaction, backend) = self.transaction().await?;
+        let plan = load_credential_fence_plan(&transaction, backend, drain_id).await?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(plan)
+    }
+
+    /// The caller must independently verify provider/OS enforcement over
+    /// every target and principal in the exact manifest. A rotation request,
+    /// expired credential, policy upload or SQL worker acknowledgement alone
+    /// is insufficient. This records trusted evidence, does not verify it,
+    /// revoke credentials or expose any production/browser transport.
+    pub async fn attest_legacy_credential_fence(
+        &self,
+        attestation: LegacyCredentialFenceAttestation,
+    ) -> Result<LegacyCredentialFenceReceipt, ModuleInstallationError> {
+        if attestation.evidence_id.is_nil() || attestation.attestor_id.is_nil()
+            || !crate::installation::valid_digest(&attestation.evidence_digest)
+            || attestation.evidence_digest == attestation.plan.manifest_digest
+        {
+            return Err(conflict("invalid legacy credential fence evidence"));
+        }
+        let (transaction, backend) = self.transaction().await?;
+        lock_credential_fence_drain(&transaction, backend, attestation.plan.drain_id).await?;
+        let plan = load_credential_fence_plan(&transaction, backend, attestation.plan.drain_id).await?
+            .ok_or_else(|| conflict("legacy credential fence manifest is missing"))?;
+        if plan.plan != attestation.plan {
+            return Err(conflict("legacy credential fence evidence does not match manifest"));
+        }
+        let receipt = if let Some(existing) = load_credential_fence_receipt(&transaction, backend, plan.plan).await? {
+            if existing.attestation != attestation {
+                return Err(conflict("legacy credential fence evidence conflicts with permanent receipt"));
+            }
+            existing
+        } else {
+            let recorded_at = self.infrastructure.now();
+            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("INSERT INTO module_artifact_legacy_cas_credential_fence_receipts
+                         (drain_id,plan_id,evidence_id,evidence_digest,attestor_id,recorded_at)
+                         VALUES ({},{},{},{},{},{})",
+                         backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                         backend.placeholder(4), backend.placeholder(5), backend.placeholder(6)),
+                vec![backend.uuid_value(attestation.plan.drain_id), backend.uuid_value(attestation.plan.plan_id),
+                     backend.uuid_value(attestation.evidence_id), attestation.evidence_digest.clone().into(),
+                     backend.uuid_value(attestation.attestor_id), backend.datetime_value(recorded_at)],
+            )).await.map_err(store_error)?;
+            if inserted.rows_affected()!=1 {
+                return Err(store_error("legacy credential fence evidence was not recorded"));
+            }
+            load_credential_fence_receipt(&transaction, backend, attestation.plan).await?
+                .ok_or_else(|| store_error("legacy credential fence receipt disappeared"))?
+        };
+        transaction.commit().await.map_err(store_error)?;
+        Ok(receipt)
+    }
+
+    /// Read exact durable evidence without equating its presence with live
+    /// provider enforcement. A future quiescence verifier must recheck it.
+    pub async fn legacy_credential_fence_evidence(
+        &self,
+        drain_id: Uuid,
+    ) -> Result<Option<LegacyCredentialFenceReceipt>, ModuleInstallationError> {
+        let (transaction, backend) = self.transaction().await?;
+        let receipt = if let Some(plan) = load_credential_fence_plan(&transaction, backend, drain_id).await? {
+            load_credential_fence_receipt(&transaction, backend, plan.plan).await?
+        } else {
+            None
+        };
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }

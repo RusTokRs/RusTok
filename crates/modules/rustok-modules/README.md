@@ -251,6 +251,13 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   unique evidence UUID/digest and attestor. No production verifier is wired.
   Counts and keyset
   inventory are separate from SQL admission drain status.
+  Migration 000242 adds an immutable deployment credential-fence manifest
+  commitment and distinct external attestation for the exact drain. The
+  manifest covers all legacy published-key mutation paths across all
+  storage targets, shared principals, credential reissuance, presigned
+  URLs and generation separation. A receipt is trusted offline evidence,
+  not a live provider/OS denial or proof of quiescence. No provider admin
+  or verifier is wired; actual enforcement remains a deployment gate.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

@@ -1941,6 +1941,13 @@ backend preflight.
   separately attested external process evidence with a unique evidence
   identity and digest. No production proof verifier is wired; neither
   source is a provider fence.
+  Migration 000242 adds an immutable drain-specific credential-fence
+  manifest commitment and separate trusted offline attestation receipt.
+  The fixed legacy published prefix must be denied at all real provider/OS
+  targets, including direct/shared credentials, refresh paths and signed
+  URLs; generation writers must be isolated. Evidence acquisition,
+  authentication, actual policy enforcement and live re-verification remain
+  open. The receipt is not a provider quiescence or FROZEN certificate.
   This is not a provider quiescence or fleet-shutdown certificate: rollout,
   complete worker shutdown/credential fences, reconciliation of unresolved effects, inventory
   and activation remain open. Staging/generation keys and unbound clients

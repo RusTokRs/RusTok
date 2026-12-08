@@ -162,6 +162,12 @@ shutdown evidence still require independent proof. The separate trusted
 offline attestation command binds that proof to the exact registration and
 drain, but does not authenticate it; no production verifier or automatic
 recovery acknowledgement is wired. No timeout substitutes.
+Migration 000242 delivers the durable credential-fence manifest commitment,
+exact offline attestation receipt and independent status fields. The
+existing shared runtime is not a per-worker credential issuer. Complete
+deployment target/principal inventory, actual provider/OS denial,
+credential reissuance control and independent live verification remain
+open; no production credential fencing is enabled.
 The remaining cutover must establish complete worker shutdown evidence
 and provider/credential fencing, externally verify unresolved effects and settle outstanding
 claims without timeout takeover, freeze and

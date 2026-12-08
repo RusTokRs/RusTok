@@ -267,6 +267,41 @@ recovery acknowledgement or production verifier is introduced. Staging,
 generation and direct storage operations are not covered. FROZEN remains
 unavailable. SQLite and PostgreSQL regression sources are authored, unrun.
 
+Migration 000242 introduces a permanent, drain-bound legacy credential
+fencing plan and separate external attestation receipt. A trusted offline
+maintenance authority must declare an immutable manifest of every physical
+storage target, all principals, the worker/principal mapping (including
+shared credentials and unknown historical dispatchers), credential issuance
+and refresh paths, presigned URLs and direct filesystem access paths. The
+fixed scope is `module-artifact/objects/platform/sha256/` on every target.
+The manifest must cover denial of all mutation paths in that namespace
+(including versions, multipart completion, copy, lifecycle and replication)
+and generation-writer isolation. Record only non-secret UUIDs and the
+manifest SHA-256; retain the authenticated evidence package externally.
+The subsequent attestation binds the exact plan, drain, unique evidence
+UUID/digest and attestor UUID. A declaration, rotation request, expiry,
+policy upload, or worker acknowledgement is not proof of enforcement.
+Both commands serialize on the permanent cutover row and are exact-replay
+only. A changed or incomplete manifest cannot be silently replaced: stop
+the cutover and resolve the deployment discrepancy before proceeding.
+PostgreSQL and SQLite reject direct mutation, deletion or replacement
+of the plan or receipt. Status distinguishes plan and attestation from
+the worker count and SQL drain; receipt existence does not clear effects.
+
+The existing StorageRuntime shares an object_store client and possibly
+ambient S3 credentials, or local filesystem permissions. Its worker UUID
+is not a provider credential identity; issuing fictitious per-worker
+revocation receipts would be unsafe. Real IAM/OS policy enforcement,
+credential rotation and prevention of reissuance, provider-specific
+verification, and complete target/principal inventory are still deployment
+responsibilities. No provider admin client, authenticated attestation
+transport, live policy verifier, or production command is wired. The
+external quiescence verifier must independently check the exact package,
+actual current provider fence, generation separation and outstanding
+provider-side requests; a fence receipt alone is not FROZEN authority.
+No staging/generation write fence is claimed. Regression sources authored,
+not executed.
+
 ## Context and projections
 
 Private allocations use tenant/owner/namespace context and PostgreSQL tenant

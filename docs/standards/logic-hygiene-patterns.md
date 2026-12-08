@@ -4539,3 +4539,18 @@ Detect: `rg -n 'acknowledge_legacy_worker_shutdown|module_artifact_legacy_cas_wo
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000241](../../crates/modules/rustok-modules/src/migrations/m20261208_000241_legacy_cas_worker_shutdown.rs).
 SQLite and PostgreSQL regression sources authored, not executed.
+
+### P-LEGACY-CAS-CREDENTIAL-FENCE — provider boundary evidence
+
+Category: maintenance cutover. Dimensions: identity, authorization, evidence.
+A SQL worker UUID is not a provider credential identity: shared clients,
+ambient credentials, signed URLs and filesystem access may outlive local
+shutdown. Commit the exact deployment manifest and separate permanent
+drain-bound attestation; do not treat a declaration, credential expiry or
+policy upload as verified enforcement. Require independent live provider/OS
+denial across all legacy mutation paths and isolation from generation
+writers. A receipt cannot settle outstanding effects or authorize FROZEN.
+Detect: `rg -n 'legacy_credential_fence|module_artifact_legacy_cas_credential_fence' crates/modules/rustok-modules`.
+Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
+[migration 000242](../../crates/modules/rustok-modules/src/migrations/m20261208_000242_legacy_cas_credential_fence.rs).
+SQLite and PostgreSQL regression sources authored, not executed.

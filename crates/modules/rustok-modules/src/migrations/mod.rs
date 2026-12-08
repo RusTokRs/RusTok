@@ -122,6 +122,7 @@ mod m20261208_000238_legacy_cas_effect_journal;
 mod m20261208_000239_legacy_cas_worker_identity;
 mod m20261208_000240_legacy_cas_reconciliation;
 mod m20261208_000241_legacy_cas_worker_shutdown;
+mod m20261208_000242_legacy_cas_credential_fence;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -251,6 +252,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000239_legacy_cas_worker_identity::Migration),
         Box::new(m20261208_000240_legacy_cas_reconciliation::Migration),
         Box::new(m20261208_000241_legacy_cas_worker_shutdown::Migration),
+        Box::new(m20261208_000242_legacy_cas_credential_fence::Migration),
     ]
 }
 

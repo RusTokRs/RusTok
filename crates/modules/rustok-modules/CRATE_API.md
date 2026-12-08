@@ -95,6 +95,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   replay is supported, replacement is forbidden. Evidence authentication
   and retention are external responsibilities. These methods do not
   independently prove process exit or revoke provider credentials.
+  `declare_legacy_credential_fence` records an exact drain/plan UUID and
+  non-secret manifest digest with planner UUID; `legacy_credential_fence_plan`
+  reads it. `attest_legacy_credential_fence` records a distinct evidence
+  digest, evidence UUID and attestor UUID against the exact manifest;
+  `legacy_credential_fence_evidence` reads the immutable receipt. Both
+  commands support exact replay only. Status exposes plan identity and
+  attestation presence separately from unresolved effects and workers.
+  The trusted offline caller retains and authenticates the package and
+  independently establishes provider/OS deny enforcement and generation
+  isolation. The API does not revoke credentials or verify live policy.
   Terminal responses settle exact attempt evidence; unresolved attempts
   block drain confirmation. Staging remains a separate namespace.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent

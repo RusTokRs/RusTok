@@ -146,6 +146,7 @@ mod tests {
         crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration.up(&manager).await.unwrap();
         crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration.up(&manager).await.unwrap();
         Migration.up(&manager).await.unwrap();
+        crate::migrations::m20261208_000242_legacy_cas_credential_fence::Migration.up(&manager).await.unwrap();
         db
     }
 
