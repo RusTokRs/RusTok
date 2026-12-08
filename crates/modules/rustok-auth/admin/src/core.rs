@@ -45,14 +45,14 @@ pub struct PasswordResetRequest {
     pub email: String,
 }
 
-pub(crate) struct PasswordResetConfirmation {
+pub(crate) struct PasswordConfirmationInput {
     pub tenant: String,
     pub token: String,
     pub password: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResetConfirmationError {
+pub(crate) enum PasswordConfirmationInputError {
     MissingRequiredFields,
     PasswordMismatch,
 }
@@ -444,22 +444,22 @@ pub(crate) fn confirmation_failure(error: rustok_auth_ui::model::AuthError) -> C
     }
 }
 
-pub(crate) fn prepare_password_reset_confirmation(
+pub(crate) fn prepare_password_confirmation(
     tenant: String,
     token: String,
     password: String,
     confirmation: String,
-) -> Result<PasswordResetConfirmation, ResetConfirmationError> {
+) -> Result<PasswordConfirmationInput, PasswordConfirmationInputError> {
     let (Some(tenant), Some(token)) = (optional_trimmed(tenant), optional_trimmed(token)) else {
-        return Err(ResetConfirmationError::MissingRequiredFields);
+        return Err(PasswordConfirmationInputError::MissingRequiredFields);
     };
     if password.is_empty() {
-        return Err(ResetConfirmationError::MissingRequiredFields);
+        return Err(PasswordConfirmationInputError::MissingRequiredFields);
     }
     if password != confirmation {
-        return Err(ResetConfirmationError::PasswordMismatch);
+        return Err(PasswordConfirmationInputError::PasswordMismatch);
     }
-    Ok(PasswordResetConfirmation {
+    Ok(PasswordConfirmationInput {
         tenant,
         token,
         password,
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn recovery_and_email_change_trim_metadata_without_changing_passwords() {
-        let reset = prepare_password_reset_confirmation(
+        let reset = prepare_password_confirmation(
             " demo ".into(),
             " receipt ".into(),
             " password ".into(),
@@ -857,13 +857,13 @@ mod tests {
         );
         assert_eq!(reset.password, " password ");
         assert!(matches!(
-            prepare_password_reset_confirmation(
+            prepare_password_confirmation(
                 "demo".into(),
                 "receipt".into(),
                 " password ".into(),
                 "password".into()
             ),
-            Err(ResetConfirmationError::PasswordMismatch)
+            Err(PasswordConfirmationInputError::PasswordMismatch)
         ));
         let change = prepare_email_change_request(" a@example.test ".into(), " password ".into())
             .expect("valid form");

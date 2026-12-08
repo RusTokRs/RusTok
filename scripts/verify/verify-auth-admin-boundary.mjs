@@ -107,6 +107,8 @@ const oauthUiPath = "crates/modules/rustok-auth/admin/src/ui/oauth_apps.rs";
 const loginUiPath = "crates/modules/rustok-auth/admin/src/ui/login.rs";
 const registerUiPath = "crates/modules/rustok-auth/admin/src/ui/register.rs";
 const resetUiPath = "crates/modules/rustok-auth/admin/src/ui/reset.rs";
+const acceptInviteUiPath = "crates/modules/rustok-auth/admin/src/ui/accept_invite.rs";
+const nextAcceptInvitePagePath = "apps/next-admin/src/app/accept-invite/page.tsx";
 const profileUiPath = "crates/modules/rustok-auth/admin/src/ui/profile.rs";
 const securityUiPath = "crates/modules/rustok-auth/admin/src/ui/security.rs";
 const authAdminUiPath = "crates/modules/rustok-auth/admin/src/ui/auth_admin.rs";
@@ -116,7 +118,7 @@ const planPath = "crates/modules/rustok-auth/docs/implementation-plan.md";
 const registryPath = "docs/modules/registry.md";
 const packagePath = "package.json";
 
-for (const filePath of [corePath, mutationPortPath, restContractPath, authConfigPath, keyringPath, recoveryPath, sessionsPath, oauthTenantIntegrityMigrationPath, oauthConsentModelPath, oauthAppServicePath, oauthTokenServicePath, serverAuthControllerPath, serverOauthControllerPath, serverUsersControllerPath, authProviderPath, userAdminProviderPath, lifecycleProviderPath, authLifecycleServicePath, boundPasswordResetPath, runtimeExtensionsPath, authGraphqlPath, oauthGraphqlPath, authGraphqlModPath, userGraphqlPath, transportPath, nativeTransportPath, uiPath, detailUiPath, oauthUiPath, loginUiPath, registerUiPath, resetUiPath, profileUiPath, securityUiPath, authAdminUiPath, modelPath, i18nPath, planPath, registryPath, packagePath]) {
+for (const filePath of [corePath, mutationPortPath, restContractPath, authConfigPath, keyringPath, recoveryPath, sessionsPath, oauthTenantIntegrityMigrationPath, oauthConsentModelPath, oauthAppServicePath, oauthTokenServicePath, serverAuthControllerPath, serverOauthControllerPath, serverUsersControllerPath, authProviderPath, userAdminProviderPath, lifecycleProviderPath, authLifecycleServicePath, boundPasswordResetPath, runtimeExtensionsPath, authGraphqlPath, oauthGraphqlPath, authGraphqlModPath, userGraphqlPath, transportPath, nativeTransportPath, uiPath, detailUiPath, oauthUiPath, loginUiPath, registerUiPath, resetUiPath, acceptInviteUiPath, nextAcceptInvitePagePath, profileUiPath, securityUiPath, authAdminUiPath, modelPath, i18nPath, planPath, registryPath, packagePath]) {
   assertExists(filePath);
 }
 assertNotExists(legacyOauthTokenMiddlewarePath);
@@ -155,6 +157,10 @@ const oauthUi = readRepo(oauthUiPath);
 const loginUi = readRepo(loginUiPath);
 const registerUi = readRepo(registerUiPath);
 const resetUi = readRepo(resetUiPath);
+const acceptInviteUi = readRepo(acceptInviteUiPath);
+assertNotContains(acceptInviteUi, ".sign_in(", `${acceptInviteUiPath}: accepting an invitation must not sign in`);
+assertContains(acceptInviteUi, "clear_finished_confirmation_link(", `${acceptInviteUiPath}: retire the matching URL after a terminal outcome`);
+assertContains(readRepo(nextAcceptInvitePagePath), "<AcceptInviteView", `${nextAcceptInvitePagePath}: mount the Auth-owned public invite view`);
 const profileUi = readRepo(profileUiPath);
 const securityUi = readRepo(securityUiPath);
 const authAdminUi = readRepo(authAdminUiPath);
@@ -491,7 +497,8 @@ for (const [filePath, source, helper] of [
   assertNotContains(source, ".trim()", `${filePath}: request normalization must remain core-owned`);
 }
 for (const [file, source, helpers] of [
-  [resetUiPath, resetUi, ["prepare_password_reset_link", "prepare_password_reset_confirmation"]],
+  [resetUiPath, resetUi, ["prepare_password_reset_link", "prepare_password_confirmation"]],
+  [acceptInviteUiPath, acceptInviteUi, ["prepare_password_confirmation", "confirmation_failure"]],
   [profileUiPath, profileUi, ["prepare_email_change_request", "prepare_email_change_confirmation"]],
 ]) {
   for (const helper of helpers) {

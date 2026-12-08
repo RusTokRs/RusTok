@@ -3,11 +3,13 @@ type LifecyclePayload = {
     | 'request-verification'
     | 'confirm-verification'
     | 'request-password-reset'
-    | 'confirm-password-reset';
+    | 'confirm-password-reset'
+    | 'accept-invite';
   tenantSlug: string;
   email?: string;
   token?: string;
   password?: string;
+  name?: string;
 };
 
 export class AuthConfirmationUnconfirmedError extends Error {
@@ -41,12 +43,13 @@ export class AuthConfirmationRejectedError extends Error {
 }
 
 async function postLifecycle(payload: LifecyclePayload): Promise<void> {
-  const confirmation = payload.action.startsWith('confirm-');
+  const confirmation =
+    payload.action.startsWith('confirm-') || payload.action === 'accept-invite';
   let response: Response;
   try {
     response = await fetch('/api/rustok/auth-lifecycle', {
       method: 'POST',
-      // Recovery and verification are public token/email operations, never
+      // These are public token/email operations, never
       // browser-session operations. Keep the origin without the token-bearing URL.
       credentials: 'omit',
       mode: 'same-origin',
@@ -151,4 +154,13 @@ export function confirmPasswordReset(
     token,
     password
   });
+}
+
+export function acceptInvite(
+  tenantSlug: string,
+  token: string,
+  password: string,
+  name?: string
+): Promise<void> {
+  return postLifecycle({ action: 'accept-invite', tenantSlug, token, password, name });
 }

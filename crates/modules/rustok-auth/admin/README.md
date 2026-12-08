@@ -71,6 +71,10 @@ shell audience. Route and transport authorization are unchanged.
   marking the account verified or replaying the token; the user can sign in or
   request another email. After an exact success Leptos may refresh only the
   unchanged unverified registration session in the same tenant.
+- Invitation acceptance uses the same public route and outcomes as Next
+  Admin. It requires a positive Auth owner receipt, never signs in or changes
+  the browser session, and keeps any verification step separate. Unusable
+  links and unconfirmed writes retire the local token and password drafts.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most

@@ -2,6 +2,42 @@
 /* eslint-disable */
 
 export type AppMessageKey =
+  | 'acceptInvite-acceptedNotice'
+  | 'acceptInvite.acceptedNotice'
+  | 'acceptInvite-confirmLabel'
+  | 'acceptInvite.confirmLabel'
+  | 'acceptInvite-errorMismatch'
+  | 'acceptInvite.errorMismatch'
+  | 'acceptInvite-errorRequired'
+  | 'acceptInvite.errorRequired'
+  | 'acceptInvite-goLogin'
+  | 'acceptInvite.goLogin'
+  | 'acceptInvite-missingToken'
+  | 'acceptInvite.missingToken'
+  | 'acceptInvite-nameLabel'
+  | 'acceptInvite.nameLabel'
+  | 'acceptInvite-passwordLabel'
+  | 'acceptInvite.passwordLabel'
+  | 'acceptInvite-rateLimited'
+  | 'acceptInvite.rateLimited'
+  | 'acceptInvite-rejected'
+  | 'acceptInvite.rejected'
+  | 'acceptInvite-submit'
+  | 'acceptInvite.submit'
+  | 'acceptInvite-submitting'
+  | 'acceptInvite.submitting'
+  | 'acceptInvite-subtitle'
+  | 'acceptInvite.subtitle'
+  | 'acceptInvite-tenantLabel'
+  | 'acceptInvite.tenantLabel'
+  | 'acceptInvite-title'
+  | 'acceptInvite.title'
+  | 'acceptInvite-tokenUnusable'
+  | 'acceptInvite.tokenUnusable'
+  | 'acceptInvite-unconfirmed'
+  | 'acceptInvite.unconfirmed'
+  | 'acceptInvite-verifyEmail'
+  | 'acceptInvite.verifyEmail'
   | 'app-brand-title'
   | 'app.brand.title'
   | 'app-command-goTo'
@@ -2838,6 +2874,42 @@ export type AppMessageKey =
   | 'users.toast.update.success';
 
 export interface AppMessageArgs {
+  'acceptInvite-acceptedNotice'?: Record<string, never>;
+  'acceptInvite.acceptedNotice'?: Record<string, never>;
+  'acceptInvite-confirmLabel'?: Record<string, never>;
+  'acceptInvite.confirmLabel'?: Record<string, never>;
+  'acceptInvite-errorMismatch'?: Record<string, never>;
+  'acceptInvite.errorMismatch'?: Record<string, never>;
+  'acceptInvite-errorRequired'?: Record<string, never>;
+  'acceptInvite.errorRequired'?: Record<string, never>;
+  'acceptInvite-goLogin'?: Record<string, never>;
+  'acceptInvite.goLogin'?: Record<string, never>;
+  'acceptInvite-missingToken'?: Record<string, never>;
+  'acceptInvite.missingToken'?: Record<string, never>;
+  'acceptInvite-nameLabel'?: Record<string, never>;
+  'acceptInvite.nameLabel'?: Record<string, never>;
+  'acceptInvite-passwordLabel'?: Record<string, never>;
+  'acceptInvite.passwordLabel'?: Record<string, never>;
+  'acceptInvite-rateLimited'?: Record<string, never>;
+  'acceptInvite.rateLimited'?: Record<string, never>;
+  'acceptInvite-rejected'?: Record<string, never>;
+  'acceptInvite.rejected'?: Record<string, never>;
+  'acceptInvite-submit'?: Record<string, never>;
+  'acceptInvite.submit'?: Record<string, never>;
+  'acceptInvite-submitting'?: Record<string, never>;
+  'acceptInvite.submitting'?: Record<string, never>;
+  'acceptInvite-subtitle'?: Record<string, never>;
+  'acceptInvite.subtitle'?: Record<string, never>;
+  'acceptInvite-tenantLabel'?: Record<string, never>;
+  'acceptInvite.tenantLabel'?: Record<string, never>;
+  'acceptInvite-title'?: Record<string, never>;
+  'acceptInvite.title'?: Record<string, never>;
+  'acceptInvite-tokenUnusable'?: Record<string, never>;
+  'acceptInvite.tokenUnusable'?: Record<string, never>;
+  'acceptInvite-unconfirmed'?: Record<string, never>;
+  'acceptInvite.unconfirmed'?: Record<string, never>;
+  'acceptInvite-verifyEmail'?: Record<string, never>;
+  'acceptInvite.verifyEmail'?: Record<string, never>;
   'app-brand-title'?: Record<string, never>;
   'app.brand.title'?: Record<string, never>;
   'app-command-goTo'?: Record<string, never>;
@@ -5675,6 +5747,42 @@ export interface AppMessageArgs {
 }
 
 export interface AppMessages {
+  'acceptInvite-acceptedNotice': Record<string, never>;
+  'acceptInvite.acceptedNotice': Record<string, never>;
+  'acceptInvite-confirmLabel': Record<string, never>;
+  'acceptInvite.confirmLabel': Record<string, never>;
+  'acceptInvite-errorMismatch': Record<string, never>;
+  'acceptInvite.errorMismatch': Record<string, never>;
+  'acceptInvite-errorRequired': Record<string, never>;
+  'acceptInvite.errorRequired': Record<string, never>;
+  'acceptInvite-goLogin': Record<string, never>;
+  'acceptInvite.goLogin': Record<string, never>;
+  'acceptInvite-missingToken': Record<string, never>;
+  'acceptInvite.missingToken': Record<string, never>;
+  'acceptInvite-nameLabel': Record<string, never>;
+  'acceptInvite.nameLabel': Record<string, never>;
+  'acceptInvite-passwordLabel': Record<string, never>;
+  'acceptInvite.passwordLabel': Record<string, never>;
+  'acceptInvite-rateLimited': Record<string, never>;
+  'acceptInvite.rateLimited': Record<string, never>;
+  'acceptInvite-rejected': Record<string, never>;
+  'acceptInvite.rejected': Record<string, never>;
+  'acceptInvite-submit': Record<string, never>;
+  'acceptInvite.submit': Record<string, never>;
+  'acceptInvite-submitting': Record<string, never>;
+  'acceptInvite.submitting': Record<string, never>;
+  'acceptInvite-subtitle': Record<string, never>;
+  'acceptInvite.subtitle': Record<string, never>;
+  'acceptInvite-tenantLabel': Record<string, never>;
+  'acceptInvite.tenantLabel': Record<string, never>;
+  'acceptInvite-title': Record<string, never>;
+  'acceptInvite.title': Record<string, never>;
+  'acceptInvite-tokenUnusable': Record<string, never>;
+  'acceptInvite.tokenUnusable': Record<string, never>;
+  'acceptInvite-unconfirmed': Record<string, never>;
+  'acceptInvite.unconfirmed': Record<string, never>;
+  'acceptInvite-verifyEmail': Record<string, never>;
+  'acceptInvite.verifyEmail': Record<string, never>;
   'app-brand-title': Record<string, never>;
   'app.brand.title': Record<string, never>;
   'app-command-goTo': Record<string, never>;

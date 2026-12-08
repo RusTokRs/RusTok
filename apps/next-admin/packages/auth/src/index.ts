@@ -1,3 +1,4 @@
+export { default as AcceptInviteView } from './auth/components/accept-invite-view';
 export { default as OAuthAppsPage } from './oauth-apps/page';
 export { default as ProfileViewPage } from './profile/components/profile-view-page';
 export { default as ResetPasswordView } from './auth/components/reset-password-view';

@@ -151,12 +151,12 @@ struct RestAcceptInviteResponse {
 }
 
 impl RestAcceptInviteResponse {
-    fn confirmed_email(self) -> Result<String, AuthError> {
+    fn require_accepted(self) -> Result<(), AuthError> {
         require_ok_status(&self.status)?;
         if self.email.trim().is_empty() {
             return Err(AuthError::Network);
         }
-        Ok(self.email)
+        Ok(())
     }
 }
 
@@ -420,16 +420,13 @@ pub async fn exchange_refresh_token_ssr(
     Ok((payload.user, payload.session, rotated, expiry))
 }
 
-/// Accept an admin-issued invite: creates the account with the
-/// chosen password and returns its email. Establishing the session
-/// is a normal sign-in afterwards, so cookie handling stays in one
-/// place for both transports.
+/// Accept an admin-issued invite without changing the browser session.
 pub async fn accept_invite(
     invite_token: String,
     password: String,
     name: Option<String>,
     tenant: String,
-) -> Result<String, AuthError> {
+) -> Result<(), AuthError> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::accept_invite_native(invite_token, password, name, tenant)
@@ -601,11 +598,11 @@ mod response_contract_tests {
         let decode = |raw: &str| {
             serde_json::from_str::<RestAcceptInviteResponse>(raw)
                 .expect("invite response")
-                .confirmed_email()
+                .require_accepted()
         };
         assert_eq!(
             decode(r#"{"status":"ok","email":"member@example.com"}"#),
-            Ok("member@example.com".to_owned())
+            Ok(())
         );
         assert_eq!(
             decode(r#"{"status":"pending","email":"member@example.com"}"#),

@@ -358,7 +358,7 @@ pub(super) async fn accept_invite_native(
     password: String,
     name: Option<String>,
     tenant: String,
-) -> Result<String, ServerFnError> {
+) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         let response: RestAcceptInviteResponse = auth_rest_post(
@@ -372,7 +372,7 @@ pub(super) async fn accept_invite_native(
             Some(tenant),
         )
         .await?;
-        response.confirmed_email().map_err(ServerFnError::new)
+        response.require_accepted().map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {

@@ -6,9 +6,8 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
 use crate::core::{
-    AuthFormInputError, ConfirmationFailure, ResetConfirmationError, confirmation_failure,
-    prepare_password_reset_confirmation, prepare_password_reset_link,
-    prepare_password_reset_request,
+    AuthFormInputError, ConfirmationFailure, PasswordConfirmationInputError, confirmation_failure,
+    prepare_password_confirmation, prepare_password_reset_link, prepare_password_reset_request,
 };
 use crate::i18n::t;
 use crate::transport;
@@ -108,18 +107,18 @@ where
         {
             return;
         }
-        let request = match prepare_password_reset_confirmation(
+        let request = match prepare_password_confirmation(
             tenant.get(),
             token.get(),
             password.get(),
             confirm_password.get(),
         ) {
             Ok(request) => request,
-            Err(ResetConfirmationError::MissingRequiredFields) => {
+            Err(PasswordConfirmationInputError::MissingRequiredFields) => {
                 set_form_state.set(FormState::with_form_error(confirm_required_msg.get_value()));
                 return;
             }
-            Err(ResetConfirmationError::PasswordMismatch) => {
+            Err(PasswordConfirmationInputError::PasswordMismatch) => {
                 set_form_state.set(FormState::with_form_error(mismatch_msg.get_value()));
                 return;
             }

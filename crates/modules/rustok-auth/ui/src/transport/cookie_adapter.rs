@@ -326,22 +326,20 @@ pub(super) async fn refresh_session_cookie(
     Ok((session, user))
 }
 
-/// Accept an admin-issued invite directly against the REST API.
-/// Returns the new account's email; the caller signs in with the
-/// password it just set to establish the cookie session.
+/// Accept an admin-issued invite without credentials or redirects.
 pub(super) async fn accept_invite_direct(
     invite_token: String,
     password: String,
     name: Option<String>,
     tenant: String,
-) -> Result<String, AuthError> {
+) -> Result<(), AuthError> {
     let payload: RestAcceptInviteResponse = post_public_auth(
         "/api/auth/invite/accept",
         &tenant,
         json!({ "token": invite_token, "password": password, "name": name }),
     )
     .await?;
-    payload.confirmed_email()
+    payload.require_accepted()
 }
 
 async fn post_public_auth<T: serde::de::DeserializeOwned>(

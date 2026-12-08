@@ -11,7 +11,8 @@ type LifecycleAction =
   | 'request-verification'
   | 'confirm-verification'
   | 'request-password-reset'
-  | 'confirm-password-reset';
+  | 'confirm-password-reset'
+  | 'accept-invite';
 
 type ParsedAction = {
   action: LifecycleAction;
@@ -65,6 +66,25 @@ function parseAction(value: unknown): ParsedAction | null {
         path: '/api/auth/reset/request',
         payload: { email }
       };
+    case 'accept-invite': {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (
+        (body.name !== undefined && typeof body.name !== 'string') ||
+        name.length > 1024 ||
+        !token ||
+        token.length > 8192 ||
+        !password ||
+        password.length > 1024
+      ) {
+        return null;
+      }
+      return {
+        action,
+        tenantSlug,
+        path: '/api/auth/invite/accept',
+        payload: { token, password, ...(name ? { name } : {}) }
+      };
+    }
     case 'confirm-password-reset':
       if (
         !token ||
@@ -122,17 +142,17 @@ export async function POST(request: Request): Promise<Response> {
     return json(400, { status: 'rejected', code: 'INVALID_REQUEST' });
   }
 
-  const confirmation = action.action.startsWith('confirm-');
-  const unconfirmed = (status: 502 | 503) =>
-    json(status, {
-      status: 'unconfirmed',
-      code: action.action === 'confirm-password-reset'
-        ? 'PASSWORD_RESET_UNCONFIRMED'
-        : 'EMAIL_VERIFICATION_UNCONFIRMED'
-    });
+  const confirmationCode =
+    action.action === 'accept-invite' ? 'INVITE_ACCEPTANCE_UNCONFIRMED' :
+    action.action === 'confirm-password-reset' ? 'PASSWORD_RESET_UNCONFIRMED' :
+    action.action === 'confirm-verification' ? 'EMAIL_VERIFICATION_UNCONFIRMED' :
+    null;
+  const confirmation = confirmationCode !== null;
+  const unconfirmed = (status: 502 | 503, code: NonNullable<typeof confirmationCode>) =>
+    json(status, { status: 'unconfirmed', code });
   const invalidAcknowledgement = () =>
     confirmation
-      ? unconfirmed(502)
+      ? unconfirmed(502, confirmationCode)
       : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
 
   let upstream: Response;
@@ -155,7 +175,7 @@ export async function POST(request: Request): Promise<Response> {
     });
   } catch {
     return confirmation
-      ? unconfirmed(503)
+      ? unconfirmed(503, confirmationCode)
       : json(503, { status: 'rejected', code: 'AUTH_SERVICE_UNAVAILABLE' });
   }
 
@@ -167,13 +187,13 @@ export async function POST(request: Request): Promise<Response> {
     upstream.status !== 200 &&
     (upstream.status < 400 || upstream.status >= 500 || interrupted)
   ) {
-    return unconfirmed(upstream.status >= 500 || interrupted ? 503 : 502);
+    return unconfirmed(upstream.status >= 500 || interrupted ? 503 : 502, confirmationCode);
   }
 
   if (upstream.status >= 400 && upstream.status <= 599) {
     return json(upstream.status, {
       status: 'rejected',
-      code: action.action.startsWith('confirm-')
+      code: confirmation
         ? 'TOKEN_REJECTED'
         : 'AUTH_REQUEST_REJECTED'
     });
@@ -191,7 +211,11 @@ export async function POST(request: Request): Promise<Response> {
     !upstreamBody ||
     typeof upstreamBody !== 'object' ||
     !('status' in upstreamBody) ||
-    upstreamBody.status !== 'ok'
+    upstreamBody.status !== 'ok' ||
+    (action.action === 'accept-invite' &&
+      (!('email' in upstreamBody) ||
+        typeof upstreamBody.email !== 'string' ||
+        !upstreamBody.email.trim()))
   ) {
     return invalidAcknowledgement();
   }

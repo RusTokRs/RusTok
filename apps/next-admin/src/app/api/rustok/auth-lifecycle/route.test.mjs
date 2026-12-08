@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import {
+  acceptInvite,
   confirmEmailVerification,
   confirmPasswordReset,
   AuthConfirmationRejectedError,
@@ -36,7 +37,7 @@ function lifecyclePost(fetch) {
 async function confirm(ownerResponse, operation = 'reset') {
   const calls = [];
   const post = lifecyclePost(async (url, init) => {
-    calls.push({ url, headers: new Headers(init.headers) });
+    calls.push({ url, headers: new Headers(init.headers), body: JSON.parse(init.body) });
     return ownerResponse();
   });
 
@@ -56,6 +57,8 @@ async function confirm(ownerResponse, operation = 'reset') {
   try {
     if (operation === 'verify') {
       await confirmEmailVerification('demo', 'synthetic-token');
+    } else if (operation === 'invite') {
+      await acceptInvite('demo', 'synthetic-token', 'synthetic-password', ' Invited Person ');
     } else {
       await confirmPasswordReset('demo', 'synthetic-token', 'synthetic-password');
     }
@@ -66,11 +69,12 @@ async function confirm(ownerResponse, operation = 'reset') {
   }
 
   assert.equal(calls.length, 1, 'not automatically replayed');
-  assert.equal(calls[0].url, api + '/api/auth/' + operation + '/confirm');
+  assert.equal(calls[0].url, api + '/api/auth/' +
+    (operation === 'invite' ? 'invite/accept' : operation + '/confirm'));
   assert.equal(calls[0].headers.get('cookie'), null);
   assert.equal(gateway.headers.get('cache-control'), 'no-store');
   assert.deepEqual(gateway.headers.getSetCookie(), []);
-  return { gateway, error };
+  return { gateway, error, calls };
 }
 
 test('a confirmed password reset does not modify the browser session', async () => {
@@ -202,5 +206,44 @@ test('verification confirms only an exact owner acknowledgement', async () => {
       status: 'unconfirmed',
       code: 'EMAIL_VERIFICATION_UNCONFIRMED'
     });
+  }
+});
+
+test('invite acceptance projects only a positive receipt, never credentials or role data', async () => {
+  const { gateway, error, calls } = await confirm(() => Response.json({
+    status: 'ok', email: 'invited@example.test', role: 'member'
+  }, {
+    headers: { 'set-cookie': 'owner-cookie=not-for-the-browser' }
+  }), 'invite');
+  assert.equal(error, undefined);
+  assert.equal(gateway.status, 200);
+  assert.deepEqual(await gateway.json(), { status: 'ok' });
+  assert.equal(calls[0].headers.get('authorization'), null);
+  assert.deepEqual(calls[0].body, {
+    token: 'synthetic-token', password: 'synthetic-password', name: 'Invited Person'
+  });
+});
+
+test('missing, incomplete or lost invite receipts do not confirm or replay acceptance', async () => {
+  for (const owner of [
+    () => Response.json({ status: 'ok' }),
+    () => Response.json({ status: 'ok', email: '  ' }),
+    () => Response.json({ status: 'ok', email: 'invited@example.test' }, { status: 202 }),
+    () => new Response(null, { status: 499 }),
+    () => { throw new TypeError('connection closed'); }
+  ]) {
+    const { gateway, error } = await confirm(owner, 'invite');
+    assert.ok(error instanceof AuthConfirmationUnconfirmedError);
+    assert.deepEqual(await gateway.json(), {
+      status: 'unconfirmed', code: 'INVITE_ACCEPTANCE_UNCONFIRMED'
+    });
+  }
+});
+
+test('an unusable invite is distinct from input or quota rejection', async () => {
+  for (const [status, reason] of [[401, 'unusable-token'], [422, 'input'], [429, 'rate-limited']]) {
+    const { error } = await confirm(() => new Response(null, { status }), 'invite');
+    assert.ok(error instanceof AuthConfirmationRejectedError);
+    assert.equal(error.reason, reason);
   }
 });
