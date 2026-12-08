@@ -114,6 +114,7 @@ sameSet(
     'event_dispatcher_routes_registered_handler_and_commits_projection',
     'concurrent_created_events_converge_without_lost_updates',
     'stale_owner_read_retries_after_newer_projection_on_postgres',
+    'stale_event_read_retries_after_unchanged_reconciliation_on_postgres',
     'approval_counts_once_and_update_events_preserve_the_count',
     'delete_before_create_stays_non_negative_and_replays_in_order',
     'missing_post_delivery_is_terminal_without_cross_tenant_effects',

@@ -99,7 +99,8 @@
       "approval_counts_once_and_update_events_preserve_the_count",
       "delete_before_create_stays_non_negative_and_replays_in_order",
       "missing_post_delivery_is_terminal_without_cross_tenant_effects",
-      "outbox_failure_rolls_back_counter_and_delivery_before_retry"
+      "outbox_failure_rolls_back_counter_and_delivery_before_retry",
+      "stale_event_read_retries_after_unchanged_reconciliation_on_postgres"
     ]
   },
   "restart_harness": {
