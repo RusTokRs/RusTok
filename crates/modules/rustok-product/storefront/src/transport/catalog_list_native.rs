@@ -109,9 +109,14 @@ async fn storefront_catalog_list_native(
         .with_pagination(page, crate::core::CATALOG_PER_PAGE)
         .with_currency_code(currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_catalog_list_input"))?;
+        let list_runtime = scope
+            .host
+            .shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()
+            .ok_or_else(rustok_product::ProductStorefrontCatalogListRuntime::missing_binding)
+            .map_err(native_server_adapter::map_product_port_error)?;
         let products = native_server_adapter::product_read_call(
             &scope,
-            native_server_adapter::product_read_port(&scope).list_filtered_published_products(
+            list_runtime.list_filtered_published_products(
                 native_server_adapter::product_read_context(
                     &scope,
                     requested_locale.clone(),

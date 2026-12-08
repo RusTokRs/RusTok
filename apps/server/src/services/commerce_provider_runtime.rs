@@ -431,7 +431,12 @@ pub fn attach_commerce_provider_registries(
         match runtime {
             Some(runtime) => {
                 server.shared_insert(runtime.clone());
-                host.with_shared_value(runtime)
+                let list =
+                    rustok_distribution::product_index::compose_product_storefront_catalog_list(
+                        &runtime,
+                    );
+                server.shared_insert(list.clone());
+                host.with_shared_value(runtime).with_shared_value(list)
             }
             None => host,
         }

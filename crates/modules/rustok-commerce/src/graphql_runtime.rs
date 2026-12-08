@@ -14,7 +14,9 @@ use rustok_fulfillment::{
 use rustok_order::OrderPostOrderCommandRuntime;
 use rustok_order::{OrderAdminCommandRuntime, OrderReadPort, in_process_order_read_port};
 use rustok_payment::providers::PaymentProviderRegistry;
-use rustok_product::{ProductCatalogCommandRuntime, ProductCatalogReadRuntime};
+use rustok_product::{
+    ProductCatalogCommandRuntime, ProductCatalogReadRuntime, ProductStorefrontCatalogListRuntime,
+};
 use sea_orm::DatabaseConnection;
 
 mod fulfillment_commands;
@@ -381,6 +383,7 @@ pub struct CommerceGraphqlRuntimeData {
     order_admin_command_runtime: OrderAdminCommandRuntime,
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
     product_catalog_read_runtime: ProductCatalogReadRuntime,
+    product_storefront_catalog_list_runtime: ProductStorefrontCatalogListRuntime,
     product_catalog_command_runtime: ProductCatalogCommandRuntime,
 }
 
@@ -436,6 +439,10 @@ impl CommerceGraphqlRuntimeData {
 
     pub fn product_catalog_read_runtime(&self) -> ProductCatalogReadRuntime {
         self.product_catalog_read_runtime.clone()
+    }
+
+    pub fn product_storefront_catalog_list_runtime(&self) -> &ProductStorefrontCatalogListRuntime {
+        &self.product_storefront_catalog_list_runtime
     }
 
     pub fn product_catalog_command_runtime(&self) -> ProductCatalogCommandRuntime {
@@ -519,6 +526,11 @@ pub fn attach_schema_data(
         product_catalog_read_runtime: inputs.shared_get::<ProductCatalogReadRuntime>().ok_or(
             CommerceGraphqlRuntimeError::MissingHostDependency("ProductCatalogReadRuntime"),
         )?,
+        product_storefront_catalog_list_runtime: inputs
+            .shared_get::<ProductStorefrontCatalogListRuntime>()
+            .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
+                "ProductStorefrontCatalogListRuntime",
+            ))?,
         product_catalog_command_runtime: inputs
             .shared_get::<ProductCatalogCommandRuntime>()
             .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(

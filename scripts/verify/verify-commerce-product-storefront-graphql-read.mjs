@@ -52,7 +52,6 @@ const contractsPorts = read("crates/modules/rustok-product/ports/src/ports.rs");
 for (const required of [
   "async fn list_filtered_published_products(",
   "LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION",
-  "CatalogService::list_published_products_with_query(",
   "async fn read_storefront_product_projection(",
   "READ_STOREFRONT_PRODUCT_PROJECTION_OPERATION",
   "async fn list_legacy_storefront_products(",
@@ -93,6 +92,19 @@ for (const forbidden of ["search", "category_id", "sort_by", "attribute_filters"
   );
 }
 
+const filteredOwner = resolverSlice(
+  read("crates/modules/rustok-product/src/ports/catalog_read.rs"),
+  "list_filtered_published_products",
+  "load_storefront_product_card_details",
+);
+for (const required of [
+  "CatalogService::list_published_products_in_brand_scope(",
+  "request.query",
+  "request.brand_id",
+]) {
+  requireText(filteredOwner, required, `filtered Product owner read must preserve ${required}`);
+}
+
 const ownerQueries = read("crates/modules/rustok-product/src/services/catalog/queries.rs");
 for (const required of [
   "list_legacy_storefront_products_with_locale_fallback(",
@@ -101,7 +113,7 @@ for (const required of [
   "product_channel_visibility_condition(",
   "Column::Vendor.eq(vendor)",
   "Column::ProductType.eq(product_type)",
-  "if let Some(search) = search",
+  "types::effective_product_title_search(search)",
   "product_title_search_condition(",
   "order_by_desc(entities::product::Column::PublishedAt)",
   "order_by_desc(entities::product::Column::CreatedAt)",

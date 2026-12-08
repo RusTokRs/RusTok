@@ -17,6 +17,7 @@ mod postgres_query_admission;
 mod postgres_query_result;
 mod postgres_query_sql;
 pub(crate) mod postgres_value_sql;
+mod query_graph;
 mod query_port;
 mod query_runtime;
 mod registry;
@@ -142,6 +143,7 @@ pub use postgres_query_result::{
     IndexNestedRelationProjection, IndexProjectedValue, IndexQueryItem, IndexQueryPage,
     IndexRelationIdentity, PostgresQueryDecodeError, PostgresQueryPageBuildError,
 };
+pub use query_graph::{DirectQueryPlan, DirectQueryTimeout};
 pub use query_port::{IndexQueryExecutionError, IndexQueryPort, PersistedSchemaReadinessFailure};
 pub use query_runtime::SharedIndexQueryRuntime;
 pub use registry::{

@@ -368,8 +368,6 @@ impl ProductCatalogQuery {
             require_module_enabled(ctx, "brand").await?;
         }
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data_opt::<RequestContext>();
         let requested_locale = locale
@@ -408,13 +406,16 @@ impl ProductCatalogQuery {
             Some(channel) => port_context.with_channel(channel),
             None => port_context,
         };
-        let product_read_runtime =
-            crate::graphql_runtime::product_catalog_read_runtime_for_current_graphql_scope(
-                db.clone(),
-                event_bus.clone(),
-            );
-        let products = product_read_runtime
-            .read_port()
+        let list_runtime = ctx.data_opt::<crate::graphql_runtime::CommerceGraphqlRuntimeData>()
+            .map(crate::graphql_runtime::CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime)
+            .ok_or_else(|| {
+                product_catalog_port_error(
+                    &port_context,
+                    rustok_product::ProductStorefrontCatalogListRuntime::missing_binding(),
+                    "storefront_product_catalog",
+                )
+            })?;
+        let products = list_runtime
             .list_filtered_published_products(
                 port_context.clone(),
                 rustok_product::FilteredPublishedProductsRequest {

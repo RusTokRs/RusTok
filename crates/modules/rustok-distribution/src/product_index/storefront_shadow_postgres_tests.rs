@@ -207,6 +207,20 @@ async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestRe
         "INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES ($1, $2, $3, 'card-price-sku')",
         vec![variant.into(), PRODUCT_A.into(), TENANT_ID.into()],
     )).await?;
+    let image = Uuid::from_u128(0x5913);
+    let media = Uuid::from_u128(0x5914);
+    let alt = Uuid::from_u128(0x5915);
+    database
+        .owner
+        .execute_unprepared(&format!(
+            r#"
+INSERT INTO product_images (id, product_id, media_id, position)
+VALUES ('{image}', '{PRODUCT_A}', '{media}', 1);
+INSERT INTO product_image_translations (id, image_id, locale, alt_text)
+VALUES ('{alt}', '{image}', 'en', 'Card photo');
+"#
+        ))
+        .await?;
     let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
     let pricing =
         rustok_pricing::in_process_product_pricing_port(database.owner.clone(), events.clone());
@@ -279,6 +293,8 @@ async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestRe
         );
     }
 
+    verify_product_card_sql_deadlines(database, &owner, executor).await?;
+
     let read = owner.read_port();
     let request = StorefrontProductCardDetailsRequest {
         product_ids: vec![PRODUCT_A, PRODUCT_A],
@@ -314,6 +330,185 @@ async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestRe
         foreign.code,
         "product.storefront_card_details_scope_changed"
     );
+    Ok(())
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+async fn verify_product_card_sql_deadlines(
+    database: &TestDatabase,
+    owner: &ProductCatalogReadRuntime,
+    executor: ProductStorefrontIndexShadowExecutor,
+) -> TestResult<()> {
+    use super::storefront_budgeted_execution::{
+        ProductStorefrontIndexBudgetedCardDetailsError, StorefrontBudgetedExecutionParams,
+    };
+    use rustok_api::PortErrorKind;
+    use sea_orm::TransactionTrait;
+
+    let query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?
+        .with_currency_code(Some("USD".to_owned()))?;
+    let authoritative = owner
+        .read_port()
+        .list_filtered_published_products(
+            port_context(),
+            rustok_product::FilteredPublishedProductsRequest {
+                brand_id: None,
+                locale: Some("fi".into()),
+                fallback_locale: Some("en".into()),
+                public_channel_slug: Some("online".into()),
+                query: query.clone(),
+            },
+        )
+        .await?;
+    let original = &authoritative.items[0];
+    assert_eq!(original.id, PRODUCT_A);
+    assert_eq!(
+        original
+            .primary_image
+            .as_ref()
+            .and_then(|image| image.alt_text.as_deref()),
+        Some("Card photo")
+    );
+    assert!(original.price_from.is_some());
+
+    let budget = ProductStorefrontIndexServingBudget::new(500, 500, 450, 100)?;
+    let budgeted = ProductStorefrontIndexBudgetedProjectionExecutor::new(executor);
+    let execute = || {
+        let context = port_context();
+        let decision = classify_product_storefront_index_serving_budget(
+            &context,
+            Some(budget),
+            ProductStorefrontIndexServingBudgetObservation {
+                remaining_ms: Some(4_500),
+                tag_hydration_available: true,
+                card_details_available: true,
+            },
+        );
+        budgeted.execute_after_owner(
+            authoritative.clone(),
+            StorefrontBudgetedExecutionParams {
+                context,
+                fallback_locale: "en".into(),
+                public_channel_slug: Some("online".into()),
+                public_channel_id: Some(CHANNEL_ID),
+                query: query.clone(),
+                decision,
+            },
+        )
+    };
+    let session =
+        || async {
+            let row = database.owner.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('statement_timeout') AS timeout, pg_backend_pid() AS pid",
+        )).await?.ok_or("missing Product pool session")?;
+            Ok::<_, Box<dyn Error + Send + Sync>>((
+                row.try_get::<String>("", "timeout")?,
+                row.try_get::<i32>("", "pid")?,
+            ))
+        };
+    let original_session = session().await?;
+    for table in [
+        "product_images",
+        "product_image_translations",
+        "product_variants",
+        "prices",
+    ] {
+        let blocker = database.source.begin().await?;
+        blocker
+            .execute_unprepared(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
+            .await?;
+        let qualified = format!("{}.{}", database.schema_name, table);
+        let waiting = || async {
+            let row = database
+                .control
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE pid = $1 AND relation = to_regclass($2) AND NOT granted
+                ) AS waiting",
+                    [original_session.1.into(), qualified.clone().into()],
+                ))
+                .await?
+                .ok_or("missing Product lock observer")?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<bool>("", "waiting")?)
+        };
+        let observed_sql = async {
+            while !waiting().await? {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (error, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::try_join!(
+                async {
+                    if table == "product_variants" {
+                        // Index freshness touches variants too. Probe Product
+                        // directly so Index cannot consume the blocker first.
+                        let result = owner
+                            .read_port()
+                            .load_storefront_product_card_details(
+                                port_context().with_deadline(Duration::from_millis(450)),
+                                rustok_product::StorefrontProductCardDetailsRequest {
+                                    product_ids: vec![PRODUCT_A],
+                                    fallback_locale: Some("en".into()),
+                                    public_channel_slug: "online".into(),
+                                    currency_code: Some("USD".into()),
+                                },
+                            )
+                            .await;
+                        return Ok::<_, Box<dyn Error + Send + Sync>>(
+                            result.expect_err("blocked variant lookup returned cards"),
+                        );
+                    }
+                    let result = execute().await?;
+                    assert_eq!(result.authoritative.total, authoritative.total);
+                    assert_eq!(
+                        result.authoritative.items[0].primary_image,
+                        original.primary_image
+                    );
+                    assert_eq!(
+                        result.authoritative.items[0].price_from,
+                        original.price_from
+                    );
+                    match result.card_details {
+                        Some(Err(ProductStorefrontIndexBudgetedCardDetailsError::Owner(error))) => {
+                            Ok(error)
+                        }
+                        outcome => Err(format!(
+                            "{table}: did not receive a Product SQL timeout: {outcome:?}"
+                        )
+                        .into()),
+                    }
+                },
+                observed_sql,
+            )
+        })
+        .await
+        .map_err(|_| format!("{table}: timed out waiting for Product to reach the SQL lock"))??;
+        assert_eq!(error.kind, PortErrorKind::Timeout, "{table}");
+        assert_eq!(
+            error.code, "product.storefront_card_details_sql_deadline",
+            "{table}"
+        );
+        assert!(
+            !waiting().await?,
+            "{table}: Product returned while SQL was still blocked"
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), session()).await??,
+            original_session
+        );
+        blocker.rollback().await?;
+        assert_eq!(execute().await?.card_parity, Some(Ok(())));
+    }
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "M7 card SQL: four blocked Product/Pricing statements stopped before caller timeout; owner cards and pooled session preserved"
+        );
+    }
     Ok(())
 }
 
@@ -2014,3 +2209,7 @@ fn latency_percentiles(samples: &mut [u128]) -> [u128; 3] {
     samples.sort_unstable();
     [50, 95, 99].map(|percentile| samples[(samples.len() * percentile).div_ceil(100) - 1])
 }
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+#[path = "storefront_lifecycle_evidence.rs"]
+mod lifecycle_evidence;

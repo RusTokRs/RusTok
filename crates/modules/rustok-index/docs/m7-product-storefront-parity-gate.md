@@ -5,7 +5,10 @@ Status: `local_evidence_passed_serving_admission_pending`.
 ## Current boundary
 
 Mounted Storefront remains owner-native through the typed Product catalog read port. No Index traffic
-switch is part of this state.
+switch is part of this state. The retained comparisons are for isolated test runs
+only; they are not a second storefront, a live shadow path, or a fallback.
+The planned Query Graph cutover must execute one root read per serving request.
+It starts with Product Direct and does not require a Product Index promotion.
 
 The Distribution shadow adapter and comparator are compiled under `cfg(test)`.
 The adapter now asks Product for its current structural category subtree and uses the
@@ -16,7 +19,7 @@ and Index on descendant, sibling, deleted and unknown categories and reparenting
 through a controlled Taxonomy provider. It passed on isolated PostgreSQL 16.13. A shared
 owner/Index snapshot and production serving admission are still open.
 Matching identities, count and next-page presence alone cannot establish complete
-card parity. Track the [category regression and full comparison](implementation-plan.md#first-change-under-the-current-decision)
+card parity. Track the [category regression and full comparison](implementation-plan.md#preparation-under-the-current-decision)
 before admitting a serving shape. Eligibility below refers to comparison.
 
 Current-key Storefront core, EAV, collation and materialized-freshness packets passed on isolated
@@ -251,6 +254,80 @@ The native Pricing collaborator reads on the Product connection; this run does
 not bound that SQL or imply a remote Pricing adapter. External Product still
 lacks the separate shadow tag/card enrichment capabilities. Production serving
 admission remains open.
+
+## Product media and native Pricing SQL deadlines
+
+The bounded post-page card read uses the remaining phase budget in its existing
+Product read-only snapshot. It re-arms transaction-local `statement_timeout`
+before visibility, media and media translations, variant lookup, and the
+native Pricing query on that same connection. A typed timeout rolls back
+without returning partial details. Ordinary Storefront catalog listing does
+not acquire this new phase budget.
+
+On 2026-12-08 the PostgreSQL 16.13 fixture, with native Pricing enabled, verified
+independent lock contention on the four media/price reads. Variant lookup was
+probed directly because the earlier Index freshness query also reads variants.
+For photos, translations, and actual prices, the budgeted comparison kept the
+already completed Product page with its original photo and price. In all four
+cases PostgreSQL stopped waiting before the blocker released, the pooled session
+restored its previous setting, and comparison recovered. The scoped Storefront
+suite passed 42 tests without skips.
+
+```sh
+: "${RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL:?set the disposable PostgreSQL URL}"
+export RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL
+cargo test --locked -p rustok-distribution --no-default-features \
+  --features mod-product,mod-pricing,mod-region --lib \
+  -- product_storefront_card_details_match_pricing_owner_for_channel_and_currency --nocapture
+```
+
+This qualifies the embedded Product and native Pricing paths locally, not
+an external Pricing transport or deployment admission.
+
+## One-product lifecycle: 20 ordered checkpoints
+
+The retained `storefront_twenty_steps_for_one_product` packet follows one
+synthetic Product ID from creation to archive against one isolated database.
+It records a checkpoint only after its assertions succeed.
+
+1. Create a draft with two translations, one variant and native USD pricing.
+2. Materialize the draft and verify neither public read exposes it.
+3. Publish and compare both pages and their counts.
+4. Retry publish without another revision, timestamp or Outbox row.
+5. Read the requested Finnish title and handle.
+6. Read the configured English fallback when Swedish is absent.
+7. Rename the Finnish translation and refuse the stale Index row.
+8. Apply only the fallback refresh; matching IDs/count must not pass card parity.
+9. Apply the requested locale and recover full card parity.
+10. Apply the same source mutation again and require a duplicate result.
+11. Refuse an edit using an old owner revision, without a new Outbox row.
+12. Change the variant SKU and price through Product and native Pricing.
+13. Read the primary photo from fixture data.
+14. Edit and read its localized alt text through the Product owner.
+15. Attach and hydrate a tag through native Taxonomy.
+16. Read a literal title search containing percent and underscore through Product only.
+17. Revoke channel visibility and require both public reads to hide the product.
+18. Explicitly clear the allowed-channel list, reconcile, and recover parity.
+19. Unpublish and verify the product is absent from page and total.
+20. Archive and verify the final Product and Index results agree.
+
+A bare `{}` metadata patch does not clear the previous channel scope; step 18
+sends an explicit empty `allowed_channel_slugs` list. The first complete run
+passed all 20 checkpoints on isolated PostgreSQL 16.13. The full Storefront
+suite then passed 43 tests per profile, including all 20 lifecycle checkpoints,
+on `C.UTF-8`, `fi_FI.UTF-8`, and `tr_TR.UTF-8`, without skips.
+This packet uses real Product commands, transactional Outbox persistence, native Pricing and
+Taxonomy, and the current Index source/mutation store. It controls refresh
+order directly instead of exercising live broker delivery; photo upload,
+physical deletion, and mounted deployment admission are not covered.
+
+```sh
+: "${RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL:?set the disposable PostgreSQL URL}"
+export RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL
+cargo test --locked -p rustok-distribution --no-default-features \
+  --features mod-product,mod-pricing,mod-region --lib \
+  -- storefront_twenty_steps_for_one_product --include-ignored --nocapture
+```
 
 ## Current Product key-4 promotion — isolated PostgreSQL packet passed
 

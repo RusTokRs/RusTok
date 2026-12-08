@@ -308,9 +308,13 @@ cost and deployment readiness require separate evidence.
 | Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) rejects linked paths. [Aggregate ordering](../src/application/aggregate_ordering.rs) rejects cursor continuation. A localized, price-sorted variant query needs all three issues resolved or a narrower admitted shape. |
 | Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
 
-### First change under the current decision
+### Preparation under the current decision
 
-- [ ] Add a Product/Distribution parity fixture with a parent, a child, a sibling,
+Do not change mounted routing in this batch. Keep parity runs on an isolated stand
+and keep their adapters out of the serving runtime. The following checks preserve
+the existing evidence for the first Direct Query Graph slice.
+
+- [x] Add a Product/Distribution parity fixture with a parent, a child, a sibling,
       deleted and unknown categories, and a product assigned only to the child.
       Request the parent. Assert inclusion, sibling exclusion, exact total, ordering,
       facets and an empty result for missing categories. Repeat after reparenting.
@@ -319,28 +323,37 @@ cost and deployment readiness require separate evidence.
       complete owner path. Never truncate IDs. Compare the entire
       [StorefrontProductList](../../rustok-product/ports/src/types.rs) including locale
       fallback, handles, tags, media, currency and price. Verify the separate facet result.
-- [ ] Record the owner consistency contract. The typed Product list now shares one
+- [x] Record the owner consistency contract. The typed Product list now shares one
       PostgreSQL read snapshot for count, fetch and native card details. The retained
       PostgreSQL packet covers concurrent publish, category move and channel revocation.
       The [embedded comparison witness](m7-product-storefront-parity-gate.md#cross-read-consistency-evidence-on-embedded-postgresql)
       classifies a concurrent Product/Index read as inconclusive. It does not give the
       mounted or distributed paths a shared snapshot or deployment proof.
-- [ ] Keep title search direct until the [localized comparison](m7-product-storefront-localized-query-architecture.md)
-      covers the current owner predicate. Test case folding, literal percent, underscore,
-      exclamation mark, backslash, multibyte text and maximum escaped length across locales.
-      Update the retained collation fixture and storefront guards against the owner query.
-      The current parity guard expects the obsolete raw wildcard pattern. Preserve generic
-      pattern matching for callers requesting it explicitly.
-- [ ] Restore the aggregate query verification run. At inspection,
-      `verify-index-query-contract.mjs` stopped in the drift confirmation guard because
-      it matched a single-line absence registry lookup now formatted across lines.
-      Verify the lookup and optional binding independently of whitespace, then rerun
-      the full guard chain and record any further failures.
+- [x] Keep title search owner-only. The [localized comparison](m7-product-storefront-localized-query-architecture.md)
+      is not the owner predicate: the retained collation packet shows locale-dependent
+      folding differences. The parity guard uses the escaped owner pattern, not the old
+      raw wildcard pattern. Preserve generic LIKE for callers requesting it explicitly.
+- [x] Restore the aggregate query verification run. The drift confirmation guard now
+      verifies the absence registry lookup and optional binding independently. The full
+      `verify-index-query-contract.mjs` chain passes; this is source verification, not
+      mounted or remote deployment evidence.
 
 Exit with a reproducible regression, corrected shadow result or explicit exclusion,
 and the mounted path still serving the owner. Retain the [M7 gates](m7-product-storefront-parity-gate.md).
 
 ### M7 after acceptance — select one catalog read
+
+The first serving contract preserves the complete typed Product list, including exact
+total and page metadata, localized title and handle, tags, primary image, and owner
+price/currency. The initial comparison scope is page 1 (at most 48 products), trusted
+tenant and channel, requested locale plus owner fallback, and the existing published
+or created timestamp order with the identity tiebreaker. Exclude brand, category,
+text and attribute predicates from the initial comparison scope, not from the Product
+contract. Keep those requests, channel-less reads and deeper valid offsets on Product.
+Use the selected Product provider over the same transport, retain the request deadline,
+and do not rebuild an embedded provider on external failure. Facets remain a separate
+Product read. No new public API, Index schema promotion, or Events transport change is
+needed for Direct.
 
 1. [ ] **Describe the operation.** Start with `list_filtered_published_products`,
    a trusted channel, published products, one requested locale plus fallback, existing
@@ -362,14 +375,21 @@ and the mounted path still serving the owner. Retain the [M7 gates](m7-product-s
 4. [ ] **Bind the real callers.** Distribution maps owner requests and responses.
    Compose through host runtime extensions. Check both [native lookup](../../rustok-product/storefront/src/transport/native_server_adapter.rs)
    and [GraphQL lookup](../../rustok-commerce/src/graphql_runtime.rs), including paths
-   that can reconstruct an in-process provider. Prove that a selected remote owner
-   cannot silently become a local one. Preserve remaining deadlines and trace scope.
+   that can reconstruct an in-process provider when the binding is missing. In the
+   routed operation require its selected host binding: a missing binding or external
+   provider error must not construct an embedded provider. Preserve remaining
+   deadlines and trace scope.
    Verify embedded and gRPC requests through their normal entry points.
-5. [ ] **Qualify one shape.** Move only the needed tested adapter logic into production
-   with the actual consumer. Budget the comparison separately, return the owner response
-   during observation, and distinguish concurrent source changes from semantic mismatches.
-   Require the [release evidence](#release-evidence-and-withdrawal) before switching.
-   Update the owner-native source guards when the mounted behavior actually changes.
+5. [ ] **Qualify one shape without dual serving.** Use the retained
+   [parity and lifecycle fixtures](m7-product-storefront-parity-gate.md) on an isolated
+   stand; keep the comparison budget separate and concurrent source changes distinct
+   from mismatches. A Direct binding must work with zero materialized sources and
+   make exactly one Product list call on success, empty result, denial, timeout and
+   unavailable-owner failure. Assert zero Index reads in those cases. Verify both
+   mounted callers and a selected remote owner. Replace the mounted route only after
+   the [release evidence](#release-evidence-and-withdrawal). Do not register a second
+   mounted read path, including a live shadow flag. An admitted non-Direct plan would
+   replace Direct for its scope and must not fall back after an execution error.
 
 | Condition | Expected decision |
 | --- | --- |
@@ -377,7 +397,7 @@ and the mounted path still serving the owner. Retain the [M7 gates](m7-product-s
 | Complete admitted replicated result has demonstrated benefit | Materialized for the qualified shape and topology |
 | Missing coverage, stale schema or unsupported shape before selection | Direct only if it satisfies the entire contract, otherwise typed unavailable or unsupported |
 | Missing authorization, disabled source or invalid scope | Apply owner denial or validation semantics across all plans |
-| Timeout, partial batch or lost evidence during execution | Fail the request according to the contract. Preserve the owner response during observation |
+| Timeout, partial batch or lost evidence during execution | Return the selected plan's typed error. Never execute a second root plan |
 | Incompatible continuation after policy, plan or schema change | Reject continuation and require restart |
 
 ### M8 after acceptance — preserve combinations and test other strategies
@@ -459,10 +479,11 @@ is deferred. A demonstration fixture can prove extensibility without enabling a 
       Expose bounded strategy, reason, mismatch and timeout metrics. Keep actor data,
       raw filters and tokens out of telemetry. Exercise withdrawal under load.
 - [ ] **Rollout.** Record owner, commit, profile, admitted shapes, freshness limits,
-      evidence and rollback trigger. Observe first, then enable only the proven scope.
-      Withdraw on policy mismatch, unexplained result drift or breached budgets.
-      Rehearse direct restoration, explicit rejection for unsupported shapes and cursor
-      restart. Retain data for recovery. Remove temporary comparison wiring at cutover.
+      evidence and rollback trigger. Qualify on an isolated stand, then enable only
+      the proven scope with one root plan per request. Withdraw on policy mismatch,
+      unexplained result drift or breached budgets. Rehearse direct restoration on
+      subsequent compatible requests, explicit rejection for unsupported shapes and
+      cursor restart. Retain data for recovery. Never mount comparison wiring.
 - [ ] **Verification per change.** Run scoped Index checks and tests, affected owner and
       Distribution checks with selected features, the architecture dependency guard,
       Index query and storefront guards, and targeted PostgreSQL/reference comparisons.
@@ -789,7 +810,7 @@ open.
 
 Entities: Product, ProductVariant, SalesChannel.
 
-Use the [first parity regression](#first-change-under-the-current-decision) and
+Use the [first parity regression](#preparation-under-the-current-decision) and
 [release evidence](#release-evidence-and-withdrawal) for the storefront checklist.
 
 - [x] Add one locale-required Product scalar schema and bounded PostgreSQL current-state source.
@@ -804,7 +825,9 @@ Use the [first parity regression](#first-change-under-the-current-decision) and
 - [ ] Add durable Product/ProductVariant-to-SalesChannel relations with owner revision semantics.
 - [ ] Support tenant, locale, status, projection, link filters, sorting, and cursor
       pagination across the complete Product/Variant/Channel slice.
-- [ ] Move one Storefront query to Index.
+- [ ] Move one Storefront list operation to Query Graph with Direct Product as its
+      sole serving plan, after acceptance and qualification. Do not separately move
+      Storefront to materialized Index.
 - [ ] Prove no source-module filtering fan-out.
 
 The current [Product schema promotion](m7-product-current-schema-promotion.md) uses

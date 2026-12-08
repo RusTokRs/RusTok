@@ -129,12 +129,21 @@ embedded provider when the selected remote provider fails.
 
 ## Migration and cutover
 
-Start at the filtered Product list. Compare candidate and owner reads under bounded
-observation while returning the owner result. Admit a specific shape and deployment
-only after parity, cost and recovery evidence. Withdraw admission to restore direct
-reads for compatible requests. Reject unsupported requests and incompatible cursors.
-Preserve existing data, replay checkpoints and published contracts. Retire temporary
-comparators at the owning cutover. Any destructive storage change needs its own review.
+Start at the filtered Product list. Move the serving operation to Query Graph once,
+with Direct delegating to the selected Product owner. Do not first cut over to a
+separate materialized storefront. For any serving request, execute exactly one root
+plan. Do not mirror live traffic, run a second root read for telemetry, race plans,
+or retry a failed plan with a different root. Bounded enrichment within the selected
+plan is not a second root read.
+
+Compare candidate and owner reads only in isolated test runs, never on mounted
+serving traffic. Admit a non-Direct plan for a specific shape and deployment only
+after parity, cost and recovery evidence. It replaces Direct for that scope; it does
+not run alongside it. Withdraw admission to restore Direct on subsequent compatible
+requests. Reject unsupported requests and incompatible cursors. Preserve existing
+data, replay checkpoints and published contracts. This is a serving boundary, not
+a direction to stop existing projection maintenance for other consumers. Any
+destructive storage change needs its own review.
 
 ## Alternatives considered
 

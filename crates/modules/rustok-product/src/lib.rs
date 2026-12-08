@@ -90,7 +90,8 @@ pub use ports::{
 pub use public_error::{ProductPublicError, map_product_public_error};
 pub use runtime::{
     ProductCatalogCommandProfile, ProductCatalogCommandRuntime, ProductCatalogReadProfile,
-    ProductCatalogReadRuntime,
+    ProductCatalogReadRuntime, ProductStorefrontCatalogListPort,
+    ProductStorefrontCatalogListRuntime,
 };
 pub use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, ProductStorefrontHttpReadPort,

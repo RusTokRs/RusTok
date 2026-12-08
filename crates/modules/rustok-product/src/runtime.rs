@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustok_api::PortError;
+use rustok_api::{PortContext, PortError};
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::events::TransactionalEventBus;
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
@@ -15,6 +15,45 @@ use crate::{
     ProductMediaMaintenancePort, ProductMediaReferencePolicy, ProductMediaReferencePort,
     ProductStorefrontHttpReadPort, ProductStorefrontTagReadPort, ProductVariantIdentityReadPort,
 };
+
+/// The mounted filtered list operation. Facets and other reads retain their existing
+/// owner ports; this binding does not replace or wrap the entire Product read runtime.
+#[async_trait::async_trait]
+pub trait ProductStorefrontCatalogListPort: Send + Sync {
+    async fn list_filtered_published_products(
+        &self,
+        context: PortContext,
+        request: crate::FilteredPublishedProductsRequest,
+    ) -> Result<crate::StorefrontProductList, PortError>;
+}
+
+#[derive(Clone)]
+pub struct ProductStorefrontCatalogListRuntime {
+    port: Arc<dyn ProductStorefrontCatalogListPort>,
+}
+
+impl ProductStorefrontCatalogListRuntime {
+    pub fn new(port: Arc<dyn ProductStorefrontCatalogListPort>) -> Self {
+        Self { port }
+    }
+
+    pub async fn list_filtered_published_products(
+        &self,
+        context: PortContext,
+        request: crate::FilteredPublishedProductsRequest,
+    ) -> Result<crate::StorefrontProductList, PortError> {
+        self.port
+            .list_filtered_published_products(context, request)
+            .await
+    }
+
+    pub fn missing_binding() -> PortError {
+        PortError::unavailable(
+            "product.storefront_catalog_list_binding_unavailable",
+            "the Product storefront catalog list binding is unavailable",
+        )
+    }
+}
 
 /// Host-selected execution profile for the Product catalog read boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
