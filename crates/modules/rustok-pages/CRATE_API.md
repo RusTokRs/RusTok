@@ -106,6 +106,11 @@ published-page permission checks as the metadata write apply. Assignment
 uses `patchPageMetadata` with the observed page version and no translations
 or channels; the write still checks the exact catalog entries transactionally.
 
+The management query `previewPageTemplateDocument(key, locale, document)`
+reads layout membership and shared-section bodies from the same exact-tenant,
+exact-locale database snapshot. It sanitizes the projection without saving
+the supplied body or changing a published artifact.
+
 `previewPageLayoutAssignment(pageId, key, locale, expectedVersion)`
 returns a static HTML comparison (or null when no Fly body is saved for the
 exact locale). It checks the same assignment authority plus Pages read
