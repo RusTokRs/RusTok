@@ -10,6 +10,13 @@
 **/.turbo
 **/.dart_tool
 **/build
+# The server image invokes these checked-in release tools, not generated builds.
+!scripts/build
+scripts/build/**
+!scripts/build/build-embedded-admin.sh
+!scripts/build/build-pages-inline-edit-deployment.sh
+!scripts/build/build-pages-inline-edit-server.sh
+!scripts/build/release-composition-input.sh
 **/coverage
 **/dist
 

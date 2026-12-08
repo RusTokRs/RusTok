@@ -210,7 +210,7 @@ for (const marker of [
   "rustup target add wasm32-unknown-unknown",
   'RUSTOK_WASM_BINDGEN_BIN="$wasm_bindgen"',
   'node "$client_builder"',
-  "--features pages-inline-edit-assets",
+  '--features "$server_features,pages-inline-edit-assets"',
   'test -s "$repo_root/target/site/assets/pages-inline-edit-bootstrap.js"',
   'test -s "$repo_root/target/site/assets/pages-inline-edit/rustok_storefront.js"',
   'test -s "$repo_root/target/site/assets/pages-inline-edit/rustok_storefront_bg.wasm"',

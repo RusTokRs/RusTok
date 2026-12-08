@@ -56,6 +56,10 @@ done
   exit 2
 }
 
+source "$repo_root/scripts/build/release-composition-input.sh"
+resolve_release_composition_input
+admin_features=$(release_composition_features admin)
+
 tool_root=$(mkdir -p "$tool_root" && cd "$tool_root" && pwd)
 target_dir=$(mkdir -p "$target_dir" && cd "$target_dir" && pwd)
 trunk="$tool_root/bin/trunk"
@@ -81,7 +85,7 @@ trunk_args=(
   build
   --release
   --no-default-features
-  --features hydrate,ui-blog
+  --features "$admin_features"
 )
 trunk_env=(env -u RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN)
 if [[ $pages_inline_edit_launch -eq 1 ]]; then
@@ -89,7 +93,7 @@ if [[ $pages_inline_edit_launch -eq 1 ]]; then
     build
     --release
     --no-default-features
-    --features hydrate,ui-blog,pages-inline-edit-launch
+    --features "$admin_features,pages-inline-edit-launch"
   )
   trunk_env=(env RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN=true)
 fi

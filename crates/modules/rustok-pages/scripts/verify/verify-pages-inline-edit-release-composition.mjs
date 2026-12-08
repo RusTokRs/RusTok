@@ -147,7 +147,7 @@ for (const marker of [
   'env -u RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN',
   'env RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN=true',
   "--no-default-features",
-  "--features hydrate,pages-inline-edit-launch",
+  '--features "$admin_features,pages-inline-edit-launch"',
   'TRUNK_BUILD_PUBLIC_URL="$public_url"',
   'TRUNK_BUILD_LOCKED="true"',
 ]) need(adminBuilder, marker, "embedded admin builder");
@@ -178,7 +178,7 @@ for (const marker of [
   'RUSTFLAGS="$client_rustflags"',
   'RUSTFLAGS="$server_rustflags"',
   "RUSTOK_WASM_BINDGEN_BIN",
-  "--features pages-inline-edit-assets",
+  '--features "$server_features,pages-inline-edit-assets"',
 ]) need(serverBuilder, marker, "authoring client/server builder");
 for (const marker of [
   "buildStorefrontWasmClient({",

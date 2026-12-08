@@ -29,3 +29,50 @@ for ui in rustok-blog-admin rustok-blog-storefront; do
   grep -q "^$ui v" <<< "$with"
 done
 echo 'Embedded Leptos: mod-blog selects both Blog UI packages'
+
+# Rehearse the same feature resolver the release builders use. Neither
+# snapshot changes the checkout or runtime state.
+repo_root=$PWD
+source "$repo_root/scripts/build/release-composition-input.sh"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+cat > "$scratch/without-blog.toml" <<'TOML'
+schema = 2
+[modules]
+forum = { crate = "rustok-forum" }
+TOML
+
+for variant in without-blog with-blog; do
+  if [[ "$variant" == with-blog ]]; then
+    export RUSTOK_MODULES_MANIFEST="$repo_root/modules.toml"
+  else
+    export RUSTOK_MODULES_MANIFEST="$scratch/without-blog.toml"
+  fi
+  resolve_release_composition_input
+  browser_features=$(release_composition_features admin)
+  server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
+  browser_graph=$(cargo tree --locked -p rustok-admin --target wasm32-unknown-unknown \
+    --no-default-features --features "$browser_features,pages-inline-edit-launch" --edges normal --prefix none)
+  server_graph=$(cargo tree --locked -p rustok-server \
+    --no-default-features --features "$server_features,pages-inline-edit-assets" --edges normal --prefix none)
+  if [[ "$variant" == with-blog ]]; then
+    grep -q '^rustok-blog-admin v' <<< "$browser_graph"
+    grep -q '^rustok-blog-admin v' <<< "$server_graph"
+    grep -q '^rustok-blog-storefront v' <<< "$server_graph"
+  else
+    if grep -q '^rustok-blog-admin v' <<< "$browser_graph" ||
+      grep -Eq '^rustok-blog-(admin|storefront) v' <<< "$server_graph"; then
+      echo "Release resolver restored Blog UI after uninstall" >&2
+      exit 1
+    fi
+  fi
+  # The Pages release surface stays selected regardless of Blog.
+  grep -q '^rustok-pages-admin v' <<< "$browser_graph"
+  echo "Release feature resolver: $variant verified for the embedded browser and server"
+done
+
+export RUSTOK_MODULES_MANIFEST="$scratch/missing.toml"
+if resolve_release_composition_input >/dev/null 2>&1; then
+  echo "Missing release snapshot unexpectedly fell back to the default" >&2
+  exit 1
+fi

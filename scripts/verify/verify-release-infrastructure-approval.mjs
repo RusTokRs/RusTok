@@ -25,6 +25,8 @@ const PROTECTED_PATHS = [
   "scripts/build/build-embedded-admin.sh",
   "scripts/build/build-pages-inline-edit-deployment.sh",
   "scripts/build/build-pages-inline-edit-server.sh",
+  "scripts/build/release-composition-input.sh",
+  "crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs",
   "scripts/release/verify-release-contract.mjs",
   "scripts/release/resolve-release-history.mjs",
   "scripts/release/migration-bootstrap.json",
@@ -143,6 +145,8 @@ function runSelfTest() {
   assert(PROTECTED_PATHS.includes("scripts/build/build-embedded-admin.sh"));
   assert(PROTECTED_PATHS.includes("scripts/build/build-pages-inline-edit-deployment.sh"));
   assert(PROTECTED_PATHS.includes("scripts/build/build-pages-inline-edit-server.sh"));
+  assert(PROTECTED_PATHS.includes("scripts/build/release-composition-input.sh"));
+  assert(PROTECTED_PATHS.includes("crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs"));
   assert(PROTECTED_PATHS.includes("apps/storefront/scripts/build-pages-inline-edit-client.mjs"));
   assert(PROTECTED_PATHS.includes("apps/storefront/scripts/build-wasm-client.mjs"));
   assert(PROTECTED_PATHS.includes("apps/server/Dockerfile.release"));

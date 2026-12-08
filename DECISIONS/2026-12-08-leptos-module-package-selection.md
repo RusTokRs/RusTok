@@ -71,6 +71,17 @@ pilot preserves other module selections; it is not evidence that every package
 can already be removed. Embedded admin assets must be generated before compiling
 the server that embeds them.
 
+The native embedded release scripts use the same staged
+`RUSTOK_MODULES_MANIFEST` for the admin browser build and server build. The
+release feature resolver validates that file and selects admin hydration plus
+`ui-blog` only for an installed Blog. The server build starts from the exact
+declared default feature list, selects it explicitly to prevent Cargo from
+restoring `mod-blog`, and preserves the other release surfaces. An absent
+explicit snapshot is an error; an unspecified snapshot uses the repository
+composition. The server Docker builder accepts a context-relative snapshot
+with its `RUSTOK_MODULES_MANIFEST` build argument. These build paths do not
+admit or activate a release.
+
 The currently serving manifest must continue to match the currently serving
 binary. A proposed incompatible manifest may be used for a build plan, but must
 not be switched into the active runtime by bypassing serving-registry validation.

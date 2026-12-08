@@ -51,6 +51,10 @@ done
   exit 2
 }
 
+source "$repo_root/scripts/build/release-composition-input.sh"
+resolve_release_composition_input
+server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
+
 tool_root=$(mkdir -p "$tool_root" && cd "$tool_root" && pwd)
 target_dir=$(mkdir -p "$target_dir" && cd "$target_dir" && pwd)
 client_builder="$repo_root/apps/storefront/scripts/build-pages-inline-edit-client.mjs"
@@ -95,7 +99,8 @@ cargo_args=(
   --locked
   -p rustok-server
   --bin rustok-server
-  --features pages-inline-edit-assets
+  --no-default-features
+  --features "$server_features,pages-inline-edit-assets"
 )
 if [[ "$profile" == "release" ]]; then
   cargo_args+=(--release)

@@ -30,6 +30,10 @@ The module registry generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
 when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
 no longer contribute to the generated registry for that build. This does not
 change which crates Cargo compiles; that still follows the Cargo feature graph.
+The embedded release builder also uses that snapshot to choose hydration
+features, so an excluded Blog page is not compiled into the browser bundle.
+When building admin and server together, the release wrapper gives both steps
+one staged copy of the snapshot.
 
 The embedded admin build passes its document mount (normally `/admin`) to
 the browser router as well as its asset pipeline. The standalone host keeps

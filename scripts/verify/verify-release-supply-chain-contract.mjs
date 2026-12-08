@@ -324,15 +324,31 @@ requireMarkers("scripts/build/build-embedded-admin.sh", [
   'env -u RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN',
   'env RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN=true',
   "--no-default-features",
-  "--features hydrate,ui-blog,pages-inline-edit-launch",
+  '--features "$admin_features,pages-inline-edit-launch"',
+  "release_composition_features admin",
   "embedded admin output contains a root-mounted asset URL",
 ]);
 forbidMarkers("scripts/build/build-embedded-admin.sh", ["cargo install trunk --locked", "|| true", "eval "]);
+
+requireMarkers(".dockerignore", [
+  "!scripts/build",
+  "!scripts/build/build-embedded-admin.sh",
+  "!scripts/build/build-pages-inline-edit-deployment.sh",
+  "!scripts/build/build-pages-inline-edit-server.sh",
+  "!scripts/build/release-composition-input.sh",
+]);
+requireMarkers("apps/server/Dockerfile", ["ARG RUSTOK_MODULES_MANIFEST=modules.toml"]);
+requireMarkers("scripts/build/release-composition-input.sh", [
+  "RUSTOK_MODULES_MANIFEST",
+  "cargo run --locked --quiet",
+  "rustok-release-composition",
+]);
 
 requireMarkers("scripts/build/build-pages-inline-edit-deployment.sh", [
   "set -euo pipefail",
   "build-embedded-admin.sh",
   "build-pages-inline-edit-server.sh",
+  'cp -- "$RUSTOK_MODULES_MANIFEST" "$composition_dir/modules.toml"',
   "--pages-inline-edit-launch",
   "--profile release",
   "RUSTOK_EMBEDDED_ADMIN_RUSTFLAGS",
@@ -356,7 +372,8 @@ requireMarkers("scripts/build/build-pages-inline-edit-server.sh", [
   'RUSTFLAGS="$client_rustflags"',
   'RUSTFLAGS="$server_rustflags"',
   "RUSTOK_WASM_BINDGEN_BIN",
-  "--features pages-inline-edit-assets",
+  '--features "$server_features,pages-inline-edit-assets"',
+  "release_composition_features server",
   "pages-inline-edit-bootstrap.js",
   "rustok_storefront.js",
   "rustok_storefront_bg.wasm",
