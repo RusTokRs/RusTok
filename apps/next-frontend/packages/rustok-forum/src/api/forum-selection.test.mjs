@@ -108,3 +108,60 @@ for (const [name, constant, resultKey] of [
     await assert.rejects(load({ token: 'signed', search: 'needle' }), /forum/);
   });
 }
+
+test('fetchStorefrontQuoteContent pins an exact target revision and locale', async () => {
+  const calls = [];
+  const selected = {
+    targetKind: 'reply',
+    targetId: 'reply',
+    revisionId: 7,
+    locale: 'en',
+    title: null,
+    contentPlainText: 'quoted',
+  };
+  const load = gateway(
+    'fetchStorefrontQuoteContent',
+    'STOREFRONT_QUOTE_CONTENT_QUERY',
+    async (request) => {
+      calls.push(request);
+      return { data: { forumQuoteContent: selected } };
+    },
+  );
+  const options = {
+    tenantId: 'tenant',
+    tenantSlug: 'shop',
+    token: 'signed',
+    targetKind: 'REPLY',
+    targetId: 'reply',
+    revisionId: 7,
+    locale: 'en',
+  };
+  assert.deepEqual(await load(options), selected);
+  assert.equal(calls[0].tenant, 'shop');
+  assert.equal(calls[0].token, 'signed');
+  assert.deepEqual(calls[0].variables, {
+    tenantId: 'tenant',
+    targetKind: 'REPLY',
+    targetId: 'reply',
+    revisionId: 7,
+    locale: 'en',
+  });
+  assert.match(calls[0].query, /forumQuoteContent\(/);
+  assert.match(calls[0].query, /\$targetKind: GqlForumQuoteTargetKind!/);
+  assert.match(calls[0].query, /\$revisionId: Int!/);
+  assert.match(calls[0].query, /revisionId: \$revisionId/);
+  assert.match(calls[0].query, /locale: \$locale/);
+});
+
+test('fetchStorefrontQuoteContent preserves GraphQL failures', async () => {
+  const load = gateway(
+    'fetchStorefrontQuoteContent',
+    'STOREFRONT_QUOTE_CONTENT_QUERY',
+    async () => ({ error: 'unavailable' }),
+  );
+  await assert.rejects(
+    load({ targetKind: 'TOPIC', targetId: 'topic', revisionId: 9, locale: 'en' }),
+    /forum quote content/,
+  );
+});
+

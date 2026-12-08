@@ -603,8 +603,10 @@ wrappers. Each one has an owner decision or a follow-up task in
   identify the public status at capture or a later transition admitting the latest localized
   snapshot. The shared historical quote read owner is source-wired with exact locale,
   current target/parent Read and audience checks, storefront channel scope, and no
-  current-body fallback. GraphQL, REST and Leptos Native Server adapters are source-wired;
-  mounted runtime verification and storefront UI consumption remain open.
+  current-body fallback. GraphQL, REST and Leptos Native Server adapters are source-wired.
+  The Next.js QuoteTooltip now verifies selected text against the exact published snapshot;
+  the Leptos storefront still has no quote-selection surface. Mounted runtime verification
+  remains open.
 - Attachment relations have a service but no transport or UI.
 - Widget list previews (`forum.topic_list`) run under owner read semantics, which
   `DECISIONS/2026-10-09-forum-widget-preview-owner-audience.md` chose deliberately: the candidate

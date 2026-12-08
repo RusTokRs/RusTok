@@ -98,10 +98,12 @@ and authorized moderated content. External audience facts are not a distributed 
 writes reuse the immutable publication admission helper. SQLite source regressions now cover exact snapshot admission, automatic
 content-revision copying of user/audience mentions and quote links, and unchanged
 mention-event counts. The GraphQL SDL test checks both quote-content fields.
-The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
-Native adapter authorization tests remain open. The SQLite lifecycle regression now
-covers archived-topic owner access versus an ordinary reader. Compilation and tests
-were not run.
+The Next.js QuoteTooltip now consumes the public GraphQL resolver and falls back to
+text-only when the exact snapshot is unavailable or does not contain the captured
+selection. The Leptos storefront exposes the same resolver API but has no quote-selection
+UI yet. The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
+Native adapter authorization tests remain open. The SQLite lifecycle regression covers
+archived-topic owner access versus an ordinary reader. Compilation and tests were not run.
 
 ## Notification recipient Read authority — 2026-12-08
 

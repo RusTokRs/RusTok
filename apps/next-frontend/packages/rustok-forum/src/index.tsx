@@ -8,6 +8,7 @@ export type {
   ForumReplyDetail,
   ForumMemberCard,
   ForumQuoteReference,
+  ForumQuoteContentPreview,
   CreateForumReplyWithQuotesInput,
   CreateForumTopicWithQuotesInput,
 } from './api/forum';
@@ -18,6 +19,7 @@ export {
   fetchStorefrontTopic,
   fetchStorefrontReplies,
   fetchForumMemberCards,
+  fetchStorefrontQuoteContent,
   markForumTopicRead,
   createForumReply,
   createForumTopic,
