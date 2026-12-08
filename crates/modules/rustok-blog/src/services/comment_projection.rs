@@ -1013,6 +1013,141 @@ mod tests {
             before
         );
     }
+
+    #[tokio::test]
+    async fn comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent() {
+        use crate::tests::hardening::{
+            create_draft_post, outbox_event_count, setup_hardening_schema,
+        };
+
+        let (db, bus) = setup_hardening_schema().await;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let first_created =
+            create_draft_post(&db, &bus, tenant_id, "reconcile-first").await;
+        let second_created =
+            create_draft_post(&db, &bus, tenant_id, "reconcile-second").await;
+        let foreign =
+            create_draft_post(&db, &bus, other_tenant, "reconcile-foreign").await;
+        let (first, second) = if first_created < second_created {
+            (first_created, second_created)
+        } else {
+            (second_created, first_created)
+        };
+
+        for (post_id, owner_tenant, stale_count) in [
+            (first, tenant_id, 11),
+            (second, tenant_id, 12),
+            (foreign, other_tenant, 13),
+        ] {
+            blog_post::Entity::update_many()
+                .col_expr(blog_post::Column::CommentCount, Expr::value(stale_count))
+                .filter(blog_post::Column::TenantId.eq(owner_tenant))
+                .filter(blog_post::Column::Id.eq(post_id))
+                .exec(&db)
+                .await
+                .expect("stale count fixture should be stored");
+        }
+
+        let before_first = blog_post::Entity::find_by_id(first)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post exists");
+        let (comments_port, comments_state) = test_comments_port();
+        comments_state.set_count(tenant_id, first, 2);
+        comments_state.set_count(tenant_id, second, 3);
+        comments_state.set_count(other_tenant, foreign, 99);
+        let before_reindex = outbox_event_count(&db, "index.reindex_requested").await;
+        let handler =
+            BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
+
+        let dry_run = handler
+            .reconcile_comment_counts(tenant_id, None, 1, true)
+            .await
+            .expect("dry run should read authoritative count");
+        assert_eq!(dry_run.scanned, 1);
+        assert_eq!(dry_run.would_change, 1);
+        assert_eq!(dry_run.updated, 0);
+        assert_eq!(dry_run.next_after_post_id, Some(first));
+        assert_eq!(
+            blog_post::Entity::find_by_id(first)
+                .one(&db)
+                .await
+                .expect("post read")
+                .expect("post exists")
+                .comment_count,
+            11,
+            "dry run must not write"
+        );
+        assert_eq!(
+            outbox_event_count(&db, "index.reindex_requested").await,
+            before_reindex
+        );
+
+        let first_page = handler
+            .reconcile_comment_counts(tenant_id, None, 1, false)
+            .await
+            .expect("first reconciliation page should commit");
+        assert_eq!(first_page.updated, 1);
+        assert_eq!(first_page.next_after_post_id, Some(first));
+        let after_first = blog_post::Entity::find_by_id(first)
+            .one(&db)
+            .await
+            .expect("post read")
+            .expect("post exists");
+        assert_eq!(after_first.comment_count, 2);
+        assert_eq!(after_first.version, before_first.version);
+        assert_eq!(after_first.updated_at, before_first.updated_at);
+
+        let second_page = handler
+            .reconcile_comment_counts(tenant_id, Some(first), 1, false)
+            .await
+            .expect("second reconciliation page should commit");
+        assert_eq!(second_page.updated, 1);
+        assert_eq!(second_page.next_after_post_id, Some(second));
+        assert_eq!(
+            blog_post::Entity::find_by_id(second)
+                .one(&db)
+                .await
+                .expect("post read")
+                .expect("post exists")
+                .comment_count,
+            3
+        );
+        assert_eq!(
+            blog_post::Entity::find_by_id(foreign)
+                .one(&db)
+                .await
+                .expect("foreign post read")
+                .expect("foreign post exists")
+                .comment_count,
+            13,
+            "a reconciliation page never crosses tenant scope"
+        );
+
+        let replay = handler
+            .reconcile_comment_counts(tenant_id, None, 100, false)
+            .await
+            .expect("a repeated reconciliation is safe");
+        assert_eq!(replay.scanned, 2);
+        assert_eq!(replay.would_change, 0);
+        assert_eq!(replay.updated, 0);
+        assert_eq!(
+            outbox_event_count(&db, "index.reindex_requested").await,
+            before_reindex + 2
+        );
+        assert!(
+            blog_comment_projection_delivery::Entity::find()
+                .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+                .all(&db)
+                .await
+                .expect("delivery ledger read")
+                .is_empty(),
+            "maintenance reconciliation must not invent event receipt identities"
+        );
+    }
+
 }
 
 
