@@ -387,8 +387,9 @@ async async fn source_metadata_matches<C: ConnectionTrait>(
               AND snapshot.snapshot_id = object.snapshot_id
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.source_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
-              AND snapshot.data_owner_id = {7} AND snapshot.namespace_instance_id = {8}
-              AND snapshot.request_digest = {9} AND snapshot.data_contract_digest = {10}
+              AND object.content_type = {7}
+              AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
+              AND snapshot.request_digest = {10} AND snapshot.data_contract_digest = {11}
               AND snapshot.status IN ('staging', 'ready')",
             vec![
                 backend.uuid_value(request.source_scope.tenant_id),
@@ -397,6 +398,7 @@ async async fn source_metadata_matches<C: ConnectionTrait>(
                 request.source_storage_key.to_owned().into(),
                 request.object.digest_sha256.clone().into(),
                 revision_value(request.object.size_bytes).map_err(storage_error)?,
+                request.object.content_type.clone().into(),
                 backend.uuid_value(request.source_scope.data_owner_id),
                 backend.uuid_value(request.source_scope.namespace_instance_id),
                 request.operation_request_digest.to_owned().into(),
@@ -409,8 +411,9 @@ async async fn source_metadata_matches<C: ConnectionTrait>(
               AND snapshot.snapshot_id = object.snapshot_id
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.snapshot_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
-              AND snapshot.data_owner_id = {7} AND snapshot.namespace_instance_id = {8}
-              AND snapshot.data_contract_digest = {9} AND snapshot.status = 'ready'",
+              AND object.content_type = {7}
+              AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
+              AND snapshot.data_contract_digest = {10} AND snapshot.status = 'ready'",
             vec![
                 backend.uuid_value(request.source_scope.tenant_id),
                 backend.uuid_value(request.snapshot_id),
@@ -418,6 +421,7 @@ async async fn source_metadata_matches<C: ConnectionTrait>(
                 request.source_storage_key.to_owned().into(),
                 request.object.digest_sha256.clone().into(),
                 revision_value(request.object.size_bytes).map_err(storage_error)?,
+                request.object.content_type.clone().into(),
                 backend.uuid_value(request.source_scope.data_owner_id),
                 backend.uuid_value(request.source_scope.namespace_instance_id),
                 request.source_scope.data_contract_digest.clone().into(),
