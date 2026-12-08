@@ -65,7 +65,7 @@ fn valid_bucket(bucket: &str) -> bool {
         && bucket.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b==b'-')
         && !bucket.starts_with("xn--") && !bucket.starts_with("sthree-")
         && !bucket.starts_with("amzn-s3-demo-")
-        && !["-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"].iter().any(|suffix| bucket.ends_with(suffix))
+        && !["-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"].iter().any(|suffix| bucket.ends_with(*suffix))
 }
 
 fn valid_region(region: &str) -> bool {
@@ -110,16 +110,19 @@ impl AwsStsGenerationPlan {
             "aws", account, self.role_id])).as_bytes()))
     }
 
-    fn session_policy(&self) -> String {
+    fn session_policy(&self) -> Result<String, StorageCredentialProviderError> {
+        let (account, _) = role_parts(&self.role_arn).ok_or(StorageCredentialProviderError)?;
         let resource = format!("arn:aws:s3:::{}/{}*", self.bucket, GENERATION_PREFIX);
-        canonical_json(&json!({
+        Ok(canonical_json(&json!({
             "Version": "2012-10-17",
             "Statement": [
                 {"Effect":"Allow","Action":OBJECT_ACTIONS,"Resource":resource},
                 {"Effect":"Deny","NotAction":OBJECT_ACTIONS,"Resource":"*"},
-                {"Effect":"Deny","Action":OBJECT_ACTIONS,"NotResource":resource}
+                {"Effect":"Deny","Action":OBJECT_ACTIONS,"NotResource":resource},
+                {"Effect":"Deny","Action":OBJECT_ACTIONS,"Resource":"*",
+                    "Condition":{"StringNotEquals":{"s3:ResourceAccount":account}}}
             ]
-        }))
+        })))
     }
 
     /// Domain-separated exact request digest; excludes only the digest field
@@ -134,7 +137,7 @@ impl AwsStsGenerationPlan {
             request.drain_id.to_string(), request.plan_id.to_string(), request.issuer_id.to_string(),
             identity, self.role_arn, self.issuer_role_id,
             digest(canonical_json(&self.trust_policy).as_bytes()),
-            self.bucket, self.region, GENERATION_PREFIX, SESSION_SECONDS, self.session_policy(),
+            self.bucket, self.region, GENERATION_PREFIX, SESSION_SECONDS, self.session_policy()?,
         ])).as_bytes()))
     }
 
@@ -358,7 +361,7 @@ impl StorageCredentialProvider for AwsProvider<'_> {
         self.plan.verify_issuer(&serde_json::from_slice(&issuer).map_err(|_| StorageCredentialProviderError)?)?;
         self.verify_role().await?;
         let session = format!("rustok-{}",request.issuance_id.simple());
-        let policy = self.plan.session_policy();
+        let policy = self.plan.session_policy()?;
         let started_at = Utc::now();
         let output = self.cli.call(self.bootstrap,&self.plan.region,&endpoint,
             &["sts","assume-role","--role-arn",&self.plan.role_arn,
@@ -455,14 +458,16 @@ mod tests {
     #[test]
     fn session_policy_has_explicit_denials_and_exact_prefix() {
         let plan = plan();
-        let policy: Value = serde_json::from_str(&plan.session_policy()).unwrap();
-        assert!(plan.session_policy().len()<=2048);
+        let policy: Value = serde_json::from_str(&plan.session_policy().unwrap()).unwrap();
+        assert!(plan.session_policy().unwrap().len()<=2048);
         let statements = policy["Statement"].as_array().unwrap();
         assert_eq!(statements[0]["Resource"],json!("arn:aws:s3:::generation-bucket/module-artifact/objects/platform/generations/*"));
         assert_eq!(statements[1]["NotAction"],json!(OBJECT_ACTIONS));
         assert_eq!(statements[1]["Effect"],"Deny");
         assert_eq!(statements[2]["NotResource"],statements[0]["Resource"]);
         assert_eq!(statements[2]["Effect"],"Deny");
+        assert_eq!(statements[3]["Effect"],"Deny");
+        assert_eq!(statements[3]["Condition"]["StringNotEquals"]["s3:ResourceAccount"], "123456789012");
     }
 
     fn response(plan: &AwsStsGenerationPlan, expiry: DateTime<Utc>) -> AssumeRoleResponse {

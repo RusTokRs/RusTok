@@ -4608,7 +4608,8 @@ SQLite regression sources authored, unrun; concrete provider adapter pending.
 
 Category: maintenance cutover. Dimensions: identity, external effects, authorization.
 The role ARN can be reused after deletion. Bind the immutable role ID and
-issuer ID, exact reviewed request and session policy; verify GetCallerIdentity,
+issuer ID, exact reviewed request and session policy including the S3 resource
+owner account (a bucket name alone is not sufficient); verify GetCallerIdentity,
 GetRole and the returned assumed-role ID/session ARN. Recheck role drift after
 the call, prohibit automatic retries and do not admit an unexpected or expired
 response. Treat failed readback as an unresolved issuance. Local readback does

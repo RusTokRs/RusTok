@@ -523,8 +523,9 @@ The separate request commitment binds operation IDs, both identities,
 exact role ARN, reviewed trust digest, bucket, region, fixed generation
 prefix, 900-second lifetime and canonical session policy. The policy
 allows only GetObject/PutObject/DeleteObject on that prefix and explicitly
-denies other actions and those actions on other resources (AWS
-GetCallerIdentity is an exception to ordinary permission evaluation).
+denies other actions and those actions on other resources or buckets
+outside the reviewed same-account owner (`s3:ResourceAccount`). AWS
+GetCallerIdentity is an exception to ordinary permission evaluation.
 The private adapter is reached through the owner broker; it makes a
 single AssumeRole call with AWS_MAX_ATTEMPTS=1, bounded output and
 redacted errors. No raw credentials are persisted or exposed in Debug.
