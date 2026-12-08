@@ -90,9 +90,11 @@ pub(super) struct LanguageLink {
 pub(super) fn build_language_links<'a>(
     enabled: impl IntoIterator<Item = &'a str>,
 ) -> Vec<LanguageLink> {
-    enabled
+    let mut seen = std::collections::HashSet::new();
+    let links: Vec<_> = enabled
         .into_iter()
         .filter_map(rustok_ui_i18n::normalize_locale_tag)
+        .filter(|locale| seen.insert(locale.clone()))
         .map(|locale| {
             let label = match locale.as_str() {
                 "en" => "English",
@@ -106,7 +108,8 @@ pub(super) fn build_language_links<'a>(
                 locale,
             }
         })
-        .collect()
+        .collect();
+    if links.len() > 1 { links } else { Vec::new() }
 }
 
 pub(super) fn storefront_root_for_locale(locale: &str) -> String {
@@ -142,6 +145,9 @@ mod tests {
                 .all(|link| link.locale != "fr")
         );
         assert!(build_language_links([]).is_empty());
+        assert!(build_language_links(["en"]).is_empty());
+        assert!(build_language_links(["fr", " FR ", "***"]).is_empty());
+        assert_eq!(build_language_links(["fr", "en", " FR "]).len(), 2);
     }
 
     #[test]

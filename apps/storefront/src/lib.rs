@@ -834,15 +834,25 @@ fn normalize_storefront_locale(raw: &str) -> Option<String> {
 fn resolve_storefront_locale(
     locale_path_prefix: Option<&str>,
     query_params: &std::collections::HashMap<String, String>,
+    policy: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> String {
-    locale_path_prefix
+    let preference = locale_path_prefix
         .and_then(normalize_storefront_locale)
         .or_else(|| {
             query_params
                 .get("lang")
                 .and_then(|value| normalize_storefront_locale(value))
-        })
-        .unwrap_or_else(|| DEFAULT_STOREFRONT_LOCALE.to_string())
+        });
+    if let Some(policy) = policy {
+        rustok_api::SiteLocaleAdmission::resolve(
+            Some(policy),
+            preference.as_deref(),
+            None,
+            DEFAULT_STOREFRONT_LOCALE,
+        )
+    } else {
+        preference.unwrap_or_else(|| DEFAULT_STOREFRONT_LOCALE.to_string())
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -949,21 +959,28 @@ fn with_blog_feed_routes(router: Router, runtime: &rustok_api::HostRuntimeContex
     router
         .route(
             "/blog/feed.xml",
-            get(move || {
+            get(move |admission: Option<Extension<rustok_api::SiteLocaleAdmission>>| {
                 let runtime = rss_runtime.clone();
                 async move {
-                    render_blog_feed_response(runtime, DEFAULT_STOREFRONT_LOCALE.to_string()).await
+                    let locale = resolve_storefront_locale(
+                        None,
+                        &std::collections::HashMap::new(),
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
+                    render_blog_feed_response(runtime, locale).await
                 }
             }),
         )
         .route(
             "/{locale}/blog/feed.xml",
-            get(move |Path(locale_prefix): Path<String>| {
+            get(move |Path(locale_prefix): Path<String>,
+                      admission: Option<Extension<rustok_api::SiteLocaleAdmission>>| {
                 let runtime = localized_rss_runtime.clone();
                 async move {
                     let locale = resolve_storefront_locale(
                         Some(locale_prefix.as_str()),
                         &std::collections::HashMap::new(),
+                        admission.as_ref().map(|Extension(policy)| policy),
                     );
                     render_blog_feed_response(runtime, locale).await
                 }
@@ -1021,11 +1038,15 @@ fn with_forum_routes(router: Router) -> Router {
                 |Path((locale_path_prefix, slug)): Path<(String, String)>,
                  original_uri: axum::extract::OriginalUri,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let effective_locale =
-                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
+                    let effective_locale = resolve_storefront_locale(
+                        Some(locale_path_prefix.as_str()),
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     forum_category_route::render_forum_category_route_response(
                         original_uri.0.path().to_string(),
@@ -1045,11 +1066,15 @@ fn with_forum_routes(router: Router) -> Router {
                 |Path((locale_path_prefix, short_id, slug)): Path<(String, String, String)>,
                  original_uri: axum::extract::OriginalUri,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let effective_locale =
-                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
+                    let effective_locale = resolve_storefront_locale(
+                        Some(locale_path_prefix.as_str()),
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     forum_topic_route::render_forum_topic_route_response(
                         original_uri.0.path().to_string(),
@@ -1083,10 +1108,15 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
             "/",
             get(
                 |nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale = resolve_storefront_locale(None, &params);
+                    let locale = resolve_storefront_locale(
+                        None,
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     render_shell_response(locale.as_str(), params, nonce).await
                 },
@@ -1097,11 +1127,15 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
             get(
                 |Path(locale_path_prefix): Path<String>,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale =
-                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
+                    let locale = resolve_storefront_locale(
+                        Some(locale_path_prefix.as_str()),
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     render_shell_response(locale.as_str(), params, nonce).await
                 },
@@ -1116,10 +1150,15 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                 |Path(route_segment): Path<String>,
                  headers: HeaderMap,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale = resolve_storefront_locale(None, &params);
+                    let locale = resolve_storefront_locale(
+                        None,
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     let if_none_match = headers
                         .get(IF_NONE_MATCH)
@@ -1142,11 +1181,15 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                 |Path((locale_path_prefix, route_segment)): Path<(String, String)>,
                  headers: HeaderMap,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale =
-                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
+                    let locale = resolve_storefront_locale(
+                        Some(locale_path_prefix.as_str()),
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     let if_none_match = headers
                         .get(IF_NONE_MATCH)
@@ -1168,10 +1211,15 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
             get(
                 |headers: HeaderMap,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale = resolve_storefront_locale(None, &params);
+                    let locale = resolve_storefront_locale(
+                        None,
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     let if_none_match = headers
                         .get(IF_NONE_MATCH)
@@ -1194,11 +1242,15 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                 |Path(locale_path_prefix): Path<String>,
                  headers: HeaderMap,
                  nonce: Option<Extension<CspNonce>>,
+                 admission: Option<Extension<rustok_api::SiteLocaleAdmission>>,
                  axum::extract::Query(params): axum::extract::Query<
                     std::collections::HashMap<String, String>,
                 >| async move {
-                    let locale =
-                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
+                    let locale = resolve_storefront_locale(
+                        Some(locale_path_prefix.as_str()),
+                        &params,
+                        admission.as_ref().map(|Extension(policy)| policy),
+                    );
                     let nonce = nonce.as_ref().map(|Extension(value)| value);
                     let if_none_match = headers
                         .get(IF_NONE_MATCH)
@@ -1266,7 +1318,7 @@ mod tests {
     fn resolves_locale_from_path_before_legacy_lang_query() {
         let params = HashMap::from([("lang".to_string(), "en".to_string())]);
 
-        let locale = resolve_storefront_locale(Some("ru"), &params);
+        let locale = resolve_storefront_locale(Some("ru"), &params, None);
 
         assert_eq!(locale, "ru");
     }
@@ -1275,7 +1327,7 @@ mod tests {
     fn resolves_locale_from_legacy_lang_query_when_path_is_absent() {
         let params = HashMap::from([("lang".to_string(), "ru-ru".to_string())]);
 
-        let locale = resolve_storefront_locale(None, &params);
+        let locale = resolve_storefront_locale(None, &params, None);
 
         assert_eq!(locale, "ru-RU");
     }
@@ -1284,9 +1336,33 @@ mod tests {
     fn falls_back_to_default_locale_for_invalid_values() {
         let params = HashMap::from([("lang".to_string(), "***".to_string())]);
 
-        let locale = resolve_storefront_locale(Some(""), &params);
+        let locale = resolve_storefront_locale(Some(""), &params, None);
 
         assert_eq!(locale, "en");
+    }
+
+    #[test]
+    fn sole_site_locale_applies_to_unprefixed_and_disabled_routes() {
+        let policy = rustok_api::SiteLocaleAdmission::new(["fr"], "fr".into());
+        let params = HashMap::from([("lang".into(), "ru".into())]);
+        assert_eq!(
+            resolve_storefront_locale(None, &HashMap::new(), Some(&policy)),
+            "fr"
+        );
+        assert_eq!(
+            resolve_storefront_locale(None, &params, Some(&policy)),
+            "fr"
+        );
+        assert_eq!(
+            resolve_storefront_locale(Some("en"), &params, Some(&policy)),
+            "fr"
+        );
+
+        let bilingual = rustok_api::SiteLocaleAdmission::new(["en", "fr"], "fr".into());
+        assert_eq!(
+            resolve_storefront_locale(Some("en"), &params, Some(&bilingual)),
+            "en"
+        );
     }
 
     #[test]

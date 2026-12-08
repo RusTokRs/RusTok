@@ -119,17 +119,23 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
         run: cargo build --locked -p rustok-server --bin rustok-server
 
+      - name: Provision disposable browser login
+        run: |
+          password="BrowserSmoke-$(openssl rand -hex 18)!9"
+          echo "::add-mask::$password"
+          echo "SUPERADMIN_EMAIL=browser-smoke@example.invalid" >> "$GITHUB_ENV"
+          echo "SUPERADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
+
       - name: Start monolith browser host
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
           DATABASE_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/${{ env.RUSTOK_BROWSER_DATABASE }}
           RUSTOK_ENV: browser-smoke
           RUSTOK_JWT_KEYRING_FILE: ${{ runner.temp }}/rustok-jwt/jwt.json
-          SUPERADMIN_EMAIL: browser-smoke@example.invalid
-          SUPERADMIN_PASSWORD: BrowserSmoke-2026!9Qv2Lm7Rx
           SUPERADMIN_TENANT_SLUG: default
           SUPERADMIN_TENANT_NAME: Browser Smoke
           RUSTOK_ARTIFACT_NODE_ID: 019dbfb8-66a1-b38b-0559-97cc78906258
+          RUST_BACKTRACE: "1"
           RUST_LOG: rustok_server=info,tower_http=warn
         run: |
           set -euo pipefail
@@ -152,6 +158,7 @@ jobs:
         env:
           RUSTOK_BROWSER_BASE_URL: http://127.0.0.1:5150
           RUSTOK_BROWSER_TENANT_SLUG: default
+          RUSTOK_BROWSER_MUTATIONS: "1"
         run: >-
           bash -c
           'cd apps/next-admin && npx --no-install playwright test --config playwright.rust-hosts.config.ts'
