@@ -89,6 +89,27 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Private artifact object storage identity
+
+Direct object uploads and staged upload chunks use create-only storage
+writes. A generated-key collision cannot overwrite existing bytes, and a
+failed/ambiguous put does not authorize compensating deletion. Cleanup after
+a confirmed successful put still follows the existing owner effect protocol.
+Ambiguous writes can leave orphan bytes for offline reconciliation rather
+than risk deleting another owner's object.
+
+Private-object GC now takes a read-committed owner transaction, requires
+the namespace root to exist, revalidates the candidate's owner, namespace
+and policy identity, and checks current live object references in addition
+to staging snapshot references before claiming deletion. This prevents a
+premature queue row from authorizing deletion of currently referenced bytes.
+The new regression test covers a deterministic generated-key collision and
+an injected premature GC intent. Tests and PostgreSQL concurrency have
+not been executed. This is not a permanent physical-key non-reuse ledger:
+other storage paths, old keys after deletion, independent retention holds
+and interrupted private-object deletes still require stronger fencing.
+Published digest-addressed CAS still has no generation-conditioned delete.
+
 ### Published CAS GC worker authority
 
 Migration m20261208_000228 introduces a permanent per-digest revision row.

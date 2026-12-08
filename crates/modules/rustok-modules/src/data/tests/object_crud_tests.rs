@@ -87,6 +87,79 @@ fn sandbox_object_delete_requires_revision_and_idempotency() {
     assert!(decode_object_data_capability_call(&call).is_err());
 }
 
+struct CollisionClock(chrono::DateTime<chrono::Utc>);
+
+impl crate::ControlPlaneClock for CollisionClock {
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        self.0
+    }
+}
+
+struct CollisionId(Uuid);
+
+impl crate::ControlPlaneIdGenerator for CollisionId {
+    fn new_id(&self) -> Uuid {
+        self.0
+    }
+}
+
+#[tokio::test]
+async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() {
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    for migration in ModulesModule.migrations() {
+        migration.up(&sea_orm_migration::SchemaManager::new(&database)).await.unwrap();
+    }
+    let scope = test_scope(Uuid::new_v4(), "sample_module");
+    setup_test_serving_namespace(&database, &scope).await;
+    let storage = StorageRuntime::in_memory();
+    let broker = SeaOrmArtifactDataObjectBroker::with_infrastructure(
+        database.clone(),
+        storage.clone(),
+        ExactArtifactDataAuthorizer { scope: scope.clone() },
+        ControlPlaneInfrastructure::new(
+            Arc::new(CollisionClock(chrono::Utc::now())),
+            Arc::new(CollisionId(Uuid::new_v4())),
+        ),
+    );
+    let upload = |name: &str, data: &'static [u8]| ArtifactDataObjectUpload {
+        name: name.into(),
+        content_type: "application/octet-stream".into(),
+        data: Bytes::from_static(data),
+        expected_revision: None,
+        idempotency_key: Uuid::new_v4(),
+    };
+    broker.put_object(&scope, upload("original", b"original")).await.unwrap();
+    assert!(broker.put_object(&scope, upload("collision", b"other")).await.is_err());
+    let original = broker.read_object(&scope, "original").await.unwrap().unwrap();
+    assert_eq!(original.data, Bytes::from_static(b"original"));
+    assert!(broker.get_object(&scope, "collision").await.unwrap().is_none());
+
+    // Inject a premature GC intent while the live object still exists.
+    let stored = find_artifact_data_object(&database, &scope, "original")
+        .await.unwrap().unwrap();
+    queue_artifact_data_object_gc_candidate(
+        &database, &ControlPlaneInfrastructure::default(), &scope, &stored.storage_key,
+    ).await.unwrap();
+    let now = chrono::Utc::now();
+    let policy = SnapshotArtifactDataObjectRetentionPolicy::new(
+        now,
+        HashMap::from([(stored.storage_key.clone(), ArtifactDataObjectRetentionRule {
+            delete_after: now,
+            legal_hold: false,
+            audit_hold: false,
+            rollback_hold: false,
+        })]),
+    );
+    let result = SeaOrmArtifactDataObjectGcService::new(database, storage)
+        .sweep_tenant(scope.tenant_id, 10, &policy).await.unwrap();
+    assert_eq!(result.deleted, 0);
+    assert_eq!(result.retained, 1);
+    assert_eq!(
+        broker.read_object(&scope, "original").await.unwrap().unwrap().data,
+        Bytes::from_static(b"original"),
+    );
+}
+
 #[tokio::test]
 async fn object_delete_is_revisioned_idempotent_and_queues_private_bytes() {
     let database = Database::connect("sqlite::memory:")

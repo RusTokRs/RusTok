@@ -199,20 +199,21 @@ where
         )
         .map_err(|error| ArtifactDataError::Storage(error.to_string()))?
         .to_string();
-        if let Err(error) = self
-            .storage
+        // A physical key is an immutable byte identity. Even an unlikely
+        // generated-key collision must not overwrite an existing object.
+        let mut options = self.storage.put_options(&requested.content_type);
+        options.mode = object_store::PutMode::Create;
+        self.storage
             .objects
             .put_opts(
                 &Path::from(generated_key.as_str()),
                 upload.data.clone().into(),
-                self.storage.put_options(&requested.content_type),
+                options,
             )
             .await
-        {
-            delete_uploaded_object_best_effort(&self.storage, &Path::from(generated_key.as_str()))
-                .await;
-            return Err(storage_error(error));
-        }
+            // A failed or ambiguous put does not prove that this attempt
+            // owns the key. Never compensate it with an unconditional delete.
+            .map_err(storage_error)?;
         let uploaded_path = generated_key;
         if upload.data.len() as u64 != requested.size_bytes {
             delete_uploaded_object_best_effort(&self.storage, &Path::from(uploaded_path.as_str()))

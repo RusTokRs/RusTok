@@ -343,12 +343,14 @@ impl SeaOrmArtifactDataObjectGcService {
         candidate: &ArtifactDataObjectGcCandidate,
         claimed_at: DateTime<Utc>,
     ) -> Result<Option<u64>, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, tenant_id).await?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
 
-        transaction
+        let namespace = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -363,6 +365,10 @@ impl SeaOrmArtifactDataObjectGcService {
             ))
             .await
             .map_err(storage_error)?;
+        if namespace.is_none() {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(None);
+        }
 
         let Some(candidate_row) = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -370,16 +376,23 @@ impl SeaOrmArtifactDataObjectGcService {
                 format!(
                     "SELECT state, revision, delete_started_at
                      FROM module_artifact_data_object_gc_candidates
-                     WHERE tenant_id = {} AND candidate_id = {} AND storage_key = {}{}",
+                     WHERE tenant_id = {} AND candidate_id = {} AND storage_key = {}
+                       AND data_owner_id = {} AND namespace_instance_id = {} AND policy_revision = {}{}",
                     backend.placeholder(1),
                     backend.placeholder(2),
                     backend.placeholder(3),
+                    backend.placeholder(4),
+                    backend.placeholder(5),
+                    backend.placeholder(6),
                     namespace_lock_clause(backend),
                 ),
                 vec![
                     backend.uuid_value(tenant_id),
                     backend.uuid_value(candidate.candidate_id),
                     candidate.storage_key.clone().into(),
+                    backend.uuid_value(candidate.scope.data_owner_id),
+                    backend.uuid_value(candidate.scope.namespace_instance_id),
+                    revision_value(candidate.scope.policy_revision)?,
                 ],
             ))
             .await
@@ -444,6 +457,30 @@ impl SeaOrmArtifactDataObjectGcService {
                     "unknown artifact data object GC candidate state `{other}`"
                 )));
             }
+        }
+
+        // A queue row is an intent, not proof of unreachability. Recheck
+        // live object metadata under the namespace fence before granting
+        // the external deletion authority, including on reclaimed claims.
+        let live_reference = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT 1 AS present FROM module_artifact_data_objects
+                     WHERE tenant_id = {} AND storage_key = {} LIMIT 1",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                ),
+                vec![
+                    backend.uuid_value(tenant_id),
+                    candidate.storage_key.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?;
+        if live_reference.is_some() {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(None);
         }
 
         let snapshot_reference = transaction
