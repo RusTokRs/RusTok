@@ -14613,7 +14613,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "chrono",
- "flex",
+ "flex-migrations",
  "hex",
  "hkdf",
  "hmac 0.13.0",

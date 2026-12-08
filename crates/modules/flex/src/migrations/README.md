@@ -10,7 +10,8 @@ This package does not select Flex's GraphQL, REST, translation runtime or
 field-definition services. It does not remove any historical migration from
 the global schema inventory. In particular Auth's user-field trigger still
 requires the shared generation table even when the optional Flex capability
-is not installed. Runtime dependencies of individual owners and exact
+is not installed. Auth now imports the schema package directly rather than linking the Flex
+runtime for its historical trigger. Runtime dependencies of other owners and exact
 selected-schema installation are separate concerns.
 
 ```shell
