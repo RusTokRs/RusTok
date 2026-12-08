@@ -22,8 +22,9 @@
 
 Default builds select Blog via `ui-blog`. An explicit build with default
 features off and only `ssr` omits the Blog UI crate; add `ui-blog` to restore
-it. Managed install/uninstall jobs do not yet select feature sets from their
-snapshots.
+it. Managed build plans select Blog from the target snapshot. Live native
+membership changes still require a candidate build and activation boundary;
+selecting compile features does not change the serving composition.
 
 The module registry generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
 when supplied, or workspace `modules.toml` for ordinary builds. Removed modules

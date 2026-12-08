@@ -292,7 +292,12 @@ impl ManifestManager {
         let cargo_target = (!manifest.build.target.trim().is_empty())
             .then(|| manifest.build.target.trim().to_string());
 
-        let mut cargo_features = Vec::new();
+        let cargo_no_default_features = cargo_package == "rustok-server";
+        let mut cargo_features = if cargo_no_default_features {
+            server_baseline_features(manifest)
+        } else {
+            Vec::new()
+        };
         if manifest.build.server.embed_admin {
             cargo_features.push("embed-admin".to_string());
         }
@@ -316,10 +321,11 @@ impl ManifestManager {
             command_parts.push("--target".to_string());
             command_parts.push(target.clone());
         }
-        if !cargo_features.is_empty() {
-            command_parts.push("--features".to_string());
-            command_parts.push(cargo_features.join(","));
-        }
+        rustok_build::execution::append_cargo_selection(
+            &mut command_parts,
+            cargo_no_default_features,
+            &cargo_features,
+        );
 
         let admin_build = admin_frontend_build_plan(manifest, &cargo_profile);
         let storefront_build =
@@ -330,6 +336,7 @@ impl ManifestManager {
             cargo_package,
             cargo_profile,
             cargo_target,
+            cargo_no_default_features,
             cargo_features,
             cargo_command: command_parts.join(" "),
             admin_build,

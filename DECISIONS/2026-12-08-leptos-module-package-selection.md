@@ -33,3 +33,15 @@ or a successful invocation of a generator with physical package exclusion.
 The current admin graph also reaches the Blog backend through the AI owner
 integration. The Blog UI boundary can be removed independently; it does not
 justify removing a backend crate still reached by a different selected module.
+
+The build plan persists explicit feature selections so executing a queued plan
+cannot silently reenable Blog through Cargo or Trunk defaults. Legacy persisted
+plans retain their previous defaults when these fields are missing. The interim
+pilot preserves other module selections; it is not evidence that every package
+can already be removed. Embedded admin assets must be generated before compiling
+the server that embeds them.
+
+The currently serving manifest must continue to match the currently serving
+binary. A proposed incompatible manifest may be used for a build plan, but must
+not be switched into the active runtime by bypassing serving-registry validation.
+Admission, compilation and atomic release activation are different boundaries.

@@ -177,6 +177,20 @@ While Taxonomy is running, it starts both storefronts against the same API and
 checks the Product identity, search form submission, and the zero-match catalog
 state in both. See the [browser verification record](../../crates/modules/rustok-product/docs/implementation-plan.md#mounted-storefront-browser-parity-2026-12-02).
 
+## Manifest-derived build plans
+
+The Blog pilot selects `mod-blog` for the native server and `ui-blog` for the
+Leptos surfaces from the target composition. Direct builds still use their
+checked-in default profile. The queued executor receives an explicit feature
+selection, generates the embedded admin bundle first, and serializes jobs that
+write to the same workspace. Removing Blog UI does not remove shared dependencies
+such as the Blog owner crate reached by the current AI integration.
+
+This selects build inputs; it is not a serving-composition switch. The runtime
+still verifies the active manifest against its own compiled registry. A button
+request that changes native registry membership needs a separate candidate
+build and activation transition, rather than weakening that verification.
+
 ## Production container configuration
 
 The production Docker image is fail-closed by default: it sets `RUSTOK_ENV=production`, `RUSTOK_CONFIG_DIR=/app/config`, and `RUSTOK_HTTPS=true`. Mount the operator-managed `production.yaml` at `/app/config/production.yaml` (or provide an equivalent config through the configured directory). Development and test configuration files are deliberately not copied into the production image. The configured `server.port` and `PORT`/`RUSTOK_PORT` overrides must be in `1..=65535`; port zero is rejected rather than binding an ephemeral port.

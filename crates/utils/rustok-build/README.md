@@ -15,6 +15,8 @@ head, deployment, activation, or rollback authority.
 - Deduplicate successful builds by the complete immutable execution identity, including selected artifact identity, compiled profile, and runtime mode, rather than module manifest alone.
 - Build and execute Cargo/Trunk command specifications independently of the server host.
 - Execute queued build plans through explicit build-event ports.
+- Carry explicit Cargo feature selections into Cargo and Trunk invocations.
+  Build managed embedded admin assets before compiling the server that embeds them.
 - Own bounded build-history and active-build reads so transports do not query
   build persistence entities directly.
 - Expose the read-only `BuildControl`/`SharedBuildControl` port and map
