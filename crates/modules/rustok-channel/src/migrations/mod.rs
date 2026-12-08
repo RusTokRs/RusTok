@@ -13,6 +13,7 @@ mod m20260730_000010_add_channel_index_revision;
 mod m20260731_000011_add_channel_index_tombstones;
 mod m20260807_000012_add_channel_index_identity_generation;
 mod m20261126_000013_channel_lifecycle_invariants;
+mod m20261208_000014_localize_channel_names;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -32,6 +33,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260731_000011_add_channel_index_tombstones::Migration),
         Box::new(m20260807_000012_add_channel_index_identity_generation::Migration),
         Box::new(m20261126_000013_channel_lifecycle_invariants::Migration),
+        Box::new(m20261208_000014_localize_channel_names::Migration),
     ]
 }
 

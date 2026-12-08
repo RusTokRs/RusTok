@@ -218,6 +218,11 @@ pub struct CreateResolutionPolicySetPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RenameResolutionPolicySetPayload {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CreateResolutionRulePayload {
     pub priority: i32,
     pub is_active: bool,

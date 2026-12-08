@@ -9,6 +9,7 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
+use rustok_api::{RuntimeLocale, TenantLocale, locale::resolve_by_locale_with_fallback};
 use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
@@ -33,6 +34,9 @@ use crate::entities::channel_resolution_policy_set::{
     self, ActiveModel as ChannelResolutionPolicySetActiveModel,
 };
 use crate::entities::channel_target::{self, ActiveModel as ChannelTargetActiveModel};
+use crate::entities::{
+    channel_resolution_policy_set_translation as policy_translation, channel_translation,
+};
 use crate::error::{ChannelError, ChannelResult};
 use crate::policy::{
     CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION, ChannelResolutionRuleDefinition, ResolutionAction,
@@ -91,6 +95,8 @@ pub struct SalesChannelIndexEventWriter(pub TransactionalEventBus);
 pub struct ChannelService {
     db: DatabaseConnection,
     index_events: Option<TransactionalEventBus>,
+    locale: Option<RuntimeLocale>,
+    name_fallback_locale: Option<TenantLocale>,
 }
 
 impl std::fmt::Debug for ChannelService {
@@ -106,6 +112,8 @@ impl ChannelService {
         Self {
             db,
             index_events: None,
+            locale: None,
+            name_fallback_locale: None,
         }
     }
 
@@ -116,7 +124,63 @@ impl ChannelService {
         Self {
             db,
             index_events: writer.map(|writer| writer.0),
+            locale: None,
+            name_fallback_locale: None,
         }
+    }
+
+    pub fn with_effective_locale(mut self, locale: RuntimeLocale) -> Self {
+        self.locale = Some(locale);
+        self
+    }
+
+    pub(crate) fn with_name_fallback_locale(mut self, locale: TenantLocale) -> Self {
+        self.name_fallback_locale = Some(locale);
+        self
+    }
+
+    async fn write_locale(
+        &self,
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> ChannelResult<RuntimeLocale> {
+        if let Some(locale) = &self.locale {
+            return Ok(locale.clone());
+        }
+        Ok(tenant_default_locale(db, tenant_id).await?.into())
+    }
+
+    async fn project_channel(
+        &self,
+        db: &impl ConnectionTrait,
+        model: channel::Model,
+    ) -> ChannelResult<ChannelResponse> {
+        let mut names = channel_names(
+            db,
+            model.tenant_id,
+            &[model.id],
+            self.locale.as_ref(),
+            self.name_fallback_locale.as_ref(),
+        )
+        .await?;
+        let name = names.remove(&model.id);
+        Ok(to_channel_response(model, name))
+    }
+
+    async fn project_policy_set(
+        &self,
+        model: channel_resolution_policy_set::Model,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        let mut names = policy_names(
+            &self.db,
+            model.tenant_id,
+            &[model.id],
+            self.locale.as_ref(),
+            self.name_fallback_locale.as_ref(),
+        )
+        .await?;
+        let name = names.remove(&model.id);
+        Ok(to_channel_resolution_policy_set_response(model, name))
     }
 
     /// Opt in only when the host selected the canonical Events writer and admitted
@@ -218,7 +282,6 @@ impl ChannelService {
                 id: Set(generate_id()),
                 tenant_id: Set(input.tenant_id),
                 slug: Set(slug.clone()),
-                name: Set(name.clone()),
                 is_active: Set(true),
                 is_default: Set(is_default),
                 settings: Set(settings.clone()),
@@ -229,10 +292,13 @@ impl ChannelService {
             let txn = self.db.begin().await?;
             match model.insert(&txn).await {
                 Ok(model) => {
+                    let locale = self.write_locale(&txn, model.tenant_id).await?;
+                    set_channel_name(&txn, model.tenant_id, model.id, &locale, name.clone())
+                        .await?;
                     self.publish_index_refresh(&txn, model.tenant_id, model.id, false)
                         .await?;
                     txn.commit().await?;
-                    return Ok(to_channel_response(model));
+                    return Ok(to_channel_response(model, Some(name)));
                 }
                 Err(error) if is_unique_violation(&error) => {
                     txn.rollback().await?;
@@ -282,17 +348,32 @@ impl ChannelService {
 
         let txn = self.db.begin().await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
-        let name = name.filter(|name| *name != channel.name);
+        let name_change = if let Some(name) = name {
+            let locale = self.write_locale(&txn, tenant_id).await?;
+            let current = channel_translation::Entity::find_by_id((
+                tenant_id,
+                channel_id,
+                locale.as_str().to_string(),
+            ))
+            .one(&txn)
+            .await?;
+            if current.is_some_and(|row| row.name == name) {
+                false
+            } else {
+                set_channel_name(&txn, tenant_id, channel_id, &locale, name).await?;
+                true
+            }
+        } else {
+            false
+        };
         let settings = settings.filter(|settings| *settings != channel.settings);
-        if name.is_none() && settings.is_none() {
+        if !name_change && settings.is_none() {
+            let response = self.project_channel(&txn, channel).await?;
             txn.commit().await?;
-            return Ok(to_channel_response(channel));
+            return Ok(response);
         }
 
         let mut active: channel::ActiveModel = channel.into();
-        if let Some(name) = name {
-            active.name = Set(name);
-        }
         if let Some(settings) = settings {
             active.settings = Set(settings);
         }
@@ -300,8 +381,9 @@ impl ChannelService {
         let updated = active.update(&txn).await?;
         self.publish_index_refresh(&txn, tenant_id, channel_id, false)
             .await?;
+        let response = self.project_channel(&txn, updated).await?;
         txn.commit().await?;
-        Ok(to_channel_response(updated))
+        Ok(response)
     }
 
     /// Activates or deactivates a channel.
@@ -321,8 +403,9 @@ impl ChannelService {
         let txn = self.db.begin().await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         if channel.is_active == is_active {
+            let response = self.project_channel(&txn, channel).await?;
             txn.commit().await?;
-            return Ok(to_channel_response(channel));
+            return Ok(response);
         }
 
         let now = chrono::Utc::now().into();
@@ -340,8 +423,9 @@ impl ChannelService {
                 .await?;
         }
 
+        let response = self.project_channel(&txn, updated).await?;
         txn.commit().await?;
-        Ok(to_channel_response(updated))
+        Ok(response)
     }
 
     /// Deletes a channel of the caller's tenant.
@@ -361,7 +445,7 @@ impl ChannelService {
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
         let was_default = channel.is_default;
-        let response = to_channel_response(channel);
+        let response = self.project_channel(&txn, channel).await?;
         let deleted = channel::Entity::delete_many()
             .filter(channel::Column::Id.eq(id))
             .filter(channel::Column::TenantId.eq(tenant_id))
@@ -396,7 +480,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        Ok(to_channel_response(model))
+        self.project_channel(&self.db, model).await
     }
 
     /// Proves that a channel belongs to the caller's tenant and returns its model.
@@ -428,7 +512,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        Ok(to_channel_response(model))
+        self.project_channel(&self.db, model).await
     }
 
     #[instrument(skip(self), fields(channel_id = %channel_id))]
@@ -463,7 +547,10 @@ impl ChannelService {
             .filter(channel::Column::Slug.eq(&slug))
             .one(&self.db)
             .await?;
-        Ok(model.map(to_channel_response))
+        match model {
+            Some(model) => Ok(Some(self.project_channel(&self.db, model).await?)),
+            None => Ok(None),
+        }
     }
 
     pub async fn get_channel_detail_by_slug(
@@ -563,7 +650,7 @@ impl ChannelService {
         let paginator = channel_catalog(tenant_id).paginate(&self.db, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
-        let items = models.into_iter().map(to_channel_response).collect();
+        let items = self.project_channels(tenant_id, models).await?;
         Ok((items, total))
     }
 
@@ -593,7 +680,30 @@ impl ChannelService {
             query.filter(channel::Column::IsActive.eq(true))
         };
         let models = query.all(&self.db).await?;
-        Ok(models.into_iter().map(to_channel_response).collect())
+        self.project_channels(tenant_id, models).await
+    }
+
+    async fn project_channels(
+        &self,
+        tenant_id: Uuid,
+        models: Vec<channel::Model>,
+    ) -> ChannelResult<Vec<ChannelResponse>> {
+        let ids: Vec<_> = models.iter().map(|model| model.id).collect();
+        let mut names = channel_names(
+            &self.db,
+            tenant_id,
+            &ids,
+            self.locale.as_ref(),
+            self.name_fallback_locale.as_ref(),
+        )
+        .await?;
+        Ok(models
+            .into_iter()
+            .map(|model| {
+                let name = names.remove(&model.id);
+                to_channel_response(model, name)
+            })
+            .collect())
     }
 
     pub async fn list_channel_details_page(
@@ -676,16 +786,29 @@ impl ChannelService {
             policy_models.push(model);
         }
         let policy_sets = self.build_policy_set_details(policy_models).await?;
-        let channel_options = channel_query
+        let option_rows = channel_query
             .select_only()
             .column(channel::Column::Id)
             .column(channel::Column::Slug)
-            .column(channel::Column::Name)
-            .into_tuple::<(Uuid, String, String)>()
+            .into_tuple::<(Uuid, String)>()
             .all(&self.db)
-            .await?
+            .await?;
+        let option_ids: Vec<_> = option_rows.iter().map(|(id, _)| *id).collect();
+        let mut names = channel_names(
+            &self.db,
+            tenant_id,
+            &option_ids,
+            self.locale.as_ref(),
+            self.name_fallback_locale.as_ref(),
+        )
+        .await?;
+        let channel_options = option_rows
             .into_iter()
-            .map(|(id, slug, name)| ChannelAdminOption { id, slug, name })
+            .map(|(id, slug)| ChannelAdminOption {
+                id,
+                name: names.remove(&id).unwrap_or_else(|| slug.clone()),
+                slug,
+            })
             .collect();
 
         Ok(ChannelAdminCatalog {
@@ -1194,17 +1317,7 @@ impl ChannelService {
                 "policy set slug must not exceed {CHANNEL_POLICY_SET_SLUG_MAX_CHARS} characters"
             )));
         }
-        let name = input.name.trim().to_string();
-        if name.is_empty() {
-            return Err(ChannelError::Validation(
-                "policy set name must not be empty".to_string(),
-            ));
-        }
-        if name.chars().count() > CHANNEL_NAME_MAX_CHARS {
-            return Err(ChannelError::Validation(format!(
-                "policy set name must not exceed {CHANNEL_NAME_MAX_CHARS} characters"
-            )));
-        }
+        let name = normalize_policy_set_name(&input.name)?;
 
         // Creating an already-active set and activating it must be one atomic
         // step: with two transactions a concurrent activation could leave the
@@ -1215,7 +1328,6 @@ impl ChannelService {
             id: Set(generate_id()),
             tenant_id: Set(input.tenant_id),
             slug: Set(slug.clone()),
-            name: Set(name),
             schema_version: Set(CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION),
             is_active: Set(false),
             created_at: Set(now),
@@ -1236,6 +1348,9 @@ impl ChannelService {
             }
         };
 
+        let locale = self.write_locale(&txn, inserted.tenant_id).await?;
+        set_policy_name(&txn, inserted.tenant_id, inserted.id, &locale, name).await?;
+
         if input.is_active
             && let Err(error) = self
                 .replace_active_policy_set_in_tx(&txn, inserted.tenant_id, inserted.id)
@@ -1247,6 +1362,48 @@ impl ChannelService {
 
         txn.commit().await?;
         self.get_resolution_policy_set(inserted.id).await
+    }
+
+    pub async fn rename_resolution_policy_set(
+        &self,
+        tenant_id: Uuid,
+        policy_set_id: Uuid,
+        name: &str,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        let name = normalize_policy_set_name(name)?;
+        let txn = self.db.begin().await?;
+        let query = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id));
+        let query = if txn.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        let model = query
+            .one(&txn)
+            .await?
+            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        let locale = self.write_locale(&txn, tenant_id).await?;
+        let exact = policy_translation::Entity::find_by_id((
+            tenant_id,
+            policy_set_id,
+            locale.as_str().to_string(),
+        ))
+        .one(&txn)
+        .await?;
+        if exact.is_some_and(|row| row.name == name) {
+            txn.commit().await?;
+            return Ok(to_channel_resolution_policy_set_response(model, Some(name)));
+        }
+        set_policy_name(&txn, tenant_id, policy_set_id, &locale, name.clone()).await?;
+        let mut active: channel_resolution_policy_set::ActiveModel = model.into();
+        active.updated_at = Set(chrono::Utc::now().into());
+        let updated = active.update(&txn).await?;
+        txn.commit().await?;
+        Ok(to_channel_resolution_policy_set_response(
+            updated,
+            Some(name),
+        ))
     }
 
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id, priority = input.priority))]
@@ -1601,7 +1758,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        Ok(to_channel_resolution_policy_set_response(model))
+        self.project_policy_set(model).await
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, policy_set_id = %policy_set_id))]
@@ -1618,7 +1775,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        Ok(to_channel_resolution_policy_set_response(model))
+        self.project_policy_set(model).await
     }
 
     async fn build_policy_set_details(
@@ -1646,12 +1803,28 @@ impl ChannelService {
             }
         }
 
+        let mut names = if let Some(first) = policy_sets.first() {
+            let ids: Vec<_> = policy_sets.iter().map(|model| model.id).collect();
+            policy_names(
+                &self.db,
+                first.tenant_id,
+                &ids,
+                self.locale.as_ref(),
+                self.name_fallback_locale.as_ref(),
+            )
+            .await?
+        } else {
+            HashMap::new()
+        };
         let items = policy_sets
             .into_iter()
             .map(|policy_set| {
                 let policy_set_id = policy_set.id;
                 ChannelResolutionPolicySetDetailResponse {
-                    policy_set: to_channel_resolution_policy_set_response(policy_set),
+                    policy_set: to_channel_resolution_policy_set_response(
+                        policy_set,
+                        names.remove(&policy_set_id),
+                    ),
                     rules: rules_by_set.remove(&policy_set_id).unwrap_or_default(),
                 }
             })
@@ -1729,7 +1902,6 @@ impl ChannelService {
                     id: rule.id,
                     policy_set_id: rule.policy_set_id,
                     policy_set_slug: policy_set.slug,
-                    policy_set_name: policy_set.name,
                     priority: rule.priority,
                     action_channel_id: rule.action_channel_id,
                     definition: serde_json::from_value::<ChannelResolutionRuleDefinition>(
@@ -1922,6 +2094,7 @@ impl ChannelService {
         }
 
         let channel_ids: Vec<Uuid> = channels.iter().map(|channel| channel.id).collect();
+        let channel_ids_for_names = channel_ids.clone();
         let targets = channel_target::Entity::find()
             .filter(channel_target::Column::ChannelId.is_in(channel_ids.clone()))
             .order_by_desc(channel_target::Column::IsPrimary)
@@ -1962,12 +2135,21 @@ impl ChannelService {
                 .push(to_channel_oauth_app_response(binding));
         }
 
+        let mut names = channel_names(
+            &self.db,
+            channels[0].tenant_id,
+            &channel_ids_for_names,
+            self.locale.as_ref(),
+            self.name_fallback_locale.as_ref(),
+        )
+        .await?;
+
         Ok(channels
             .into_iter()
             .map(|model| {
                 let id = model.id;
                 ChannelDetailResponse {
-                    channel: to_channel_response(model),
+                    channel: to_channel_response(model, names.remove(&id)),
                     targets: targets_by_channel.remove(&id).unwrap_or_default(),
                     module_bindings: modules_by_channel.remove(&id).unwrap_or_default(),
                     oauth_apps: oauth_apps_by_channel.remove(&id).unwrap_or_default(),
@@ -2064,12 +2246,163 @@ impl ChannelService {
     }
 }
 
-fn to_channel_response(model: channel::Model) -> ChannelResponse {
+async fn tenant_default_locale(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+) -> ChannelResult<TenantLocale> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT default_locale FROM tenants WHERE id = $1",
+            [tenant_id.into()],
+        ))
+        .await?
+        .ok_or_else(|| ChannelError::Validation("Channel tenant does not exist".to_string()))?;
+    let locale: String = row.try_get("", "default_locale")?;
+    TenantLocale::new(&locale).map_err(|error| ChannelError::Validation(error.to_string()))
+}
+
+async fn localized_names(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    requested: Option<&RuntimeLocale>,
+    fallback: Option<&TenantLocale>,
+    translations: Vec<(Uuid, String, String)>,
+) -> ChannelResult<HashMap<Uuid, String>> {
+    let mut by_owner: HashMap<Uuid, Vec<(String, String)>> = HashMap::new();
+    for (id, locale, value) in translations {
+        if let Ok(locale) = RuntimeLocale::new(&locale) {
+            by_owner
+                .entry(id)
+                .or_default()
+                .push((locale.into_inner(), value));
+        }
+    }
+    if by_owner.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let fallback = match fallback {
+        Some(locale) => locale.clone(),
+        None => tenant_default_locale(db, tenant_id).await?,
+    };
+    let requested = requested.map_or(fallback.as_str(), RuntimeLocale::as_str);
+    Ok(by_owner
+        .into_iter()
+        .filter_map(|(id, names)| {
+            resolve_by_locale_with_fallback(
+                &names,
+                requested,
+                Some(fallback.as_str()),
+                |(locale, _)| locale,
+            )
+            .item
+            .map(|(_, name)| (id, name.clone()))
+        })
+        .collect())
+}
+
+async fn channel_names(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+    requested: Option<&RuntimeLocale>,
+    fallback: Option<&TenantLocale>,
+) -> ChannelResult<HashMap<Uuid, String>> {
+    let mut translations = Vec::new();
+    for ids in ids.chunks(250) {
+        use channel_translation::Column;
+        translations.extend(
+            channel_translation::Entity::find()
+                .select_only()
+                .columns([Column::ChannelId, Column::Locale, Column::Name])
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::ChannelId.is_in(ids.iter().copied()))
+                .into_tuple::<(Uuid, String, String)>()
+                .all(db)
+                .await?,
+        );
+    }
+    localized_names(db, tenant_id, requested, fallback, translations).await
+}
+
+async fn policy_names(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+    requested: Option<&RuntimeLocale>,
+    fallback: Option<&TenantLocale>,
+) -> ChannelResult<HashMap<Uuid, String>> {
+    let mut translations = Vec::new();
+    for ids in ids.chunks(250) {
+        use policy_translation::Column;
+        translations.extend(
+            policy_translation::Entity::find()
+                .select_only()
+                .columns([Column::PolicySetId, Column::Locale, Column::Name])
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::PolicySetId.is_in(ids.iter().copied()))
+                .into_tuple::<(Uuid, String, String)>()
+                .all(db)
+                .await?,
+        );
+    }
+    localized_names(db, tenant_id, requested, fallback, translations).await
+}
+
+async fn set_channel_name(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    locale: &RuntimeLocale,
+    name: String,
+) -> ChannelResult<()> {
+    use channel_translation::Column;
+    channel_translation::Entity::insert(channel_translation::ActiveModel {
+        tenant_id: Set(tenant_id),
+        channel_id: Set(channel_id),
+        locale: Set(locale.as_str().to_string()),
+        name: Set(name),
+    })
+    .on_conflict(
+        OnConflict::columns([Column::TenantId, Column::ChannelId, Column::Locale])
+            .update_column(Column::Name)
+            .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await?;
+    Ok(())
+}
+
+async fn set_policy_name(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    policy_set_id: Uuid,
+    locale: &RuntimeLocale,
+    name: String,
+) -> ChannelResult<()> {
+    use policy_translation::Column;
+    policy_translation::Entity::insert(policy_translation::ActiveModel {
+        tenant_id: Set(tenant_id),
+        policy_set_id: Set(policy_set_id),
+        locale: Set(locale.as_str().to_string()),
+        name: Set(name),
+    })
+    .on_conflict(
+        OnConflict::columns([Column::TenantId, Column::PolicySetId, Column::Locale])
+            .update_column(Column::Name)
+            .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await?;
+    Ok(())
+}
+
+fn to_channel_response(model: channel::Model, name: Option<String>) -> ChannelResponse {
     ChannelResponse {
         id: model.id,
         tenant_id: model.tenant_id,
+        name: name.unwrap_or_else(|| model.slug.clone()),
         slug: model.slug,
-        name: model.name,
         is_active: model.is_active,
         is_default: model.is_default,
         status: crate::ChannelStatus::from_is_active(model.is_active),
@@ -2118,12 +2451,13 @@ fn to_channel_oauth_app_response(model: channel_oauth_app::Model) -> ChannelOaut
 
 fn to_channel_resolution_policy_set_response(
     model: channel_resolution_policy_set::Model,
+    name: Option<String>,
 ) -> ChannelResolutionPolicySetResponse {
     ChannelResolutionPolicySetResponse {
         id: model.id,
         tenant_id: model.tenant_id,
+        name: name.unwrap_or_else(|| model.slug.clone()),
         slug: model.slug,
-        name: model.name,
         schema_version: model.schema_version,
         is_active: model.is_active,
         created_at: model.created_at.into(),
@@ -2209,6 +2543,21 @@ fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serd
         )));
     }
     Ok(settings)
+}
+
+fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err(ChannelError::Validation(
+            "policy set name must not be empty".to_string(),
+        ));
+    }
+    if name.chars().count() > CHANNEL_NAME_MAX_CHARS {
+        return Err(ChannelError::Validation(format!(
+            "policy set name must not exceed {CHANNEL_NAME_MAX_CHARS} characters"
+        )));
+    }
+    Ok(name)
 }
 
 fn normalize_channel_name(raw: &str) -> ChannelResult<String> {
@@ -2531,7 +2880,7 @@ mod tests {
             .await
             .expect("a slug of exactly 100 characters must be accepted");
 
-        // `channels.name` is varchar(255) counted in characters, so a 200-char
+        // Channel translation names are varchar(255) counted in characters, so a 200-char
         // Cyrillic name (400 bytes) is valid and must not be rejected on byte
         // length alone.
         let multi_byte_name = "я".repeat(200);

@@ -812,9 +812,12 @@ async fn seed_owner_rows(db: &DatabaseConnection) -> TestResult<()> {
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_ID}');
 
-INSERT INTO channels (id, tenant_id, slug, name) VALUES
-    ('{ALPHA_CHANNEL_ID}', '{TENANT_ID}', 'alpha', 'Alpha'),
-    ('{BETA_CHANNEL_ID}', '{TENANT_ID}', 'beta', 'Beta');
+INSERT INTO channels (id, tenant_id, slug) VALUES
+    ('{ALPHA_CHANNEL_ID}', '{TENANT_ID}', 'alpha'),
+    ('{BETA_CHANNEL_ID}', '{TENANT_ID}', 'beta');
+INSERT INTO channel_translations (tenant_id, channel_id, locale, name) VALUES
+    ('{TENANT_ID}', '{ALPHA_CHANNEL_ID}', 'en', 'Alpha'),
+    ('{TENANT_ID}', '{BETA_CHANNEL_ID}', 'en', 'Beta');
 
 INSERT INTO products (id, tenant_id, metadata) VALUES
     ('{UNRESTRICTED_PRODUCT_ID}', '{TENANT_ID}', '{{}}'::jsonb),

@@ -191,6 +191,11 @@ pub struct CreateResolutionPolicySetRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameResolutionPolicySetRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateResolutionRuleRequest {
     pub priority: i32,
     pub is_active: bool,

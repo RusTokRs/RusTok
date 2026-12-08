@@ -8,7 +8,6 @@ pub struct Model {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub slug: String,
-    pub name: String,
     pub schema_version: i32,
     pub is_active: bool,
     pub created_at: DateTimeWithTimeZone,

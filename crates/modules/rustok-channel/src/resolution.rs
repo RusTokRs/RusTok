@@ -58,6 +58,9 @@ pub struct RequestFacts {
     pub host: Option<String>,
     pub oauth_app_id: Option<Uuid>,
     pub locale: Option<String>,
+    /// Tenant fallback captured with the request for stable localized cache values.
+    #[serde(default)]
+    pub name_fallback_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +105,26 @@ impl ChannelResolver {
     }
 
     pub async fn resolve(&self, facts: &RequestFacts) -> ChannelResult<ResolutionDecision> {
+        let service = match facts
+            .locale
+            .as_deref()
+            .and_then(|locale| rustok_api::RuntimeLocale::new(locale).ok())
+        {
+            Some(locale) => self.service.clone().with_effective_locale(locale),
+            None => self.service.clone(),
+        };
+        let service = match facts
+            .name_fallback_locale
+            .as_deref()
+            .and_then(|locale| rustok_api::TenantLocale::new(locale).ok())
+        {
+            Some(locale) => service.with_name_fallback_locale(locale),
+            None => service,
+        };
+        Self { service }.resolve_with_names(facts).await
+    }
+
+    async fn resolve_with_names(&self, facts: &RequestFacts) -> ChannelResult<ResolutionDecision> {
         let mut trace = Vec::new();
 
         if facts.tenant_id.is_nil() {

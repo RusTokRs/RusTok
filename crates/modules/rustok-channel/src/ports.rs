@@ -146,11 +146,15 @@ impl ChannelReadPort for crate::ChannelService {
         context.require_policy(PortCallPolicy::read())?;
         let budget = deadline_budget(&context);
         let tenant_id = parse_tenant_id(&context)?;
+        let service = match rustok_api::RuntimeLocale::new(&context.locale) {
+            Ok(locale) => self.clone().with_effective_locale(locale),
+            Err(_) => self.clone(),
+        };
         validate_channel_read_request(&request)?;
 
         let detail = match request.selector {
             ChannelReadSelector::Id(channel_id) => {
-                match within_deadline(budget, self.get_channel_detail(channel_id)).await {
+                match within_deadline(budget, service.get_channel_detail(channel_id)).await {
                     Ok(detail) if detail.channel.tenant_id == tenant_id => {
                         ensure_tenant_scope(tenant_id, &detail)?;
                         Some(detail)
@@ -161,17 +165,18 @@ impl ChannelReadPort for crate::ChannelService {
                 }
             }
             ChannelReadSelector::Slug(slug) => {
-                within_deadline(budget, self.get_channel_detail_by_slug(tenant_id, &slug)).await?
+                within_deadline(budget, service.get_channel_detail_by_slug(tenant_id, &slug))
+                    .await?
             }
             ChannelReadSelector::HostTargetValue(target_value) => {
                 within_deadline(
                     budget,
-                    self.get_channel_by_host_target_value(tenant_id, &target_value),
+                    service.get_channel_by_host_target_value(tenant_id, &target_value),
                 )
                 .await?
             }
             ChannelReadSelector::Default => {
-                within_deadline(budget, self.get_default_channel(tenant_id)).await?
+                within_deadline(budget, service.get_default_channel(tenant_id)).await?
             }
         };
 
@@ -192,11 +197,15 @@ impl ChannelReadPort for crate::ChannelService {
         context.require_policy(PortCallPolicy::read())?;
         let budget = deadline_budget(&context);
         let tenant_id = parse_tenant_id(&context)?;
+        let service = match rustok_api::RuntimeLocale::new(&context.locale) {
+            Ok(locale) => self.clone().with_effective_locale(locale),
+            Err(_) => self.clone(),
+        };
         crate::services::validate_channel_page(request.page, request.per_page)
             .map_err(|message| PortError::validation("channel.pagination_invalid", message))?;
         let (items, total) = within_deadline(
             budget,
-            self.list_channel_details_page(
+            service.list_channel_details_page(
                 tenant_id,
                 request.page,
                 request.per_page,

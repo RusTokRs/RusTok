@@ -53,7 +53,6 @@ pub(crate) async fn seed_pricing_channel(
         id: Set(id),
         tenant_id: Set(tenant_id),
         slug: Set(slug.into()),
-        name: Set(slug.into()),
         is_active: Set(true),
         is_default: Set(false),
         settings: Set(serde_json::json!({})),

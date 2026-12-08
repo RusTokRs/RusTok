@@ -1142,7 +1142,10 @@ async fn build_ws_connection_data(
         peer_ip,
         runtime_ctx.settings(),
         current_user.oauth_app_id(),
-        Some(locale.to_string()),
+        crate::middleware::channel::ChannelRequestLocales {
+            effective: Some(locale.to_string()),
+            fallback: Some(tenant_ctx.default_locale.clone()),
+        },
     )
     .map_err(|status| {
         if status == StatusCode::BAD_REQUEST {

@@ -10,6 +10,13 @@ use crate::model::{
     UpdateResolutionRulePayload,
 };
 
+pub(crate) fn policy_set_rename_payload(
+    name: &str,
+) -> Option<crate::model::RenameResolutionPolicySetPayload> {
+    rustok_ui_core::normalize_ui_text(name)
+        .map(|name| crate::model::RenameResolutionPolicySetPayload { name })
+}
+
 pub(crate) fn admin_bootstrap_request(
     channel_page: u32,
     policy_page: u32,

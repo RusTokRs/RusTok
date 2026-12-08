@@ -13,9 +13,10 @@
   execution evidence. See the [owner plan](docs/implementation-plan.md#selected-commerce-channel-reads-2026-10-30-source-work).
   This does not certify the pre-existing cache/routing flows or promote their readiness.
 
-- Channel and policy-set display names still live in base rows. Locale-attributed
-  storage and exact-locale/fallback projections are tracked in the
-  [owner plan](docs/implementation-plan.md#open-results).
+- Channel names can be authored in the admin's effective locale. The Translation
+  control-plane target and an admin review UI for legacy unknown-provenance copy
+  are not available yet. Legacy text is preserved by the migration.
+
 
 ## Purpose
 
@@ -100,6 +101,25 @@ It does not yet provide:
 - `rustok-distribution` consumes the neutral selection marker and Channel-owned live/tombstone/identity-generation table contracts to publish generic SalesChannel Index capabilities and Product-to-SalesChannel freshness composition; Index core and server remain Channel-agnostic.
 - Domain modules may gradually become channel-aware by reading channel context or channel bindings.
 - The Leptos admin UI lives in `crates/modules/rustok-channel/admin` and is mounted by `apps/admin` through manifest-driven wiring.
+
+## Localized names
+
+Channel and policy-set slugs are language-neutral identities. Display names are
+owned by the tenant-scoped `channel_translations` and
+`channel_resolution_policy_set_translations` tables. A create or rename writes
+one locale in the same transaction as the owner change; the other translations
+are unchanged. REST and native admin obtain that locale from the host, never
+the request body. Name reads try the requested locale, the tenant default, the
+platform fallback, then a deterministic available locale. If none are available
+the read displays the stable slug. Runtime never uses storage-only `und` as a
+locale fallback.
+
+Before the cutover, the legacy columns did not record language. The migration
+copies their text to `und` and removes the base columns. The existing
+locale-neutral Sales Channel Index projection can retain legacy text until an
+authored translation exists, without asserting a locale. Channel mutations still
+advance the Index revision and resolution generation through the owner row.
+The migration refuses a rollback that would discard authored translations.
 
 ## Catalog and policy ordering
 

@@ -9,7 +9,7 @@ channel-card-deleteHint = Вместе с каналом удаляются ег
 channel-card-id = ID
 channel-card-makeDefault = Сделать по умолчанию
 channel-card-nameLabel = Название канала
-channel-card-rename = Переименовать
+channel-card-rename = Изменить название на текущем языке
 channel-card-saveName = Сохранить название
 channel-card-select = Выбрать
 channel-card-selected = Выбрано
@@ -167,3 +167,7 @@ channel-pagination-previous = Назад
 channel-pagination-next = Далее
 channel-pagination-policies = Страницы наборов правил
 channel-pagination-channels = Страницы каналов
+
+channel-policies-rename = Сохранить название на текущем языке
+channel-policies-renameRequired = Введите название набора правил.
+channel-policies-renamed = Название набора правил сохранено.

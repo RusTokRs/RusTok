@@ -9,7 +9,7 @@ channel-card-deleteHint = This also removes its targets, module bindings, app bi
 channel-card-id = ID
 channel-card-makeDefault = Make Default
 channel-card-nameLabel = Channel name
-channel-card-rename = Rename
+channel-card-rename = Edit name in current language
 channel-card-saveName = Save name
 channel-card-select = Select
 channel-card-selected = Selected
@@ -167,3 +167,7 @@ channel-pagination-previous = Previous
 channel-pagination-next = Next
 channel-pagination-policies = Policy set pages
 channel-pagination-channels = Channel pages
+
+channel-policies-rename = Save name in current language
+channel-policies-renameRequired = Enter a policy set name.
+channel-policies-renamed = Policy set name saved.

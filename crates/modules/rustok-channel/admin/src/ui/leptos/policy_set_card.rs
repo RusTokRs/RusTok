@@ -327,6 +327,51 @@ pub(super) fn PolicySetCard(
         });
     };
 
+    let rename_name = RwSignal::new(policy_set.policy_set.name.clone());
+    let rename_label = t(
+        ui_locale.as_deref(),
+        "channel.policies.rename",
+        "Save name in current language",
+    );
+    let rename_empty = t(
+        ui_locale.as_deref(),
+        "channel.policies.renameRequired",
+        "Enter a policy set name.",
+    );
+    let rename_feedback = t(
+        ui_locale.as_deref(),
+        "channel.policies.renamed",
+        "Policy set name saved.",
+    );
+    let rename_ctx = StoredValue::new((
+        token.clone(),
+        tenant.clone(),
+        policy_set.policy_set.id.clone(),
+        rename_empty,
+        rename_feedback,
+    ));
+    let on_rename = move |ev: SubmitEvent| {
+        ev.prevent_default();
+        let (token, tenant, id, required, saved) = rename_ctx.get_value();
+        let Some(payload) = crate::core::policy_set_rename_payload(&rename_name.get_untracked())
+        else {
+            set_error.set(Some(required));
+            return;
+        };
+        set_error.set(None);
+        set_feedback.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match transport::rename_resolution_policy_set(token, tenant, &id, &payload).await {
+                Ok(_) => {
+                    set_feedback.set(Some(saved));
+                    set_refresh_nonce.update(|nonce| *nonce += 1);
+                }
+                Err(error) => set_error.set(Some(error.to_string())),
+            }
+            busy.set(false);
+        });
+    };
     view! {
         <section class="space-y-4 rounded-xl border border-border bg-background p-4">
             <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -388,6 +433,15 @@ pub(super) fn PolicySetCard(
                     </Button>
                 </Show>
             </div>
+
+            <form class="flex flex-wrap items-end gap-2" on:submit=on_rename>
+                <Input
+                    aria_label=rename_label.clone()
+                    value=rename_name.read_only()
+                    set_value=rename_name.write_only()
+                />
+                <Button r#type="submit" disabled=move || busy.get()>{rename_label}</Button>
+            </form>
 
             {if policy_rules.is_empty() {
                 view! {

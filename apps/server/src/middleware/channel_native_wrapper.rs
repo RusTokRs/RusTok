@@ -13,7 +13,8 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 mod base;
 
 pub(crate) use base::{
-    artifact_channel_request, build_request_facts_for_context, resolve_durable_channel_context,
+    ChannelRequestLocales, artifact_channel_request, build_request_facts_for_context,
+    resolve_durable_channel_context,
 };
 
 // Server functions share the wildcard `/api/fn/{*fn_name}` route, so the host has to classify
@@ -33,6 +34,7 @@ const NATIVE_CHANNEL_MUTATION_PATHS: &[&str] = &[
     "/api/fn/channel/bind-oauth-app",
     "/api/fn/channel/delete-oauth-app-binding",
     "/api/fn/channel/create-resolution-policy-set",
+    "/api/fn/channel/rename-resolution-policy-set",
     "/api/fn/channel/activate-resolution-policy-set",
     "/api/fn/channel/create-resolution-rule",
     "/api/fn/channel/update-resolution-rule",
@@ -88,6 +90,9 @@ mod wrapper_tests {
         assert!(is_native_channel_mutation("/api/fn/channel/create-channel"));
         assert!(is_native_channel_mutation(
             "/api/fn/channel/delete-resolution-rule"
+        ));
+        assert!(is_native_channel_mutation(
+            "/api/fn/channel/rename-resolution-policy-set"
         ));
         assert!(!is_native_channel_mutation("/api/fn/channel/bootstrap"));
         assert!(!is_native_channel_mutation("/api/channels/"));

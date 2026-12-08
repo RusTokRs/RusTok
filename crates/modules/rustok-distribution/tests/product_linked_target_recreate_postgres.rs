@@ -588,7 +588,7 @@ async fn delete_channel(db: &DatabaseConnection) -> TestResult<()> {
 async fn recreate_channel(db: &DatabaseConnection) -> TestResult<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "INSERT INTO channels (id, tenant_id, slug, name) VALUES ($1, $2, 'alpha', $3)",
+        "WITH inserted AS (INSERT INTO channels (id, tenant_id, slug) VALUES ($1, $2, 'alpha') RETURNING tenant_id, id) INSERT INTO channel_translations (tenant_id, channel_id, locale, name) SELECT tenant_id, id, 'en', $3 FROM inserted",
         vec![
             CHANNEL_ID.into(),
             TENANT_ID.into(),
@@ -809,8 +809,10 @@ async fn seed_owner_rows(db: &DatabaseConnection) -> TestResult<()> {
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_ID}');
 
-INSERT INTO channels (id, tenant_id, slug, name) VALUES
-    ('{CHANNEL_ID}', '{TENANT_ID}', 'alpha', '{OLD_CHANNEL_NAME}');
+INSERT INTO channels (id, tenant_id, slug) VALUES
+    ('{CHANNEL_ID}', '{TENANT_ID}', 'alpha');
+INSERT INTO channel_translations (tenant_id, channel_id, locale, name) VALUES
+    ('{TENANT_ID}', '{CHANNEL_ID}', 'en', '{OLD_CHANNEL_NAME}');
 
 INSERT INTO products (id, tenant_id, metadata) VALUES
     ('{PRODUCT_ID}', '{TENANT_ID}', '{{}}'::jsonb);

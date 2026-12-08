@@ -1881,7 +1881,10 @@ async fn seed_products(db: &DatabaseConnection) -> TestResult<()> {
     db.execute_unprepared(&format!(
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_ID}');
-INSERT INTO channels (id, tenant_id, slug, name) VALUES ('{CHANNEL_ID}', '{TENANT_ID}', 'online', 'Online');
+INSERT INTO channels (id, tenant_id, slug) VALUES
+    ('{CHANNEL_ID}', '{TENANT_ID}', 'online');
+INSERT INTO channel_translations (tenant_id, channel_id, locale, name) VALUES
+    ('{TENANT_ID}', '{CHANNEL_ID}', 'en', 'Online');
 
 INSERT INTO products (id, tenant_id) VALUES
     ('{PRODUCT_A}', '{TENANT_ID}'),

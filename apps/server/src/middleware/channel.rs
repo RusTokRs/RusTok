@@ -148,6 +148,7 @@ struct ChannelCacheKey {
     host: Option<String>,
     oauth_app_id: Option<Uuid>,
     locale: Option<String>,
+    name_fallback_locale: Option<String>,
 }
 
 #[derive(Clone)]
@@ -297,6 +298,7 @@ fn channel_cache_entry_weight(key: &ChannelCacheKey, value: &CachedChannelResolu
         key.query_channel_slug.as_ref(),
         key.host.as_ref(),
         key.locale.as_ref(),
+        key.name_fallback_locale.as_ref(),
     ]
     .into_iter()
     .flatten()
@@ -438,10 +440,20 @@ fn build_request_facts(
         peer_ip,
         settings,
         oauth_app_id,
-        extensions
-            .get::<ResolvedRequestLocale>()
-            .map(|resolved| resolved.effective_locale.clone()),
+        ChannelRequestLocales {
+            effective: extensions
+                .get::<ResolvedRequestLocale>()
+                .map(|resolved| resolved.effective_locale.clone()),
+            fallback: extensions
+                .tenant_context()
+                .map(|tenant| tenant.default_locale.clone()),
+        },
     )
+}
+
+pub(crate) struct ChannelRequestLocales {
+    pub(crate) effective: Option<String>,
+    pub(crate) fallback: Option<String>,
 }
 
 /// Build canonical facts for transports that resolve their tenant after the HTTP
@@ -453,7 +465,7 @@ pub(crate) fn build_request_facts_for_context(
     peer_ip: Option<std::net::IpAddr>,
     settings: &RustokSettings,
     oauth_app_id: Option<Uuid>,
-    locale: Option<String>,
+    locales: ChannelRequestLocales,
 ) -> Result<RequestFacts, axum::http::StatusCode> {
     Ok(RequestFacts {
         tenant_id,
@@ -463,7 +475,8 @@ pub(crate) fn build_request_facts_for_context(
         query_channel_slug: channel_slug_from_query(query)?,
         host: extract_effective_host(headers, peer_ip, &settings.runtime.request_trust),
         oauth_app_id,
-        locale,
+        locale: locales.effective,
+        name_fallback_locale: locales.fallback,
     })
 }
 
@@ -634,6 +647,10 @@ fn channel_cache_key_from_facts(facts: &RequestFacts, version: u64) -> ChannelCa
         host: facts.host.as_deref().map(cache_host_component),
         oauth_app_id: facts.oauth_app_id,
         locale: facts.locale.as_deref().map(bounded_cache_component),
+        name_fallback_locale: facts
+            .name_fallback_locale
+            .as_deref()
+            .map(bounded_cache_component),
     }
 }
 

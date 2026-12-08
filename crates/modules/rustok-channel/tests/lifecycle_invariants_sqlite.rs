@@ -107,6 +107,162 @@ async fn create_channel(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) ->
         .unwrap_or_else(|error| panic!("channel '{slug}' should be created: {error:?}"))
 }
 
+#[tokio::test]
+async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback_order() {
+    let db = setup_channel_db().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant, "localized").await;
+    let base = ChannelService::new(db.clone());
+    let channel = create_channel(&db, tenant, "web").await;
+    let policy = base
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id: tenant,
+            slug: "default".to_string(),
+            name: "Default policy".to_string(),
+            is_active: true,
+        })
+        .await
+        .expect("create policy");
+    let french = base
+        .clone()
+        .with_effective_locale(rustok_api::RuntimeLocale::new("fr-CA").expect("locale"));
+    french
+        .update_channel(
+            tenant,
+            channel.id,
+            UpdateChannelInput {
+                name: Some("Boutique".to_string()),
+                settings: None,
+            },
+        )
+        .await
+        .expect("add French channel name");
+    french
+        .rename_resolution_policy_set(tenant, policy.id, "Règles")
+        .await
+        .expect("add French policy name");
+    let french = french
+        .read_admin_catalog(tenant, rustok_channel::ChannelBootstrapRequest::default())
+        .await
+        .expect("French admin catalog");
+    assert_eq!(french.channels[0].channel.name, "Boutique");
+    assert_eq!(french.channel_options[0].name, "Boutique");
+    assert_eq!(french.policy_sets[0].policy_set.name, "Règles");
+    let german = base
+        .clone()
+        .with_effective_locale(rustok_api::RuntimeLocale::new("de").expect("locale"));
+    assert_eq!(
+        german
+            .get_channel(channel.id)
+            .await
+            .expect("tenant fallback")
+            .name,
+        "web"
+    );
+    assert_eq!(
+        german
+            .get_resolution_policy_set(policy.id)
+            .await
+            .expect("tenant fallback")
+            .name,
+        "Default policy"
+    );
+
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "DELETE FROM channel_translations WHERE tenant_id = ? AND channel_id = ? AND locale = 'en'",
+        [tenant.into(), channel.id.into()],
+    ))
+    .await
+    .expect("remove user-authored tenant fallback");
+    assert_eq!(
+        german
+            .get_channel(channel.id)
+            .await
+            .expect("available fallback")
+            .name,
+        "Boutique"
+    );
+
+    let other = Uuid::new_v4();
+    seed_tenant(&db, other, "other-tenant").await;
+    assert!(matches!(
+        german
+            .rename_resolution_policy_set(other, policy.id, "Rejected")
+            .await,
+        Err(ChannelError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks() {
+    let db = setup_channel_db().await;
+    let migration = migrations::migrations()
+        .pop()
+        .expect("localization migration");
+    let schema = SchemaManager::new(&db);
+    migration
+        .down(&schema)
+        .await
+        .expect("rollback before translations");
+    let tenant = Uuid::new_v4();
+    seed_tenant(&db, tenant, "legacy").await;
+    let channel = Uuid::new_v4();
+    let policy = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channels (id, tenant_id, slug, name) VALUES (?, ?, 'web', 'Legacy shop')",
+        [channel.into(), tenant.into()],
+    ))
+    .await
+    .expect("legacy channel");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channel_resolution_policy_sets (id, tenant_id, slug, name) VALUES (?, ?, 'rules', 'Legacy rules')",
+        [policy.into(), tenant.into()],
+    )).await.expect("legacy policy");
+    migration.up(&schema).await.expect("migrate legacy names");
+
+    for (table, owner, id, expected) in [
+        ("channel_translations", "channel_id", channel, "Legacy shop"),
+        (
+            "channel_resolution_policy_set_translations",
+            "policy_set_id",
+            policy,
+            "Legacy rules",
+        ),
+    ] {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            format!("SELECT name FROM {table} WHERE tenant_id = ? AND {owner} = ? AND locale = 'und'"),
+            [tenant.into(), id.into()],
+        )).await.expect("translation storage read").expect("legacy provenance row");
+        let name: String = row.try_get("", "name").expect("original name");
+        assert_eq!(name, expected);
+    }
+    let service = ChannelService::new(db.clone());
+    assert_eq!(
+        service.get_channel(channel).await.expect("channel").name,
+        "web"
+    );
+    assert_eq!(
+        service
+            .get_resolution_policy_set(policy)
+            .await
+            .expect("policy")
+            .name,
+        "rules"
+    );
+    service
+        .rename_resolution_policy_set(tenant, policy, "Localized policy")
+        .await
+        .expect("author translation");
+    assert!(
+        migration.down(&schema).await.is_err(),
+        "rollback cannot discard authored translations"
+    );
+}
+
 /// Pins `created_at` so the "oldest active channel is promoted" assertions do not
 /// depend on how far apart two inserts happened to land. All values written by a
 /// test share one literal format, so their text ordering is the intended one.

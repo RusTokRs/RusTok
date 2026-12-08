@@ -69,3 +69,20 @@ Negative and limitations:
 - the first version may require data and API migrations after real-world usage;
 - some terminology and relationships will still be refined;
 - v0 deliberately does not solve the entire scope of omnichannel/presence/integration orchestration.
+
+
+## Amendment: locale-attributed display names
+
+Channel and resolution policy-set slugs are stable language-neutral identities.
+Their display names are tenant-composite translation rows keyed by owner and
+locale. Interactive writes take the host-resolved effective locale; neither REST
+nor native requests accept a locale override for these commands. Mutating a
+translation and advancing the existing owner revision/generation are atomic.
+
+Legacy column text has no reliable language provenance, so it is preserved as
+`und` and excluded from localized fallback. Localized reads use the platform
+fallback chain and render the slug when no attributed name is available. The
+existing locale-neutral Sales Channel Index is not a second translation owner:
+it projects a deterministic display label and may retain the legacy value only
+until an attributed name exists. Locale-sensitive middleware cache keys include
+both the effective locale and the host's default-locale snapshot.

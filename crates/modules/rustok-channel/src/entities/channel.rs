@@ -8,7 +8,6 @@ pub struct Model {
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub slug: String,
-    pub name: String,
     pub is_active: bool,
     pub is_default: bool,
     pub settings: Json,

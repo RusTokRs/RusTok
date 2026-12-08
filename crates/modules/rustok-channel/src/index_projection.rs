@@ -8,13 +8,20 @@ sales_channel_index_union AS (
         c.id AS channel_id,
         c.index_revision,
         c.slug,
-        c.name,
+        COALESCE(translation.name, c.slug) AS name,
         c.is_active,
         c.is_default,
         -- Publication state is derived from `is_active`: the retired free-form
         -- `status` column could contradict it and always held `experimental`.
         CASE WHEN c.is_active THEN 'active' ELSE 'inactive' END AS status
     FROM channels c
+    LEFT JOIN LATERAL (
+        SELECT value.name
+        FROM channel_translations value
+        WHERE value.tenant_id = c.tenant_id AND value.channel_id = c.id
+        ORDER BY CASE value.locale WHEN 'en' THEN 0 WHEN 'und' THEN 2 ELSE 1 END, value.locale
+        LIMIT 1
+    ) translation ON TRUE
     WHERE c.tenant_id = $1
 
     UNION ALL

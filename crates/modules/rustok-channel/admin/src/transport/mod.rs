@@ -242,6 +242,26 @@ pub async fn create_resolution_policy_set(
     .await
 }
 
+pub async fn rename_resolution_policy_set(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    policy_set_id: &str,
+    payload: &crate::model::RenameResolutionPolicySetPayload,
+) -> Result<crate::model::ChannelResolutionPolicySetRecord, ApiError> {
+    let path = format!("/api/channels/policies/{policy_set_id}");
+    dispatch(
+        "channel.admin.rename_resolution_policy_set",
+        || {
+            native_server_adapter::channel_rename_resolution_policy_set_native(
+                policy_set_id.to_string(),
+                payload.clone(),
+            )
+        },
+        || rest_adapter::patch_json(&path, payload, token, tenant_slug),
+    )
+    .await
+}
+
 pub async fn activate_resolution_policy_set(
     token: Option<String>,
     tenant_slug: Option<String>,

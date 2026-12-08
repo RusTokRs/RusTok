@@ -34,6 +34,9 @@ Leptos admin UI package for the `rustok-channel` module.
   both transport profiles. Existing URL-selected records stay visible when off-page,
   and a stale page number is clamped after deletion. The Policy Workbench uses the
   lightweight channel selector, not the current page of channel cards.
+- Switch the host language before creating or editing a localized name. Saving
+  a channel or policy-set name writes only the current locale. A displayed
+  fallback does not overwrite translations in any other language.
 - Must keep API assumptions aligned with the `rustok-channel` module and server wiring.
 - Reads the effective UI locale from `UiRouteContext.locale`; package-local translations must stay aligned with the host locale contract.
 

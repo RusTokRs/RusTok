@@ -632,7 +632,7 @@ async fn insert_channel(
 ) -> TestResult<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "INSERT INTO channels (id, tenant_id, slug, name) VALUES ($1, $2, $3, $4)",
+        "WITH inserted AS (INSERT INTO channels (id, tenant_id, slug) VALUES ($1, $2, $3) RETURNING tenant_id, id) INSERT INTO channel_translations (tenant_id, channel_id, locale, name) SELECT tenant_id, id, 'en', $4 FROM inserted",
         vec![
             channel_id.into(),
             tenant_id.into(),
@@ -700,8 +700,10 @@ async fn seed_owner_rows(db: &DatabaseConnection) -> TestResult<()> {
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_A}'), ('{TENANT_B}');
 
-INSERT INTO channels (id, tenant_id, slug, name) VALUES
-    ('{ALPHA_CHANNEL}', '{TENANT_A}', 'alpha', 'Alpha');
+INSERT INTO channels (id, tenant_id, slug) VALUES
+    ('{ALPHA_CHANNEL}', '{TENANT_A}', 'alpha');
+INSERT INTO channel_translations (tenant_id, channel_id, locale, name) VALUES
+    ('{TENANT_A}', '{ALPHA_CHANNEL}', 'en', 'Alpha');
 
 INSERT INTO products (id, tenant_id, metadata) VALUES
     ('{PRODUCT_A}', '{TENANT_A}', '{{}}'::jsonb),

@@ -34,7 +34,6 @@ pub struct StoredChannelResolutionRule {
     pub id: Uuid,
     pub policy_set_id: Uuid,
     pub policy_set_slug: String,
-    pub policy_set_name: String,
     pub priority: i32,
     pub action_channel_id: Uuid,
     pub definition: ChannelResolutionRuleDefinition,
@@ -284,7 +283,6 @@ mod tests {
             id: Uuid::new_v4(),
             policy_set_id: Uuid::new_v4(),
             policy_set_slug: "default".to_string(),
-            policy_set_name: "Default".to_string(),
             priority: 10,
             action_channel_id: Uuid::new_v4(),
             definition: ChannelResolutionRuleDefinition {

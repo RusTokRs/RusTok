@@ -124,10 +124,15 @@ async fn rename_channel(db: &sea_orm::DatabaseConnection, channel_id: Uuid, name
         .await
         .expect("channel lookup should succeed")
         .expect("channel should exist");
-    let mut active: channel::ActiveModel = model.into();
-    active.name = Set(name.to_string());
-    active
-        .update(db)
+    rustok_channel::ChannelService::new(db.clone())
+        .update_channel(
+            model.tenant_id,
+            channel_id,
+            rustok_channel::UpdateChannelInput {
+                name: Some(name.to_string()),
+                settings: None,
+            },
+        )
         .await
         .expect("channel update should commit");
 }

@@ -127,9 +127,10 @@ runtime cutover target:
   `rbac_artifact_permission_translations`: those rows localize immutable artifact
   permission metadata admitted from release governance and must not become a
   second tenant-editable Translation writer.
-- `channel-display-name`: `channels.slug` is the stable identifier while
-  `channels.name` remains human-facing copy in the base table. The Channel owner
-  must add translation records and exact-locale transports.
+- `channel-display-name`: owner schema and REST/native admin now use tenant-scoped
+  name translations for channels and policy sets. Legacy names are copied to
+  storage-only `und` before removing the base columns. Migration execution,
+  localized UI evidence, and Translation control-plane integration remain open.
 - `workflow-display-copy`: workflow name/description are inline and name is also
   the current uniqueness key. The owner needs a locale-neutral workflow key before
   the atomic storage/runtime cutover.

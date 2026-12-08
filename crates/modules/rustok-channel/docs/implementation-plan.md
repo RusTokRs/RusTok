@@ -260,20 +260,14 @@ contracts documented and source-locked.
 
 ## Open results
 
-1. **Move channel display copy to locale-attributed storage.** `channels.slug`
-   remains the language-neutral identity, while `channels.name` is still
-   human-facing copy in the base row. Add tenant-composite
-   `channel_translations`, backfill legacy copy with truthful provenance, require
-   a host-resolved effective locale for writes, and return exact-locale/fallback
-   projections consistently from REST, native server functions, owner ports,
-   cache values and admin UI. Policy-set display names must be classified and
-   cut over in the same owner migration if they are tenant-visible copy.
-   **Depends on:** the accepted multilingual database contract and translation
-   control-plane boundary.
-   **Done when:** base rows are language-neutral, locale columns are at least
-   `VARCHAR(32)`, writes are atomic with translations, and runtime tests cover
-   requested -> tenant default -> first available selection without returning
-   storage-only `und` as a request fallback.
+1. **Execute localization verification and expose legacy review.** The owner
+   schema and module adapters use tenant-composite name translations.
+   Existing text is retained under storage-only `und`; normal runtime reads
+   never treat it as a locale fallback. REST and native admin author names in
+   the request-effective locale. Run PostgreSQL/SQLite migration regressions,
+   Index replay, and mounted admin checks before calling this runtime-verified.
+   An operator surface for recovering/attributing the preserved legacy copy
+   and Translation control-plane integration remain follow-up work.
 
 2. **Verify the current tenant/concurrency invariants.** The lifecycle
    implementation in [#4826](https://github.com/RusTokRs/RusTok/pull/4826)

@@ -34,10 +34,11 @@ pub use dto::{
     ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
     CreateChannelRequest, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, CreateResolutionPolicySetRequest, CreateResolutionRuleRequest,
-    ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
-    UpdateChannelInput, UpdateChannelRequest, UpdateChannelResolutionRuleInput,
-    UpdateChannelTargetInput, UpdateResolutionRuleRequest, create_channel_input,
-    create_resolution_policy_set_input, create_resolution_rule_input, update_resolution_rule_input,
+    RenameResolutionPolicySetRequest, ReorderChannelResolutionRulesInput,
+    ReorderResolutionRulesRequest, SetChannelActiveRequest, UpdateChannelInput,
+    UpdateChannelRequest, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    UpdateResolutionRuleRequest, create_channel_input, create_resolution_policy_set_input,
+    create_resolution_rule_input, update_resolution_rule_input,
 };
 pub use error::{ChannelError, ChannelResult};
 pub use index_identity::PostgresChannelIndexIdentity;

@@ -220,7 +220,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
 
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)".to_string(),
+        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL, default_locale VARCHAR(32) NOT NULL DEFAULT 'en')".to_string(),
     ))
     .await?;
     db.execute_raw(Statement::from_sql_and_values(

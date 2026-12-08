@@ -387,7 +387,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
 
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)".to_string(),
+        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL, default_locale TEXT NOT NULL DEFAULT 'en')".to_string(),
     ))
     .await?;
     db.execute_raw(Statement::from_sql_and_values(
@@ -416,7 +416,6 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
             id TEXT PRIMARY KEY NOT NULL, \
             tenant_id TEXT NOT NULL, \
             slug TEXT NOT NULL, \
-            name TEXT NOT NULL, \
             is_active INTEGER NOT NULL, \
             is_default INTEGER NOT NULL, \
             settings TEXT NOT NULL, \
@@ -426,6 +425,9 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         .to_string(),
     ))
     .await?;
+    db.execute_unprepared(
+        "CREATE TABLE channel_translations (tenant_id TEXT, channel_id TEXT, locale TEXT, name TEXT, PRIMARY KEY (tenant_id, channel_id, locale))"
+    ).await?;
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
         "CREATE UNIQUE INDEX uq_channels_tenant_slug ON channels (tenant_id, slug)".to_string(),

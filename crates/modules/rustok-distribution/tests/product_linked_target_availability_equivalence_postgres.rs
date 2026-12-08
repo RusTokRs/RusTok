@@ -633,7 +633,13 @@ async fn update_channel_a_name(db: &DatabaseConnection) -> TestResult<()> {
     let result = db
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "UPDATE channels SET name = $3 WHERE tenant_id = $1 AND id = $2",
+            "WITH renamed AS (
+                UPDATE channel_translations SET name = $3
+                WHERE tenant_id = $1 AND channel_id = $2 AND locale = 'en'
+                RETURNING tenant_id, channel_id
+            )
+            UPDATE channels AS channel SET updated_at = CURRENT_TIMESTAMP
+            FROM renamed WHERE channel.tenant_id = renamed.tenant_id AND channel.id = renamed.channel_id",
             vec![
                 TENANT_ID.into(),
                 CHANNEL_A_ID.into(),
@@ -759,9 +765,12 @@ async fn seed_owner_rows(db: &DatabaseConnection) -> TestResult<()> {
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_ID}');
 
-INSERT INTO channels (id, tenant_id, slug, name) VALUES
-    ('{CHANNEL_A_ID}', '{TENANT_ID}', 'alpha', '{CHANNEL_A_OLD_NAME}'),
-    ('{CHANNEL_B_ID}', '{TENANT_ID}', 'beta', '{CHANNEL_B_NAME}');
+INSERT INTO channels (id, tenant_id, slug) VALUES
+    ('{CHANNEL_A_ID}', '{TENANT_ID}', 'alpha'),
+    ('{CHANNEL_B_ID}', '{TENANT_ID}', 'beta');
+INSERT INTO channel_translations (tenant_id, channel_id, locale, name) VALUES
+    ('{TENANT_ID}', '{CHANNEL_A_ID}', 'en', '{CHANNEL_A_OLD_NAME}'),
+    ('{TENANT_ID}', '{CHANNEL_B_ID}', 'en', '{CHANNEL_B_NAME}');
 
 INSERT INTO products (id, tenant_id, metadata) VALUES
     ('{PRODUCT_A_ID}', '{TENANT_ID}', '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'::jsonb),

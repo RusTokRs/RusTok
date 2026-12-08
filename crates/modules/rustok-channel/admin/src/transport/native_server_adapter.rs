@@ -374,6 +374,14 @@ fn map_oauth_app_record(value: rustok_channel::ChannelOauthAppResponse) -> Chann
 }
 
 #[cfg(feature = "ssr")]
+async fn channel_write_locale() -> Result<rustok_api::RuntimeLocale, ServerFnError> {
+    let request = leptos_axum::extract::<rustok_api::RequestContext>()
+        .await
+        .map_err(ServerFnError::new)?;
+    rustok_api::RuntimeLocale::new(&request.locale).map_err(ServerFnError::new)
+}
+
+#[cfg(feature = "ssr")]
 fn map_admin_page(page: rustok_channel::ChannelAdminPage) -> ChannelAdminPage {
     ChannelAdminPage {
         page: page.page,
@@ -416,7 +424,9 @@ pub(super) async fn channel_bootstrap_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let locale =
+            rustok_api::RuntimeLocale::new(&request_context.locale).map_err(ServerFnError::new)?;
+        let service = ChannelService::new(db.clone()).with_effective_locale(locale);
         let catalog = service
             .read_admin_catalog(
                 tenant.id,
@@ -657,7 +667,8 @@ pub(super) async fn channel_create_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_effective_locale(channel_write_locale().await?);
         let channel = service
             .create_channel(CreateChannelInput {
                 tenant_id: tenant.id,
@@ -701,7 +712,8 @@ pub(super) async fn channel_set_default_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_effective_locale(channel_write_locale().await?);
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let updated = service
@@ -744,7 +756,8 @@ pub(super) async fn channel_update_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_effective_locale(channel_write_locale().await?);
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let updated = service
             .update_channel(
@@ -793,7 +806,8 @@ pub(super) async fn channel_set_active_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_effective_locale(channel_write_locale().await?);
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let updated = service
             .set_channel_active(tenant.id, channel_uuid, is_active)
@@ -834,7 +848,8 @@ pub(super) async fn channel_delete_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_effective_locale(channel_write_locale().await?);
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let deleted = service
             .delete_channel(tenant.id, channel_uuid)
@@ -1206,7 +1221,8 @@ pub(super) async fn channel_create_resolution_policy_set_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_effective_locale(channel_write_locale().await?);
         let policy_set = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
                 tenant_id: tenant.id,
@@ -1224,6 +1240,40 @@ pub(super) async fn channel_create_resolution_policy_set_native(
         let _ = payload;
         Err(ServerFnError::new(
             "channel/create-resolution-policy-set requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "channel/rename-resolution-policy-set")]
+pub(super) async fn channel_rename_resolution_policy_set_native(
+    policy_set_id: String,
+    payload: crate::model::RenameResolutionPolicySetPayload,
+) -> Result<ChannelResolutionPolicySetRecord, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+        let runtime = expect_context::<HostRuntimeContext>();
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        ensure_manage_permission(&auth, tenant.id)?;
+        let id = parse_uuid(&policy_set_id, "policy_set_id")?;
+        let policy_set = rustok_channel::ChannelService::new(runtime.db_clone())
+            .with_effective_locale(channel_write_locale().await?)
+            .rename_resolution_policy_set(tenant.id, id, &payload.name)
+            .await
+            .map_err(ServerFnError::new)?;
+        Ok(map_policy_set_record(policy_set))
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (policy_set_id, payload);
+        Err(ServerFnError::new(
+            "channel/rename-resolution-policy-set requires the `ssr` feature",
         ))
     }
 }
@@ -1253,7 +1303,8 @@ pub(super) async fn channel_activate_resolution_policy_set_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_effective_locale(channel_write_locale().await?);
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
         let policy_set = service

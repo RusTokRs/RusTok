@@ -593,7 +593,10 @@ async fn deferred_tenant_resolution_can_resolve_the_same_host_channel_as_http() 
         None,
         &settings,
         None,
-        Some("en".to_string()),
+        super::ChannelRequestLocales {
+            effective: Some("en".to_string()),
+            fallback: Some("en".to_string()),
+        },
     )
     .expect("websocket facts should use the canonical channel selectors");
     let runtime_ctx = ServerRuntimeContext::new(db, settings);
@@ -1058,5 +1061,23 @@ fn channel_slug_from_query_rejects_conflicting_duplicates() {
     assert_eq!(
         channel_slug_from_query(Some("channel=channel-a")),
         Ok(Some("channel-a".to_string()))
+    );
+}
+
+#[test]
+fn localized_channel_cache_keys_include_tenant_fallback() {
+    let facts = RequestFacts {
+        tenant_id: uuid::Uuid::new_v4(),
+        locale: Some("de".to_string()),
+        name_fallback_locale: Some("en".to_string()),
+        ..Default::default()
+    };
+    let other = RequestFacts {
+        name_fallback_locale: Some("fr".to_string()),
+        ..facts.clone()
+    };
+    assert_ne!(
+        super::channel_cache_key_from_facts(&facts, 1),
+        super::channel_cache_key_from_facts(&other, 1)
     );
 }
