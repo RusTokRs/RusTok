@@ -240,8 +240,9 @@ Drain all older application instances and expiry workers before enabling
 instances that issue new keys. Older workers do not recognize markers as
 fences. Existing `translation/objects/` artifacts keep physical-delete
 cleanup; the new fence does not retroactively protect their outstanding PUTs.
-Verify create-only behavior against the actual S3-compatible endpoint before
-production. Do not apply a current-object expiry policy to the new namespace
+Run the [live S3 conformance probe](../../../utils/rustok-storage/docs/README.md#production-operations-and-recovery)
+against the target endpoint and bucket before production. Do not apply a
+current-object expiry policy to the new namespace
 or remove markers while a write may still arrive. Where the bucket keeps
 object versions, configure noncurrent-version expiration in accordance with
 the artifact retention and recovery policy; replacing the current object does

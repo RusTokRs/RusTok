@@ -56,8 +56,24 @@ jobs may list only their controlled namespace prefix.
 - Rotate S3 credentials through host configuration. Presigned URLs are short
   lived and scoped to one exact object key; they are not credentials to persist.
 
-The Local/S3 conformance suite is the pre-deployment backend gate. Run it
-against the exact provider endpoint and bucket used by the environment.
+The Local/S3 conformance suite is the pre-deployment backend gate. For the
+Translation expiry fence, run the explicit live probe against the target
+provider and bucket:
+
+```sh
+cargo test -p rustok-storage --features s3 --test object_store_conformance \
+  s3_translation_expiry_fence_conforms -- --ignored --exact
+```
+
+Set `RUSTOK_TEST_S3_ENDPOINT`, `RUSTOK_TEST_S3_BUCKET`,
+`RUSTOK_TEST_S3_ACCESS_KEY`, and `RUSTOK_TEST_S3_SECRET_KEY` in the environment.
+`RUSTOK_TEST_S3_REGION` defaults to `us-east-1`. The probe fails when required
+configuration is missing. It uses two disposable keys under a synthetic
+tenant in `translation-exchange/objects/`, so it checks the actual namespace
+policy. The credentials need permission to write, read and delete those
+probe keys. It tests a marker both after an object was created and before a
+late create, and checks that no payload survives. In a versioned bucket,
+ordinary probe cleanup does not purge noncurrent versions.
 
 ### AWS S3 legacy CAS cutover
 

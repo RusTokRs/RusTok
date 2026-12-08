@@ -634,7 +634,10 @@ impl TranslationExchangeService {
             .await
         {
             Ok(_) => Ok(()),
-            Err(object_store::Error::AlreadyExists { .. }) if fenced => {
+            Err(
+                object_store::Error::AlreadyExists { .. }
+                | object_store::Error::Precondition { .. },
+            ) if fenced => {
                 // A previous attempt may have stored the original bytes but
                 // lost its response. Verify them before publishing the row.
                 self.load_document(artifact).await?;

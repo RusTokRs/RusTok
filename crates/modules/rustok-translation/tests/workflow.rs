@@ -1596,7 +1596,10 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
                 delayed_options,
             )
             .await,
-        Err(rustok_storage::object_store::Error::AlreadyExists { .. })
+        Err(
+            rustok_storage::object_store::Error::AlreadyExists { .. }
+                | rustok_storage::object_store::Error::Precondition { .. }
+        )
     ));
     assert_eq!(storage.objects.head(&expired_path).await.unwrap().size, 0);
     let expired_row = exchange_job::Entity::find_by_id(exported.id)
