@@ -94,7 +94,9 @@ fn locale_port_context(tenant_id: uuid::Uuid, idempotency_key: Option<&str>) -> 
     )
     .with_deadline(Duration::from_secs(5));
     if let Some(idempotency_key) = idempotency_key {
-        context = context.with_idempotency_key(idempotency_key);
+        context = context
+            .with_idempotency_key(idempotency_key)
+            .with_claim(rustok_api::Permission::TENANTS_MANAGE.to_string());
     }
     context
 }
