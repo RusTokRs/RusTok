@@ -55,8 +55,9 @@ impl SharedStaticModuleSettingsTransactionReader {
 /// intent (NULL) does not count as enabled: optional modules are off until
 /// the tenant explicitly enables them.
 ///
-/// GraphQL and native server-function transports share this query so neither
-/// transport can bypass tenant module lifecycle policy.
+/// This is the stored override, not effective module availability. Host-backed
+/// GraphQL consults the Modules owner's policy instead; this raw check does not
+/// account for deployment defaults, dependencies, channels, or maintenance.
 pub async fn is_tenant_module_enabled(
     db: &DatabaseConnection,
     tenant_id: Uuid,

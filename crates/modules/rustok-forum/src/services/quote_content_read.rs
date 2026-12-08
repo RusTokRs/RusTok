@@ -3,8 +3,8 @@ use std::sync::Arc;
 use rustok_api::{Action, PortContext, Resource, normalize_locale_tag};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    AccessMode, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, TransactionTrait,
+    AccessMode, ColumnTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -21,6 +21,7 @@ use crate::richtext::project_stored_discussion;
 use crate::services::engagement_mode::ForumSettingsProviders;
 use crate::services::pending_visibility::can_read_non_public;
 use crate::services::rbac::enforce_owned_scope;
+use crate::services::topic::TopicService;
 use crate::services::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
@@ -221,12 +222,13 @@ async fn resolve_in_tx(
         ForumContentTargetKind::Reply => {
             let Some(reply) = forum_reply::Entity::find_by_id(target.id())
                 .filter(forum_reply::Column::TenantId.eq(tenant_id))
+                // Tombstone columns are not exposed by the SeaORM model.
+                .filter(Expr::cust("forum_replies.deleted_at IS NULL"))
                 .one(txn).await?
             else {
                 return Ok(None);
             };
             if enforce_owned_scope(security, Resource::ForumReplies, Action::Read, reply.author_id).is_err()
-                || reply.deleted_at.is_some()
                 || reply.status == ReplyStatus::Deleted
                 || (reply.status != ReplyStatus::Approved
                     && (!owner_read || !can_read_non_public(security, Resource::ForumReplies, reply.author_id)))
@@ -246,7 +248,7 @@ async fn resolve_in_tx(
     // Archived topics are denied by the storefront predicate, while the canonical
     // owner audience below may still admit their author or a moderator.
     if enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id).is_err()
-        || topic.deleted_at.is_some()
+        || TopicService::is_topic_deleted(txn, tenant_id, topic_id).await? != Some(false)
     {
         return Ok(None);
     }
