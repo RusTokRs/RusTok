@@ -76,3 +76,21 @@ if resolve_release_composition_input >/dev/null 2>&1; then
   echo "Missing release snapshot unexpectedly fell back to the default" >&2
   exit 1
 fi
+
+export RUSTOK_MODULES_MANIFEST="$scratch/without-blog.toml"
+pinned=$(sha256sum < "$RUSTOK_MODULES_MANIFEST")
+export RUSTOK_MODULES_MANIFEST_SHA256="${pinned%% *}"
+stage_release_composition_input "$scratch/staged.toml"
+cmp "$scratch/without-blog.toml" "$RUSTOK_MODULES_MANIFEST"
+# A different well-formed manifest must not survive the candidate digest.
+export RUSTOK_MODULES_MANIFEST="$repo_root/modules.toml"
+if stage_release_composition_input "$scratch/rejected.toml" >/dev/null 2>&1; then
+  echo "Release builder accepted a different manifest for the same candidate SHA-256" >&2
+  exit 1
+fi
+unset RUSTOK_MODULES_MANIFEST
+if stage_release_composition_input "$scratch/rejected.toml" >/dev/null 2>&1; then
+  echo "Candidate digest accepted without an explicit snapshot" >&2
+  exit 1
+fi
+echo 'Release composition digest rejects substitution and missing explicit input'

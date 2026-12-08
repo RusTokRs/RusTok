@@ -338,18 +338,24 @@ requireMarkers(".dockerignore", [
   "!scripts/build/build-standalone-admin-ssr.sh",
   "!scripts/build/release-composition-input.sh",
 ]);
-requireMarkers("apps/server/Dockerfile", ["ARG RUSTOK_MODULES_MANIFEST=modules.toml"]);
+requireMarkers("apps/server/Dockerfile", [
+  "ARG RUSTOK_MODULES_MANIFEST\n",
+  "ARG RUSTOK_MODULES_MANIFEST_SHA256",
+]);
 requireMarkers("scripts/build/release-composition-input.sh", [
   "RUSTOK_MODULES_MANIFEST",
   "cargo run --locked --quiet",
   "rustok-release-composition",
+  "stage_release_composition_input",
+  "RUSTOK_MODULES_MANIFEST_SHA256",
+  'sha256sum < "$destination"',
 ]);
 
 requireMarkers("scripts/build/build-pages-inline-edit-deployment.sh", [
   "set -euo pipefail",
   "build-embedded-admin.sh",
   "build-pages-inline-edit-server.sh",
-  'cp -- "$RUSTOK_MODULES_MANIFEST" "$composition_dir/modules.toml"',
+  'stage_release_composition_input "$composition_dir/modules.toml"',
   "--pages-inline-edit-launch",
   "--profile release",
   "RUSTOK_EMBEDDED_ADMIN_RUSTFLAGS",

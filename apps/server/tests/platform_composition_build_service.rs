@@ -396,6 +396,23 @@ async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_ser
             db.clone(),
             Arc::new(NoopBuildEventPublisher),
         );
+        let release_input = builds
+            .read_candidate_release_input(outcome.build.id)
+            .await
+            .unwrap();
+        let exported: toml::Value =
+            toml::from_str(std::str::from_utf8(release_input.manifest_bytes()).unwrap()).unwrap();
+        assert_eq!(
+            exported["modules"].get("blog").is_some(),
+            !currently_installed,
+        );
+        assert_eq!(release_input.handoff.build_id, outcome.build.id);
+        assert_eq!(release_input.handoff.binding.base_revision, base.revision);
+        assert_eq!(
+            release_input.handoff.binding.target_manifest_hash,
+            outcome.snapshot.manifest_hash
+        );
+        assert_snapshot_unchanged(&db, &base, "export cannot activate a candidate").await;
         builds
             .claim_queued_build(outcome.build.id)
             .await

@@ -284,10 +284,7 @@ async fn materialize_manifest_snapshot(
     snapshot: &serde_json::Value,
     manifest_path: &Path,
 ) -> anyhow::Result<()> {
-    let mut snapshot = snapshot.clone();
-    remove_null_values(&mut snapshot);
-    let manifest_toml = toml::to_string_pretty(&snapshot)
-        .with_context(|| format!("failed to encode manifest snapshot for build {build_id}"))?;
+    let manifest_toml = crate::execution::encode_manifest_toml(build_id, snapshot)?;
     if let Some(parent) = manifest_path.parent() {
         tokio::fs::create_dir_all(parent).await.with_context(|| {
             format!(
@@ -304,17 +301,6 @@ async fn materialize_manifest_snapshot(
                 manifest_path.display()
             )
         })
-}
-
-fn remove_null_values(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Array(values) => values.iter_mut().for_each(remove_null_values),
-        serde_json::Value::Object(values) => {
-            values.retain(|_, value| !value.is_null());
-            values.values_mut().for_each(remove_null_values);
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]

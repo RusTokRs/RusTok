@@ -58,12 +58,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 source "$repo_root/scripts/build/release-composition-input.sh"
-resolve_release_composition_input
 # Both subprocesses see the same bytes even if the caller replaces its input.
 composition_dir=$(mktemp -d)
 trap 'rm -rf -- "$composition_dir"' EXIT
-cp -- "$RUSTOK_MODULES_MANIFEST" "$composition_dir/modules.toml"
-export RUSTOK_MODULES_MANIFEST="$composition_dir/modules.toml"
+stage_release_composition_input "$composition_dir/modules.toml"
 
 trunk_tool_root=$(mkdir -p "$trunk_tool_root" && cd "$trunk_tool_root" && pwd)
 wasm_bindgen_tool_root=$(mkdir -p "$wasm_bindgen_tool_root" && cd "$wasm_bindgen_tool_root" && pwd)

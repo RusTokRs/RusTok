@@ -34,3 +34,11 @@ operator-selected `<instance-root>`; this crate never selects a deployment
 directory.
 
 See [docs](docs/README.md).
+
+### Candidate release input
+
+`BuildService::read_candidate_release_input` reads a queued, running, or completed
+composition candidate and revalidates the target snapshot and execution plan.
+It returns metadata and the SHA-256 of exactly the TOML bytes produced by
+the local executor's renderer. It neither claims a build nor checks serving
+freshness. The exported snapshot is not an artifact attestation.

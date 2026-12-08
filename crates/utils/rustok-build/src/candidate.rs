@@ -119,6 +119,28 @@ pub(crate) fn completed_candidate_handoff(
     Ok(handoff(build.id, build.manifest_hash.clone(), binding))
 }
 
+/// Prepare immutable inputs for a separate release build without running a
+/// duplicate local compilation or granting release admission.
+pub(crate) fn release_input(build: &Build) -> anyhow::Result<crate::BuildCandidateReleaseInput> {
+    use crate::build::{BuildStage, BuildStatus};
+    if !matches!(
+        (&build.status, &build.stage),
+        (BuildStatus::Queued, BuildStage::Pending)
+            | (BuildStatus::Running, _)
+            | (BuildStatus::Success, BuildStage::Complete)
+    ) {
+        bail!("failed, cancelled, or inconsistent candidates cannot export release inputs");
+    }
+    let plan = crate::parse_execution_plan(build.id, build.modules_delta.as_ref())?;
+    let binding =
+        validated_candidate(build, &plan)?.context("build is not a composition candidate")?;
+    let manifest_toml = crate::execution::encode_manifest_toml(build.id, &build.manifest_snapshot)?;
+    Ok(crate::BuildCandidateReleaseInput::new(
+        handoff(build.id, build.manifest_hash.clone(), binding),
+        manifest_toml,
+    ))
+}
+
 pub(crate) fn handoff(
     build_id: uuid::Uuid,
     request_hash: String,
@@ -189,6 +211,40 @@ mod tests {
         assert!(validated_candidate(&changed, &plan).is_err());
         plan.cargo_features.clear();
         assert!(validated_candidate(&build, &plan).is_err());
+    }
+
+    #[test]
+    fn release_input_exports_verified_queued_bytes_without_requiring_local_success() {
+        let (mut build, _, binding) = queued_candidate();
+        let exported = release_input(&build).unwrap();
+        assert_eq!(exported.handoff.binding, binding);
+        assert_eq!(exported.handoff.request_hash, build.manifest_hash);
+        assert_eq!(
+            exported.manifest_bytes(),
+            crate::execution::encode_manifest_toml(build.id, &build.manifest_snapshot)
+                .unwrap()
+                .as_bytes()
+        );
+        assert_eq!(
+            exported.manifest_sha256,
+            release_input(&build).unwrap().manifest_sha256
+        );
+        build.status = BuildStatus::Running;
+        assert_eq!(
+            release_input(&build).unwrap().manifest_bytes(),
+            exported.manifest_bytes()
+        );
+        build.manifest_snapshot = serde_json::json!({"modules": {}});
+        assert!(release_input(&build).is_err());
+    }
+
+    #[test]
+    fn release_input_rejects_failed_and_cancelled_jobs() {
+        let (mut build, _, _) = queued_candidate();
+        for status in [BuildStatus::Failed, BuildStatus::Cancelled] {
+            build.status = status;
+            assert!(release_input(&build).is_err());
+        }
     }
 
     #[test]

@@ -24,3 +24,23 @@ release_composition_features() {
       "$1" "$RUSTOK_MODULES_MANIFEST" "${@:2}"
   )
 }
+
+stage_release_composition_input() {
+  local destination=$1 actual
+  if [[ -v RUSTOK_MODULES_MANIFEST_SHA256 ]]; then
+    if [[ ! -v RUSTOK_MODULES_MANIFEST || ! "$RUSTOK_MODULES_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "A release manifest digest requires an explicit snapshot and a lowercase SHA-256" >&2
+      return 2
+    fi
+  fi
+  resolve_release_composition_input || return
+  cp -- "$RUSTOK_MODULES_MANIFEST" "$destination" || return
+  if [[ -v RUSTOK_MODULES_MANIFEST_SHA256 ]]; then
+    actual=$(sha256sum < "$destination") || return
+    if [[ "${actual%% *}" != "$RUSTOK_MODULES_MANIFEST_SHA256" ]]; then
+      echo "Release composition snapshot does not match the candidate SHA-256" >&2
+      return 2
+    fi
+  fi
+  export RUSTOK_MODULES_MANIFEST="$destination"
+}

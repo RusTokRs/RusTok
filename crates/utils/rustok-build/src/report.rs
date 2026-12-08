@@ -23,3 +23,27 @@ pub struct BuildCandidateHandoff {
     pub request_hash: String,
     pub binding: crate::BuildCandidateBinding,
 }
+
+/// The exact TOML used as a release builder input. The metadata is returned
+/// separately so a terminal report never exposes the manifest contents.
+#[derive(Clone)]
+pub struct BuildCandidateReleaseInput {
+    pub handoff: BuildCandidateHandoff,
+    pub manifest_sha256: String,
+    manifest_toml: String,
+}
+
+impl BuildCandidateReleaseInput {
+    pub(crate) fn new(handoff: BuildCandidateHandoff, manifest_toml: String) -> Self {
+        use sha2::{Digest, Sha256};
+        Self {
+            handoff,
+            manifest_sha256: hex::encode(Sha256::digest(manifest_toml.as_bytes())),
+            manifest_toml,
+        }
+    }
+
+    pub fn manifest_bytes(&self) -> &[u8] {
+        self.manifest_toml.as_bytes()
+    }
+}

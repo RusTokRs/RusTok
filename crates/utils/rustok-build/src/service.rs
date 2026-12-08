@@ -197,6 +197,19 @@ impl BuildService {
         crate::candidate::completed_candidate_handoff(&build)
     }
 
+    /// Exports build inputs only; this read neither claims the job nor checks
+    /// that it can still be activated against the serving composition.
+    pub async fn read_candidate_release_input(
+        &self,
+        build_id: Uuid,
+    ) -> anyhow::Result<crate::BuildCandidateReleaseInput> {
+        let build = self
+            .get_build(build_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Build not found"))?;
+        crate::candidate::release_input(&build)
+    }
+
     pub async fn active_build(&self) -> anyhow::Result<Option<Build>> {
         Ok(BuildEntity::find()
             .filter(crate::build::Column::Status.is_in([BuildStatus::Queued, BuildStatus::Running]))

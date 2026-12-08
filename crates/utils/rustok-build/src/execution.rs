@@ -159,6 +159,28 @@ pub fn build_manifest_snapshot_path(build_id: Uuid) -> PathBuf {
         .join("modules.toml")
 }
 
+/// Render the one canonical TOML form used by both local and release builds.
+pub(crate) fn encode_manifest_toml(
+    build_id: Uuid,
+    snapshot: &serde_json::Value,
+) -> anyhow::Result<String> {
+    let mut snapshot = snapshot.clone();
+    remove_null_values(&mut snapshot);
+    toml::to_string_pretty(&snapshot)
+        .with_context(|| format!("failed to encode manifest snapshot for build {build_id}"))
+}
+
+fn remove_null_values(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(values) => values.iter_mut().for_each(remove_null_values),
+        serde_json::Value::Object(values) => {
+            values.retain(|_, value| !value.is_null());
+            values.values_mut().for_each(remove_null_values);
+        }
+        _ => {}
+    }
+}
+
 pub async fn run_build_command(spec: &BuildCommandSpec) -> anyhow::Result<()> {
     let mut command = Command::new(&spec.program);
     command

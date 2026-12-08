@@ -112,6 +112,18 @@ command or exposing the manifest in CLI output. This handoff is an input to
 release preparation, not a signed build receipt. It carries neither a deployed
 artifact digest nor permission to change the active composition.
 
+For release preparation, `core rebuild --build-id <uuid> --release-input
+<new-file>` exports a queued, running, or successfully compiled candidate as the same
+TOML materialized by local compilation. It returns the build binding and the
+exact file SHA-256; those are separate from the canonical JSON manifest hash.
+With `RUSTOK_MODULES_MANIFEST_SHA256` supplied from that receipt, the embedded
+release builder requires an explicit snapshot, freezes the bytes, and verifies
+their digest before feature selection or any build commands. An absent digest
+continues to mean an ordinary, non-candidate release input. The digest is an
+integrity check, not authorization or proof that the serving base is current.
+The trusted signed-build owner must still admit the candidate and bind the
+verified input to its CAS source and artifact evidence.
+
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test
 payload. A Blog candidate still needs a trusted source preparation path that

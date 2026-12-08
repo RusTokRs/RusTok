@@ -17,6 +17,8 @@ Key responsibilities:
 1. `core version`: Returns package name and semantic version metadata.
 2. `core db-baseline`: Gathers slow query statistics and EXPLAIN plans for tenant-scoped query verification.
 3. `core rebuild`: Executes a specific or next-queued build plan; declares `supports_dry_run: true`.
+   `--handoff` reads completed candidate input identities. `--release-input <new-file>`
+   exports the bound TOML and raw-byte SHA-256 without claiming a build or deploying it.
 4. `migrate up`: Applies all pending SeaORM database migrations against the configured host database.
 5. `migrate status`: Queries and returns the list of unapplied migration identifiers.
 

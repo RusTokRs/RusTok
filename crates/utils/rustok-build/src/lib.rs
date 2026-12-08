@@ -32,7 +32,7 @@ pub use plan::{
     BuildExecutionPlan, BuildRuntimeMode, FrontendArtifactKind, FrontendBuildPlan,
     FrontendBuildTool, RoleBuildPlan, parse_execution_plan,
 };
-pub use report::{BuildCandidateHandoff, BuildExecutionReport};
+pub use report::{BuildCandidateHandoff, BuildCandidateReleaseInput, BuildExecutionReport};
 pub use request::{BuildRequest, ModuleSpec};
 pub use service::BuildService;
 pub use snapshot::build_snapshot;

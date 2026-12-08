@@ -52,7 +52,13 @@ done
 }
 
 source "$repo_root/scripts/build/release-composition-input.sh"
-resolve_release_composition_input
+if [[ -v RUSTOK_MODULES_MANIFEST_SHA256 ]]; then
+  composition_dir=$(mktemp -d)
+  trap 'rm -rf -- "$composition_dir"' EXIT
+  stage_release_composition_input "$composition_dir/modules.toml"
+else
+  resolve_release_composition_input
+fi
 server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
 
 tool_root=$(mkdir -p "$tool_root" && cd "$tool_root" && pwd)

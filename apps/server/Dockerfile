@@ -43,7 +43,8 @@ CMD ["cargo", "run", "--locked", "-p", "rustok-server", "--bin", "rustok-server"
 FROM base AS builder
 
 # Optional context-relative composition snapshot for staging a native candidate.
-ARG RUSTOK_MODULES_MANIFEST=modules.toml
+ARG RUSTOK_MODULES_MANIFEST
+ARG RUSTOK_MODULES_MANIFEST_SHA256
 ARG SOURCE_DATE_EPOCH=0
 ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 COPY . .

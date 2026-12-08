@@ -30,3 +30,13 @@ See [docs](docs/README.md) and [CRATE_API.md](CRATE_API.md).
 For a completed Blog composition candidate, `core rebuild --handoff --build_id <uuid>`
 reads its bound base, target, and request hashes without rebuilding. The output
 is a build-input handoff, not proof of a release or activation.
+
+For a queued, running, or successfully compiled Blog candidate,
+`core rebuild --build-id <uuid> --release-input <new-file>` creates the exact
+`modules.toml` used for release preparation. The command does not claim
+the build or start a local compiler. It returns the candidate binding and the
+file's lowercase `manifest_sha256` without printing its contents. Pass the
+file as `RUSTOK_MODULES_MANIFEST` and that digest as
+`RUSTOK_MODULES_MANIFEST_SHA256` to the release builder. The output path must
+not already exist. Export does not check serving freshness or authorize a
+rollout.

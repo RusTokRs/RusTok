@@ -1,6 +1,10 @@
 //! Queued build execution command.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rustok_cli_core::{CliCoreError, CliCoreResult, CommandOutcome};
 use sea_orm::DatabaseConnection;
@@ -11,8 +15,35 @@ pub(super) async fn execute(
     args: &serde_json::Value,
     dry_run: bool,
 ) -> CliCoreResult<CommandOutcome> {
+    validate_rebuild_args(args)?;
     let build_id = build_id(args)?;
-    if handoff_requested(args)? {
+    let handoff = handoff_requested(args)?;
+    if let Some(destination) = release_input_path(args)? {
+        if dry_run || handoff {
+            return Err(CliCoreError::InvalidInput {
+                message: "--release-input cannot be combined with --dry-run or --handoff"
+                    .to_string(),
+            });
+        }
+        let build_id = build_id.ok_or_else(|| CliCoreError::InvalidInput {
+            message: "--release-input requires --build_id".to_string(),
+        })?;
+        let input = rustok_build::BuildService::new(db.clone())
+            .read_candidate_release_input(build_id)
+            .await
+            .map_err(command_failed)?;
+        write_release_input(&destination, input.manifest_bytes()).map_err(command_failed)?;
+        return Ok(CommandOutcome::success(
+            "Candidate manifest prepared; no build or deployment performed",
+        )
+        .with_data(serde_json::json!({
+            "contract": "platform_composition_release_input_v1",
+            "manifest_path": destination,
+            "manifest_sha256": input.manifest_sha256,
+            "candidate": input.handoff,
+        })));
+    }
+    if handoff {
         if dry_run {
             return Err(CliCoreError::InvalidInput {
                 message: "--handoff cannot be combined with --dry-run".to_string(),
@@ -48,22 +79,50 @@ pub(super) async fn execute(
     }
 }
 
-fn build_id(args: &serde_json::Value) -> CliCoreResult<Option<Uuid>> {
+fn validate_rebuild_args(args: &serde_json::Value) -> CliCoreResult<()> {
     let options = args
         .get("options")
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| CliCoreError::InvalidInput {
             message: "core rebuild expects normalized command options".to_string(),
         })?;
-    options
-        .get("build_id")
-        .and_then(serde_json::Value::as_str)
-        .map(|raw| {
-            Uuid::parse_str(raw).map_err(|error| CliCoreError::InvalidInput {
-                message: format!("invalid build_id '{raw}': {error}"),
-            })
-        })
-        .transpose()
+    if let Some(key) = options.keys().find(|key| {
+        !matches!(
+            key.as_str(),
+            "build_id" | "handoff" | "release_input" | "dry_run"
+        )
+    }) {
+        return Err(CliCoreError::InvalidInput {
+            message: format!("unknown core rebuild option --{}", key.replace('_', "-")),
+        });
+    }
+    if args.get("positionals").is_some_and(
+        |positionals| !matches!(positionals.as_array(), Some(values) if values.is_empty()),
+    ) {
+        return Err(CliCoreError::InvalidInput {
+            message: "core rebuild does not accept positional arguments".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn build_id(args: &serde_json::Value) -> CliCoreResult<Option<Uuid>> {
+    match args
+        .get("options")
+        .and_then(|options| options.get("build_id"))
+    {
+        None => Ok(None),
+        Some(value) => {
+            let raw = value.as_str().ok_or_else(|| CliCoreError::InvalidInput {
+                message: "--build-id must be a UUID".to_string(),
+            })?;
+            Uuid::parse_str(raw)
+                .map(Some)
+                .map_err(|error| CliCoreError::InvalidInput {
+                    message: format!("invalid build_id '{raw}': {error}"),
+                })
+        }
+    }
 }
 
 fn handoff_requested(args: &serde_json::Value) -> CliCoreResult<bool> {
@@ -76,6 +135,35 @@ fn handoff_requested(args: &serde_json::Value) -> CliCoreResult<bool> {
             message: "--handoff must be a boolean flag".to_string(),
         }),
     }
+}
+
+fn release_input_path(args: &serde_json::Value) -> CliCoreResult<Option<PathBuf>> {
+    match args
+        .get("options")
+        .and_then(|options| options.get("release_input"))
+    {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| Some(PathBuf::from(value)))
+            .ok_or_else(|| CliCoreError::InvalidInput {
+                message: "--release-input must name a new output file".to_string(),
+            }),
+    }
+}
+
+fn write_release_input(destination: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(contents)?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(destination)
+        .map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn workspace_root() -> PathBuf {
@@ -95,13 +183,40 @@ fn command_failed(error: impl std::fmt::Display) -> CliCoreError {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_id, handoff_requested};
+    use super::{
+        build_id, handoff_requested, release_input_path, validate_rebuild_args, write_release_input,
+    };
 
     #[test]
     fn handoff_is_explicit_and_boolean() {
         assert!(!handoff_requested(&serde_json::json!({"options": {}})).unwrap());
         assert!(handoff_requested(&serde_json::json!({"options": {"handoff": true}})).unwrap());
         assert!(handoff_requested(&serde_json::json!({"options": {"handoff": "yes"}})).is_err());
+    }
+
+    #[test]
+    fn release_input_file_is_explicit_and_never_overwrites() {
+        assert!(
+            release_input_path(&serde_json::json!({"options": {"release_input": true}})).is_err()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("candidate.toml");
+        write_release_input(&destination, b"immutable").unwrap();
+        assert!(write_release_input(&destination, b"replacement").is_err());
+        assert_eq!(std::fs::read(destination).unwrap(), b"immutable");
+    }
+
+    #[test]
+    fn misspelled_release_input_does_not_execute_a_queued_build() {
+        assert!(
+            validate_rebuild_args(&serde_json::json!({"options": {"release_inpt": "x"}})).is_err()
+        );
+        assert!(
+            validate_rebuild_args(&serde_json::json!({"options": {}, "positionals": ["x"]}))
+                .is_err()
+        );
+        assert!(build_id(&serde_json::json!({"options": {"build_id": true}})).is_err());
+        assert!(validate_rebuild_args(&serde_json::json!({"options": {}})).is_ok());
     }
 
     #[test]
