@@ -61,9 +61,9 @@ test('published Blog block shows the same articles and category names in EN, RU 
   await adminPage.locator('form button[type=submit]').click();
   await expect(adminPage).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
   await adminPage.goto('/admin/modules/tenant');
-  const panel = adminPage.locator('section').filter({
-    has: adminPage.getByRole('heading', { name: 'Site languages', exact: true }),
-  });
+  const panel = adminPage
+    .getByRole('heading', { name: 'Site languages', exact: true, level: 2 })
+    .locator('xpath=ancestor::section[1]');
   await expect(panel).toBeVisible();
 
   if (!tenant.siteLanguageSelection.enabledLanguages.some(({ locale }) => locale === 'fr')) {

@@ -136,7 +136,7 @@ jobs:
           SUPERADMIN_TENANT_NAME: Browser Smoke
           RUSTOK_ARTIFACT_NODE_ID: 019dbfb8-66a1-b38b-0559-97cc78906258
           RUST_BACKTRACE: "1"
-          RUST_LOG: rustok_server=info,tower_http=warn
+          RUST_LOG: rustok_server=info,tower_http=warn,rustok_auth::application_clock=warn,rustok_auth::jwt_clock=error
         run: |
           set -euo pipefail
           cargo run --locked -p rustok-server --bin rustok-server > rust-host-browser.log 2>&1 &

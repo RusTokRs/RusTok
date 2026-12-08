@@ -58,6 +58,34 @@ pub(crate) fn clock_unavailable() -> DbErr {
     DbErr::Custom("Auth application clock unavailable".into())
 }
 
+fn reject_clock(reason: &'static str) -> DbErr {
+    tracing::warn!(reason, "Auth application clock observation rejected");
+    clock_unavailable()
+}
+
+fn report_clock_storage_error(stage: &'static str, error: &DbErr) {
+    use sea_orm::RuntimeErr;
+
+    let (kind, sqlstate) = match error {
+        DbErr::Conn(RuntimeErr::SqlxError(error))
+        | DbErr::Exec(RuntimeErr::SqlxError(error))
+        | DbErr::Query(RuntimeErr::SqlxError(error)) => match error.as_database_error() {
+            Some(error) => ("database_response", error.code()),
+            None => ("driver", None),
+        },
+        DbErr::ConnectionAcquire(_) => ("pool", None),
+        DbErr::Type(_) | DbErr::TryIntoErr { .. } => ("decode", None),
+        DbErr::Custom(_) => return, // A guard rejection was already logged at its origin.
+        _ => ("storage", None),
+    };
+    tracing::warn!(
+        stage,
+        kind,
+        sqlstate = sqlstate.as_deref().unwrap_or(""),
+        "Auth application clock storage operation failed"
+    );
+}
+
 /// One budget covers the entire application observation, not just its
 /// final timestamp SELECT. The independent writer owns its transaction:
 /// pre-commit cancellation drops it, while ClockCommit fences an uncertain
@@ -75,7 +103,9 @@ async fn bounded_observation<T>(
     clock
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
-    result.ok_or_else(clock_unavailable)?
+    result
+        .ok_or_else(|| reject_clock("observation_budget"))?
+        .inspect_err(|error| report_clock_storage_error("bounded_observation", error))
 }
 
 pub(crate) struct ClockObservation {
@@ -116,26 +146,29 @@ pub(crate) async fn observe(
         .credential_sample(ClockSample::now)
         .ok_or_else(clock_unavailable)?;
     let row = observation
-        .ok_or_else(clock_unavailable)?
+        .ok_or_else(|| reject_clock("primary_observation_budget"))?
+        .inspect_err(|error| report_clock_storage_error("sample_primary", error))
         .map_err(|_| clock_unavailable())?
-        .ok_or_else(clock_unavailable)?;
-    let db_ms: i64 = row.try_get("", "now_ms").map_err(|_| clock_unavailable())?;
+        .ok_or_else(|| reject_clock("primary_sample_missing"))?;
+    let db_ms: i64 = row
+        .try_get("", "now_ms")
+        .map_err(|_| reject_clock("primary_timestamp_decode"))?;
     let postgres_identity = if backend == DbBackend::Postgres {
         if row
             .try_get::<bool>("", "in_recovery")
-            .map_err(|_| clock_unavailable())?
+            .map_err(|_| reject_clock("recovery_status_decode"))?
         {
-            return Err(clock_unavailable());
+            return Err(reject_clock("primary_is_in_recovery"));
         }
         Some(
             row.try_get("", "primary_identity")
-                .map_err(|_| clock_unavailable())?,
+                .map_err(|_| reject_clock("primary_identity_decode"))?,
         )
     } else {
         None
     };
     if !clock.validate_db(before, after, db_ms) {
-        return Err(clock_unavailable());
+        return Err(reject_clock("primary_sample_not_corroborated"));
     }
     Ok(ClockObservation {
         host_before: before.utc().ok_or_else(clock_unavailable)?,
@@ -194,12 +227,12 @@ fn check_floor(
 ) -> Result<(), DbErr> {
     if sample.database_now.timestamp_millis() < floor.database_ms {
         clock.trip();
-        return Err(clock_unavailable());
+        return Err(reject_clock("primary_is_behind_persisted_floor"));
     }
     // A synchronized but slower replica may be behind another replica.
     // Reject the operation without permanently poisoning its local guard.
     if sample.host_after.timestamp_millis() < floor.host_ms {
-        return Err(clock_unavailable());
+        return Err(reject_clock("host_is_behind_persisted_floor"));
     }
     Ok(())
 }
@@ -407,11 +440,11 @@ async fn persist_observation(
     if let Some(prior) = prior {
         if prior.postgres_identity != sample.postgres_identity {
             clock.trip();
-            return Err(clock_unavailable());
+            return Err(reject_clock("writer_primary_mismatch"));
         }
         if sample.database_now < prior.database_now {
             clock.trip();
-            return Err(clock_unavailable());
+            return Err(reject_clock("writer_timestamp_before_source"));
         }
     }
     check_floor(floor, &sample, clock)?;
@@ -436,7 +469,7 @@ async fn persist_observation(
         ))
         .await?;
     if changed.rows_affected() != 1 {
-        return Err(clock_unavailable());
+        return Err(reject_clock("floor_update_count"));
     }
     let mut outcome = ClockCommit {
         clock,
@@ -449,7 +482,7 @@ async fn persist_observation(
         .ok_or_else(clock_unavailable)?;
     // Slow commit is inconclusive for admission, even if its floor survived.
     if !clock.validate_db(started, after, sample.database_now.timestamp_millis()) {
-        return Err(clock_unavailable());
+        return Err(reject_clock("committed_sample_not_corroborated"));
     }
     // Only expose the precision that was independently persisted.
     sample.host_after =
@@ -487,7 +520,7 @@ async fn observe_durably_inner(
         .is_some_and(|pinned| prior.postgres_identity.as_ref() != Some(pinned))
     {
         clock.trip();
-        return Err(clock_unavailable());
+        return Err(reject_clock("source_primary_mismatch"));
     }
     check_floor(floor_before, &prior, clock)?;
     let source_floor = if store.source_backend == DbBackend::Sqlite {
