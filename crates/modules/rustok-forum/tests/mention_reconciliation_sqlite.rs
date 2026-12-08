@@ -481,7 +481,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
          (randomblob(16), {}, 'topic', {}, 'forum.mention.user_added', 1, {}, \
           json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'mentioned_user_id', lower(hex({}))), \
          (randomblob(16), {}, 'topic', {}, 'forum.mention.audience_added', 1, {}, \
-          json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'audience', 'moderators')",
+          json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'audience', 'moderators'))",
         sql_uuid(tenant_id),
         sql_uuid(source_topic_id),
         sql_uuid(author_id),
