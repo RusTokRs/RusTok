@@ -130,6 +130,10 @@ impl TranslationInventoryService {
             return Err(TranslationError::CursorDidNotAdvance);
         }
         let mut latest_changes = BTreeMap::new();
+        // Inventory is a last-observation projection, but deletion is durable
+        // lifecycle evidence for already ingested memory. Coalescing it away
+        // would permanently lose the retention trigger when the cursor commits.
+        let mut deletion_evidence = BTreeMap::new();
         for change in page.changes {
             if change.identity.owner_slug != owner_slug
                 || change.identity.resource_kind != resource_kind
@@ -145,6 +149,11 @@ impl TranslationInventoryService {
                     .map(|value| value.as_str().to_string())
                     .unwrap_or_default(),
             );
+            if change.lifecycle == TranslationResourceLifecycle::Deleted {
+                deletion_evidence
+                    .entry(key.clone())
+                    .or_insert_with(|| change.clone());
+            }
             latest_changes.insert(key, change);
         }
         // A sparse page may advance an opaque cursor without returning rows.
@@ -261,16 +270,19 @@ impl TranslationInventoryService {
                 .insert(&transaction)
                 .await?;
             }
-            if change.lifecycle == TranslationResourceLifecycle::Deleted {
-                record_owner_deletion(
-                    &transaction,
-                    tenant_id,
-                    identity,
-                    change.resource_revision.as_str(),
-                    now,
-                )
-                .await?;
-            }
+        }
+        // Keep the first explicit deletion per identity, independent of the
+        // last lifecycle observation. Stable identity order matches inventory
+        // writes. Repeated deletion delivery is idempotent in the memory layer.
+        for deletion in deletion_evidence.values() {
+            record_owner_deletion(
+                &transaction,
+                tenant_id,
+                &deletion.identity,
+                deletion.resource_revision.as_str(),
+                now,
+            )
+            .await?;
         }
 
         let cursor = page.next_cursor.clone().or_else(|| {

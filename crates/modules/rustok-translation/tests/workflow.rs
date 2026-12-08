@@ -2639,6 +2639,28 @@ async fn cancellation_rejects_an_unknown_owner_outcome() {
 }
 
 #[tokio::test]
+async fn blank_owner_error_code_does_not_prevent_durable_apply_failure() {
+    let (database, service, tenant_id, state) = fixture_with_apply_state().await;
+    let (item_id, proposal_id) = create_approved_item(&service, tenant_id, "blank-error").await;
+    let mut error = PortError::conflict("translation.test_conflict", "owner conflict");
+    error.code = "  ".to_string();
+    *state.next_error.lock().await = Some(error);
+    let result = service.apply_proposal(
+        write_context(tenant_id, "apply-blank-error"),
+        ApplyProposalInput { item_id, proposal_id },
+    ).await;
+    assert!(matches!(result, Err(TranslationError::Provider { retryable: false, .. })));
+    let operation = apply_operation::Entity::find().one(&database).await.unwrap().unwrap();
+    assert_eq!(operation.status, "conflict");
+    assert_eq!(operation.last_error_code.as_deref(), Some("translation.provider_error_code_missing"));
+    assert!(operation.lease_token.is_none());
+    assert_eq!(event_count(&database, "translation.apply.failed").await, 1);
+    let item = job_item::Entity::find_by_id(item_id).one(&database).await.unwrap().unwrap();
+    assert_eq!(item.status, "conflict");
+    assert!(item.active_apply_operation_id.is_none());
+}
+
+#[tokio::test]
 async fn outbox_failure_rolls_back_the_workflow_mutation() {
     let (database, service, tenant_id) = fixture().await;
     database

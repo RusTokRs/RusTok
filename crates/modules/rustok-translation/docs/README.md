@@ -115,7 +115,9 @@ The implemented persistence foundation owns:
   actor-bound durable idempotency receipts. Tombstoned entries are excluded
   from lookup, while purge preserves content-free operation evidence. Owner
   `Deleted` observations atomically add content-free lifecycle evidence during
-  inventory synchronization. The module-owned runtime worker automatically
+  inventory synchronization, even when a later observation in the same page
+  restores the resource to an active state. The first explicit deletion per
+  identity is retained independently of the final inventory observation. The module-owned runtime worker automatically
   tombstones expired or owner-deleted entries and purges them after a 24-hour
   grace period, while excluding legal hold and machine-operation pins.
   File-backed evidence verifies concurrent independent replica pools converge
@@ -277,7 +279,10 @@ and authorization remain actor-specific in the Translation control plane.
 non-transactional or eventless constructor. Outbox failure rolls back the local
 workflow mutation. If the owner call already completed, durable apply
 reconciliation retries the same owner mutation identity before recording the
-Translation receipt and completion event.
+Translation receipt and completion event. Blank provider error codes are
+replaced with a bounded fallback before durable failure publication; invalid
+metadata must not prevent lease release. Job completion telemetry is emitted
+only after the enclosing transaction commits.
 
 Every provider patch-validation response must carry typed warning/error
 severity and have acceptance consistent with that severity. Template-aware

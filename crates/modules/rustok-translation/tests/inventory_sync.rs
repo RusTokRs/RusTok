@@ -43,6 +43,7 @@ enum ChangePageFixture {
     SparsePage,
     OversizedPage,
     ScanCycle,
+    DeletedThenActive,
 }
 
 #[derive(Clone)]
@@ -193,7 +194,7 @@ impl TranslationTargetProvider for CursorProvider {
         }
         if (matches!(
             self.page,
-            ChangePageFixture::Valid | ChangePageFixture::Deleted | ChangePageFixture::ScanCycle
+            ChangePageFixture::Valid | ChangePageFixture::Deleted | ChangePageFixture::ScanCycle | ChangePageFixture::DeletedThenActive
         ) && request.after.is_some())
             || (matches!(self.page, ChangePageFixture::SparsePage)
                 && request.after.as_ref().is_some_and(|cursor| cursor.as_str() == "cursor-1"))
@@ -201,6 +202,29 @@ impl TranslationTargetProvider for CursorProvider {
             return Ok(TranslationTargetChangePage {
                 changes: Vec::new(),
                 next_cursor: None,
+            });
+        }
+        if matches!(self.page, ChangePageFixture::DeletedThenActive) {
+            let identity = TranslationResourceIdentity {
+                owner_slug: OwnerSlug::new("media").unwrap(),
+                resource_kind: ResourceKind::new("asset").unwrap(),
+                resource_id: ResourceId::new("asset-1").unwrap(),
+                subresource_id: None,
+            };
+            return Ok(TranslationTargetChangePage {
+                changes: vec![
+                    TranslationTargetChange {
+                        identity: identity.clone(),
+                        resource_revision: OpaqueRevision::new("deleted-revision").unwrap(),
+                        lifecycle: TranslationResourceLifecycle::Deleted,
+                    },
+                    TranslationTargetChange {
+                        identity,
+                        resource_revision: OpaqueRevision::new("recreated-revision").unwrap(),
+                        lifecycle: TranslationResourceLifecycle::Active,
+                    },
+                ],
+                next_cursor: Some(OpaqueCursor::new("cursor-1").unwrap()),
             });
         }
         let owner_slug = match self.page {
@@ -211,7 +235,8 @@ impl TranslationTargetProvider for CursorProvider {
             | ChangePageFixture::ProviderOutage
             | ChangePageFixture::SparsePage
             | ChangePageFixture::OversizedPage
-            | ChangePageFixture::ScanCycle => OwnerSlug::new("media").unwrap(),
+            | ChangePageFixture::ScanCycle
+            | ChangePageFixture::DeletedThenActive => OwnerSlug::new("media").unwrap(),
         };
         Ok(TranslationTargetChangePage {
             changes: vec![TranslationTargetChange {
@@ -236,7 +261,8 @@ impl TranslationTargetProvider for CursorProvider {
                 | ChangePageFixture::ProviderOutage
                 | ChangePageFixture::SparsePage
                 | ChangePageFixture::OversizedPage
-                | ChangePageFixture::ScanCycle => Some(OpaqueCursor::new("cursor-1").unwrap()),
+                | ChangePageFixture::ScanCycle
+                | ChangePageFixture::DeletedThenActive => Some(OpaqueCursor::new("cursor-1").unwrap()),
             },
         })
     }
@@ -502,6 +528,54 @@ async fn sync_replays_provider_cursor_without_losing_checkpoint() {
             .unwrap(),
         1
     );
+}
+
+#[tokio::test]
+async fn coalesced_change_page_preserves_deletion_evidence_and_latest_inventory() {
+    let (database, service, context) = fixture(ChangePageFixture::DeletedThenActive).await;
+    let tenant_id = Uuid::parse_str(&context.tenant_id).unwrap();
+    let entry_id = insert_memory_entry(&database, tenant_id, "asset-1").await;
+    let unrelated_id = insert_memory_entry(&database, tenant_id, "asset-other").await;
+
+    let first = service.sync_provider_changes(
+        context.clone(), OwnerSlug::new("media").unwrap(),
+        ResourceKind::new("asset").unwrap(), 10,
+    ).await.unwrap();
+    assert_eq!(first.observed_resources, 1);
+    assert_eq!(first.checkpoint.as_ref().unwrap().as_str(), "cursor-1");
+    let row = inventory_resource::Entity::find().one(&database).await.unwrap().unwrap();
+    assert_eq!(row.lifecycle, "active");
+    assert_eq!(row.resource_revision, "recreated-revision");
+    let entry = memory_entry::Entity::find_by_id(entry_id).one(&database).await.unwrap().unwrap();
+    assert_eq!(entry.owner_lifecycle_revision.as_deref(), Some("deleted-revision"));
+    assert!(entry.owner_deleted_at.is_some());
+    assert_eq!(entry.revision, 2);
+    let unrelated = memory_entry::Entity::find_by_id(unrelated_id).one(&database).await.unwrap().unwrap();
+    assert!(unrelated.owner_deleted_at.is_none());
+
+    service.sync_provider_changes(
+        context, OwnerSlug::new("media").unwrap(),
+        ResourceKind::new("asset").unwrap(), 10,
+    ).await.unwrap();
+    let replayed = memory_entry::Entity::find_by_id(entry_id).one(&database).await.unwrap().unwrap();
+    assert_eq!(replayed.revision, entry.revision);
+    assert_eq!(replayed.owner_deleted_at, entry.owner_deleted_at);
+}
+
+#[tokio::test]
+async fn deletion_evidence_failure_rolls_back_inventory_and_checkpoint() {
+    let (database, service, context) = fixture(ChangePageFixture::DeletedThenActive).await;
+    let tenant_id = Uuid::parse_str(&context.tenant_id).unwrap();
+    insert_memory_entry(&database, tenant_id, "asset-1").await;
+    database.execute_unprepared(
+        "CREATE TRIGGER reject_memory_deletion BEFORE UPDATE ON translation_memory_entries BEGIN SELECT RAISE(ABORT, 'test failure'); END"
+    ).await.unwrap();
+    assert!(service.sync_provider_changes(
+        context, OwnerSlug::new("media").unwrap(),
+        ResourceKind::new("asset").unwrap(), 10,
+    ).await.is_err());
+    assert_eq!(inventory_resource::Entity::find().count(&database).await.unwrap(), 0);
+    assert_eq!(provider_checkpoint::Entity::find().count(&database).await.unwrap(), 0);
 }
 
 #[tokio::test]

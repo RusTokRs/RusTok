@@ -1988,7 +1988,6 @@ impl TranslationWorkflowService {
                 },
             )
             .await?;
-        crate::observability::record_job_lifecycle("completed");
         Ok(true)
     }
 
@@ -2196,7 +2195,7 @@ impl TranslationWorkflowService {
                 },
             )
             .await?;
-        self.complete_job_if_terminal(
+        let job_completed = self.complete_job_if_terminal(
             &transaction,
             operation.tenant_id,
             item.job_id,
@@ -2205,6 +2204,9 @@ impl TranslationWorkflowService {
         .await?;
         refresh_job_progress(&transaction, operation.tenant_id, item.job_id).await?;
         transaction.commit().await?;
+        if job_completed {
+            crate::observability::record_job_lifecycle("completed");
+        }
         crate::observability::record_job_lifecycle("proposal_applied");
         apply_record(&operation, persisted)
     }
@@ -2534,7 +2536,11 @@ fn port_error_kind(kind: PortErrorKind) -> &'static str {
 }
 
 fn bounded_error_code(code: &str) -> String {
-    if code.len() <= 191 {
+    // Invalid provider metadata must not prevent the durable ApplyFailed
+    // transition (including lease release) from passing event validation.
+    if code.trim().is_empty() {
+        "translation.provider_error_code_missing".to_string()
+    } else if code.len() <= 191 {
         code.to_string()
     } else {
         "translation.provider_error_code_too_long".to_string()
