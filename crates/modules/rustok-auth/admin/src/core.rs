@@ -488,17 +488,6 @@ pub fn prepare_profile_name(name: String) -> String {
     name.trim().to_owned()
 }
 
-pub fn initial_profile_preferred_locale(host_locale: Option<&str>) -> String {
-    match host_locale
-        .and_then(|locale| locale.split(['-', '_']).next())
-        .map(|language| language.trim().to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("ru") => "ru".to_string(),
-        _ => "en".to_string(),
-    }
-}
-
 pub fn classify_auth_transport_error(error: &str) -> AuthTransportErrorKind {
     if error.contains("Unauthorized") {
         AuthTransportErrorKind::Unauthorized
@@ -994,15 +983,6 @@ mod tests {
     fn profile_name_normalization_and_error_classification_are_stable() {
         assert_eq!(prepare_profile_name(" Alice ".into()), "Alice");
         assert_eq!(prepare_profile_name("  ".into()), "");
-        assert_eq!(
-            initial_profile_preferred_locale(Some("ru-RU")).as_str(),
-            "ru"
-        );
-        assert_eq!(
-            initial_profile_preferred_locale(Some("en-US")).as_str(),
-            "en"
-        );
-        assert_eq!(initial_profile_preferred_locale(None).as_str(), "en");
         assert_eq!(
             classify_auth_transport_error("Unauthorized request"),
             AuthTransportErrorKind::Unauthorized

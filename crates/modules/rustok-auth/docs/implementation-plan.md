@@ -15,6 +15,12 @@ extensions through `HostRuntimeContext`, while GraphQL and REST use the same
 typed runtime contracts. The package consumes the host effective locale and
 does not create a package-local locale fallback.
 
+The Leptos Auth profile exposes account name, the separate email-change flow
+and the host's admin language selector. Avatar and notification locale edits
+must use the Profiles owner, not the Auth name patch. A personal Auth audit
+export, editable time zone and account-level sign-in alert controls are not
+offered here; any future UI must use verified owner READ/WRITE contracts.
+
 The Notifications Forum mention email pilot uses the Auth-owned
 `VerifiedMailboxReader` for an exact, uncached tenant and user lookup. The
 read returns the currently verified address only for an active account in an

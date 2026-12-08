@@ -55,6 +55,16 @@ shell audience. Route and transport authorization are unchanged.
   other tabs and an already-sent request are not serialized by this client fence. Mounted UI and
   real-service behavior remain unverified.
 
+## Known limitations / pending implementation
+
+The Auth profile saves the account name and uses a separate confirmed email-change flow.
+The admin interface language remains a host preference. Public avatar and preferred
+locale belong to [Profiles](../../rustok-profiles/docs/README.md), not Auth identity.
+This screen does not edit those public fields or offer a time-zone setting,
+user-configurable sign-in alerts, or a personal Auth audit export. Those controls
+require owner-backed workflows before they can be exposed; existing notification
+delivery is not inferred from a static status badge.
+
 ## Documentation
 
 - See [platform docs](../../../../docs/index.md).

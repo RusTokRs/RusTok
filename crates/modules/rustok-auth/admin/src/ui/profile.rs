@@ -3,11 +3,9 @@ use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
-use rustok_ui_leptos::{Select, SelectOption};
 
 use crate::core::{
-    initial_profile_preferred_locale, prepare_email_change_confirmation,
-    prepare_email_change_request, prepare_profile_name,
+    prepare_email_change_confirmation, prepare_email_change_request, prepare_profile_name,
 };
 use crate::i18n::{auth_transport_error_message, t};
 use crate::transport::{confirm_email_change, request_email_change, update_profile};
@@ -20,9 +18,7 @@ where
     IV: IntoView + 'static,
 {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
-    let host_locale = route_context.locale;
-    let initial_preferred_locale = initial_profile_preferred_locale(host_locale.as_deref());
-    let locale_stored = StoredValue::new(host_locale);
+    let locale_stored = StoredValue::new(route_context.locale);
     let t_local = move |key: &str, fallback: &str| {
         locale_stored.with_value(|l| t(l.as_deref(), key, fallback))
     };
@@ -48,9 +44,6 @@ where
     let (email_change_error, set_email_change_error) = signal(Option::<String>::None);
     let (email_change_success, set_email_change_success) = signal(Option::<String>::None);
     let (email_change_busy, set_email_change_busy) = signal(false);
-    let (avatar, set_avatar) = signal(String::new());
-    let (timezone, set_timezone) = signal(String::from("Europe/Moscow"));
-    let (preferred_locale, set_preferred_locale) = signal(initial_preferred_locale);
     let (form_state, set_form_state) = signal(FormState::idle());
     let (success_message, set_success_message) = signal(Option::<String>::None);
 
@@ -82,7 +75,7 @@ where
                 Ok(user) => {
                     set_name.set(user.name.unwrap_or_default());
                     set_form_state.set(FormState::idle());
-                    set_success_message.set(Some(t_local("profile.saved", "Profile updated.")));
+                    set_success_message.set(Some(t_local("profile.saved", "Name saved.")));
                 }
                 Err(err_str) => {
                     let message = locale_stored.with_value(|locale| {
@@ -187,10 +180,10 @@ where
         <section class="flex flex-1 flex-col p-4 md:px-6">
             <PageHeader
                 title=t_local("profile.title", "Profile & preferences")
-                subtitle=t_local("profile.subtitle", "Update your personal details and language preferences.")
+                subtitle=t_local("profile.subtitle", "Manage your account name, email and admin interface language.")
                 eyebrow=t_local("profile.badge", "Profile")
                 actions=view! {
-                    <Button on_click=on_save>{t_local("profile.save", "Save changes")}</Button>
+                    <Button on_click=on_save>{t_local("profile.save", "Save name")}</Button>
                 }
                 .into_any()
             />
@@ -267,43 +260,6 @@ where
                             </p>
                         </Show>
                     </div>
-                    <Input
-                        value=avatar
-                        set_value=set_avatar
-                        placeholder="https://cdn.rustok.io/avatar.png"
-                        label=t_local("profile.avatarLabel", "Avatar URL")
-                    />
-                    <div class="flex flex-col gap-2">
-                        <label class="text-sm text-muted-foreground">
-                            {t_local("profile.timezoneLabel", "Timezone")}
-                        </label>
-                        <Select
-                            options=vec![
-                                SelectOption::new("Europe/Moscow", "Europe/Moscow"),
-                                SelectOption::new("Europe/Berlin", "Europe/Berlin"),
-                                SelectOption::new("America/New_York", "America/New_York"),
-                                SelectOption::new("Asia/Dubai", "Asia/Dubai"),
-                            ]
-                            value=timezone
-                            set_value=set_timezone
-                        />
-                    </div>
-                    <div class="flex flex-col gap-2">
-                        <label class="text-sm text-muted-foreground">
-                            {t_local("profile.userLocaleLabel", "User-facing language")}
-                        </label>
-                        <select
-                            class="rounded-xl border border-input bg-background px-4 py-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                            on:change=move |ev| set_preferred_locale.set(event_target_value(&ev))
-                            prop:value=preferred_locale
-                        >
-                            <option value="ru">{t_local("profile.localeRu", "Russian")}</option>
-                            <option value="en">{t_local("profile.localeEn", "English")}</option>
-                        </select>
-                        <p class="text-sm text-muted-foreground">
-                            {t_local("profile.localeHint", "This affects notifications and emails sent to you.")}
-                        </p>
-                    </div>
                     <Show when=move || form_state.get().form_error.is_some()>
                         <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
@@ -318,12 +274,9 @@ where
 
                 <div class="grid gap-4 rounded-xl border border-border bg-card p-6 shadow-sm">
                     <h3 class="text-lg font-semibold text-card-foreground">
-                        {t_local("profile.preferencesTitle", "Security preferences")}
+                        {t_local("profile.preferencesTitle", "Interface settings")}
                     </h3>
-                    <p class="text-sm text-muted-foreground">
-                        {t_local("profile.preferencesSubtitle", "Configure admin-only behavior separately.")}
-                    </p>
-                    <div class="flex items-center justify-between gap-4 border-b border-border py-3 last:border-b-0">
+                    <div class="flex items-center justify-between gap-4 py-3">
                         <div>
                             <strong class="text-foreground">{t_local("profile.uiLocaleLabel", "Admin UI language")}</strong>
                             <p class="text-sm text-muted-foreground">
@@ -331,31 +284,6 @@ where
                             </p>
                         </div>
                         {language_toggle()}
-                    </div>
-                    <div class="flex items-center justify-between gap-4 border-b border-border py-3 last:border-b-0">
-                        <div>
-                            <strong class="text-foreground">{t_local("profile.notificationsTitle", "Security notifications")}</strong>
-                            <p class="text-sm text-muted-foreground">
-                                {t_local("profile.notificationsHint", "Receive alerts about new logins and password changes.")}
-                            </p>
-                        </div>
-                        <span class="inline-flex items-center rounded-full bg-secondary px-2.5 py-1 text-xs text-secondary-foreground">
-                            {t_local("profile.notificationsStatus", "Enabled")}
-                        </span>
-                    </div>
-                    <div class="flex items-center justify-between gap-4 border-b border-border py-3 last:border-b-0">
-                        <div>
-                            <strong class="text-foreground">{t_local("profile.auditTitle", "Audit trail")}</strong>
-                            <p class="text-sm text-muted-foreground">
-                                {t_local("profile.auditHint", "Download a report of recent authentication activity.")}
-                            </p>
-                        </div>
-                        <Button
-                            on_click=Callback::new(move |_| {})
-                            class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
-                        >
-                            {t_local("profile.auditAction", "Export log")}
-                        </Button>
                     </div>
                 </div>
             </div>

@@ -293,7 +293,7 @@ for (const marker of [
   );
 }
 
-for (const marker of ["user_list_page", "user_list_query_params", "user_list_pagination", "user_list_previous_page", "UserListPagination", "prepare_create_user_input", "prepare_update_user_input", "CreateUserInputError", "graphql_user_view", "GraphqlUserViewModel", "UserEditFormValues", "oauth_app_type_defaults", "prepare_create_oauth_app_input", "prepare_update_oauth_app_input", "format_oauth_app_timestamp", "oauth_app_list_item_view", "OAuthAppListItemViewModel", "prepare_login_request", "prepare_register_request", "prepare_password_reset_request", "prepare_change_password_request", "ChangePasswordInputError", "prepare_profile_name", "initial_profile_preferred_locale", "classify_auth_transport_error", "AuthTransportErrorKind"]) {
+for (const marker of ["user_list_page", "user_list_query_params", "user_list_pagination", "user_list_previous_page", "UserListPagination", "prepare_create_user_input", "prepare_update_user_input", "CreateUserInputError", "graphql_user_view", "GraphqlUserViewModel", "UserEditFormValues", "oauth_app_type_defaults", "prepare_create_oauth_app_input", "prepare_update_oauth_app_input", "format_oauth_app_timestamp", "oauth_app_list_item_view", "OAuthAppListItemViewModel", "prepare_login_request", "prepare_register_request", "prepare_password_reset_request", "prepare_change_password_request", "ChangePasswordInputError", "prepare_profile_name", "classify_auth_transport_error", "AuthTransportErrorKind"]) {
   assertContains(core, marker, `${corePath}: missing core-owned helper ${marker}`);
 }
 for (const marker of ["leptos::", "#[component]", "spawn_local", "GraphqlRequest"]) {
@@ -499,7 +499,12 @@ for (const [file, source, helpers] of [
     assertContains(source, `${helper}(`, `${file}: form must use ${helper}`);
   }
 }
-assertContains(profileUi, "initial_profile_preferred_locale", `${profileUiPath}: profile UI must derive preference defaults through core-owned host-locale policy`);
+assertContains(profileUi, "StoredValue::new(route_context.locale)", `${profileUiPath}: use the host effective locale for admin profile copy`);
+assertContains(profileUi, "{language_toggle()}", `${profileUiPath}: admin interface language is owned by the host toggle`);
+for (const marker of ["profile.avatarLabel", "profile.timezoneLabel", "profile.userLocaleLabel",
+  "profile.notificationsStatus", "profile.auditAction", "Callback::new(move |_| {})"]) {
+  assertNotContains(profileUi, marker, `${profileUiPath}: do not render settings or actions without their owner contract (${marker})`);
+}
 assertNotContains(profileUi, "String::from(\"ru\")", `${profileUiPath}: profile UI must not hardcode a package-local locale default`);
 for (const marker of ["err_str.contains(\"Unauthorized\")", "err_str.contains(\"HTTP\")", "err_str.contains(\"Network\")"]) {
   assertNotContains(profileUi, marker, `${profileUiPath}: profile transport error policy must remain core-owned (${marker})`);
