@@ -8,16 +8,20 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
 use rustok_events::DomainEvent;
 use sea_orm::{
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait, sea_query::Expr,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 use crate::entities::{blog_comment_projection_delivery, blog_post};
+use crate::error::{BlogError, BlogResult};
 use crate::services::BLOG_POST_TARGET_TYPE;
 
 const COMMENTS_PROJECTION_PORT_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_COMMENT_PROJECTION_ATTEMPTS: usize = 5;
+/// Maximum posts reconciled by one operator invocation.
+pub const MAX_COMMENT_COUNT_RECONCILIATION_BATCH: u32 = 100;
 
 /// Reads the current public total from the Comments owner under a real caller-side
 /// deadline. PortContext carries deadline metadata, but in-process providers only
@@ -113,6 +117,15 @@ fn authoritative_comment_count(total: u64) -> Result<i32, Error> {
 /// a Blog transaction, then opens a short transaction and locks the tenant-scoped
 /// post. A changed revision forces a fresh owner read before the absolute count
 /// can be committed. Event IDs are exact-delivery identities, never causal order.
+/// Result of one bounded, tenant-scoped comment-count reconciliation page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlogCommentCountReconciliationReport {
+    pub scanned: u64,
+    pub would_change: u64,
+    pub updated: u64,
+    pub next_after_post_id: Option<Uuid>,
+}
+
 pub struct BlogCommentProjectionHandler {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
@@ -133,6 +146,162 @@ impl BlogCommentProjectionHandler {
             event_bus,
             comments_thread_port,
         }
+    }
+
+    /// Reconciles one bounded page of a tenant's persisted public comment counts.
+    ///
+    /// This is an operator-only maintenance path, not a request-path read. It
+    /// uses the Comments owner port once per post, outside Blog transactions,
+    /// then applies a per-post revision fence and parent-row lock before writing.
+    /// Re-running a page is safe: unchanged counts produce no write or event.
+    #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, limit, dry_run))]
+    pub async fn reconcile_comment_counts(
+        &self,
+        tenant_id: Uuid,
+        after_post_id: Option<Uuid>,
+        limit: u32,
+        dry_run: bool,
+    ) -> BlogResult<BlogCommentCountReconciliationReport> {
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        if after_post_id.is_some_and(|id| id.is_nil()) {
+            return Err(BlogError::validation("After post ID must not be nil"));
+        }
+        let comments_thread_port = self
+            .comments_thread_port
+            .as_deref()
+            .ok_or(BlogError::CommentsUnavailable)?;
+        let limit = limit.clamp(1, MAX_COMMENT_COUNT_RECONCILIATION_BATCH);
+        let mut query = blog_post::Entity::find()
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .order_by_asc(blog_post::Column::Id)
+            .limit(u64::from(limit));
+        if let Some(after_post_id) = after_post_id {
+            query = query.filter(blog_post::Column::Id.gt(after_post_id));
+        }
+        let posts = query.all(&self.db).await?;
+        let next_after_post_id = if posts.len() == limit as usize {
+            posts.last().map(|post| post.id)
+        } else {
+            None
+        };
+        let mut report = BlogCommentCountReconciliationReport {
+            scanned: posts.len() as u64,
+            next_after_post_id,
+            ..BlogCommentCountReconciliationReport::default()
+        };
+
+        for post in posts {
+            let mut reconciled = false;
+            for attempt in 0..MAX_COMMENT_PROJECTION_ATTEMPTS {
+                let observed_revision =
+                    latest_comment_projection_revision(&self.db, tenant_id, post.id).await?;
+                let context = comments_public_read_port_context(
+                    tenant_id,
+                    PLATFORM_FALLBACK_LOCALE,
+                    post.id,
+                    COMMENTS_PROJECTION_PORT_TIMEOUT,
+                );
+                let authoritative_count = read_authoritative_comment_count(
+                    comments_thread_port,
+                    context,
+                    post.id,
+                    COMMENTS_PROJECTION_PORT_TIMEOUT,
+                )
+                .await
+                .map_err(BlogError::from)?;
+
+                if dry_run {
+                    if post.comment_count < 0 {
+                        return Err(BlogError::invariant(format!(
+                            "Blog post {} has a negative stored comment count",
+                            post.id
+                        )));
+                    }
+                    if post.comment_count != authoritative_count {
+                        report.would_change += 1;
+                    }
+                    reconciled = true;
+                    break;
+                }
+
+                let txn = self.db.begin().await?;
+                let Some(current_post) = blog_post::Entity::find_by_id(post.id)
+                    .filter(blog_post::Column::TenantId.eq(tenant_id))
+                    .lock_exclusive()
+                    .one(&txn)
+                    .await?
+                else {
+                    txn.commit().await?;
+                    reconciled = true;
+                    break;
+                };
+                let current_revision =
+                    latest_comment_projection_revision(&txn, tenant_id, post.id).await?;
+                if current_revision != observed_revision {
+                    txn.rollback().await?;
+                    if attempt + 1 == MAX_COMMENT_PROJECTION_ATTEMPTS {
+                        return Err(BlogError::conflict(format!(
+                            "Blog comment count reconciliation remained contended for post {}",
+                            post.id
+                        )));
+                    }
+                    continue;
+                }
+                if current_post.comment_count < 0 {
+                    return Err(BlogError::invariant(format!(
+                        "Blog post {} has a negative stored comment count",
+                        post.id
+                    )));
+                }
+                if current_post.comment_count != authoritative_count {
+                    report.would_change += 1;
+                    let updated = blog_post::Entity::update_many()
+                        .col_expr(
+                            blog_post::Column::CommentCount,
+                            Expr::value(authoritative_count),
+                        )
+                        .filter(blog_post::Column::Id.eq(post.id))
+                        .filter(blog_post::Column::TenantId.eq(tenant_id))
+                        .filter(
+                            blog_post::Column::CommentCount.eq(current_post.comment_count),
+                        )
+                        .exec(&txn)
+                        .await?;
+                    if updated.rows_affected != 1 {
+                        return Err(BlogError::conflict(format!(
+                            "Blog post {} changed during comment count reconciliation",
+                            post.id
+                        )));
+                    }
+                    self.event_bus
+                        .publish_in_tx(
+                            &txn,
+                            tenant_id,
+                            None,
+                            DomainEvent::ReindexRequested {
+                                target_type: "blog".to_string(),
+                                target_id: Some(post.id),
+                            },
+                        )
+                        .await
+                        .map_err(BlogError::from)?;
+                    report.updated += 1;
+                }
+                txn.commit().await?;
+                reconciled = true;
+                break;
+            }
+            if !reconciled {
+                return Err(BlogError::conflict(format!(
+                    "Blog comment count reconciliation could not settle post {}",
+                    post.id
+                )));
+            }
+        }
+
+        Ok(report)
     }
 
     async fn project(&self, envelope: &EventEnvelope) -> HandlerResult {
@@ -183,8 +352,7 @@ impl BlogCommentProjectionHandler {
         // revision below is an optimistic concurrency token: if another worker
         // commits while this read is in flight, retry with a fresh owner read.
         // This avoids holding a pooled Blog DB connection across a port call.
-        const MAX_PROJECTION_ATTEMPTS: usize = 5;
-        for _attempt in 0..MAX_PROJECTION_ATTEMPTS {
+        for _attempt in 0..MAX_COMMENT_PROJECTION_ATTEMPTS {
             let observed_revision = blog_comment_projection_delivery::Entity::find()
                 .filter(blog_comment_projection_delivery::Column::TenantId.eq(envelope.tenant_id))
                 .filter(blog_comment_projection_delivery::Column::PostId.eq(change.post_id))
@@ -329,7 +497,7 @@ impl BlogCommentProjectionHandler {
 
         Err(Error::Internal(format!(
             "Blog comment projection for post {} remained contended after {} attempts",
-            change.post_id, MAX_PROJECTION_ATTEMPTS
+            change.post_id, MAX_COMMENT_PROJECTION_ATTEMPTS
         )))
     }
 }
@@ -845,4 +1013,23 @@ mod tests {
             before
         );
     }
+}
+
+
+async fn latest_comment_projection_revision<C>(
+    connection: &C,
+    tenant_id: Uuid,
+    post_id: Uuid,
+) -> Result<i64, sea_orm::DbErr>
+where
+    C: ConnectionTrait,
+{
+    Ok(blog_comment_projection_delivery::Entity::find()
+        .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
+        .filter(blog_comment_projection_delivery::Column::PostId.eq(post_id))
+        .order_by_desc(blog_comment_projection_delivery::Column::ProjectionRevision)
+        .one(connection)
+        .await?
+        .map(|delivery| delivery.projection_revision)
+        .unwrap_or(0))
 }
