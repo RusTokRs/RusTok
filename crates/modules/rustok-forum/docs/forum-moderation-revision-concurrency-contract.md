@@ -9,6 +9,14 @@ This owner note records the source boundary checked by `verify-forum-moderation-
 - Owner note for `forum moderation revision concurrency contract`.
 - Verifier: `scripts/verify/verify-forum-moderation-revision-concurrency-postgres.mjs`.
 
+Exact UGC translation is a content writer under the same lock hierarchy:
+category scope, SQLite writer reservation where applicable, parent topic and
+solution scope for replies, then subject/revision and parent revalidation.
+The PostgreSQL regression holds each earlier scope independently, verifies
+lock-timeout rollback and unchanged revision, then retries the same proposal
+after releasing the locks. This verifies owner admission rather than a direct
+SQL edit alone; runtime execution remains pending.
+
 ## Maintainer boundary
 
 - Source markers and contract paths below are retained for maintainer review only.

@@ -391,6 +391,44 @@ async fn lock_subject_and_revision_in_tx(
     let subject_table = kind.subject_table();
     let (revision_table, revision_id_column) = kind.revision_table();
 
+    if !matches!(backend, DatabaseBackend::Postgres | DatabaseBackend::Sqlite) {
+        return Err(ForumUgcTranslationApplyError::UnsupportedDatabaseBackend);
+    }
+    // Translation is a Forum content writer. Match direct edits and trusted
+    // moderation: category -> parent topic -> solution -> subject/revision.
+    super::category_audience::lock_category_tree_in_tx(txn, tenant_id).await?;
+    if backend == DatabaseBackend::Sqlite {
+        // The category scope is advisory only on PostgreSQL. Reserve SQLite's
+        // writer before discovering a reply's parent or reading its revision.
+        let reserve_sql = format!(
+            "UPDATE {revision_table} SET revision = revision WHERE tenant_id = ? AND {revision_id_column} = ?"
+        );
+        let reserve = txn
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                reserve_sql,
+                vec![tenant_id.into(), subject_id.into()],
+            ))
+            .await?;
+        if reserve.rows_affected() != 1 {
+            return Err(ForumUgcTranslationApplyError::RevisionUnavailable);
+        }
+    }
+
+    let parent_topic_id = if matches!(kind, ForumUgcSubjectKind::Reply) {
+        let reply = ReplyService::find_reply_in_tx(txn, tenant_id, subject_id).await?;
+        TopicService::find_topic_for_update_in_tx(txn, tenant_id, reply.topic_id).await?;
+        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(
+            txn,
+            tenant_id,
+            &[reply.topic_id],
+        )
+        .await?;
+        Some(reply.topic_id)
+    } else {
+        None
+    };
+
     match backend {
         DatabaseBackend::Postgres => {
             let subject_sql = format!(
@@ -423,20 +461,6 @@ async fn lock_subject_and_revision_in_tx(
             }
         }
         DatabaseBackend::Sqlite => {
-            let reserve_sql = format!(
-                "UPDATE {revision_table} SET revision = revision WHERE tenant_id = ? AND {revision_id_column} = ?"
-            );
-            let reserve = txn
-                .execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Sqlite,
-                    reserve_sql,
-                    vec![tenant_id.into(), subject_id.into()],
-                ))
-                .await?;
-            if reserve.rows_affected() != 1 {
-                return Err(ForumUgcTranslationApplyError::RevisionUnavailable);
-            }
-
             let subject_sql = format!(
                 "SELECT id FROM {subject_table} WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL"
             );
@@ -453,6 +477,13 @@ async fn lock_subject_and_revision_in_tx(
             }
         }
         _ => return Err(ForumUgcTranslationApplyError::UnsupportedDatabaseBackend),
+    }
+
+    if let Some(parent_topic_id) = parent_topic_id {
+        let locked_reply = ReplyService::find_reply_in_tx(txn, tenant_id, subject_id).await?;
+        if locked_reply.topic_id != parent_topic_id {
+            return Err(ForumUgcTranslationApplyError::RevisionConflict);
+        }
     }
 
     current_subject_revision_in_tx(txn, tenant_id, kind, subject_id).await

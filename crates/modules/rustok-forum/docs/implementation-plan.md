@@ -34,6 +34,21 @@ integration, migration/backfill, tests, public contracts, documentation and
 required runtime evidence are complete. Source-ready slices remain
 `in_progress`.
 
+## UGC translation and moderation lock admission — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The exact translation
+owner formerly acquired only the subject/revision fence. It could write a reply
+while the parent or category scope was held by a structural/moderation writer.
+Translation now takes the canonical category scope before discovery, reserves
+SQLite's writer before reading, locks the active parent and solution scope for
+a reply, and rechecks the parent after the subject/revision lock. Exact revision
+and target-locale presence validation remain unchanged. The PostgreSQL
+moderation-concurrency regression holds the category and parent row independently,
+requires a lock timeout and unchanged revision for each attempt, then applies
+the same proposal after release. Run `cargo test -p rustok-forum --test moderation_revision_concurrency_postgres`
+(with `RUSTOK_FORUM_TEST_DATABASE_URL`) and `cargo test -p rustok-forum --lib ugc_translation_apply`.
+Neither was executed in this session.
+
 ## Quote parent Read authority — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The shared mention/quote

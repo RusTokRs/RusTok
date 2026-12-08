@@ -226,7 +226,8 @@ See the canonical settings contract in
   Reply removal from an already archived topic changes the topic's own count but
   never releases category/member counters a second time.
   Re-pending invalidates both category and topic projections in the transaction.
-  Trusted effects acquire category → topic → solution → subject/revision scopes,
+  Trusted effects and exact UGC translation writes acquire category → topic → solution
+  → subject/revision scopes for replies,
   then recheck the discovered reply parent and reviewed revision. SQLite reserves
   the writer before parent discovery; PostgreSQL retains Serializable isolation.
   Hide/reject and public/solution removal also invalidate the topic projection.
