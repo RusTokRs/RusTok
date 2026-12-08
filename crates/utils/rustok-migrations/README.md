@@ -25,7 +25,7 @@ ordering.
   `migrate status` without importing `apps/server`.
 - Domain modules export their own `MigrationSource` implementations; this crate
   aggregates them but does not own their tables or migration logic. Blog,
-  Forum, Forms, AI, Alloy, and Flex contribute through schema-only packages so migration
+  Forum, Forms, AI, and Alloy contribute through schema-only packages so migration
   history remains available even when their runtimes are omitted. The AI
   contribution retains all six owner migration identities and the same
   executable objects; the three historical platform AI migrations are
@@ -33,9 +33,9 @@ ordering.
   the AI tables or other optional owner dependencies. Alloy likewise contributes
   all eleven migrations through its schema-only package; its two initial
   schema helpers and runtime reexports share the same implementation. Flex
-  contributes all nine owner migrations, dependency and safety metadata,
-  and shared cache-generation DDL without directly selecting its runtime.
-  Its foundation schema is still required by historical donor migrations.
+  contributes directly through `FlexModule` with all nine migrations, dependency
+  and safety metadata. Its shared generation DDL remains in the Flex module
+  and its historical foundation schema is still required by donor migrations.
 - The wired persisted scaffold adds its owner to the same `composition` used
   by the server and CLI. The migration plan remains independent of per-tenant
   enablement. The scaffold matrix compares the exported executable inventories

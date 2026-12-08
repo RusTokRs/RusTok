@@ -5909,7 +5909,6 @@ dependencies = [
  "async-graphql",
  "async-trait",
  "chrono",
- "flex-migrations",
  "flex-ports",
  "hex",
  "regex",
@@ -5929,16 +5928,6 @@ dependencies = [
  "url",
  "utoipa",
  "uuid",
-]
-
-[[package]]
-name = "flex-migrations"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-core",
- "sea-orm-migration",
- "tokio",
 ]
 
 [[package]]
@@ -14613,7 +14602,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "chrono",
- "flex-migrations",
+ "flex",
  "hex",
  "hkdf",
  "hmac 0.13.0",
@@ -15501,7 +15490,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
- "flex-migrations",
+ "flex",
  "flex-ports",
  "futures-util",
  "hex",
@@ -16251,7 +16240,7 @@ name = "rustok-forum-migrations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "flex-migrations",
+ "flex",
  "rustok-api",
  "rustok-core",
  "sea-orm",
@@ -17126,7 +17115,7 @@ dependencies = [
  "alloy-migrations",
  "async-trait",
  "chrono",
- "flex-migrations",
+ "flex",
  "hex",
  "percent-encoding",
  "rust_decimal",
@@ -17977,7 +17966,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "flex",
- "flex-migrations",
  "flex-ports",
  "hex",
  "regex",

@@ -1,4 +1,4 @@
-use flex_migrations::cache_generation::{
+use flex::cache_generation::{
     FIELD_DEFINITION_CACHE_GENERATION_TABLE, create_field_definition_cache_generation_trigger,
     drop_field_definition_cache_generation_trigger,
 };
@@ -33,7 +33,7 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flex_migrations::cache_generation::create_field_definition_cache_generation_table;
+    use flex::cache_generation::create_field_definition_cache_generation_table;
     use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement, TransactionTrait};
 
     async fn generation(db: &DatabaseConnection) -> i64 {

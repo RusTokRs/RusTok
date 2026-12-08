@@ -9,14 +9,14 @@ const TRIGGER: &str = "flex_order_fd_cache_generation";
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        flex_migrations::cache_generation::create_field_definition_cache_generation_trigger(
+        flex::cache_generation::create_field_definition_cache_generation_trigger(
             manager, TABLE, TRIGGER,
         )
         .await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        flex_migrations::cache_generation::drop_field_definition_cache_generation_trigger(
+        flex::cache_generation::drop_field_definition_cache_generation_trigger(
             manager, TABLE, TRIGGER,
         )
         .await
@@ -26,7 +26,7 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flex_migrations::cache_generation::{
+    use flex::cache_generation::{
         FIELD_DEFINITION_CACHE_GENERATION_TABLE, create_field_definition_cache_generation_table,
         create_field_definition_cache_generation_trigger,
     };

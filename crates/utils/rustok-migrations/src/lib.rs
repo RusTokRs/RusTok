@@ -547,10 +547,7 @@ mod composition {
                 alloy_migrations::MODULE_SLUG,
                 &alloy_migrations::AlloyMigrationSource,
             ),
-            super::ModuleMigrationSource::from_source(
-                flex_migrations::MODULE_SLUG,
-                &flex_migrations::FlexMigrationSource,
-            ),
+            super::ModuleMigrationSource::new(&flex::FlexModule),
             super::ModuleMigrationSource::new(&rustok_auth::AuthModule),
             super::ModuleMigrationSource::new(&rustok_rbac::RbacModule),
             super::ModuleMigrationSource::new(&rustok_channel::ChannelModule),
@@ -1142,10 +1139,10 @@ mod composition {
             use super::super::MigrationOwner;
 
             let inventory = Migrator::inventory().unwrap();
-            let source = flex_migrations::FlexMigrationSource;
+            let source = flex::FlexModule;
             let expected = source.migrations();
             let owner = MigrationOwner::Module {
-                slug: flex_migrations::MODULE_SLUG.to_owned(),
+                slug: "flex".to_owned(),
             };
             let entries: Vec<_> = inventory.entries().iter()
                 .filter(|entry| entry.owner == owner)

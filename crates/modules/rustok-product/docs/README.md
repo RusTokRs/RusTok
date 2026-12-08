@@ -8,7 +8,7 @@
 - variants, options, translations and publishing;
 - taxonomy-backed product tags via shared `rustok-taxonomy` and product-owned relation `product_tags`;
 - product-owned migrations; the historical field-definition cache-generation trigger
-  shares the DDL from `flex-migrations`. The global inventory retains its explicit
+  shares the DDL from `flex::cache_generation`. The global inventory retains its explicit
   generation-table prerequisite. Isolated Product migration fixtures may omit that
   shared table; rollback removes donor triggers even if the singleton table is absent;
 - `ProductModule`, `CatalogService`, module-owned admin UI package `rustok-product/admin` and module-owned storefront UI package `rustok-product/storefront`.

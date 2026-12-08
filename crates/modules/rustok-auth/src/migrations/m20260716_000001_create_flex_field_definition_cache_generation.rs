@@ -9,7 +9,7 @@ const USER_TRIGGER: &str = "flex_user_fd_cache_generation";
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        flex_migrations::cache_generation::create_field_definition_cache_generation_trigger(
+        flex::cache_generation::create_field_definition_cache_generation_trigger(
             manager,
             USER_FIELD_DEFINITIONS_TABLE,
             USER_TRIGGER,
@@ -18,7 +18,7 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        flex_migrations::cache_generation::drop_field_definition_cache_generation_trigger(
+        flex::cache_generation::drop_field_definition_cache_generation_trigger(
             manager,
             USER_FIELD_DEFINITIONS_TABLE,
             USER_TRIGGER,
@@ -30,7 +30,7 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flex_migrations::cache_generation::{
+    use flex::cache_generation::{
         FIELD_DEFINITION_CACHE_GENERATION_TABLE, create_field_definition_cache_generation_table,
     };
     use sea_orm_migration::sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement};
@@ -48,7 +48,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auth_trigger_replays_and_rolls_back_without_flex_runtime() {
+    async fn auth_trigger_replays_and_rolls_back_preserving_shared_generation() {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("SQLite connection");
