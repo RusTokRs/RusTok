@@ -16,7 +16,9 @@ typed transport contract shared by its native and GraphQL runtime profiles.
   construction outside the Leptos render adapter.
 - Select native server functions for SSR/hydrate and GraphQL for CSR/headless.
 - Preserve tenant, permission, locale, deadline, and idempotency semantics
-  across both paths.
+  across both paths. Pending machine generation keeps the original retry key
+  until a saved proposal or matching local cancellation; provider status alone
+  does not release it.
 - Expose the versioned glossary operator workflow with URL-owned
   `glossary_id` selection and immutable glossary revision binding during job
   creation.

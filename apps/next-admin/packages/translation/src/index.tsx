@@ -92,6 +92,8 @@ export function TranslationAdminPage({
     [graphql, expectedSessionId, tenantId, tenantSlug, graphqlUrl]
   );
   const idempotencyKeys = React.useRef<Record<string, string>>({});
+  const inFlight = React.useRef(false);
+  const pendingGeneration = React.useRef<string | null>(null);
   const [policy, setPolicy] = React.useState<TranslationPolicy | null>(null);
   const [targets, setTargets] = React.useState<TranslationTarget[]>([]);
   const [glossaries, setGlossaries] = React.useState<GlossarySummary[]>([]);
@@ -283,7 +285,8 @@ export function TranslationAdminPage({
 
   const run = React.useCallback(
     async (operation: TranslationOperation, keyName?: string) => {
-      if (pending) return;
+      if (inFlight.current) return;
+      inFlight.current = true;
       setPending(true);
       setOperationError(null);
       try {
@@ -351,15 +354,41 @@ export function TranslationAdminPage({
           setItemId(response.value.id);
           setItemRevision(String(response.value.revision));
         }
+        if (response.kind === 'proposal') {
+          setItemId(response.value.itemId);
+          setProposalId(response.value.id);
+        }
         if (response.kind === 'machine_proposal') {
+          if (operation.kind === 'generate_machine_proposal' ||
+              pendingGeneration.current === response.value.operationId) {
+            delete idempotencyKeys.current['generate-machine-proposal'];
+            pendingGeneration.current = null;
+          }
+          setItemId(response.value.itemId);
           setMachineOperationId(response.value.operationId);
           setMachineExpectedUpdatedAt(response.value.updatedAt);
           setProposalId(response.value.proposalId);
         }
         if (response.kind === 'machine_operation_status') {
+          if (operation.kind === 'generate_machine_proposal') {
+            pendingGeneration.current = response.value.operationId;
+          }
+          // Provider completion alone does not mean the proposal was saved.
+          // Keep the generation key until a proposal or local cancellation.
+          if (response.value.status === 'cancelled' &&
+              pendingGeneration.current === response.value.operationId) {
+            delete idempotencyKeys.current['generate-machine-proposal'];
+            pendingGeneration.current = null;
+          }
           setMachineOperationId(response.value.operationId);
           setMachineExpectedUpdatedAt(response.value.updatedAt);
           setItemId(response.value.itemId);
+        }
+        if (response.kind === 'machine_cancellation' &&
+            response.value.status === 'cancelled' &&
+            pendingGeneration.current === response.value.operationId) {
+          delete idempotencyKeys.current['generate-machine-proposal'];
+          pendingGeneration.current = null;
         }
         if (response.kind === 'assignment') {
           setItemId(response.value.itemId);
@@ -384,14 +413,18 @@ export function TranslationAdminPage({
           setItemId(response.value.itemId);
           setProposalId(response.value.proposalId);
         }
-        if (keyName) delete idempotencyKeys.current[keyName];
+        if (keyName && !(operation.kind === 'generate_machine_proposal' &&
+            response.kind === 'machine_operation_status')) {
+          delete idempotencyKeys.current[keyName];
+        }
       } catch (error: unknown) {
         setOperationError(errorMessage(error));
       } finally {
+        inFlight.current = false;
         setPending(false);
       }
     },
-    [applyGlossaryState, context, pending]
+    [applyGlossaryState, context]
   );
 
   function selectTab(nextTab: string) {
@@ -2389,6 +2422,7 @@ function MemoryPanel({
 }): React.JSX.Element {
   const t = useTranslations('translation');
   const idempotencyKeys = React.useRef<Record<string, string>>({});
+  const inFlight = React.useRef(false);
   const [entries, setEntries] = React.useState<MemoryEntry[]>([]);
   const [entry, setEntry] = React.useState<MemoryEntry | null>(null);
   const [suggestions, setSuggestions] = React.useState<MemorySuggestion[]>([]);
@@ -2491,7 +2525,8 @@ function MemoryPanel({
 
   const runMemory = React.useCallback(
     async (operation: TranslationOperation, keyName?: string) => {
-      if (pending) return;
+      if (inFlight.current) return;
+      inFlight.current = true;
       setPending(true);
       setError(null);
       try {
@@ -2510,10 +2545,11 @@ function MemoryPanel({
       } catch (cause: unknown) {
         setError(errorMessage(cause));
       } finally {
+        inFlight.current = false;
         setPending(false);
       }
     },
-    [context, onSelectEntry, pending]
+    [context, onSelectEntry]
   );
 
   function safeMemoryRun(

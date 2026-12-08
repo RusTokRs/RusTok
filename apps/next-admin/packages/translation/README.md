@@ -16,7 +16,10 @@ admin host.
 - Keep the selected workbench tab, glossary, and memory entry in the typed
   `tab`, `glossary_id`, and `memory_entry_id` URL query keys, without implicit
   first-item selection.
-- Preserve caller-generated idempotency keys after failed commands.
+- Preserve caller-generated idempotency keys after failed commands and pending
+  machine generation responses. A provider-completed status is not a saved
+  proposal receipt; only a saved proposal or matching local cancellation
+  releases the generation key. Guard concurrent clicks synchronously.
 - Keep Translation business and transport policy in the owning module rather
   than in host routes.
 

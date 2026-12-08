@@ -2918,6 +2918,7 @@ fn WorkflowTab(
         signal(core::new_idempotency_key("estimate-machine-translation"));
     let (generate_machine_key, set_generate_machine_key) =
         signal(core::new_idempotency_key("generate-machine-proposal"));
+    let (pending_generation, set_pending_generation) = signal(None::<String>);
     let (cancel_machine_key, set_cancel_machine_key) =
         signal(core::new_idempotency_key("cancel-machine-operation"));
     let (recover_machine_key, set_recover_machine_key) =
@@ -3266,8 +3267,12 @@ fn WorkflowTab(
                 ),
                 set_busy,
                 set_outcome,
-                Callback::new(move |_| {
+                Callback::new(move |response| {
                     set_save_key.set(core::new_idempotency_key("save-proposal"));
+                    if let TranslationAdminResponse::Proposal(proposal) = response {
+                        set_item_id.set(proposal.item_id);
+                        set_proposal_id.set(proposal.id);
+                    }
                 }),
             );
         }
@@ -3285,8 +3290,12 @@ fn WorkflowTab(
                 ),
                 set_busy,
                 set_outcome,
-                Callback::new(move |_| {
+                Callback::new(move |response| {
                     set_submit_key.set(core::new_idempotency_key("submit-proposal"));
+                    if let TranslationAdminResponse::Proposal(proposal) = response {
+                        set_item_id.set(proposal.item_id);
+                        set_proposal_id.set(proposal.id);
+                    }
                 }),
             );
         }
@@ -3304,8 +3313,12 @@ fn WorkflowTab(
                 ),
                 set_busy,
                 set_outcome,
-                Callback::new(move |_| {
+                Callback::new(move |response| {
                     set_approve_key.set(core::new_idempotency_key("approve-proposal"));
+                    if let TranslationAdminResponse::Proposal(proposal) = response {
+                        set_item_id.set(proposal.item_id);
+                        set_proposal_id.set(proposal.id);
+                    }
                 }),
             );
         }
@@ -3382,15 +3395,17 @@ fn WorkflowTab(
                 set_busy,
                 set_outcome,
                 Callback::new(move |response| {
-                    set_generate_machine_key
-                        .set(core::new_idempotency_key("generate-machine-proposal"));
                     match response {
                         TranslationAdminResponse::MachineProposal(proposal) => {
+                            set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                            set_pending_generation.set(None);
+                            set_item_id.set(proposal.item_id);
                             set_machine_operation_id.set(proposal.operation_id);
                             set_machine_expected_updated_at.set(proposal.updated_at);
                             set_proposal_id.set(proposal.proposal_id);
                         }
                         TranslationAdminResponse::MachineOperationStatus(status) => {
+                            set_pending_generation.set(Some(status.operation_id.clone()));
                             set_machine_operation_id.set(status.operation_id);
                             set_machine_expected_updated_at.set(status.updated_at);
                             set_item_id.set(status.item_id);
@@ -3412,6 +3427,12 @@ fn WorkflowTab(
                 set_busy,
                 set_outcome,
                 Callback::new(move |response| {
+                    if core::machine_generation_is_terminal(
+                        pending_generation.get_untracked().as_deref(), &response,
+                    ) {
+                        set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_pending_generation.set(None);
+                    }
                     if let TranslationAdminResponse::MachineOperationStatus(status) = response {
                         set_machine_operation_id.set(status.operation_id);
                         set_machine_expected_updated_at.set(status.updated_at);
@@ -3433,9 +3454,15 @@ fn WorkflowTab(
                 }),
                 set_busy,
                 set_outcome,
-                Callback::new(move |_| {
+                Callback::new(move |response| {
                     set_cancel_machine_key
                         .set(core::new_idempotency_key("cancel-machine-operation"));
+                    if core::machine_generation_is_terminal(
+                        pending_generation.get_untracked().as_deref(), &response,
+                    ) {
+                        set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_pending_generation.set(None);
+                    }
                 }),
             );
         }
@@ -3465,7 +3492,14 @@ fn WorkflowTab(
                 Callback::new(move |response| {
                     set_recover_machine_key
                         .set(core::new_idempotency_key("recover-machine-operation"));
+                    if core::machine_generation_is_terminal(
+                        pending_generation.get_untracked().as_deref(), &response,
+                    ) {
+                        set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_pending_generation.set(None);
+                    }
                     if let TranslationAdminResponse::MachineProposal(proposal) = response {
+                        set_item_id.set(proposal.item_id);
                         set_machine_operation_id.set(proposal.operation_id);
                         set_machine_expected_updated_at.set(proposal.updated_at);
                         set_proposal_id.set(proposal.proposal_id);

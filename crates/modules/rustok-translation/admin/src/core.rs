@@ -133,6 +133,28 @@ pub fn new_idempotency_key(operation: &str) -> String {
     format!("translation-admin:{operation}:{}", Uuid::new_v4())
 }
 
+/// Only a receipt for the active generation may release its retry key.
+/// Provider completion without a saved proposal is not terminal here.
+pub fn machine_generation_is_terminal(
+    pending_operation_id: Option<&str>,
+    response: &TranslationAdminResponse,
+) -> bool {
+    match response {
+        TranslationAdminResponse::MachineProposal(proposal) => {
+            pending_operation_id == Some(proposal.operation_id.as_str())
+        }
+        TranslationAdminResponse::MachineCancellation(cancellation) => {
+            cancellation.status == "cancelled"
+                && pending_operation_id == Some(cancellation.operation_id.as_str())
+        }
+        TranslationAdminResponse::MachineOperationStatus(status) => {
+            status.status == "cancelled"
+                && pending_operation_id == Some(status.operation_id.as_str())
+        }
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptFact {
     pub label_key: &'static str,
@@ -2799,6 +2821,26 @@ mod tests {
                 .field,
             "expected_revision"
         );
+    }
+
+    #[test]
+    fn generation_retry_key_survives_provider_completion_and_unrelated_cancellation() {
+        let response = |status: &str, operation_id: &str| {
+            TranslationAdminResponse::MachineOperationStatus(crate::model::MachineOperationStatus {
+                operation_id: operation_id.to_string(),
+                item_id: "item".to_string(),
+                status: status.to_string(),
+                provider_execution_id: Some("execution".to_string()),
+                provider_status: "completed".to_string(),
+                provider_error_code: None,
+                updated_at: "2026-01-01T00:00:00Z".to_string(),
+            })
+        };
+        assert!(!machine_generation_is_terminal(Some("active"), &response("saving", "active")));
+        assert!(!machine_generation_is_terminal(Some("active"), &response("completed", "active")));
+        assert!(!machine_generation_is_terminal(Some("active"), &response("cancelled", "other")));
+        assert!(machine_generation_is_terminal(Some("active"), &response("cancelled", "active")));
+        assert!(!machine_generation_is_terminal(None, &response("cancelled", "active")));
     }
 
     #[test]
