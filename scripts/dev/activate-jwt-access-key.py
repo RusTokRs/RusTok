@@ -18,7 +18,6 @@ import tempfile
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 MAX_DOCUMENT = 256 * 1024  # Auth's generation-document limit.
 MAX_GENERATION = (1 << 63) - 1
 # Maximum Auth access lifetime plus handoff/clock allowance. A shorter
@@ -26,13 +25,7 @@ MAX_GENERATION = (1 << 63) - 1
 OUTGOING_RETENTION = 30 * 24 * 60 * 60 + 120
 MIN_STAGED_REMAINING = 120
 ALGORITHMS = ("RS256", "ES256")
-STATUS_FIELDS = "generation signer { kid algorithm verificationOnly { kid algorithm verifyUntil } }"
-STATUS_QUERY = f"query {{ accessJwtSigningStatus {{ {STATUS_FIELDS} }} }}"
-PREFLIGHT_QUERY = (
-    "query($generation:String!,$kid:String!){"
-    f"accessJwtSigningStatus{{{STATUS_FIELDS}}}"
-    "isolatedAccessJwtPromotionReady(expectedGeneration:$generation,kid:$kid)}"
-)
+STATUS_PATH = "/health/jwt-signing"
 
 
 class ActivationError(Exception):
@@ -58,10 +51,18 @@ def kid_value(value):
     return value
 
 
+def inside_checkout(directory):
+    # A deployed copy has no checkout-relative script path. Recognize actual
+    # RusTok source roots above the resolved input, not a fixed ancestor depth.
+    markers = ("AGENTS.md", "Cargo.toml", "modules.toml", "apps/server/Cargo.toml")
+    return any(all((root / marker).is_file() for marker in markers)
+               for root in (directory, *directory.parents))
+
+
 def private_parent(path):
     parent = path.parent.resolve(strict=True)
     metadata = parent.stat()
-    if parent.is_relative_to(REPO_ROOT) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+    if inside_checkout(parent) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
         raise ActivationError("JWT files require a caller-owned private directory outside the checkout")
     return parent / path.name
 
@@ -165,12 +166,10 @@ def validate_document(binary, path):
 
 def fetch_status(port, token, timeout, generation=None, kid=None):
     """Send only to the explicitly selected loopback port, without redirects or proxies."""
-    body = {"query": STATUS_QUERY} if generation is None else {
-        "query": PREFLIGHT_QUERY, "variables": {"generation": str(generation), "kid": kid},
-    }
+    body = None if generation is None else {"expectedGeneration": str(generation), "kid": kid}
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        conn.request("POST", "/api/graphql", body=json.dumps(body).encode("utf-8"), headers={
+        conn.request("POST", STATUS_PATH, body=json.dumps(body).encode("utf-8"), headers={
             "Content-Type": "application/json", "Accept": "application/json",
             "X-Rustok-Host-Token": token, "Cache-Control": "no-store",
         })
@@ -181,9 +180,9 @@ def fetch_status(port, token, timeout, generation=None, kid=None):
         if len(payload) > 16 * 1024:
             return None
         result = json_document(payload)
-        if not isinstance(result, dict) or result.get("errors") or not isinstance(result.get("data"), dict):
+        if not isinstance(result, dict) or not isinstance(result.get("accessJwtSigningStatus"), dict):
             return None
-        return result["data"]
+        return result
     except (OSError, http.client.HTTPException, ValueError, RecursionError, ActivationError):
         return None
     finally:

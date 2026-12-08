@@ -1,3 +1,4 @@
+use crate::common::access_jwt_status::AccessJwtSigningStatus;
 use async_graphql::{Context, FieldError, Object, Result};
 use std::fmt::Display;
 
@@ -7,8 +8,7 @@ use crate::services::settings_service::{SettingsError, SettingsService};
 use rustok_api::{HostAuthority, Permission, graphql::GraphQLError, has_effective_permission};
 
 use super::types::{
-    AccessJwtSigningStatus, EventDeliveryConfigurationPayload, IggyConnectorConfigurationPayload,
-    PlatformSettingsPayload,
+    EventDeliveryConfigurationPayload, IggyConnectorConfigurationPayload, PlatformSettingsPayload,
 };
 use super::{require_host_authority, require_tenant_settings_scope};
 

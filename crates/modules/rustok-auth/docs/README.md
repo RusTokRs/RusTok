@@ -596,12 +596,15 @@ python3 scripts/dev/activate-jwt-access-key.py activate \
   --host-token-file /private/host-read-token --port 5150 --confirm
 ```
 
-The host-only `isolatedAccessJwtPromotionReady` query checks the authenticated
-authority: the exact generation must contain the unused staged verifier, and
-the answering replica must hold the only tracked current grant. This is a
-preflight, not a reservation. The command validates both files, checks the
-current signer and staged identity metadata, then atomically replaces the
-document. Runtime admission still owns actual activation.
+The CLI polls the development-only, read-only `POST /health/jwt-signing`
+operation on the listening replica. It requires a loopback peer and the
+explicit host-read credential. It does not resolve a tenant or accept a tenant
+session as operator authority. The preflight checks that the exact generation
+contains the unused staged verifier and the answering replica holds the only
+tracked current grant. This is the same Auth decision the admin GraphQL preview
+shows, not a reservation. The command validates both files, checks the current
+signer and staged identity metadata, then atomically replaces the document.
+Runtime admission still owns actual activation.
 
 Exit zero and `locally_active` mean that the answering server reported the
 exact generation, key ID and algorithm under a live lease. Exit two means
@@ -624,12 +627,14 @@ keep the read-only review and show the CLI arguments. To enable the button on
 a non-production Unix development host, set `RUSTOK_DEV_JWT_ACTIVATION_DIR`
 to a trusted, absolute deployment directory containing:
 
-- the repository's `activate-jwt-access-key.py`;
+- a trusted copy of the repository's `activate-jwt-access-key.py`, or a link to it;
 - `jwt-next.json`, the prepared, separate next-generation document;
 - `host-read-token`, a private file registering a distinct read-only operator
   credential on the same host for the CLI's direct loopback observation.
 
 The same server must be reachable on its configured port at IPv4 loopback.
+The activation inputs must still be outside a RusTok checkout; this is checked
+from their actual directories, not the location of the copied script.
 It must have Python 3.9+ and owner write access to the private active
 keyring's directory. The regular read-only container mount is intentionally
 not a writable deployment. The runtime binding and its environment must

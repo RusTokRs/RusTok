@@ -2,12 +2,14 @@
 import copy
 import importlib.util
 import json
+import runpy
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "dev" / "activate-jwt-access-key.py"
 SPEC = importlib.util.spec_from_file_location("activate_access_key", SCRIPT)
@@ -83,6 +85,43 @@ class ActivationContractTests(unittest.TestCase):
         self.assertIsNone(ACTIVATION.observed_signer(response, 3, "ec", "ES256"))
         response["accessJwtSigningStatus"]["signer"] = {"kid": "ec", "algorithm": "ES256"}
         self.assertIsNotNone(ACTIVATION.observed_signer(response, 3, "ec", "ES256"))
+
+    def test_deployed_copy_accepts_private_files_but_not_checkout_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            private = root / "operator"
+            private.mkdir(mode=0o700)
+            deployed = private / SCRIPT.name
+            shutil.copyfile(SCRIPT, deployed)
+            functions = runpy.run_path(str(deployed))
+            self.assertEqual(functions["private_parent"](private / "host-read-token"),
+                             private / "host-read-token")
+
+            checkout = root / "RusTok"
+            (checkout / "apps" / "server").mkdir(parents=True)
+            for marker in ("AGENTS.md", "Cargo.toml", "modules.toml", "apps/server/Cargo.toml"):
+                (checkout / marker).touch()
+            secrets = checkout / "secrets"
+            secrets.mkdir(mode=0o700)
+            with self.assertRaises(functions["ActivationError"]):
+                functions["private_parent"](secrets / "jwt.json")
+
+    def test_preflight_sends_only_selection_to_loopback_host_endpoint(self):
+        conn = MagicMock()
+        response = {"accessJwtSigningStatus": {"generation": "2", "signer": None},
+                    "isolatedAccessJwtPromotionReady": False}
+        conn.getresponse.return_value.status = 200
+        conn.getresponse.return_value.read.return_value = json.dumps(response).encode()
+        with patch.object(ACTIVATION.http.client, "HTTPConnection", return_value=conn) as connect:
+            actual = ACTIVATION.fetch_status(5150, "test-credential", 3, 2, "ec")
+        self.assertEqual(actual, response)
+        connect.assert_called_once_with("127.0.0.1", 5150, timeout=3)
+        args, kwargs = conn.request.call_args
+        self.assertEqual(args, ("POST", "/health/jwt-signing"))
+        self.assertEqual(json.loads(kwargs["body"]), {"expectedGeneration": "2", "kid": "ec"})
+        self.assertEqual(kwargs["headers"]["X-Rustok-Host-Token"], "test-credential")
+        self.assertNotIn("X-Tenant-Slug", kwargs["headers"])
+        conn.close.assert_called_once()
 
     def test_denial_never_replaces_file_and_pending_never_rolls_back(self):
         with tempfile.TemporaryDirectory() as directory:

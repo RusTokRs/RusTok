@@ -108,7 +108,9 @@ pub async fn resolve_optional(
     let request_method = parts.method.clone();
     let mut rbac_scope = None;
 
-    if is_observability_auth_path(request_path.as_str()) {
+    if is_observability_auth_path(request_path.as_str())
+        || request_path == crate::controllers::jwt_access_status::PATH
+    {
         // These tenant-independent observability handlers enforce HostAuthorityContext
         // themselves. Readiness deliberately falls back to an aggregate-only response.
         if let Some(host_authority) = host_authority {

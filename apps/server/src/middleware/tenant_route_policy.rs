@@ -68,6 +68,10 @@ mod tests {
             TenantRouteScope::GlobalOperator
         );
         assert_eq!(
+            tenant_route_scope(crate::controllers::jwt_access_status::PATH),
+            TenantRouteScope::GlobalOperator
+        );
+        assert_eq!(
             tenant_route_scope("/healthcare"),
             TenantRouteScope::TenantBound
         );

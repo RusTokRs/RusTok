@@ -60,7 +60,9 @@ back requires a fresh key. Emergency revocation retains its separate controls.
 
 Access authorization, tenant scope and direct/delegated/service classification
 are unchanged. Signing authority is host-wide, not tenant-, channel-, or locale-
-specific. External partners retain separate key and algorithm policies.
+specific. The isolated development CLI observes read-only signer status and
+preflight over a loopback-only host-authorized endpoint, without a tenant.
+External partners retain separate key and algorithm policies.
 
 ## Events and projections
 

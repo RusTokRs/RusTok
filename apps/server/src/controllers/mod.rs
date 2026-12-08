@@ -8,6 +8,7 @@ pub mod flex;
 pub mod graphql;
 pub mod health;
 pub mod installer;
+pub(crate) mod jwt_access_status;
 pub mod marketplace_registry;
 pub mod mcp;
 pub mod metrics;

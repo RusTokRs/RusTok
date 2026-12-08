@@ -1423,6 +1423,7 @@ pub fn router() -> crate::routes::ServerRouter {
         .route("/health/ready", get(ready))
         .route("/health/runtime", get(runtime))
         .route("/health/modules", get(modules))
+        .merge(super::jwt_access_status::router())
 }
 
 #[cfg(test)]
