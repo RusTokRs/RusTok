@@ -456,7 +456,7 @@ struct UpdateProfileInput {
 
 #[derive(serde::Serialize)]
 struct ProfileData {
-    name: Option<String>,
+    name: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -468,7 +468,7 @@ struct UpdateProfileResponse {
 pub async fn update_profile(
     token: String,
     tenant: String,
-    name: Option<String>,
+    name: String,
 ) -> Result<native_server_adapter::ProfileUser, String> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
@@ -485,7 +485,7 @@ pub async fn update_profile(
 async fn update_profile_graphql(
     token: String,
     tenant: String,
-    name: Option<String>,
+    name: String,
 ) -> Result<native_server_adapter::ProfileUser, ApiError> {
     let response = request::<UpdateProfileInput, UpdateProfileResponse>(
         UPDATE_PROFILE_MUTATION,
@@ -643,8 +643,8 @@ pub async fn change_password(
     tenant: String,
     current_password: String,
     new_password: String,
-) -> Result<native_server_adapter::SuccessPayload, String> {
-    match selected_transport_path() {
+) -> Result<(), String> {
+    let receipt = match selected_transport_path() {
         UiTransportPath::NativeServer => native_server_adapter::change_password_native(
             token,
             tenant,
@@ -658,6 +658,26 @@ pub async fn change_password(
                 .await
                 .map_err(|err| err.to_string())
         }
+    }?;
+    confirm_password_change(receipt)
+}
+
+fn confirm_password_change(receipt: native_server_adapter::SuccessPayload) -> Result<(), String> {
+    if receipt.success {
+        Ok(())
+    } else {
+        Err("Password change could not be confirmed".to_string())
+    }
+}
+
+#[cfg(test)]
+mod password_change_tests {
+    use super::{confirm_password_change, native_server_adapter::SuccessPayload};
+
+    #[test]
+    fn only_a_positive_receipt_confirms_password_change() {
+        assert!(confirm_password_change(SuccessPayload { success: true }).is_ok());
+        assert!(confirm_password_change(SuccessPayload { success: false }).is_err());
     }
 }
 

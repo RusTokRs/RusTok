@@ -483,8 +483,9 @@ pub fn prepare_change_password_request(
     })
 }
 
-pub fn prepare_profile_name(name: String) -> Option<String> {
-    optional_trimmed(name)
+pub fn prepare_profile_name(name: String) -> String {
+    // An explicit empty string clears the stored name; omission leaves it alone.
+    name.trim().to_owned()
 }
 
 pub fn initial_profile_preferred_locale(host_locale: Option<&str>) -> String {
@@ -991,11 +992,8 @@ mod tests {
 
     #[test]
     fn profile_name_normalization_and_error_classification_are_stable() {
-        assert_eq!(
-            prepare_profile_name(" Alice ".into()).as_deref(),
-            Some("Alice")
-        );
-        assert_eq!(prepare_profile_name("  ".into()), None);
+        assert_eq!(prepare_profile_name(" Alice ".into()), "Alice");
+        assert_eq!(prepare_profile_name("  ".into()), "");
         assert_eq!(
             initial_profile_preferred_locale(Some("ru-RU")).as_str(),
             "ru"

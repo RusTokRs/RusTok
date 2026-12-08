@@ -967,8 +967,10 @@ expired evidence, and rechecks the deadline after the transactional event.
 After publishing the transactional event, the service rereads the persisted
 name and verifies that account authority and the proving session are unchanged.
 A mismatch rolls back the update. Omitted and unchanged names cause no profile
-update or event; a supplied blank name clears the name. Password changes share
-that same direct-session binding and deadline check.
+update or event; a supplied blank name clears the name. Both admin forms send
+the explicit blank instead of omitting it and display the persisted result.
+Password changes share that same direct-session binding and deadline check.
+The Leptos admin reports success only after an affirmative owner receipt.
 Password verification/hashing occurs before the independently persisted clock
 admission and tenant -> user -> session locks. The locked hash and original
 recovery revision must both still match. The original access ceiling is
@@ -1484,6 +1486,14 @@ share an IP-only Auth namespace budget; authenticated password change, logout,
 `revokeSession` and `revokeAllSessions` also consume it. Tenant, actor and mutation
 names do not partition the budget. Backend-failure semantics remain unchanged.
 The session-revocation alias and fragment regression is authored, unrun.
+
+The host also charges the original request IP before Leptos native credential
+functions relay to REST. This includes password reset confirmation, email
+verification request and confirmation, and native admin password changes.
+Those routes share the direct REST Auth budget. The relay's own admission is
+independent; current-user reads and profile edits stay on the general API
+budget. The host rate-limit regression covers these routes and verifies that
+an unrelated or similarly named route retains the general budget.
 
 ## Responsibility Zone
 

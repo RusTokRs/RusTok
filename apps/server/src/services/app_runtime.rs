@@ -678,6 +678,10 @@ const AUTH_RATE_LIMIT_PREFIXES: &[&str] = &[
     "/api/fn/auth/refresh-token",
     "/api/fn/auth/accept-invite",
     "/api/fn/auth/forgot-password",
+    "/api/fn/auth/confirm-password-reset",
+    "/api/fn/auth/request-email-verification",
+    "/api/fn/auth/confirm-email-verification",
+    "/api/fn/admin/change-password",
     // The credential is supplied in connection_init, after the HTTP middleware runs.
     "/api/graphql/ws",
 ];
@@ -1574,6 +1578,10 @@ mod tests {
             "/api/fn/auth/refresh-token",
             "/api/fn/auth/accept-invite",
             "/api/fn/auth/forgot-password",
+            "/api/fn/auth/confirm-password-reset",
+            "/api/fn/auth/request-email-verification",
+            "/api/fn/auth/confirm-email-verification",
+            "/api/fn/admin/change-password",
             "/api/auth/sessions/revoke-all",
         ]
         .into_iter()
@@ -1602,6 +1610,8 @@ mod tests {
             for unrelated in [
                 "/api/fn/auth/current-user",
                 "/api/fn/auth/sign-in-other",
+                "/api/fn/auth/confirm-email-verification-other",
+                "/api/fn/admin/update-profile",
                 "/api/auth/sessions-other",
             ] {
                 let response = app

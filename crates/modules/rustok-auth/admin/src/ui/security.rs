@@ -106,7 +106,7 @@ pub fn Security() -> impl IntoView {
             .await;
 
             match result {
-                Ok(_) => {
+                Ok(()) => {
                     set_form_state.set(FormState::idle());
                     set_success_message.set(Some(t_local(
                         "security.passwordUpdated",

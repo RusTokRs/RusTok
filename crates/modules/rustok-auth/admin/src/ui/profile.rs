@@ -80,9 +80,7 @@ where
 
             match result {
                 Ok(user) => {
-                    if let Some(new_name) = user.name {
-                        set_name.set(new_name);
-                    }
+                    set_name.set(user.name.unwrap_or_default());
                     set_form_state.set(FormState::idle());
                     set_success_message.set(Some(t_local("profile.saved", "Profile updated.")));
                 }
