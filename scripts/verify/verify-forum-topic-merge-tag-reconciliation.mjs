@@ -253,9 +253,12 @@ assert.ok(
 const sourceEmptiness = owner.indexOf("ensure_source_tags_empty_in_tx");
 const semanticEvent = owner.indexOf("forum_domain_event::ActiveModel");
 const receipt = owner.indexOf("forum_topic_merge_tag_reconciliation::ActiveModel");
-const firstInvalidation = owner.indexOf("publish_forum_topic_projection_in_tx(", receipt);
+const firstInvalidation = owner.indexOf("publish_forum_topic_projection_in_tx(");
+const composedCall = owner.indexOf(".reconcile_in_tx(");
+const newReceiptReturn = owner.indexOf("Ok(Some((operation, true)))", receipt);
 assert.ok(sourceEmptiness >= 0 && sourceEmptiness < semanticEvent);
-assert.ok(semanticEvent < receipt && receipt < firstInvalidation);
+assert.ok(semanticEvent < receipt && receipt < newReceiptReturn);
+assert.ok(composedCall < firstInvalidation && owner.includes("if created {"));
 assert.equal(
   owner.match(/publish_forum_topic_projection_in_tx\(/g)?.length,
   2,

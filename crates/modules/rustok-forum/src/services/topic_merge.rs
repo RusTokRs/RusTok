@@ -480,6 +480,24 @@ impl ForumTopicMergeService {
             .await?;
         }
 
+        // Reconcile per-user and per-topic relations that would otherwise stay
+        // stranded on the archived merge tombstone: subscriptions, read
+        // states, votes, tags and the richer audience membership rows of the
+        // source topic follow its replies into the retained target inside the
+        // same transaction. Each reconciliation owner is idempotent and keyed
+        // by a deterministic derivation of this merge operation id, so an
+        // exact retry of the operator request replays them harmlessly.
+        reconcile_topic_merge_follow_up_relations_in_tx(
+            &self.db,
+            &self.event_bus,
+            &txn,
+            tenant_id,
+            input.operation_id,
+            actor_id,
+        )
+        .await?;
+
+        // Publish once, after every composed relation has reached its final state.
         publish_forum_topic_projection_in_tx(
             &self.event_bus,
             &txn,
@@ -514,23 +532,6 @@ impl ForumTopicMergeService {
             )
             .await?;
         }
-
-        // Reconcile per-user and per-topic relations that would otherwise stay
-        // stranded on the archived merge tombstone: subscriptions, read
-        // states, votes, tags and the richer audience membership rows of the
-        // source topic follow its replies into the retained target inside the
-        // same transaction. Each reconciliation owner is idempotent and keyed
-        // by a deterministic derivation of this merge operation id, so an
-        // exact retry of the operator request replays them harmlessly.
-        reconcile_topic_merge_follow_up_relations_in_tx(
-            &self.db,
-            &self.event_bus,
-            &txn,
-            tenant_id,
-            input.operation_id,
-            actor_id,
-        )
-        .await?;
 
         txn.commit().await?;
         Ok(operation_to_result(operation))

@@ -100,7 +100,7 @@ impl ForumTopicMergeAudienceReconciliationService {
         // lock. A legacy receipt may share its target with a concurrent merge.
         super::topic_merge::lock_topic_merge_tenant_in_tx(&txn, tenant_id).await?;
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let operation = self
+        let (operation, created) = self
             .reconcile_in_tx(
                 &txn,
                 tenant_id,
@@ -113,6 +113,24 @@ impl ForumTopicMergeAudienceReconciliationService {
             .ok_or_else(|| {
                 ForumError::TopicMergeAudienceReconciliationConflict(input.operation_id)
             })?;
+        if created {
+            publish_forum_topic_projection_in_tx(
+                &self.event_bus,
+                &txn,
+                tenant_id,
+                Some(actor_id),
+                operation.source_topic_id,
+            )
+            .await?;
+            publish_forum_topic_projection_in_tx(
+                &self.event_bus,
+                &txn,
+                tenant_id,
+                Some(actor_id),
+                operation.target_topic_id,
+            )
+            .await?;
+        }
         txn.commit().await?;
         Ok(operation_to_result(operation))
     }
@@ -123,6 +141,9 @@ impl ForumTopicMergeAudienceReconciliationService {
     /// effect. Returns the persisted reconciliation row, or `None` when a
     /// reconciliation for this merge operation already ran — the caller treats
     /// `None` as an idempotent no-op.
+    /// The boolean distinguishes a newly persisted receipt from an exact replay.
+    /// Standalone recovery publishes its own invalidations; the composing merge
+    /// publishes once after all follow-ups finish.
     /// The caller must hold the tenant merge lock before acquiring any topic
     /// row or domain reconciliation lock. The category-tree lock is also required.
     #[instrument(skip_all)]
@@ -134,7 +155,7 @@ impl ForumTopicMergeAudienceReconciliationService {
         actor_id: Uuid,
         operation_id: Uuid,
         reason: &str,
-    ) -> ForumResult<Option<forum_topic_merge_audience_reconciliation::Model>> {
+    ) -> ForumResult<Option<(forum_topic_merge_audience_reconciliation::Model, bool)>> {
         lock_reconciliation_tenant_in_tx(txn, tenant_id).await?;
 
         if let Some(existing) =
@@ -158,7 +179,7 @@ impl ForumTopicMergeAudienceReconciliationService {
             )
             .await?;
             ensure_source_audience_empty_in_tx(txn, tenant_id, existing.source_topic_id).await?;
-            return Ok(Some(existing));
+            return Ok(Some((existing, false)));
         }
 
         if forum_topic_merge_audience_reconciliation::Entity::find()
@@ -344,24 +365,7 @@ impl ForumTopicMergeAudienceReconciliationService {
         .insert(txn)
         .await?;
 
-        publish_forum_topic_projection_in_tx(
-            &self.event_bus,
-            txn,
-            tenant_id,
-            Some(actor_id),
-            merge.source_topic_id,
-        )
-        .await?;
-        publish_forum_topic_projection_in_tx(
-            &self.event_bus,
-            txn,
-            tenant_id,
-            Some(actor_id),
-            merge.target_topic_id,
-        )
-        .await?;
-
-        Ok(Some(operation))
+        Ok(Some((operation, true)))
     }
 }
 
