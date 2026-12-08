@@ -178,6 +178,8 @@ pub struct StaticDistributionPublisherRequest {
     pub attempt_number: u32,
     pub job_request_digest: String,
     pub generated_output_digest: String,
+    pub generated_manifest_digest: String,
+    pub platform_source_digest: String,
     pub composition_digest: String,
     pub toolchain_digest: String,
     pub build_target: String,
@@ -300,16 +302,7 @@ async fn publish_and_write_success_receipt(
     workspace: &Path,
     pipeline: &CargoPipelineEvidence,
 ) -> Result<(), StaticDistributionJobError> {
-    let publication = run_publisher_and_receipt(
-        &inputs.job_dir,
-        workspace,
-        &inputs.config,
-        &inputs.publisher_config,
-        &inputs.request,
-        &inputs.job_request_digest,
-        pipeline,
-    )
-    .await?;
+    let publication = run_publisher_and_receipt(inputs, workspace, pipeline).await?;
 
     write_terminal_receipt(
         receipt_path,
@@ -383,6 +376,7 @@ fn write_publisher_request(
     job_request_digest: &str,
     pipeline: &CargoPipelineEvidence,
     test_evidence_digest: &str,
+    generated_manifest_bytes: &[u8],
 ) -> Result<(StaticDistributionPublisherRequest, PathBuf, String), StaticDistributionJobError> {
     let publisher_request = StaticDistributionPublisherRequest {
         contract: "rustok.static_distribution.publisher_request".to_string(),
@@ -391,6 +385,8 @@ fn write_publisher_request(
         attempt_number: request.attempt_number,
         job_request_digest: job_request_digest.to_string(),
         generated_output_digest: request.generated_output_digest.clone(),
+        generated_manifest_digest: digest_bytes(generated_manifest_bytes),
+        platform_source_digest: request.work_item.build.platform_source_digest.clone(),
         composition_digest: request.composition_digest.clone(),
         toolchain_digest: request.toolchain_digest.clone(),
         build_target: request.build_target.clone(),
@@ -410,14 +406,19 @@ fn write_publisher_request(
 }
 
 async fn run_publisher_and_receipt(
-    job_dir: &Path,
+    inputs: &LoadedJobInputs,
     workspace: &Path,
-    config: &StaticDistributionJobConfig,
-    publisher_config: &crate::publisher::StaticDistributionPublisherConfig,
-    request: &StaticDistributionJobRequest,
-    job_request_digest: &str,
     pipeline: &CargoPipelineEvidence,
 ) -> Result<StaticDistributionPublicationReceipt, StaticDistributionJobError> {
+    let LoadedJobInputs {
+        job_dir,
+        config,
+        publisher_config,
+        request,
+        job_request_digest,
+        generated_manifest_bytes,
+        ..
+    } = inputs;
     let (test_evidence_path, test_evidence_digest) =
         write_test_evidence(job_dir, config, request, job_request_digest, pipeline)?;
     let (publisher_request, publisher_request_path, publisher_request_digest) =
@@ -427,6 +428,7 @@ async fn run_publisher_and_receipt(
             job_request_digest,
             pipeline,
             &test_evidence_digest,
+            generated_manifest_bytes,
         )?;
     let publisher_receipt_path = job_dir.join(PUBLISHER_RECEIPT_FILE);
     if !path_entry_exists(&publisher_receipt_path)? {

@@ -108,7 +108,16 @@ SBOM, SLSA provenance, raw test evidence, signatures, and the other required
 evidence as digest-bound OCI referrers. It signs the exact bundle and role
 digests with KMS-backed Cosign, resolves every signature manifest digest, and
 writes one create-only fully bound role-bundle receipt. The receipt records raw
-evidence payload digests separately from their referrer manifest digests.
+evidence payload digests separately from their referrer manifest digests. The signed OCI
+artifact configuration commits to the platform CAS source digest, the exact
+generated manifest bytes verified by the launcher before compilation, and the
+validated test-evidence payload digest. The publisher rejects a rewritten
+workspace manifest even if it preserves the claimed generated-output digest.
+SLSA provenance exposes those input identities for external verification; the
+signed OCI config anchors them independently of referrer discovery. The
+publisher verifies build artifacts and evidence manifests by the digest of
+the exact serialized manifest it wrote, not by resolving a mutable tag before
+signing.
 Credential broker and Cosign process handling are shared with the untrusted
 module publisher through `rustok-build-publication`; both programs are
 deployment-pinned and re-hashed before every invocation. There is no

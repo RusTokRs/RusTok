@@ -159,6 +159,8 @@ fn cyclonedx_sbom_generation_from_cargo_lock() {
         attempt_number: 1,
         job_request_digest: valid_digest(),
         generated_output_digest: valid_digest(),
+        generated_manifest_digest: valid_digest(),
+        platform_source_digest: valid_digest(),
         composition_digest: valid_digest(),
         toolchain_digest: valid_digest(),
         build_target: "x86_64-unknown-linux-gnu".to_string(),
@@ -214,6 +216,8 @@ fn slsa_provenance_generation() {
         attempt_number: 1,
         job_request_digest: valid_digest(),
         generated_output_digest: valid_digest(),
+        generated_manifest_digest: valid_digest(),
+        platform_source_digest: valid_digest(),
         composition_digest: valid_digest(),
         toolchain_digest: valid_digest(),
         build_target: "x86_64-unknown-linux-gnu".to_string(),
@@ -236,6 +240,23 @@ fn slsa_provenance_generation() {
     assert_eq!(statement["_type"], "https://in-toto.io/Statement/v1");
     assert_eq!(statement["predicateType"], "https://slsa.dev/provenance/v1");
     assert_eq!(statement["subject"][0]["digest"]["sha256"], VALID_HEX_64);
+    let definition = &statement["predicate"]["buildDefinition"];
+    assert_eq!(
+        definition["resolvedDependencies"][0]["uri"],
+        format!("cas://{}", valid_digest())
+    );
+    assert_eq!(
+        definition["resolvedDependencies"][0]["digest"]["sha256"],
+        VALID_HEX_64
+    );
+    assert_eq!(
+        definition["externalParameters"]["generated_manifest_digest"],
+        valid_digest()
+    );
+    assert_eq!(
+        definition["internalParameters"]["test_evidence_payload_digest"],
+        valid_digest()
+    );
     assert_eq!(
         statement["predicate"]["buildDefinition"]["buildType"],
         "https://rustok.dev/build-types/static-distribution"

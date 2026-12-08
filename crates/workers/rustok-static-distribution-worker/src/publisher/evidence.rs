@@ -129,8 +129,21 @@ pub fn build_slsa_provenance(
             "published artifact digest is invalid".to_string(),
         )
     })?;
-    let document =
-        format_slsa_predicate(request, artifact, subject_digest, publisher_request_digest);
+    let source_digest = request
+        .platform_source_digest
+        .strip_prefix("sha256:")
+        .ok_or_else(|| {
+            StaticDistributionPublisherError::InvalidInput(
+                "platform source digest is invalid".to_string(),
+            )
+        })?;
+    let document = format_slsa_predicate(
+        request,
+        artifact,
+        subject_digest,
+        source_digest,
+        publisher_request_digest,
+    );
     serde_json::to_vec_pretty(&document)
         .map_err(|error| StaticDistributionPublisherError::Io(error.to_string()))
 }
@@ -139,6 +152,7 @@ fn format_slsa_predicate(
     request: &StaticDistributionPublisherRequest,
     artifact: &rustok_modules::OciArtifactReference,
     subject_digest: &str,
+    source_digest: &str,
     publisher_request_digest: &str,
 ) -> serde_json::Value {
     serde_json::json!({
@@ -154,16 +168,21 @@ fn format_slsa_predicate(
                 "externalParameters": {
                     "distribution_build_id": request.distribution_build_id,
                     "composition_digest": request.composition_digest,
-                    "generated_output_digest": request.generated_output_digest
+                    "generated_output_digest": request.generated_output_digest,
+                    "generated_manifest_digest": request.generated_manifest_digest
                 },
                 "internalParameters": {
                     "job_request_digest": request.job_request_digest,
                     "publisher_request_digest": publisher_request_digest,
                     "toolchain_digest": request.toolchain_digest,
                     "build_target": request.build_target,
-                    "resolved_lock_digest": request.resolved_lock_digest
+                    "resolved_lock_digest": request.resolved_lock_digest,
+                    "test_evidence_payload_digest": request.test_evidence_digest
                 },
-                "resolvedDependencies": []
+                "resolvedDependencies": [{
+                    "uri": format!("cas://{}", request.platform_source_digest),
+                    "digest": { "sha256": source_digest }
+                }]
             },
             "runDetails": {
                 "builder": { "id": "https://rustok.dev/builders/static-distribution" },

@@ -96,10 +96,18 @@ The publisher reads the executable only from
 `.rustok/target/<build-target>/release/<artifact-file-name>` in the new
 job-local workspace. It publishes that native artifact and then publishes a
 CycloneDX 1.6 SBOM, in-toto SLSA provenance, and the exact launcher-produced
-test evidence as subject-bound OCI referrers. The provenance binds the job,
+test evidence as subject-bound OCI referrers. The publisher checks the exact
+generated-manifest bytes used by the launcher before compilation and compares
+the manifest CAS source to the claimed source. The signed OCI configuration
+and SLSA provenance both record the platform CAS source, the generated-manifest
+byte digest, and the raw test-evidence digest. Provenance also records the job,
 composition, generated output, toolchain, target, and resolved workspace lock.
+The launcher and publisher must be upgraded together because the request's
+source and manifest digests are required.
 All OCI references in the receipt must use the single configured repository
-and exact returned manifest digests.
+and exact manifest digests. The build publication adapter verifies the registry
+copy of each manifest by its locally computed digest before returning its
+identity; the signing input is never obtained by rereading a tag.
 
 Registry authentication is a short-lived repository lease acquired through
 the shared `rustok-build-publication` credential boundary. The publisher signs

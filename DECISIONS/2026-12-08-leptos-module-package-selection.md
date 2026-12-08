@@ -3,7 +3,15 @@
 - Date: 2026-12-08
 - Decision status: Accepted
 - Implementation status: In progress
+- Owners: `rustok-modules` (composition), `rustok-build` (build plan), Leptos hosts (UI package wiring)
+- Supersedes: None
+- Superseded by: None
 - Extends: [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md)
+
+## Context
+
+Filtering only the generated sidebar hides a module without excluding its UI
+from the binary. Install and uninstall need a build-time package boundary.
 
 ## Decision
 
@@ -14,21 +22,43 @@ Rendering-mode features (`csr`, `hydrate`, `ssr`) configure a selected package
 without selecting it. The distribution build must select the module features before
 Cargo resolves dependencies; a `build.rs` registry filter alone is not removal.
 
+## Sources of truth and ownership
+
+The composition owner selects installed modules. Host Cargo manifests own
+package edges; the build owner derives the profile from the candidate snapshot.
+
+## Invariants
+
 Module-owned dependencies remain Cargo edges. Packages used by another selected
 module or by the host remain reachable. Source files, stored tenant data and
 registry entries remain untouched. This does not authorize uninstalling separately
 selected platform modules when their dependent is removed. Reinstall selects the
-same package features again. Next.js package composition is outside this decision.
+same package features again.
 
-## Cutover and verification
+## Non-goals
+
+This decision does not remove source files or stored tenant data and does not
+change Next.js package composition.
+
+## Context dimensions
+
+Package selection is platform-wide for the built deployment. Tenant enablement
+and operator access are runtime policy; user, locale, and channel state do not
+select Cargo packages.
+
+## Events and projections
+
+The build job and its handoff describe a candidate, not an installed-state
+projection. The admin menu continues to reflect the serving composition and
+runtime policy.
+
+## Migration and cutover
 
 First expose and verify the Blog package boundary without changing the existing
 standard full-profile selections. Then derive all managed server and Leptos command
 features from the pinned composition snapshot and migrate the remaining hardwired
 packages. The generated registry and the Cargo graph must agree for each build
-mode. Verify removal and reinstall with `cargo tree` (checking direct and transitive
-paths) and scoped checks with and without the module. Do not equate menu hiding
-or a successful invocation of a generator with physical package exclusion.
+mode.
 
 The current admin graph also reaches the Blog backend through the AI owner
 integration. The Blog UI boundary can be removed independently; it does not
@@ -46,7 +76,7 @@ binary. A proposed incompatible manifest may be used for a build plan, but must
 not be switched into the active runtime by bypassing serving-registry validation.
 Admission, compilation and atomic release activation are different boundaries.
 
-## Candidate requests from Leptos
+## Data, transaction, and concurrency boundary
 
 The Blog Install/Uninstall commands request candidate compilation only. The
 composition owner guards the base revision, canonicalizes the target, and
@@ -59,7 +89,7 @@ The deployed release must separately prove artifact identity, readiness, and a
 current base revision before activation. A local executor success does not
 constitute that proof. This pilot does not alter other native lifecycle commands.
 
-## Build-input handoff
+## Failure semantics
 
 New candidate jobs bind the active base revision and canonical base manifest
 hash to the canonical target manifest hash, deployment profile, and exact
@@ -70,3 +100,31 @@ identities via `core rebuild --handoff --build_id <uuid>` without running any
 command or exposing the manifest in CLI output. This handoff is an input to
 release preparation, not a signed build receipt. It carries neither a deployed
 artifact digest nor permission to change the active composition.
+
+The static publisher signs an OCI root whose configuration binds the trusted
+platform CAS source, generated distribution manifest bytes, and validated test
+payload. A Blog candidate still needs a trusted source preparation path that
+materializes its pinned target and builds the exact Leptos feature selection.
+The static publisher's generated distribution manifest is not the Blog target
+snapshot. Release admission and rollout must not infer the Blog target from
+these digests or accept the local handoff as evidence that the trusted worker
+compiled it.
+
+## Alternatives considered
+
+Relying only on the generated registry leaves the packages selected.
+Deleting source on uninstall would break reproducible builds and shared users.
+Changing the active manifest before the binary is ready would break runtime
+registry validation.
+
+## Verification
+
+Verify removal and reinstall with `cargo tree` (including transitive paths) and
+scoped checks with and without Blog. Verify read-only handoff replay, rejection
+of stale or altered build inputs, and eventually release readiness and an
+install/uninstall cycle through the deployment owner.
+
+## Consequences
+
+The Leptos package boundary can be exercised without deleting files or changing
+tenant enablement. Serving activation remains a separate verified transition.

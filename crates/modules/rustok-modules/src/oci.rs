@@ -508,7 +508,8 @@ impl OciDistributionArtifactPublisher {
             digest: &artifact.layer.digest,
             bytes: &artifact.layer.bytes,
         }];
-        self.client
+        let digest = self
+            .client
             .push_artifact(
                 &write_reference,
                 &self.auth,
@@ -522,8 +523,7 @@ impl OciDistributionArtifactPublisher {
             )
             .await
             .map_err(|error| OciArtifactPublicationError::Registry(error.to_string()))?;
-        self.resolve_published_reference(target, &write_reference)
-            .await
+        self.verify_published_build_reference(target, digest).await
     }
 
     /// Publishes one generic evidence referrer for an exact digest-pinned
@@ -597,12 +597,23 @@ impl OciDistributionArtifactPublisher {
         };
         let body = serde_json::to_vec(&manifest)
             .map_err(|error| OciArtifactPublicationError::InvalidBundle(error.to_string()))?;
+        let digest = sha256_digest(&body);
         self.client
             .push_manifest(&write_reference, &self.auth, body, OCI_IMAGE_MEDIA_TYPE)
             .await
             .map_err(|error| OciArtifactPublicationError::Registry(error.to_string()))?;
-        self.resolve_published_reference(target, &write_reference)
-            .await
+        self.verify_published_build_reference(target, digest).await
+    }
+
+    async fn verify_published_build_reference(
+        &self,
+        target: &OciArtifactPublicationTarget,
+        digest: String,
+    ) -> Result<OciArtifactReference, OciArtifactPublicationError> {
+        // Publication tags are discovery names, not the identity to be signed.
+        let reference = target.digest_reference(digest);
+        self.published_manifest_size(&reference).await?;
+        Ok(reference)
     }
 
     async fn published_manifest_size(

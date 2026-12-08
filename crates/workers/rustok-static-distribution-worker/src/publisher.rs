@@ -170,6 +170,9 @@ struct StaticDistributionArtifactConfig<'a> {
     attempt_number: u32,
     job_request_digest: &'a str,
     generated_output_digest: &'a str,
+    generated_manifest_digest: &'a str,
+    platform_source_digest: &'a str,
+    test_evidence_payload_digest: &'a str,
     composition_digest: &'a str,
     toolchain_digest: &'a str,
     build_target: &'a str,
@@ -258,13 +261,7 @@ fn load_and_validate_workspace_artifacts(
 ) -> Result<Vec<u8>, StaticDistributionPublisherError> {
     let manifest_bytes =
         read_bounded_regular(&workspace.join(GENERATED_MANIFEST_PATH), MAX_MANIFEST_BYTES)?;
-    let manifest: GeneratedStaticDistributionManifest = serde_json::from_slice(&manifest_bytes)
-        .map_err(|error| {
-            StaticDistributionPublisherError::InvalidInput(format!(
-                "generated distribution manifest is invalid: {error}"
-            ))
-        })?;
-    validate_manifest(&manifest, request)?;
+    validate_manifest_bytes(&manifest_bytes, request)?;
 
     let lock_bytes = read_bounded_regular(&workspace.join(WORKSPACE_LOCK_PATH), MAX_LOCK_BYTES)?;
     if digest_bytes(&lock_bytes) != request.resolved_lock_digest {
@@ -329,6 +326,9 @@ fn serialize_artifact_config(
         attempt_number: request.attempt_number,
         job_request_digest: &request.job_request_digest,
         generated_output_digest: &request.generated_output_digest,
+        generated_manifest_digest: &request.generated_manifest_digest,
+        platform_source_digest: &request.platform_source_digest,
+        test_evidence_payload_digest: &request.test_evidence_digest,
         composition_digest: &request.composition_digest,
         toolchain_digest: &request.toolchain_digest,
         build_target: &request.build_target,
@@ -642,6 +642,8 @@ fn validate_request(
         || request.attempt_number == 0
         || !valid_digest(&request.job_request_digest)
         || !valid_digest(&request.generated_output_digest)
+        || !valid_digest(&request.generated_manifest_digest)
+        || !valid_digest(&request.platform_source_digest)
         || !valid_digest(&request.composition_digest)
         || !valid_digest(&request.toolchain_digest)
         || !valid_build_target(&request.build_target)
@@ -683,11 +685,24 @@ fn validate_test_evidence(
     Ok(())
 }
 
-fn validate_manifest(
-    manifest: &GeneratedStaticDistributionManifest,
+fn validate_manifest_bytes(
+    manifest_bytes: &[u8],
     request: &StaticDistributionPublisherRequest,
 ) -> Result<(), StaticDistributionPublisherError> {
-    if manifest.distribution_build_id != request.distribution_build_id
+    if digest_bytes(manifest_bytes) != request.generated_manifest_digest {
+        return Err(StaticDistributionPublisherError::InvalidInput(
+            "generated manifest bytes do not match the pre-build manifest".to_string(),
+        ));
+    }
+    let manifest: GeneratedStaticDistributionManifest = serde_json::from_slice(manifest_bytes)
+        .map_err(|error| {
+            StaticDistributionPublisherError::InvalidInput(format!(
+                "generated distribution manifest is invalid: {error}"
+            ))
+        })?;
+    if manifest.platform_source_digest != request.platform_source_digest
+        || manifest.platform_source_reference != format!("cas://{}", request.platform_source_digest)
+        || manifest.distribution_build_id != request.distribution_build_id
         || manifest.claim_id != request.claim_id
         || manifest.attempt_number != request.attempt_number
         || manifest.composition_digest != request.composition_digest
@@ -899,4 +914,103 @@ fn valid_text(value: &str, maximum_bytes: usize) -> bool {
 
 fn io_error(error: impl std::fmt::Display) -> StaticDistributionPublisherError {
     StaticDistributionPublisherError::Io(error.to_string())
+}
+
+#[cfg(test)]
+mod manifest_binding_tests {
+    use super::*;
+
+    fn publication_inputs() -> (
+        StaticDistributionPublisherRequest,
+        GeneratedStaticDistributionManifest,
+    ) {
+        let source = digest_bytes(b"immutable source archive");
+        let manifest = GeneratedStaticDistributionManifest {
+            distribution_build_id: uuid::Uuid::new_v4(),
+            claim_id: uuid::Uuid::new_v4(),
+            attempt_number: 1,
+            runner_id: "runner".into(),
+            composition_revision: 2,
+            composition_digest: digest_bytes(b"composition"),
+            platform_source_reference: format!("cas://{source}"),
+            platform_source_digest: source,
+            toolchain_digest: digest_bytes(b"toolchain"),
+            build_target: "x86_64-unknown-linux-gnu".into(),
+            manifest_path: GENERATED_MANIFEST_PATH.into(),
+            cargo_manifest_path: "Cargo.toml".into(),
+            registry_source_path: "registry.rs".into(),
+            sources: Vec::new(),
+            output_digest: digest_bytes(b"generation outcome"),
+        };
+        let request = StaticDistributionPublisherRequest {
+            contract: PUBLISHER_REQUEST_CONTRACT.into(),
+            distribution_build_id: manifest.distribution_build_id,
+            claim_id: manifest.claim_id,
+            attempt_number: manifest.attempt_number,
+            job_request_digest: digest_bytes(b"job request"),
+            generated_output_digest: manifest.output_digest.clone(),
+            generated_manifest_digest: digest_bytes(&serde_json::to_vec(&manifest).unwrap()),
+            platform_source_digest: manifest.platform_source_digest.clone(),
+            composition_digest: manifest.composition_digest.clone(),
+            toolchain_digest: manifest.toolchain_digest.clone(),
+            build_target: manifest.build_target.clone(),
+            resolved_lock_digest: digest_bytes(b"resolved dependency lock"),
+            test_evidence_digest: digest_bytes(b"test evidence"),
+        };
+        (request, manifest)
+    }
+
+    #[test]
+    fn publisher_rejects_rewritten_manifest_and_mismatched_cas_identity() {
+        let (mut request, mut manifest) = publication_inputs();
+        let original = serde_json::to_vec(&manifest).unwrap();
+        validate_request(&request).unwrap();
+        validate_manifest_bytes(&original, &request).unwrap();
+
+        // All the scalar fields checked by the old publisher still match.
+        manifest.runner_id = "another-runner".into();
+        let rewritten = serde_json::to_vec(&manifest).unwrap();
+        assert!(validate_manifest_bytes(&rewritten, &request).is_err());
+
+        // Even a correctly pinned byte sequence must name the claimed CAS source.
+        let other_source = digest_bytes(b"another source archive");
+        manifest.platform_source_digest = other_source.clone();
+        manifest.platform_source_reference = format!("cas://{other_source}");
+        let other_manifest = serde_json::to_vec(&manifest).unwrap();
+        request.generated_manifest_digest = digest_bytes(&other_manifest);
+        assert!(validate_manifest_bytes(&other_manifest, &request).is_err());
+    }
+
+    #[test]
+    fn signed_artifact_config_commits_to_source_manifest_and_test_payload() {
+        let (mut request, _) = publication_inputs();
+        let artifact_digest = digest_bytes(b"native binary");
+        let role_digest = digest_bytes(b"role set");
+        let config = |request: &StaticDistributionPublisherRequest| {
+            serialize_artifact_config(
+                request,
+                &artifact_digest,
+                &role_digest,
+                &[],
+                MAX_CONFIG_BYTES,
+            )
+            .unwrap()
+        };
+        let original = config(&request);
+        let document: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        assert_eq!(
+            document["platform_source_digest"],
+            request.platform_source_digest
+        );
+        assert_eq!(
+            document["generated_manifest_digest"],
+            request.generated_manifest_digest
+        );
+        assert_eq!(
+            document["test_evidence_payload_digest"],
+            request.test_evidence_digest
+        );
+        request.test_evidence_digest = digest_bytes(b"another test evidence payload");
+        assert_ne!(digest_bytes(&original), digest_bytes(&config(&request)));
+    }
 }

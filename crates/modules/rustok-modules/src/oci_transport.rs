@@ -481,7 +481,7 @@ impl OciRegistryTransport {
         config: Blob<'_>,
         layers: &[Blob<'_>],
         artifact_type: &str,
-    ) -> Result<(), OciTransportError> {
+    ) -> Result<String, OciTransportError> {
         validate_blob(config)?;
         if layers.is_empty() || !valid_media_type(artifact_type) {
             return Err(OciTransportError::InvalidRequest(
@@ -514,8 +514,10 @@ impl OciRegistryTransport {
                 "OCI artifact manifest could not be encoded".to_string(),
             )
         })?;
+        let digest = crate::installation::sha256_digest(&body);
         self.push_manifest(reference, auth, body, OCI_IMAGE_MEDIA_TYPE)
-            .await
+            .await?;
+        Ok(digest)
     }
 
     pub(crate) async fn push_blob(

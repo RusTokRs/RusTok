@@ -30,7 +30,11 @@ executor boundary for reviewed native module promotions.
   when it binds the exact publisher request and all required evidence digests.
 - Publish the fixed native executable plus CycloneDX SBOM, SLSA provenance,
   and test-evidence OCI referrers, then sign the exact artifact digest through
-  the shared KMS-only Cosign boundary.
+  the shared KMS-only Cosign boundary. The signed artifact config anchors the
+  platform CAS source, exact generated manifest bytes, and validated test
+  payload; the publisher compares the manifest against the pre-build byte
+  digest before publication. Update the digest-pinned launcher and publisher
+  together; publisher requests without the new fields are rejected.
 
 ## Non-responsibilities
 
@@ -40,7 +44,7 @@ executor boundary for reviewed native module promotions.
 - It does not share the untrusted WASM module-build worker process.
 - It does not provide a plaintext, in-process, or generation-suffixed service.
 
-## Planned Release-Safety Integration
+## Known Limitations / Pending Implementation
 
 Under the accepted
 [module release rollback safety decision](../../../DECISIONS/2026-08-06-module-release-rollback-safety.md),
@@ -49,7 +53,11 @@ this worker is the sole static role-bundle executor and publisher.
 second static publisher. The worker must produce one canonical digest-bound
 receipt covering every required server/worker role, embedded Leptos artifact,
 generated registry, and browser asset. `rustok-modules` alone admits that
-receipt into a release and owns rollout or recovery.
+receipt into a release and owns rollout or recovery. The current fixed publisher
+records the same native executable for its declared roles and does not provide
+separately built Leptos browser assets or execute the local Blog candidate
+execution plan. Its signed source and evidence binding is not proof of Blog
+installation or removal.
 
 ## Interactions and entry points
 
