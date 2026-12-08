@@ -1583,6 +1583,60 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         .await
         .unwrap()
         .unwrap();
+    let expired_path = Path::from(export_model.object_key.as_str());
+    let original = storage
+        .objects
+        .get(&expired_path)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let reader = PortContext::new(
+        tenant_id.to_string(),
+        PortActor::user(Uuid::new_v4().to_string()),
+        "en",
+        "artifact-read-only",
+    )
+    .with_claim(Permission::new(Resource::Translations, Action::Read).to_string())
+    .with_role("manager")
+    .with_deadline(Duration::from_secs(5));
+    storage
+        .objects
+        .put_opts(
+            &expired_path,
+            bytes::Bytes::from_static(b"corrupt").into(),
+            storage.put_options("application/json"),
+        )
+        .await
+        .unwrap();
+    let corrupt = exchange
+        .read_artifact(
+            reader.clone(),
+            ReadInterchangeArtifactInput {
+                artifact_id: exported.id,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        corrupt,
+        TranslationError::Provider {
+            code,
+            retryable: false,
+            ..
+        } if code == "translation.interchange.artifact_integrity"
+    ));
+    storage
+        .objects
+        .put_opts(
+            &expired_path,
+            original.clone().into(),
+            storage.put_options("application/json"),
+        )
+        .await
+        .unwrap();
+
     exchange_job::Entity::update_many()
         .col_expr(
             exchange_job::Column::ExpiresAt,
@@ -1594,7 +1648,7 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         .unwrap();
     let expired = exchange
         .read_artifact(
-            read_context(tenant_id),
+            reader.clone(),
             ReadInterchangeArtifactInput {
                 artifact_id: exported.id,
             },
@@ -1605,7 +1659,56 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         expired,
         TranslationError::InterchangeArtifactExpired
     ));
-    let expired_path = Path::from(export_model.object_key.as_str());
+    let visible = exchange
+        .list_artifacts(
+            reader.clone(),
+            ListInterchangeArtifactsInput {
+                job_id: Some(job.id),
+                include_expired: false,
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!visible.iter().any(|artifact| artifact.id == exported.id));
+    let including_expired = exchange
+        .list_artifacts(
+            reader,
+            ListInterchangeArtifactsInput {
+                job_id: Some(job.id),
+                include_expired: true,
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(including_expired.iter().any(|artifact| {
+        artifact.id == exported.id
+            && artifact.status == TranslationInterchangeArtifactStatus::Expired
+    }));
+    // Read/list hide expired content without changing lifecycle metadata or
+    // touching the bytes. A write command can still run opportunistic cleanup.
+    let before_cleanup = exchange_job::Entity::find_by_id(exported.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(before_cleanup.status, "ready");
+    assert!(before_cleanup.storage_deleted_at.is_none());
+    assert_eq!(
+        storage.objects.head(&expired_path).await.unwrap().size,
+        u64::try_from(original.len()).unwrap()
+    );
+    let replayed = exchange
+        .process_import_artifact(
+            write_context(tenant_id, "artifact-process-stale"),
+            ProcessInterchangeImportArtifactInput {
+                artifact_id: stale_import.id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, stale_completed);
     assert_eq!(storage.objects.head(&expired_path).await.unwrap().size, 0);
     // Model a create-only upload that reaches storage after the original
     // request timed out and the expiry worker has already cleared the bytes.
@@ -1632,33 +1735,6 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         .unwrap()
         .unwrap();
     assert!(expired_row.storage_deleted_at.is_some());
-    let visible = exchange
-        .list_artifacts(
-            read_context(tenant_id),
-            ListInterchangeArtifactsInput {
-                job_id: Some(job.id),
-                include_expired: false,
-                limit: 10,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(!visible.iter().any(|artifact| artifact.id == exported.id));
-    let including_expired = exchange
-        .list_artifacts(
-            read_context(tenant_id),
-            ListInterchangeArtifactsInput {
-                job_id: Some(job.id),
-                include_expired: true,
-                limit: 10,
-            },
-        )
-        .await
-        .unwrap();
-    assert!(including_expired.iter().any(|artifact| {
-        artifact.id == exported.id
-            && artifact.status == TranslationInterchangeArtifactStatus::Expired
-    }));
 }
 
 #[cfg(feature = "graphql")]

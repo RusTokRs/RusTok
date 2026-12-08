@@ -319,7 +319,6 @@ impl TranslationExchangeService {
                 "translation interchange artifact limit must be between 1 and {MAX_INTERCHANGE_ARTIFACT_LIST_LIMIT}",
             )));
         }
-        self.expire_due_artifacts(tenant_id).await?;
         let now = Utc::now().fixed_offset();
         let mut query =
             exchange_job::Entity::find().filter(exchange_job::Column::TenantId.eq(tenant_id));
@@ -341,7 +340,13 @@ impl TranslationExchangeService {
             .all(&self.database)
             .await?
             .into_iter()
-            .map(artifact_record)
+            .map(|model| {
+                let mut record = artifact_record(model)?;
+                if record.expires_at <= now {
+                    record.status = TranslationInterchangeArtifactStatus::Expired;
+                }
+                Ok(record)
+            })
             .collect()
     }
 
@@ -351,7 +356,6 @@ impl TranslationExchangeService {
         input: ReadInterchangeArtifactInput,
     ) -> TranslationResult<TranslationInterchangeArtifactContent> {
         let tenant_id = authorize(&context, Action::Read, PortCallPolicy::read())?;
-        self.expire_due_artifacts(tenant_id).await?;
         let model = self
             .load_active_artifact(tenant_id, input.artifact_id)
             .await?;
@@ -359,9 +363,14 @@ impl TranslationExchangeService {
         if !has_published_document(&model, status) {
             return Err(TranslationError::InterchangeArtifactNotReady);
         }
-        let artifact = artifact_record(model.clone())?;
-        let document = self.load_document(&model).await?;
-        Ok(TranslationInterchangeArtifactContent { artifact, document })
+        let document = self.load_document(&model).await;
+        // An expiry during storage I/O must not return payload bytes (or
+        // report the newly installed empty marker as damaged content).
+        active_artifact_status(&model, Utc::now().fixed_offset())?;
+        Ok(TranslationInterchangeArtifactContent {
+            artifact: artifact_record(model)?,
+            document: document?,
+        })
     }
 
     pub async fn process_import_artifact(
@@ -898,53 +907,35 @@ impl TranslationExchangeService {
             .one(&self.database)
             .await?
             .ok_or(TranslationError::InterchangeArtifactNotFound)?;
-        match active_artifact_status(&model, Utc::now().fixed_offset()) {
-            Ok(_) => Ok(model),
-            Err(TranslationError::InterchangeArtifactExpired) => {
-                expire_interchange_artifact(&self.database, &self.storage, &model).await?;
-                Err(TranslationError::InterchangeArtifactExpired)
-            }
-            Err(error) => Err(error),
-        }
+        active_artifact_status(&model, Utc::now().fixed_offset())?;
+        Ok(model)
     }
 
     async fn load_document(
         &self,
         model: &exchange_job::Model,
     ) -> TranslationResult<TranslationInterchangeDocument> {
+        let expected = u64::try_from(model.content_length)
+            .ok()
+            .filter(|length| (1..=MAX_INTERCHANGE_ARTIFACT_BYTES as u64).contains(length))
+            .ok_or_else(artifact_integrity_error)?;
         let path = Path::from(model.object_key.as_str());
-        let metadata = self
-            .storage
-            .objects
-            .head(&path)
-            .await
-            .map_err(storage_error)?;
-        if metadata.size > MAX_INTERCHANGE_ARTIFACT_BYTES as u64
-            || i64::try_from(metadata.size).ok() != Some(model.content_length)
-        {
-            return Err(TranslationError::Provider {
-                code: "translation.interchange.artifact_integrity".to_string(),
-                message: "translation interchange artifact integrity validation failed".to_string(),
-                retryable: false,
-            });
-        }
-        let bytes = self
+        // Check the metadata and range on the GET that supplies the body.
+        // A separate HEAD can describe a different version of the key.
+        let result = self
             .storage
             .objects
             .get(&path)
             .await
-            .map_err(storage_error)?
-            .bytes()
-            .await
             .map_err(storage_error)?;
-        if bytes.len() > MAX_INTERCHANGE_ARTIFACT_BYTES
+        if result.meta.size != expected || result.range != (0..expected) {
+            return Err(artifact_integrity_error());
+        }
+        let bytes = result.bytes().await.map_err(storage_error)?;
+        if u64::try_from(bytes.len()).ok() != Some(expected)
             || hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256
         {
-            return Err(TranslationError::Provider {
-                code: "translation.interchange.artifact_integrity".to_string(),
-                message: "translation interchange artifact integrity validation failed".to_string(),
-                retryable: false,
-            });
+            return Err(artifact_integrity_error());
         }
         serde_json::from_slice(&bytes).map_err(TranslationError::from)
     }
@@ -1307,6 +1298,14 @@ fn artifact_record(
         created_at: model.created_at,
         updated_at: model.updated_at,
     })
+}
+
+fn artifact_integrity_error() -> TranslationError {
+    TranslationError::Provider {
+        code: "translation.interchange.artifact_integrity".to_string(),
+        message: "translation interchange artifact integrity validation failed".to_string(),
+        retryable: false,
+    }
 }
 
 fn storage_error(_error: object_store::Error) -> TranslationError {

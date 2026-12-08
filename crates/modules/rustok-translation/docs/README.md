@@ -111,8 +111,11 @@ The implemented persistence foundation owns:
   live at private object keys in a canonical camel-case wire format;
   lifecycle metadata records checksum, byte length, actor/idempotency binding,
   a short exclusive import-processing lease,
-  expiry/deletion, and aggregate import outcomes. Reads require a published
-  snapshot and verify its integrity. Export replays return the original
+  expiry/deletion, and aggregate import outcomes. Read and list never run
+  cleanup: they hide expired bytes immediately, and an inclusive list shows
+  the effective expired status before the worker records cleanup. Reads
+  require a published snapshot and verify size and checksum on the object
+  actually returned. Export replays return the original
   published artifact even if the job changes; an unfinished export can
   publish only bytes matching the original length and checksum. Import
   documents must match the job's source and target locales and contain unique
