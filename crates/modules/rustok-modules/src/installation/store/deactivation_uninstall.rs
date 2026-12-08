@@ -46,19 +46,34 @@ impl SeaOrmArtifactInstallationStore {
             return Ok(replay);
         }
 
-        let (target_slug, status, revision) = load_scoped_installation_status(
+        let target_slug = load_scoped_installation_slug(
             &transaction,
             backend,
             request.installation_id,
             &request.scope,
         )
         .await?;
-        if status != "active" || revision != request.expected_revision as i64 {
+        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
+        // A retry can wait behind its original transaction. Read the
+        // immutable receipt before testing current admission eligibility.
+        if let Some(replay) = find_deactivation_replay(&transaction, backend, &request).await? {
+            return Ok(replay);
+        }
+        let (current_slug, status, revision) = load_scoped_installation_status(
+            &transaction,
+            backend,
+            request.installation_id,
+            &request.scope,
+        )
+        .await?;
+        if current_slug != target_slug
+            || status != "active"
+            || revision != request.expected_revision as i64
+        {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
                 "installation must be active at the expected revision before deactivation".into(),
             ));
         }
-        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
         assert_no_unresolved_governed_checkpoint(
             &transaction,
             &request.scope,
@@ -121,8 +136,9 @@ impl SeaOrmArtifactInstallationStore {
         })
     }
 
-    /// Removes one inactive scope selection while retaining immutable evidence
-    /// for rollback/audit and deferred CAS retention.
+    /// Removes one inactive scope selection that is not a direct predecessor
+    /// of an active release, retaining immutable audit evidence and deferred
+    /// CAS retention.
     pub async fn uninstall_artifact(
         &self,
         request: ArtifactUninstallRequest,
@@ -144,24 +160,46 @@ impl SeaOrmArtifactInstallationStore {
             return Ok(replay);
         }
 
-        let (target_slug, status, revision) = load_scoped_installation_status(
+        let target_slug = load_scoped_installation_slug(
             &transaction,
             backend,
             request.installation_id,
             &request.scope,
         )
         .await?;
-        if status != "inactive" || revision != request.expected_revision as i64 {
+        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
+        // A retry can wait behind its original transaction. Read the
+        // immutable receipt before testing current admission eligibility.
+        if let Some(replay) = find_uninstall_replay(&transaction, backend, &request).await? {
+            return Ok(replay);
+        }
+        let (current_slug, status, revision) = load_scoped_installation_status(
+            &transaction,
+            backend,
+            request.installation_id,
+            &request.scope,
+        )
+        .await?;
+        if current_slug != target_slug
+            || status != "inactive"
+            || revision != request.expected_revision as i64
+        {
             return Err(ModuleInstallationError::AdmissionRevisionConflict(
                 "installation must be inactive at the expected revision before uninstall".into(),
             ));
         }
-        acquire_artifact_serving_locks(&transaction, &request.scope, &target_slug).await?;
         assert_no_unresolved_governed_checkpoint(
             &transaction,
             &request.scope,
             &target_slug,
             "uninstall",
+        )
+        .await?;
+        ensure_not_active_rollback_predecessor(
+            &transaction,
+            backend,
+            request.installation_id,
+            &request.scope,
         )
         .await?;
         ensure_no_active_dependents(
@@ -240,6 +278,79 @@ impl SeaOrmArtifactInstallationStore {
             revision: request.expected_revision + 1,
         })
     }
+}
+
+// Only immutable identity may be discovered before the serving fence.
+async fn load_scoped_installation_slug(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    installation_id: Uuid,
+    scope: &ModuleInstallationScope,
+) -> Result<String, ModuleInstallationError> {
+    let (scope_kind, tenant_id) = scope_kind_and_optional_tenant(scope);
+    let scope_predicate = installation_scope_predicate(backend, 2, 3);
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT installation.slug FROM module_artifact_installations installation \
+                 WHERE installation.installation_id = {} AND {scope_predicate}",
+                backend.placeholder(1),
+            ),
+            vec![
+                backend.uuid_value(installation_id),
+                scope_kind.into(),
+                backend.optional_uuid_value(tenant_id),
+            ],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        .ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "installation is absent or outside the requested scope".into(),
+            )
+        })?;
+    row.try_get("", "slug")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))
+}
+
+// An inactive predecessor is not disposable while its exact successor is
+// serving. Activation, rollback and uninstall serialize on the same slug
+// fence; an admission reference then also keeps the payload live for CAS GC.
+async fn ensure_not_active_rollback_predecessor(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    installation_id: Uuid,
+    scope: &ModuleInstallationScope,
+) -> Result<(), ModuleInstallationError> {
+    let (scope_kind, tenant_id) = scope_kind_and_optional_tenant(scope);
+    let scope_predicate = installation_scope_predicate(backend, 2, 3);
+    let successor = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT 1 AS present FROM module_artifact_installations installation \
+                 JOIN module_artifact_admissions admission \
+                   ON admission.installation_id = installation.installation_id \
+                 WHERE installation.previous_installation_id = {} AND {scope_predicate} \
+                   AND admission.status = 'active' LIMIT 1",
+                backend.placeholder(1),
+            ),
+            vec![
+                backend.uuid_value(installation_id),
+                scope_kind.into(),
+                backend.optional_uuid_value(tenant_id),
+            ],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if successor.is_some() {
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "uninstall is blocked by an active release retaining this direct rollback predecessor"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn load_scoped_installation_status(

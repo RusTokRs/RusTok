@@ -89,6 +89,25 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Direct rollback predecessor uninstall fence
+
+Uninstall cannot retire an inactive installation while an active release in
+the same scope points to it as its exact direct predecessor. The check is
+made under the shared platform/tenant serving fence, independently of any
+timed rollout hold, and precedes the uninstall receipt, revision, work
+retirement and outbox writes. This is intentionally conservative: even when
+rollback is currently prohibited by migration or authorization policy, an
+active successor retains its predecessor until it stops serving or the
+lineage changes. Ordinary inactive installations remain removable subject to
+other lifecycle guards. Existing active references keep the retained payload
+eligible for preservation by the CAS reference check. Deactivation and
+uninstall now re-read their receipt and current admission under the fence.
+This does not repair previously uninstalled predecessors, protect direct SQL
+writers that bypass the owner, or fence independently created retention holds
+against an already committed external GC delete claim. The latter requires a
+separate durable hold/collection admission protocol. Regression assertions
+are authored but not executed; PostgreSQL concurrency remains unverified.
+
 ### Transition-scoped rollback identity
 
 Transition rollback resolves the activation and current authorization terms

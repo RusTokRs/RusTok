@@ -682,6 +682,42 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
     );
     assert_eq!(successor_activation.installation_revision, 2);
     assert_eq!(successor_activation.predecessor_revision, Some(3));
+
+    // Plain activation has no rollout-window hold. Its active successor
+    // must nevertheless keep the exact predecessor installed for rollback.
+    let uninstall_predecessor = ArtifactUninstallRequest {
+        installation_id: predecessor.installation_id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 3,
+        context: lifecycle_context(None),
+        reason: "attempt to remove retained predecessor".into(),
+    };
+    assert!(matches!(
+        store.uninstall_artifact(uninstall_predecessor).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason == "uninstall is blocked by an active release retaining this direct rollback predecessor"
+    ));
+    let retained = database
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT admission.status, admission.revision, generation.retired, \
+                    (SELECT COUNT(*) FROM module_artifact_uninstall_operations) AS uninstalls, \
+                    (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.uninstalled') AS events \
+             FROM module_artifact_admissions admission \
+             JOIN module_artifact_work_generations generation \
+               ON generation.installation_id = admission.installation_id \
+             WHERE admission.installation_id = ?1",
+            vec![predecessor.installation_id.to_string().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.try_get::<String>("", "status").unwrap(), "inactive");
+    assert_eq!(retained.try_get::<i64>("", "revision").unwrap(), 3);
+    assert_eq!(retained.try_get::<i64>("", "retired").unwrap(), 0);
+    assert_eq!(retained.try_get::<i64>("", "uninstalls").unwrap(), 0);
+    assert_eq!(retained.try_get::<i64>("", "events").unwrap(), 0);
+
     for (table, label) in [
         ("module_transition_checkpoints", "transition checkpoints"),
         ("module_retention_holds", "retention holds"),
