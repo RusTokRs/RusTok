@@ -26,7 +26,7 @@ import type {
 
 export const PRODUCT_DETAIL_QUERY = `
 query ProductAdminProductDetail($tenantId: UUID!, $id: UUID!, $locale: String) {
-  product(tenantId: $tenantId, id: $id, locale: $locale) {
+  product(tenantId: $tenantId, id: $id, locale: $locale, includeAllTranslations: true) {
     id
     status
     sellerId

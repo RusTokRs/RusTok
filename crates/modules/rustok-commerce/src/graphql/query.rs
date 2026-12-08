@@ -1803,6 +1803,7 @@ impl CommerceQuery {
         tenant_id: Uuid,
         id: Uuid,
         locale: Option<String>,
+        include_all_translations: Option<bool>,
     ) -> Result<Option<GqlProduct>> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         let tenant_id = product_query_tenant(ctx, tenant_id)?;
@@ -1861,9 +1862,12 @@ impl CommerceQuery {
             }
         };
 
-        Ok(Some(
-            localized_product_response(product, &locale, tenant.default_locale.as_str()).into(),
-        ))
+        let product = if include_all_translations.unwrap_or(false) {
+            product
+        } else {
+            localized_product_response(product, &locale, tenant.default_locale.as_str())
+        };
+        Ok(Some(product.into()))
     }
 
     async fn products(

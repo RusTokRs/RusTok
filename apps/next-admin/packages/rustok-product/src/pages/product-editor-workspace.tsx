@@ -213,7 +213,10 @@ export function ProductEditorWorkspace({
   const bundles = availability.bundles && result.data.bundles?.status === 'fulfilled'
     ? result.data.bundles.value ?? undefined : undefined;
 
-  const primaryTranslation = product.translations[0] || null;
+  const primaryTranslation =
+    product.translations.find((item) => item.locale === locale) ??
+    product.translations.find((item) => item.locale === languageSelection?.defaultLocale) ??
+    null;
 
   return (
     <PageContainer
