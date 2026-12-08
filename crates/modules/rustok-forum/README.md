@@ -392,6 +392,13 @@ wrappers. Each one has an owner decision or a follow-up task in
 - The category-policy write fence is still an exclusive tenant-wide PostgreSQL lock.
   Narrowing it requires contention measurements and a proven lock-order/posting-rate
   replacement, not removal of the fence. SQLite uses its database write serialization.
+  Standalone topic-placement policy saves now take the same tree scope before
+  category-row and database policy locks as composite category updates, and use
+  the same policy upsert. Exact visibility-override replays preserve the stored
+  row (including the independent placement flag and timestamp) and do not
+  publish Search invalidations or allocate projection revisions. The shared
+  SQLite/PostgreSQL policy regressions and PostgreSQL lock regression are
+  authored but not executed.
 - Sparse audience/search feeds can scan many bounded candidate batches. There is no
   constant request-cost guarantee or cross-request snapshot. Production PostgreSQL
   EXPLAIN/contention and mounted Leptos evidence remain release checks; truncating the

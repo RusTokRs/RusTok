@@ -104,7 +104,7 @@ impl ForumCategoryVisibilityPolicyService {
             tenant_id,
         )
         .await?;
-        snapshot.policy(category_id)?;
+        let current = snapshot.policy(category_id)?;
 
         let requested_override = match input.visibility {
             ForumCategoryVisibility::Authenticated => Some(ForumCategoryVisibility::Authenticated),
@@ -120,6 +120,13 @@ impl ForumCategoryVisibilityPolicyService {
                 None
             }
         };
+
+        // Compare local, not effective, visibility: an explicit child
+        // restriction must survive a later change to its ancestor.
+        if current.configured_visibility == requested_override {
+            txn.commit().await?;
+            return Ok(current);
+        }
 
         let existing = forum_category_policy::Entity::find_by_id(category_id)
             .filter(forum_category_policy::Column::TenantId.eq(tenant_id))

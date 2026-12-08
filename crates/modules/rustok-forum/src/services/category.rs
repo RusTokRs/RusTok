@@ -3,10 +3,10 @@ use std::sync::Arc;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait,
-    ActiveValue::{NotSet, Set},
+    ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
-    sea_query::{Expr, ExprTrait, OnConflict},
+    sea_query::{Expr, ExprTrait},
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -16,10 +16,12 @@ use rustok_content::normalize_locale_code;
 use rustok_core::SecurityContext;
 
 use crate::dto::{CreateCategoryInput, UpdateCategoryInput};
-use crate::entities::{forum_category, forum_category_policy};
+use crate::entities::forum_category;
 use crate::error::{ForumError, ForumResult};
 use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
 use crate::services::rbac::enforce_scope;
+
+use super::category_policy::upsert_category_topic_policy_in_tx;
 
 use crate::dto::MAX_FORUM_CATEGORY_TREE_NODES;
 
@@ -60,33 +62,6 @@ fn normalize_slug(value: &str) -> String {
         }
     }
     normalized.trim_matches('-').to_string()
-}
-
-async fn upsert_category_topic_policy_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_id: Uuid,
-    allows_topics: bool,
-) -> ForumResult<()> {
-    forum_category_policy::Entity::insert(forum_category_policy::ActiveModel {
-        category_id: Set(category_id),
-        tenant_id: Set(tenant_id),
-        allows_topics: Set(allows_topics),
-        visibility_override: NotSet,
-        updated_at: Set(Utc::now().into()),
-    })
-    .on_conflict(
-        OnConflict::column(forum_category_policy::Column::CategoryId)
-            .update_columns([
-                forum_category_policy::Column::TenantId,
-                forum_category_policy::Column::AllowsTopics,
-                forum_category_policy::Column::UpdatedAt,
-            ])
-            .to_owned(),
-    )
-    .exec_without_returning(txn)
-    .await?;
-    Ok(())
 }
 
 /// Crate-private persistence seam shared by Forum category owner commands.
