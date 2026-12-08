@@ -122,15 +122,26 @@ impl ForumQuoteContentQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
         let target = content_target(target_kind, target_id);
-        let permission = match target_kind {
-            GqlForumQuoteTargetKind::Topic => Permission::FORUM_TOPICS_READ,
-            GqlForumQuoteTargetKind::Reply => Permission::FORUM_REPLIES_READ,
+        let auth = match target_kind {
+            GqlForumQuoteTargetKind::Topic => super::require_forum_permission(
+                ctx,
+                &[Permission::FORUM_TOPICS_READ],
+                "Permission denied: forum topic read permission required",
+            )?,
+            GqlForumQuoteTargetKind::Reply => {
+                let auth = super::require_forum_permission(
+                    ctx,
+                    &[Permission::FORUM_REPLIES_READ],
+                    "Permission denied: forum reply read permission required",
+                )?;
+                super::require_forum_permission(
+                    ctx,
+                    &[Permission::FORUM_TOPICS_READ],
+                    "Permission denied: parent topic read permission required",
+                )?;
+                auth
+            }
         };
-        let auth = super::require_forum_permission(
-            ctx,
-            &[permission],
-            "Permission denied: forum read permission required",
-        )?;
         let locale = normalize_locale_tag(&locale)
             .ok_or_else(|| async_graphql::Error::new("Invalid quote content locale"))?;
         let request = ctx.data_opt::<RequestContext>();

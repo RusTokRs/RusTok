@@ -25,10 +25,13 @@ fn parse_target(target_kind: &str, target_id: Uuid) -> HttpResult<ForumContentTa
     }
 }
 
-fn owner_permission(target: ForumContentTarget) -> Permission {
+fn owner_permissions(target: ForumContentTarget) -> &'static [Permission] {
     match target.kind() {
-        ForumContentTargetKind::Topic => Permission::FORUM_TOPICS_READ,
-        ForumContentTargetKind::Reply => Permission::FORUM_REPLIES_READ,
+        ForumContentTargetKind::Topic => &[Permission::FORUM_TOPICS_READ],
+        ForumContentTargetKind::Reply => &[
+            Permission::FORUM_REPLIES_READ,
+            Permission::FORUM_TOPICS_READ,
+        ],
     }
 }
 
@@ -47,7 +50,9 @@ fn ensure_owner_permission(auth: &AuthContext, target: ForumContentTarget) -> Ht
             "Authenticated tenant and user IDs must not be nil",
         ));
     }
-    if has_any_effective_permission(&auth.permissions, &[owner_permission(target)]) {
+    if owner_permissions(target).iter().copied().all(|permission| {
+        has_any_effective_permission(&auth.permissions, &[permission])
+    }) {
         Ok(())
     } else {
         Err(HttpError::forbidden(
