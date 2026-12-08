@@ -194,6 +194,17 @@ manifest against its own compiled registry. Removing Forum's runtime and UI
 does not remove Taxonomy or the Forum owner crate needed by the shared
 migration inventory. Candidate compilation is not deployment or activation.
 
+Native installation resolves the selected package and its transitive ordinary
+dependencies against the active manifest and the local package catalog. The
+preview lists absent required packages; both admin clients allow confirmation
+only when the complete target passes validation. A confirmed revision submits
+one build request with the entire selected manifest and delta. Existing
+packages and their version selections are retained. Unavailable packages,
+cycles, incompatible dependency versions and invalid deployment selections
+reject the operation; no partial manifest is published. Tenant enablement is a
+separate operation. This does not expand the managed native build pilots or
+provide signed release activation for modules outside the current build path.
+
 ## Production container configuration
 
 The production Docker image is fail-closed by default: it sets `RUSTOK_ENV=production`, `RUSTOK_CONFIG_DIR=/app/config`, and `RUSTOK_HTTPS=true`. Mount the operator-managed `production.yaml` at `/app/config/production.yaml` (or provide an equivalent config through the configured directory). Development and test configuration files are deliberately not copied into the production image. The configured `server.port` and `PORT`/`RUSTOK_PORT` overrides must be in `1..=65535`; port zero is rejected rather than binding an ephemeral port.

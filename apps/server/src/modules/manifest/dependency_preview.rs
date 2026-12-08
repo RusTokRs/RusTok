@@ -1,10 +1,10 @@
-//! Read-only dependency impact for native platform composition changes.
+//! Shared dependency selection and read-only impact for native platform composition changes.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{
     ManifestError, ManifestManager, ManifestModuleSpec, ModulesManifest,
-    apply_module_package_manifest, builtin_module_catalog, resolve_module_specs,
+    apply_required_module_package_manifest, builtin_module_catalog, resolve_module_specs,
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -19,32 +19,11 @@ impl ManifestManager {
         manifest: &ModulesManifest,
         slug: &str,
     ) -> Result<ModuleDependencyImpact, ManifestError> {
-        if manifest.modules.contains_key(slug) {
-            return Err(ManifestError::ModuleAlreadyInstalled(slug.to_owned()));
-        }
-        let catalog = builtin_module_catalog();
-        let spec = catalog
-            .get(slug)
-            .ok_or_else(|| ManifestError::UnknownModule(slug.to_owned()))?;
-        let root = apply_module_package_manifest(slug, spec)?;
-        let installed = resolve_module_specs(manifest)?;
         Ok(ModuleDependencyImpact {
-            missing_dependencies: dependency_closure(slug, &root, |dependency| {
-                if let Some(spec) = installed.get(dependency) {
-                    return Ok(spec.depends_on.clone());
-                }
-                catalog
-                    .get(dependency)
-                    .map(|spec| {
-                        apply_module_package_manifest(dependency, spec)
-                            .map(|resolved| resolved.depends_on)
-                    })
-                    .transpose()
-                    .map(Option::unwrap_or_default)
-            })?
-            .into_iter()
-            .filter(|dependency| !manifest.modules.contains_key(dependency))
-            .collect(),
+            missing_dependencies: builtin_install_specs(manifest, slug)?
+                .into_keys()
+                .filter(|dependency| dependency != slug)
+                .collect(),
             ..Default::default()
         })
     }
@@ -80,6 +59,43 @@ impl ManifestManager {
     }
 }
 
+/// Select the requested native package and every absent ordinary dependency from
+/// the same catalog and package contracts used by the preview. Existing
+/// selections are read for their edges but are never replaced.
+pub(super) fn builtin_install_specs(
+    manifest: &ModulesManifest,
+    slug: &str,
+) -> Result<BTreeMap<String, ManifestModuleSpec>, ManifestError> {
+    if manifest.modules.contains_key(slug) {
+        return Err(ManifestError::ModuleAlreadyInstalled(slug.to_owned()));
+    }
+    let catalog = builtin_module_catalog();
+    let select = |name: &str| {
+        let spec = catalog
+            .get(name)
+            .ok_or_else(|| ManifestError::UnknownModule(name.to_owned()))?;
+        let resolved = apply_required_module_package_manifest(name, spec)?;
+        let mut selected = spec.clone();
+        selected.version = resolved.version;
+        selected.depends_on = resolved.depends_on;
+        Ok::<_, ManifestError>(selected)
+    };
+    let root = select(slug)?;
+    let installed = resolve_module_specs(manifest)?;
+    let mut additions = BTreeMap::new();
+    dependency_closure(slug, &root, |dependency| {
+        if let Some(spec) = installed.get(dependency) {
+            return Ok(spec.depends_on.clone());
+        }
+        let spec = select(dependency)?;
+        let dependencies = spec.depends_on.clone();
+        additions.insert(dependency.to_owned(), spec);
+        Ok(dependencies)
+    })?;
+    additions.insert(slug.to_owned(), root);
+    Ok(additions)
+}
+
 /// Keep the preview and the mutation's mandatory dependency guard identical.
 pub(super) fn installed_dependents(
     installed: &HashMap<String, ManifestModuleSpec>,
@@ -99,17 +115,43 @@ pub(super) fn installed_dependents(
 fn dependency_closure(
     slug: &str,
     root: &ManifestModuleSpec,
-    lookup: impl Fn(&str) -> Result<Vec<String>, ManifestError>,
+    mut lookup: impl FnMut(&str) -> Result<Vec<String>, ManifestError>,
 ) -> Result<BTreeSet<String>, ManifestError> {
-    let mut seen = BTreeSet::from([slug.to_owned()]);
-    let mut pending = root.depends_on.clone();
-    while let Some(dependency) = pending.pop() {
-        if seen.insert(dependency.clone()) {
-            pending.extend(lookup(&dependency)?);
+    let mut visiting = BTreeSet::from([slug.to_owned()]);
+    let mut visited = BTreeSet::new();
+    // Enter/exit frames avoid recursion and distinguish shared dependencies
+    // from a back edge to a package currently on the dependency path.
+    let mut pending = root
+        .depends_on
+        .iter()
+        .rev()
+        .map(|dependency| (slug.to_owned(), dependency.clone(), false))
+        .collect::<Vec<_>>();
+    while let Some((parent, dependency, exiting)) = pending.pop() {
+        if exiting {
+            visiting.remove(&dependency);
+            visited.insert(dependency);
+            continue;
         }
+        if visited.contains(&dependency) {
+            continue;
+        }
+        if !visiting.insert(dependency.clone()) {
+            return Err(ManifestError::InvalidModuleDependency {
+                slug: parent,
+                dependency,
+            });
+        }
+        let children = lookup(&dependency)?;
+        pending.push((parent, dependency.clone(), true));
+        pending.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|child| (dependency.clone(), child, false)),
+        );
     }
-    seen.remove(slug);
-    Ok(seen)
+    Ok(visited)
 }
 
 #[cfg(test)]
@@ -117,6 +159,81 @@ mod tests {
     use super::*;
 
     #[test]
+    #[serial_test::serial]
+    fn forum_install_selects_all_missing_packages_and_preserves_existing_selection() {
+        let mut manifest = ManifestManager::load().unwrap();
+        manifest.modules.retain(|slug, _| slug == "events");
+        manifest.settings.default_enabled.clear();
+        ManifestManager::validate(&manifest).unwrap();
+        let events = serde_json::to_value(&manifest.modules["events"]).unwrap();
+
+        let preview = ManifestManager::preview_install_dependencies(&manifest, "forum").unwrap();
+        assert_eq!(preview.missing_dependencies, ["content", "media", "taxonomy"]);
+        let diff = ManifestManager::install_builtin_module(
+            &mut manifest,
+            "forum",
+            Some("0.1.0".to_owned()),
+        )
+        .unwrap();
+        let added = diff
+            .changes
+            .iter()
+            .map(|change| change.trim_start_matches('+').split('@').next().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(added, ["content", "forum", "media", "taxonomy"]);
+        assert_eq!(
+            serde_json::to_value(&manifest.modules["events"]).unwrap(),
+            events
+        );
+        assert_eq!(
+            manifest.modules["forum"].depends_on,
+            ["content", "events", "media", "taxonomy"]
+        );
+        assert!(!manifest.settings.default_enabled.iter().any(|slug| slug == "forum"));
+        let plan = ManifestManager::build_execution_plan(&manifest);
+        for feature in ["mod-content", "mod-forum", "mod-media", "mod-taxonomy"] {
+            assert!(plan.cargo_features.iter().any(|selected| selected == feature));
+        }
+        assert!(
+            plan.admin_build
+                .unwrap()
+                .cargo_features
+                .iter()
+                .any(|feature| feature == "ui-forum")
+        );
+        assert!(
+            plan.storefront_build
+                .unwrap()
+                .cargo_features
+                .iter()
+                .any(|feature| feature == "ui-forum")
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn unresolved_or_cyclic_install_dependencies_never_publish_partial_selection() {
+        for dependency in ["missing-test-provider", "forum"] {
+            let mut manifest = ManifestManager::load().unwrap();
+            manifest.modules.retain(|slug, _| slug == "events" || slug == "content");
+            manifest.settings.default_enabled.clear();
+            manifest.modules.get_mut("content").unwrap().depends_on = vec![dependency.to_owned()];
+            let before = serde_json::to_value(&manifest).unwrap();
+            let preview = ManifestManager::preview_install_dependencies(&manifest, "forum");
+            let install = ManifestManager::install_builtin_module(&mut manifest, "forum", None);
+            if dependency == "forum" {
+                assert!(matches!(preview, Err(ManifestError::InvalidModuleDependency { .. })));
+                assert!(matches!(install, Err(ManifestError::InvalidModuleDependency { .. })));
+            } else {
+                assert!(matches!(preview, Err(ManifestError::UnknownModule(slug)) if slug == dependency));
+                assert!(matches!(install, Err(ManifestError::UnknownModule(slug)) if slug == dependency));
+            }
+            assert_eq!(serde_json::to_value(&manifest).unwrap(), before);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn install_reports_transitive_missing_dependencies_without_duplicates() {
         let mut manifest = ManifestManager::load().unwrap();
         for slug in ["product", "product_relations", "taxonomy"] {
@@ -129,6 +246,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn docs_reports_missing_flex_and_uninstall_does_not_remove_flex() {
         let manifest = ManifestManager::load().unwrap();
         let docs = ManifestManager::preview_uninstall_dependencies(&manifest, "docs").unwrap();
@@ -143,6 +261,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn removing_blog_retains_taxonomy_and_removing_taxonomy_reports_consumers() {
         let manifest = ManifestManager::load().unwrap();
         let blog = ManifestManager::preview_uninstall_dependencies(&manifest, "blog").unwrap();

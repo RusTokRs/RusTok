@@ -1002,6 +1002,83 @@ pub fn first_party_module(
 pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
     HashMap::from([
         (
+            "media",
+            first_party_module(
+                "rustok-media",
+                "crates/modules/rustok-media",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "events",
+            first_party_module(
+                "rustok-events-module",
+                "crates/modules/rustok-events-module",
+                true,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "channel",
+            first_party_module(
+                "rustok-channel",
+                "crates/modules/rustok-channel",
+                true,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "product_relations",
+            first_party_module(
+                "rustok-product-relations",
+                "crates/modules/rustok-product-relations",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "flex",
+            first_party_module(
+                "flex",
+                "crates/modules/flex",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "docs",
+            first_party_module(
+                "rustok-docs",
+                "crates/modules/rustok-docs",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "page_builder",
+            first_party_module(
+                "rustok-page-builder",
+                "crates/modules/rustok-page-builder",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
             "index",
             first_party_module(
                 "rustok-index",
@@ -1183,8 +1260,8 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
                 "rustok-taxonomy",
                 "crates/modules/rustok-taxonomy",
                 false,
-                &["content", "outbox"],
-                &["leptos-admin"],
+                &[],
+                &[],
                 &[],
             ),
         ),
@@ -1194,7 +1271,7 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
                 "rustok-forum",
                 "crates/modules/rustok-forum",
                 false,
-                &["content"],
+                &[],
                 &["leptos-admin"],
                 &[],
             ),

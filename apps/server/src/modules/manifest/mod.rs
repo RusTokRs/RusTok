@@ -383,37 +383,31 @@ impl ManifestManager {
         slug: &str,
         version: Option<String>,
     ) -> Result<ManifestDiff, ManifestError> {
-        if manifest.modules.contains_key(slug) {
-            return Err(ManifestError::ModuleAlreadyInstalled(slug.to_string()));
+        let additions = dependency_preview::builtin_install_specs(manifest, slug)?;
+        let version = version.as_deref().map(str::trim);
+        if version.is_some_and(str::is_empty) {
+            return Err(ManifestError::InvalidVersion);
         }
 
-        let mut spec = builtin_module_catalog()
-            .remove(slug)
-            .ok_or_else(|| ManifestError::UnknownModule(slug.to_string()))?;
-
-        if let Some(version) = version {
-            let version = version.trim();
-            if version.is_empty() {
-                return Err(ManifestError::InvalidVersion);
-            }
-            spec.version = Some(version.to_string());
-        }
-
-        // Validate the complete candidate before publishing any change to the caller.
+        // All packages are staged in one candidate and validated as a complete
+        // graph before any change is published to the caller.
         let mut candidate = manifest.clone();
-        let diff = ManifestDiff::added(slug, spec.version.as_deref());
-        candidate.modules.insert(slug.to_string(), spec);
-
-        if builtin_default_enabled().contains(slug)
-            && !candidate
-                .settings
-                .default_enabled
-                .iter()
-                .any(|item| item == slug)
-        {
-            candidate.settings.default_enabled.push(slug.to_string());
-            candidate.settings.default_enabled.sort();
+        let mut diff = ManifestDiff::default();
+        let default_enabled = builtin_default_enabled();
+        for (module_slug, mut spec) in additions {
+            if let Some(version) = version.filter(|_| module_slug == slug) {
+                spec.version = Some(version.to_owned());
+            }
+            diff.changes
+                .extend(ManifestDiff::added(&module_slug, spec.version.as_deref()).changes);
+            if default_enabled.contains(module_slug.as_str())
+                && !candidate.settings.default_enabled.contains(&module_slug)
+            {
+                candidate.settings.default_enabled.push(module_slug.clone());
+            }
+            candidate.modules.insert(module_slug, spec);
         }
+        candidate.settings.default_enabled.sort();
 
         Self::validate(&candidate)?;
         *manifest = candidate;

@@ -325,15 +325,14 @@ impl PlatformCompositionService {
                 .into());
             }
         };
-        let blocked_error =
-            if impact.missing_dependencies.is_empty() && impact.blocking_dependents.is_empty() {
-                change
-                    .apply_to_manifest(&mut target)
-                    .and_then(|_| validate_build_manifest(&target, registry, change.is_candidate()))
-                    .err()
-            } else {
-                None
-            };
+        let blocked_error = if impact.blocking_dependents.is_empty() {
+            change
+                .apply_to_manifest(&mut target)
+                .and_then(|_| validate_build_manifest(&target, registry, change.is_candidate()))
+                .err()
+        } else {
+            None
+        };
         Ok(PlatformCompositionDependencyPreview {
             revision: snapshot.revision,
             impact,

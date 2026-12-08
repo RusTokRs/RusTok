@@ -44,9 +44,7 @@ pub(super) struct PendingCompositionChange {
 impl PendingCompositionChange {
     pub fn revision_to_confirm(&self) -> Option<i64> {
         let plan = self.result.as_ref()?.as_ref().ok()?;
-        (plan.missing_dependencies.is_empty()
-            && plan.blocking_dependents.is_empty()
-            && plan.blocked_reason.is_none())
+        (plan.blocking_dependents.is_empty() && plan.blocked_reason.is_none())
         .then_some(plan.revision)
     }
 }
@@ -87,7 +85,7 @@ pub(super) fn CompositionDependencyDialog(
                     None => view! { <p role="status">{i18n.translate("modules.dependency.loading")}</p> }.into_any(),
                     Some(Err(message)) => view! { <p role="alert" class="text-destructive">{message}</p> }.into_any(),
                     Some(Ok(plan)) => {
-                        let no_blockers = plan.missing_dependencies.is_empty() && plan.blocking_dependents.is_empty() && plan.blocked_reason.is_none();
+                        let no_blockers = plan.blocking_dependents.is_empty() && plan.blocked_reason.is_none();
                         view! {
                             <div class="space-y-3 text-sm">
                                 {no_blockers.then(|| view! { <p>{i18n.translate("modules.dependency.no_blockers")}</p> })}
@@ -133,6 +131,26 @@ fn DependencyList(label: String, slugs: Vec<String>) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_with_missing_dependencies_can_be_confirmed_only_if_the_target_is_valid() {
+        let mut pending = PendingCompositionChange {
+            id: uuid::Uuid::new_v4(),
+            change: CompositionChange::Install("forum".to_owned(), "0.1.0".to_owned()),
+            result: Some(Ok(ModuleDependencyPreview {
+                revision: 23,
+                missing_dependencies: vec!["media".to_owned(), "taxonomy".to_owned()],
+                blocking_dependents: Vec::new(),
+                retained_dependencies: Vec::new(),
+                blocked_reason: None,
+            })),
+        };
+        assert_eq!(pending.revision_to_confirm(), Some(23));
+        if let Some(Ok(plan)) = pending.result.as_mut() {
+            plan.blocked_reason = Some("Incompatible dependency version".to_owned());
+        }
+        assert_eq!(pending.revision_to_confirm(), None);
+    }
 
     #[test]
     fn only_a_clear_loaded_preview_can_supply_the_confirmation_revision() {

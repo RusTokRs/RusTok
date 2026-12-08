@@ -234,7 +234,6 @@ type PendingCompositionPreview = {
 
 function hasDependencyBlockers(plan: ModuleDependencyPreview): boolean {
   return (
-    plan.missingDependencies.length > 0 ||
     plan.blockingDependents.length > 0 ||
     plan.blockedReason !== null
   );
