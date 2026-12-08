@@ -581,6 +581,14 @@ impl From<ModuleCompositionSnapshotView> for ModuleCompositionSnapshot {
     }
 }
 
+/// A bounded batch of enabled identities from one tenant navigation snapshot.
+#[derive(async_graphql::SimpleObject)]
+pub struct ModuleNavigationPage {
+    pub enabled_slugs: Vec<String>,
+    pub snapshot: String,
+    pub page_info: rustok_api::graphql::PageInfo,
+}
+
 /// GraphQL transport projection of the owner-issued module availability
 /// decision. The full policy evidence remains inside the modules owner.
 #[derive(SimpleObject, Clone)]

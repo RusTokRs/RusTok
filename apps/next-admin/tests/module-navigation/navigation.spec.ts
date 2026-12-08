@@ -25,6 +25,10 @@ test('admission and owner navigation follow the current module policy and MCP pe
     const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as {
       query?: string;
       email?: string;
+      variables?: {
+        pagination?: { offset: number; limit: number };
+        snapshot?: string | null;
+      };
     };
     if (
       request.method === 'POST' &&
@@ -47,7 +51,7 @@ test('admission and owner navigation follow the current module policy and MCP pe
       });
       response.setHeader(
         'set-cookie',
-        `rustok-session=${refresh}; Path=/api/auth/session; HttpOnly; Max-Age=3600`
+        `rustok-session=${refresh}; Path=/api/auth/session; HttpOnly; Expires=${new Date(exp * 1000).toUTCString()}`
       );
       return json({
         access_token: `fixture.${claims}.fixture`,
@@ -65,14 +69,46 @@ test('admission and owner navigation follow the current module policy and MCP pe
     if (request.url !== '/api/graphql' || request.method !== 'POST')
       return json({}, 404);
     const query = body.query ?? '';
-    if (query.includes('enabledModules'))
+    if (query.includes('moduleNavigation(')) {
+      const prefix = Array.from(
+        { length: 105 },
+        (_, index) => `a_fixture_${index.toString().padStart(3, '0')}`
+      );
+      const slugs = [
+        ...prefix,
+        'auth',
+        ...(brandEnabled ? ['brand'] : []),
+        'product'
+      ];
+      const pagination = body.variables?.pagination;
+      const snapshot = `sha256:${(brandEnabled ? 'a' : 'b').repeat(64)}`;
+      if (
+        !pagination ||
+        pagination.limit !== 100 ||
+        (pagination.offset > 0 && body.variables?.snapshot !== snapshot)
+      ) {
+        return json({
+          errors: [{ message: 'Unexpected navigation pagination' }]
+        });
+      }
+      const enabledSlugs = slugs.slice(
+        pagination.offset,
+        pagination.offset + pagination.limit
+      );
       return json({
         data: {
-          enabledModules: brandEnabled
-            ? ['auth', 'product', 'brand']
-            : ['auth', 'product']
+          moduleNavigation: {
+            enabledSlugs,
+            snapshot,
+            pageInfo: {
+              totalCount: slugs.length,
+              hasNextPage:
+                pagination.offset + enabledSlugs.length < slugs.length
+            }
+          }
         }
       });
+    }
     if (query.includes('CurrentTenant'))
       return json({
         data: {

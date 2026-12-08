@@ -59,11 +59,12 @@ Effective module availability is an owner decision, not a host calculation
 over tenant rows. Navigation and direct-route guards need only enabled module
 slugs. The native `module_navigation_slugs_native` endpoint requires an
 authenticated tenant, uses the host-composed active policy reader, and returns
-only its enabled slugs. The standalone GraphQL host uses `enabledModules`
-without requiring module-operator permissions. If the result hits the cap,
-only a complete, operator-authorized `moduleEffectivePolicy` snapshot can
-resolve availability; otherwise the shell reports an unavailable policy instead
-of assuming a module is disabled. Module administration keeps its own
+only its enabled slugs. Both GraphQL admin clients use `moduleNavigation`
+without needing module-operator permissions. The query pages the owner
+projection with the standard pagination contract. Clients publish the complete
+list only after all pages match one tenant-specific fingerprint of the
+actual enabled slugs. If eligibility changes mid-read, the shell reports
+unavailability and can retry instead of inferring that omitted modules are disabled. Module administration keeps its own
 permissions, and lifecycle commands refresh the owner decision rather than
 optimistically mutating an enabled set. Core identity does not override
 channel, maintenance, or other owner availability decisions.

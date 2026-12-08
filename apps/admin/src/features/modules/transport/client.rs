@@ -2,8 +2,7 @@ use rustok_ui_transport::UiTransportPath;
 
 use crate::entities::module::{
     ArtifactRollback, BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot,
-    ModuleEffectivePolicy, ModuleInfo, ModuleOperationRecoveryPlan, TenantModule,
-    ToggleModuleResult,
+    ModuleInfo, ModuleOperationRecoveryPlan, TenantModule, ToggleModuleResult,
 };
 use crate::shared::api::{ApiError, map_server_fn_error, request};
 
@@ -30,52 +29,54 @@ fn valid_module_slug(slug: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-fn valid_unique_slugs<'a>(slugs: impl IntoIterator<Item = &'a str>) -> bool {
-    let mut seen = std::collections::HashSet::new();
-    slugs
-        .into_iter()
-        .all(|slug| valid_module_slug(slug) && seen.insert(slug))
+#[derive(Default)]
+struct ModuleNavigationRead {
+    scope: Option<(String, usize)>,
+    slugs: Vec<String>,
+    seen: std::collections::HashSet<String>,
 }
 
-fn complete_navigation_slugs(policy: ModuleEffectivePolicy) -> Result<Vec<String>, ApiError> {
-    let valid_revision = policy
-        .policy_revision
-        .strip_prefix("sha256:")
-        .is_some_and(|digest| {
+impl ModuleNavigationRead {
+    fn append(&mut self, page: ModuleNavigationPage) -> Result<bool, ApiError> {
+        let ModuleNavigationPage {
+            enabled_slugs,
+            snapshot,
+            page_info,
+        } = page;
+        let total = page_info.total_count;
+        let valid_snapshot = snapshot.strip_prefix("sha256:").is_some_and(|digest| {
             digest.len() == 64
                 && digest
                     .bytes()
                     .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         });
-    if !valid_revision
-        || !valid_unique_slugs(
-            policy
-                .decisions
-                .iter()
-                .map(|decision| decision.module_slug.as_str()),
-        )
-        || policy
-            .decisions
-            .iter()
-            .any(|decision| decision.policy_revision != policy.policy_revision)
-    {
-        return Err(ApiError::Graphql(
-            "Invalid complete module policy response".to_owned(),
-        ));
+        let remaining = total.checked_sub(self.slugs.len());
+        let next = remaining.is_some_and(|remaining| remaining > enabled_slugs.len());
+        if !valid_snapshot
+            || self
+                .scope
+                .as_ref()
+                .is_some_and(|known| known.0 != snapshot || known.1 != total)
+            || remaining.is_none_or(|remaining| {
+                enabled_slugs.len() != remaining.min(MODULE_NAVIGATION_PAGE_LIMIT)
+            })
+            || next != page_info.has_next_page
+        {
+            return Err(ApiError::Graphql(
+                "Invalid module navigation snapshot".to_owned(),
+            ));
+        }
+        for slug in enabled_slugs {
+            if !valid_module_slug(&slug) || !self.seen.insert(slug.clone()) {
+                return Err(ApiError::Graphql(
+                    "Invalid module navigation slug".to_owned(),
+                ));
+            }
+            self.slugs.push(slug);
+        }
+        self.scope.get_or_insert((snapshot, total));
+        Ok(next)
     }
-    Ok(policy.enabled_module_slugs())
-}
-
-fn bounded_navigation_slugs(modules: Vec<String>) -> Result<Option<Vec<String>>, ApiError> {
-    if modules.len() > MODULE_NAVIGATION_PAGE_LIMIT
-        || !valid_unique_slugs(modules.iter().map(String::as_str))
-    {
-        return Err(ApiError::Graphql(
-            "Invalid module navigation response".to_owned(),
-        ));
-    }
-    // A filled limit cannot establish that the absence of a slug means disabled.
-    Ok((modules.len() < MODULE_NAVIGATION_PAGE_LIMIT).then_some(modules))
 }
 
 pub async fn fetch_module_navigation_slugs(
@@ -88,27 +89,22 @@ pub async fn fetch_module_navigation_slugs(
             .await
             .map_err(map_server_fn_error),
         UiTransportPath::Graphql => {
-            let response: ModuleNavigationSlugsResponse = request(
-                MODULE_NAVIGATION_SLUGS_QUERY,
-                serde_json::json!({ "limit": MODULE_NAVIGATION_PAGE_LIMIT }),
-                token.clone(),
-                tenant_slug.clone(),
-            )
-            .await?;
-            if let Some(modules) = bounded_navigation_slugs(response.enabled_modules)? {
-                return Ok(modules);
+            let mut read = ModuleNavigationRead::default();
+            loop {
+                let response: ModuleNavigationSlugsResponse = request(
+                    MODULE_NAVIGATION_SLUGS_QUERY,
+                    serde_json::json!({
+                        "pagination": { "offset": read.slugs.len(), "limit": MODULE_NAVIGATION_PAGE_LIMIT },
+                        "snapshot": read.scope.as_ref().map(|(snapshot, _)| snapshot)
+                    }),
+                    token.clone(),
+                    tenant_slug.clone(),
+                )
+                .await?;
+                if !read.append(response.module_navigation)? {
+                    return Ok(read.slugs);
+                }
             }
-
-            // Match the Next host: only a complete owner response can replace a
-            // saturated list. This fallback is operator-authorized on the server.
-            let response: ModuleEffectivePolicyResponse = request(
-                MODULE_EFFECTIVE_POLICY_QUERY,
-                serde_json::json!({}),
-                token,
-                tenant_slug,
-            )
-            .await?;
-            complete_navigation_slugs(response.module_effective_policy)
         }
     }
 }
@@ -953,44 +949,44 @@ pub async fn rollback_module_transition(
 
 #[cfg(test)]
 mod navigation_tests {
-    use super::{bounded_navigation_slugs, complete_navigation_slugs};
-    use rustok_api::{ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyView};
+    use super::{ModuleNavigationPage, ModuleNavigationPageInfo, ModuleNavigationRead};
 
-    #[test]
-    fn navigation_reader_never_interprets_a_truncated_list_as_disabled() {
-        assert_eq!(
-            bounded_navigation_slugs(vec!["brand".to_owned(), "product".to_owned()]).unwrap(),
-            Some(vec!["brand".to_owned(), "product".to_owned()])
-        );
-        assert_eq!(
-            bounded_navigation_slugs(Vec::new()).unwrap(),
-            Some(Vec::new())
-        );
-        assert!(bounded_navigation_slugs(vec!["brand".to_owned(); 2]).is_err());
-        assert!(bounded_navigation_slugs(vec!["invalid-slug".to_owned()]).is_err());
-        assert_eq!(
-            bounded_navigation_slugs((0..100).map(|id| format!("test_{id}")).collect()).unwrap(),
-            None
-        );
+    fn page(offset: usize, total: usize, revision: char) -> ModuleNavigationPage {
+        let end = (offset + 100).min(total);
+        ModuleNavigationPage {
+            enabled_slugs: (offset..end).map(|id| format!("test_{id:03}")).collect(),
+            snapshot: format!("sha256:{}", revision.to_string().repeat(64)),
+            page_info: ModuleNavigationPageInfo {
+                total_count: total,
+                has_next_page: end < total,
+            },
+        }
     }
 
     #[test]
-    fn saturated_list_fallback_accepts_only_one_complete_owner_revision() {
-        let revision = format!("sha256:{}", "a".repeat(64));
-        let mut policy = ModuleEffectivePolicyView {
-            policy_revision: revision.clone(),
-            decisions: vec![ModuleEffectivePolicyDecisionView {
-                module_slug: "brand".to_owned(),
-                enabled: true,
-                policy_revision: revision,
-                denial_reasons: vec![],
-            }],
-        };
-        assert_eq!(
-            complete_navigation_slugs(policy.clone()).unwrap(),
-            vec!["brand"]
+    fn navigation_assembles_more_than_one_page_without_mixing_snapshots() {
+        let mut read = ModuleNavigationRead::default();
+        assert!(read.append(page(0, 121, 'a')).unwrap());
+        assert!(!read.append(page(100, 121, 'a')).unwrap());
+        assert_eq!(read.slugs.len(), 121);
+
+        let mut changed = ModuleNavigationRead::default();
+        assert!(changed.append(page(0, 121, 'a')).unwrap());
+        assert!(changed.append(page(100, 121, 'b')).is_err());
+    }
+
+    #[test]
+    fn navigation_rejects_duplicate_and_incomplete_batches() {
+        let mut read = ModuleNavigationRead::default();
+        assert!(read.append(page(0, 121, 'a')).unwrap());
+        let mut duplicate = page(100, 121, 'a');
+        duplicate.enabled_slugs[0] = "test_000".to_owned();
+        assert!(read.append(duplicate).is_err());
+        assert!(read.append(page(100, 122, 'a')).is_err());
+        assert!(
+            !ModuleNavigationRead::default()
+                .append(page(0, 0, 'a'))
+                .unwrap()
         );
-        policy.decisions[0].policy_revision = "sha256:stale".to_owned();
-        assert!(complete_navigation_slugs(policy).is_err());
     }
 }

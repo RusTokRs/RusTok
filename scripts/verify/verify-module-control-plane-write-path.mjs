@@ -1992,6 +1992,10 @@ try {
   const nativeNavigationBody = effectivePolicyAdminSource
     .split("pub async fn module_navigation_slugs_native(")[1]
     ?.split("#[server")[0] ?? "";
+  const graphqlNavigationBody = effectivePolicyRegistrySource
+    .split("async fn module_navigation(")[1]
+    ?.split("async fn module_effective_policy(")[0] ?? "";
+  const nextNavigationSource = read("apps/next-admin/src/shared/api/modules.ts");
   if (
     !effectivePolicyViewBoundarySource.includes("ModuleEffectivePolicyView") ||
     !effectivePolicyViewBoundarySource.includes(
@@ -2010,7 +2014,7 @@ try {
     ) ||
     !effectivePolicyViewBoundarySource.includes("ModuleEffectivePolicyGql") ||
     !effectivePolicyViewBoundarySource.includes("module_effective_policy") ||
-    !effectivePolicyViewBoundarySource.includes('"moduleEffectivePolicy"') ||
+    !effectivePolicyViewBoundarySource.includes('graphql(name = "ModuleEffectivePolicy")') ||
     !effectivePolicyViewBoundarySource.includes(
       "module_navigation_slugs_native",
     ) ||
@@ -2018,8 +2022,13 @@ try {
       "fetch_module_navigation_slugs",
     ) ||
     !effectivePolicyViewBoundarySource.includes("enabled_module_slugs()") ||
-    !effectivePolicyAdminSource.includes("enabledModules(limit: $limit)") ||
-    !effectivePolicyAdminSource.includes("complete_navigation_slugs(") ||
+    !effectivePolicyAdminSource.includes("moduleNavigation(pagination: $pagination, snapshot: $snapshot)") ||
+    !nextNavigationSource.includes("moduleNavigation(pagination: $pagination, snapshot: $snapshot)") ||
+    !graphqlNavigationBody.includes("auth.tenant_id != tenant.id") ||
+    !graphqlNavigationBody.includes("pagination.normalize()") ||
+    !graphqlNavigationBody.includes("effective_module_policy_view(ctx)") ||
+    graphqlNavigationBody.includes("ensure_modules_read_permission(") ||
+    !effectivePolicyRegistrySource.includes("expected != snapshot.as_str()") ||
     !nativeNavigationBody.includes("auth.tenant_id != tenant.id") ||
     !nativeNavigationBody.includes("effective_module_policy_view_native(tenant.id)") ||
     nativeNavigationBody.includes("modules_server_context(") ||

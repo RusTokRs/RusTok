@@ -241,19 +241,13 @@ export const REGISTRY_YANK_REASON_CODES = [
   'other'
 ] as const;
 
-const ENABLED_MODULES_QUERY = `
-query EnabledModules {
-  enabledModules(limit: 100)
-}
-`;
-
-// Unlike enabledModules, this existing complete operator projection requires
-// modules:read/list/manage. It is never used as a public storefront endpoint.
-const COMPLETE_MODULE_POLICY_QUERY = `
-query CompleteModulePolicy {
-  moduleEffectivePolicy {
-    policyRevision
-    decisions { moduleSlug enabled policyRevision }
+const MODULE_NAVIGATION_PAGE_LIMIT = 100;
+const MODULE_NAVIGATION_QUERY = `
+query ModuleNavigation($pagination: PaginationInput!, $snapshot: String) {
+  moduleNavigation(pagination: $pagination, snapshot: $snapshot) {
+    enabledSlugs
+    snapshot
+    pageInfo { totalCount hasNextPage }
   }
 }
 `;
@@ -672,14 +666,11 @@ interface ModuleRegistryResponse {
   moduleRegistry: ModuleInfo[];
 }
 
-interface EnabledModulesResponse {
-  enabledModules: unknown;
-}
-
-interface CompleteModulePolicyResponse {
-  moduleEffectivePolicy: {
-    policyRevision: unknown;
-    decisions: unknown;
+interface ModuleNavigationResponse {
+  moduleNavigation?: {
+    enabledSlugs?: unknown;
+    snapshot?: unknown;
+    pageInfo?: { totalCount?: unknown; hasNextPage?: unknown };
   } | null;
 }
 
@@ -806,82 +797,62 @@ function isModuleSlug(value: unknown): value is string {
   );
 }
 
-function enabledModulesFromCompletePolicy(
-  response: CompleteModulePolicyResponse
-): string[] {
-  const policy = response?.moduleEffectivePolicy;
-  if (
-    !policy ||
-    typeof policy.policyRevision !== 'string' ||
-    policy.policyRevision.length !== 71 ||
-    !/^sha256:[0-9a-f]{64}$/.test(policy.policyRevision) ||
-    !Array.isArray(policy.decisions)
-  ) {
-    throw new Error('Invalid complete module policy response');
-  }
-  const seen = new Set<string>();
-  const enabled: string[] = [];
-  for (const value of policy.decisions) {
-    if (!value || typeof value !== 'object') {
-      throw new Error('Invalid complete module policy response');
-    }
-    const decision = value as Record<string, unknown>;
-    if (
-      !isModuleSlug(decision.moduleSlug) ||
-      typeof decision.enabled !== 'boolean' ||
-      decision.policyRevision !== policy.policyRevision ||
-      seen.has(decision.moduleSlug)
-    ) {
-      throw new Error('Invalid complete module policy response');
-    }
-    seen.add(decision.moduleSlug);
-    if (decision.enabled) enabled.push(decision.moduleSlug);
-  }
-  return enabled;
-}
-
 export async function fetchEnabledModules(
   opts: GqlOpts = {}
 ): Promise<string[]> {
   const request = opts.graphql ?? graphqlRequest;
+  const { token, tenantSlug } = opts;
   const options = {
     locale: opts.locale,
     tenantId: opts.tenantId,
     graphqlUrl: opts.graphqlUrl,
     ...(opts.expectedSessionId != null ? { expectedSessionId: opts.expectedSessionId } : {})
   };
-  const data = await request<undefined, EnabledModulesResponse>(
-    ENABLED_MODULES_QUERY,
-    undefined,
-    opts.token,
-    opts.tenantSlug,
-    options
-  );
+  const enabled: string[] = [];
+  const seen = new Set<string>();
+  let snapshot: string | null = null;
+  let totalCount: number | null = null;
 
-  if (
-    !Array.isArray(data?.enabledModules) ||
-    data.enabledModules.some((slug) => !isModuleSlug(slug)) ||
-    new Set(data.enabledModules).size !== data.enabledModules.length ||
-    data.enabledModules.length > 100
-  ) {
-    throw new Error('Invalid enabled-module policy response');
-  }
-  if (data.enabledModules.length < 100) return data.enabledModules;
-
-  // The capped list cannot prove completeness. Never merge it with a later
-  // read: availability can change even when durable policyRevision does not.
-  // Instead, use one complete owner decision, if this actor is authorized.
-  try {
-    const complete = await request<undefined, CompleteModulePolicyResponse>(
-      COMPLETE_MODULE_POLICY_QUERY,
-      undefined,
-      opts.token,
-      opts.tenantSlug,
+  for (;;) {
+    const data: ModuleNavigationResponse = await request<
+      { pagination: { offset: number; limit: number }; snapshot: string | null },
+      ModuleNavigationResponse
+    >(
+      MODULE_NAVIGATION_QUERY,
+      { pagination: { offset: enabled.length, limit: MODULE_NAVIGATION_PAGE_LIMIT }, snapshot },
+      token,
+      tenantSlug,
       options
     );
-    return enabledModulesFromCompletePolicy(complete);
-  } catch {
-    throw new Error('Enabled-module policy may be incomplete or unavailable');
+    const batch = data?.moduleNavigation;
+    const slugs = batch?.enabledSlugs;
+    const fingerprint = batch?.snapshot;
+    const total = batch?.pageInfo?.totalCount;
+    const hasNext = batch?.pageInfo?.hasNextPage;
+    if (
+      !Array.isArray(slugs) ||
+      typeof fingerprint !== 'string' ||
+      fingerprint.length !== 71 ||
+      !/^sha256:[0-9a-f]{64}$/.test(fingerprint) ||
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(total) ||
+      total < enabled.length ||
+      (snapshot !== null && (fingerprint !== snapshot || total !== totalCount)) ||
+      slugs.length !== Math.min(MODULE_NAVIGATION_PAGE_LIMIT, total - enabled.length) ||
+      hasNext !== (enabled.length + slugs.length < total)
+    ) {
+      throw new Error('Invalid module navigation snapshot');
+    }
+    for (const slug of slugs) {
+      if (!isModuleSlug(slug) || seen.has(slug)) {
+        throw new Error('Invalid module navigation slug');
+      }
+      seen.add(slug);
+      enabled.push(slug);
+    }
+    if (!hasNext) return enabled;
+    snapshot = fingerprint;
+    totalCount = total;
   }
 }
 

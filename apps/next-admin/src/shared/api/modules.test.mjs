@@ -66,159 +66,80 @@ function client(
   return { api: mockModule.exports, requests, graphqlCalls };
 }
 
-test('availability rejects malformed policy responses rather than treating them as empty', async () => {
-  for (const enabledModules of [
-    null,
-    undefined,
-    'forum',
-    [1],
-    [''],
-    ['forum\n'],
-    ['forum', 'forum']
+const navigationSnapshot = `sha256:${'a'.repeat(64)}`;
+function navigationPage(enabledSlugs, totalCount = enabledSlugs.length, hasNextPage = false, snapshot = navigationSnapshot) {
+  return { moduleNavigation: { enabledSlugs, snapshot, pageInfo: { totalCount, hasNextPage } } };
+}
+
+test('availability rejects malformed, duplicate or incomplete slug batches', async () => {
+  for (const reply of [
+    { moduleNavigation: null },
+    navigationPage([1]),
+    navigationPage(['']),
+    navigationPage(['forum\n']),
+    navigationPage(['forum', 'forum']),
+    navigationPage(['forum'], 2),
+    navigationPage([], 1, true),
+    navigationPage(['forum'], 1, true),
+    navigationPage(['forum'], 1, false, '')
   ]) {
-    const { api } = client({ enabledModules });
-    await assert.rejects(
-      api.fetchEnabledModules({ token: 'token', tenantSlug: 'tenant' })
-    );
+    await assert.rejects(client(reply).api.fetchEnabledModules(), /Invalid/);
   }
-  const { api } = client({ enabledModules: ['forum'] });
-  assert.deepEqual(
-    await api.fetchEnabledModules({ token: 'token', tenantSlug: 'tenant' }),
-    ['forum']
-  );
-  const empty = client({ enabledModules: [] });
-  assert.deepEqual(
-    await empty.api.fetchEnabledModules({
-      token: 'token',
-      tenantSlug: 'tenant'
-    }),
-    []
-  );
+  assert.deepEqual(await client(navigationPage(['forum'])).api.fetchEnabledModules(), ['forum']);
+  assert.deepEqual(await client(navigationPage([])).api.fetchEnabledModules(), []);
 });
 
-test('capped availability uses one complete authorized policy snapshot, not a merged list', async () => {
+test('navigation reads more than 100 modules using only its tenant-scoped pages', async () => {
   const server = await readFile(
     new URL('../../../../server/src/graphql/queries.rs', import.meta.url),
     'utf8'
   );
   assert.match(server, /limit\.unwrap_or\(100\)\.clamp\(1, 100\)/);
-  assert.match(
-    server,
-    /async fn module_effective_policy[\s\S]*?ensure_modules_read_permission\(ctx\)/
-  );
-  assert.match(source, /enabledModules\(limit: 100\)/);
-  const { api } = client();
-  const modules = Array.from({ length: 101 }, (_, index) => `module_${index}`);
-  const belowLimit = client({ enabledModules: modules.slice(0, 99) });
-  assert.deepEqual(
-    await belowLimit.api.fetchEnabledModules(),
-    modules.slice(0, 99)
-  );
-  await assert.rejects(
-    client({ enabledModules: modules }).api.fetchEnabledModules(),
-    /Invalid/
-  );
-
-  const revision = `sha256:${'a'.repeat(64)}`;
-  const decisions = Array.from({ length: 130 }, (_, index) => ({
-    moduleSlug: `new_${index}`,
-    enabled: index < 125,
-    policyRevision: revision
-  }));
+  assert.match(server, /async fn module_effective_policy[\s\S]*?ensure_modules_read_permission\(ctx\)/);
+  const modules = Array.from({ length: 121 }, (_, index) => `module_${index}`);
   const calls = [];
-  const opts = {
+  const { api } = client();
+  const result = await api.fetchEnabledModules({
     token: 'token',
     tenantSlug: 'tenant',
     tenantId: 'tenant-id',
-    locale: 'ru',
-    graphqlUrl: '/graphql',
+    expectedSessionId: 'session-id',
     graphql: async (...args) => {
       calls.push(args);
-      return args[0].includes('CompleteModulePolicy')
-        ? { moduleEffectivePolicy: { policyRevision: revision, decisions } }
-        : { enabledModules: modules.slice(0, 100) };
+      const offset = args[1].pagination.offset;
+      return navigationPage(modules.slice(offset, offset + 100), 121, offset === 0);
     }
-  };
-  const enabled = await api.fetchEnabledModules(opts);
-  assert.deepEqual(
-    enabled,
-    decisions.slice(0, 125).map((decision) => decision.moduleSlug)
-  );
+  });
+  assert.deepEqual(result, modules);
   assert.equal(calls.length, 2);
-  for (const args of calls) {
-    assert.equal(args[2], 'token');
-    assert.equal(args[3], 'tenant');
-    assert.deepEqual(args[4], {
-      tenantId: 'tenant-id',
-      locale: 'ru',
-      graphqlUrl: '/graphql'
-    });
-  }
-  opts.graphql = async (query) =>
-    query.includes('CompleteModulePolicy')
-      ? {
-          moduleEffectivePolicy: {
-            policyRevision: revision,
-            decisions: decisions.slice(0, 100)
-          }
-        }
-      : { enabledModules: modules.slice(0, 100) };
-  assert.equal((await api.fetchEnabledModules(opts)).length, 100);
-
-  // A changed owner snapshot is authoritative on its own, even if empty.
-  opts.graphql = async (query) =>
-    query.includes('CompleteModulePolicy')
-      ? { moduleEffectivePolicy: { policyRevision: revision, decisions: [] } }
-      : { enabledModules: modules.slice(0, 100) };
-  assert.deepEqual(await api.fetchEnabledModules(opts), []);
+  assert.deepEqual(calls.map(call => call[1]), [
+    { pagination: { offset: 0, limit: 100 }, snapshot: null },
+    { pagination: { offset: 100, limit: 100 }, snapshot: navigationSnapshot }
+  ]);
+  assert.ok(calls.every(call => call[0].includes('moduleNavigation(') &&
+    !call[0].includes('moduleEffectivePolicy') && call[2] === 'token' &&
+    call[3] === 'tenant' && call[4].tenantId === 'tenant-id' &&
+    call[4].expectedSessionId === 'session-id'));
 });
 
-test('capped availability fails closed on denied, partial or malformed full policy', async () => {
+test('navigation never returns a mixed or partial result when a later page changes or fails', async () => {
   const { api } = client();
-  const modules = Array.from({ length: 100 }, (_, index) => `module_${index}`);
-  const revision = `sha256:${'b'.repeat(64)}`;
-  const decision = {
-    moduleSlug: 'forum',
-    enabled: true,
-    policyRevision: revision
-  };
-  const invalid = [
-    null,
-    {},
-    { policyRevision: '', decisions: [] },
-    { policyRevision: revision, decisions: null },
-    { policyRevision: revision, decisions: [decision, decision] },
-    {
-      policyRevision: revision,
-      decisions: [{ ...decision, policyRevision: 'other' }]
-    },
-    {
-      policyRevision: revision,
-      decisions: [{ ...decision, moduleSlug: 'forum\n' }]
-    },
-    { policyRevision: revision, decisions: [{ ...decision, enabled: 'true' }] }
-  ];
-  for (const policy of invalid) {
-    await assert.rejects(
-      api.fetchEnabledModules({
-        graphql: async (query) =>
-          query.includes('CompleteModulePolicy')
-            ? { moduleEffectivePolicy: policy }
-            : { enabledModules: modules }
-      }),
-      /may be incomplete/
-    );
-  }
-  await assert.rejects(
-    api.fetchEnabledModules({
-      graphql: async (query) => {
-        if (query.includes('CompleteModulePolicy'))
-          throw new Error('permission denied');
-        return { enabledModules: modules };
+  const first = Array.from({ length: 100 }, (_, index) => `module_${index}`);
+  for (const second of [
+    navigationPage(['brand'], 101, false, `sha256:${'b'.repeat(64)}`),
+    navigationPage(['brand'], 100, false),
+    navigationPage([first[0]], 101, false),
+    navigationPage([], 101, false),
+    new Error('navigation changed')
+  ]) {
+    await assert.rejects(api.fetchEnabledModules({
+      graphql: async (_query, { pagination }) => {
+        if (pagination.offset === 0) return navigationPage(first, 101, true);
+        if (second instanceof Error) throw second;
+        return second;
       }
-    }),
-    /may be incomplete/
-  );
+    }));
+  }
 });
 
 test('settings write forwards its frozen request and transport scope and validates the response', async () => {

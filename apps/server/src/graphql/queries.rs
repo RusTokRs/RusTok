@@ -21,9 +21,9 @@ use crate::graphql::types::{
     ActivityItem, ActivityUser, ArtifactDataPurgePreview, ArtifactSettingsPurgePreview,
     ArtifactTenantLifecycle, ArtifactUiActionAudit, ArtifactUiContribution, BuildJob,
     DashboardStats, InstalledModule, MarketplaceModule, MarketplaceRegistryFreshness,
-    ModuleCompositionSnapshot, ModuleEffectivePolicyGql, ModuleOperationRecoveryPlan,
-    ModuleRegistryItem, Tenant, TenantModule, User, UserConnection, UserEdge, UserInvite,
-    UsersFilter,
+    ModuleCompositionSnapshot, ModuleEffectivePolicyGql, ModuleNavigationPage,
+    ModuleOperationRecoveryPlan, ModuleRegistryItem, Tenant, TenantModule, User, UserConnection,
+    UserEdge, UserInvite, UsersFilter,
 };
 use crate::models::_entities::users::Column as UsersColumn;
 use crate::models::users;
@@ -253,6 +253,49 @@ pub(crate) async fn ensure_modules_read_permission(ctx: &Context<'_>) -> Result<
     Ok(())
 }
 
+fn module_navigation_page(
+    tenant_id: Uuid,
+    enabled: Vec<String>,
+    offset: i64,
+    limit: i64,
+    expected_snapshot: Option<&str>,
+) -> Result<ModuleNavigationPage> {
+    use sha2::{Digest, Sha256};
+
+    // Hash the actual owner projection, not its policy revision: runtime
+    // eligibility can change while the underlying tenant policy does not.
+    let mut digest = Sha256::new();
+    digest.update(b"rustok-module-navigation-v1");
+    digest.update(tenant_id.as_bytes());
+    for slug in &enabled {
+        digest.update((slug.len() as u64).to_be_bytes());
+        digest.update(slug.as_bytes());
+    }
+    let snapshot = format!("sha256:{}", hex::encode(digest.finalize()));
+    if expected_snapshot.is_some_and(|expected| expected != snapshot.as_str()) {
+        return Err(<FieldError as GraphQLError>::conflict(
+            "Module availability changed; reload module navigation",
+        ));
+    }
+    if offset != 0 && expected_snapshot.is_none() {
+        return Err(<FieldError as GraphQLError>::bad_user_input(
+            "A module navigation snapshot is required to continue pagination",
+        ));
+    }
+    let total = enabled.len() as i64;
+    let page_info = PageInfo::new(total, offset, limit);
+    let enabled_slugs = enabled
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect();
+    Ok(ModuleNavigationPage {
+        enabled_slugs,
+        snapshot,
+        page_info,
+    })
+}
+
 async fn effective_module_policy_view(
     ctx: &Context<'_>,
 ) -> Result<rustok_api::ModuleEffectivePolicyView> {
@@ -384,6 +427,36 @@ impl RootQuery {
         );
 
         Ok(modules)
+    }
+
+    /// Authenticated shell projection. Does not grant module-registry authority.
+    async fn module_navigation(
+        &self,
+        ctx: &Context<'_>,
+        pagination: PaginationInput,
+        snapshot: Option<String>,
+    ) -> Result<ModuleNavigationPage> {
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+        let tenant = ctx.data::<TenantContext>()?;
+        if auth.user_id.is_nil() || tenant.id.is_nil() || auth.tenant_id != tenant.id {
+            return Err(<FieldError as GraphQLError>::unauthenticated());
+        }
+        let requested_limit = pagination.requested_limit();
+        let (offset, limit) = pagination.normalize()?;
+        let enabled = effective_module_policy_view(ctx)
+            .await?
+            .enabled_module_slugs();
+        let page = module_navigation_page(tenant.id, enabled, offset, limit, snapshot.as_deref())?;
+        metrics::record_read_path_budget(
+            "graphql",
+            "root.module_navigation",
+            requested_limit,
+            limit as u64,
+            page.enabled_slugs.len(),
+        );
+        Ok(page)
     }
 
     async fn module_effective_policy(&self, ctx: &Context<'_>) -> Result<ModuleEffectivePolicyGql> {
@@ -1405,5 +1478,40 @@ mod tests {
 
         assert_eq!(error.message, "Module hook failed");
         assert!(!error.message.contains("database password=secret"));
+    }
+}
+
+#[cfg(test)]
+mod module_navigation_tests {
+    use super::{Uuid, module_navigation_page};
+
+    #[test]
+    fn large_navigation_is_bounded_and_stays_on_one_tenant_snapshot() {
+        let modules = (0..121)
+            .map(|id| format!("test_{id:03}"))
+            .collect::<Vec<_>>();
+        let tenant = Uuid::from_u128(1);
+        let first = module_navigation_page(tenant, modules.clone(), 0, 100, None).unwrap();
+        assert_eq!(first.enabled_slugs, modules[..100]);
+        assert!(first.page_info.has_next_page);
+        let last = module_navigation_page(tenant, modules.clone(), 100, 100, Some(&first.snapshot))
+            .unwrap();
+        assert_eq!(last.enabled_slugs, modules[100..]);
+        assert!(!last.page_info.has_next_page);
+        assert!(module_navigation_page(tenant, modules.clone(), 100, 100, None).is_err());
+        assert!(
+            module_navigation_page(
+                Uuid::from_u128(2),
+                modules.clone(),
+                100,
+                100,
+                Some(&first.snapshot)
+            )
+            .is_err()
+        );
+
+        let mut changed = modules;
+        changed[0] = "changed".to_owned();
+        assert!(module_navigation_page(tenant, changed, 100, 100, Some(&first.snapshot)).is_err());
     }
 }

@@ -1,14 +1,11 @@
 use crate::entities::module::{
-    BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot, ModuleEffectivePolicy,
-    ModuleInfo, ModuleOperationRecoveryPlan, TenantModule, ToggleModuleResult,
+    BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot, ModuleInfo,
+    ModuleOperationRecoveryPlan, TenantModule, ToggleModuleResult,
 };
 pub use crate::entities::module::{RegistryMutationResult, RegistryPublishStatus};
 use serde::{Deserialize, Serialize};
 
-pub const MODULE_NAVIGATION_SLUGS_QUERY: &str =
-    "query ModuleNavigationSlugs($limit: Int!) { enabledModules(limit: $limit) }";
-
-pub const MODULE_EFFECTIVE_POLICY_QUERY: &str = "query ModuleEffectivePolicy { moduleEffectivePolicy { policyRevision decisions { moduleSlug enabled policyRevision denialReasons { kind moduleSlug } } } }";
+pub const MODULE_NAVIGATION_SLUGS_QUERY: &str = "query ModuleNavigation($pagination: PaginationInput!, $snapshot: String) { moduleNavigation(pagination: $pagination, snapshot: $snapshot) { enabledSlugs snapshot pageInfo { totalCount hasNextPage } } }";
 
 pub const MODULE_REGISTRY_QUERY: &str = "query ModuleRegistry { moduleRegistry { moduleSlug name description version kind dependencies enabled lifecycleRevision ownership trustLevel hasAdminUi hasStorefrontUi uiClassification recommendedAdminSurfaces showcaseAdminSurfaces } }";
 
@@ -79,15 +76,24 @@ pub const ROLLBACK_MODULE_TRANSITION_MUTATION: &str = "mutation RollbackModuleTr
 pub const REGISTRY_MUTATION_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModuleNavigationSlugsResponse {
-    #[serde(rename = "enabledModules")]
-    pub enabled_modules: Vec<String>,
+    pub module_navigation: ModuleNavigationPage,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ModuleEffectivePolicyResponse {
-    #[serde(rename = "moduleEffectivePolicy")]
-    pub module_effective_policy: ModuleEffectivePolicy,
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleNavigationPage {
+    pub enabled_slugs: Vec<String>,
+    pub snapshot: String,
+    pub page_info: ModuleNavigationPageInfo,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleNavigationPageInfo {
+    pub total_count: usize,
+    pub has_next_page: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -7,7 +7,6 @@ pub use rustok_api::StaticTenantModuleView as ToggleModuleResult;
 pub use rustok_api::{
     MarketplaceModule, MarketplaceModuleVersion,
     ModuleCompositionSnapshotView as ModuleCompositionSnapshot,
-    ModuleEffectivePolicyView as ModuleEffectivePolicy,
     ModuleOperationRecoveryPlanView as ModuleOperationRecoveryPlan, ModuleSettingField,
     RegistryAutomatedCheckLifecycle, RegistryFollowUpGateLifecycle,
     RegistryGovernanceActionLifecycle, RegistryGovernanceEventLifecycle,

@@ -46,7 +46,8 @@ route is mounted in the deployed composition.
 ### Module navigation regression
 
 - Next.js: `npm --prefix apps/next-admin run test:e2e:module-navigation`
-  exercises the actual admin shell in Chromium against a loopback fixture. Brand
+  exercises the actual admin shell in Chromium against a loopback fixture with
+  more than 100 enabled modules. Brand
   must disappear from the sidebar and reject its direct route after a disabled
   policy is observed, then reappear when re-enabled. MCP shows and mounts its
   workspace only when the separate management capability is granted. Denied
@@ -56,14 +57,19 @@ route is mounted in the deployed composition.
   checks the manifest-generated Brands link and route against the same effective
   policy. This is registry coverage, not an authenticated browser run.
 - Leptos navigation transport: `cargo test -p rustok-admin --lib navigation_tests`
-  checks ordinary, invalid and saturated slug sets and the complete-policy
-  fallback. An authenticated user without module-registry privileges can load
+  checks complete paged slug sets and rejects truncated, duplicated or changed
+  snapshots. An authenticated user without module-registry privileges can load
   normal navigation; the registry itself remains separately authorized.
 - On a disposable Leptos deployment, verify the shell as a user with
   `users:read` but no `modules:read`, `modules:list`, or `modules:manage`.
   The RBAC workspace remains visible and the module registry's protected read
   still fails. Check an enabled module's direct route and then the same route
   after its availability is changed by a separate authorized operator.
+
+Deploy the GraphQL server with `moduleNavigation` before updating either
+GraphQL-based admin host. The public, capped `enabledModules` query is unchanged;
+it is not used to reconstruct admin menu availability.
+
 
 ## Minimum Checks for Any Module UI Change
 
