@@ -11,6 +11,13 @@ pub(crate) struct StarterRecoveryInput {
     pub content_json: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StarterPreview {
+    pub html: Option<String>,
+    pub missing_section_keys: Vec<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StarterRecoveryPreview {

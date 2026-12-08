@@ -1,89 +1,130 @@
+use flex::cache_generation::{
+    FIELD_DEFINITION_CACHE_GENERATION_TABLE, create_field_definition_cache_generation_trigger,
+    drop_field_definition_cache_generation_trigger,
+};
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
 const TABLE: &str = "product_field_definitions";
 const TRIGGER: &str = "flex_product_fd_cache_generation";
-const GENERATION_TABLE: &str = "flex_field_definition_cache_generation";
-const OPERATIONS: [&str; 3] = ["insert", "update", "delete"];
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        // This migration still supports installations with the shared cache generation.
-        if !manager.has_table(GENERATION_TABLE).await? {
+        // Global composition explicitly orders the shared generation prerequisite
+        // first. Isolated Product migration fixtures do not own that table.
+        if !manager.has_table(FIELD_DEFINITION_CACHE_GENERATION_TABLE).await? {
             return Ok(());
         }
-        match manager.get_database_backend() {
-            DbBackend::Postgres => {
-                execute(
-                    manager,
-                    format!("DROP TRIGGER IF EXISTS {TRIGGER} ON {TABLE}"),
-                )
-                .await?;
-                execute(
-                    manager,
-                    format!(
-                        "CREATE TRIGGER {TRIGGER} AFTER INSERT OR UPDATE OR DELETE ON {TABLE} \
-                         FOR EACH STATEMENT EXECUTE FUNCTION rustok_bump_flex_field_definition_cache_generation()"
-                    ),
-                )
-                .await?;
-            }
-            backend => {
-                for operation in OPERATIONS {
-                    let trigger = format!("{TRIGGER}_{operation}");
-                    let event = operation.to_ascii_uppercase();
-                    let bump = format!(
-                        "UPDATE {GENERATION_TABLE} SET generation = generation + 1, \
-                         updated_at = CURRENT_TIMESTAMP WHERE id = 1"
-                    );
-                    let sql = if backend == DbBackend::Sqlite {
-                        format!(
-                            "CREATE TRIGGER IF NOT EXISTS {trigger} AFTER {event} ON {TABLE} BEGIN {bump}; END"
-                        )
-                    } else {
-                        execute(manager, format!("DROP TRIGGER IF EXISTS {trigger}")).await?;
-                        format!(
-                            "CREATE TRIGGER {trigger} AFTER {event} ON {TABLE} FOR EACH ROW {bump}"
-                        )
-                    };
-                    execute(manager, sql).await?;
-                }
-            }
-        }
-        Ok(())
+        create_field_definition_cache_generation_trigger(manager, TABLE, TRIGGER).await
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        if !manager.has_table(GENERATION_TABLE).await? {
+        // SQLite can retain donor triggers after the generation table disappears.
+        if !manager.has_table(TABLE).await? {
             return Ok(());
         }
-        if manager.get_database_backend() == DbBackend::Postgres {
-            execute(
-                manager,
-                format!("DROP TRIGGER IF EXISTS {TRIGGER} ON {TABLE}"),
-            )
-            .await?;
-        } else {
-            for operation in OPERATIONS {
-                execute(
-                    manager,
-                    format!("DROP TRIGGER IF EXISTS {TRIGGER}_{operation}"),
-                )
-                .await?;
-            }
-        }
-        Ok(())
+        drop_field_definition_cache_generation_trigger(manager, TABLE, TRIGGER).await
     }
 }
 
-async fn execute(manager: &SchemaManager<'_>, sql: String) -> Result<(), DbErr> {
-    manager
-        .get_connection()
-        .execute_raw(Statement::from_string(manager.get_database_backend(), sql))
-        .await?;
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flex::cache_generation::create_field_definition_cache_generation_table;
+    use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement, TransactionTrait};
+
+    async fn generation(db: &DatabaseConnection) -> i64 {
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"),
+        ))
+        .await
+        .expect("generation query")
+        .expect("generation singleton")
+        .try_get("", "generation")
+        .expect("generation value")
+    }
+
+    #[tokio::test]
+    async fn product_generation_trigger_is_replay_safe_and_transactional() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE product_field_definitions (id INTEGER PRIMARY KEY, position INTEGER NOT NULL)")
+            .await
+            .unwrap();
+        let manager = SchemaManager::new(&db);
+
+        Migration.up(&manager).await.unwrap();
+        db.execute_unprepared("INSERT INTO product_field_definitions VALUES (1, 0)")
+            .await
+            .unwrap();
+        assert!(!manager.has_table(FIELD_DEFINITION_CACHE_GENERATION_TABLE).await.unwrap());
+
+        create_field_definition_cache_generation_table(&manager)
+            .await
+            .unwrap();
+        Migration.up(&manager).await.unwrap();
+        Migration.up(&manager).await.unwrap();
+        db.execute_unprepared("UPDATE product_field_definitions SET position = 1 WHERE id = 1")
+            .await
+            .unwrap();
+        db.execute_unprepared("INSERT INTO product_field_definitions VALUES (2, 0)")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 2);
+
+        let txn = db.begin().await.unwrap();
+        txn.execute_unprepared("DELETE FROM product_field_definitions WHERE id = 2")
+            .await
+            .unwrap();
+        txn.rollback().await.unwrap();
+        assert_eq!(generation(&db).await, 2);
+        db.execute_unprepared("DELETE FROM product_field_definitions WHERE id = 2")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 3);
+
+        Migration.down(&manager).await.unwrap();
+        Migration.down(&manager).await.unwrap();
+        db.execute_unprepared("DELETE FROM product_field_definitions WHERE id = 1")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 3);
+
+        Migration.up(&manager).await.unwrap();
+        db.execute_unprepared("INSERT INTO product_field_definitions VALUES (3, 0)")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 4);
+    }
+
+    #[tokio::test]
+    async fn product_down_removes_triggers_even_when_generation_table_is_missing() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE product_field_definitions (id INTEGER PRIMARY KEY)")
+            .await
+            .unwrap();
+        let manager = SchemaManager::new(&db);
+        create_field_definition_cache_generation_table(&manager)
+            .await
+            .unwrap();
+        Migration.up(&manager).await.unwrap();
+        db.execute_unprepared(&format!("DROP TABLE {FIELD_DEFINITION_CACHE_GENERATION_TABLE}"))
+            .await
+            .unwrap();
+
+        Migration.down(&manager).await.unwrap();
+        Migration.down(&manager).await.unwrap();
+        db.execute_unprepared("INSERT INTO product_field_definitions VALUES (1)")
+            .await
+            .unwrap();
+        db.execute_unprepared("UPDATE product_field_definitions SET id = 2 WHERE id = 1")
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM product_field_definitions WHERE id = 2")
+            .await
+            .unwrap();
+    }
 }

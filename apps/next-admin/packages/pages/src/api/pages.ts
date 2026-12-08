@@ -171,7 +171,7 @@ export const SAVE_STARTER_FROM_PAGE_MUTATION = `
 
 export const PREVIEW_PAGE_STARTER_QUERY = `
   query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $layoutKey: String!, $tenantId: UUID) {
-    previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey, tenantId: $tenantId)
+    previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey, tenantId: $tenantId) { html missingSectionKeys }
   }
 `;
 
@@ -332,22 +332,31 @@ export async function saveStarterFromPage(
   return data.savePageStarterFromPage;
 }
 
+export type StarterPreview = { html: string } | { missingSectionKeys: string[] };
+
 export async function previewPageStarter(
   starter: PageStarterSummary,
   locale: string,
   layoutKey: string,
   opts: GqlOpts = {}
-): Promise<string> {
+): Promise<StarterPreview> {
   const data = await graphqlRequest<
     { key: string; expectedRevision: string | null; locale: string; layoutKey: string; tenantId?: string },
     { previewPageStarter: unknown }
   >(PREVIEW_PAGE_STARTER_QUERY, {
     key: starter.key, expectedRevision: starter.revision, locale, layoutKey, tenantId: opts.tenantId ?? undefined
   }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
-  if (typeof data.previewPageStarter !== 'string' || !data.previewPageStarter.startsWith('<!doctype html><html><head>')) {
-    throw new Error('Invalid starter preview response');
+  const result = data.previewPageStarter as { html?: unknown; missingSectionKeys?: unknown } | null;
+  if (result && Array.isArray(result.missingSectionKeys)) {
+    if (typeof result.html === 'string' && result.html.startsWith('<!doctype html><html><head>') && result.missingSectionKeys.length === 0) {
+      return { html: result.html };
+    }
+    const keys: unknown[] = result.missingSectionKeys;
+    if (result.html === null && keys.length > 0 && keys.every((key): key is string => typeof key === 'string' && key.length > 0)) {
+      return { missingSectionKeys: keys };
+    }
   }
-  return data.previewPageStarter;
+  throw new Error('Invalid starter preview response');
 }
 
 export async function instantiatePageStarter(

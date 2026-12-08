@@ -1,11 +1,9 @@
 # Flex — Custom Fields System
 
-The [Flex schema contribution](../src/migrations/README.md) is independently
-compiled and shared by the runtime and global migrator. It retains all nine
-migration identities, three dependency declarations, four safety declarations
-and the existing cache-generation DDL. Auth and other field-definition owners
-still require their shared generation table and triggers; schema isolation
-does not remove those tables, runtime dependencies or historical journal rows.
+Flex is one capability owner. Its numbered migrations live in `src/migrations`
+and the shared generation DDL in `src/cache_generation.rs`, compiled as part of
+`flex`. The global migrator uses `FlexModule`; donor migration identities,
+ordering, safety metadata and shared generation-table prerequisites remain intact.
 
 > **Attached mode status:** Phases 0–4 implemented. Phase 4.5 (extraction to `crates/modules/flex`) — in progress.
 > **Standalone mode status:** Phase 5 — in active implementation (transport-agnostic contracts, persistence/service layer, GraphQL and REST surfaces already live; rollout/governance contract already fixed, full integration verification remains as separate verification debt).

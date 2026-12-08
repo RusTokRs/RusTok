@@ -37,6 +37,12 @@ same steady-state pipeline. Keep transaction-coupled publication and reject
 a configured transport that the binary does not support. Historical work
 must drain on its pinned route; it must not trigger a fallback.
 
+The target dependency direction is from platform owners, server, installer,
+and storefront to Events only. Outbox and Iggy are supplied at deployment
+through the Events contract, not exposed as platform dependencies. Removing
+a direct import does not prove that the linked transport is gone: inspect
+transitive dependencies and the native installation path as well.
+
 Runtime selection already separates the two active paths, and Outbox admin
 queries require an admitted Outbox writer. The Events database adapter now
 offers independent `outbox-publisher` and `iggy-publisher` build features.

@@ -237,3 +237,5 @@ forum-categories-dropBefore = Drop before
 forum-categories-dropInside = Drop inside
 forum-categories-dropRoot = Drop here to move to the end of root categories
 forum-error-moveCategory = Failed to move category
+forum-quotes-saved = Saved quotes
+forum-quotes-removeHint = Select references to remove when you save. Historical revisions are not deleted.

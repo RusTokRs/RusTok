@@ -4,9 +4,10 @@
 
 `rustok-auth` owns authentication primitives for RusToK: password hashing, JWT lifecycle,
 refresh-token helpers, invite-token helpers, auth config assembly/validation, and auth-related migrations.
-The historical user-field cache-generation trigger uses `flex-migrations` directly;
-Auth does not select the optional Flex runtime. The shared generation table remains
-an ordered schema prerequisite.
+The historical user-field cache-generation trigger uses the public `flex::cache_generation`
+helpers. This is a compile-time schema dependency, not a requirement to activate
+Flex's optional custom-field management for authentication. The shared generation
+table remains an ordered schema prerequisite.
 
 The shared Leptos client lifecycle belongs to the Auth-owned [`rustok-auth-ui`](./ui/README.md)
 FFA package and framework-neutral session models in `rustok-ui-auth`.

@@ -233,3 +233,5 @@ forum-categories-dropBefore = Поместить перед
 forum-categories-dropInside = Поместить внутрь
 forum-categories-dropRoot = Перетащите сюда, чтобы переместить в конец корневых категорий
 forum-error-moveCategory = Не удалось переместить категорию
+forum-quotes-saved = Сохранённые цитаты
+forum-quotes-removeHint = Отметьте ссылки для удаления при сохранении. Исторические редакции не удаляются.

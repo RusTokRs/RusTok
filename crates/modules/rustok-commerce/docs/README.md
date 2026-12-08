@@ -28,6 +28,16 @@ use the Product provider selected by the host. Both delegate to Product when
 gRPC is selected. A page requiring tag names returns Product's retryable
 unavailable error if the standalone owner lacks Taxonomy.
 
+## Historical Order field-definition schema dependency
+
+The Commerce-owned `m20260716_000003_add_order_field_cache_generation_trigger`
+uses the canonical DDL in `flex::cache_generation`.
+Both migration directions retain the existing trigger identity and explicit
+ordering dependency on the shared field-definition generation table. The
+Product catalog port fixture uses the existing `flex-ports` contracts. Order
+uses Flex for attached custom fields, and the shared schema prerequisite remains. The migration replay/rollback regression is source-only
+until compilation and execution are verified.
+
 ## Capability classification gap
 
 Current composition makes Fulfillment a static Commerce dependency. The accepted

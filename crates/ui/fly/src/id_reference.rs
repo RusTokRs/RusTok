@@ -18,9 +18,10 @@
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Reserve identities already present in a destination, including provider form IDs which become
-/// HTML ids during materialization. The public generator need not know anything about a project.
-pub(crate) fn project_identity_ids(document: &crate::ProjectDocument) -> BTreeSet<String> {
+/// Collect component, authored HTML and provider form identities reserved by a project.
+/// Includes preserved opaque component trees so inserting generated nodes cannot shadow
+/// an existing reference, even if Fly cannot edit its target.
+pub fn project_identity_ids(document: &crate::ProjectDocument) -> BTreeSet<String> {
     let mut ids = Vec::new();
     for page in &document.project().pages {
         if let Some(root) = &page.component {

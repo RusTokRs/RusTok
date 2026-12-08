@@ -18,6 +18,23 @@ pub(crate) enum InlineQuoteExpectation {
     Exact(Option<i64>),
 }
 
+impl InlineQuoteExpectation {
+    /// The editor token uses canonical nonnegative decimal strings, so no
+    /// GraphQL Int or JavaScript number can truncate the i64 identifier.
+    pub(crate) fn from_editor(value: Option<&str>) -> ForumResult<Option<Self>> {
+        let Some(value) = value else { return Ok(None); };
+        let invalid = || ForumError::Validation("Invalid expected Forum source revision".into());
+        if value.is_empty() || value.len() > 19 || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let revision = value.parse::<i64>().map_err(|_| invalid())?;
+        if revision.to_string() != value {
+            return Err(invalid());
+        }
+        Ok(Some(Self::Exact((revision > 0).then_some(revision))))
+    }
+}
+
 pub(crate) struct ResolvedInlineUpdateQuotes {
     quotes: Vec<ForumQuoteReference>,
     expectation: InlineQuoteExpectation,
@@ -72,6 +89,58 @@ pub(crate) async fn resolve_inline_update_quotes(
             })
         }
     }
+}
+
+/// Subtract only references already attached to the exact asserted source revision.
+/// Target revision IDs are globally unique (the relation revision primary key).
+/// This operation cannot admit a new target or replace an unrelated reference.
+pub(crate) async fn resolve_inline_quote_removals(
+    db: &DatabaseConnection,
+    tenant_id: uuid::Uuid,
+    source: ForumContentTarget,
+    locale: &str,
+    expected: Option<InlineQuoteExpectation>,
+    removals: Vec<String>,
+) -> ForumResult<ResolvedInlineUpdateQuotes> {
+    let Some(InlineQuoteExpectation::Exact(Some(expected_id))) = expected else {
+        return Err(ForumError::Validation(
+            "Removing saved quotes requires an existing source revision assertion".into(),
+        ));
+    };
+    if removals.is_empty() || removals.len() > FORUM_MAX_QUOTE_REFERENCES_PER_REVISION {
+        return Err(ForumError::Validation("Invalid saved quote removal count".into()));
+    }
+    let mut ids = BTreeSet::new();
+    for removal in &removals {
+        let Some(InlineQuoteExpectation::Exact(Some(id))) =
+            InlineQuoteExpectation::from_editor(Some(removal.as_str()))?
+        else {
+            return Err(ForumError::Validation("Invalid saved quote revision ID".into()));
+        };
+        if !ids.insert(id) {
+            return Err(ForumError::Validation("Duplicate saved quote removal".into()));
+        }
+    }
+    let (actual, quotes) = load_latest_quotes(db, tenant_id, source, locale).await?;
+    if actual != Some(expected_id) {
+        return Err(ForumError::RelationRevisionConflict);
+    }
+    let quotes = subtract_saved_quotes(quotes, ids)?;
+    Ok(ResolvedInlineUpdateQuotes {
+        quotes,
+        expectation: InlineQuoteExpectation::Exact(actual),
+    })
+}
+
+fn subtract_saved_quotes(
+    quotes: Vec<ForumQuoteReference>,
+    mut removals: BTreeSet<i64>,
+) -> ForumResult<Vec<ForumQuoteReference>> {
+    let retained = quotes.into_iter().filter(|quote| !removals.remove(&quote.revision_id())).collect();
+    if !removals.is_empty() {
+        return Err(ForumError::Validation("Quote removal is not attached to the asserted source revision".into()));
+    }
+    Ok(retained)
 }
 
 pub(crate) async fn lock_source_and_assert_latest_in_tx(
@@ -243,10 +312,44 @@ mod tests {
     }
 
     #[test]
+    fn editor_revision_token_is_lossless_and_distinguishes_missing_locale() {
+        assert_eq!(InlineQuoteExpectation::from_editor(None).unwrap(), None);
+        assert_eq!(
+            InlineQuoteExpectation::from_editor(Some("0")).unwrap(),
+            Some(InlineQuoteExpectation::Exact(None))
+        );
+        assert_eq!(
+            InlineQuoteExpectation::from_editor(Some("9223372036854775807")).unwrap(),
+            Some(InlineQuoteExpectation::Exact(Some(i64::MAX)))
+        );
+        for value in ["", "-1", "+1", "01", " 1", "1.0", "9223372036854775808"] {
+            assert!(InlineQuoteExpectation::from_editor(Some(value)).is_err(), "{value}");
+        }
+    }
+
+    #[test]
     fn exact_expectation_distinguishes_empty_stream_from_any_revision() {
         assert_ne!(
             InlineQuoteExpectation::Any,
             InlineQuoteExpectation::Exact(None)
         );
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    #[test]
+    fn removal_only_subtracts_the_selected_existing_revision() {
+        let target = ForumContentTarget::topic(uuid::Uuid::new_v4());
+        let first = ForumQuoteReference::new(target, 7).unwrap();
+        let second = ForumQuoteReference::new(target, i64::MAX).unwrap();
+        assert_eq!(
+            subtract_saved_quotes(vec![first.clone(), second.clone()], BTreeSet::from([7])).unwrap(),
+            vec![second.clone()]
+        );
+        assert!(subtract_saved_quotes(vec![first.clone()], BTreeSet::from([8])).is_err());
+        assert!(subtract_saved_quotes(vec![first, second], BTreeSet::from([7, i64::MAX])).unwrap().is_empty());
     }
 }

@@ -9,6 +9,7 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -23,6 +24,12 @@ use super::page_template::{PageTemplateService, supports_layout_assignment};
 use crate::entities::{page, page_body, page_body_draft, page_starter};
 use crate::error::{PagesError, PagesResult};
 use crate::services::rbac::can_read_page_source;
+
+#[derive(Debug)]
+pub enum StarterPreview {
+    Html(String),
+    MissingSections(Vec<String>),
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PageStarterRecord<Body = serde_json::Value> {
@@ -909,7 +916,7 @@ impl PageStarterService {
         expected_revision: Option<Uuid>,
         locale: &str,
         layout_key: Option<&str>,
-    ) -> PagesResult<String> {
+    ) -> PagesResult<StarterPreview> {
         let locale = normalize_locale(locale)?;
         let custom_layout = layout_key.filter(|key| *key != "default");
         if custom_layout.is_some() {
@@ -923,16 +930,28 @@ impl PageStarterService {
         let snapshot = begin_page_read_snapshot(&self.db).await?;
         let starter =
             Self::get_selected_on(&snapshot, tenant_id, security, key, expected_revision).await?;
-        let document = Self::instantiate_starter(&starter)?;
+        let blueprint = decode_thin_starter_blueprint(&starter.content)?;
+        let page_document = clone_starter_document(&blueprint)?;
+        let mut document = encode_instantiated_page(&page_document)?;
+        if fly::document_has_symbol_instances(&page_document) {
+            // Match the existing preview permission boundary before consulting the catalog.
+            require_scope(security, Action::Manage)?;
+            let symbols = load_site_symbols_for_locale(&snapshot, tenant_id, &locale).await?;
+            let missing = missing_starter_section_keys(&page_document, &symbols)?;
+            if !missing.is_empty() {
+                snapshot.commit().await?;
+                return Ok(StarterPreview::MissingSections(missing));
+            }
+            if custom_layout.is_none() {
+                document = replace_symbol_block(&document, symbols)?;
+            }
+        }
         let project = if let Some(layout) = custom_layout {
             PageTemplateService::compose_assigned_preview_document(
                 &snapshot, tenant_id, layout, &locale, &document,
             )
             .await?
         } else {
-            let document =
-                Self::bind_starter_symbols(&snapshot, tenant_id, security, &locale, document)
-                    .await?;
             let resolved = resolve_content_symbols(&document)?;
             let project = serde_json::from_str(&resolved).map_err(|error| {
                 PagesError::validation(format!("Invalid starter preview: {error}"))
@@ -940,7 +959,7 @@ impl PageStarterService {
             sanitize_starter_preview_body(&project)?
         };
         snapshot.commit().await?;
-        render_starter_preview(project, fly::PageSelection::First)
+        render_starter_preview(project, fly::PageSelection::First).map(StarterPreview::Html)
     }
 
     async fn get_selected_on(
@@ -970,13 +989,55 @@ impl PageStarterService {
     pub fn instantiate_starter(starter: &PageStarterRecord) -> PagesResult<String> {
         let document = decode_thin_starter_blueprint(&starter.content)?;
         let page_doc = clone_starter_document(&document)?;
-        let value = fly::GrapesJsCodec::encode_value(&page_doc).map_err(|error| {
-            PagesError::validation(format!("Cannot encode instantiated page: {error}"))
-        })?;
-        serde_json::to_string(&value).map_err(|error| {
-            PagesError::validation(format!("Cannot serialize instantiated page: {error}"))
-        })
+        encode_instantiated_page(&page_doc)
     }
+}
+
+fn encode_instantiated_page(document: &fly::ProjectDocument) -> PagesResult<String> {
+    let value = fly::GrapesJsCodec::encode_value(document).map_err(|error| {
+        PagesError::validation(format!("Cannot encode instantiated page: {error}"))
+    })?;
+    serde_json::to_string(&value).map_err(|error| {
+        PagesError::validation(format!("Cannot serialize instantiated page: {error}"))
+    })
+}
+
+fn missing_starter_section_keys(
+    document: &fly::ProjectDocument,
+    definitions: &[serde_json::Value],
+) -> PagesResult<Vec<String>> {
+    let mut catalog = BTreeMap::new();
+    for definition in definitions {
+        let descriptor = fly::SymbolDescriptor::from_value(definition)
+            .ok_or_else(|| PagesError::validation("Stored site symbol is malformed"))?;
+        catalog.insert(descriptor.id, descriptor.components);
+    }
+
+    // Only visit dependencies reachable from a page in the starter. Unrelated
+    // site symbols cannot contribute missing keys, and cycles cannot loop here.
+    let mut pending = document
+        .project()
+        .pages
+        .iter()
+        .filter_map(|page| page.component.as_ref())
+        .flat_map(|root| fly::symbol_references(std::slice::from_ref(root)))
+        .collect::<Vec<_>>();
+    let mut visited = BTreeSet::new();
+    let mut missing = BTreeSet::new();
+    while let Some(key) = pending.pop() {
+        fly::validate_identifier(&key).map_err(|error| {
+            PagesError::validation(format!("Invalid section reference: {error}"))
+        })?;
+        if !visited.insert(key.clone()) {
+            continue;
+        }
+        if let Some(components) = catalog.get(&key) {
+            pending.extend(fly::symbol_references(components));
+        } else {
+            missing.insert(key);
+        }
+    }
+    Ok(missing.into_iter().collect())
 }
 
 fn parse_recovery_content(content: &str) -> PagesResult<serde_json::Value> {

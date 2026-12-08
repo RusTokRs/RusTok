@@ -28,14 +28,14 @@ use crate::core::{
     forum_admin_topic_form_labels, forum_admin_topic_stream_labels,
     forum_admin_topic_tag_count_label, forum_admin_transport_error_message, item_busy,
     reply_card_view_model, result_item_count, selected_category_filter_label, selected_query_id,
-    topic_card_view_model, topic_category_filter,
+    toggle_topic_quote_removal, topic_card_view_model, topic_category_filter,
 };
 use crate::i18n::t;
 use crate::locale_switch::{
     ForumAdminLocaleSwitchDecision, category_locale_switch_decision, category_target_form,
     locale_candidate_matches_active, topic_locale_switch_decision, topic_target_form,
 };
-use crate::model::{CategoryListItem, ReplyListItem, TopicListItem};
+use crate::model::{CategoryListItem, ReplyListItem, SavedQuoteReference, TopicListItem};
 use crate::transport;
 use crate::ui::category_dnd::CategoryDndGrid;
 use crate::ui::richtext::ForumRichTextEditor;
@@ -299,6 +299,9 @@ pub fn ForumAdmin() -> impl IntoView {
     let (category_moderated, set_category_moderated) = signal(false);
 
     let (editing_topic_id, set_editing_topic_id) = signal(Option::<String>::None);
+    let (topic_expected_revision, set_topic_expected_revision) = signal(Option::<String>::None);
+    let (topic_saved_quotes, set_topic_saved_quotes) = signal(Vec::<SavedQuoteReference>::new());
+    let (topic_removed_quote_ids, set_topic_removed_quote_ids) = signal(Vec::<String>::new());
     let (topic_locale, set_topic_locale) = signal(default_locale.clone());
     let (topic_locale_input, set_topic_locale_input) = signal(default_locale);
     let (topic_category_id, set_topic_category_id) = signal(String::new());
@@ -436,6 +439,9 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_locale_input.set(form.locale.clone());
                     apply_topic_to_form(
                         set_editing_topic_id,
+                        set_topic_expected_revision,
+                        set_topic_saved_quotes,
+                        set_topic_removed_quote_ids,
                         set_topic_locale,
                         set_topic_category_id,
                         set_topic_title,
@@ -449,6 +455,9 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_locale_input.set(topic_locale.get_untracked());
                     clear_topic_form(
                         set_editing_topic_id,
+                        set_topic_expected_revision,
+                        set_topic_saved_quotes,
+                        set_topic_removed_quote_ids,
                         set_topic_category_id,
                         set_topic_title,
                         set_topic_slug,
@@ -585,6 +594,9 @@ pub fn ForumAdmin() -> impl IntoView {
         let active_locale = topic_locale.get_untracked();
         let current = TopicFormSnapshot {
             editing_id: editing_topic_id.get_untracked(),
+            expected_source_revision_id: topic_expected_revision.get_untracked(),
+            saved_quotes: topic_saved_quotes.get_untracked(),
+            removed_quote_ids: topic_removed_quote_ids.get_untracked(),
             locale: active_locale.clone(),
             category_id: topic_category_id.get_untracked(),
             title: topic_title.get_untracked(),
@@ -673,6 +685,9 @@ pub fn ForumAdmin() -> impl IntoView {
                                 set_topic_locale_input.set(form.locale.clone());
                                 apply_topic_to_form(
                                     set_editing_topic_id,
+                                    set_topic_expected_revision,
+                                    set_topic_saved_quotes,
+                                    set_topic_removed_quote_ids,
                                     set_topic_locale,
                                     set_topic_category_id,
                                     set_topic_title,
@@ -727,6 +742,9 @@ pub fn ForumAdmin() -> impl IntoView {
                 set_topic_locale_input.set(topic_locale.get_untracked());
                 clear_topic_form(
                     set_editing_topic_id,
+                    set_topic_expected_revision,
+                    set_topic_saved_quotes,
+                    set_topic_removed_quote_ids,
                     set_topic_category_id,
                     set_topic_title,
                     set_topic_slug,
@@ -836,6 +854,9 @@ pub fn ForumAdmin() -> impl IntoView {
         }
         let form = TopicFormSnapshot {
             editing_id: editing_topic_id.get_untracked(),
+            expected_source_revision_id: topic_expected_revision.get_untracked(),
+            saved_quotes: topic_saved_quotes.get_untracked(),
+            removed_quote_ids: topic_removed_quote_ids.get_untracked(),
             locale: active_locale,
             category_id: topic_category_id.get_untracked(),
             title: topic_title.get_untracked(),
@@ -874,6 +895,9 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_locale_input.set(form.locale.clone());
                     apply_topic_to_form(
                         set_editing_topic_id,
+                        set_topic_expected_revision,
+                        set_topic_saved_quotes,
+                        set_topic_removed_quote_ids,
                         set_topic_locale,
                         set_topic_category_id,
                         set_topic_title,
@@ -1020,6 +1044,9 @@ pub fn ForumAdmin() -> impl IntoView {
                         set_topic_locale_input.set(topic_locale.get_untracked());
                         clear_topic_form(
                             set_editing_topic_id,
+                            set_topic_expected_revision,
+                            set_topic_saved_quotes,
+                            set_topic_removed_quote_ids,
                             set_topic_category_id,
                             set_topic_title,
                             set_topic_slug,
@@ -1263,6 +1290,9 @@ pub fn ForumAdmin() -> impl IntoView {
         set_topic_locale_input.set(topic_locale.get_untracked());
         clear_topic_form(
             set_editing_topic_id,
+            set_topic_expected_revision,
+            set_topic_saved_quotes,
+            set_topic_removed_quote_ids,
             set_topic_category_id,
             set_topic_title,
             set_topic_slug,
@@ -1367,6 +1397,10 @@ pub fn ForumAdmin() -> impl IntoView {
                         set_body=set_topic_body
                         tags=topic_tags
                         set_tags=set_topic_tags
+                        quote_source_revision=topic_expected_revision
+                        saved_quotes=topic_saved_quotes
+                        removed_quote_ids=topic_removed_quote_ids
+                        set_removed_quote_ids=set_topic_removed_quote_ids
                         filter_category_id=topic_filter_category_id
                         set_filter_category_id=set_topic_filter_category_id
                         on_locale_switch=switch_topic_locale
@@ -1889,6 +1923,10 @@ fn TopicsPage(
     set_body: WriteSignal<RichTextDocument>,
     tags: ReadSignal<String>,
     set_tags: WriteSignal<String>,
+    quote_source_revision: ReadSignal<Option<String>>,
+    saved_quotes: ReadSignal<Vec<SavedQuoteReference>>,
+    removed_quote_ids: ReadSignal<Vec<String>>,
+    set_removed_quote_ids: WriteSignal<Vec<String>>,
     filter_category_id: ReadSignal<String>,
     set_filter_category_id: WriteSignal<String>,
     on_locale_switch: Callback<String>,
@@ -1913,6 +1951,8 @@ fn TopicsPage(
         "forum.form.switchLocale",
         "Load locale",
     );
+    let saved_quotes_label = t(ui_locale.as_deref(), "forum.quotes.saved", "Saved quotes");
+    let remove_quotes_hint = t(ui_locale.as_deref(), "forum.quotes.removeHint", "Select references to remove when you save. Historical revisions are not deleted.");
     let all_categories_label = t(
         ui_locale.as_deref(),
         "forum.topics.allCategories",
@@ -2452,6 +2492,34 @@ fn TopicsPage(
                             disabled=Signal::derive(move || busy_key.get().is_some())
                         />
                         <p class="text-xs text-muted-foreground">{topic_form_labels.body_hint.clone()}</p>
+                        {move || {
+                            let quotes = saved_quotes.get();
+                            if quotes.is_empty() { return None; }
+                            Some(view! {
+                                <fieldset class="space-y-2 rounded-lg border border-border p-3" disabled=move || busy_key.get().is_some() || !quote_source_revision.with(|revision| revision.as_deref().is_some_and(|id| id != "0"))>
+                                    <legend class="px-1 text-sm font-medium">{saved_quotes_label.clone()}</legend>
+                                    <p class="text-xs text-muted-foreground">{remove_quotes_hint.clone()}</p>
+                                    {quotes.into_iter().map(|quote| {
+                                        let revision = quote.revision_id.clone();
+                                        let selected_revision = revision.clone();
+                                        let label = format!("{} · {} · #{}", quote.target_kind, quote.locale, revision);
+                                        view! {
+                                            <label class="flex items-start gap-2 text-sm">
+                                                <input type="checkbox"
+                                                    prop:checked=move || removed_quote_ids.with(|ids| ids.contains(&selected_revision))
+                                                    on:change=move |_| {
+                                                        if busy_key.get_untracked().is_none() && quote_source_revision.with_untracked(|revision| revision.as_deref().is_some_and(|id| id != "0")) {
+                                                            saved_quotes.with_untracked(|saved| set_removed_quote_ids.update(|ids| toggle_topic_quote_removal(saved, ids, &revision)));
+                                                        }
+                                                    }
+                                                />
+                                                <span class="break-all" dir="auto">{label}</span>
+                                            </label>
+                                        }
+                                    }).collect_view()}
+                                </fieldset>
+                            })
+                        }}
 
                         <div class="flex flex-wrap gap-3 pt-2">
                             <button
@@ -3000,6 +3068,9 @@ fn apply_category_to_form(
 
 fn apply_topic_to_form(
     set_editing_topic_id: WriteSignal<Option<String>>,
+    set_topic_expected_revision: WriteSignal<Option<String>>,
+    set_topic_saved_quotes: WriteSignal<Vec<SavedQuoteReference>>,
+    set_topic_removed_quote_ids: WriteSignal<Vec<String>>,
     set_topic_locale: WriteSignal<String>,
     set_topic_category_id: WriteSignal<String>,
     set_topic_title: WriteSignal<String>,
@@ -3009,6 +3080,9 @@ fn apply_topic_to_form(
     form: TopicFormSnapshot,
 ) {
     set_editing_topic_id.set(form.editing_id);
+    set_topic_expected_revision.set(form.expected_source_revision_id);
+    set_topic_saved_quotes.set(form.saved_quotes);
+    set_topic_removed_quote_ids.set(Vec::new());
     set_topic_locale.set(form.locale);
     set_topic_category_id.set(form.category_id);
     set_topic_title.set(form.title);
@@ -3039,6 +3113,9 @@ fn clear_category_form(
 
 fn clear_topic_form(
     set_editing_topic_id: WriteSignal<Option<String>>,
+    set_topic_expected_revision: WriteSignal<Option<String>>,
+    set_topic_saved_quotes: WriteSignal<Vec<SavedQuoteReference>>,
+    set_topic_removed_quote_ids: WriteSignal<Vec<String>>,
     set_topic_category_id: WriteSignal<String>,
     set_topic_title: WriteSignal<String>,
     set_topic_slug: WriteSignal<String>,
@@ -3046,6 +3123,9 @@ fn clear_topic_form(
     set_topic_tags: WriteSignal<String>,
 ) {
     set_editing_topic_id.set(None);
+    set_topic_expected_revision.set(None);
+    set_topic_saved_quotes.set(Vec::new());
+    set_topic_removed_quote_ids.set(Vec::new());
     set_topic_category_id.set(String::new());
     set_topic_title.set(String::new());
     set_topic_slug.set(String::new());

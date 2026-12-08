@@ -22,3 +22,77 @@ impl MigrationTrait for Migration {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flex::cache_generation::{
+        FIELD_DEFINITION_CACHE_GENERATION_TABLE, create_field_definition_cache_generation_table,
+        create_field_definition_cache_generation_trigger,
+    };
+    use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement};
+
+    async fn generation(db: &DatabaseConnection) -> i64 {
+        db.query_one_raw(Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"),
+        ))
+        .await
+        .expect("generation query")
+        .expect("generation singleton")
+        .try_get("", "generation")
+        .expect("generation value")
+    }
+
+    #[tokio::test]
+    async fn order_trigger_replay_and_down_preserve_other_donor_generations() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE order_field_definitions (id INTEGER PRIMARY KEY, position INTEGER NOT NULL);
+             CREATE TABLE user_field_definitions (id INTEGER PRIMARY KEY);",
+        )
+        .await
+        .unwrap();
+        let manager = SchemaManager::new(&db);
+        create_field_definition_cache_generation_table(&manager)
+            .await
+            .unwrap();
+        create_field_definition_cache_generation_trigger(
+            &manager,
+            "user_field_definitions",
+            "flex_user_fd_cache_generation",
+        )
+        .await
+        .unwrap();
+
+        Migration.up(&manager).await.unwrap();
+        Migration.up(&manager).await.unwrap();
+        db.execute_unprepared("INSERT INTO order_field_definitions VALUES (1, 0)")
+            .await
+            .unwrap();
+        db.execute_unprepared("UPDATE order_field_definitions SET position = 1 WHERE id = 1")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 2);
+
+        Migration.down(&manager).await.unwrap();
+        Migration.down(&manager).await.unwrap();
+        db.execute_unprepared("DELETE FROM order_field_definitions WHERE id = 1")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 2);
+        db.execute_unprepared("INSERT INTO user_field_definitions VALUES (1)")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 3);
+
+        Migration.up(&manager).await.unwrap();
+        db.execute_unprepared("INSERT INTO order_field_definitions VALUES (2, 0)")
+            .await
+            .unwrap();
+        db.execute_unprepared("DELETE FROM order_field_definitions WHERE id = 2")
+            .await
+            .unwrap();
+        assert_eq!(generation(&db).await, 5);
+    }
+}

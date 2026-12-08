@@ -63,6 +63,8 @@ pub fn topic_detail_for_editor(mut detail: TopicDetail) -> TopicDetail {
         detail.body.document = RichTextDocument::empty();
         detail.body.html.clear();
         detail.body_plain_text.clear();
+        detail.quote_revision_id = None;
+        detail.saved_quotes.clear();
         detail.tags.clear();
     }
     detail
@@ -159,6 +161,7 @@ fn topic_editable_state_matches(
     persisted: &TopicFormSnapshot,
 ) -> bool {
     current.editing_id == persisted.editing_id
+        && current.removed_quote_ids.is_empty()
         && current.category_id == persisted.category_id
         && current.title == persisted.title
         && current.slug == persisted.slug
@@ -175,6 +178,7 @@ fn category_localized_fields_are_pristine(current: &CategoryFormSnapshot) -> boo
 
 fn topic_localized_fields_are_pristine(current: &TopicFormSnapshot) -> bool {
     current.editing_id.is_none()
+        && current.removed_quote_ids.is_empty()
         && current.title.trim().is_empty()
         && current.slug.trim().is_empty()
         && current.tags_raw.trim().is_empty()
@@ -204,6 +208,9 @@ mod tests {
     fn topic(locale: &str) -> TopicFormSnapshot {
         TopicFormSnapshot {
             editing_id: Some("topic-1".to_string()),
+            expected_source_revision_id: Some("7".to_string()),
+            saved_quotes: Vec::new(),
+            removed_quote_ids: Vec::new(),
             locale: locale.to_string(),
             category_id: "category-1".to_string(),
             title: "Welcome".to_string(),
@@ -216,6 +223,10 @@ mod tests {
     fn topic_detail(requested_locale: &str, effective_locale: &str) -> TopicDetail {
         TopicDetail {
             id: "topic-1".to_string(),
+            quote_revision_id: Some("7".to_string()),
+            saved_quotes: vec![crate::model::SavedQuoteReference {
+                target_kind: "topic".into(), target_id: "target".into(), revision_id: "42".into(), locale: "en".into(),
+            }],
             requested_locale: requested_locale.to_string(),
             locale: requested_locale.to_string(),
             effective_locale: effective_locale.to_string(),
@@ -312,6 +323,9 @@ mod tests {
     fn new_topic_blocks_switch_after_localized_content_is_entered() {
         let mut current = TopicFormSnapshot {
             editing_id: None,
+            expected_source_revision_id: None,
+            saved_quotes: Vec::new(),
+            removed_quote_ids: Vec::new(),
             locale: "en".to_string(),
             category_id: "category-1".to_string(),
             title: String::new(),
@@ -393,6 +407,25 @@ mod tests {
         assert!(detail.body.html.is_empty());
         assert!(detail.body_plain_text.is_empty());
         assert!(detail.tags.is_empty());
+    }
+
+    #[test]
+    fn editor_revision_token_is_bound_to_the_requested_locale() {
+        let exact = topic_detail("en", "en");
+        assert_eq!(topic_target_form(&exact).expected_source_revision_id.as_deref(), Some("7"));
+        let mut form = topic_target_form(&exact);
+        assert_eq!(form.saved_quotes.len(), 1);
+        crate::core::toggle_topic_quote_removal(&form.saved_quotes, &mut form.removed_quote_ids, "42");
+        assert_eq!(form.removed_quote_ids, vec!["42".to_string()]);
+        assert!(matches!(topic_locale_switch_decision(&form, Some(&topic_target_form(&exact)), "ru"), ForumAdminLocaleSwitchDecision::BlockedDirty));
+        crate::core::toggle_topic_quote_removal(&form.saved_quotes, &mut form.removed_quote_ids, "42");
+        assert!(form.removed_quote_ids.is_empty());
+        let missing = topic_detail("ru", "en");
+        assert!(topic_target_form(&missing).saved_quotes.is_empty());
+        assert_eq!(topic_target_form(&missing).expected_source_revision_id.as_deref(), Some("0"));
+        let mut invalid = exact;
+        invalid.quote_revision_id = None;
+        assert!(topic_target_form(&invalid).expected_source_revision_id.is_none());
     }
 
     #[test]

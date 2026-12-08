@@ -208,6 +208,15 @@ impl SeoRoutingService {
         Self { runtime }
     }
 
+    /// Compose the SEO read surface without a transactional publisher.
+    pub fn from_runtime_extensions(
+        db: DatabaseConnection,
+        extensions: &ModuleRuntimeExtensions,
+    ) -> SeoResult<Self> {
+        SeoService::from_runtime_extensions(db, TransactionalEventBus::read_only(), extensions)
+            .map(Self::new)
+    }
+
     pub async fn resolve_page_context(
         &self,
         tenant: &TenantContext,

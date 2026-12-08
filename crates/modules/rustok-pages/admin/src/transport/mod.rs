@@ -100,7 +100,7 @@ pub(crate) async fn preview_page_starter(
     expected_revision: Option<String>,
     locale: String,
     layout_key: String,
-) -> Result<String, TransportError> {
+) -> Result<crate::model::StarterPreview, TransportError> {
     graphql_adapter::preview_page_starter(
         token,
         tenant_slug,

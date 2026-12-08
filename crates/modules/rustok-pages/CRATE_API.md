@@ -66,11 +66,11 @@
 
 `pageTemplateKeys` exposes exact-tenant, exact-locale layout keys to authenticated
 `pages:create` principals. It returns only virtual `default` without `pages:manage`;
-non-default keys, full records and builder composition require `pages:manage`.
-Existing non-default pages may therefore be inaccessible in the builder to editors
-without that grant; a page-scoped composition permission remains open. Admin clients recheck their
-explicit selection immediately before creating a page, without silently substituting
-`default` on errors. REST and GraphQL creation validate every exact translation
+non-default keys, full records and arbitrary layout composition require `pages:manage`.
+`previewAssignedPageLayout` instead checks access to the page source and its exact
+translation before composing the assigned layout; the caller cannot supply a layout
+key. Admin clients recheck their explicit selection immediately before creating a
+page, without silently substituting `default` on errors. REST and GraphQL creation validate every exact translation
 locale against the chosen non-default layout, with Pages management
 permission and the same catalog locks as deletion on PostgreSQL and
 SQLite. Duplication validates the copied locales and layout under the
@@ -106,6 +106,11 @@ published-page permission checks as the metadata write apply. Assignment
 uses `patchPageMetadata` with the observed page version and no translations
 or channels; the write still checks the exact catalog entries transactionally.
 
+The management query `previewPageTemplateDocument(key, locale, document)`
+reads layout membership and shared-section bodies from the same exact-tenant,
+exact-locale database snapshot. It sanitizes the projection without saving
+the supplied body or changing a published artifact.
+
 `previewPageLayoutAssignment(pageId, key, locale, expectedVersion)`
 returns a static HTML comparison (or null when no Fly body is saved for the
 exact locale). It checks the same assignment authority plus Pages read
@@ -113,6 +118,10 @@ access, rejects a stale page version or unavailable alternative, and reads
 the exact saved draft or current body and exact-locale layout/sections from
 the same read snapshot. It accepts no authored body or catalog definitions
 and does not save, lock for a later write, or publish anything.
+
+Layout previews and reviewed publication allocate deterministic section IDs
+without taking component IDs (including opaque imports), authored HTML anchors,
+or provider form IDs from the page body.
 
 `pageTemplatePublishedUsage(key, locale, after)` reports live translations
 assigned to the exact layout, with UUID cursor pagination. Managers can
@@ -182,9 +191,14 @@ It resolves the exact observed starter and locale in one read snapshot. If
 tenant-wide Pages management and the exact tenant/locale layout used for new
 pages on PostgreSQL or SQLite. Its sections and linked symbols are resolved
 from the same snapshot. The suggested layout is never applied implicitly.
-The response is a static inert document with a stylesheet-hash CSP, no network
-sources, and `form-action 'none'`; clients embed it only in an empty-sandbox
-iframe. It creates neither a page nor a working copy.
+With `pages:manage` for linked starters, it checks direct and nested references
+reachable from every page of the starter, with no fallback locale. A missing
+dependency yields `{ html: null, missingSectionKeys }` (sorted and deduplicated),
+never an incomplete preview or section definitions. Otherwise `missingSectionKeys`
+is empty and `html` is a static inert document with a stylesheet-hash CSP, no
+network sources and `form-action 'none'`, embedded in an empty-sandbox iframe.
+The preview creates neither a page nor a working copy and cannot authorize a
+subsequent write.
 
 Every starter body write and instantiation validates the Fly page structure
 before cloning: the project needs at least one editable page, valid distinct

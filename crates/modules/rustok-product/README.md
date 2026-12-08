@@ -421,8 +421,10 @@ Next.js URL, a slug that resolves to a different Product cannot supply canonical
   rows are never treated as channel-neutral fallback prices.
 - Depends on `rustok-inventory` for inventory-owned bootstrap and availability
   operations.
-- Depends on `flex` for attached-field validation, locale resolution and the
-  historical schema cache-generation integration.
+- Uses `flex-ports` and the shared `rustok-core::field_schema` routines for attached
+  definitions and values. The historical generation trigger uses the public
+  `flex::cache_generation` helpers. The existing provider-selection contract is
+  unchanged; the direct Cargo dependency also supports historical migration replay.
 - Depends on `rustok-taxonomy` for shared scope-aware tag dictionary while keeping `product_tags`
   module-owned.
 - Publishes registered catalog events through the Events writer supplied by the host. The standalone daemon uses the deployment writer and the shared SQL receipt infrastructure.

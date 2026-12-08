@@ -39,7 +39,7 @@ const RECOVER_STARTER_MUTATION: &str = "mutation RecoverPageStarter($input: Reco
 const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description thumbnailUrl defaultTemplateKey revision } }";
-const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $layoutKey: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey) }";
+const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $layoutKey: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey) { html missingSectionKeys } }";
 const INSTANTIATE_PAGE_STARTER_MUTATION: &str = "mutation InstantiatePageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { instantiatePageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
 const PATCH_PAGE_METADATA_MUTATION: &str = "mutation PatchPageMetadata($id: UUID!, $input: PatchGqlPageMetadataInput!) { patchPageMetadata(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
 const SAVE_PAGE_DOCUMENT_MUTATION: &str = "mutation SavePageDocument($id: UUID!, $input: SaveGqlPageDocumentInput!) { savePageDocument(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
@@ -117,7 +117,7 @@ struct SaveStarterFromPageResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PreviewPageStarterResponse {
-    preview_page_starter: String,
+    preview_page_starter: crate::model::StarterPreview,
 }
 
 #[derive(Debug, Deserialize)]
@@ -788,7 +788,7 @@ pub(super) async fn preview_page_starter(
     expected_revision: Option<String>,
     locale: String,
     layout_key: String,
-) -> Result<String, ApiError> {
+) -> Result<crate::model::StarterPreview, ApiError> {
     let response: PreviewPageStarterResponse = request(
         PREVIEW_PAGE_STARTER_QUERY,
         serde_json::json!({ "key": key, "expectedRevision": expected_revision, "locale": locale, "layoutKey": layout_key }),
