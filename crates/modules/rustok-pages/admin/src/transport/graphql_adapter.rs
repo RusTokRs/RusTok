@@ -21,6 +21,8 @@ pub type ApiError = GraphqlHttpError;
 const PAGES_QUERY: &str = "query PagesAdmin($filter: ListGqlPagesFilter) { pages(filter: $filter) { total items { id status template title slug updatedAt } } }";
 const PAGE_QUERY: &str = "query PageAdmin($id: UUID!, $locale: String) { page(id: $id, locale: $locale) { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
 #[cfg(feature = "ssr")]
+const PREVIEW_PAGE_LAYOUT_DRAFT_QUERY: &str = "query PreviewPageLayoutDraft($locale: String!, $header: [String!]!, $footer: [String!]!) { previewPageLayoutDraft(locale: $locale, headerSymbolIds: $header, footerSymbolIds: $footer) }";
+#[cfg(feature = "ssr")]
 const SAVED_PAGE_PREVIEW_QUERY: &str = "query SavedPagePreview($id: UUID!, $locale: String!) { savedPagePreview(id: $id, locale: $locale) { document page { id version status template updatedAt availableLocales savedDraftLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } } }";
 const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBaseline($pageId: UUID!) { pageBuilderScenarioBaseline(pageId: $pageId) { baseline } }";
 // Exactly the save response projection, so the recovered result cannot
@@ -46,15 +48,17 @@ const UNPUBLISH_PAGE_MUTATION: &str = "mutation UnpublishPage($id: UUID!) { unpu
 const DELETE_PAGE_MUTATION: &str = "mutation DeletePage($id: UUID!) { deletePage(id: $id) }";
 const PAGE_TEMPLATE_KEYS_QUERY: &str =
     "query PageTemplateKeys($locale: String!) { pageTemplateKeys(locale: $locale) }";
+const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUsage($key: String!, $locale: String!, $after: UUID) { pageTemplatePublishedUsage(key: $key, locale: $locale, after: $after) { locale items { id title } nextAfter } }";
 const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { pageTemplates(locale: $locale) { key locale headerSymbolIds footerSymbolIds revision } }";
-const PREVIEW_PAGE_TEMPLATE_DOCUMENT_QUERY: &str = "query PreviewPageTemplateDocument($key: String!, $locale: String!, $document: String!) { previewPageTemplateDocument(key: $key, locale: $locale, document: $document) }";
-const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt } }";
+#[cfg(feature = "ssr")]
+const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayout($id: UUID!, $locale: String!, $document: String!) { previewAssignedPageLayout(id: $id, locale: $locale, document: $document) }";
+const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt revision } }";
 const SITE_SYMBOL_USAGE_QUERY: &str = "query SiteSymbolUsage($symbolId: String!, $locale: String!) { siteSymbolUsage(symbolId: $symbolId, locale: $locale) }";
 const SITE_SYMBOL_USAGE_PAGES_QUERY: &str = "query SiteSymbolUsagePages($symbolId: String!, $locale: String!) { siteSymbolUsagePages(symbolId: $symbolId, locale: $locale) { id title } }";
 const SAVE_PAGE_TEMPLATE_MUTATION: &str = "mutation SavePageTemplate($key: String!, $locale: String!, $headerSymbolIds: [String!]!, $footerSymbolIds: [String!]!, $expectedRevision: Long) { savePageTemplate(key: $key, locale: $locale, headerSymbolIds: $headerSymbolIds, footerSymbolIds: $footerSymbolIds, expectedRevision: $expectedRevision) { key locale headerSymbolIds footerSymbolIds revision } }";
 const DELETE_PAGE_TEMPLATE_MUTATION: &str = "mutation DeletePageTemplate($key: String!, $locale: String!, $expectedRevision: Long!) { deletePageTemplate(key: $key, locale: $locale, expectedRevision: $expectedRevision) }";
-const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt } }";
-const DELETE_SITE_SYMBOL_MUTATION: &str = "mutation DeleteSiteSymbol($symbolId: String!, $locale: String!) { deleteSiteSymbol(symbolId: $symbolId, locale: $locale) }";
+const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt revision } }";
+const DELETE_SITE_SYMBOL_MUTATION: &str = "mutation DeleteSiteSymbol($symbolId: String!, $locale: String!, $expectedRevision: String!) { deleteSiteSymbol(symbolId: $symbolId, locale: $locale, expectedRevision: $expectedRevision) }";
 const PUBLISH_IDEMPOTENCY_FORMAT: &str = "pages_admin_publish_v1";
 const ROLLBACK_IDEMPOTENCY_FORMAT: &str = "pages_admin_rollback_v1";
 
@@ -241,10 +245,11 @@ struct PageTemplatesResponse {
     page_templates: Vec<crate::model::PageTemplateSummary>,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Deserialize)]
-struct PreviewPageTemplateDocumentResponse {
-    #[serde(rename = "previewPageTemplateDocument")]
-    preview_page_template_document: String,
+struct PreviewAssignedPageLayoutResponse {
+    #[serde(rename = "previewAssignedPageLayout")]
+    preview_assigned_page_layout: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -415,9 +420,10 @@ struct LocaleVariables {
     locale: String,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Serialize)]
-struct PreviewPageTemplateVariables {
-    key: String,
+struct PreviewAssignedPageLayoutVariables {
+    id: String,
     locale: String,
     document: String,
 }
@@ -455,6 +461,8 @@ struct SaveSiteSymbolInputPayload {
     name: Option<String>,
     #[serde(rename = "contentJson")]
     content_json: String,
+    #[serde(rename = "expectedRevision")]
+    expected_revision: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -462,6 +470,8 @@ struct DeleteSiteSymbolVariables {
     #[serde(rename = "symbolId")]
     symbol_id: String,
     locale: String,
+    #[serde(rename = "expectedRevision")]
+    expected_revision: String,
 }
 
 async fn request<V, T>(
@@ -1070,6 +1080,36 @@ pub async fn fetch_template_keys(
     Ok(response.page_template_keys)
 }
 
+pub(crate) async fn fetch_page_template_published_usage(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: String,
+    locale: String,
+    after: Option<String>,
+) -> Result<crate::model::LayoutUsagePage, ApiError> {
+    #[derive(Serialize)]
+    struct Variables {
+        key: String,
+        locale: String,
+        after: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Response {
+        #[serde(rename = "pageTemplatePublishedUsage")]
+        page_template_published_usage: crate::model::LayoutUsagePage,
+    }
+
+    let response: Response = request(
+        PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY,
+        Variables { key, locale, after },
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.page_template_published_usage)
+}
+
 pub async fn fetch_page_templates(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -1083,6 +1123,43 @@ pub async fn fetch_page_templates(
     )
     .await?;
     Ok(response.page_templates)
+}
+
+#[cfg(feature = "ssr")]
+pub async fn fetch_layout_draft_preview(
+    token: String,
+    tenant_slug: String,
+    locale: String,
+    header: Vec<String>,
+    footer: Vec<String>,
+) -> Result<String, GraphqlOperationError> {
+    #[derive(Serialize)]
+    struct Variables {
+        locale: String,
+        header: Vec<String>,
+        footer: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Response {
+        #[serde(rename = "previewPageLayoutDraft")]
+        preview_page_layout_draft: String,
+    }
+    let response: Response = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            PREVIEW_PAGE_LAYOUT_DRAFT_QUERY,
+            Some(Variables {
+                locale,
+                header,
+                footer,
+            }),
+        ),
+        Some(token),
+        Some(tenant_slug),
+        None,
+    )
+    .await?;
+    Ok(response.preview_page_layout_draft)
 }
 
 #[cfg(feature = "ssr")]
@@ -1109,17 +1186,18 @@ pub(crate) async fn fetch_saved_page_preview(
     Ok(response.saved_page_preview)
 }
 
-pub async fn preview_page_template_document(
+#[cfg(feature = "ssr")]
+pub(crate) async fn preview_assigned_page_layout(
     token: Option<String>,
     tenant_slug: Option<String>,
-    key: String,
+    id: String,
     locale: String,
     document: String,
-) -> Result<String, ApiError> {
-    let response: PreviewPageTemplateDocumentResponse = request(
-        PREVIEW_PAGE_TEMPLATE_DOCUMENT_QUERY,
-        PreviewPageTemplateVariables {
-            key,
+) -> Result<Option<String>, ApiError> {
+    let response: PreviewAssignedPageLayoutResponse = request(
+        PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY,
+        PreviewAssignedPageLayoutVariables {
+            id,
             locale,
             document,
         },
@@ -1127,7 +1205,7 @@ pub async fn preview_page_template_document(
         tenant_slug,
     )
     .await?;
-    Ok(response.preview_page_template_document)
+    Ok(response.preview_assigned_page_layout)
 }
 
 pub async fn fetch_site_symbols(
@@ -1198,6 +1276,7 @@ pub async fn save_site_symbol(
     locale: String,
     name: Option<String>,
     content_json: String,
+    expected_revision: Option<String>,
 ) -> Result<crate::model::SiteSymbolSummary, ApiError> {
     let response: SaveSiteSymbolResponse = request(
         SAVE_SITE_SYMBOL_MUTATION,
@@ -1207,6 +1286,7 @@ pub async fn save_site_symbol(
                 locale,
                 name,
                 content_json,
+                expected_revision,
             },
         },
         token,
@@ -1221,10 +1301,15 @@ pub async fn delete_site_symbol(
     tenant_slug: Option<String>,
     symbol_id: String,
     locale: String,
+    expected_revision: String,
 ) -> Result<bool, ApiError> {
     let response: DeleteSiteSymbolResponse = request(
         DELETE_SITE_SYMBOL_MUTATION,
-        DeleteSiteSymbolVariables { symbol_id, locale },
+        DeleteSiteSymbolVariables {
+            symbol_id,
+            locale,
+            expected_revision,
+        },
         token,
         tenant_slug,
     )

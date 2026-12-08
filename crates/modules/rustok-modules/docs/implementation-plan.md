@@ -103,6 +103,38 @@ Scoped verification on the task branch:
 
 ## Current state
 
+Storage Generation Authority remains incomplete. The published CAS staging
+boundary now uses create-only writes, validates canonical stage identity
+and exact buffered file content, and rejects noncanonical inventory paths.
+Source regression coverage is added; execution remains pending.
+
+Direct uploads and chunks, snapshot copies, and restore copies now allocate
+permanent owner-scoped physical keys before external writes. Copy intents bind
+the exact source namespace as well as the destination namespace; source keys
+must match the snapshot manifest and be published/non-retired while a copy is
+in progress. Publication commits with live metadata. Snapshot collection and
+object GC retire keys before external deletion, and NotFound is accepted only
+for an exact registered retired identity. Migration 000230 backfills surviving
+historical object, operation, chunk, candidate, snapshot and intent evidence,
+retires snapshots already in collection, and aborts on conflicting or reused
+physical keys. Unreferenced historical orphans cannot be reconstructed and
+still require offline recovery. Object migration and published CAS generation
+cutover remain open. See the accepted
+[physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
+
+The next storage-authority cutover must distinguish logical content digest
+from a durable, never-reused physical object identity. Under an accepted
+layout/cutover ADR, bind every publication reservation, read, inventory
+entry and delete claim to the physical identity; retain allocation and
+retirement evidence after collection. A retry may delete only the same
+retired physical identity, never a later publication of the same digest.
+Private object upload, copy, snapshot and recovery writers need the same
+non-reuse guarantee before expired external claims can be safely reclaimed.
+The migration must account for already deleted keys and drain old writers;
+do not infer historical generations from missing candidate rows. Existing
+digest-only deletion is not safe to reclaim automatically. Production
+storage and PostgreSQL concurrency verification remain release gates.
+
 The static N/N+1 settings guard is not complete. The static distribution build
 and admitted release do not retain the predecessor and candidate settings
 schemas, and the in-memory guard is not tied to an owner-held rollout fence.
@@ -873,12 +905,18 @@ complete recovery/retention contract.
 
 The canonical pending storage, broker, copy, snapshot, restore, and install
 paths use stable `data_owner_id` and opaque namespace-instance identity.
-Remaining cutover evidence must cover every host/runtime caller and the complete
-production recovery path. A purged instance stays tombstoned; restore verifies
-the full snapshot in a fresh empty non-serving instance before a separately
-authorized active-reference CAS. Production fences,
-host-composed recovery-point encryption/policy, retention holds, and fleet evidence remain
-open. Ledger or source-marker tests do not promote these statuses.
+Snapshot/restore copy intents now bind source and target physical namespaces
+and immutable source/target keys, reserve target keys before writes, and
+publish those keys with the metadata commit. Their status can only progress
+from intent to staging to committed; the database forbids identity edits and
+deletion. Collection retires snapshot keys before deletion and resumes only
+from the retired identity ledger. Remaining cutover evidence must cover every
+host/runtime caller and the complete production recovery path. A purged
+instance stays tombstoned; restore verifies the full snapshot in a fresh empty
+non-serving instance before a separately authorized active-reference CAS.
+Production fences, host-composed recovery-point encryption/policy, retention
+holds, and fleet evidence remain open. Ledger or source-marker tests do not
+promote these statuses.
 
 The canonical object-migration service now requires real storage and an explicit
 transaction-backed policy port. It persists the complete request, frozen namespace
@@ -2722,10 +2760,15 @@ exposed only through
 active namespace revision under tenant RLS and captures at most 1,000 structured
 records, 64 private objects, 8,192 materialized index rows, and 256 MiB of object
 bytes. Object metadata is staged transactionally, then each immutable source
-key is copied to a snapshot-owned private key and re-hashed. Retries resume the
-same idempotent `staging` snapshot; only complete copies publish a `ready`
-canonical logical manifest digest and outbox event. Object GC takes the same
-namespace lock and retains a source key while a staging snapshot references it.
+key is copied to a snapshot-owned private key and re-hashed. The durable copy
+intent records both source and destination namespace identities and reserves
+the destination in the permanent physical-key ledger before any put. A source
+key must still match the exact snapshot object/manifest and remain published
+and non-retired. Retries resume the exact reserved key only while it remains
+reserved; once published, missing bytes are an integrity failure and are never
+recreated at that key. Only complete copies publish a `ready` canonical
+logical manifest digest and outbox event. Object GC takes the same namespace
+lock and retains a source key while a staging snapshot references it.
 
 Restore requires separate host authorization, the same tenant/stable-owner/data
 contract identity, a ready manifest with verified digest, and an empty staging

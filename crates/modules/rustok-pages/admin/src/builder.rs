@@ -470,18 +470,6 @@ async fn dispatch_pages_page_builder_capability(
     Ok(response)
 }
 
-fn page_locale(page: &PageDetail, default_locale: String) -> String {
-    page.body
-        .as_ref()
-        .map(|body| body.locale.clone())
-        .or_else(|| {
-            page.translation
-                .as_ref()
-                .map(|translation| translation.locale.clone())
-        })
-        .unwrap_or(default_locale)
-}
-
 /// A receipt acknowledges the revision produced by that exact request, not whichever
 /// revision happens to be current when the browser refreshes its surrounding page state.
 #[cfg(any(not(feature = "ssr"), test))]
@@ -639,35 +627,8 @@ impl PageBuilderProjectStore for PagesPageBuilderProjectStore {
             // here instead of previewing a page that is not the stored one.
             ensure_document_readable(&page)?;
             let seed = crate::core::edit_form_seed_from_page(&page, &self.default_locale);
-            let mut project = crate::core::parse_project_data(&seed.project_data_text)
+            let project = crate::core::parse_project_data(&seed.project_data_text)
                 .map_err(|error| PageBuilderServiceError::Validation(error.to_string()))?;
-            if !page.template.is_empty() && page.template != "default" {
-                // A page that names a template is only meaningful composed into it. When
-                // the composition fails, report it: silently falling back to the bare
-                // project would preview — and let the author keep editing — a document
-                // that is not the one being published (audit §6.2).
-                let locale = page_locale(&page, self.default_locale.clone());
-                let composed = transport::preview_page_template_document(
-                    Some(self.token.clone()),
-                    Some(self.tenant_slug.clone()),
-                    page.template.clone(),
-                    locale,
-                    seed.project_data_text.clone(),
-                )
-                .await
-                .map_err(|error| {
-                    PageBuilderServiceError::Runtime(format!(
-                        "Pages template `{}` could not be composed for the builder: {error}",
-                        page.template
-                    ))
-                })?;
-                project = serde_json::from_str::<Value>(&composed).map_err(|error| {
-                    PageBuilderServiceError::Runtime(format!(
-                        "Pages template `{}` returned an invalid composed document: {error}",
-                        page.template
-                    ))
-                })?;
-            }
             let canonical = canonicalize_builder_project(project)
                 .map_err(|error| PageBuilderServiceError::Validation(error.to_string()))?;
             Ok(Some(canonical))
@@ -841,12 +802,40 @@ impl PageBuilderPreviewRenderingPort for PagesPageBuilderRenderer {
             PageBuilderServiceError::Runtime("Pages document no longer exists".into())
         })?;
         ensure_document_readable(&page)?;
+        let project = if !page.template.is_empty() && page.template != "default" {
+            let locale = crate::core::document_locale(&page).ok_or_else(|| {
+                PageBuilderServiceError::Validation(
+                    "Preview requires an exact document locale".into(),
+                )
+            })?;
+            let document = transport::preview_assigned_page_layout(
+                Some(self.token.clone()),
+                Some(self.tenant_slug.clone()),
+                self.page_id.clone(),
+                locale.to_owned(),
+                input.project_data.to_string(),
+            )
+            .await
+            .map_err(|error| PageBuilderServiceError::Runtime(error.to_string()))?
+            .ok_or_else(|| {
+                PageBuilderServiceError::Runtime(
+                    "The assigned layout preview no longer has this translation".into(),
+                )
+            })?;
+            serde_json::from_str::<Value>(&document).map_err(|error| {
+                PageBuilderServiceError::Runtime(format!(
+                    "Pages returned an invalid layout preview: {error}"
+                ))
+            })?
+        } else {
+            input.project_data.clone()
+        };
         // The preview is rendered with the publish compiler's own policy, so it never
         // shows a resource (for example an `http://` image) that the static publication
         // of this page would then reject (audit §6.2).
         PageBuilderRenderer
             .render_runtime_document_html(
-                input.project_data.clone(),
+                project,
                 PageSelection::First,
                 static_publish_render_policy(),
                 input.runtime.context.clone(),

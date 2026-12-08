@@ -146,13 +146,19 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let manifest_path = workspace_root().join("modules.toml");
+    println!("cargo::rerun-if-env-changed=RUSTOK_MODULES_MANIFEST");
+    let root = workspace_root();
+    let manifest_path = match std::env::var_os("RUSTOK_MODULES_MANIFEST") {
+        Some(path) => root.join(path),
+        None => root.join("modules.toml"),
+    };
     println!("cargo::rerun-if-changed={}", manifest_path.display());
 
     let storefront_cargo_toml =
         fs::read_to_string(workspace_root().join("apps/storefront/Cargo.toml"))?;
 
     let modules: ModulesManifest = toml::from_str(&fs::read_to_string(&manifest_path)?)?;
+    let host_cargo: toml::Value = toml::from_str(&storefront_cargo_toml)?;
     let mut entries = Vec::new();
 
     for spec in modules.modules.into_values() {
@@ -185,6 +191,17 @@ fn generate_storefront_module_codegen() -> Result<(), Box<dyn Error>> {
         }
 
         let slug = package_manifest.module.slug.clone();
+        let feature = format!("ui-{}", slug.replace('_', "-"));
+        let declared_feature = host_cargo
+            .get("features")
+            .and_then(|features| features.get(&feature));
+        let cargo_feature_env = format!(
+            "CARGO_FEATURE_{}",
+            feature.replace('-', "_").to_ascii_uppercase()
+        );
+        if declared_feature.is_some() && std::env::var_os(cargo_feature_env).is_none() {
+            continue;
+        }
         let name = package_manifest
             .module
             .name

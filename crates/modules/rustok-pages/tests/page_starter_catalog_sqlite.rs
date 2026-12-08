@@ -503,11 +503,12 @@ async fn starter_symbols_use_current_exact_locale_without_disclosing_catalog_to_
     let symbols = SiteSymbolService::new(db.clone());
     let current =
         json!({"id": "cta", "components": [{"id": "copy", "type": "text", "content": "Current"}]});
-    symbols
+    let saved_symbol = symbols
         .save(
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "cta".into(),
                 locale: "en".into(),
                 name: None,
@@ -562,6 +563,7 @@ async fn starter_symbols_use_current_exact_locale_without_disclosing_catalog_to_
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: Some(saved_symbol.revision),
                 symbol_id: "cta".into(),
                 locale: "en".into(),
                 name: None,

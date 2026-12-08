@@ -250,27 +250,27 @@ where
             },
             self.infrastructure.now(),
             self.infrastructure.new_id(),
-            "chunk",
+            "part",
         )
         .map_err(|error| ArtifactDataError::Storage(error.to_string()))?
         .to_string();
+        reserve_private_object_key(&self.db, scope, &stored_path).await?;
 
         // Stage bytes before opening the owner transaction. A remote object
         // store must never hold the namespace, installation or RBAC SQL locks.
-        if let Err(error) = self
-            .storage
+        let mut options = self.storage.put_options("application/octet-stream");
+        options.mode = object_store::PutMode::Create;
+        self.storage
             .objects
             .put_opts(
                 &Path::from(stored_path.as_str()),
                 chunk.data.clone().into(),
-                self.storage.put_options("application/octet-stream"),
+                options,
             )
             .await
-        {
-            delete_uploaded_object_best_effort(&self.storage, &Path::from(stored_path.as_str()))
-                .await;
-            return Err(storage_error(error));
-        }
+            // An error may mean an existing key or an ambiguous write.
+            // Neither proves that this attempt owns bytes to delete.
+            .map_err(storage_error)?;
 
         let (transaction, guard) =
             match begin_artifact_data_effect(&self.db, scope, self.effect_fence.as_ref()).await {
@@ -411,7 +411,7 @@ where
                 projected_staging_bytes,
             )?;
             let stored_size = chunk.data.len() as u64;
-            transaction
+            let inserted = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
@@ -439,6 +439,10 @@ where
                 ))
                 .await
                 .map_err(storage_error)?;
+            if inserted.rows_affected() != 1 {
+                return Err(storage_error("upload chunk publication was not recorded"));
+            }
+            publish_private_object_key(&transaction, scope, &stored_path).await?;
             Ok(true)
         }
         .await;

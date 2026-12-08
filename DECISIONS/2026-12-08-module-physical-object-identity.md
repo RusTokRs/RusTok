@@ -1,0 +1,114 @@
+# Modules physical object identity
+
+- Date: 2026-12-08
+- Decision status: Accepted
+- Implementation status: In progress
+- Owners: rustok-modules
+- Extends: [Direct object-store runtime and owner-local lifecycle](./2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md)
+- Supersedes: None
+- Superseded by: None
+
+## Context
+
+A database GC claim revision does not fence an already dispatched object-store
+delete. A reused physical key can make an old worker delete newly published
+bytes. A digest identifies content, not an incarnation of stored content.
+A create-only put alone cannot prevent reuse after deletion.
+
+## Decision and ownership
+
+Modules owns permanent physical allocation evidence in its own database.
+The storage runtime remains a direct object-store composition library.
+Use opaque, never-reused physical identities for private data and for each
+future physical generation of a published digest. Logical digest references
+continue to deduplicate content; resolve them to one active physical generation
+through the Modules owner, not through a storage listing or cache.
+
+The implementation covers direct private object and chunk uploads plus
+snapshot and restore copies. The permanent allocation table is keyed globally
+by storage key and records tenant, data owner, namespace instance, publication
+state and one-way retirement time. It is not a second object metadata index.
+The current live object/chunk/snapshot row remains the owner reference;
+allocation evidence remains after that row disappears. Snapshot copy intents
+also persist the source namespace identity so source bytes cannot be read from
+a different owner instance on replay. Their complete physical identity
+(source/target key and namespace, owner, operation, manifest evidence and
+idempotency digests) is immutable and the row cannot be deleted; only its
+intent -> staging -> committed state and one-time commit timestamp may advance.
+
+## Invariants and transaction boundary
+
+Reserve the exact destination key and commit before any external create. A
+duplicate allocation is an error, never a retry using that key. The only
+publication transition is reserved to published, in the same owner transaction
+as live metadata. Published keys may transition once to retired before an
+authorized delete; retirement is irreversible. The database forbids deletion,
+identity rewriting, state reset and retirement reversal. No remote storage call
+holds the owner SQL transaction. Failed or ambiguous reservations remain
+reserved and do not authorize collection.
+
+Snapshot/restore intents bind both source and destination namespace identities.
+A source must match the exact snapshot object/manifest and be published and
+non-retired before copying. A target may be written only while reserved. If a
+published target is missing, retry fails closed instead of recreating bytes at
+the same physical key. Snapshot collection retires all snapshot keys atomically
+with the durable collecting decision; resumed deletion validates the exact
+retired identity and accepts NotFound. Object GC retires the exact key in the
+same transaction as its durable claim. An old worker cannot delete a later
+allocation because the key can never be reused. Unregistered historical
+orphans cannot be reclaimed automatically.
+
+For the future digest CAS cutover, a durable active mapping and a separate
+physical generation ledger must be bound to publication reservations and GC
+claims. Retire a generation before deletion and never publish into a retired
+key. Completion must validate the exact generation and claim; absent bytes
+are not evidence for a different generation. A fresh generation may use
+the same logical digest, not the same physical key.
+
+## Context and projections
+
+Private allocations use tenant/owner/namespace context and PostgreSQL tenant
+RLS; platform CAS generations use platform authority. Authorization and policy
+remain owned by the command and effect fences. No additional event, UI,
+channel, locale or currency authority is introduced. Inventory is evidence,
+not an allocation authority.
+
+## Migration and failure semantics
+
+Drain old writers and collectors before applying the migration. Migration
+000230 binds source namespace identity to existing snapshot/restore intents,
+backfills known keys from live object rows, idempotency operations, upload
+chunks, GC candidates, snapshot objects and copy intents, and retires keys for
+snapshots already collecting. It aborts on conflicting owner mappings,
+repeated operation keys, or collisions between snapshot generations and other
+physical-key roles rather than guessing. Migration 000231 makes copy-intent
+physical identity immutable, forbids deletion, and enforces monotonic status
+and commit-time transitions. Historical keys with no surviving database
+evidence cannot be reconstructed and still require offline reconciliation.
+Never prune the allocation table or downgrade it.
+
+New private object, chunk, snapshot and restore keys use disjoint suffixes
+`object`, `part`, `snapshot`, and `restore`. The remaining object-migration
+and published-CAS writers require a coordinated cutover with actual byte
+verification, a drain of old effects, and retained generation evidence. The
+target digest layout and migration must be specified before changing those
+writers. There is no automatic legacy recovery based on a missing candidate
+or expired lease alone.
+
+## Alternatives and consequences
+
+Provider-specific conditional delete is not a portable Local/S3 authority.
+Time-limited worker leases and digest-only keys leave external ABA possible.
+Permanent allocation trades one bounded database row per attempt and a
+separate reservation transaction for non-reuse; reserved orphan bytes need
+a later safe reconciliation protocol. The shared storage library owns no
+domain ledger.
+
+## Verification
+
+Verify migration and immutability on SQLite and PostgreSQL including RLS,
+concurrent allocation, ambiguous writes, metadata rollback, deterministic
+collision after GC, delayed old deletion, absent-object retry, live chunk
+protection and interrupted-claim recovery. Verify all storage providers and
+the later coordinated CAS/copy cutover before declaring the decision
+implemented. Tests and migration execution are not yet certified.

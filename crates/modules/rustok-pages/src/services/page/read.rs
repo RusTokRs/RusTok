@@ -219,6 +219,57 @@ impl PageService {
         .await
     }
 
+    /// Compose an editor's transient document with this page's currently
+    /// assigned layout. The client cannot supply a layout key or use a locale
+    /// fallback. Nothing is written and no management grant is implied.
+    pub(crate) async fn preview_assigned_page_layout(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        page_id: Uuid,
+        locale: &str,
+        document: &str,
+    ) -> PagesResult<Option<serde_json::Value>> {
+        enforce_scope(security, Resource::Pages, Action::Read)?;
+        if !can_read_non_public_pages(security) {
+            return Err(PagesError::forbidden("Permission denied"));
+        }
+        let locale = normalize_locale(locale)?;
+        let tx = begin_page_read_snapshot(&self.db).await?;
+        let page = page::Entity::find_by_id(page_id)
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .one(&tx)
+            .await?
+            .ok_or_else(|| PagesError::page_not_found(page_id))?;
+        if !can_read_page_source(security, page.author_id) {
+            return Err(PagesError::forbidden("Permission denied"));
+        }
+        let has_translation = page_translation::Entity::find()
+            .filter(page_translation::Column::TenantId.eq(tenant_id))
+            .filter(page_translation::Column::PageId.eq(page_id))
+            .filter(page_translation::Column::Locale.eq(&locale))
+            .count(&tx)
+            .await?
+            != 0;
+        let result = if has_translation {
+            let key = if page.template.is_empty() {
+                "default"
+            } else {
+                page.template.as_str()
+            };
+            Some(
+                crate::services::PageTemplateService::compose_assigned_preview_document(
+                    &tx, tenant_id, key, &locale, document,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        tx.commit().await?;
+        Ok(result)
+    }
+
     /// Read one saved working document and its assigned layout from a single
     /// snapshot. No caller-supplied body or template may enter this path.
     pub(crate) async fn saved_page_preview(

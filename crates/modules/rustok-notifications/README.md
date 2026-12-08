@@ -11,7 +11,7 @@ seen/read/mark-unread/archive state APIs, exact unread counting, bounded
 mark-all-read, bounded mark-all-unread, bounded mark-all-archive, bounded
 selected-ID state commands, bounded exact-recipient reconciliation, durable
 target group-key population, bounded exact-group listing, bounded group
-summaries with stored counts plus an authorized latest-item projection, and
+summaries with currently authorized counts and latest-visible-item projection, and
 bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Responsibilities
@@ -32,11 +32,11 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
   boundary while preserving explicit keys;
 - recheck recipient privacy and source target authorization at inbox open/list
   time;
-- list exact-recipient inbox rows through bounded sparse keyset pages;
+- list exact-recipient inbox rows through bounded visibility-authorized keyset pages;
 - list one exact stored notification group through the same authorization-aware
-  sparse pagination contract;
+  visible pagination contract;
 - summarize non-archived groups through bounded latest-activity pages with exact
-  stored item/unread counts and an authorized latest item;
+  visibility-authorized item/unread counts and the latest visible item;
 - apply exact-item seen/read/mark-unread/archive transitions with terminal archive;
 - count exact-recipient unread owner state without deriving totals from list pages;
 - mark one bounded exact-recipient unread/seen page as read through the exact state
@@ -231,9 +231,9 @@ exposing their distinction. Retryable owner failures remain retryable.
 `NotificationInboxListService` scans exact-recipient rows in
 `created_at DESC, id DESC` order with a default page of 20 and a hard cap of 64.
 The versioned cursor preserves timestamp nanoseconds and the UUID tie-breaker. Each
-raw row reuses the open-time privacy and source authorization pipeline; suppressed
-rows may produce an empty page with a next cursor because progress is based on the
-last scanned raw row. Retryable failures abort the page without a partial result.
+raw row reuses the open-time privacy and source authorization pipeline. Raw scan
+positions are internal; the last visible item and a visible lookahead determine
+continuation. Fully suppressed rows cannot produce a cursor. Retryable failures abort the page without a partial result.
 
 The list read model exposes typed semantic/template fields and inbox timestamps but
 adds no dedicated target route or structural target fields. Open and list reads do
@@ -275,8 +275,12 @@ The count reflects stored owner state. Current recipient privacy or source chang
 affect it after exact or scheduled reconciliation archives unavailable rows. The
 service invokes no recipient-policy, source, target, or delivery owner, mutates no
 notification timestamps or delivery attempts, and exposes no notification or target
-identity. SQLite evidence is `tests/inbox_count_sqlite.rs`. The exact count is exposed through
-the authenticated native and GraphQL storefront read planes and the manifest-mounted unread badge.
+identity. SQLite evidence is `tests/inbox_count_sqlite.rs`. This is an internal stored-state
+count, not a recipient-visible aggregate. The authenticated native and GraphQL storefront read
+planes and the manifest-mounted unread badge instead use the shared open-time privacy and
+source authorization pipeline over every unread row, in bounded raw batches. Denied rows
+do not contribute; dependency failures or the capped five-second request deadline fail
+closed without a partial count. No reconciliation or delivery mutation is performed.
 
 ### 7. Bounded mark-all-read
 
@@ -370,7 +374,7 @@ keys remain unchanged. PostgreSQL uses a `BEFORE INSERT` trigger; SQLite uses an
 `NotificationInboxGroupListService` selects one exact tenant, recipient, and stored
 group key with an optional exact state filter. It reuses the shared 20/64 bounds,
 the versioned `i1` cursor, and the open-time privacy/source authorization pipeline.
-Sparse pages advance by raw rows. The read mutates no inbox timestamp and creates
+Public pages advance only by authorized items. The read mutates no inbox timestamp and creates
 no delivery attempt.
 
 SQLite evidence is `tests/group_key_population_sqlite.rs` and
@@ -378,21 +382,22 @@ SQLite evidence is `tests/group_key_population_sqlite.rs` and
 
 ### 12. Bounded group summaries
 
-`NotificationInboxGroupSummaryService` selects only groups with at least one
-non-archived row for one exact tenant and recipient. Raw groups are ordered by their
-latest non-archived `created_at DESC, id DESC` row and use the shared 20/64 page
-bounds plus the versioned `i1` cursor.
+`NotificationInboxGroupSummaryService` scans raw group candidates by latest
+non-archived `created_at DESC, id DESC`; public pages use the same ordering
+on the latest authorized row, the shared 20/64 bounds and the versioned `i1` cursor.
 
-Each summary exposes the opaque group key, exact stored non-archived `item_count`,
-exact stored `unread_count`, and the typed latest inbox item without a target route.
-The latest row reuses `NotificationInboxOpenService`, so recipient privacy is
-checked before source authorization. Suppressed groups are omitted while the raw
-group cursor advances. Retryable owner failures abort without a partial result.
+Each summary exposes the opaque group key, authorized non-archived `item_count`,
+authorized `unread_count`, and the typed latest visible inbox item without a target route.
+Every contributing row reuses `NotificationInboxOpenService`, so recipient privacy is
+checked before source authorization. A hidden newest row does not hide older visible
+members or influence public order, cursor or lookahead. Entirely hidden groups do
+not affect public continuation. Raw candidate cursors remain internal.
 
-Counts reflect stored owner state rather than privacy-filtered rows and converge
-after reconciliation archives unavailable rows. The read changes no state or inbox
-timestamp and creates no delivery attempt. SQLite evidence is
-`tests/inbox_group_summary_sqlite.rs`.
+The owner scans bounded keyset batches and retains only one page plus visible lookahead.
+The storefront deadline bounds the total scan; dependency failures or timeout return
+no partial page. The read changes no state or timestamp and creates no delivery attempt.
+SQLite evidence is `tests/inbox_group_summary_sqlite.rs`. The current policy is checked
+per row, not as a serializable snapshot of all external authorization dependencies.
 
 ### 13. Bounded exact-group state commands
 
@@ -407,8 +412,11 @@ direct unread-to-read timestamp equality, seen-to-read history, mark-unread time
 clearing, and terminal archive. Continuation derives from the last scanned eligible
 row. The response exposes only `scanned`, `changed`, `next_cursor`, and `has_more`.
 Missing, foreign, and already-satisfied scopes are empty without notification
-identity. The command calls no privacy/source/target/delivery owner and changes no
-delivery attempt.
+identity. The internal raw command calls no privacy/source/target/delivery owner.
+The storefront command instead selects eligible rows through live authorization before
+any mutation; its counters, lookahead and continuation describe only visible rows.
+The storefront deadline bounds the request; earlier successful per-row transitions
+remain durable on a later failure or timeout. Neither path changes delivery attempts.
 
 SQLite evidence is `tests/inbox_group_state_sqlite.rs`; the source guard is
 `scripts/verify/verify-forum-notification-inbox-group-state.mjs`.

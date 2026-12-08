@@ -8,7 +8,9 @@ mod scenario_release_adapter;
 
 pub use asset_provider_adapter::pages_media_asset_provider;
 #[cfg(feature = "ssr")]
-pub(crate) use graphql_adapter::fetch_saved_page_preview;
+pub use graphql_adapter::fetch_layout_draft_preview;
+#[cfg(feature = "ssr")]
+pub(crate) use graphql_adapter::{fetch_saved_page_preview, preview_assigned_page_layout};
 
 use crate::model::{
     CreatePageDraft, PageBuilderScenarioReleaseStatus, PageDetail, PageList, PageMetadataPatch,
@@ -362,22 +364,14 @@ pub async fn fetch_template_keys(
     graphql_adapter::fetch_template_keys(token, tenant_slug, locale).await
 }
 
+pub(crate) use graphql_adapter::fetch_page_template_published_usage;
+
 pub async fn fetch_page_templates(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: String,
 ) -> Result<Vec<crate::model::PageTemplateSummary>, TransportError> {
     graphql_adapter::fetch_page_templates(token, tenant_slug, locale).await
-}
-
-pub async fn preview_page_template_document(
-    token: Option<String>,
-    tenant_slug: Option<String>,
-    key: String,
-    locale: String,
-    document: String,
-) -> Result<String, TransportError> {
-    graphql_adapter::preview_page_template_document(token, tenant_slug, key, locale, document).await
 }
 
 pub async fn fetch_site_symbols(
@@ -426,9 +420,18 @@ pub async fn save_site_symbol(
     locale: String,
     name: Option<String>,
     content_json: String,
+    expected_revision: Option<String>,
 ) -> Result<crate::model::SiteSymbolSummary, TransportError> {
-    graphql_adapter::save_site_symbol(token, tenant_slug, symbol_id, locale, name, content_json)
-        .await
+    graphql_adapter::save_site_symbol(
+        token,
+        tenant_slug,
+        symbol_id,
+        locale,
+        name,
+        content_json,
+        expected_revision,
+    )
+    .await
 }
 
 pub async fn delete_site_symbol(
@@ -436,8 +439,10 @@ pub async fn delete_site_symbol(
     tenant_slug: Option<String>,
     symbol_id: String,
     locale: String,
+    expected_revision: String,
 ) -> Result<bool, TransportError> {
-    graphql_adapter::delete_site_symbol(token, tenant_slug, symbol_id, locale).await
+    graphql_adapter::delete_site_symbol(token, tenant_slug, symbol_id, locale, expected_revision)
+        .await
 }
 
 pub async fn fetch_site_symbol_usage(

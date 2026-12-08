@@ -6,7 +6,7 @@ use crate::{
 };
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, EntityTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, EntityTrait,
     FromQueryResult, QueryFilter, Statement,
 };
 use serde::{Deserialize, Serialize};
@@ -16,9 +16,9 @@ use crate::candidate::NotificationRecipientPolicy;
 use crate::entities::notification;
 use crate::error::{NotificationError, NotificationResult};
 use crate::inbox::{
-    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, MAX_NOTIFICATION_INBOX_PAGE_SIZE, NotificationInboxItem,
-    NotificationInboxOpenDecision, NotificationInboxOpenRequest, NotificationInboxOpenService,
-    decode_inbox_cursor, encode_inbox_position_cursor,
+    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, InboxCursor, MAX_NOTIFICATION_INBOX_PAGE_SIZE,
+    NotificationInboxItem, NotificationInboxOpenService, decode_inbox_cursor,
+    encode_inbox_position_cursor,
 };
 use crate::inbox_group::MAX_NOTIFICATION_INBOX_GROUP_KEY_BYTES;
 use crate::model::{NotificationPriorityValue, NotificationState};
@@ -64,18 +64,15 @@ struct StoredGroupSummary {
     latest_id: Uuid,
     group_key: String,
     latest_created_at: DateTime<FixedOffset>,
-    item_count: i64,
-    unread_count: i64,
 }
 
-/// Lists one bounded exact-recipient page of stored notification group summaries.
+/// Lists one exact-recipient page of currently authorized group summaries.
 ///
-/// Only groups with at least one non-archived row are selected. Raw groups are ordered by their
-/// latest non-archived row and paged through the shared versioned inbox cursor. Counts reflect
-/// stored owner state: `item_count` includes non-archived rows and `unread_count` includes unread
-/// rows. The latest row must still pass current recipient privacy and source target authorization;
-/// suppressed groups are omitted while the raw group cursor continues to advance. This read
-/// mutates no inbox state and creates no delivery attempt.
+/// Raw group positions are internal upper bounds, never public cursors. Every contributing
+/// non-archived row must pass current recipient privacy and source authorization. The latest
+/// visible row determines public ordering, cursor and lookahead; entirely hidden groups do not
+/// affect the response. Work uses bounded keyset batches and a bounded result buffer. The
+/// storefront port enforces a request deadline and never returns a partial aggregate.
 #[derive(Clone)]
 pub struct NotificationInboxGroupSummaryService {
     db: DatabaseConnection,
@@ -104,9 +101,81 @@ impl NotificationInboxGroupSummaryService {
             .as_deref()
             .map(decode_inbox_cursor)
             .transpose()?;
-        let limit = request.bounded_limit();
-        let query_limit =
-            i64::try_from(limit + 1).map_err(|_| NotificationError::InvalidDescriptor)?;
+        let limit = request.bounded_limit() as usize;
+        let keep = limit + 1;
+        let mut groups: Vec<NotificationInboxGroupSummary> = Vec::with_capacity(keep);
+        let mut raw_cursor: Option<InboxCursor> = None;
+
+        'scan: loop {
+            let rows = self.load_raw_page(&request, raw_cursor.as_ref()).await?;
+            let complete = rows.len() < usize::from(MAX_NOTIFICATION_INBOX_PAGE_SIZE);
+            for row in rows {
+                validate_stored_summary(&row)?;
+                let position = (&row.latest_created_at, row.latest_id);
+                if raw_cursor.as_ref().is_some_and(|previous| {
+                    position >= (&previous.created_at, previous.id)
+                }) {
+                    return Err(NotificationError::CursorDidNotAdvance);
+                }
+
+                // Every visible row in this group is at or below its raw anchor.
+                // Once the lookahead is full, later raw groups cannot outrank it.
+                if groups.len() == keep
+                    && groups.last().is_some_and(|last| position <= summary_position(last))
+                {
+                    break 'scan;
+                }
+                raw_cursor = Some(InboxCursor {
+                    created_at: row.latest_created_at.to_owned(),
+                    id: row.latest_id,
+                });
+                let Some(summary) = self.visible_summary(&request, row).await? else {
+                    continue;
+                };
+                if cursor.as_ref().is_some_and(|after| {
+                    summary_position(&summary) >= (&after.created_at, after.id)
+                }) {
+                    continue;
+                }
+                // A concurrent state change can move a raw group behind the scan.
+                // Do not emit duplicate group identities in the same response.
+                if groups.iter().any(|existing| existing.group_key == summary.group_key) {
+                    continue;
+                }
+                groups.push(summary);
+                groups.sort_unstable_by(|left, right| {
+                    summary_position(right).cmp(&summary_position(left))
+                });
+                groups.truncate(keep);
+            }
+            if complete {
+                break;
+            }
+        }
+
+        let has_more = groups.len() > limit;
+        groups.truncate(limit);
+        let next_cursor = has_more
+            .then(|| {
+                groups.last().map(|group| {
+                    encode_summary_cursor(&group.latest_item.created_at, group.latest_item.id)
+                })
+            })
+            .flatten();
+
+        Ok(NotificationInboxGroupSummaryPage {
+            groups,
+            next_cursor,
+            has_more,
+        })
+    }
+
+    async fn load_raw_page(
+        &self,
+        request: &NotificationInboxGroupSummaryRequest,
+        cursor: Option<&InboxCursor>,
+    ) -> NotificationResult<Vec<StoredGroupSummary>> {
+        let query_limit = i64::from(MAX_NOTIFICATION_INBOX_PAGE_SIZE);
         let backend = self.db.get_database_backend();
         let statement = match (backend, cursor) {
             (DatabaseBackend::Postgres, None) => Statement::from_sql_and_values(
@@ -124,7 +193,7 @@ impl NotificationInboxGroupSummaryService {
                 vec![
                     request.tenant_id.into(),
                     request.recipient_id.into(),
-                    cursor.created_at.into(),
+                    cursor.created_at.to_owned().into(),
                     cursor.id.into(),
                     query_limit.into(),
                 ],
@@ -145,7 +214,7 @@ impl NotificationInboxGroupSummaryService {
                     request.tenant_id.into(),
                     request.recipient_id.into(),
                     cursor.created_at.to_owned().into(),
-                    cursor.created_at.into(),
+                    cursor.created_at.to_owned().into(),
                     cursor.id.into(),
                     query_limit.into(),
                 ],
@@ -159,59 +228,57 @@ impl NotificationInboxGroupSummaryService {
         };
 
         let query_rows = self.db.query_all_raw(statement).await?;
-        let mut rows = query_rows
+        Ok(query_rows
             .iter()
             .map(|row| StoredGroupSummary::from_query_result(row, ""))
-            .collect::<Result<Vec<_>, DbErr>>()?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let next_cursor = has_more
-            .then(|| {
-                rows.last()
-                    .map(|row| encode_summary_cursor(&row.latest_created_at, row.latest_id))
-            })
-            .flatten();
-
-        let mut groups = Vec::with_capacity(rows.len());
-        for row in rows {
-            validate_stored_summary(&row)?;
-            let stored = notification::Entity::find_by_id(row.latest_id)
-                .filter(notification::Column::TenantId.eq(request.tenant_id))
-                .filter(notification::Column::RecipientId.eq(request.recipient_id))
-                .filter(notification::Column::GroupKey.eq(row.group_key.as_str()))
-                .filter(notification::Column::State.ne(NotificationState::Archived))
-                .one(&self.db)
-                .await?;
-            let Some(stored) = stored else {
-                continue;
-            };
-
-            let decision = self
-                .open
-                .authorize_open(NotificationInboxOpenRequest {
-                    tenant_id: request.tenant_id,
-                    recipient_id: request.recipient_id,
-                    notification_id: stored.id,
-                })
-                .await?;
-            if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
-                groups.push(NotificationInboxGroupSummary {
-                    group_key: row.group_key,
-                    item_count: u64::try_from(row.item_count)
-                        .map_err(|_| NotificationError::InvalidDescriptor)?,
-                    unread_count: u64::try_from(row.unread_count)
-                        .map_err(|_| NotificationError::InvalidDescriptor)?,
-                    latest_item: materialize_item(stored)?,
-                });
-            }
-        }
-
-        Ok(NotificationInboxGroupSummaryPage {
-            groups,
-            next_cursor,
-            has_more,
-        })
+            .collect::<Result<Vec<_>, DbErr>>()?)
     }
+
+    async fn visible_summary(
+        &self,
+        request: &NotificationInboxGroupSummaryRequest,
+        row: StoredGroupSummary,
+    ) -> NotificationResult<Option<NotificationInboxGroupSummary>> {
+        let mut latest_item = None;
+        let mut item_count = 0u64;
+        let mut unread_count = 0u64;
+        let select = notification::Entity::find()
+            .filter(notification::Column::GroupKey.eq(row.group_key.as_str()))
+            .filter(notification::Column::State.ne(NotificationState::Archived))
+            // Retain the raw candidate's upper bound while scanning its members.
+            .filter(
+                Condition::any()
+                    .add(notification::Column::CreatedAt.lt(row.latest_created_at.to_owned()))
+                    .add(
+                        Condition::all()
+                            .add(notification::Column::CreatedAt.eq(row.latest_created_at.to_owned()))
+                            .add(notification::Column::Id.lte(row.latest_id)),
+                    ),
+            );
+        self.open
+            .scan_authorized_rows(request.tenant_id, request.recipient_id, select, |stored| {
+                item_count = item_count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                if stored.state == NotificationState::Unread {
+                    unread_count = unread_count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                }
+                if latest_item.is_none() {
+                    latest_item = Some(materialize_item(stored)?);
+                }
+                Ok(true)
+            })
+            .await?;
+
+        Ok(latest_item.map(|latest_item| NotificationInboxGroupSummary {
+            group_key: row.group_key,
+            item_count,
+            unread_count,
+            latest_item,
+        }))
+    }
+}
+
+fn summary_position(group: &NotificationInboxGroupSummary) -> (&DateTime<FixedOffset>, Uuid) {
+    (&group.latest_item.created_at, group.latest_item.id)
 }
 
 fn validate_request(request: &NotificationInboxGroupSummaryRequest) -> NotificationResult<()> {
@@ -229,9 +296,6 @@ fn validate_stored_summary(row: &StoredGroupSummary) -> NotificationResult<()> {
         || row.group_key != row.group_key.trim()
         || row.group_key.len() > MAX_NOTIFICATION_INBOX_GROUP_KEY_BYTES
         || row.group_key.chars().any(char::is_control)
-        || row.item_count <= 0
-        || row.unread_count < 0
-        || row.unread_count > row.item_count
     {
         return Err(NotificationError::InvalidDescriptor);
     }
@@ -277,23 +341,7 @@ const POSTGRES_FIRST_PAGE: &str = r#"
 SELECT
     latest.id AS latest_id,
     latest.group_key AS group_key,
-    latest.created_at AS latest_created_at,
-    (
-        SELECT COUNT(*)
-        FROM notifications counted
-        WHERE counted.tenant_id = latest.tenant_id
-          AND counted.recipient_id = latest.recipient_id
-          AND counted.group_key = latest.group_key
-          AND counted.state <> 'archived'
-    ) AS item_count,
-    (
-        SELECT COUNT(*)
-        FROM notifications unread
-        WHERE unread.tenant_id = latest.tenant_id
-          AND unread.recipient_id = latest.recipient_id
-          AND unread.group_key = latest.group_key
-          AND unread.state = 'unread'
-    ) AS unread_count
+    latest.created_at AS latest_created_at
 FROM notifications latest
 WHERE latest.tenant_id = $1
   AND latest.recipient_id = $2
@@ -319,23 +367,7 @@ const POSTGRES_CURSOR_PAGE: &str = r#"
 SELECT
     latest.id AS latest_id,
     latest.group_key AS group_key,
-    latest.created_at AS latest_created_at,
-    (
-        SELECT COUNT(*)
-        FROM notifications counted
-        WHERE counted.tenant_id = latest.tenant_id
-          AND counted.recipient_id = latest.recipient_id
-          AND counted.group_key = latest.group_key
-          AND counted.state <> 'archived'
-    ) AS item_count,
-    (
-        SELECT COUNT(*)
-        FROM notifications unread
-        WHERE unread.tenant_id = latest.tenant_id
-          AND unread.recipient_id = latest.recipient_id
-          AND unread.group_key = latest.group_key
-          AND unread.state = 'unread'
-    ) AS unread_count
+    latest.created_at AS latest_created_at
 FROM notifications latest
 WHERE latest.tenant_id = $1
   AND latest.recipient_id = $2
@@ -365,23 +397,7 @@ const SQLITE_FIRST_PAGE: &str = r#"
 SELECT
     latest.id AS latest_id,
     latest.group_key AS group_key,
-    latest.created_at AS latest_created_at,
-    (
-        SELECT COUNT(*)
-        FROM notifications counted
-        WHERE counted.tenant_id = latest.tenant_id
-          AND counted.recipient_id = latest.recipient_id
-          AND counted.group_key = latest.group_key
-          AND counted.state <> 'archived'
-    ) AS item_count,
-    (
-        SELECT COUNT(*)
-        FROM notifications unread
-        WHERE unread.tenant_id = latest.tenant_id
-          AND unread.recipient_id = latest.recipient_id
-          AND unread.group_key = latest.group_key
-          AND unread.state = 'unread'
-    ) AS unread_count
+    latest.created_at AS latest_created_at
 FROM notifications latest
 WHERE latest.tenant_id = ?
   AND latest.recipient_id = ?
@@ -407,23 +423,7 @@ const SQLITE_CURSOR_PAGE: &str = r#"
 SELECT
     latest.id AS latest_id,
     latest.group_key AS group_key,
-    latest.created_at AS latest_created_at,
-    (
-        SELECT COUNT(*)
-        FROM notifications counted
-        WHERE counted.tenant_id = latest.tenant_id
-          AND counted.recipient_id = latest.recipient_id
-          AND counted.group_key = latest.group_key
-          AND counted.state <> 'archived'
-    ) AS item_count,
-    (
-        SELECT COUNT(*)
-        FROM notifications unread
-        WHERE unread.tenant_id = latest.tenant_id
-          AND unread.recipient_id = latest.recipient_id
-          AND unread.group_key = latest.group_key
-          AND unread.state = 'unread'
-    ) AS unread_count
+    latest.created_at AS latest_created_at
 FROM notifications latest
 WHERE latest.tenant_id = ?
   AND latest.recipient_id = ?

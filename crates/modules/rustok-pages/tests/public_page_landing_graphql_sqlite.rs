@@ -463,9 +463,242 @@ async fn a_service_token_never_owns_a_page_by_its_subject_id() -> TestResult<()>
 }
 
 #[tokio::test]
+async fn symbol_graphql_mutations_require_the_observed_revision() -> TestResult<()> {
+    const SAVE: &str = r#"mutation Save($input: SaveGqlSiteSymbolInput!) {
+        saveSiteSymbol(input: $input) { symbolId revision }
+    }"#;
+    const DELETE: &str = r#"mutation Delete($revision: String!) {
+        deleteSiteSymbol(symbolId: "Header.Main", locale: "en", expectedRevision: $revision)
+    }"#;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let manager = schema(
+        &db,
+        tenant_id,
+        None,
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let input = |text, revision| {
+        json!({"input": {
+            "symbolId": "Header.Main",
+            "locale": "en",
+            "contentJson": json!({"components": [{"id": "copy", "type": "text", "content": text}]}).to_string(),
+            "expectedRevision": revision,
+        }})
+    };
+    let created = execute(&manager, SAVE, input("one", Value::Null)).await?;
+    let revision = created["saveSiteSymbol"]["revision"].clone();
+    assert!(revision.is_string());
+    let saved = execute(&manager, SAVE, input("two", revision.clone())).await?;
+    assert_ne!(saved["saveSiteSymbol"]["revision"], revision);
+
+    for (query, variables) in [
+        (SAVE, input("duplicate", Value::Null)),
+        (SAVE, input("stale", revision.clone())),
+        (DELETE, json!({"revision": revision})),
+    ] {
+        let response = manager
+            .execute(GraphqlRequest::new(query).variables(Variables::from_json(variables)))
+            .await;
+        let error = response.errors.first().expect("stale write must fail");
+        assert_eq!(
+            error
+                .extensions
+                .as_ref()
+                .and_then(|extensions| extensions.get("code")),
+            Some(&async_graphql::Value::from(
+                "PAGE_SITE_SYMBOL_REVISION_CONFLICT"
+            ))
+        );
+    }
+    let current = execute(
+        &manager,
+        r#"{ siteSymbols(locale: "en") { symbolId revision } }"#,
+        json!({}),
+    )
+    .await?;
+    assert_eq!(current["siteSymbols"], json!([saved["saveSiteSymbol"]]));
+    assert_eq!(
+        execute(
+            &manager,
+            DELETE,
+            json!({"revision": saved["saveSiteSymbol"]["revision"]})
+        )
+        .await?,
+        json!({"deleteSiteSymbol": true})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unsaved_layout_preview_renders_order_without_saving_or_crossing_locale() -> TestResult<()>
+{
+    const PREVIEW: &str = r#"query DraftLayout($locale: String!) {
+      previewPageLayoutDraft(locale: $locale, headerSymbolIds: ["top"], footerSymbolIds: ["bottom"])
+    }"#;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let system = SecurityContext::system();
+    let symbols = SiteSymbolService::new(db.clone());
+    for (id, text) in [
+        ("top", "Unsaved header position"),
+        ("bottom", "Unsaved footer position"),
+    ] {
+        symbols
+            .save(
+                tenant_id,
+                &system,
+                SaveSiteSymbolInput {
+                    expected_revision: None,
+                    symbol_id: id.into(),
+                    locale: "en".into(),
+                    name: None,
+                    content: json!({"components": [{"id": id, "type": "text", "content": text}]}),
+                },
+            )
+            .await?;
+    }
+    let manager = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let response = execute(&manager, PREVIEW, json!({"locale": "en"})).await?;
+    let html = response["previewPageLayoutDraft"]
+        .as_str()
+        .expect("preview HTML");
+    let header = html.find("Unsaved header position").expect("header");
+    let body = html.find("<main").expect("sample body");
+    let footer = html.find("Unsaved footer position").expect("footer");
+    assert!(header < body && body < footer);
+    assert!(
+        PageTemplateService::new(db.clone())
+            .list(tenant_id, &system, "en")
+            .await?
+            .is_empty()
+    );
+
+    let response = manager
+        .execute(
+            GraphqlRequest::new(PREVIEW)
+                .variables(Variables::from_json(json!({"locale": "en-GB"}))),
+        )
+        .await;
+    assert_eq!(response.errors.len(), 1);
+    let no_manage = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_READ])),
+    );
+    let response = no_manage
+        .execute(
+            GraphqlRequest::new(PREVIEW).variables(Variables::from_json(json!({"locale": "en"}))),
+        )
+        .await;
+    assert_eq!(response.errors.len(), 1);
+    assert_eq!(
+        response.data.into_json()?["previewPageLayoutDraft"],
+        Value::Null
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn layout_usage_is_manage_only_and_lists_exact_published_translations() -> TestResult<()> {
+    const USAGE: &str = r#"query Usage($locale: String!, $after: UUID) {
+      pageTemplatePublishedUsage(key: "site", locale: $locale, after: $after) {
+        locale items { id title } nextAfter
+      }
+    }"#;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let system = SecurityContext::system();
+    PageTemplateService::new(db.clone())
+        .save(tenant_id, &system, "site", "en", vec![], vec![], None)
+        .await?;
+    let published = service
+        .get(tenant_id, system.clone(), fixture.page_id)
+        .await?;
+    service
+        .patch_metadata(
+            tenant_id,
+            system.clone(),
+            fixture.page_id,
+            rustok_pages::PatchPageMetadataInput {
+                expected_version: published.version,
+                translations: None,
+                template: Some("site".into()),
+                channel_slugs: None,
+            },
+        )
+        .await?;
+    service
+        .create(
+            tenant_id,
+            system,
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "en".into(),
+                    title: "Not published".into(),
+                    slug: Some("not-published".into()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                body: None,
+                template: Some("site".into()),
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+
+    let manager = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let page = execute(&manager, USAGE, json!({ "locale": "en" })).await?;
+    let report = &page["pageTemplatePublishedUsage"];
+    assert_eq!(report["locale"], json!("en"));
+    assert_eq!(report["items"].as_array().expect("usage rows").len(), 1);
+    assert_eq!(report["items"][0]["id"], json!(fixture.page_id.to_string()));
+    assert_eq!(report["nextAfter"], Value::Null);
+
+    for variables in [
+        json!({ "locale": "en-GB" }),
+        json!({ "locale": "en", "after": fixture.page_id }),
+    ] {
+        let next = execute(&manager, USAGE, variables).await?;
+        assert_eq!(next["pageTemplatePublishedUsage"]["items"], json!([]));
+    }
+    for unauthorized in [None, Some(auth(tenant_id, vec![Permission::PAGES_READ]))] {
+        let response = schema(&db, tenant_id, Some("web"), unauthorized)
+            .execute(
+                GraphqlRequest::new(USAGE)
+                    .variables(Variables::from_json(json!({ "locale": "en" }))),
+            )
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -> TestResult<()> {
     const PREVIEW: &str = "query Review($id: UUID!, $locale: String!) {
       savedPagePreview(id: $id, locale: $locale) { document page { id body { locale state } } }
+    }";
+
+    const ASSIGNED: &str = "query Assigned($id: UUID!, $locale: String!, $document: String!) {
+      previewAssignedPageLayout(id: $id, locale: $locale, document: $document)
     }";
 
     let tenant_id = Uuid::new_v4();
@@ -482,6 +715,9 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         .expect("working body");
     let mut project: Value = serde_json::from_str(&body.content)?;
     project["pages"][0]["component"]["components"][0]["content"] = json!("Unpublished edit");
+    let mut transient = project.clone();
+    transient["pages"][0]["component"]["components"][0]["content"] = json!("Unsaved preview text");
+    let transient = transient.to_string();
     let saved = service
         .save_document(
             tenant_id,
@@ -503,6 +739,7 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
             tenant_id,
             &system,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "review-header".into(),
                 locale: "en".into(),
                 name: None,
@@ -555,6 +792,26 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         assert_eq!(data["savedPagePreview"], Value::Null);
     }
 
+    let assigned_variables = |locale: &str, document: &str| json!({ "id": fixture.page_id.to_string(), "locale": locale, "document": document });
+    let assigned = execute(&editor, ASSIGNED, assigned_variables("en", &transient)).await?;
+    let assigned_document = assigned["previewAssignedPageLayout"]
+        .as_str()
+        .expect("assigned preview contains the transient document");
+    assert!(assigned_document.contains("Unsaved preview text"));
+    assert!(assigned_document.contains("Review header"));
+    let repeated = execute(
+        &editor,
+        ASSIGNED,
+        assigned_variables("en", assigned_document),
+    )
+    .await?;
+    assert_eq!(
+        repeated["previewAssignedPageLayout"],
+        json!(assigned_document)
+    );
+    let missing = execute(&editor, ASSIGNED, assigned_variables("en-GB", &transient)).await?;
+    assert_eq!(missing["previewAssignedPageLayout"], Value::Null);
+
     let arbitrary_preview = editor.execute(
         r#"query { previewPageTemplateDocument(key: "review-layout", locale: "en", document: "{}") }"#,
     ).await;
@@ -572,11 +829,23 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
         )),
         Some(auth_with_grant(Uuid::new_v4(), owner, "direct", grants)),
     ] {
-        let response = schema(&db, tenant_id, Some("web"), forbidden)
+        let client = schema(&db, tenant_id, Some("web"), forbidden);
+        let response = client
             .execute(GraphqlRequest::new(PREVIEW).variables(Variables::from_json(variables("en"))))
             .await;
         assert_eq!(response.errors.len(), 1, "{response:?}");
         assert_eq!(response.data.into_json()?["savedPagePreview"], Value::Null);
+        let response = client
+            .execute(
+                GraphqlRequest::new(ASSIGNED)
+                    .variables(Variables::from_json(assigned_variables("en", &transient))),
+            )
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert_eq!(
+            response.data.into_json()?["previewAssignedPageLayout"],
+            Value::Null
+        );
     }
 
     let unchanged = service.get(tenant_id, system, fixture.page_id).await?;

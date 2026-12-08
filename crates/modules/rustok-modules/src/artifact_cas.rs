@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::TryStreamExt;
 use object_store::{ObjectStoreExt, PutMode, path::Path};
 use rustok_storage::{DigestObjectKey, ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
@@ -66,17 +67,47 @@ impl StorageArtifactBlobStore {
         })
     }
 
-    fn stage_path(&self, stage_id: Uuid) -> Result<String, ModuleInstallationError> {
+    fn stage_path(
+        &self,
+        stage_id: Uuid,
+        created_at: DateTime<Utc>,
+    ) -> Result<String, ModuleInstallationError> {
         ObjectKey::chronological(
             &self.prefix,
             ObjectZone::Staging,
             ObjectScope::Platform,
-            self.infrastructure.now(),
+            created_at,
             stage_id,
             "upload",
         )
         .map(|key| key.to_string())
         .map_err(|error| ModuleInstallationError::Blob(error.to_string()))
+    }
+
+    /// A descriptor must identify its own exact canonical staging object,
+    /// not an arbitrary path in the shared storage runtime. Recover the date
+    /// from the persisted key rather than the current clock (midnight retry).
+    fn validated_stage_path<'a>(
+        &self,
+        staged: &'a StagedArtifactBlob,
+    ) -> Result<&'a str, ModuleInstallationError> {
+        let invalid = || ModuleInstallationError::Blob("invalid artifact staging object key".into());
+        let path = staged.staging_object_key.as_deref().ok_or_else(invalid)?;
+        let prefix = format!("{}/staging/platform/", self.prefix);
+        let suffix = path.strip_prefix(prefix.as_str()).ok_or_else(invalid)?;
+        let parts = suffix.split('/').collect::<Vec<_>>();
+        let [year, month, day, _, _] = parts.as_slice() else {
+            return Err(invalid());
+        };
+        let created_at = NaiveDate::parse_from_str(&format!("{year}/{month}/{day}"), "%Y/%m/%d")
+            .ok()
+            .and_then(|date| date.and_hms_opt(0, 0, 0))
+            .ok_or_else(invalid)?
+            .and_utc();
+        if self.stage_path(staged.stage_id, created_at)? != path {
+            return Err(invalid());
+        }
+        Ok(path)
     }
 
     fn blob_path(&self, digest: &str) -> Result<String, ModuleInstallationError> {
@@ -123,7 +154,9 @@ impl StorageArtifactBlobStore {
             if read == 0 {
                 break;
             }
-            size += read as u64;
+            size = size.checked_add(read as u64).ok_or_else(|| {
+                ModuleInstallationError::Blob("artifact file size exceeds supported range".into())
+            })?;
             hasher.update(&buffer[..read]);
         }
         let actual = format!("sha256:{}", hex::encode(hasher.finalize()));
@@ -134,6 +167,39 @@ impl StorageArtifactBlobStore {
             });
         }
         Ok(size)
+    }
+
+    async fn stage_bytes(
+        &self,
+        expected_digest: &str,
+        expected_media_type: &str,
+        bytes: bytes::Bytes,
+    ) -> Result<StagedArtifactBlob, ModuleInstallationError> {
+        if expected_media_type.trim().is_empty() {
+            return Err(ModuleInstallationError::Blob(
+                "artifact media type is empty".into(),
+            ));
+        }
+        Self::verify_bytes(expected_digest, &bytes)?;
+        let stage_id = self.infrastructure.new_id();
+        let staging_object_key = self.stage_path(stage_id, self.infrastructure.now())?;
+        let stage = StagedArtifactBlob {
+            stage_id,
+            digest: expected_digest.to_string(),
+            media_type: expected_media_type.to_string(),
+            size_bytes: bytes.len() as u64,
+            staging_object_key: Some(staging_object_key.clone()),
+        };
+        let mut options = self.storage.put_options(expected_media_type);
+        options.mode = PutMode::Create;
+        // A collision or ambiguous put does not establish ownership of the
+        // physical key. Do not overwrite or compensate with deletion.
+        self.storage
+            .objects
+            .put_opts(&Path::from(staging_object_key), bytes.into(), options)
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(stage)
     }
 
     async fn publish_verified(
@@ -208,31 +274,12 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
         expected_media_type: &str,
         bytes: &[u8],
     ) -> Result<StagedArtifactBlob, ModuleInstallationError> {
-        if expected_media_type.trim().is_empty() {
-            return Err(ModuleInstallationError::Blob(
-                "artifact media type is empty".into(),
-            ));
-        }
-        Self::verify_bytes(expected_digest, bytes)?;
-        let stage_id = self.infrastructure.new_id();
-        let staging_object_key = self.stage_path(stage_id)?;
-        let stage = StagedArtifactBlob {
-            stage_id,
-            digest: expected_digest.to_string(),
-            media_type: expected_media_type.to_string(),
-            size_bytes: bytes.len() as u64,
-            staging_object_key: Some(staging_object_key.clone()),
-        };
-        self.storage
-            .objects
-            .put_opts(
-                &Path::from(staging_object_key),
-                bytes::Bytes::copy_from_slice(bytes).into(),
-                self.storage.put_options(expected_media_type),
-            )
-            .await
-            .map_err(Self::storage_error)?;
-        Ok(stage)
+        self.stage_bytes(
+            expected_digest,
+            expected_media_type,
+            bytes::Bytes::copy_from_slice(bytes),
+        )
+        .await
     }
 
     async fn stage_file(
@@ -246,35 +293,32 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
                 "artifact media type is empty".into(),
             ));
         }
+        // Keep the streaming preflight for invalid files, and bound the
+        // subsequent buffered read even if the source grows after preflight.
+        // The exact buffer handed to storage is verified again by stage_bytes.
         let size_bytes = Self::verify_file(expected_digest, source).await?;
-        let stage_id = self.infrastructure.new_id();
-        let staging_object_key = self.stage_path(stage_id)?;
-        let stage = StagedArtifactBlob {
-            stage_id,
-            digest: expected_digest.to_string(),
-            media_type: expected_media_type.to_string(),
-            size_bytes,
-            staging_object_key: Some(staging_object_key.clone()),
-        };
-        let bytes = tokio::fs::read(source)
+        let read_limit = size_bytes.checked_add(1).ok_or_else(|| {
+            ModuleInstallationError::Blob("artifact file size exceeds supported range".into())
+        })?;
+        let file = tokio::fs::File::open(source)
             .await
             .map_err(|error| ModuleInstallationError::Blob(error.to_string()))?;
-        self.storage
-            .objects
-            .put_opts(
-                &Path::from(staging_object_key),
-                bytes.into(),
-                self.storage.put_options(expected_media_type),
-            )
+        let mut bytes = Vec::new();
+        file.take(read_limit)
+            .read_to_end(&mut bytes)
             .await
-            .map_err(Self::storage_error)?;
-        Ok(stage)
+            .map_err(|error| ModuleInstallationError::Blob(error.to_string()))?;
+        if bytes.len() as u64 != size_bytes {
+            return Err(ModuleInstallationError::Blob(
+                "artifact file size changed after verification".into(),
+            ));
+        }
+        self.stage_bytes(expected_digest, expected_media_type, bytes.into())
+            .await
     }
 
     async fn publish(&self, staged: &StagedArtifactBlob) -> Result<(), ModuleInstallationError> {
-        let stage_path = staged.staging_object_key.as_deref().ok_or_else(|| {
-            ModuleInstallationError::Blob("staged artifact object key is unavailable".into())
-        })?;
+        let stage_path = self.validated_stage_path(staged)?;
         let bytes = self
             .storage
             .objects
@@ -300,15 +344,10 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     }
 
     async fn discard(&self, staged: &StagedArtifactBlob) -> Result<(), ModuleInstallationError> {
+        let stage_path = self.validated_stage_path(staged)?;
         self.storage
             .objects
-            .delete(&Path::from(
-                staged.staging_object_key.as_deref().ok_or_else(|| {
-                    ModuleInstallationError::Blob(
-                        "staged artifact object key is unavailable".into(),
-                    )
-                })?,
-            ))
+            .delete(&Path::from(stage_path))
             .await
             .map_err(Self::storage_error)
     }
@@ -332,9 +371,9 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
                     )
                 })?;
                 let digest = format!("sha256:{hex}");
-                if !valid_digest(&digest) {
+                if self.blob_path(&digest)? != path {
                     return Err(ModuleInstallationError::Blob(
-                        "artifact CAS contains an invalid content-addressed object key".into(),
+                        "artifact CAS contains a noncanonical content-addressed object key".into(),
                     ));
                 }
                 Ok(digest)
@@ -401,6 +440,112 @@ mod tests {
                 .await
                 .expect("remove test storage");
         }
+    }
+
+    struct FixedClock(DateTime<Utc>);
+
+    impl crate::infrastructure::ControlPlaneClock for FixedClock {
+        fn now(&self) -> DateTime<Utc> {
+            self.0
+        }
+    }
+
+    struct FixedId(Uuid);
+
+    impl crate::infrastructure::ControlPlaneIdGenerator for FixedId {
+        fn new_id(&self) -> Uuid {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn staging_collision_preserves_original_bytes_for_both_upload_paths() {
+        let (mut store, directory) = store();
+        let now = DateTime::parse_from_rfc3339("2026-07-20T12:00:00Z")
+            .expect("fixed time")
+            .with_timezone(&Utc);
+        store.infrastructure = ControlPlaneInfrastructure::new(
+            std::sync::Arc::new(FixedClock(now)),
+            std::sync::Arc::new(FixedId(Uuid::new_v4())),
+        );
+        let original = b"original";
+        let other = b"replacement";
+        let original_digest = sha256_digest(original);
+        let other_digest = sha256_digest(other);
+        let staged = store
+            .stage(&original_digest, "application/octet-stream", original)
+            .await
+            .expect("first stage");
+
+        assert!(
+            store
+                .stage(&other_digest, "application/octet-stream", other)
+                .await
+                .is_err()
+        );
+        let source = directory.join("source");
+        tokio::fs::write(&source, other).await.expect("source");
+        assert!(
+            store
+                .stage_file(&other_digest, "application/octet-stream", &source)
+                .await
+                .is_err()
+        );
+        store.publish(&staged).await.expect("original stage remains");
+        assert_eq!(
+            store.get_verified(&original_digest).await.expect("original"),
+            original
+        );
+        tokio::fs::remove_dir_all(directory).await.expect("cleanup");
+    }
+
+    #[tokio::test]
+    async fn staging_descriptor_cannot_target_another_stage_or_published_object() {
+        let (store, directory) = store();
+        let payload = b"same content";
+        let digest = sha256_digest(payload);
+        let first = store
+            .stage(&digest, "application/octet-stream", payload)
+            .await
+            .expect("first");
+        let second = store
+            .stage(&digest, "application/octet-stream", payload)
+            .await
+            .expect("second");
+        store.put_verified(&digest, payload).await.expect("published");
+        let mut forged = first.clone();
+        for path in [
+            second.staging_object_key.clone().expect("second key"),
+            store.blob_path(&digest).expect("published key"),
+        ] {
+            forged.staging_object_key = Some(path);
+            assert!(store.publish(&forged).await.is_err());
+            assert!(store.discard(&forged).await.is_err());
+        }
+        store.discard(&first).await.expect("discard first");
+        store.publish(&second).await.expect("publish second");
+        assert_eq!(store.get_verified(&digest).await.expect("read"), payload);
+        tokio::fs::remove_dir_all(directory).await.expect("cleanup");
+    }
+
+    #[tokio::test]
+    async fn inventory_rejects_digest_under_noncanonical_shard() {
+        let (store, directory) = store();
+        let payload = b"orphan";
+        let digest = sha256_digest(payload);
+        let path = format!("module-artifact/objects/platform/sha256/zz/zz/{}", &digest[7..]);
+        store
+            .storage
+            .objects
+            .put_opts(
+                &Path::from(path),
+                bytes::Bytes::from_static(payload).into(),
+                store.storage.put_options("application/octet-stream"),
+            )
+            .await
+            .expect("inject noncanonical object");
+        assert!(store.published_digests().await.is_err());
+        tokio::fs::remove_dir_all(directory).await.expect("cleanup");
     }
 
     #[tokio::test]

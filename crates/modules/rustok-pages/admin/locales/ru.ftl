@@ -132,6 +132,31 @@ pages-layout-permissionsHint = Для работы билдера с неста�
 pages-builder-staleDraft = Сохранённая страница изменилась в другом сеансе. Черновик сохранён, но его нельзя записать поверх новой версии. Скопируйте JSON проекта сейчас: срок хранения черновика ограничен. Откройте сохранённую страницу в приватном окне по адресу без fly_draft и вручную перенесите изменения.
 pages-builder-recoveryProject = JSON черновика для копирования
 
+pages-layoutEditor-previewDraft = Предпросмотр без сохранения
+pages-layoutEditor-header = Шапка
+pages-layoutEditor-footer = Подвал
+pages-layoutEditor-content = Содержимое страницы (фиксировано)
+pages-layoutEditor-choose = Выберите компонент
+pages-layoutEditor-add = Добавить
+pages-layoutEditor-empty = В этой секции нет компонентов.
+pages-layoutEditor-up = Поднять
+pages-layoutEditor-down = Опустить
+pages-layoutEditor-remove = Убрать
+pages-layoutEditor-notInCatalog = Недоступен в этом языке
+pages-layoutEditor-catalogLoading = Загружаем компоненты…
+pages-layoutEditor-catalogUnavailable = Не удалось загрузить каталог компонентов. Сохранение отключено.
+pages-layoutEditor-missing = Уберите недоступные компоненты или восстановите их в этом языке перед сохранением.
+
+pages-layoutUsage-title = Опубликованные страницы с макетом
+pages-layoutUsage-key = Ключ макета
+pages-layoutUsage-view = Найти опубликованные страницы
+pages-layoutUsage-loading = Проверяем, где используется макет…
+pages-layoutUsage-empty = В выбранной локали нет опубликованных страниц с этим макетом.
+pages-layoutUsage-failed = Не удалось проверить, где используется макет
+pages-layoutUsage-help = Проверьте эти страницы после изменения макета. Отчёт ничего не публикует и не проверяет, актуальны ли публикации.
+pages-layoutUsage-next = Следующие результаты
+pages-layoutUsage-first = Вернуться к началу
+
 pages-symbolUsage-title = Страницы для проверки
 pages-symbolUsage-view = Показать затронутые страницы
 pages-symbolUsage-loading = Проверяем ссылки на символ…
@@ -160,3 +185,7 @@ pages-list-empty = Страниц пока нет.
 pages-list-previous = Назад
 pages-list-next = Далее
 pages-list-pagination = Страницы результатов
+
+pages-symbolEditor-idRequired = Укажите идентификатор символа
+pages-symbolEditor-idCharacters = Используйте латинские буквы, цифры, дефис, подчёркивание, точку или двоеточие
+pages-symbolEditor-idTooLong = Идентификатор не должен быть длиннее 128 символов

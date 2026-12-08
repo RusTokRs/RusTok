@@ -100,8 +100,13 @@ manual recovery. The source revision and review-before-publish rules still apply
 The Leptos catalog checks both page and template references for the captured
 tenant and locale. It offers confirmation only after both reads succeed and
 report no references. Dismissed or superseded checks do not alter the dialog.
-The Pages server still validates all dependencies at deletion time. A mounted
-browser regression for failed reads and scope switches remains open.
+The Pages server still validates all dependencies at deletion time. Save and
+delete send the revision captured when the definition was opened or selected
+for deletion. If it changed, the catalog refreshes but does not resubmit the
+edit; copy any unsaved changes before opening the latest definition. Creating
+a symbol cannot replace an existing ID. Changing account, tenant or locale
+clears the symbol form and invalidates earlier responses. A mounted browser
+regression for failed reads and scope switches remains open.
 
 ## SSR save attempt correlation
 

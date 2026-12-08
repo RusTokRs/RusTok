@@ -907,6 +907,7 @@ async fn self_service_session_reads_reject_stale_or_revoked_authority() {
         user.id,
         authority.clone(),
         50,
+        None,
     )
     .await
     .unwrap();
@@ -943,12 +944,148 @@ async fn self_service_session_reads_reject_stale_or_revoked_authority() {
         user.id,
         authority.clone(),
         50,
+        None,
     )
     .await;
     let history =
         AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, authority, 50).await;
     assert!(matches!(list, Err(AuthLifecycleError::SessionExpired)));
     assert!(matches!(history, Err(AuthLifecycleError::SessionExpired)));
+}
+
+#[tokio::test]
+#[serial]
+async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = tenants::ActiveModel::new("Pinned Session", "pinned-session")
+        .insert(&db)
+        .await
+        .unwrap();
+    let user = users::ActiveModel::new(tenant.id, "pinned-session@example.test", "hash")
+        .insert(&db)
+        .await
+        .unwrap();
+    let now = Utc::now();
+    let proving = sessions::ActiveModel {
+        created_at: Set((now - Duration::minutes(10)).into()),
+        ..sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "proving-hash".to_string(),
+            now + Duration::hours(1),
+            None,
+            None,
+        )
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let recent = sessions::ActiveModel {
+        id: Set(uuid::Uuid::from_u128(2)),
+        created_at: Set((now - Duration::minutes(1)).into()),
+        ..sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "recent-hash".to_string(),
+            now + Duration::hours(1),
+            None,
+            None,
+        )
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let newest = sessions::ActiveModel {
+        id: Set(uuid::Uuid::from_u128(3)),
+        created_at: Set((now - Duration::minutes(1)).into()),
+        ..sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "newest-hash".to_string(),
+            now + Duration::hours(1),
+            None,
+            None,
+        )
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let ctx = ServerRuntimeContext::new(db, Default::default());
+    let authority = rustok_auth::CredentialAuthority::DirectSession {
+        session_id: proving.id,
+        expires_at: now + Duration::minutes(5),
+        recovery_revision: user.recovery_revision,
+    };
+    for (limit, expected) in [
+        (1, vec![proving.id]),
+        (2, vec![proving.id, newest.id]),
+        (3, vec![proving.id, newest.id, recent.id]),
+    ] {
+        let rows = AuthLifecycleService::list_sessions_runtime(
+            &ctx,
+            tenant.id,
+            user.id,
+            authority.clone(),
+            limit,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let mut retired: sessions::ActiveModel = newest.clone().into();
+    retired.revoked_at = Set(Some(Utc::now().into()));
+    retired.update(ctx.db()).await.unwrap();
+    let remaining = AuthLifecycleService::list_sessions_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority.clone(),
+        2,
+        Some(newest.id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        remaining.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![proving.id, recent.id],
+    );
+    let last = AuthLifecycleService::list_sessions_runtime(
+        &ctx,
+        tenant.id,
+        user.id,
+        authority.clone(),
+        2,
+        Some(recent.id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        last.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![proving.id]
+    );
+    for invalid_cursor in [proving.id, uuid::Uuid::nil(), uuid::Uuid::new_v4()] {
+        assert!(matches!(
+            AuthLifecycleService::list_sessions_runtime(
+                &ctx,
+                tenant.id,
+                user.id,
+                authority.clone(),
+                2,
+                Some(invalid_cursor),
+            )
+            .await,
+            Err(AuthLifecycleError::Validation(_))
+        ));
+    }
+    let history =
+        AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, authority, 1)
+            .await
+            .unwrap();
+    assert_eq!(history[0].id, newest.id);
 }
 
 #[tokio::test]

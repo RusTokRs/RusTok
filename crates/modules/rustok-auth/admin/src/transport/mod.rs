@@ -1308,8 +1308,8 @@ pub async fn revoke_oauth_app(
 }
 
 pub const SESSIONS_QUERY: &str = r#"
-query Sessions($limit: Int) {
-    sessions(limit: $limit) {
+query Sessions($limit: Int, $after: String) {
+    sessions(limit: $limit, after: $after) {
         sessions {
             id
             ipAddress
@@ -1332,8 +1332,8 @@ mutation RevokeSession($sessionId: String!) {
 }
 "#;
 
-pub const REVOKE_ALL_SESSIONS_MUTATION: &str = r#"
-mutation RevokeAllSessions {
+pub const REVOKE_OTHER_SESSIONS_MUTATION: &str = r#"
+mutation RevokeOtherSessions {
     revokeAllSessions {
         success
         revokedCount
@@ -1344,6 +1344,7 @@ mutation RevokeAllSessions {
 #[derive(Serialize)]
 struct SessionsVariables {
     limit: Option<i32>,
+    after: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1352,21 +1353,67 @@ struct RevokeSessionVariables {
     session_id: String,
 }
 
+const SESSION_DISPLAY_LIMIT: usize = 50;
+
 pub async fn list_sessions(
-    token: Option<String>,
-    tenant: Option<String>,
-    limit: Option<i32>,
-) -> Result<Vec<crate::model::AuthSessionItem>, ApiError> {
+    token: String,
+    tenant: String,
+    after: Option<String>,
+) -> Result<crate::model::SessionListSnapshot, ApiError> {
+    let expected = rustok_auth_ui::core::session_id_from_access_token(&token)
+        .filter(|id| rustok_auth_ui::core::canonical_session_id(id))
+        .ok_or_else(unconfirmed_session_list)?;
     let response = request::<SessionsVariables, crate::model::SessionsQueryData>(
         SESSIONS_QUERY,
-        SessionsVariables { limit },
-        token,
-        tenant,
+        SessionsVariables {
+            limit: Some(SESSION_DISPLAY_LIMIT as i32 + 1),
+            after: after.clone(),
+        },
+        Some(token),
+        Some(tenant),
     )
     .await
     .map_err(|err| ApiError::Graphql(err.to_string()))?;
 
-    Ok(response.sessions.sessions)
+    project_session_list(response.sessions.sessions, &expected, after.as_deref())
+}
+
+fn unconfirmed_session_list() -> ApiError {
+    ApiError::Graphql("Active session list was not confirmed".to_string())
+}
+
+fn project_session_list(
+    mut sessions: Vec<crate::model::AuthSessionItem>,
+    expected_session_id: &str,
+    after: Option<&str>,
+) -> Result<crate::model::SessionListSnapshot, ApiError> {
+    let mut ids = std::collections::HashSet::with_capacity(sessions.len());
+    if sessions.len() > SESSION_DISPLAY_LIMIT + 1
+        || !sessions
+            .first()
+            .is_some_and(|row| row.current && row.id == expected_session_id)
+        || sessions
+            .iter()
+            .skip(1)
+            .any(|row| row.current || Some(row.id.as_str()) == after)
+        || sessions
+            .iter()
+            .any(|row| !rustok_auth_ui::core::canonical_session_id(&row.id) || !ids.insert(&row.id))
+    {
+        return Err(unconfirmed_session_list());
+    }
+    let next_after = if sessions.len() > SESSION_DISPLAY_LIMIT {
+        sessions
+            .get(SESSION_DISPLAY_LIMIT - 1)
+            .map(|row| row.id.clone())
+    } else {
+        None
+    };
+    sessions.truncate(SESSION_DISPLAY_LIMIT);
+    Ok(crate::model::SessionListSnapshot {
+        sessions,
+        next_after,
+    })
 }
 
 pub async fn revoke_session(
@@ -1403,12 +1450,12 @@ fn confirmed_session_revocation(
     })
 }
 
-pub async fn revoke_all_sessions(
+pub async fn revoke_other_sessions(
     token: Option<String>,
     tenant: Option<String>,
-) -> Result<i32, ApiError> {
+) -> Result<u32, ApiError> {
     let response = request::<serde_json::Value, crate::model::RevokeAllSessionsResponse>(
-        REVOKE_ALL_SESSIONS_MUTATION,
+        REVOKE_OTHER_SESSIONS_MUTATION,
         serde_json::json!({}),
         token,
         tenant,
@@ -1421,19 +1468,55 @@ pub async fn revoke_all_sessions(
 
 fn confirmed_revoked_count(
     payload: crate::model::RevokeAllSessionsPayload,
-) -> Result<i32, ApiError> {
-    if !payload.success || payload.revoked_count < 0 {
-        return Err(ApiError::Graphql(
-            "Session revocation was not confirmed".to_string(),
-        ));
-    }
-    Ok(payload.revoked_count)
+) -> Result<u32, ApiError> {
+    u32::try_from(payload.revoked_count)
+        .ok()
+        .filter(|_| payload.success)
+        .ok_or_else(|| ApiError::Graphql("Session revocation was not confirmed".to_string()))
 }
 
 #[cfg(test)]
 mod session_revocation_tests {
     use super::{confirmed_revoked_count, confirmed_session_revocation};
     use crate::model::{RevokeAllSessionsPayload, RevokeSessionPayload, SessionRevocation};
+
+    #[test]
+    fn bounded_session_view_requires_the_proving_row_and_reports_lookahead() {
+        let session = |index: usize| crate::model::AuthSessionItem {
+            id: format!("3ec4abfa-1f91-4dbc-8f06-{index:012x}"),
+            ip_address: None,
+            user_agent: None,
+            last_used_at: None,
+            expires_at: String::new(),
+            created_at: String::new(),
+            current: index == 0,
+        };
+        let expected = session(0).id;
+        let mut rows: Vec<_> = (0..=super::SESSION_DISPLAY_LIMIT).map(session).collect();
+        let capped = super::project_session_list(rows.clone(), &expected, None).unwrap();
+        assert_eq!(capped.sessions.len(), super::SESSION_DISPLAY_LIMIT);
+        assert_eq!(
+            capped.next_after,
+            Some(session(super::SESSION_DISPLAY_LIMIT - 1).id)
+        );
+        assert_eq!(capped.sessions[0].id, expected);
+
+        rows.pop();
+        assert!(
+            super::project_session_list(rows.clone(), &expected, None)
+                .unwrap()
+                .next_after
+                .is_none()
+        );
+        assert!(super::project_session_list(rows.clone(), &expected, Some(&rows[1].id)).is_err());
+        assert!(super::project_session_list(rows.clone(), &session(1).id, None).is_err());
+        assert!(super::project_session_list(vec![], &expected, None).is_err());
+        rows[1].current = true;
+        assert!(super::project_session_list(rows.clone(), &expected, None).is_err());
+        rows[1].current = false;
+        rows[1].id = rows[0].id.clone();
+        assert!(super::project_session_list(rows, &expected, None).is_err());
+    }
 
     #[test]
     fn single_revocation_distinguishes_new_revocation_from_an_ended_session() {
@@ -1472,6 +1555,14 @@ mod session_revocation_tests {
             })
             .unwrap(),
             2
+        );
+        assert_eq!(
+            confirmed_revoked_count(RevokeAllSessionsPayload {
+                success: true,
+                revoked_count: 0,
+            })
+            .unwrap(),
+            0
         );
         for (success, revoked_count) in [(false, 0), (false, 2), (true, -1)] {
             assert!(

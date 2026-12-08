@@ -51,6 +51,7 @@ fly = { path = "../../../ui/fly" }
 fly-browser = { path = "../../../ui/fly/browser" }
 fly-ui = { path = "../../../ui/fly/ui" }
 rustok-ui-core.workspace = true
+rustok-ui-leptos.workspace = true
 leptos.workspace = true
 rustok-auth-ui.workspace = true
 rustok-graphql.workspace = true

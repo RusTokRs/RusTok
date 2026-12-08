@@ -1884,12 +1884,20 @@ export type AppMessageKey =
   | 'register.title'
   | 'register-verifyConfirm'
   | 'register.verifyConfirm'
+  | 'register-verifyConfirmationUnconfirmed'
+  | 'register.verifyConfirmationUnconfirmed'
   | 'register-verifyConfirmed'
   | 'register.verifyConfirmed'
   | 'register-verifyLabel'
   | 'register.verifyLabel'
+  | 'register-verifyRateLimited'
+  | 'register.verifyRateLimited'
+  | 'register-verifyRejected'
+  | 'register.verifyRejected'
   | 'register-verifyRequired'
   | 'register.verifyRequired'
+  | 'register-verifyResendFailed'
+  | 'register.verifyResendFailed'
   | 'register-verifySent'
   | 'register.verifySent'
   | 'register-verifySubmit'
@@ -1906,12 +1914,16 @@ export type AppMessageKey =
   | 'register.verifyTokenPreview'
   | 'register-verifyTokenRequired'
   | 'register.verifyTokenRequired'
+  | 'register-verifyTokenUnusable'
+  | 'register.verifyTokenUnusable'
   | 'reset-badge'
   | 'reset.badge'
   | 'reset-confirmationUnconfirmed'
   | 'reset.confirmationUnconfirmed'
   | 'reset-confirmPasswordLabel'
   | 'reset.confirmPasswordLabel'
+  | 'reset-confirmRejected'
+  | 'reset.confirmRejected'
   | 'reset-emailLabel'
   | 'reset.emailLabel'
   | 'reset-errorRequired'
@@ -1932,8 +1944,16 @@ export type AppMessageKey =
   | 'reset.newPasswordLabel'
   | 'reset-passwordMismatch'
   | 'reset.passwordMismatch'
+  | 'reset-rateLimited'
+  | 'reset.rateLimited'
   | 'reset-registerLink'
   | 'reset.registerLink'
+  | 'reset-rejectedInput'
+  | 'reset.rejectedInput'
+  | 'reset-requestAccepted'
+  | 'reset.requestAccepted'
+  | 'reset-requestFailed'
+  | 'reset.requestFailed'
   | 'reset-requestNewLink'
   | 'reset.requestNewLink'
   | 'reset-requestSent'
@@ -1960,6 +1980,8 @@ export type AppMessageKey =
   | 'reset.tokenSubtitle'
   | 'reset-tokenTitle'
   | 'reset.tokenTitle'
+  | 'reset-tokenUnusable'
+  | 'reset.tokenUnusable'
   | 'reset-updated'
   | 'reset.updated'
   | 'richText-apply_link'
@@ -2050,6 +2072,8 @@ export type AppMessageKey =
   | 'security.passwordTitle'
   | 'security-passwordUpdated'
   | 'security.passwordUpdated'
+  | 'security-passwordUpdating'
+  | 'security.passwordUpdating'
   | 'security-session-active'
   | 'security.session.active'
   | 'security-session-idle'
@@ -2062,12 +2086,36 @@ export type AppMessageKey =
   | 'security.session.lastActiveWeek'
   | 'security-session-lastActiveYesterday'
   | 'security.session.lastActiveYesterday'
+  | 'security-sessionCreatedUtc'
+  | 'security.sessionCreatedUtc'
+  | 'security-sessionCurrent'
+  | 'security.sessionCurrent'
+  | 'security-sessionExpiresUtc'
+  | 'security.sessionExpiresUtc'
   | 'security-sessionIp'
   | 'security.sessionIp'
+  | 'security-sessionLabel'
+  | 'security.sessionLabel'
+  | 'security-sessionNotRecorded'
+  | 'security.sessionNotRecorded'
+  | 'security-sessionRefreshedUtc'
+  | 'security.sessionRefreshedUtc'
+  | 'security-sessionReportedClient'
+  | 'security.sessionReportedClient'
+  | 'security-sessionRevoke'
+  | 'security.sessionRevoke'
+  | 'security-sessionRevoking'
+  | 'security.sessionRevoking'
+  | 'security-sessionsFirst'
+  | 'security.sessionsFirst'
+  | 'security-sessionsNext'
+  | 'security.sessionsNext'
   | 'security-sessionsSubtitle'
   | 'security.sessionsSubtitle'
   | 'security-sessionsTitle'
   | 'security.sessionsTitle'
+  | 'security-sessionTimeUnavailable'
+  | 'security.sessionTimeUnavailable'
   | 'security-signOutAll'
   | 'security.signOutAll'
   | 'security-subtitle'
@@ -4672,12 +4720,20 @@ export interface AppMessageArgs {
   'register.title'?: Record<string, never>;
   'register-verifyConfirm'?: Record<string, never>;
   'register.verifyConfirm'?: Record<string, never>;
+  'register-verifyConfirmationUnconfirmed'?: Record<string, never>;
+  'register.verifyConfirmationUnconfirmed'?: Record<string, never>;
   'register-verifyConfirmed'?: Record<string, never>;
   'register.verifyConfirmed'?: Record<string, never>;
   'register-verifyLabel'?: Record<string, never>;
   'register.verifyLabel'?: Record<string, never>;
+  'register-verifyRateLimited'?: Record<string, never>;
+  'register.verifyRateLimited'?: Record<string, never>;
+  'register-verifyRejected'?: Record<string, never>;
+  'register.verifyRejected'?: Record<string, never>;
   'register-verifyRequired'?: Record<string, never>;
   'register.verifyRequired'?: Record<string, never>;
+  'register-verifyResendFailed'?: Record<string, never>;
+  'register.verifyResendFailed'?: Record<string, never>;
   'register-verifySent'?: Record<string, never>;
   'register.verifySent'?: Record<string, never>;
   'register-verifySubmit'?: Record<string, never>;
@@ -4694,12 +4750,16 @@ export interface AppMessageArgs {
   'register.verifyTokenPreview'?: Record<string, never>;
   'register-verifyTokenRequired'?: Record<string, never>;
   'register.verifyTokenRequired'?: Record<string, never>;
+  'register-verifyTokenUnusable'?: Record<string, never>;
+  'register.verifyTokenUnusable'?: Record<string, never>;
   'reset-badge'?: Record<string, never>;
   'reset.badge'?: Record<string, never>;
   'reset-confirmationUnconfirmed'?: Record<string, never>;
   'reset.confirmationUnconfirmed'?: Record<string, never>;
   'reset-confirmPasswordLabel'?: Record<string, never>;
   'reset.confirmPasswordLabel'?: Record<string, never>;
+  'reset-confirmRejected'?: Record<string, never>;
+  'reset.confirmRejected'?: Record<string, never>;
   'reset-emailLabel'?: Record<string, never>;
   'reset.emailLabel'?: Record<string, never>;
   'reset-errorRequired'?: Record<string, never>;
@@ -4720,8 +4780,16 @@ export interface AppMessageArgs {
   'reset.newPasswordLabel'?: Record<string, never>;
   'reset-passwordMismatch'?: Record<string, never>;
   'reset.passwordMismatch'?: Record<string, never>;
+  'reset-rateLimited'?: Record<string, never>;
+  'reset.rateLimited'?: Record<string, never>;
   'reset-registerLink'?: Record<string, never>;
   'reset.registerLink'?: Record<string, never>;
+  'reset-rejectedInput'?: Record<string, never>;
+  'reset.rejectedInput'?: Record<string, never>;
+  'reset-requestAccepted'?: Record<string, never>;
+  'reset.requestAccepted'?: Record<string, never>;
+  'reset-requestFailed'?: Record<string, never>;
+  'reset.requestFailed'?: Record<string, never>;
   'reset-requestNewLink'?: Record<string, never>;
   'reset.requestNewLink'?: Record<string, never>;
   'reset-requestSent'?: Record<string, never>;
@@ -4748,6 +4816,8 @@ export interface AppMessageArgs {
   'reset.tokenSubtitle'?: Record<string, never>;
   'reset-tokenTitle'?: Record<string, never>;
   'reset.tokenTitle'?: Record<string, never>;
+  'reset-tokenUnusable'?: Record<string, never>;
+  'reset.tokenUnusable'?: Record<string, never>;
   'reset-updated'?: Record<string, never>;
   'reset.updated'?: Record<string, never>;
   'richText-apply_link'?: Record<string, never>;
@@ -4838,6 +4908,8 @@ export interface AppMessageArgs {
   'security.passwordTitle'?: Record<string, never>;
   'security-passwordUpdated'?: Record<string, never>;
   'security.passwordUpdated'?: Record<string, never>;
+  'security-passwordUpdating'?: Record<string, never>;
+  'security.passwordUpdating'?: Record<string, never>;
   'security-session-active'?: Record<string, never>;
   'security.session.active'?: Record<string, never>;
   'security-session-idle'?: Record<string, never>;
@@ -4850,12 +4922,36 @@ export interface AppMessageArgs {
   'security.session.lastActiveWeek'?: Record<string, never>;
   'security-session-lastActiveYesterday'?: Record<string, never>;
   'security.session.lastActiveYesterday'?: Record<string, never>;
+  'security-sessionCreatedUtc'?: Record<string, never>;
+  'security.sessionCreatedUtc'?: Record<string, never>;
+  'security-sessionCurrent'?: Record<string, never>;
+  'security.sessionCurrent'?: Record<string, never>;
+  'security-sessionExpiresUtc'?: Record<string, never>;
+  'security.sessionExpiresUtc'?: Record<string, never>;
   'security-sessionIp'?: Record<string, never>;
   'security.sessionIp'?: Record<string, never>;
+  'security-sessionLabel'?: Record<string, never>;
+  'security.sessionLabel'?: Record<string, never>;
+  'security-sessionNotRecorded'?: Record<string, never>;
+  'security.sessionNotRecorded'?: Record<string, never>;
+  'security-sessionRefreshedUtc'?: Record<string, never>;
+  'security.sessionRefreshedUtc'?: Record<string, never>;
+  'security-sessionReportedClient'?: Record<string, never>;
+  'security.sessionReportedClient'?: Record<string, never>;
+  'security-sessionRevoke'?: Record<string, never>;
+  'security.sessionRevoke'?: Record<string, never>;
+  'security-sessionRevoking'?: Record<string, never>;
+  'security.sessionRevoking'?: Record<string, never>;
+  'security-sessionsFirst'?: Record<string, never>;
+  'security.sessionsFirst'?: Record<string, never>;
+  'security-sessionsNext'?: Record<string, never>;
+  'security.sessionsNext'?: Record<string, never>;
   'security-sessionsSubtitle'?: Record<string, never>;
   'security.sessionsSubtitle'?: Record<string, never>;
   'security-sessionsTitle'?: Record<string, never>;
   'security.sessionsTitle'?: Record<string, never>;
+  'security-sessionTimeUnavailable'?: Record<string, never>;
+  'security.sessionTimeUnavailable'?: Record<string, never>;
   'security-signOutAll'?: Record<string, never>;
   'security.signOutAll'?: Record<string, never>;
   'security-subtitle'?: Record<string, never>;
@@ -7461,12 +7557,20 @@ export interface AppMessages {
   'register.title': Record<string, never>;
   'register-verifyConfirm': Record<string, never>;
   'register.verifyConfirm': Record<string, never>;
+  'register-verifyConfirmationUnconfirmed': Record<string, never>;
+  'register.verifyConfirmationUnconfirmed': Record<string, never>;
   'register-verifyConfirmed': Record<string, never>;
   'register.verifyConfirmed': Record<string, never>;
   'register-verifyLabel': Record<string, never>;
   'register.verifyLabel': Record<string, never>;
+  'register-verifyRateLimited': Record<string, never>;
+  'register.verifyRateLimited': Record<string, never>;
+  'register-verifyRejected': Record<string, never>;
+  'register.verifyRejected': Record<string, never>;
   'register-verifyRequired': Record<string, never>;
   'register.verifyRequired': Record<string, never>;
+  'register-verifyResendFailed': Record<string, never>;
+  'register.verifyResendFailed': Record<string, never>;
   'register-verifySent': Record<string, never>;
   'register.verifySent': Record<string, never>;
   'register-verifySubmit': Record<string, never>;
@@ -7483,12 +7587,16 @@ export interface AppMessages {
   'register.verifyTokenPreview': Record<string, never>;
   'register-verifyTokenRequired': Record<string, never>;
   'register.verifyTokenRequired': Record<string, never>;
+  'register-verifyTokenUnusable': Record<string, never>;
+  'register.verifyTokenUnusable': Record<string, never>;
   'reset-badge': Record<string, never>;
   'reset.badge': Record<string, never>;
   'reset-confirmationUnconfirmed': Record<string, never>;
   'reset.confirmationUnconfirmed': Record<string, never>;
   'reset-confirmPasswordLabel': Record<string, never>;
   'reset.confirmPasswordLabel': Record<string, never>;
+  'reset-confirmRejected': Record<string, never>;
+  'reset.confirmRejected': Record<string, never>;
   'reset-emailLabel': Record<string, never>;
   'reset.emailLabel': Record<string, never>;
   'reset-errorRequired': Record<string, never>;
@@ -7509,8 +7617,16 @@ export interface AppMessages {
   'reset.newPasswordLabel': Record<string, never>;
   'reset-passwordMismatch': Record<string, never>;
   'reset.passwordMismatch': Record<string, never>;
+  'reset-rateLimited': Record<string, never>;
+  'reset.rateLimited': Record<string, never>;
   'reset-registerLink': Record<string, never>;
   'reset.registerLink': Record<string, never>;
+  'reset-rejectedInput': Record<string, never>;
+  'reset.rejectedInput': Record<string, never>;
+  'reset-requestAccepted': Record<string, never>;
+  'reset.requestAccepted': Record<string, never>;
+  'reset-requestFailed': Record<string, never>;
+  'reset.requestFailed': Record<string, never>;
   'reset-requestNewLink': Record<string, never>;
   'reset.requestNewLink': Record<string, never>;
   'reset-requestSent': Record<string, never>;
@@ -7537,6 +7653,8 @@ export interface AppMessages {
   'reset.tokenSubtitle': Record<string, never>;
   'reset-tokenTitle': Record<string, never>;
   'reset.tokenTitle': Record<string, never>;
+  'reset-tokenUnusable': Record<string, never>;
+  'reset.tokenUnusable': Record<string, never>;
   'reset-updated': Record<string, never>;
   'reset.updated': Record<string, never>;
   'richText-apply_link': Record<string, never>;
@@ -7627,6 +7745,8 @@ export interface AppMessages {
   'security.passwordTitle': Record<string, never>;
   'security-passwordUpdated': Record<string, never>;
   'security.passwordUpdated': Record<string, never>;
+  'security-passwordUpdating': Record<string, never>;
+  'security.passwordUpdating': Record<string, never>;
   'security-session-active': Record<string, never>;
   'security.session.active': Record<string, never>;
   'security-session-idle': Record<string, never>;
@@ -7639,12 +7759,36 @@ export interface AppMessages {
   'security.session.lastActiveWeek': Record<string, never>;
   'security-session-lastActiveYesterday': Record<string, never>;
   'security.session.lastActiveYesterday': Record<string, never>;
+  'security-sessionCreatedUtc': Record<string, never>;
+  'security.sessionCreatedUtc': Record<string, never>;
+  'security-sessionCurrent': Record<string, never>;
+  'security.sessionCurrent': Record<string, never>;
+  'security-sessionExpiresUtc': Record<string, never>;
+  'security.sessionExpiresUtc': Record<string, never>;
   'security-sessionIp': Record<string, never>;
   'security.sessionIp': Record<string, never>;
+  'security-sessionLabel': Record<string, never>;
+  'security.sessionLabel': Record<string, never>;
+  'security-sessionNotRecorded': Record<string, never>;
+  'security.sessionNotRecorded': Record<string, never>;
+  'security-sessionRefreshedUtc': Record<string, never>;
+  'security.sessionRefreshedUtc': Record<string, never>;
+  'security-sessionReportedClient': Record<string, never>;
+  'security.sessionReportedClient': Record<string, never>;
+  'security-sessionRevoke': Record<string, never>;
+  'security.sessionRevoke': Record<string, never>;
+  'security-sessionRevoking': Record<string, never>;
+  'security.sessionRevoking': Record<string, never>;
+  'security-sessionsFirst': Record<string, never>;
+  'security.sessionsFirst': Record<string, never>;
+  'security-sessionsNext': Record<string, never>;
+  'security.sessionsNext': Record<string, never>;
   'security-sessionsSubtitle': Record<string, never>;
   'security.sessionsSubtitle': Record<string, never>;
   'security-sessionsTitle': Record<string, never>;
   'security.sessionsTitle': Record<string, never>;
+  'security-sessionTimeUnavailable': Record<string, never>;
+  'security.sessionTimeUnavailable': Record<string, never>;
   'security-signOutAll': Record<string, never>;
   'security.signOutAll': Record<string, never>;
   'security-subtitle': Record<string, never>;

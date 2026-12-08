@@ -6,12 +6,14 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { toast } from 'sonner';
 
 import {
+  AuthConfirmationRejectedError,
   confirmEmailVerification,
   requestEmailVerification
 } from '@/shared/api/auth-lifecycle';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
+import { clearFinishedConfirmationLink } from './confirmation-link';
 
 interface VerifyEmailViewProps {
   initialTenantSlug?: string;
@@ -28,14 +30,17 @@ export default function VerifyEmailView({
     searchParams.get('tenant') ?? initialTenantSlug
   );
   const [email, setEmail] = useState(searchParams.get('email') ?? initialEmail);
-  const [token, setToken] = useState(searchParams.get('token') ?? '');
+  const [initialToken] = useState(searchParams.get('token') ?? '');
+  const [token, setToken] = useState(initialToken);
   const [isLoading, setIsLoading] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  type Outcome = 'confirmed' | 'unusable-token' | 'unconfirmed';
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const completed = useRef<Outcome | null>(null);
   const busy = useRef(false);
 
   const onResend = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy.current || confirmed) return;
+    if (busy.current || completed.current === 'confirmed') return;
     if (!tenantSlug.trim() || !email.trim()) {
       toast.error(t('verifyRequired'));
       return;
@@ -46,8 +51,8 @@ export default function VerifyEmailView({
     try {
       await requestEmailVerification(tenantSlug.trim(), email.trim());
       toast.success(t('verifySent'));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('verifySent'));
+    } catch {
+      toast.error(t('verifyResendFailed'));
     } finally {
       busy.current = false;
       setIsLoading(false);
@@ -56,7 +61,7 @@ export default function VerifyEmailView({
 
   const onConfirm = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy.current || confirmed) return;
+    if (busy.current || completed.current) return;
     if (!tenantSlug.trim() || !token.trim()) {
       toast.error(t('verifyTokenRequired'));
       return;
@@ -64,24 +69,34 @@ export default function VerifyEmailView({
 
     busy.current = true;
     setIsLoading(true);
+    const originalPath = window.location.pathname;
+    let result: Outcome;
     try {
       await confirmEmailVerification(tenantSlug.trim(), token.trim());
+      result = 'confirmed';
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t('verifyTokenInvalid')
-      );
-      return;
+      if (error instanceof AuthConfirmationRejectedError) {
+        if (error.reason === 'unusable-token') {
+          result = 'unusable-token';
+        } else {
+          toast.error(
+            t(error.reason === 'rate-limited' ? 'verifyRateLimited' : 'verifyRejected')
+          );
+          busy.current = false;
+          return;
+        }
+      } else {
+        result = 'unconfirmed';
+      }
     } finally {
-      busy.current = false;
       setIsLoading(false);
     }
 
-    setConfirmed(true);
+    completed.current = result;
+    setOutcome(result);
     setToken('');
-    const url = new URL(window.location.href);
-    url.searchParams.delete('token');
-    url.searchParams.delete('email');
-    window.history.replaceState(null, '', url.pathname + url.search);
+    clearFinishedConfirmationLink(originalPath, initialToken);
+    busy.current = false;
   };
 
   return (
@@ -89,9 +104,15 @@ export default function VerifyEmailView({
       <section className='w-full max-w-md space-y-6 rounded-xl border bg-card p-8 shadow-sm'>
         <div className='space-y-2'>
           <h1 className='text-2xl font-semibold'>{t('verifyTitle')}</h1>
-          {confirmed ? (
-            <p role='status' className='text-sm'>
-              {t('verifyConfirmed')}
+          {outcome ? (
+            <p role={outcome === 'confirmed' ? 'status' : 'alert'} className='text-sm'>
+              {t(
+                outcome === 'confirmed'
+                  ? 'verifyConfirmed'
+                  : outcome === 'unusable-token'
+                    ? 'verifyTokenUnusable'
+                    : 'verifyConfirmationUnconfirmed'
+              )}
             </p>
           ) : (
             <p className='text-sm text-muted-foreground'>
@@ -100,7 +121,7 @@ export default function VerifyEmailView({
           )}
         </div>
 
-        {!confirmed && (
+        {outcome !== 'confirmed' && (
           <>
             <form onSubmit={onResend} className='space-y-4'>
               <div className='space-y-2'>
@@ -134,7 +155,8 @@ export default function VerifyEmailView({
               </Button>
             </form>
 
-            <div className='border-t pt-5'>
+            {!outcome && (
+              <div className='border-t pt-5'>
               <form onSubmit={onConfirm} className='space-y-4'>
                 <div className='space-y-2'>
                   <Label htmlFor='verification-token'>
@@ -153,13 +175,15 @@ export default function VerifyEmailView({
                   {isLoading ? t('verifyConfirm') + '...' : t('verifyConfirm')}
                 </Button>
               </form>
-            </div>
+              </div>
+            )}
           </>
         )}
 
         <div className='text-center text-sm'>
           <a
             href='/auth/sign-in'
+            rel='noreferrer'
             className='text-primary underline underline-offset-4'
           >
             {t('loginLink')}

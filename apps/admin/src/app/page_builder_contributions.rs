@@ -13,6 +13,7 @@ use std::collections::HashSet;
 #[cfg(feature = "ssr")]
 use std::str::FromStr;
 use std::sync::Arc;
+#[cfg(feature = "ui-blog")]
 mod blog;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -263,6 +264,7 @@ fn required_contribution_permissions(enabled_modules: &HashSet<String>) -> Vec<S
     if enabled_modules.contains("forum") {
         permissions.extend(rustok_forum_admin::forum_contribution_manifest().required_permissions);
     }
+    #[cfg(feature = "ui-blog")]
     if enabled_modules.contains("blog") {
         permissions.extend(rustok_blog_admin::blog_contribution_manifest().required_permissions);
     }
@@ -307,6 +309,7 @@ fn ResolvedPageBuilderContributionScope(
             .with_property_port(Arc::new(ForumPageBuilderPropertyPort)),
         );
     }
+    #[cfg(feature = "ui-blog")]
     if enabled_modules.contains("blog") {
         extensions.push(blog::extension(rustok_auth_ui::ui::leptos::use_auth()));
     }

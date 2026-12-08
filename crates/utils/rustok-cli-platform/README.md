@@ -26,3 +26,7 @@ of a domain module and do not belong in the terminal runner.
 - Is consumed by `rustok-cli` only through the selected registry.
 
 See [docs](docs/README.md) and [CRATE_API.md](CRATE_API.md).
+
+For a completed Blog composition candidate, `core rebuild --handoff --build_id <uuid>`
+reads its bound base, target, and request hashes without rebuilding. The output
+is a build-input handoff, not proof of a release or activation.

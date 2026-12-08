@@ -4,8 +4,10 @@ import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import {
+  confirmEmailVerification,
   confirmPasswordReset,
-  PasswordResetUnconfirmedError
+  AuthConfirmationRejectedError,
+  AuthConfirmationUnconfirmedError
 } from '../../../../shared/api/auth-lifecycle.ts';
 import { isSameOriginRequest } from '../../../../shared/api/auth-session.ts';
 
@@ -31,7 +33,7 @@ function lifecyclePost(fetch) {
   );
 }
 
-async function confirm(ownerResponse) {
+async function confirm(ownerResponse, operation = 'reset') {
   const calls = [];
   const post = lifecyclePost(async (url, init) => {
     calls.push({ url, headers: new Headers(init.headers) });
@@ -52,7 +54,11 @@ async function confirm(ownerResponse) {
   };
   let error;
   try {
-    await confirmPasswordReset('demo', 'synthetic-token', 'synthetic-password');
+    if (operation === 'verify') {
+      await confirmEmailVerification('demo', 'synthetic-token');
+    } else {
+      await confirmPasswordReset('demo', 'synthetic-token', 'synthetic-password');
+    }
   } catch (caught) {
     error = caught;
   } finally {
@@ -60,7 +66,7 @@ async function confirm(ownerResponse) {
   }
 
   assert.equal(calls.length, 1, 'not automatically replayed');
-  assert.equal(calls[0].url, api + '/api/auth/reset/confirm');
+  assert.equal(calls[0].url, api + '/api/auth/' + operation + '/confirm');
   assert.equal(calls[0].headers.get('cookie'), null);
   assert.equal(gateway.headers.get('cache-control'), 'no-store');
   assert.deepEqual(gateway.headers.getSetCookie(), []);
@@ -96,7 +102,7 @@ test('lost, partial or malformed reset acknowledgements remain unconfirmed', asy
   for (const [response, status] of cases) {
     const { gateway, error } = await confirm(response);
     assert.equal(gateway.status, status);
-    assert.ok(error instanceof PasswordResetUnconfirmedError);
+    assert.ok(error instanceof AuthConfirmationUnconfirmedError);
     assert.deepEqual(await gateway.json(), {
       status: 'unconfirmed',
       code: 'PASSWORD_RESET_UNCONFIRMED'
@@ -110,7 +116,7 @@ test('a definitive reset rejection remains distinct from an unconfirmed outcome'
   );
   assert.equal(gateway.status, 401);
   assert.ok(error instanceof Error);
-  assert.ok(!(error instanceof PasswordResetUnconfirmedError));
+  assert.ok(!(error instanceof AuthConfirmationUnconfirmedError));
   assert.deepEqual(await gateway.json(), {
     status: 'rejected',
     code: 'TOKEN_REJECTED'
@@ -127,7 +133,7 @@ test('a browser transport failure cannot confirm or replay the reset', async () 
   try {
     await assert.rejects(
       confirmPasswordReset('demo', 'synthetic-token', 'synthetic-password'),
-      PasswordResetUnconfirmedError
+      AuthConfirmationUnconfirmedError
     );
     assert.equal(sends, 1);
   } finally {
@@ -162,5 +168,39 @@ test('public lifecycle operations require an exact HTTP 200 acknowledgement', as
           : { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' }
       );
     }
+  }
+});
+
+
+test('password reset exposes terminal token rejection and retryable rate limits separately', async () => {
+  for (const [status, reason] of [[401, 'unusable-token'], [429, 'rate-limited']]) {
+    const { error } = await confirm(() => Response.json({}, { status }));
+    assert.ok(error instanceof AuthConfirmationRejectedError);
+    assert.equal(error.reason, reason);
+  }
+});
+
+
+test('verification confirms only an exact owner acknowledgement', async () => {
+  const ok = await confirm(() => Response.json({ status: 'ok' }), 'verify');
+  assert.equal(ok.error, undefined);
+  const rejected = await confirm(() => new Response(null, { status: 401 }), 'verify');
+  assert.ok(rejected.error instanceof AuthConfirmationRejectedError);
+  assert.equal(rejected.error.reason, 'unusable-token');
+
+  for (const owner of [
+    () => new Response(null, { status: 202 }),
+    () => new Response(null, { status: 408 }),
+    () => new Response(null, { status: 499 }),
+    () => new Response(null, { status: 503 }),
+    () => Response.json({ status: 'pending' }),
+    () => { throw new Error('connection lost'); }
+  ]) {
+    const { gateway, error } = await confirm(owner, 'verify');
+    assert.ok(error instanceof AuthConfirmationUnconfirmedError);
+    assert.deepEqual(await gateway.json(), {
+      status: 'unconfirmed',
+      code: 'EMAIL_VERIFICATION_UNCONFIRMED'
+    });
   }
 });

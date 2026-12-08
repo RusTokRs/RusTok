@@ -6,7 +6,8 @@ use rustok_outbox::SysEventsMigration;
 use rustok_server::modules::{ManifestDiff, ManifestModuleSpec, ModulesManifest};
 use rustok_server::services::platform_composition::{
     PlatformCompositionBuildCommand, PlatformCompositionBuildError,
-    PlatformCompositionBuildService, PlatformCompositionService,
+    PlatformCompositionBuildService, PlatformCompositionModuleChange,
+    PlatformCompositionModuleMutation, PlatformCompositionService,
 };
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -14,6 +15,13 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 async fn setup_db(include_builds: bool) -> DatabaseConnection {
+    setup_db_with_manifest(include_builds, &ModulesManifest::default()).await
+}
+
+async fn setup_db_with_manifest(
+    include_builds: bool,
+    manifest: &ModulesManifest,
+) -> DatabaseConnection {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("db connect");
@@ -35,7 +43,7 @@ async fn setup_db(include_builds: bool) -> DatabaseConnection {
     .await
     .expect("create platform_state");
 
-    let snapshot = PlatformCompositionService::manifest_snapshot_json(&ModulesManifest::default())
+    let snapshot = PlatformCompositionService::manifest_snapshot_json(manifest)
         .expect("encode the composition fixture");
     ModuleControlPlane::new(db.clone())
         .composition()
@@ -311,6 +319,100 @@ async fn manifest_validation_error_does_not_update_state_or_enqueue_build() {
 
     assert_snapshot_unchanged(&db, &seeded, "manifest validation failure (build path)").await;
     assert_no_builds_enqueued(&db, "manifest validation failure (build path)").await;
+}
+
+#[tokio::test]
+async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_serving_snapshot() {
+    for currently_installed in [false, true] {
+        let mut manifest: ModulesManifest =
+            toml::from_str(include_str!("../../../modules.toml")).unwrap();
+        if !currently_installed {
+            manifest.modules.remove("blog").unwrap();
+            manifest
+                .settings
+                .default_enabled
+                .retain(|slug| slug != "blog");
+        }
+        let db = setup_db_with_manifest(true, &manifest).await;
+        let base = PlatformCompositionService::active_snapshot(&db)
+            .await
+            .unwrap();
+        let change = if currently_installed {
+            PlatformCompositionModuleChange::Uninstall {
+                module_slug: "blog".into(),
+            }
+        } else {
+            PlatformCompositionModuleChange::Install {
+                module_slug: "blog".into(),
+                version: "0.1.0".into(),
+            }
+        };
+        let request = PlatformCompositionModuleMutation {
+            context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+            expected_revision: base.revision,
+            change,
+        };
+        let registry = ModuleRegistry::new();
+        let enqueue = || {
+            PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+                &db,
+                Arc::new(NoopBuildEventPublisher),
+                &registry,
+                request.clone(),
+            )
+        };
+        let outcome = enqueue().await.unwrap();
+        assert_eq!(
+            outcome.build.manifest_ref,
+            format!("platform_candidate:{}", base.revision)
+        );
+        assert_eq!(outcome.build.manifest_revision, base.revision);
+        assert_eq!(
+            outcome.snapshot.manifest.modules.contains_key("blog"),
+            !currently_installed
+        );
+        let plan = rustok_build::parse_execution_plan(
+            outcome.build.id,
+            outcome.build.modules_delta.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.cargo_features
+                .iter()
+                .any(|feature| feature == "mod-blog"),
+            !currently_installed
+        );
+        let binding = &outcome.build.modules_delta.as_ref().unwrap()["candidate_binding"];
+        assert_eq!(binding["base_revision"], base.revision);
+        assert_eq!(binding["base_manifest_hash"], base.manifest_hash);
+        assert_eq!(
+            binding["target_manifest_hash"],
+            outcome.snapshot.manifest_hash
+        );
+        let replay = enqueue().await.unwrap();
+        assert!(replay.replayed);
+        assert_eq!(outcome.build.id, replay.build.id);
+        let builds = rustok_build::BuildService::with_event_publisher(
+            db.clone(),
+            Arc::new(NoopBuildEventPublisher),
+        );
+        builds
+            .claim_queued_build(outcome.build.id)
+            .await
+            .unwrap()
+            .unwrap();
+        builds
+            .update_build_status(
+                outcome.build.id,
+                rustok_build::build::BuildStatus::Success,
+                Some(rustok_build::build::BuildStage::Complete),
+                Some(100),
+            )
+            .await
+            .unwrap();
+        assert_snapshot_unchanged(&db, &base, "successful compilation cannot activate itself")
+            .await;
+    }
 }
 
 #[tokio::test]

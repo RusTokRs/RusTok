@@ -50,7 +50,7 @@ pub(crate) mod projection_invalidation;
 mod public_discovery;
 mod quote_command;
 mod rbac;
-pub(crate) use rbac::DeleteSnapshotReason;
+pub(crate) use rbac::{DeleteSnapshotReason, enforce_scope};
 mod read_model_owner;
 pub mod read_model {
     pub use super::read_model_owner::ForumReadModelService;

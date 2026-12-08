@@ -139,6 +139,7 @@ impl BuildExecutionService {
         dry_run: bool,
     ) -> anyhow::Result<BuildExecutionReport> {
         let plan = parse_execution_plan(build.id, build.modules_delta.as_ref())?;
+        let candidate_binding = crate::candidate::validated_candidate(&build, &plan)?;
         let manifest_path = build_manifest_snapshot_path(build.id);
         let server_spec =
             BuildCommandSpec::from_server_plan(&plan, &self.workspace_root, manifest_path.clone());
@@ -175,6 +176,9 @@ impl BuildExecutionService {
             ));
         }
 
+        // A per-build database claim is not a workspace lease. Cargo and Trunk
+        // write shared output paths here; hold the OS lock across all steps.
+        let _workspace_lock = lock_build_workspace(&self.workspace_root)?;
         self.build_service
             .update_build_status(
                 build.id,
@@ -185,13 +189,8 @@ impl BuildExecutionService {
             .await?;
         materialize_manifest_snapshot(build.id, &build.manifest_snapshot, &manifest_path).await?;
 
-        let mut specs = vec![("server", server_spec.clone())];
-        if let Some(spec) = admin_spec.clone() {
-            specs.push(("admin", spec));
-        }
-        if let Some(spec) = storefront_spec.clone() {
-            specs.push(("storefront", spec));
-        }
+        let specs =
+            ordered_build_steps(&server_spec, admin_spec.as_ref(), storefront_spec.as_ref());
         let total_steps = specs.len().max(1);
         for (index, (label, spec)) in specs.iter().enumerate() {
             let progress = 15 + (((index + 1) * 75) / total_steps) as i32;
@@ -218,14 +217,49 @@ impl BuildExecutionService {
                 Some(100),
             )
             .await?;
-        Ok(report_for(
+        let mut report = report_for(
             build.id,
             "success",
             &server_spec,
             admin_spec.as_ref(),
             storefront_spec.as_ref(),
-        ))
+        );
+        report.candidate_handoff = candidate_binding
+            .map(|binding| crate::candidate::handoff(build.id, build.manifest_hash, binding));
+        Ok(report)
     }
+}
+
+fn ordered_build_steps<'a>(
+    server: &'a BuildCommandSpec,
+    admin: Option<&'a BuildCommandSpec>,
+    storefront: Option<&'a BuildCommandSpec>,
+) -> Vec<(&'static str, &'a BuildCommandSpec)> {
+    // rust-embed captures apps/admin/dist while compiling the server.
+    [
+        ("admin", admin),
+        ("server", Some(server)),
+        ("storefront", storefront),
+    ]
+    .into_iter()
+    .filter_map(|(label, spec)| spec.map(|spec| (label, spec)))
+    .collect()
+}
+
+fn lock_build_workspace(workspace_root: &Path) -> anyhow::Result<std::fs::File> {
+    let root = std::fs::canonicalize(workspace_root).context("build workspace does not exist")?;
+    let target = root.join("target");
+    std::fs::create_dir_all(&target).context("failed to prepare build workspace lock directory")?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(target.join(".rustok-build-execution.lock"))
+        .context("failed to open build workspace lock")?;
+    file.try_lock()
+        .context("build workspace lock is unavailable")?;
+    Ok(file)
 }
 
 fn report_for(
@@ -241,6 +275,7 @@ fn report_for(
         cargo_command: server.render(),
         admin_command: admin.map(BuildCommandSpec::render),
         storefront_command: storefront.map(BuildCommandSpec::render),
+        candidate_handoff: None,
     }
 }
 
@@ -337,6 +372,7 @@ mod tests {
                 cargo_package: "rustok-server".to_string(),
                 cargo_profile: "release".to_string(),
                 cargo_target: None,
+                cargo_no_default_features: false,
                 cargo_features: vec![],
                 cargo_command: "cargo build -p rustok-server --release".to_string(),
                 admin_build: None,
@@ -349,6 +385,44 @@ mod tests {
             .insert(db)
             .await
             .expect("insert build")
+    }
+
+    #[test]
+    fn admin_assets_are_built_before_the_server_that_embeds_them() {
+        let plan = BuildExecutionPlan {
+            runtime_mode: BuildRuntimeMode::Full,
+            cargo_package: "rustok-server".to_owned(),
+            cargo_profile: "release".to_owned(),
+            cargo_target: None,
+            cargo_no_default_features: false,
+            cargo_features: vec![],
+            cargo_command: String::new(),
+            admin_build: None,
+            storefront_build: None,
+        };
+        let spec = crate::BuildCommandSpec::from_server_plan(
+            &plan,
+            std::path::Path::new("."),
+            std::path::PathBuf::from("modules.toml"),
+        );
+        let labels: Vec<_> = super::ordered_build_steps(&spec, Some(&spec), Some(&spec))
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        assert_eq!(labels, ["admin", "server", "storefront"]);
+        assert_eq!(super::ordered_build_steps(&spec, None, None).len(), 1);
+    }
+
+    #[test]
+    fn build_workspace_lock_is_exclusive_until_the_owner_drops_it() {
+        let workspace =
+            std::env::temp_dir().join(format!("rustok-workspace-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&workspace).unwrap();
+        let first = super::lock_build_workspace(&workspace).unwrap();
+        assert!(super::lock_build_workspace(&workspace).is_err());
+        drop(first);
+        assert!(super::lock_build_workspace(&workspace).is_ok());
+        std::fs::remove_dir_all(workspace).unwrap();
     }
 
     #[tokio::test]
@@ -636,23 +710,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn command_spawn_failure_after_claim_is_recorded() {
+    async fn missing_workspace_after_claim_is_recorded_without_creating_it() {
         let db = database().await;
         let build = queued_build(&db, true).await;
         let publisher = Arc::new(CountingPublisher::default());
         let missing_workspace =
             std::env::temp_dir().join(format!("rustok-missing-workspace-{}", build.id));
         assert!(!missing_workspace.exists());
-        let executor = BuildExecutionService::new(db.clone(), publisher.clone(), missing_workspace);
-        let outcome = executor.execute_build(build.id, false).await;
-        let manifest_path = crate::build_manifest_snapshot_path(build.id);
-        if let Some(parent) = manifest_path.parent() {
-            tokio::fs::remove_dir_all(parent)
-                .await
-                .expect("remove test manifest");
-        }
-        let error = outcome.expect_err("missing workspace must fail");
-        assert!(format!("{error:#}").contains("failed to execute server build command"));
+        let executor =
+            BuildExecutionService::new(db.clone(), publisher.clone(), missing_workspace.clone());
+        let error = executor.execute_build(build.id, false).await.unwrap_err();
+        assert!(format!("{error:#}").contains("build workspace does not exist"));
+        assert!(!missing_workspace.exists());
+        assert!(!crate::build_manifest_snapshot_path(build.id).exists());
         let saved = build::Entity::find_by_id(build.id)
             .one(&db)
             .await
@@ -663,7 +733,7 @@ mod tests {
             saved.error_message.as_deref(),
             Some("Build execution failed")
         );
-        assert_eq!(publisher.0.load(Ordering::SeqCst), 4);
+        assert_eq!(publisher.0.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

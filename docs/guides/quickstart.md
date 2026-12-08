@@ -48,6 +48,14 @@ at the same origin. Use the `server.environment` settings in
 [Docker Compose](../../docker-compose.full-dev.yml) for the first local admin
 login. An existing database keeps its existing account credentials.
 
+A health check confirms the server is listening, not that the tenant's optional
+modules have been activated. On a fresh database, activate the Commerce, Product,
+and Cart modules and their dependencies in the tenant's module settings before
+trying the catalog or cart. The module navigation can show compiled defaults before
+the tenant has recorded enablement. Catalog and cart requests require that explicit
+intent; do not bypass it by writing directly to the database. With the modules
+enabled, the catalog returns an empty list until you publish a product.
+
 To load the [default starter blueprint](#starter-blueprints--demo-data) into the
 Compose development tenant, run the existing starter command inside the server
 container:

@@ -119,7 +119,7 @@ impl NotificationSourceProvider for SelectiveSourceProvider {
 }
 
 #[tokio::test]
-async fn sparse_pages_advance_by_raw_rows_and_return_only_currently_authorized_items() {
+async fn visible_pages_skip_denied_rows_and_use_only_authorized_lookahead() {
     let db = setup().await;
     let tenant_id = Uuid::from_u128(1);
     let recipient_id = Uuid::from_u128(2);
@@ -161,84 +161,27 @@ async fn sparse_pages_advance_by_raw_rows_and_return_only_currently_authorized_i
 
     let page_one = service
         .list_page(NotificationInboxListRequest {
-            tenant_id,
-            recipient_id,
-            state: None,
-            cursor: None,
-            limit: 2,
+            tenant_id, recipient_id, state: None, cursor: None, limit: 1,
         })
-        .await
-        .expect("first sparse inbox page should load");
-    assert!(page_one.items.is_empty());
+        .await.expect("first visible page");
+    assert_eq!(page_one.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(2)]);
     assert!(page_one.has_more);
-    let cursor_one = page_one
-        .next_cursor
-        .clone()
-        .expect("empty raw page should still advance its cursor");
-
+    let cursor = page_one.next_cursor.clone().expect("visible lookahead");
+    assert!(cursor.ends_with(&Uuid::from_u128(2).to_string()));
     let page_two = service
         .list_page(NotificationInboxListRequest {
-            tenant_id,
-            recipient_id,
-            state: None,
-            cursor: Some(cursor_one.clone()),
-            limit: 2,
+            tenant_id, recipient_id, state: None, cursor: Some(cursor), limit: 2,
         })
-        .await
-        .expect("second sparse inbox page should load");
-    assert_eq!(
-        page_two
-            .items
-            .iter()
-            .map(|item| item.id)
-            .collect::<Vec<_>>(),
-        vec![Uuid::from_u128(2)]
-    );
-    assert!(page_two.has_more);
-    let cursor_two = page_two
-        .next_cursor
-        .clone()
-        .expect("second raw page should advance its cursor");
-    assert_ne!(cursor_one, cursor_two);
-
-    let page_three = service
-        .list_page(NotificationInboxListRequest {
-            tenant_id,
-            recipient_id,
-            state: None,
-            cursor: Some(cursor_two),
-            limit: 2,
-        })
-        .await
-        .expect("terminal inbox page should load");
-    assert_eq!(
-        page_three
-            .items
-            .iter()
-            .map(|item| item.id)
-            .collect::<Vec<_>>(),
-        vec![Uuid::from_u128(1)]
-    );
-    assert!(!page_three.has_more);
-    assert!(page_three.next_cursor.is_none());
-
-    let returned = page_one
-        .items
-        .iter()
-        .chain(page_two.items.iter())
-        .chain(page_three.items.iter())
-        .map(|item| item.id)
-        .collect::<Vec<_>>();
-    assert_eq!(returned, vec![Uuid::from_u128(2), Uuid::from_u128(1)]);
-    assert_eq!(page_two.items[0].source, source_slug());
-    assert_eq!(page_two.items[0].notification_type, notification_type());
-    assert_eq!(page_two.items[0].template_key.as_str(), NOTIFICATION_TYPE);
-    assert_eq!(page_two.items[0].state, NotificationState::Unread);
+        .await.expect("terminal visible page");
+    assert_eq!(page_two.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(1)]);
+    assert!(!page_two.has_more);
+    assert!(page_two.next_cursor.is_none());
+    assert_eq!(page_one.items[0].source, source_slug());
+    assert_eq!(page_one.items[0].notification_type, notification_type());
+    assert_eq!(page_one.items[0].template_key.as_str(), NOTIFICATION_TYPE);
+    assert_eq!(page_one.items[0].state, NotificationState::Unread);
     let expected_target = Uuid::from_u128(102).to_string();
-    assert_eq!(
-        page_two.items[0].template_data.get("target_id"),
-        Some(expected_target.as_str())
-    );
+    assert_eq!(page_one.items[0].template_data.get("target_id"), Some(expected_target.as_str()));
 
     let policy_targets = policy_calls
         .lock()
@@ -253,6 +196,7 @@ async fn sparse_pages_advance_by_raw_rows_and_return_only_currently_authorized_i
             Uuid::from_u128(104),
             Uuid::from_u128(103),
             Uuid::from_u128(102),
+            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );
@@ -268,6 +212,7 @@ async fn sparse_pages_advance_by_raw_rows_and_return_only_currently_authorized_i
             Uuid::from_u128(104),
             Uuid::from_u128(103),
             Uuid::from_u128(102),
+            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );

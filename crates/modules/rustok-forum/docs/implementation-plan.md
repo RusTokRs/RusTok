@@ -34,6 +34,81 @@ integration, migration/backfill, tests, public contracts, documentation and
 required runtime evidence are complete. Source-ready slices remain
 `in_progress`.
 
+## UGC translation and moderation lock admission — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The exact translation
+owner formerly acquired only the subject/revision fence. It could write a reply
+while the parent or category scope was held by a structural/moderation writer.
+Translation now takes the canonical category scope before discovery, reserves
+SQLite's writer before reading, locks the active parent and solution scope for
+a reply, and rechecks the parent after the subject/revision lock. Exact revision
+and target-locale presence validation remain unchanged. The PostgreSQL
+moderation-concurrency regression holds the category and parent row independently,
+requires a lock timeout and unchanged revision for each attempt, then applies
+the same proposal after release. Run `cargo test -p rustok-forum --test moderation_revision_concurrency_postgres`
+(with `RUSTOK_FORUM_TEST_DATABASE_URL`) and `cargo test -p rustok-forum --lib ugc_translation_apply`.
+Neither was executed in this session.
+
+## Quote parent Read authority — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The shared mention/quote
+owner previously checked a reply's Read scope but evaluated its parent only through
+audience and lifecycle policy. A new reference could therefore be admitted when
+the actor had reply Read but no topic Read. Require parent topic Read for both
+target kinds before the transaction-local audience decision. Previously admitted
+exact references remain preservable. The SQLite owner regression independently
+revokes each grant, confirms no relation revision on denial, and retains exact
+reference replay after revocation. This applies to every writer using the shared
+relation owner; no transport-specific guard or schema change is required.
+
+The accepted [Forum quote content history ADR](../../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
+defines immutable localized body snapshots, relation-revision mappings, and
+publication admission tied to the Forum-owned `forum_domain_events` journal.
+Implementation is in progress: persistence capture and mapping precede the
+shared current-access-aware resolver and GraphQL/REST/Native integration. No
+current-body fallback, locale fallback, timestamp inference or fingerprint
+reconstruction is allowed. Pre-cutover relation revisions remain unavailable.
+
+## Notification recipient Read authority — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The Forum provider
+resolved an exact current recipient principal but only used its role and audience
+facts for visibility. An unrelated remaining permission could therefore keep
+notification fanout, mention delivery and target-open admission working after
+Forum Read was revoked. Require the canonical resource Read scope before audience
+evaluation: topic targets require topic Read, and reply targets require both
+reply and parent topic Read. The existing public-only profile uses the explicit
+public-read principal, not a broader authenticated claim. No transport/schema
+change is needed for this correction. The target-open, topic subscription and
+mention integration regressions retain unrelated permissions and exercise grant
+revocation independently of the audience role. Required checks (not executed):
+`cargo check -p rustok-forum` and `cargo test -p rustok-forum --test notification_recipient_target_open_sqlite --test notification_recipient_topic_subscription_audience_sqlite --test notification_recipient_mention_audience_sqlite`.
+
+The Notifications storefront unread-count correction now delegates native and GraphQL
+to the same visibility-authorized owner scan. Internal stored-state counts remain
+separate. The group-summary owner now also reauthorizes each member and derives
+latest-item ordering, cursor and lookahead from visible rows only. Inbox and exact-group
+item pages now use the same visible-only continuation rule. Storefront group-state
+commands select live-authorized eligible rows before mutation and derive counters and
+continuation from that selection; raw maintenance commands stay separate. Verification
+is pending, and external authorization is not a distributed serializable snapshot. Historical quote text
+publication and remaining moderation concurrency validation are not closed by this
+packet.
+
+## Reply notification audience pagination — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The category subscription
+scan previously derived its continuation from the last unsuppressed candidate,
+so a bounded page containing only topic-level overrides could terminate fanout
+before later category watchers. Both reply subscription stages now return the raw
+scan continuation independently of the eligible recipient list. The Notifications
+fanout consumer already persists a nonempty continuation even for an empty page.
+No schema, event or client contract changes are needed. The deterministic SQLite
+provider regression uses a one-row category page with an explicit topic opt-out
+followed by an eligible watcher. Run `cargo test -p rustok-forum --test notification_source_sqlite`,
+`cargo check -p rustok-forum`, and the repository remediation gate; these checks
+were not executed in this connector-only session.
+
 ## Forum correctness remediation — 2026-11-26
 
 Branch `arena/336e29d4-rustok`, base `710fb31ee330cadfa80aad304e99e951b1a7f27b`.

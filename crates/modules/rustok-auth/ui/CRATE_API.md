@@ -38,6 +38,8 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
 ## Platform Capability Bindings
 
 - `core`: cookie/session helpers; `model`: scope and the shared `rustok-ui-auth` values.
+- `core::canonical_session_id` checks the canonical non-nil UUID form used in
+  client receipt comparison. This syntax check never authenticates an ID.
 - `transport`: native, GraphQL and direct-cookie adapters behind a single facade.
 - `ui::leptos`: provider, client, projections, hooks and route guards for both hosts.
 

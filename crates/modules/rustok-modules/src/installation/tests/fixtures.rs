@@ -387,6 +387,7 @@ impl ArtifactAdmissionStore for CapturingStore {
 pub(super) struct RecoveryStoreState {
     referenced: BTreeSet<String>,
     candidates: BTreeMap<String, ArtifactBlobGcCandidate>,
+    last_revisions: BTreeMap<String, u64>,
     publication_reservations: BTreeMap<Uuid, (String, DateTime<Utc>)>,
 }
 
@@ -558,12 +559,14 @@ impl ArtifactBlobGcCandidateStore for RecoveryStore {
                 }
             });
         }
+        let revision = state.last_revisions.entry(digest.to_string()).or_default();
+        *revision = revision.checked_add(1).expect("fixture revision overflow");
         let candidate = ArtifactBlobGcCandidate {
             digest: digest.to_string(),
             first_seen_unreferenced_at,
             grace_ends_at,
             state: ArtifactBlobGcCandidateState::Marked,
-            revision: 1,
+            revision: *revision,
             delete_started_at: None,
         };
         state
@@ -603,13 +606,7 @@ impl ArtifactBlobGcCandidateStore for RecoveryStore {
                 return Ok(ArtifactBlobGcClaimOutcome::GraceNotElapsed(candidate));
             }
             ArtifactBlobGcCandidateState::Deleting => {
-                let stale_at = candidate
-                    .delete_started_at
-                    .expect("deleting fixture candidate start")
-                    + chrono::Duration::seconds(ARTIFACT_BLOB_GC_CLAIM_LEASE_SECONDS);
-                if now < stale_at {
-                    return Ok(ArtifactBlobGcClaimOutcome::ClaimInProgress(candidate));
-                }
+                return Ok(ArtifactBlobGcClaimOutcome::ClaimInProgress(candidate));
             }
             ArtifactBlobGcCandidateState::Marked => {}
         }
@@ -619,6 +616,7 @@ impl ArtifactBlobGcCandidateStore for RecoveryStore {
             delete_started_at: Some(now),
             ..candidate
         };
+        state.last_revisions.insert(digest.to_string(), claimed.revision);
         state.candidates.insert(digest.to_string(), claimed.clone());
         Ok(ArtifactBlobGcClaimOutcome::Claimed(claimed))
     }

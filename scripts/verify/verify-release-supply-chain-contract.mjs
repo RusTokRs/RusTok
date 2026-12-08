@@ -324,7 +324,7 @@ requireMarkers("scripts/build/build-embedded-admin.sh", [
   'env -u RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN',
   'env RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN=true',
   "--no-default-features",
-  "--features hydrate,pages-inline-edit-launch",
+  "--features hydrate,ui-blog,pages-inline-edit-launch",
   "embedded admin output contains a root-mounted asset URL",
 ]);
 forbidMarkers("scripts/build/build-embedded-admin.sh", ["cargo install trunk --locked", "|| true", "eval "]);

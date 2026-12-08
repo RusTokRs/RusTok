@@ -195,7 +195,10 @@ pub trait ArtifactAdmissionStore: Send + Sync {
 /// live pre-publish reservations inside the same transaction that inserts
 /// a mark or transitions it to the `deleting` claim. The external CAS
 /// delete happens only after that claim transaction commits; completion
-/// then removes exactly the claimed revision. Admission creation must
+/// then removes exactly the claimed revision, which must never be reused
+/// for the same digest, even after candidate removal. While storage deletes
+/// are unconditional, an unfinished claim must not be automatically reclaimed.
+/// Admission creation must
 /// fence the same candidate: a marked candidate is revoked atomically with
 /// the new reference and its consumed publication reservation, while a
 /// deleting candidate rejects the admission so the caller can retry and

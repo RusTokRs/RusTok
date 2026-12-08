@@ -682,6 +682,42 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
     );
     assert_eq!(successor_activation.installation_revision, 2);
     assert_eq!(successor_activation.predecessor_revision, Some(3));
+
+    // Plain activation has no rollout-window hold. Its active successor
+    // must nevertheless keep the exact predecessor installed for rollback.
+    let uninstall_predecessor = ArtifactUninstallRequest {
+        installation_id: predecessor.installation_id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 3,
+        context: lifecycle_context(None),
+        reason: "attempt to remove retained predecessor".into(),
+    };
+    assert!(matches!(
+        store.uninstall_artifact(uninstall_predecessor).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason == "uninstall is blocked by an active release retaining this direct rollback predecessor"
+    ));
+    let retained = database
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT admission.status, admission.revision, generation.retired, \
+                    (SELECT COUNT(*) FROM module_artifact_uninstall_operations) AS uninstalls, \
+                    (SELECT COUNT(*) FROM sys_events WHERE event_type = 'module.artifact.uninstalled') AS events \
+             FROM module_artifact_admissions admission \
+             JOIN module_artifact_work_generations generation \
+               ON generation.installation_id = admission.installation_id \
+             WHERE admission.installation_id = ?1",
+            vec![predecessor.installation_id.to_string().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.try_get::<String>("", "status").unwrap(), "inactive");
+    assert_eq!(retained.try_get::<i64>("", "revision").unwrap(), 3);
+    assert_eq!(retained.try_get::<i64>("", "retired").unwrap(), 0);
+    assert_eq!(retained.try_get::<i64>("", "uninstalls").unwrap(), 0);
+    assert_eq!(retained.try_get::<i64>("", "events").unwrap(), 0);
+
     for (table, label) in [
         ("module_transition_checkpoints", "transition checkpoints"),
         ("module_retention_holds", "retention holds"),
@@ -953,15 +989,85 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
         .await
         .expect("activate successor");
 
+    // Reactivate the same source with the same predecessor. The former
+    // activation operation must not authorize the new serving incarnation.
+    store.deactivate_artifact(ArtifactDeactivationRequest {
+        installation_id: successor.installation_id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 2,
+        context: lifecycle_context(None),
+        reason: "deactivate successor".into(),
+    }).await.unwrap();
+    store.activate_artifact(ArtifactActivationRequest {
+        installation_id: predecessor.installation_id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 3,
+        context: lifecycle_context(None),
+        reason: "reactivate predecessor".into(),
+    }).await.unwrap();
+    let latest = store.activate_artifact(ArtifactActivationRequest {
+        installation_id: successor.installation_id,
+        scope: ModuleInstallationScope::Platform,
+        expected_revision: 3,
+        context: lifecycle_context(None),
+        reason: "reactivate successor".into(),
+    }).await.unwrap();
+    let stale = TransitionRollbackRequest {
+        operation_id: activation_result.operation_id,
+        scope: ModuleInstallationScope::Platform,
+        context: lifecycle_context(None),
+        reason: "rollback stale transition".into(),
+    };
+    assert!(matches!(
+        store.rollback_transition_operation(stale.clone()).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(reason))
+            if reason == "rollback activation operation is stale"
+    ));
+    let request = TransitionRollbackRequest {
+        operation_id: latest.operation_id,
+        ..stale
+    };
+    let wrong_tenant = Uuid::new_v4();
+    assert!(matches!(
+        store.rollback_transition_operation(TransitionRollbackRequest {
+            scope: ModuleInstallationScope::Tenant { tenant_id: wrong_tenant },
+            context: lifecycle_context(Some(wrong_tenant)),
+            ..request.clone()
+        }).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
     let rollback_result = store
-        .rollback_transition_operation(TransitionRollbackRequest {
-            operation_id: activation_result.operation_id,
-            scope: ModuleInstallationScope::Platform,
-            context: lifecycle_context(None),
-            reason: "rollback transition via operation id".to_string(),
-        })
+        .rollback_transition_operation(request.clone())
         .await
         .expect("rollback transition operation succeeds");
+    assert_eq!(
+        store.rollback_transition_operation(request.clone()).await
+            .expect("replay after rollback changed source status"),
+        rollback_result
+    );
+    assert!(matches!(
+        store.rollback_transition_operation(TransitionRollbackRequest {
+            operation_id: activation_result.operation_id,
+            ..request.clone()
+        }).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    assert!(matches!(
+        store.rollback_artifact(ArtifactRollbackRequest {
+            installation_id: successor.installation_id,
+            scope: ModuleInstallationScope::Platform,
+            expected_revision: latest.installation_revision,
+            context: request.context,
+            reason: "different command kind".into(),
+            target_capability_grant_revision: 1,
+        }).await,
+        Err(ModuleInstallationError::AdmissionRevisionConflict(_))
+    ));
+    let count = database.query_one_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "SELECT COUNT(*) AS count FROM sys_events WHERE event_type = 'module.artifact.rolled_back'".to_string(),
+    )).await.unwrap().unwrap();
+    assert_eq!(count.try_get::<i64>("", "count").unwrap(), 1);
 
     assert_eq!(
         rollback_result.source_installation_id,

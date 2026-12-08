@@ -122,12 +122,17 @@ export async function POST(request: Request): Promise<Response> {
     return json(400, { status: 'rejected', code: 'INVALID_REQUEST' });
   }
 
-  const passwordConfirmation = action.action === 'confirm-password-reset';
-  const unconfirmedReset = (status: 502 | 503) =>
-    json(status, { status: 'unconfirmed', code: 'PASSWORD_RESET_UNCONFIRMED' });
+  const confirmation = action.action.startsWith('confirm-');
+  const unconfirmed = (status: 502 | 503) =>
+    json(status, {
+      status: 'unconfirmed',
+      code: action.action === 'confirm-password-reset'
+        ? 'PASSWORD_RESET_UNCONFIRMED'
+        : 'EMAIL_VERIFICATION_UNCONFIRMED'
+    });
   const invalidAcknowledgement = () =>
-    passwordConfirmation
-      ? unconfirmedReset(502)
+    confirmation
+      ? unconfirmed(502)
       : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
 
   let upstream: Response;
@@ -149,21 +154,20 @@ export async function POST(request: Request): Promise<Response> {
       signal: AbortSignal.timeout(10_000)
     });
   } catch {
-    return passwordConfirmation
-      ? unconfirmedReset(503)
+    return confirmation
+      ? unconfirmed(503)
       : json(503, { status: 'rejected', code: 'AUTH_SERVICE_UNAVAILABLE' });
   }
 
-  // Recovery is a single-use write. A lost or invalid acknowledgement does
-  // not prove that it failed, and an accepted-but-incomplete reply is not success.
+  // Public token confirmations are single-use writes. A lost acknowledgement does
+  // not prove that the mutation failed, and an invalid receipt is not success.
+  const interrupted = upstream.status === 408 || upstream.status === 499;
   if (
-    passwordConfirmation &&
+    confirmation &&
     upstream.status !== 200 &&
-    (upstream.status < 400 || upstream.status >= 500 || upstream.status === 408)
+    (upstream.status < 400 || upstream.status >= 500 || interrupted)
   ) {
-    return unconfirmedReset(
-      upstream.status >= 500 || upstream.status === 408 ? 503 : 502
-    );
+    return unconfirmed(upstream.status >= 500 || interrupted ? 503 : 502);
   }
 
   if (upstream.status >= 400 && upstream.status <= 599) {
@@ -192,7 +196,7 @@ export async function POST(request: Request): Promise<Response> {
     return invalidAcknowledgement();
   }
 
-  // The owner invalidated sessions for the account named by the reset token.
-  // Its public acknowledgement cannot authorize changes to browser cookies.
+  // An owner acknowledgement for a public operation cannot authorize
+  // changing this browser's session cookies.
   return json(200, { status: 'ok' });
 }

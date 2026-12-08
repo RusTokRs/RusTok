@@ -18,6 +18,19 @@
 - module wiring generated through `build.rs`
 - generic module route `/modules/:module_slug`
 
+## Build composition
+
+Default builds select Blog via `ui-blog`. An explicit build with default
+features off and only `ssr` omits the Blog UI crate; add `ui-blog` to restore
+it. Blog Install/Uninstall queues a candidate from the target snapshot. Its
+progress does not change the Installed list or the serving menu. A successful
+build is not activation; the running platform keeps its previous selection.
+
+The module registry generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
+when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
+no longer contribute to the generated registry for that build. This does not
+change which crates Cargo compiles; that still follows the Cargo feature graph.
+
 ## Interactions
 
 - Uses `apps/server` through GraphQL and Leptos `#[server]` transport paths.

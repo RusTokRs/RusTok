@@ -1,5 +1,44 @@
 use super::types::*;
+use rustok_build::execution::append_cargo_selection;
 use rustok_build::{FrontendArtifactKind, FrontendBuildPlan, FrontendBuildTool};
+use std::sync::OnceLock;
+
+fn surface_features(mode: &str, manifest: &ModulesManifest) -> Vec<String> {
+    let mut features = vec![mode.to_owned()];
+    if manifest.modules.contains_key("blog") {
+        features.push("ui-blog".to_owned());
+    }
+    features
+}
+
+/// Preserve the existing server baseline for the pilot, selecting only the
+/// converted Blog package and the explicit deployment surfaces from the snapshot.
+pub(super) fn server_baseline_features(manifest: &ModulesManifest) -> Vec<String> {
+    static DEFAULTS: OnceLock<Vec<String>> = OnceLock::new();
+    DEFAULTS
+        .get_or_init(|| {
+            #[derive(serde::Deserialize)]
+            struct CargoManifest {
+                features: CargoFeatures,
+            }
+            #[derive(serde::Deserialize)]
+            struct CargoFeatures {
+                default: Vec<String>,
+            }
+            toml::from_str::<CargoManifest>(include_str!("../../../Cargo.toml"))
+                .expect("rustok-server Cargo.toml must declare default features")
+                .features
+                .default
+        })
+        .iter()
+        .filter(|feature| match feature.as_str() {
+            "embed-admin" | "embed-storefront" => false,
+            "mod-blog" => manifest.modules.contains_key("blog"),
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
 
 pub fn admin_frontend_build_plan(
     manifest: &ModulesManifest,
@@ -14,6 +53,16 @@ pub fn admin_frontend_build_plan(
             command_parts.push("--release".to_string());
         }
 
+        // A standalone Trunk build runs as CSR; an embedded SSR host needs
+        // the hydration client paired with the server-side page tree.
+        let mode = if manifest.build.server.embed_admin {
+            "hydrate"
+        } else {
+            "csr"
+        };
+        let cargo_features = surface_features(mode, manifest);
+        append_cargo_selection(&mut command_parts, true, &cargo_features);
+
         FrontendBuildPlan {
             surface: "admin".to_string(),
             tool: FrontendBuildTool::Trunk,
@@ -23,6 +72,8 @@ pub fn admin_frontend_build_plan(
             target: None,
             artifact_path: "apps/admin/dist".to_string(),
             artifact_kind: FrontendArtifactKind::Directory,
+            cargo_no_default_features: true,
+            cargo_features,
             command: command_parts.join(" "),
         }
     })
@@ -58,6 +109,9 @@ pub fn storefront_frontend_build_plan(
             command_parts.push(target.to_string());
         }
 
+        let cargo_features = surface_features("ssr", manifest);
+        append_cargo_selection(&mut command_parts, true, &cargo_features);
+
         let mut artifact_path = String::from("target/");
         if let Some(target) = cargo_target {
             artifact_path.push_str(target);
@@ -76,6 +130,8 @@ pub fn storefront_frontend_build_plan(
             target: cargo_target.map(ToString::to_string),
             artifact_path,
             artifact_kind: FrontendArtifactKind::File,
+            cargo_no_default_features: true,
+            cargo_features,
             command: command_parts.join(" "),
         }
     })

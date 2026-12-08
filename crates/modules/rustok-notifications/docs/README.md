@@ -203,8 +203,8 @@ the UUID tie-breaker.
 
 Every raw row passes through `NotificationInboxOpenService`. The read model exposes
 typed source/template data, actor, priority, state, and inbox timestamps, but no
-dedicated route or structural target fields. Continuation derives from the last raw
-row, so suppression may produce an empty advancing page. Retryable owner failures
+dedicated route or structural target fields. Continuation derives from the last visible
+item and requires an authorized lookahead. Hidden-only rows expose no cursor. Retryable owner failures
 abort without a partial result. Listing mutates no state or delivery attempt.
 
 ### Exact and bounded inbox state commands
@@ -230,8 +230,10 @@ in `created_at DESC, id DESC` order, reuses the shared 20/64 bounds and `i1` cur
 and delegates every selected identity to `NotificationInboxStateService`. Its page
 returns only `scanned`, `changed`, `next_cursor`, and `has_more`.
 
-These state owners call no privacy/source/target/delivery owner and create no
-delivery attempt. Earlier per-row transitions remain durable and idempotent if a
+Internal raw state commands call no privacy/source/target/delivery owner. The
+storefront group-state command uses live-authorized eligible-row selection before
+mutation; hidden rows cannot affect counters or continuation. The storefront deadline
+bounds the operation. Neither path creates a delivery attempt. Earlier per-row transitions remain durable and idempotent if a
 later operation fails.
 
 ### Exact unread count
@@ -240,7 +242,9 @@ later operation fails.
 non-nil tenant and recipient. Tenant, recipient, and state filters precede
 aggregation, and the query reuses `idx_notifications_inbox`. Missing or foreign
 scopes return zero. The count reflects stored state and converges after
-reconciliation archives unavailable rows.
+reconciliation archives unavailable rows. This raw count is internal only. Both native and
+GraphQL storefront unread badges use the same live-authorized scan via the storefront port;
+all raw batches must complete within the request deadline or no count is returned.
 
 ### Bounded inbox reconciliation
 
@@ -256,22 +260,21 @@ archives remain durable and retry-safe.
 `m20260726_000015_populate_notification_group_keys` makes group identity durable at
 the persistence boundary. `NotificationInboxGroupListService` reads one exact
 tenant/recipient/group with an optional state filter, shared page bounds, the `i1`
-cursor, and current open-time authorization. Suppressed rows produce sparse
-advancing pages. The read changes no state or delivery attempt.
+cursor, and current open-time authorization. Suppressed rows do not consume visible page capacity or determine continuation. The read changes no state or delivery attempt.
 
 ### Bounded group summaries
 
-`NotificationInboxGroupSummaryService` returns groups with at least one non-archived
-row, ordered by their latest non-archived `created_at DESC, id DESC` row. Requests
-default to 20 raw groups and are capped at 64. Each result contains the opaque group
-key, exact stored non-archived `item_count`, exact stored `unread_count`, and the
-typed latest inbox item without a route.
+`NotificationInboxGroupSummaryService` returns groups with at least one authorized
+non-archived row, ordered by latest visible `created_at DESC, id DESC`. Requests
+default to 20 visible groups and are capped at 64. Each result contains the opaque group
+key, authorized non-archived `item_count`, authorized `unread_count`, and the
+typed latest visible inbox item without a route.
 
-The latest row passes current recipient privacy before source authorization.
-Suppressed groups are omitted while continuation advances from the last raw group.
-Retryable failures abort without a partial result. Counts intentionally reflect
-stored owner state and converge after reconciliation. The read mutates no inbox
-state or delivery attempt.
+Each member passes current recipient privacy before source authorization. Raw
+candidate positions are internal upper bounds; public cursor and lookahead use
+visible groups only. A hidden newest member does not hide older visible members.
+Dependency failures or the storefront deadline abort without a partial result.
+The read mutates no inbox state or delivery attempt.
 
 ### Bounded group state commands
 

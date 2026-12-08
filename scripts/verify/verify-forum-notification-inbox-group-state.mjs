@@ -77,6 +77,7 @@ for (const key of [
   "missing_foreign_satisfied_empty",
   "no_notification_identity_response",
   "no_privacy_source_target_calls",
+  "storefront_visible_selection",
   "delivery_attempts_unchanged",
   "sqlite_contract_proof",
   "owner_contract_note",

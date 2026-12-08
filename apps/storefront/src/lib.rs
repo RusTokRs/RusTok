@@ -942,7 +942,36 @@ async fn app_css_handler() -> impl axum::response::IntoResponse {
     )
 }
 
-#[cfg(feature = "ssr")]
+#[cfg(all(feature = "ssr", feature = "ui-blog"))]
+fn with_blog_feed_routes(router: Router, runtime: &rustok_api::HostRuntimeContext) -> Router {
+    let rss_runtime = runtime.clone();
+    let localized_rss_runtime = runtime.clone();
+    router
+        .route(
+            "/blog/feed.xml",
+            get(move || {
+                let runtime = rss_runtime.clone();
+                async move {
+                    render_blog_feed_response(runtime, DEFAULT_STOREFRONT_LOCALE.to_string()).await
+                }
+            }),
+        )
+        .route(
+            "/{locale}/blog/feed.xml",
+            get(move |Path(locale_prefix): Path<String>| {
+                let runtime = localized_rss_runtime.clone();
+                async move {
+                    let locale = resolve_storefront_locale(
+                        Some(locale_prefix.as_str()),
+                        &std::collections::HashMap::new(),
+                    );
+                    render_blog_feed_response(runtime, locale).await
+                }
+            }),
+        )
+}
+
+#[cfg(all(feature = "ssr", feature = "ui-blog"))]
 async fn render_blog_feed_response(
     runtime: rustok_api::HostRuntimeContext,
     locale: String,
@@ -988,36 +1017,13 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
     if let Err(error) = any_spawner::Executor::init_tokio() {
         tracing::debug!(%error, "any_spawner executor already initialized");
     }
-    let rss_runtime = runtime.clone();
-    let localized_rss_runtime = runtime.clone();
-    let public_resources = Router::new()
-        .route("/assets/app.css", get(app_css_handler))
-        .route(
-            "/blog/feed.xml",
-            get(move || {
-                let runtime = rss_runtime.clone();
-                async move {
-                    render_blog_feed_response(runtime, DEFAULT_STOREFRONT_LOCALE.to_string()).await
-                }
-            }),
-        )
-        .route(
-            "/{locale}/blog/feed.xml",
-            get(move |Path(locale_prefix): Path<String>| {
-                let runtime = localized_rss_runtime.clone();
-                async move {
-                    let locale = resolve_storefront_locale(
-                        Some(locale_prefix.as_str()),
-                        &std::collections::HashMap::new(),
-                    );
-                    render_blog_feed_response(runtime, locale).await
-                }
-            }),
-        )
-        .layer(from_fn_with_state(
-            runtime.clone(),
-            provide_leptos_request_context,
-        ));
+    let public_resources = Router::new().route("/assets/app.css", get(app_css_handler));
+    #[cfg(feature = "ui-blog")]
+    let public_resources = with_blog_feed_routes(public_resources, &runtime);
+    let public_resources = public_resources.layer(from_fn_with_state(
+        runtime.clone(),
+        provide_leptos_request_context,
+    ));
     let documents = Router::new()
         .route(
             "/",

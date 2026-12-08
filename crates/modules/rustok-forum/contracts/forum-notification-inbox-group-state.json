@@ -63,13 +63,13 @@
     "mark_unread_selection": "stored seen or read rows in the exact group",
     "archive_selection": "stored non-archived rows in the exact group",
     "ordering": "created_at descending then UUID descending",
-    "page_bounds": "default 20 and hard maximum 64 raw eligible rows",
+    "page_bounds": "default 20 and maximum 64 eligible rows; storefront bounds visible eligible rows, internal command bounds raw eligible rows",
     "cursor": "reuse the versioned i1 timestamp-nanosecond and UUID cursor",
     "state_delegation": "every selected identity delegates to NotificationInboxStateService",
     "response": "scanned changed next_cursor and has_more only",
     "empty_foreign_result": "missing foreign and already-satisfied group scopes return an empty page",
     "retry_semantics": "earlier exact transitions remain durable and idempotent if a later database operation fails",
-    "privacy_boundary": "no recipient privacy or source target authorization is invoked inside the state owner",
+    "privacy_boundary": "internal raw command invokes no recipient privacy or source target authorization; storefront group-state selection uses current authorization before mutation",
     "delivery_boundary": "no delivery attempt is created or changed",
     "transport_boundary": "no HTTP GraphQL native server function admin or storefront adapter is delivered"
   },
@@ -101,7 +101,8 @@
     "owner_contract_note": true,
     "external_transport_adapter": false,
     "grouped_ui": false,
-    "tenant_wide_reconciliation": false
+    "tenant_wide_reconciliation": false,
+    "storefront_visible_selection": true
   },
   "not_delivered": [
     "external inbox transport and grouped UI adapters",
@@ -123,7 +124,8 @@
       "node scripts/verify/verify-forum-notification-inbox-group-state.mjs",
       "node scripts/verify/verify-forum-notification-inbox-group-summaries.mjs",
       "cargo xtask module validate notifications",
-      "cargo xtask module validate forum"
+      "cargo xtask module validate forum",
+      "cargo test -p rustok-notifications --test inbox_storefront_port_sqlite -- --nocapture"
     ],
     "execution_status": "not_run_by_implementation_agent"
   }

@@ -89,6 +89,163 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Private artifact object storage identity
+
+Direct object uploads and staged upload chunks use create-only storage
+writes. A generated-key collision cannot overwrite existing bytes, and a
+failed/ambiguous put does not authorize compensating deletion. Cleanup after
+a confirmed successful put still follows the existing owner effect protocol.
+Ambiguous writes can leave orphan bytes for offline reconciliation rather
+than risk deleting another owner's object.
+
+Private-object GC now takes a read-committed owner transaction, requires
+the namespace root to exist, revalidates the candidate's owner, namespace
+and policy identity, and checks current live object references in addition
+to staging snapshot references before claiming deletion. This prevents a
+premature queue row from authorizing deletion of currently referenced bytes.
+The new regression test covers a deterministic generated-key collision and
+an injected premature GC intent. Tests and PostgreSQL concurrency have
+not been executed. This is not a permanent physical-key non-reuse ledger:
+other storage paths, old keys after deletion, independent retention holds
+and interrupted private-object deletes still require stronger fencing.
+Published digest-addressed CAS still has no generation-conditioned delete.
+
+### Permanent private upload key authority
+
+Migration m20261208_000229_reserve_private_object_keys establishes Modules-owned permanent allocation
+evidence for direct object uploads and upload chunks. New keys retain the
+namespace-first calendar/shard layout but use the disjoint `.object` and
+`.part` suffixes. Allocate and commit before any storage put; a collision
+or an uncertain allocation result never authorizes a put. Only the exact
+owner transaction publishing live metadata advances reserved to published.
+The allocation survives deletion, failed writes, and namespace purge.
+Snapshot and restore copy intents persist both the source namespace identity
+and the destination allocation. A source must still be published and
+non-retired before it can be copied. Only a reserved destination may receive
+bytes; a published key is never rewritten if its bytes disappear.
+
+The one-way lifecycle is reserved, published, then retired. Snapshot collection
+retires every exact snapshot-owned key in the same transaction that commits
+the collecting decision, before crossing the object-store boundary. A resumed
+collector verifies the retired owner-scoped identity and accepts NotFound;
+it never recreates or republishes those bytes. Object GC similarly retires
+the key with its durable delete claim. Database guards prohibit key deletion,
+identity rewriting, state reset, and retirement reversal. Snapshot-copy intent
+identity is also append-only: source/target keys, both namespace identities,
+owner, operation, manifest evidence and idempotency digests cannot change or
+be deleted. Its only lifecycle is intent -> staging -> committed, with a
+one-time committed timestamp.
+
+Migration 000230 adds retirement authority, binds source namespace identity
+to existing copy intents, and backfills surviving legacy evidence from live
+objects, idempotency receipts, upload chunks, GC candidates, snapshot rows and
+copy intents. It aborts on conflicting or reused physical keys rather than
+guessing. Migration 000231 makes copy-intent identity immutable and enforces
+the monotonic status/timestamp lifecycle. Existing collecting snapshots are
+retired during cutover. Keys with no surviving database evidence cannot be
+reconstructed; old writers and collectors must be drained before migration,
+and unknown orphan keys still require offline reconciliation. Reserved-only
+allocations remain retained.
+Object migration and published digest CAS physical-generation cutover remain
+pending. See [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
+Regression sources are authored; database and storage execution are pending.
+
+### Published CAS staging identity
+
+Byte and file staging share one create-only write path. File staging keeps
+its streaming preflight, bounds the subsequent buffered read to the
+verified size plus one byte, and verifies the exact buffer before publication
+to staging. Publish/discard validate the persisted staging path against the
+store prefix, platform staging zone, calendar partition, UUID shard and
+stage identity, independently of the current date. Inventory accepts only
+the exact canonical digest-derived path. A collision or ambiguous put
+does not authorize deletion. These checks do not authenticate a forged
+descriptor with both a replaced identity and a matching key; callers remain
+trusted internal owners of staging descriptors. They do not prevent reuse
+of a previously deleted key or provide generation-conditioned deletion.
+
+### Published CAS GC worker authority
+
+Migration m20261208_000228 introduces a permanent per-digest revision row.
+Mark and claim allocate strictly increasing signed database revisions from
+this row even after candidate revocation or successful completion. The
+publication reservation also locks the row before inspecting the candidate,
+so candidate absence is no longer an unlocked gap. The lock order for
+these operations is digest authority, candidate, reservation. Keep the
+revision rows indefinitely; do not prune them with GC candidates.
+
+Unconditional digest deletion cannot revoke an in-flight storage request
+by expiring its lease. A stalled deleting candidate therefore remains
+claimed and blocks republishing; the former 300-second lease is now a
+warning threshold, not automatic takeover authority. This deliberately
+sacrifices automatic crash recovery until generation-conditioned physical
+delete is supported. Operators must drain/fence old workers and reconcile
+the physical object and durable claim offline before clearing a stalled
+claim. No new automatic claim-recovery API is introduced. Drain all old
+writers and collectors before migration: deleted legacy candidate revisions
+are not reconstructible. Other storage writers bypassing the publication
+reservation protocol and separate data-object GC are not fenced by this
+change. Regression tests are authored but not executed; PostgreSQL
+concurrency remains unverified.
+
+### Durable CAS retention/collection admission
+
+Migration m20261208_000227 makes a durable published-blob delete claim and
+a persisted hold protecting the same CAS digest mutually exclusive. The
+database guards use serialized target facts, including both referrer and
+subject digests. PostgreSQL uses a shared nonblocking transaction gate and
+requires read committed; SQLite uses its serialized writer. The gate is
+global (brief cross-digest contention is possible); a busy transaction
+must retry, never wait on a new lock while holding an unrelated owner row.
+The GC store checks persisted holds at mark, claim and completion; the
+claim trigger closes the race with a concurrent hold insert or update.
+An elapsed hold conservatively protects physical bytes until reaped.
+A new hold is rejected while a durable deleting claim exists, not silently
+accepted after external deletion has been authorized. Drain old collectors
+and hold writers before applying the migration. Existing hold/claim conflicts
+block the migration and require offline storage reconciliation.
+
+This protects published-blob GC claims, not all GC adapters or independent
+data-object storage. A hold is not proof of byte existence after a claim
+has completed. The external store still lacks a generation-conditioned
+delete; automatic reclaim is now disabled as described above, pending
+a storage-authority protocol that can safely resume interrupted claims.
+Regression tests are authored, not executed; PostgreSQL concurrency
+and migration execution remain unverified.
+
+### Direct rollback predecessor uninstall fence
+
+Uninstall cannot retire an inactive installation while an active release in
+the same scope points to it as its exact direct predecessor. The check is
+made under the shared platform/tenant serving fence, independently of any
+timed rollout hold, and precedes the uninstall receipt, revision, work
+retirement and outbox writes. This is intentionally conservative: even when
+rollback is currently prohibited by migration or authorization policy, an
+active successor retains its predecessor until it stops serving or the
+lineage changes. Ordinary inactive installations remain removable subject to
+other lifecycle guards. Existing active references keep the retained payload
+eligible for preservation by the CAS reference check. Deactivation and
+uninstall now re-read their receipt and current admission under the fence.
+This does not repair previously uninstalled predecessors, protect direct SQL
+writers that bypass the owner, or fence independently created retention holds
+against an already committed external GC delete claim. The latter requires a
+separate durable hold/collection admission protocol. Regression assertions
+are authored but not executed; PostgreSQL concurrency remains unverified.
+
+### Transition-scoped rollback identity
+
+Transition rollback resolves the activation and current authorization terms
+inside one RLS-scoped transaction under the serving fence. It requires the
+latest activation by installation revision, rejects an activation superseded
+by a later recovery, and stores the requested activation operation identity
+in the rollback receipt. Exact retries read that receipt before mutable
+status checks; another activation ID or direct-command retry conflicts.
+Migration m20261208_000226 preserves existing receipts without guessing their
+original activation ID. Legacy direct receipts retain direct replay; old
+transition requests with unbound receipts fail closed and require operator
+reconciliation. Drain old writers before migration/cutover. Regression
+execution and PostgreSQL concurrency verification remain pending.
+
 ### Artifact rollback admission
 
 The direct rollback command discovers the scoped immutable slug, acquires
@@ -978,7 +1135,11 @@ but cannot shorten retention. The bounded collector requires separate host
 authorization plus an explicit policy-snapshot rule with no audit or rollback hold before persisting a
 resumable `collecting` decision. Missing policy retains data; final collection
 preserves independent audit facts and emits an outbox event rather than using
-implicit age-only GC.
+implicit age-only GC. The collector retires all snapshot-owned physical keys
+in the same transaction as the durable `collecting` decision, then deletes
+bytes outside the transaction. A resumed collection validates the exact
+retired owner-scoped key and treats NotFound as completion; retired keys can
+never be reserved or republished.
 
 Post-purge recovery derives the exact retired installation, stable owner,
 contract, and current tombstoned namespace. Prepare requires the exact purge

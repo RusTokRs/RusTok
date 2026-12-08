@@ -70,6 +70,31 @@ pub(crate) fn page_list_href(page: u32, unpublished_only: bool, selected: Option
     format!("?{}", rustok_ui_core::encode_ui_query_pairs(&pairs))
 }
 
+pub const LAYOUT_DRAFT_PREVIEW_PATH: &str = "/api/admin/pages/layout/preview";
+
+pub(crate) fn layout_draft_preview_href(locale: &str, slots: &LayoutSlots) -> String {
+    let header = slots.header.join(",");
+    let footer = slots.footer.join(",");
+    let query = rustok_ui_core::encode_ui_query_pairs(&[
+        ("locale", locale),
+        ("header", &header),
+        ("footer", &footer),
+    ]);
+    format!("{LAYOUT_DRAFT_PREVIEW_PATH}?{query}")
+}
+
+pub(crate) const LAYOUT_USAGE_KEY: &str = "pages_layout_usage_key";
+pub(crate) const LAYOUT_USAGE_LOCALE: &str = "pages_layout_usage_locale";
+pub(crate) const LAYOUT_USAGE_AFTER: &str = "pages_layout_usage_after";
+
+pub(crate) fn layout_usage_href(key: &str, locale: &str, after: Option<&str>) -> String {
+    let mut pairs = vec![(LAYOUT_USAGE_KEY, key), (LAYOUT_USAGE_LOCALE, locale)];
+    if let Some(after) = after {
+        pairs.push((LAYOUT_USAGE_AFTER, after));
+    }
+    format!("?{}", rustok_ui_core::encode_ui_query_pairs(&pairs))
+}
+
 pub(crate) fn page_document_href(page_id: &str, locale: &str) -> String {
     let query = rustok_ui_core::encode_ui_query_pairs(&[
         (AdminQueryKey::PageId.as_str(), page_id),
@@ -450,20 +475,30 @@ mod tests {
     }
 
     #[test]
-    fn parse_symbol_id_list_splits_and_normalizes() {
-        assert_eq!(
-            parse_symbol_id_list("header, footer, nav-bar "),
-            vec![
-                "header".to_string(),
-                "footer".to_string(),
-                "nav-bar".to_string()
-            ]
-        );
+    fn layout_slots_preserve_order_and_reject_duplicate_symbols() {
+        let mut layout = LayoutSlots::default();
+        for id in ["menu", "notice"] {
+            assert!(layout.add(LayoutSlot::Header, id.to_owned()));
+        }
+        assert!(!layout.add(LayoutSlot::Footer, "menu".into()));
+        assert!(layout.add(LayoutSlot::Footer, "legal".into()));
+        assert!(!layout.shift(LayoutSlot::Header, "menu", LayoutMove::Up));
+        assert!(layout.shift(LayoutSlot::Header, "notice", LayoutMove::Up));
+        assert_eq!(layout.ids(LayoutSlot::Header), ["notice", "menu"]);
+        assert_eq!(layout.ids(LayoutSlot::Footer), ["legal"]);
+        layout.remove(LayoutSlot::Header, "menu");
+        assert!(layout.add(LayoutSlot::Footer, "menu".into()));
+        assert_eq!(layout.ids(LayoutSlot::Footer), ["legal", "menu"]);
+        assert!(!layout.all_symbols_present(&["legal", "menu"]));
+        assert!(layout.all_symbols_present(&["notice", "legal", "menu"]));
     }
 
     #[test]
     fn symbol_id_and_content_validation() {
-        assert_eq!(validate_symbol_id("site-header").unwrap(), "site-header");
+        assert_eq!(
+            validate_symbol_id("Site.Header:main").unwrap(),
+            "Site.Header:main"
+        );
         assert_eq!(
             validate_symbol_id("").unwrap_err(),
             SymbolValidationError::EmptyId
@@ -562,12 +597,82 @@ pub fn validate_template_key(key: &str) -> Result<String, TemplateValidationErro
     Ok(trimmed.to_ascii_lowercase())
 }
 
-pub fn parse_symbol_id_list(input: &str) -> Vec<String> {
-    parse_ui_csv(input)
-        .into_iter()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect()
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutSlot {
+    Header,
+    Footer,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LayoutMove {
+    Up,
+    Down,
+}
+
+/// The page body is implicit and fixed between the two ordered symbol lists.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct LayoutSlots {
+    pub(crate) header: Vec<String>,
+    pub(crate) footer: Vec<String>,
+}
+
+impl LayoutSlots {
+    pub(crate) fn ids(&self, slot: LayoutSlot) -> &[String] {
+        match slot {
+            LayoutSlot::Header => &self.header,
+            LayoutSlot::Footer => &self.footer,
+        }
+    }
+
+    fn ids_mut(&mut self, slot: LayoutSlot) -> &mut Vec<String> {
+        match slot {
+            LayoutSlot::Header => &mut self.header,
+            LayoutSlot::Footer => &mut self.footer,
+        }
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.header
+            .iter()
+            .chain(&self.footer)
+            .any(|saved| saved == id)
+    }
+
+    pub(crate) fn add(&mut self, slot: LayoutSlot, id: String) -> bool {
+        if id.is_empty() || self.contains(&id) {
+            return false;
+        }
+        self.ids_mut(slot).push(id);
+        true
+    }
+
+    pub(crate) fn remove(&mut self, slot: LayoutSlot, id: &str) {
+        self.ids_mut(slot).retain(|saved| saved != id);
+    }
+
+    pub(crate) fn shift(&mut self, slot: LayoutSlot, id: &str, direction: LayoutMove) -> bool {
+        let ids = self.ids_mut(slot);
+        let Some(index) = ids.iter().position(|saved| saved == id) else {
+            return false;
+        };
+        let next = match direction {
+            LayoutMove::Up => index.checked_sub(1),
+            LayoutMove::Down => index.checked_add(1).filter(|next| *next < ids.len()),
+        };
+        if let Some(next) = next {
+            ids.swap(index, next);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn all_symbols_present(&self, available: &[&str]) -> bool {
+        self.header
+            .iter()
+            .chain(&self.footer)
+            .all(|id| available.contains(&id.as_str()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -584,16 +689,11 @@ pub fn validate_symbol_id(id: &str) -> Result<String, SymbolValidationError> {
     if trimmed.is_empty() {
         return Err(SymbolValidationError::EmptyId);
     }
-    if trimmed.len() > 64 {
+    if trimmed.len() > fly::MAXIMUM_IDENTIFIER_LENGTH {
         return Err(SymbolValidationError::IdTooLong);
     }
-    if !trimmed
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-    {
-        return Err(SymbolValidationError::InvalidCharacters);
-    }
-    Ok(trimmed.to_ascii_lowercase())
+    fly::validate_identifier(trimmed).map_err(|_| SymbolValidationError::InvalidCharacters)?;
+    Ok(trimmed.to_string())
 }
 
 pub fn validate_symbol_content_json(content: &str) -> Result<Value, SymbolValidationError> {
@@ -665,17 +765,11 @@ pub fn compute_symbol_usage(
     templates: &[crate::model::PageTemplateSummary],
     dependent_page_ids: Vec<String>,
 ) -> SiteSymbolUsageInfo {
-    let normalized_id = symbol_id.trim().to_ascii_lowercase();
     let mut dependent_templates: Vec<String> = templates
         .iter()
         .filter(|tpl| {
-            tpl.header_symbol_ids
-                .iter()
-                .any(|id| id.trim().eq_ignore_ascii_case(&normalized_id))
-                || tpl
-                    .footer_symbol_ids
-                    .iter()
-                    .any(|id| id.trim().eq_ignore_ascii_case(&normalized_id))
+            tpl.header_symbol_ids.iter().any(|id| id == symbol_id)
+                || tpl.footer_symbol_ids.iter().any(|id| id == symbol_id)
         })
         .map(|tpl| tpl.key.clone())
         .collect();
@@ -687,7 +781,7 @@ pub fn compute_symbol_usage(
     pages.dedup();
 
     SiteSymbolUsageInfo {
-        symbol_id: normalized_id,
+        symbol_id: symbol_id.to_owned(),
         dependent_templates,
         dependent_page_ids: pages,
     }

@@ -21,8 +21,14 @@ use super::types::{
 };
 
 enum SessionView {
-    Active,
+    Active { after: Option<uuid::Uuid> },
     History,
+}
+
+fn invalid_session_cursor() -> AuthLifecycleError {
+    AuthLifecycleError::Validation(
+        "Invalid active session cursor; start from the first page".into(),
+    )
 }
 
 impl AuthLifecycleService {
@@ -282,13 +288,14 @@ impl AuthLifecycleService {
         Ok(())
     }
 
-    /// List active sessions for a user, newest first (max `limit`).
+    /// List the proving session first, then the newest other active sessions, within the limit.
     pub async fn list_sessions_runtime(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
         authority: CredentialAuthority,
         limit: u64,
+        after: Option<uuid::Uuid>,
     ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
         Self::read_session_view(
             ctx,
@@ -296,7 +303,7 @@ impl AuthLifecycleService {
             user_id,
             authority,
             limit,
-            SessionView::Active,
+            SessionView::Active { after },
         )
         .await
     }
@@ -367,8 +374,39 @@ impl AuthLifecycleService {
         .ok_or(AuthLifecycleError::InvalidCredentials)?;
         Self::ensure_admitted_session_live_at(&session, expires_at, now)?;
         let rows = match view {
-            SessionView::Active => {
-                Self::list_active_sessions_at(&tx, tenant_id, user_id, limit, now).await?
+            SessionView::Active { after } => {
+                let boundary = match after {
+                    None => None,
+                    Some(id) if !id.is_nil() && id != session.id => Some(
+                        sessions::Entity::find_by_id(id)
+                            .filter(sessions::Column::TenantId.eq(tenant_id))
+                            .filter(sessions::Column::UserId.eq(user_id))
+                            .one(&tx)
+                            .await?
+                            .ok_or_else(invalid_session_cursor)?,
+                    ),
+                    Some(_) => return Err(invalid_session_cursor()),
+                };
+                // A retained cursor remains usable after revocation or expiry.
+                // Reserve one slot for the already proven row from this same
+                // snapshot, rather than hoping it is among the newest rows.
+                let cap = Self::clamp_session_list_limit(limit);
+                let mut rows = vec![session.clone()];
+                if cap > 1 {
+                    rows.extend(
+                        Self::list_active_sessions_at(
+                            &tx,
+                            tenant_id,
+                            user_id,
+                            cap - 1,
+                            now,
+                            Some(session.id),
+                            boundary.as_ref(),
+                        )
+                        .await?,
+                    );
+                }
+                rows
             }
             SessionView::History => {
                 Self::session_read_query(&tx, tenant_id, user_id)?
@@ -391,7 +429,7 @@ impl AuthLifecycleService {
         limit: u64,
     ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
         let now = rustok_auth::application_clock::verified_now(db).await?;
-        Self::list_active_sessions_at(db, tenant_id, user_id, limit, now).await
+        Self::list_active_sessions_at(db, tenant_id, user_id, limit, now, None, None).await
     }
 
     async fn list_active_sessions_at(
@@ -400,6 +438,8 @@ impl AuthLifecycleService {
         user_id: uuid::Uuid,
         limit: u64,
         now: chrono::DateTime<Utc>,
+        except_session_id: Option<uuid::Uuid>,
+        after: Option<&sessions::Model>,
     ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
         let limit = Self::clamp_session_list_limit(limit);
         let original_cutoff = now
@@ -407,6 +447,11 @@ impl AuthLifecycleService {
             .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
         let query = Self::session_read_query(db, tenant_id, user_id)?
             .filter(sessions::Column::RevokedAt.is_null());
+        let query = if let Some(id) = except_session_id {
+            query.filter(sessions::Column::Id.ne(id))
+        } else {
+            query
+        };
         let query = match db.get_database_backend() {
             DatabaseBackend::Sqlite => query.filter(Expr::cust_with_values(
                 "julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?) \
@@ -423,6 +468,30 @@ impl AuthLifecycleService {
                         .add(sessions::Column::AbsoluteExpiresAt.gt(now))
                         .add(sessions::Column::AbsoluteExpiresAt.is_null()),
                 ),
+        };
+        // Match the exact ORDER BY on both backends. In particular, SQLite
+        // normalizes offset-bearing timestamps (and their precision) first.
+        let query = if let Some(after) = after {
+            let at = after.created_at;
+            let (earlier, same_instant) = match db.get_database_backend() {
+                DatabaseBackend::Sqlite => (
+                    Expr::cust_with_values("julianday(created_at) < julianday(?)", [at]),
+                    Expr::cust_with_values("julianday(created_at) = julianday(?)", [at]),
+                ),
+                _ => (
+                    sessions::Column::CreatedAt.lt(at),
+                    sessions::Column::CreatedAt.eq(at),
+                ),
+            };
+            query.filter(
+                Condition::any().add(earlier).add(
+                    Condition::all()
+                        .add(same_instant)
+                        .add(sessions::Column::Id.lt(after.id)),
+                ),
+            )
+        } else {
+            query
         };
         let mut rows = query.limit(limit).all(db).await?;
         // SQLite date functions have millisecond resolution. Keep the

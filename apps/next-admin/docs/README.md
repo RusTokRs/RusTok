@@ -159,6 +159,27 @@ and surface read errors. Runtime and browser verification remain required.
   publishes the verified profile only if its email matches the Auth receipt.
   If that read cannot be confirmed, it reports the mailbox change separately
   from the stale dashboard and directs the user to reload, not replay the token.
+  A confirmed password change also keeps the proving session, clears the password
+  fields and replaces the session-list observation. The form and session card
+  share one pending mutation lease per displayed session. Token-based password
+  reset remains a separate flow that revokes all sessions.
+  For password recovery, a rejected token closes the attempt and offers a new
+  link. A timeout or invalid acknowledgement also closes the attempt, but tells
+  the user to check whether the new password works. Neither result replays the
+  confirmation or alters cookies; terminal forms clear secrets from the
+  matching link when browser history replacement is available.
+  Public email verification follows the same receipt rules as password recovery:
+  only an exact owner acknowledgement shows success, and a lost receipt or
+  unusable code closes confirmation without hiding the resend form. Public
+  verification does not attach or mutate browser session cookies.
+  The session card displays up to 50 entries, verifies the first row's ID
+  against the expected session, and requests one lookahead row before offering
+  the next page. The current session repeats on every page. Refresh and
+  confirmed revocations return to the first page. An incoherent list leaves
+  actions unavailable. Deploy the Auth owner before the updated UI.
+  Session details show full UTC dates and times. “Last refresh” is the persisted
+  credential-rotation time, not evidence that the user is online. The client
+  string is shown as reported instead of guessing a browser or device from it.
   Session revocation requires a confirmed receipt; if the result is unknown,
   refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a

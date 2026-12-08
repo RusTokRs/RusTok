@@ -586,6 +586,90 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
     assert_eq!(relation_revision_count(&db, tenant).await, before + 1);
 }
 
+#[tokio::test]
+async fn reply_quote_requires_both_reply_and_parent_topic_read() {
+    use rustok_api::Permission;
+
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let quoted_reply = Uuid::new_v4();
+    let consumer_topic = Uuid::new_v4();
+    let consumer = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Quoted topic").await;
+    insert_reply_source(&db, tenant, topic, quoted_reply, "Quoted reply").await;
+    insert_topic_source(&db, tenant, consumer_topic, "Consumer topic").await;
+    insert_reply_source(&db, tenant, consumer_topic, consumer, "Consumer").await;
+    apply_relation_migrations(&db).await;
+
+    let revision = forum_relation_revision::Entity::find()
+        .filter(forum_relation_revision::Column::TenantId.eq(tenant))
+        .filter(forum_relation_revision::Column::TargetKind.eq("reply"))
+        .filter(forum_relation_revision::Column::TargetId.eq(quoted_reply))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let quote =
+        ForumQuoteReference::new(ForumContentTarget::reply(quoted_reply), revision.revision_id)
+            .unwrap();
+    let actor = Uuid::new_v4();
+    let service = MentionRelationService::with_profiles(
+        db.clone(),
+        Arc::new(FakeProfilesReader {
+            records: HashMap::new(),
+        }),
+    );
+    let before = relation_revision_count(&db, tenant).await;
+    let reply_only = SecurityContext::from_permission_snapshot(
+        Some(actor),
+        &[Permission::FORUM_REPLIES_READ, Permission::FORUM_REPLIES_UPDATE],
+    );
+    let topic_only = SecurityContext::from_permission_snapshot(
+        Some(actor),
+        &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_UPDATE],
+    );
+    let both = SecurityContext::from_permission_snapshot(
+        Some(actor),
+        &[
+            Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_REPLIES_READ,
+            Permission::FORUM_REPLIES_UPDATE,
+        ],
+    );
+    for (security, allowed, expected_count) in [
+        (&reply_only, false, before),
+        (&topic_only, false, before),
+        (&both, true, before + 1),
+        // A retained relation is not a new disclosure or a new revision.
+        (&reply_only, true, before + 1),
+    ] {
+        let prepared = service
+            .prepare(
+                tenant,
+                ForumContentTarget::reply(consumer),
+                "en",
+                &document("Consumer"),
+                security,
+                [quote.clone()],
+            )
+            .await
+            .unwrap();
+        let txn = db.begin().await.unwrap();
+        let result = service.persist_in_tx(&txn, prepared).await;
+        if allowed {
+            assert_eq!(result.unwrap().quote_count(), 1);
+        } else {
+            assert_eq!(
+                result.unwrap_err().stable_code(),
+                "FORUM_QUOTE_TARGET_UNAVAILABLE"
+            );
+        }
+        txn.commit().await.unwrap();
+        assert_eq!(relation_revision_count(&db, tenant).await, expected_count);
+    }
+}
+
 struct QuoteTrustFacts {
     allowed: Uuid,
 }

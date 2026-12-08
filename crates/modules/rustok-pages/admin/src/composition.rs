@@ -187,6 +187,7 @@ pub fn PagesAdmin() -> impl IntoView {
     let shows_create_card = section.shows_create_card();
     let shows_documents = section.shows_documents();
     let shows_workspace = section.shows_workspace();
+    let layout_usage_locale = default_locale.clone();
     let section_name = section.as_str();
     #[cfg(feature = "ssr")]
     let usage_lookup = shows_workspace.then(|| {
@@ -249,6 +250,7 @@ pub fn PagesAdmin() -> impl IntoView {
             </header>
 
             {usage_lookup}
+            <crate::layout_usage::LayoutUsageLookup default_locale=layout_usage_locale />
 
             <div class=move || {
                 if main_tab.get() != "pages" {

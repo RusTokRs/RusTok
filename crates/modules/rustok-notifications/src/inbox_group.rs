@@ -1,12 +1,7 @@
 use std::sync::Arc;
 
-use crate::{
-    NotificationPriority, NotificationSourceRegistry, NotificationSourceSlug,
-    NotificationTemplateData, NotificationTemplateKey, NotificationTypeKey,
-};
-use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-};
+use crate::NotificationSourceRegistry;
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -14,11 +9,10 @@ use crate::candidate::NotificationRecipientPolicy;
 use crate::entities::notification;
 use crate::error::{NotificationError, NotificationResult};
 use crate::inbox::{
-    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, MAX_NOTIFICATION_INBOX_PAGE_SIZE, NotificationInboxItem,
-    NotificationInboxOpenDecision, NotificationInboxOpenRequest, NotificationInboxOpenService,
-    NotificationInboxPage, decode_inbox_cursor, encode_inbox_cursor,
+    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, MAX_NOTIFICATION_INBOX_PAGE_SIZE,
+    NotificationInboxOpenService, NotificationInboxPage, decode_inbox_cursor,
 };
-use crate::model::{NotificationPriorityValue, NotificationState};
+use crate::model::NotificationState;
 
 pub const MAX_NOTIFICATION_INBOX_GROUP_KEY_BYTES: usize = 191;
 
@@ -46,16 +40,10 @@ impl NotificationInboxGroupListRequest {
     }
 }
 
-/// Lists one bounded exact-recipient page for one exact stored notification group.
-///
-/// Raw rows are selected by tenant, recipient, and the opaque group key before current recipient
-/// privacy and source target authorization are rechecked through `NotificationInboxOpenService`.
-/// The cursor advances by the last scanned raw row, so a fully suppressed group page may be empty
-/// while still carrying continuation. Missing groups and foreign recipients are indistinguishably
-/// empty. This read mutates no inbox state and creates no delivery attempt.
+/// Lists one exact group through the shared visible-page owner. Hidden rows
+/// neither consume public page capacity nor influence continuation metadata.
 #[derive(Clone)]
 pub struct NotificationInboxGroupListService {
-    db: DatabaseConnection,
     open: NotificationInboxOpenService,
 }
 
@@ -66,7 +54,6 @@ impl NotificationInboxGroupListService {
         policy: Arc<dyn NotificationRecipientPolicy>,
     ) -> Self {
         Self {
-            db: db.clone(),
             open: NotificationInboxOpenService::new(db, registry, policy),
         }
     }
@@ -102,69 +89,9 @@ impl NotificationInboxGroupListService {
             );
         }
 
-        let mut rows = select
-            .order_by_desc(notification::Column::CreatedAt)
-            .order_by_desc(notification::Column::Id)
-            .limit(limit + 1)
-            .all(&self.db)
-            .await?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let next_cursor = has_more
-            .then(|| rows.last().map(encode_inbox_cursor))
-            .flatten();
-
-        let mut items = Vec::with_capacity(rows.len());
-        for stored in rows {
-            let decision = self
-                .open
-                .authorize_open(NotificationInboxOpenRequest {
-                    tenant_id: request.tenant_id,
-                    recipient_id: request.recipient_id,
-                    notification_id: stored.id,
-                })
-                .await?;
-            if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
-                items.push(materialize_item(stored)?);
-            }
-        }
-
-        Ok(NotificationInboxPage {
-            items,
-            next_cursor,
-            has_more,
-        })
-    }
-}
-
-fn materialize_item(stored: notification::Model) -> NotificationResult<NotificationInboxItem> {
-    Ok(NotificationInboxItem {
-        id: stored.id,
-        source: NotificationSourceSlug::new(stored.source_slug)
-            .map_err(|_| NotificationError::InvalidDescriptor)?,
-        notification_type: NotificationTypeKey::new(stored.notification_type)
-            .map_err(|_| NotificationError::InvalidDescriptor)?,
-        template_key: NotificationTemplateKey::new(stored.template_key)
-            .map_err(|_| NotificationError::InvalidDescriptor)?,
-        actor_id: stored.actor_id,
-        priority: priority_from_value(stored.priority),
-        state: stored.state,
-        template_data: serde_json::from_value::<NotificationTemplateData>(
-            stored.template_data_json,
-        )?,
-        seen_at: stored.seen_at,
-        read_at: stored.read_at,
-        archived_at: stored.archived_at,
-        created_at: stored.created_at,
-    })
-}
-
-const fn priority_from_value(value: NotificationPriorityValue) -> NotificationPriority {
-    match value {
-        NotificationPriorityValue::Low => NotificationPriority::Low,
-        NotificationPriorityValue::Normal => NotificationPriority::Normal,
-        NotificationPriorityValue::High => NotificationPriority::High,
-        NotificationPriorityValue::Urgent => NotificationPriority::Urgent,
+        self.open
+            .visible_page(request.tenant_id, request.recipient_id, select, limit as usize)
+            .await
     }
 }
 

@@ -123,7 +123,7 @@ impl NotificationSourceProvider for SelectiveSourceProvider {
 }
 
 #[tokio::test]
-async fn summaries_count_non_archived_rows_order_latest_and_preserve_sparse_progress() {
+async fn summaries_count_authorized_rows_and_use_visible_lookahead() {
     let db = setup().await;
     let tenant_id = Uuid::from_u128(1);
     let recipient_id = Uuid::from_u128(2);
@@ -237,10 +237,8 @@ async fn summaries_count_non_archived_rows_order_latest_and_preserve_sparse_prog
         .await
         .expect("first summary page should load");
     assert_eq!(first.groups.len(), 2);
-    assert!(first.has_more);
-    let cursor = first
-        .next_cursor
-        .expect("raw third group should produce continuation");
+    assert!(!first.has_more, "a hidden third group must not produce continuation");
+    assert!(first.next_cursor.is_none());
 
     assert_eq!(first.groups[0].group_key, GROUP_A);
     assert_eq!(first.groups[0].item_count, 3);
@@ -254,28 +252,20 @@ async fn summaries_count_non_archived_rows_order_latest_and_preserve_sparse_prog
     assert_eq!(first.groups[1].latest_item.id, Uuid::from_u128(107));
     assert_eq!(first.groups[1].latest_item.state, NotificationState::Unread);
 
-    let second = service
-        .list_page(summary_request(tenant_id, recipient_id, Some(cursor), 2))
-        .await
-        .expect("suppressed terminal summary page should load");
-    assert!(second.groups.is_empty());
-    assert!(!second.has_more);
-    assert!(second.next_cursor.is_none());
-
     let policy_targets = policy_calls
         .lock()
         .expect("recipient policy call recorder should stay available")
         .iter()
         .map(|request| request.target.id)
         .collect::<Vec<_>>();
-    assert_eq!(policy_targets, vec![target_a, target_b, target_c]);
+    assert_eq!(policy_targets, vec![target_a, target_a, target_a, target_b, target_b, target_c]);
     let source_targets = source_calls
         .lock()
         .expect("source authorization call recorder should stay available")
         .iter()
         .map(|request| request.target.id)
         .collect::<Vec<_>>();
-    assert_eq!(source_targets, vec![target_a, target_b]);
+    assert_eq!(source_targets, vec![target_a, target_a, target_a, target_b, target_b]);
     assert!(!policy_targets.contains(&target_d));
 
     let stored = notification::Entity::find()
@@ -294,6 +284,62 @@ async fn summaries_count_non_archived_rows_order_latest_and_preserve_sparse_prog
             .expect("delivery attempt count should succeed"),
         0
     );
+}
+
+#[tokio::test]
+async fn mixed_visibility_groups_hide_revoked_counts_and_raw_cursor_positions() {
+    let db = setup().await;
+    let tenant_id = Uuid::from_u128(300);
+    let recipient_id = Uuid::from_u128(301);
+    insert_tenant(&db, tenant_id).await;
+    insert_user(&db, tenant_id, recipient_id).await;
+    let blocked = Uuid::from_u128(311);
+    let inaccessible = Uuid::from_u128(312);
+    let visible_a = Uuid::from_u128(313);
+    let visible_b = Uuid::from_u128(314);
+    for (id, target, group, state, seconds) in [
+        (320, blocked, GROUP_A, NotificationState::Unread, 10),
+        (321, inaccessible, GROUP_A, NotificationState::Unread, 9),
+        (322, visible_b, GROUP_B, NotificationState::Unread, 8),
+        (323, visible_a, GROUP_A, NotificationState::Unread, 7),
+        (324, visible_a, GROUP_A, NotificationState::Read, 6),
+        (325, inaccessible, GROUP_C, NotificationState::Unread, 5),
+    ] {
+        seed_notification(
+            &db, Uuid::from_u128(id), tenant_id, recipient_id, target, group,
+            state, fixed_time() + Duration::seconds(seconds),
+        ).await;
+    }
+    let service = service(
+        db.clone(), BTreeSet::from([blocked]), BTreeSet::new(),
+        BTreeSet::from([inaccessible]), BTreeSet::new(),
+        Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())),
+    );
+
+    let first = service.list_page(summary_request(tenant_id, recipient_id, None, 1)).await.unwrap();
+    assert_eq!(first.groups.len(), 1);
+    assert_eq!(first.groups[0].group_key, GROUP_B);
+    assert_eq!(first.groups[0].item_count, 1);
+    assert_eq!(first.groups[0].latest_item.id, Uuid::from_u128(322));
+    assert!(first.has_more);
+    let cursor = first.next_cursor.expect("visible second group must produce continuation");
+    assert!(cursor.ends_with(&Uuid::from_u128(322).to_string()));
+    assert!(!cursor.contains(&Uuid::from_u128(320).to_string()));
+
+    let second = service.list_page(summary_request(tenant_id, recipient_id, Some(cursor), 1)).await.unwrap();
+    assert_eq!(second.groups.len(), 1);
+    assert_eq!(second.groups[0].group_key, GROUP_A);
+    assert_eq!(second.groups[0].latest_item.id, Uuid::from_u128(323));
+    assert_eq!(second.groups[0].item_count, 2);
+    assert_eq!(second.groups[0].unread_count, 1);
+    assert!(!second.has_more);
+    assert!(second.next_cursor.is_none());
+
+    let rows = notification::Entity::find()
+        .filter(notification::Column::TenantId.eq(tenant_id))
+        .all(&db).await.unwrap();
+    assert_eq!(rows.len(), 6);
+    assert!(rows.iter().all(|row| row.created_at == row.updated_at));
 }
 
 #[tokio::test]
@@ -402,7 +448,7 @@ async fn retryable_summary_authorization_failure_aborts_without_partial_result_o
         tenant_id,
         recipient_id,
         retryable_target,
-        GROUP_B,
+        GROUP_A,
         NotificationState::Unread,
         base + Duration::seconds(1),
     )

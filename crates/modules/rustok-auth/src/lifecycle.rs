@@ -165,6 +165,7 @@ pub trait AuthLifecyclePort: Send + Sync {
         &self,
         context: &AuthLifecycleContext,
         limit: u64,
+        after: Option<Uuid>,
     ) -> Result<Vec<AuthSessionRecord>, AuthLifecycleMutationError>;
 
     async fn sign_in(

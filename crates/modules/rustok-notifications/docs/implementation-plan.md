@@ -13,6 +13,50 @@ degraded behavior, mandatory recipient privacy, tenant capability enforcement,
 and module-owned UI packages while inbox and delivery products are implemented
 incrementally.
 
+## Storefront unread-count privacy remediation — 2026-12-08
+
+**Status: source-ready, verification pending.** Preserve the internal FORUM-20X
+stored-state query for owner maintenance. It is not a user-visible aggregate.
+Native and GraphQL unread counts both delegate to the composed storefront port,
+which reuses the current recipient privacy and source target-open checks for
+all unread rows in bounded keyset batches. A suppressed batch cannot end the
+scan; dependency errors and the request deadline (capped at five seconds) refuse
+partial totals. No schema or wire shape changes. SQLite revocation
+regression authored, not executed; verify with `cargo test -p rustok-notifications
+--test inbox_storefront_port_sqlite` and `cargo check -p rustok-notifications`.
+
+## Storefront group-summary privacy remediation — 2026-12-08
+
+**Status: source-ready, verification pending.** Supersedes the stored-count and
+raw-public-cursor semantics of FORUM-20AE. Every counted non-archived group member
+must pass current open-time policy. Groups are ordered by their latest visible
+member; the public cursor and lookahead expose only authorized positions. Hidden
+newest members cannot conceal older visible members. Hidden-only groups do not
+produce continuation. Raw candidates are selected in bounded keyset batches using
+their latest raw row as an internal upper bound, and the result buffer retains at
+most the visible page plus lookahead (with one temporary insertion). The same
+storefront deadline caps both aggregate reads. There is no schema or wire-shape
+change. The internal raw group-state command remains separate from the live-authorized
+storefront command. Runtime policy is evaluated per row rather than
+a distributed serializable snapshot. Regressions authored, not executed:
+`cargo test -p rustok-notifications --test inbox_group_summary_sqlite --test inbox_storefront_port_sqlite`.
+
+## Inbox item pagination privacy remediation — 2026-12-08
+
+**Status: source-ready, verification pending.** Ordinary and exact-group inbox
+reads share a bounded internal raw keyset scan. The result capacity and lookahead
+are measured in authorized rows; a cursor names the last returned visible item
+only when another authorized item exists. An entirely revoked group is
+indistinguishable from an absent group. Storefront group-item reads use the
+same five-second maximum request deadline as aggregate reads. No schema or
+wire-shape change. Policy is evaluated per row, not as a distributed snapshot.
+Storefront group-state commands also select only live-authorized eligible rows before
+mutation, derive counters/cursors/lookahead from that selection, and respect the request
+deadline. Internal maintenance commands retain raw semantics. Earlier per-row writes
+remain durable on later failure or timeout. Authorization is not a distributed snapshot.
+Regression sources updated; run `cargo test -p rustok-notifications --test inbox_listing_sqlite --test inbox_group_listing_sqlite --test inbox_group_summary_sqlite --test inbox_storefront_port_sqlite`.
+Not executed in this session.
+
 ## Current state
 
 Forum publishes live neutral providers for `forum.topic.created` and
@@ -83,11 +127,10 @@ delivery transports, and PostgreSQL cross-consumer evidence remain open.
   serialization point;
 - exact inbox open/list reads require tenant and recipient ownership before policy
   or source calls;
-- inbox listing defaults to 20 raw rows, is capped at 64, and orders by
+- inbox listing defaults to 20 visible rows, is capped at 64, and orders by
   `created_at DESC, id DESC`;
 - inbox listing cursors preserve timestamp nanoseconds and the UUID tie-breaker;
-- inbox listing progress is derived from the last scanned raw row, so an empty
-  authorized page may still carry a next cursor;
+- inbox listing continuation derives from the last visible item and requires a visible lookahead;
 - retryable privacy or source failures abort an inbox page without a partial result;
 - inbox reads expose no dedicated route or structural target fields and never
   mutate seen/read/archive state or delivery attempts;
@@ -327,9 +370,9 @@ delivery transports, and PostgreSQL cross-consumer evidence remain open.
   default/hard limits 20/64 and optional exact `NotificationState` filtering;
 - keyset order is `created_at DESC, id DESC` and the versioned cursor preserves
   seconds, nanoseconds, and UUID identity;
-- raw `limit + 1` selection derives continuation from the last scanned row;
-- each raw row reuses `NotificationInboxOpenService`, so privacy/source suppression
-  can produce an empty page with a next cursor;
+- bounded internal raw batches collect at most `limit + 1` authorized items;
+- each raw row reuses `NotificationInboxOpenService`; only a visible lookahead
+  produces continuation from the last visible item;
 - retryable privacy or source failures abort the page without a partial result;
 - the typed list item adds no route or structural target fields and listing mutates
   neither read state nor delivery attempts;

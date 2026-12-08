@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustok_api::{HostRuntimeContext, PortActor, PortContext, SharedStaticModuleSettingsReader};
+use rustok_api::{
+    Action, HostRuntimeContext, PortActor, PortContext, Resource, SharedStaticModuleSettingsReader,
+};
 use rustok_notifications::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCandidate,
     NotificationAudienceCursor, NotificationAudiencePage, NotificationOpenAuthorization,
@@ -29,6 +31,7 @@ use crate::error::ForumError;
 use crate::notification_recipient::{
     ForumNotificationRecipientContextResolver, SharedForumNotificationRecipientContextPort,
 };
+use crate::services::enforce_scope;
 use crate::services::{
     ForumSettingsProviders, ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
@@ -241,6 +244,11 @@ impl ForumNotificationSourceProvider {
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> NotificationProviderResult<Option<forum_topic::Model>> {
+        // Audience admission does not grant resource Read authority. A recipient
+        // can retain unrelated claims after the Forum permission is revoked.
+        if enforce_scope(viewer.security(), Resource::ForumTopics, Action::Read).is_err() {
+            return Ok(None);
+        }
         if !self
             .visibility_service()
             .is_topic_visible(tenant_id, topic_id, None, viewer)
@@ -341,6 +349,9 @@ impl ForumNotificationSourceProvider {
                 }))
             }
             "reply" => {
+                if enforce_scope(viewer.security(), Resource::ForumReplies, Action::Read).is_err() {
+                    return Ok(ForumTargetAvailability::Unavailable);
+                }
                 let reply = forum_reply::Entity::find()
                     .filter(forum_reply::Column::TenantId.eq(tenant_id))
                     .filter(forum_reply::Column::Id.eq(source_id))
@@ -494,7 +505,7 @@ impl ForumNotificationSourceProvider {
         actor_id: Option<Uuid>,
         after: Option<Uuid>,
         limit: usize,
-    ) -> NotificationProviderResult<(Vec<Uuid>, bool)> {
+    ) -> NotificationProviderResult<(Vec<Uuid>, Option<Uuid>)> {
         let mut query = forum_topic_subscription::Entity::find()
             .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
             .filter(forum_topic_subscription::Column::TopicId.eq(topic_id))
@@ -514,13 +525,17 @@ impl ForumNotificationSourceProvider {
             .await
             .map_err(retryable_database_error)?;
         let has_more = rows.len() > limit;
-        Ok((
-            rows.into_iter()
-                .take(limit)
-                .map(|row| row.user_id)
-                .collect(),
-            has_more,
-        ))
+        let candidates: Vec<Uuid> = rows
+            .into_iter()
+            .take(limit)
+            .map(|row| row.user_id)
+            .collect();
+        let next_after = if has_more {
+            candidates.last().copied()
+        } else {
+            None
+        };
+        Ok((candidates, next_after))
     }
 
     async fn reply_category_subscription_page(
@@ -531,7 +546,7 @@ impl ForumNotificationSourceProvider {
         actor_id: Option<Uuid>,
         after: Option<Uuid>,
         limit: usize,
-    ) -> NotificationProviderResult<(Vec<Uuid>, bool)> {
+    ) -> NotificationProviderResult<(Vec<Uuid>, Option<Uuid>)> {
         let mut query = forum_category_subscription::Entity::find()
             .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
             .filter(forum_category_subscription::Column::CategoryId.eq(category_id))
@@ -552,6 +567,13 @@ impl ForumNotificationSourceProvider {
             .map_err(retryable_database_error)?;
         let has_more = rows.len() > limit;
         let page = rows.into_iter().take(limit).collect::<Vec<_>>();
+        // Advance over inspected subscriptions, including suppressed rows.
+        // An entirely suppressed page can still have later eligible recipients.
+        let next_after = if has_more {
+            page.last().map(|row| row.user_id)
+        } else {
+            None
+        };
         let suppressed = self
             .topic_level_reply_suppressions(tenant_id, topic_id, &page)
             .await?;
@@ -560,7 +582,7 @@ impl ForumNotificationSourceProvider {
                 .map(|row| row.user_id)
                 .filter(|user_id| !suppressed.contains(user_id))
                 .collect(),
-            has_more,
+            next_after,
         ))
     }
 
@@ -1013,7 +1035,7 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                     None => (ReplyAudienceStage::Topic, None),
                 };
                 let actor_id = event.actor_id.or(reply.author_id);
-                let (candidates, has_more) = match stage {
+                let (candidates, next_after) = match stage {
                     ReplyAudienceStage::Topic => {
                         self.reply_topic_subscription_page(
                             event.tenant_id,
@@ -1036,7 +1058,6 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                         .await?
                     }
                 };
-                let last_candidate = candidates.last().copied();
                 let mut recipients = Vec::with_capacity(candidates.len());
                 for recipient_id in candidates {
                     match self
@@ -1056,8 +1077,8 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                         ForumTargetAvailability::Unavailable => {}
                     }
                 }
-                let next_cursor = if has_more {
-                    last_candidate.map(|after| (stage, after))
+                let next_cursor = if let Some(after) = next_after {
+                    Some((stage, after))
                 } else {
                     match stage {
                         ReplyAudienceStage::Topic => {

@@ -60,9 +60,9 @@ for (const key of [
   "shared_page_bounds",
   "shared_versioned_cursor",
   "stable_descending_selection",
-  "raw_progress_cursor",
+  "visible_progress_cursor",
   "recipient_privacy_before_source",
-  "sparse_group_pages",
+  "visible_group_pages",
   "retryable_failure_aborts_page",
   "existing_group_index_reused",
   "existing_inbox_read_model_reused",
@@ -123,14 +123,7 @@ for (const marker of [
   ".filter(notification::Column::RecipientId.eq(request.recipient_id))",
   ".filter(notification::Column::GroupKey.eq(request.group_key.as_str()))",
   ".filter(notification::Column::State.eq(state))",
-  ".order_by_desc(notification::Column::CreatedAt)",
-  ".order_by_desc(notification::Column::Id)",
-  ".limit(limit + 1)",
-  "rows.truncate(limit as usize)",
-  "rows.last().map(encode_inbox_cursor)",
-  ".authorize_open(NotificationInboxOpenRequest",
-  "NotificationInboxOpenDecision::Allowed",
-  "NotificationInboxPage {",
+  ".visible_page(request.tenant_id, request.recipient_id, select, limit as usize)",
   "validate_inbox_group_key(&request.group_key)",
   "group_key != group_key.trim()",
   "group_key.chars().any(char::is_control)",
@@ -150,19 +143,13 @@ for (const forbidden of [
   rejectText(owner, forbidden, `group-listing owner must not use ${forbidden}`);
 }
 
-const groupFilter = owner.indexOf(
-  ".filter(notification::Column::GroupKey.eq(request.group_key.as_str()))",
-);
-const rawLoad = owner.indexOf(".all(&self.db)", groupFilter);
-const authorize = owner.indexOf(".authorize_open(NotificationInboxOpenRequest", rawLoad);
-if (
-  groupFilter < 0 ||
-  rawLoad < 0 ||
-  authorize < 0 ||
-  !(groupFilter < rawLoad && rawLoad < authorize)
-) {
-  failures.push("group-listing owner must filter/load one raw group page before authorization");
+const groupFilter = owner.indexOf(".filter(notification::Column::GroupKey.eq(request.group_key.as_str()))");
+const visiblePage = owner.indexOf(".visible_page(", groupFilter);
+if (groupFilter < 0 || visiblePage < groupFilter) {
+  failures.push("group listing must filter exact group before invoking the shared visible page");
 }
+requireText(openOwner, "items.len() > limit", "visible lookahead must determine continuation");
+requireText(openOwner, "items.last().map(|item| encode_inbox_position_cursor", "public cursor must name the last visible item");
 
 for (const marker of [
   "pub struct NotificationInboxOpenService",
@@ -205,7 +192,7 @@ for (const marker of [
 }
 
 for (const marker of [
-  "exact_group_sparse_pages_exclude_other_groups_and_preserve_progress",
+  "exact_group_visible_pages_exclude_other_groups_and_hidden_positions",
   "state_filter_missing_foreign_and_invalid_group_requests_fail_closed",
   "retryable_group_authorization_failure_aborts_without_partial_result_or_mutation",
   "group_listing_limits_reuse_shared_inbox_bounds",

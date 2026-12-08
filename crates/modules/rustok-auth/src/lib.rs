@@ -100,13 +100,14 @@ pub use oauth_app_translation::{
     oauth_app_translation_locale_revision, oauth_app_translation_resource_revision,
 };
 pub use rest::{
-    AcceptInviteParams, AuthResponse, AuthorizeRequest, BrowserAuthorizeRequest,
-    BrowserSessionResponse, ChangePasswordParams, ConfirmResetParams, ConfirmVerificationParams,
-    ConsentRequest, CookieSessionResponse, GenericStatusResponse, InviteAcceptResponse,
-    LoginParams, LogoutResponse, RefreshRequest, RegisterParams, RequestResetParams,
-    RequestVerificationParams, ResetRequestResponse, RevokeRequest, SessionItem, SessionListParams,
-    SessionsResponse, TokenErrorResponse, TokenRequest, TokenResponse, UpdateProfileParams,
-    UserInfo, UserItem, UserResponse, UsersListParams, UsersResponse, VerificationRequestResponse,
+    AcceptInviteParams, ActiveSessionListParams, AuthResponse, AuthorizeRequest,
+    BrowserAuthorizeRequest, BrowserSessionResponse, ChangePasswordParams, ConfirmResetParams,
+    ConfirmVerificationParams, ConsentRequest, CookieSessionResponse, GenericStatusResponse,
+    InviteAcceptResponse, LoginParams, LogoutResponse, RefreshRequest, RegisterParams,
+    RequestResetParams, RequestVerificationParams, ResetRequestResponse, RevokeRequest,
+    SessionItem, SessionListParams, SessionsResponse, TokenErrorResponse, TokenRequest,
+    TokenResponse, UpdateProfileParams, UserInfo, UserItem, UserResponse, UsersListParams,
+    UsersResponse, VerificationRequestResponse,
 };
 pub use tenant_admission::lock_active_auth_tenant;
 pub use verified_mailbox::{VerifiedMailbox, VerifiedMailboxReader};

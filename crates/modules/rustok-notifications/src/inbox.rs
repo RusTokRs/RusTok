@@ -9,6 +9,7 @@ use crate::{
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Select,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -114,6 +115,131 @@ impl NotificationInboxOpenService {
         }
     }
 
+    /// Count only unread rows admitted by the same live policy as opening an item.
+    /// No partial count or raw cursor is returned. The storefront port enforces
+    /// the request deadline around the complete scan.
+    pub(crate) async fn count_visible_unread(
+        &self,
+        tenant_id: Uuid,
+        recipient_id: Uuid,
+    ) -> NotificationResult<u64> {
+        let mut count = 0u64;
+        self.scan_authorized_rows(
+            tenant_id,
+            recipient_id,
+            notification::Entity::find()
+                .filter(notification::Column::State.eq(NotificationState::Unread)),
+            |_| {
+                count = count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                Ok(true)
+            },
+        )
+        .await?;
+        Ok(count)
+    }
+
+    /// Internal bounded keyset scan. The cursor is advanced from raw rows even
+    /// when a whole batch is denied. Owner failures abort rather than returning
+    /// an incomplete aggregate. Returning false from accept stops the scan.
+    /// Never expose the raw scan position to callers.
+    pub(crate) async fn scan_authorized_rows(
+        &self,
+        tenant_id: Uuid,
+        recipient_id: Uuid,
+        select: Select<notification::Entity>,
+        mut accept: impl FnMut(notification::Model) -> NotificationResult<bool> + Send,
+    ) -> NotificationResult<()> {
+        if tenant_id.is_nil() || recipient_id.is_nil() {
+            return Err(NotificationError::Validation(
+                "notification inbox aggregate identity must not be nil".to_string(),
+            ));
+        }
+        let select = select
+            .filter(notification::Column::TenantId.eq(tenant_id))
+            .filter(notification::Column::RecipientId.eq(recipient_id));
+        let batch_size = u64::from(MAX_NOTIFICATION_INBOX_PAGE_SIZE);
+        let mut cursor: Option<InboxCursor> = None;
+        loop {
+            let mut query = select.clone();
+            if let Some(position) = &cursor {
+                query = query.filter(
+                    Condition::any()
+                        .add(notification::Column::CreatedAt.lt(position.created_at.to_owned()))
+                        .add(
+                            Condition::all()
+                                .add(notification::Column::CreatedAt.eq(position.created_at.to_owned()))
+                                .add(notification::Column::Id.lt(position.id)),
+                        ),
+                );
+            }
+            let rows = query
+                .order_by_desc(notification::Column::CreatedAt)
+                .order_by_desc(notification::Column::Id)
+                .limit(batch_size)
+                .all(&self.db)
+                .await?;
+            let Some(last) = rows.last() else {
+                return Ok(());
+            };
+            let next = InboxCursor {
+                created_at: last.created_at.to_owned(),
+                id: last.id,
+            };
+            if cursor.as_ref().is_some_and(|previous| {
+                (&next.created_at, next.id) >= (&previous.created_at, previous.id)
+            }) {
+                return Err(NotificationError::CursorDidNotAdvance);
+            }
+            let complete = rows.len() < batch_size as usize;
+            for stored in rows {
+                let decision = self
+                    .authorize_open(NotificationInboxOpenRequest {
+                        tenant_id,
+                        recipient_id,
+                        notification_id: stored.id,
+                    })
+                    .await?;
+                if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
+                    if !accept(stored)? {
+                        return Ok(());
+                    }
+                }
+            }
+            if complete {
+                return Ok(());
+            }
+            cursor = Some(next);
+        }
+    }
+
+    /// Public continuation names only an authorized row, never a raw scan position.
+    pub(crate) async fn visible_page(
+        &self,
+        tenant_id: Uuid,
+        recipient_id: Uuid,
+        select: Select<notification::Entity>,
+        limit: usize,
+    ) -> NotificationResult<NotificationInboxPage> {
+        let mut items = Vec::with_capacity(limit + 1);
+        self.scan_authorized_rows(tenant_id, recipient_id, select, |stored| {
+            items.push(materialize_inbox_item(stored)?);
+            Ok(items.len() <= limit)
+        })
+        .await?;
+        let has_more = items.len() > limit;
+        items.truncate(limit);
+        let next_cursor = if has_more {
+            items.last().map(|item| encode_inbox_position_cursor(&item.created_at, item.id))
+        } else {
+            None
+        };
+        Ok(NotificationInboxPage {
+            items,
+            next_cursor,
+            has_more,
+        })
+    }
+
     pub async fn authorize_open(
         &self,
         request: NotificationInboxOpenRequest,
@@ -190,15 +316,10 @@ impl NotificationInboxOpenService {
     }
 }
 
-/// Lists a bounded raw inbox page and keeps only notifications that still pass the exact open-time
-/// recipient and source authorization pipeline.
-///
-/// The cursor advances by the last scanned raw row, not the last returned item. A page may therefore
-/// contain no items while still returning a next cursor. This preserves bounded work and forward
-/// progress when current privacy or source policy suppresses a contiguous range of stored rows.
+/// Lists a bounded page of currently authorized inbox items. Raw scan positions
+/// remain internal; continuation and lookahead depend only on visible items.
 #[derive(Clone)]
 pub struct NotificationInboxListService {
-    db: DatabaseConnection,
     open: NotificationInboxOpenService,
 }
 
@@ -209,7 +330,6 @@ impl NotificationInboxListService {
         policy: Arc<dyn NotificationRecipientPolicy>,
     ) -> Self {
         Self {
-            db: db.clone(),
             open: NotificationInboxOpenService::new(db, registry, policy),
         }
     }
@@ -244,38 +364,9 @@ impl NotificationInboxListService {
             );
         }
 
-        let mut rows = select
-            .order_by_desc(notification::Column::CreatedAt)
-            .order_by_desc(notification::Column::Id)
-            .limit(limit + 1)
-            .all(&self.db)
-            .await?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let next_cursor = has_more
-            .then(|| rows.last().map(encode_inbox_cursor))
-            .flatten();
-
-        let mut items = Vec::with_capacity(rows.len());
-        for stored in rows {
-            let decision = self
-                .open
-                .authorize_open(NotificationInboxOpenRequest {
-                    tenant_id: request.tenant_id,
-                    recipient_id: request.recipient_id,
-                    notification_id: stored.id,
-                })
-                .await?;
-            if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
-                items.push(materialize_inbox_item(stored)?);
-            }
-        }
-
-        Ok(NotificationInboxPage {
-            items,
-            next_cursor,
-            has_more,
-        })
+        self.open
+            .visible_page(request.tenant_id, request.recipient_id, select, limit as usize)
+            .await
     }
 }
 

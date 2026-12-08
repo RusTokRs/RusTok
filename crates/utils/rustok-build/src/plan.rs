@@ -41,6 +41,8 @@ pub struct BuildExecutionPlan {
     pub cargo_package: String,
     pub cargo_profile: String,
     pub cargo_target: Option<String>,
+    #[serde(default)]
+    pub cargo_no_default_features: bool,
     pub cargo_features: Vec<String>,
     pub cargo_command: String,
     #[serde(default)]
@@ -80,6 +82,10 @@ pub struct FrontendBuildPlan {
     pub target: Option<String>,
     pub artifact_path: String,
     pub artifact_kind: FrontendArtifactKind,
+    #[serde(default)]
+    pub cargo_no_default_features: bool,
+    #[serde(default)]
+    pub cargo_features: Vec<String>,
     pub command: String,
 }
 

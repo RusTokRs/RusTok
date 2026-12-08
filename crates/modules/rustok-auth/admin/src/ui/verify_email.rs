@@ -5,8 +5,11 @@ use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
+use crate::core::{ConfirmationFailure, confirmation_failure};
 use crate::i18n::t;
 use crate::ui::components::{Button, Input};
+
+use super::public_confirmation::{ConfirmationCompletion, clear_finished_confirmation_link};
 
 /// Public email-verification screen. The token may be pasted from the email
 /// or supplied as a query parameter by a custom verification link.
@@ -41,10 +44,11 @@ where
 
     let (tenant, set_tenant) = signal(initial_tenant);
     let (email, set_email) = signal(initial_email);
+    let original_token = StoredValue::new(initial_token.clone());
     let (token, set_token) = signal(initial_token);
     let (form_state, set_form_state) = signal(FormState::idle());
     let (success_message, set_success_message) = signal(Option::<String>::None);
-    let (confirmed, set_confirmed) = signal(false);
+    let (completed, set_completed) = signal(None::<ConfirmationCompletion>);
 
     let required_resend = StoredValue::new(t_local(
         "verifyEmail.resendRequired",
@@ -56,8 +60,17 @@ where
     ));
 
     let on_resend = Callback::new(move |_| {
-        let tenant_value = tenant.get().trim().to_string();
-        let email_value = email.get().trim().to_string();
+        if form_state
+            .try_get_untracked()
+            .is_none_or(|state| state.is_submitting)
+            || completed
+                .try_get_untracked()
+                .is_none_or(|value| matches!(value, Some(ConfirmationCompletion::Confirmed)))
+        {
+            return;
+        }
+        let tenant_value = tenant.get_untracked().trim().to_string();
+        let email_value = email.get_untracked().trim().to_string();
         if tenant_value.is_empty() || email_value.is_empty() {
             set_form_state.set(FormState::with_form_error(required_resend.get_value()));
             return;
@@ -67,9 +80,13 @@ where
         set_success_message.set(None);
 
         spawn_local(async move {
-            match rustok_auth_ui::transport::request_email_verification(email_value, tenant_value)
-                .await
-            {
+            let result =
+                rustok_auth_ui::transport::request_email_verification(email_value, tenant_value)
+                    .await;
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            match result {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
                     set_success_message.set(Some(t_local(
@@ -77,17 +94,27 @@ where
                         "If this account requires verification, a new email will be sent.",
                     )));
                 }
-                Err(error) => {
-                    set_form_state.set(FormState::with_form_error(error.to_string()));
-                }
+                Err(_) => set_form_state.set(FormState::with_form_error(t_local(
+                    "verifyEmail.resendFailed",
+                    "Could not request a verification email. Check the workspace and try again.",
+                ))),
             }
         });
     });
 
     let auth_for_confirm = auth.clone();
     let on_confirm = Callback::new(move |_| {
-        let tenant_value = tenant.get().trim().to_string();
-        let token_value = token.get().trim().to_string();
+        if form_state
+            .try_get_untracked()
+            .is_none_or(|state| state.is_submitting)
+            || completed
+                .try_get_untracked()
+                .is_none_or(|value| value.is_some())
+        {
+            return;
+        }
+        let tenant_value = tenant.get_untracked().trim().to_string();
+        let token_value = token.get_untracked().trim().to_string();
         if tenant_value.is_empty() || token_value.is_empty() {
             set_form_state.set(FormState::with_form_error(required_confirm.get_value()));
             return;
@@ -96,28 +123,44 @@ where
         set_form_state.set(FormState::submitting());
         set_success_message.set(None);
 
-        let auth_for_confirm = auth_for_confirm.clone();
+        let auth = auth_for_confirm.clone();
+        let scope = auth.client_scope_untracked();
+        let registration_session = auth.session().get_untracked().filter(|session| {
+            session.tenant == tenant_value
+                && auth
+                    .user()
+                    .get_untracked()
+                    .is_some_and(|user| user.email_verification_required)
+        });
         spawn_local(async move {
-            match rustok_auth_ui::transport::confirm_email_verification(token_value, tenant_value)
-                .await
-            {
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            let result =
+                rustok_auth_ui::transport::confirm_email_verification(token_value, tenant_value)
+                    .await;
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+
+            match result {
                 Ok(()) => {
-                    // A registration flow may already have a refresh cookie. Once the
-                    // address is verified, rotate it so the existing browser session
-                    // becomes usable without requiring another password entry. Invite
-                    // acceptance can reach this page without an established session.
-                    let refresh_succeeded = if auth_for_confirm.session().get_untracked().is_some()
-                    {
-                        match auth_for_confirm.refresh_session().await {
-                            Ok(()) => true,
-                            Err(_) => false,
-                        }
-                    } else {
-                        false
-                    };
+                    set_completed.set(Some(ConfirmationCompletion::Confirmed));
+                    set_token.set(String::new());
+                    original_token.with_value(|value| clear_finished_confirmation_link(value));
+                    // Only the unchanged, same-tenant registration session may
+                    // be refreshed after a positive owner acknowledgement.
+                    let refresh_succeeded = registration_session.is_some()
+                        && scope.is_ready()
+                        && auth.client_scope_untracked() == scope
+                        && auth.session().try_get_untracked().flatten() == registration_session
+                        && auth.refresh_session().await.is_ok()
+                        && untrack(|| auth.is_authenticated());
+                    if form_state.try_get_untracked().is_none() {
+                        return;
+                    }
                     set_form_state.set(FormState::idle());
-                    set_confirmed.set(true);
-                    let (message_key, fallback) = if refresh_succeeded {
+                    let (key, fallback) = if refresh_succeeded {
                         (
                             "verifyEmail.confirmSuccess",
                             "Your email address has been confirmed.",
@@ -128,10 +171,37 @@ where
                             "Your email address has been confirmed. Sign in to continue.",
                         )
                     };
-                    set_success_message.set(Some(t_local(message_key, fallback)));
+                    set_success_message.set(Some(t_local(key, fallback)));
                 }
                 Err(error) => {
-                    set_form_state.set(FormState::with_form_error(error.to_string()));
+                    let (key, fallback, terminal) = match confirmation_failure(error) {
+                        ConfirmationFailure::UnusableToken => (
+                            "verifyEmail.tokenUnusable",
+                            "This code is invalid, expired, or already used. Try signing in or request a new email.",
+                            Some(ConfirmationCompletion::UnusableToken),
+                        ),
+                        ConfirmationFailure::Unconfirmed => (
+                            "verifyEmail.confirmationUnconfirmed",
+                            "We could not confirm whether your email was verified. Try signing in first. If you still need verification, request a new email.",
+                            Some(ConfirmationCompletion::Unconfirmed),
+                        ),
+                        ConfirmationFailure::RateLimited => (
+                            "verifyEmail.rateLimited",
+                            "Too many requests. Wait before trying again.",
+                            None,
+                        ),
+                        _ => (
+                            "verifyEmail.confirmRejected",
+                            "The verification request was rejected. Check the workspace and code, then try again.",
+                            None,
+                        ),
+                    };
+                    if let Some(terminal) = terminal {
+                        set_completed.set(Some(terminal));
+                        set_token.set(String::new());
+                        original_token.with_value(|value| clear_finished_confirmation_link(value));
+                    }
+                    set_form_state.set(FormState::with_form_error(t_local(key, fallback)));
                 }
             }
         });
@@ -148,6 +218,8 @@ where
             }
         })
     };
+    let confirmed =
+        Signal::derive(move || matches!(completed.get(), Some(ConfirmationCompletion::Confirmed)));
     let auth_for_continue = auth.clone();
 
     view! {
@@ -184,71 +256,79 @@ where
                         {language_toggle()}
                     </div>
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
                     <Show when=move || success_message.get().is_some()>
-                        <div class="rounded-md bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        <div role="status" class="rounded-md bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                             {move || success_message.get().unwrap_or_default()}
                         </div>
                     </Show>
-                    <Input
-                        value=tenant
-                        set_value=set_tenant
-                        placeholder="demo"
-                        label=t_local("verifyEmail.tenantLabel", "Tenant Slug")
-                    />
-                    <Input
-                        value=email
-                        set_value=set_email
-                        placeholder="admin@rustok.io"
-                        type_="email"
-                        label=t_local("verifyEmail.emailLabel", "Email")
-                    />
-                    <Button
-                        on_click=on_resend
-                        disabled=Signal::derive(move || form_state.get().is_submitting || confirmed.get())
-                        class="w-full"
-                    >
-                        {move || if form_state.get().is_submitting {
-                            t_local("verifyEmail.resendSubmitting", "Sending...")
-                        } else {
-                            t_local("verifyEmail.resendSubmit", "Resend verification email")
-                        }}
-                    </Button>
-                    <div class="border-t border-border pt-4">
-                        <Input
-                            value=token
-                            set_value=set_token
-                            placeholder="verification-token"
-                            label=t_local("verifyEmail.tokenLabel", "Verification token")
-                        />
-                        <Button
-                            on_click=on_confirm
-                            disabled=Signal::derive(move || form_state.get().is_submitting || confirmed.get())
-                            class="mt-3 w-full"
-                        >
-                            {move || if form_state.get().is_submitting {
-                                t_local("verifyEmail.confirmSubmitting", "Confirming...")
-                            } else {
-                                t_local("verifyEmail.confirmSubmit", "Confirm email")
-                            }}
-                        </Button>
-                    </div>
+                    <Show when=move || !confirmed.get()>
+                        <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
+                            <Input
+                                value=tenant
+                                set_value=set_tenant
+                                placeholder="demo"
+                                label=t_local("verifyEmail.tenantLabel", "Tenant Slug")
+                            />
+                            <Input
+                                value=email
+                                set_value=set_email
+                                placeholder="admin@rustok.io"
+                                type_="email"
+                                label=t_local("verifyEmail.emailLabel", "Email")
+                            />
+                            <Button
+                                on_click=on_resend
+                                disabled=Signal::derive(move || form_state.get().is_submitting || confirmed.get())
+                                class="w-full"
+                            >
+                                {move || if form_state.get().is_submitting {
+                                    t_local("verifyEmail.resendSubmitting", "Sending...")
+                                } else {
+                                    t_local("verifyEmail.resendSubmit", "Resend verification email")
+                                }}
+                            </Button>
+                        </fieldset>
+                    </Show>
+                    <Show when=move || completed.get().is_none()>
+                        <fieldset disabled=move || form_state.get().is_submitting>
+                            <div class="border-t border-border pt-4">
+                                <Input
+                                    value=token
+                                    set_value=set_token
+                                    placeholder="verification-token"
+                                    label=t_local("verifyEmail.tokenLabel", "Verification token")
+                                />
+                                <Button
+                                    on_click=on_confirm
+                                    disabled=Signal::derive(move || form_state.get().is_submitting || confirmed.get())
+                                    class="mt-3 w-full"
+                                >
+                                    {move || if form_state.get().is_submitting {
+                                        t_local("verifyEmail.confirmSubmitting", "Confirming...")
+                                    } else {
+                                        t_local("verifyEmail.confirmSubmit", "Confirm email")
+                                    }}
+                                </Button>
+                            </div>
+                        </fieldset>
+                    </Show>
                     <Show when=move || {
-                        confirmed.get()
+                        !form_state.get().is_submitting && (confirmed.get()
                             || auth_for_continue
                                 .user()
                                 .get()
-                                .is_some_and(|user| !user.email_verification_required)
+                                .is_some_and(|user| !user.email_verification_required))
                     }>
                         <Button on_click=on_continue class="w-full">
                             {t_local("verifyEmail.continue", "Continue")}
                         </Button>
                     </Show>
                     <div class="text-center text-sm">
-                        <a class="text-primary hover:underline underline-offset-4" href="/login">
+                        <a class="text-primary hover:underline underline-offset-4" href="/login" rel="external noreferrer">
                             {t_local("verifyEmail.loginLink", "Back to sign in")}
                         </a>
                     </div>

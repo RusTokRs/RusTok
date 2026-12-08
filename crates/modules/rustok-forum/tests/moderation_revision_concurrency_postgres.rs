@@ -2,8 +2,15 @@ mod support;
 
 use std::{sync::Arc, time::Duration};
 
-use rustok_api::{HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind};
-use rustok_forum::ForumModerationSubjectAdapterFactory;
+use rustok_api::{
+    HostRuntimeContext, PortActor, PortContext, PortError, PortErrorKind, RichTextDocument,
+    TenantLocale,
+};
+use rustok_forum::{
+    ApplyExactForumReplyTranslationInput, ForumError, ForumModerationSubjectAdapterFactory,
+    ForumUgcTranslationApplyError, ReplyService,
+};
+use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_moderation::{
     ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffect,
     ModerationDecisionEffectAction, ModerationDecisionKind, ModerationReasonCode,
@@ -45,6 +52,7 @@ async fn postgres_concurrent_content_edits_fence_topic_lock_and_reply_hide() -> 
     let outcome = async {
         topic_translation_edit_fences_permanent_lock(&database).await?;
         reply_body_edit_fences_hide_application(&database).await?;
+        reply_translation_respects_category_and_parent_fences(&database).await?;
         Ok(())
     }
     .await;
@@ -178,6 +186,88 @@ async fn reply_body_edit_fences_hide_application(database: &PostgresForumTestDb)
     );
     assert_public_reply_accounting(&database.db, seed).await?;
     assert_eq!(count_reply_status_events(&database.db, seed).await?, 0);
+    Ok(())
+}
+
+async fn reply_translation_respects_category_and_parent_fences(
+    database: &PostgresForumTestDb,
+) -> TestResult<()> {
+    let seed = seed_public_subjects(&database.db).await?;
+    let revision = reply_revision(&database.db, seed).await?;
+    let peer = database.peer().await?;
+    let service = ReplyService::new(
+        peer.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(peer.clone()))),
+    );
+    let input = ApplyExactForumReplyTranslationInput {
+        source_locale: TenantLocale::new("en").expect("source locale"),
+        target_locale: TenantLocale::new("nl").expect("target locale"),
+        body: RichTextDocument::single_paragraph("Translated reply"),
+        expected_resource_revision: revision,
+        expected_source_revision: revision,
+        expected_target_revision: None,
+    };
+
+    // An earlier-ranked scope must block translation before it can acquire
+    // the reply revision. Exercise both category and parent-row admission.
+    for category_scope in [true, false] {
+        let holder_db = database.peer().await?;
+        let holder = holder_db.begin().await?;
+        if category_scope {
+            holder
+                .execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    vec![seed.tenant_id.to_string().into()],
+                ))
+                .await?;
+        } else {
+            holder
+                .query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT id FROM forum_topics WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+                    vec![seed.tenant_id.into(), seed.topic_id.into()],
+                ))
+                .await?
+                .expect("parent topic exists");
+        }
+        let txn = peer.begin().await?;
+        txn.execute_unprepared("SET LOCAL lock_timeout = '250ms'").await?;
+        let result = service
+            .apply_exact_translation_in_tx(
+                &txn,
+                seed.tenant_id,
+                seed.reply_id,
+                input.clone(),
+            )
+            .await;
+        txn.rollback().await?;
+        holder.rollback().await?;
+        let error = result.expect_err("an earlier Forum lock must fence translation");
+        match error {
+            ForumUgcTranslationApplyError::Forum(ForumError::Database(error)) => {
+                let detail = format!("{error:?}");
+                assert!(
+                    detail.contains("55P03") || detail.contains("lock timeout"),
+                    "expected the held scope to cause a lock timeout, got {detail}"
+                );
+            }
+            other => return Err(test_error(format!("unexpected translation error: {other:?}"))),
+        }
+        assert_eq!(reply_revision(&database.db, seed).await?, revision);
+    }
+
+    // Once both scopes are released, the same exact proposal is admissible.
+    let txn = peer.begin().await?;
+    let applied = service
+        .apply_exact_translation_in_tx(&txn, seed.tenant_id, seed.reply_id, input)
+        .await?;
+    txn.commit().await?;
+    assert!(applied.resource_revision > revision);
+    assert_eq!(
+        reply_revision(&database.db, seed).await?,
+        applied.resource_revision
+    );
     Ok(())
 }
 

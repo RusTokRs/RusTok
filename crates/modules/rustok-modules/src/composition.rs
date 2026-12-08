@@ -29,7 +29,8 @@ pub const ACTIVE_MODULE_COMPOSITION_ID: &str = "active";
 const MODULE_COMPOSITION_OWNER_SLUG: &str = "modules.composition";
 const REPLACE_AND_ENQUEUE_BUILD_OPERATION: &str = "replace_and_enqueue_build";
 
-/// Immutable durable view of the platform's active module composition.
+/// Immutable manifest view. Active reads identify the serving composition;
+/// candidate build receipts use the revision of the serving base instead.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleCompositionSnapshot {
     pub revision: i64,
@@ -320,15 +321,19 @@ impl SeaOrmModuleCompositionService {
         }
     }
 
-    /// Persists a terminal pre-transaction failure for an admitted operation.
+    /// Terminal errors are replayed; retryable errors release the receipt
+    /// after rollback so the same command can acquire a new lease.
     pub async fn fail_build_operation(
         &self,
         lease: ModuleCompositionBuildLease,
         error: &PortError,
     ) -> Result<(), ModuleCompositionError> {
-        idempotency::fail(&self.db, lease.0, error)
-            .await
-            .map_err(ModuleCompositionError::OperationReceipt)
+        let result = if error.retryable {
+            idempotency::release_retryable(&self.db, lease.0, error).await
+        } else {
+            idempotency::fail(&self.db, lease.0, error).await
+        };
+        result.map_err(ModuleCompositionError::OperationReceipt)
     }
 
     /// Replaces the immutable composition snapshot and requests a build in one
@@ -344,6 +349,35 @@ impl SeaOrmModuleCompositionService {
     where
         E: ModuleCompositionBuildEnqueuer,
     {
+        self.enqueue_build(update, enqueuer, lease, None).await
+    }
+
+    /// Queue a target pinned to the current serving base without replacing it.
+    /// A successful build has no authority to activate this candidate.
+    pub async fn enqueue_candidate_build<E>(
+        &self,
+        update: ModuleCompositionUpdate,
+        expected_base_hash: &str,
+        enqueuer: &E,
+        lease: ModuleCompositionBuildLease,
+    ) -> Result<ModuleCompositionBuildEnqueueResult<E::Output>, ModuleCompositionError>
+    where
+        E: ModuleCompositionBuildEnqueuer,
+    {
+        self.enqueue_build(update, enqueuer, lease, Some(expected_base_hash))
+            .await
+    }
+
+    async fn enqueue_build<E>(
+        &self,
+        update: ModuleCompositionUpdate,
+        enqueuer: &E,
+        lease: ModuleCompositionBuildLease,
+        candidate_base_hash: Option<&str>,
+    ) -> Result<ModuleCompositionBuildEnqueueResult<E::Output>, ModuleCompositionError>
+    where
+        E: ModuleCompositionBuildEnqueuer,
+    {
         let transaction = self
             .db
             .begin()
@@ -353,7 +387,27 @@ impl SeaOrmModuleCompositionService {
             .await
             .map_err(|error| ModuleCompositionError::Store(error.to_string()))?;
         let result = async {
-            let snapshot = Self::replace_active_snapshot_on(&transaction, update).await?;
+            let snapshot = if let Some(expected_base_hash) = candidate_base_hash {
+                let base = Self::lock_active_snapshot_in_transaction(&transaction).await?;
+                if update.operation.expected_revision != base.revision {
+                    return Err(ModuleCompositionError::RevisionConflict {
+                        expected: update.operation.expected_revision,
+                        current: base.revision,
+                    });
+                }
+                if base.manifest_hash != expected_base_hash {
+                    return Err(ModuleCompositionError::ManifestHashMismatch);
+                }
+                let manifest = canonical_manifest_snapshot_json(&update.manifest)
+                    .map_err(|error| ModuleCompositionError::Serialize(error.to_string()))?;
+                ModuleCompositionSnapshot {
+                    revision: base.revision,
+                    manifest_hash: hash_manifest_snapshot(&manifest),
+                    manifest,
+                }
+            } else {
+                Self::replace_active_snapshot_on(&transaction, update).await?
+            };
             let output = enqueuer
                 .enqueue(&transaction, &snapshot)
                 .await
@@ -380,9 +434,11 @@ impl SeaOrmModuleCompositionService {
             Err(error) => {
                 if let Err(rollback_err) = transaction.rollback().await {
                     tracing::warn!(%rollback_err, "failed to rollback module composition transaction");
+                    // Do not release a receipt when rollback is not confirmed.
+                    return Err(ModuleCompositionError::Store(rollback_err.to_string()));
                 }
-                let terminal_error = operation_failure(&error);
-                self.fail_build_operation(lease, &terminal_error).await?;
+                let failure = operation_failure(&error);
+                self.fail_build_operation(lease, &failure).await?;
                 Err(error)
             }
         }
@@ -1127,6 +1183,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn candidate_build_pins_the_base_and_replays_without_changing_serving_state() {
+        let database = setup_database().await;
+        let service = SeaOrmModuleCompositionService::new(database);
+        let base = service
+            .ensure_active_snapshot(&serde_json::json!({"modules": {"blog": {}}}), "bootstrap")
+            .await
+            .unwrap();
+        let enqueuer = RecordingEnqueuer {
+            calls: AtomicUsize::new(0),
+        };
+        let request = serde_json::json!({"change": "uninstall", "module": "blog"});
+        let operation = operation(base.revision, Uuid::new_v4());
+        let lease = admit_recording_operation(&service, &operation, &request).await;
+        let target = serde_json::json!({"modules": {}});
+        let candidate = service
+            .enqueue_candidate_build(
+                update(operation.clone(), target.clone()),
+                &base.manifest_hash,
+                &enqueuer,
+                lease,
+            )
+            .await
+            .unwrap();
+        assert_eq!(candidate.snapshot.revision, base.revision);
+        assert_eq!(candidate.snapshot.manifest, target);
+        assert_ne!(candidate.snapshot.manifest_hash, base.manifest_hash);
+        assert_eq!(service.active_snapshot().await.unwrap(), base);
+        let ModuleCompositionBuildAdmission::Replay(replay) = service
+            .admit_build_operation::<i64, _>(&operation, &request)
+            .await
+            .unwrap()
+        else {
+            panic!("candidate receipt must replay");
+        };
+        assert_eq!(replay.snapshot, candidate.snapshot);
+        assert_eq!(enqueuer.calls.load(Ordering::SeqCst), 1);
+
+        let stale = self::operation(base.revision + 1, Uuid::new_v4());
+        let stale_lease = admit_recording_operation(&service, &stale, &request).await;
+        let error = service
+            .enqueue_candidate_build(
+                update(stale, target.clone()),
+                &base.manifest_hash,
+                &enqueuer,
+                stale_lease,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ModuleCompositionError::RevisionConflict { .. }
+        ));
+        assert_eq!(enqueuer.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(service.active_snapshot().await.unwrap(), base);
+
+        let wrong_base = self::operation(base.revision, Uuid::new_v4());
+        let lease = admit_recording_operation(&service, &wrong_base, &request).await;
+        let error = service
+            .enqueue_candidate_build(
+                update(wrong_base, target),
+                &"0".repeat(64),
+                &enqueuer,
+                lease,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ModuleCompositionError::ManifestHashMismatch
+        ));
+        assert_eq!(enqueuer.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(service.active_snapshot().await.unwrap(), base);
+    }
+
+    #[tokio::test]
     async fn snapshot_replacement_requires_revision_and_replays_the_terminal_build() {
         let database = setup_database().await;
         let service = SeaOrmModuleCompositionService::new(database);
@@ -1254,7 +1385,7 @@ mod tests {
             service
                 .replace_active_snapshot_and_enqueue(
                     update(
-                        failing_operation,
+                        failing_operation.clone(),
                         serde_json::json!({ "rolled_back": true })
                     ),
                     &FailingEnqueuer,
@@ -1267,5 +1398,13 @@ mod tests {
             service.active_snapshot().await.expect("active snapshot"),
             receipt.snapshot
         );
+        let retry = service
+            .admit_build_operation::<(), _>(
+                &failing_operation,
+                &serde_json::json!({ "change": "install", "reason": "rollback" }),
+            )
+            .await
+            .expect("retryable queue failure releases the receipt");
+        assert!(matches!(retry, ModuleCompositionBuildAdmission::Run(_)));
     }
 }

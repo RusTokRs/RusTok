@@ -10,13 +10,13 @@ use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    Statement, TransactionTrait, sea_query::Expr,
+    QueryTrait, Statement, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
 
-use crate::entities::{page, page_template};
+use crate::entities::{page, page_published_landing_artifact, page_template, page_translation};
 use crate::error::{PagesError, PagesResult};
 
 pub const MAX_TEMPLATE_SECTIONS: usize = 16;
@@ -48,6 +48,12 @@ impl TryFrom<page_template::Model> for PageTemplateRecord {
     }
 }
 
+pub(crate) struct PageTemplateUsagePage {
+    pub(crate) locale: String,
+    pub(crate) items: Vec<(Uuid, String)>,
+    pub(crate) next_after: Option<Uuid>,
+}
+
 #[derive(Clone)]
 pub struct PageTemplateService {
     db: DatabaseConnection,
@@ -76,6 +82,68 @@ impl PageTemplateService {
             .into_iter()
             .map(TryInto::try_into)
             .collect()
+    }
+
+    /// Bounded report of live translations with this currently assigned key.
+    /// This is a review list, not a claim that the artifact is stale.
+    pub(crate) async fn published_usage(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        locale: &str,
+        after: Option<Uuid>,
+    ) -> PagesResult<PageTemplateUsagePage> {
+        require_all(security, Action::Manage)?;
+        let key = normalize_key(key)?;
+        let locale = normalize_locale(locale)?;
+        let pages = page::Entity::find()
+            .select_only()
+            .column(page::Column::Id)
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .filter(page::Column::Template.eq(key))
+            .filter(page::Column::Status.eq(super::page::status_to_storage(
+                &rustok_content::entities::node::ContentStatus::Published,
+            )))
+            .into_query();
+        let bindings = page_published_landing_artifact::Entity::find()
+            .select_only()
+            .column(page_published_landing_artifact::Column::PageId)
+            .filter(page_published_landing_artifact::Column::TenantId.eq(tenant_id))
+            .filter(page_published_landing_artifact::Column::Locale.eq(&locale))
+            .into_query();
+        let mut translations = page_translation::Entity::find()
+            .select_only()
+            .columns([
+                page_translation::Column::PageId,
+                page_translation::Column::Title,
+            ])
+            .filter(page_translation::Column::TenantId.eq(tenant_id))
+            .filter(page_translation::Column::Locale.eq(&locale))
+            .filter(page_translation::Column::PageId.in_subquery(pages))
+            .filter(page_translation::Column::PageId.in_subquery(bindings));
+        if let Some(after) = after {
+            translations = translations.filter(page_translation::Column::PageId.gt(after));
+        }
+        const LIMIT: usize = 25;
+        let mut items = translations
+            .order_by_asc(page_translation::Column::PageId)
+            .limit(LIMIT as u64 + 1)
+            .into_tuple::<(Uuid, String)>()
+            .all(&self.db)
+            .await?;
+        let has_next = items.len() > LIMIT;
+        items.truncate(LIMIT);
+        let next_after = if has_next {
+            items.last().map(|(id, _)| *id)
+        } else {
+            None
+        };
+        Ok(PageTemplateUsagePage {
+            locale,
+            items,
+            next_after,
+        })
     }
 
     /// Retrieve a single template by key. The `default` key returns the virtual empty layout.
@@ -158,6 +226,79 @@ impl PageTemplateService {
         Self::compose_preview_document(&self.db, tenant_id, key, &locale, document).await
     }
 
+    /// Render a proposed catalog layout around a neutral sample body without
+    /// selecting or changing any page. Management scope is required.
+    pub(crate) async fn render_draft_layout_preview(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        locale: &str,
+        header: &[String],
+        footer: &[String],
+    ) -> PagesResult<String> {
+        require_all(security, Action::Manage)?;
+        let locale = normalize_locale(locale)?;
+        validate_slots(header, footer)?;
+        let sample = serde_json::json!({
+            "pages": [{
+                "id": "layout-preview",
+                "flyPageMeta": { "title": "Layout preview", "description": "Layout preview", "slug": "layout-preview" },
+                "component": {
+                    "id": "layout-preview-body",
+                    "type": "wrapper",
+                    "components": [{
+                        "id": "layout-preview-content",
+                        "type": "text",
+                        "tagName": "main",
+                        "content": "…",
+                        "style": { "padding": "3rem", "text-align": "center", "border": "1px dashed currentColor" }
+                    }]
+                }
+            }]
+        });
+        let project = Self::compose_preview_sections(
+            &self.db,
+            tenant_id,
+            &locale,
+            &sample.to_string(),
+            header,
+            footer,
+        )
+        .await?;
+        rustok_page_builder::render::PageBuilderRenderer
+            .render_document_html(
+                project,
+                fly::PageSelection::First,
+                rustok_page_builder::static_landing::static_publish_render_policy(),
+            )
+            .map_err(|error| {
+                PagesError::validation(format!("Cannot render layout preview: {error}"))
+            })
+    }
+
+    /// Re-compose a scoped editor preview even if its input is already
+    /// decorated (for example a saved preview). Never keep old layout nodes.
+    pub(super) async fn compose_assigned_preview_document(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        key: &str,
+        locale: &str,
+        document: &str,
+    ) -> PagesResult<serde_json::Value> {
+        Self::validate_preview_size(document)?;
+        let document = crate::services::page::strip_layout_nodes(document)?;
+        Self::compose_preview_document(conn, tenant_id, key, locale, &document).await
+    }
+
+    fn validate_preview_size(document: &str) -> PagesResult<()> {
+        if document.len() > 2 * 1024 * 1024 {
+            return Err(PagesError::validation(
+                "Template preview document exceeds 2 MiB",
+            ));
+        }
+        Ok(())
+    }
+
     // The arbitrary-document API above requires manage. The other caller has
     // already checked the page source grant and uses only persisted inputs.
     pub(super) async fn compose_preview_document(
@@ -167,11 +308,7 @@ impl PageTemplateService {
         locale: &str,
         document: &str,
     ) -> PagesResult<serde_json::Value> {
-        if document.len() > 2 * 1024 * 1024 {
-            return Err(PagesError::validation(
-                "Template preview document exceeds 2 MiB",
-            ));
-        }
+        Self::validate_preview_size(document)?;
         let (header, footer) = if key == "default" {
             (Vec::new(), Vec::new())
         } else {
@@ -185,10 +322,21 @@ impl PageTemplateService {
             let record = PageTemplateRecord::try_from(row)?;
             (record.header_symbol_ids, record.footer_symbol_ids)
         };
+        Self::compose_preview_sections(conn, tenant_id, locale, document, &header, &footer).await
+    }
+
+    async fn compose_preview_sections(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        locale: &str,
+        document: &str,
+        header: &[String],
+        footer: &[String],
+    ) -> PagesResult<serde_json::Value> {
         let symbols =
             crate::services::page::load_site_symbols_for_locale(conn, tenant_id, locale).await?;
         let composed =
-            crate::services::page::compose_layout_document(document, &header, &footer, &symbols)?;
+            crate::services::page::compose_layout_document(document, header, footer, &symbols)?;
         let project: serde_json::Value = serde_json::from_str(&composed).map_err(|error| {
             PagesError::validation(format!("Cannot decode layout preview: {error}"))
         })?;

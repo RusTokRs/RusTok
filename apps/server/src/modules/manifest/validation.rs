@@ -1171,7 +1171,8 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
                 "rustok-blog",
                 "crates/modules/rustok-blog",
                 false,
-                &["content", "comments"],
+                // The package manifest owns required dependencies. Comments is optional.
+                &[],
                 &["leptos-admin"],
                 &["next-admin"],
             ),

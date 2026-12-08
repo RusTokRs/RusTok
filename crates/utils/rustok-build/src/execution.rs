@@ -43,10 +43,11 @@ impl BuildCommandSpec {
             args.push("--target".to_string());
             args.push(target.clone());
         }
-        if !plan.cargo_features.is_empty() {
-            args.push("--features".to_string());
-            args.push(plan.cargo_features.join(","));
-        }
+        append_cargo_selection(
+            &mut args,
+            plan.cargo_no_default_features,
+            &plan.cargo_features,
+        );
 
         Self {
             program,
@@ -79,6 +80,12 @@ impl BuildCommandSpec {
                     args.push(target.to_string());
                 }
 
+                append_cargo_selection(
+                    &mut args,
+                    plan.cargo_no_default_features,
+                    &plan.cargo_features,
+                );
+
                 Ok(Self {
                     program,
                     args,
@@ -93,6 +100,12 @@ impl BuildCommandSpec {
                 if plan.profile == "release" {
                     args.push("--release".to_string());
                 }
+
+                append_cargo_selection(
+                    &mut args,
+                    plan.cargo_no_default_features,
+                    &plan.cargo_features,
+                );
 
                 Ok(Self {
                     program,
@@ -125,6 +138,17 @@ impl BuildCommandSpec {
 
     pub fn manifest_path(&self) -> &Path {
         &self.manifest_path
+    }
+}
+
+/// Append a resolved Cargo feature selection for Cargo or Trunk.
+pub fn append_cargo_selection(args: &mut Vec<String>, no_defaults: bool, features: &[String]) {
+    if no_defaults {
+        args.push("--no-default-features".to_owned());
+    }
+    if !features.is_empty() {
+        args.push("--features".to_owned());
+        args.push(features.join(","));
     }
 }
 
@@ -180,6 +204,7 @@ mod tests {
             cargo_package: "rustok-server".to_string(),
             cargo_profile: "release".to_string(),
             cargo_target: Some("x86_64-unknown-linux-gnu".to_string()),
+            cargo_no_default_features: false,
             cargo_features: vec!["embed-admin".to_string()],
             cargo_command: String::new(),
             admin_build: None,
@@ -213,7 +238,10 @@ mod tests {
             target: None,
             artifact_path: "apps/admin/dist".to_string(),
             artifact_kind: FrontendArtifactKind::Directory,
-            command: "trunk build --release".to_string(),
+            cargo_no_default_features: true,
+            cargo_features: vec!["hydrate".into(), "ui-blog".into()],
+            command: "trunk build --release --no-default-features --features hydrate,ui-blog"
+                .to_string(),
         };
 
         let spec = BuildCommandSpec::from_frontend_plan(
@@ -223,7 +251,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(spec.program(), "trunk");
-        assert_eq!(spec.args(), ["build", "--release"]);
+        assert_eq!(
+            spec.args(),
+            [
+                "build",
+                "--release",
+                "--no-default-features",
+                "--features",
+                "hydrate,ui-blog"
+            ]
+        );
         assert!(spec.workdir().ends_with("apps/admin"));
     }
 }

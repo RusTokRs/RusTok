@@ -191,21 +191,36 @@ fn derives_build_execution_plan_from_manifest() {
         plan.cargo_target.as_deref(),
         Some("x86_64-unknown-linux-gnu")
     );
-    assert_eq!(
-        plan.cargo_features,
-        vec!["embed-admin".to_string(), "embed-storefront".to_string()]
+    assert!(plan.cargo_no_default_features);
+    assert!(
+        plan.cargo_features
+            .iter()
+            .any(|feature| feature == "embed-admin")
     );
-    assert_eq!(
-        plan.cargo_command,
-        "cargo build -p rustok-server --release --target x86_64-unknown-linux-gnu --features embed-admin,embed-storefront"
+    assert!(
+        plan.cargo_features
+            .iter()
+            .any(|feature| feature == "embed-storefront")
     );
+    assert!(
+        !plan
+            .cargo_features
+            .iter()
+            .any(|feature| feature == "mod-blog")
+    );
+    assert!(plan.cargo_command.starts_with(
+        "cargo build -p rustok-server --release --target x86_64-unknown-linux-gnu --no-default-features --features "
+    ));
     let admin_build = plan.admin_build.expect("expected admin build plan");
     assert_eq!(admin_build.surface, "admin");
     assert_eq!(admin_build.tool, FrontendBuildTool::Trunk);
     assert_eq!(admin_build.workspace_path, "apps/admin");
     assert_eq!(admin_build.artifact_path, "apps/admin/dist");
     assert_eq!(admin_build.artifact_kind, FrontendArtifactKind::Directory);
-    assert_eq!(admin_build.command, "trunk build --release");
+    assert_eq!(
+        admin_build.command,
+        "trunk build --release --no-default-features --features hydrate"
+    );
 
     let storefront_build = plan
         .storefront_build
@@ -220,7 +235,47 @@ fn derives_build_execution_plan_from_manifest() {
     );
     assert_eq!(
         storefront_build.command,
-        "cargo build -p rustok-storefront --release --target x86_64-unknown-linux-gnu"
+        "cargo build -p rustok-storefront --release --target x86_64-unknown-linux-gnu --no-default-features --features ssr"
+    );
+}
+
+#[test]
+fn blog_install_selection_controls_native_and_leptos_build_features() {
+    let mut manifest = manifest_with_modules(&[]);
+    manifest.build.server.embed_admin = true;
+    manifest.build.server.embed_storefront = true;
+    let before = ManifestManager::build_execution_plan(&manifest);
+    let blog = builtin_module_catalog().remove("blog").unwrap();
+    let resolved =
+        super::validation::apply_required_module_package_manifest("blog", &blog).unwrap();
+    assert_eq!(
+        resolved.depends_on,
+        ["channel", "content", "events", "taxonomy"]
+    );
+    assert!(
+        !resolved
+            .depends_on
+            .iter()
+            .any(|dependency| dependency == "comments")
+    );
+    manifest.modules.insert("blog".into(), blog);
+    let after = ManifestManager::build_execution_plan(&manifest);
+    assert!(
+        after
+            .cargo_features
+            .iter()
+            .any(|feature| feature == "mod-blog")
+    );
+    let mut without_blog = after.cargo_features;
+    without_blog.retain(|feature| feature != "mod-blog");
+    assert_eq!(before.cargo_features, without_blog);
+    assert_eq!(
+        after.admin_build.unwrap().cargo_features,
+        ["hydrate", "ui-blog"]
+    );
+    assert_eq!(
+        after.storefront_build.unwrap().cargo_features,
+        ["ssr", "ui-blog"]
     );
 }
 
@@ -236,7 +291,14 @@ fn derives_single_role_build_plans_without_cross_role_surfaces() {
     let worker = ManifestManager::role_build_plan(&manifest, BuildRuntimeMode::Worker);
     assert_eq!(worker.profile, DeploymentProfile::Worker);
     assert_eq!(worker.execution_plan.runtime_mode, BuildRuntimeMode::Worker);
-    assert!(worker.execution_plan.cargo_features.is_empty());
+    assert!(worker.execution_plan.cargo_no_default_features);
+    assert!(
+        !worker
+            .execution_plan
+            .cargo_features
+            .iter()
+            .any(|feature| feature.starts_with("embed-"))
+    );
     assert!(worker.execution_plan.admin_build.is_none());
     assert!(worker.execution_plan.storefront_build.is_none());
 
@@ -246,7 +308,20 @@ fn derives_single_role_build_plans_without_cross_role_surfaces() {
         admin.execution_plan.runtime_mode,
         BuildRuntimeMode::AdminSsr
     );
-    assert_eq!(admin.execution_plan.cargo_features, vec!["embed-admin"]);
+    assert!(
+        admin
+            .execution_plan
+            .cargo_features
+            .iter()
+            .any(|feature| feature == "embed-admin")
+    );
+    assert!(
+        !admin
+            .execution_plan
+            .cargo_features
+            .iter()
+            .any(|feature| feature == "embed-storefront")
+    );
     assert!(admin.execution_plan.storefront_build.is_none());
 }
 

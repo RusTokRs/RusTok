@@ -226,6 +226,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
         limit: u64,
+        after: Option<uuid::Uuid>,
     ) -> Result<Vec<AuthSessionRecord>, AuthLifecycleMutationError> {
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::list_sessions_runtime(
@@ -234,6 +235,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             user_id,
             authority,
             limit,
+            after,
         )
         .await
         .map(|sessions| {

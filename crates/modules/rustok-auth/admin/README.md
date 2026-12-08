@@ -48,7 +48,10 @@ shell audience. Route and transport authorization are unchanged.
   shell. The write remains server-owned and may already have committed when a
   client discards a late response.
 - Profile saves send an explicit blank name when the field is cleared. Password
-  changes require a positive owner receipt before showing success. Native
+  changes require a positive owner receipt before showing success. Auth keeps
+  the proving session, revokes the others, and the page refreshes its session
+  list on confirmation. Password and session-revocation actions share a local
+  in-flight gate and discard late results from an obsolete auth scope. Native
   profile and password requests use the tenant-slug header, require HTTP 200,
   and do not follow backend redirects.
 - Email-change request and confirmation share a single pending operation and
@@ -57,15 +60,36 @@ shell audience. Route and transport authorization are unchanged.
   the draft and checks the updated mailbox through that same session before
   reconciling the display. If the read fails, it reports a confirmed mailbox
   change but directs the user to reload rather than reuse the token.
+- Password-reset confirmation distinguishes an unusable token from an
+  unconfirmed write. Both outcomes retire the local draft and remove the token
+  from the matching URL if the browser permits, without replay or browser cookie
+  changes. The owner still revokes the target account's sessions when reset
+  commits. Definitive input or rate-limit refusals can be retried manually.
+  Request acceptance does not prove email delivery.
+- Email verification uses the same terminal confirmation handling as password
+  recovery. An unconfirmed receipt or rejected code retires the draft, without
+  marking the account verified or replaying the token; the user can sign in or
+  request another email. After an exact success Leptos may refresh only the
+  unchanged unverified registration session in the same tenant.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
-- The security page distinguishes a newly revoked session, a session that already ended,
-  and an unconfirmed outcome. Confirmed single-session actions refresh the list; failures
-  are visible and do not claim success. Single and bulk actions share a local in-flight gate
-  and suppress results from a superseded auth scope.
-- The security page checks the confirmed revoke-other-sessions response and rechecks the captured
-  auth scope before signing out the current session. Failures are displayed and remain retryable;
-  other tabs and an already-sent request are not serialized by this client fence. Mounted UI and
-  real-service behavior remain unverified.
+- The active-session list checks that the first row is the current lineage
+  and that session IDs are unique. It requests up to 51 rows, displays at most
+  50, and offers the next page only when the extra row proves there are more.
+  Current-session context repeats on every page. Refresh returns to the first
+  page; it also recovers a cursor whose row has been purged. An inconsistent list
+  does not enable revocation. Deploy the owner before the updated admin UI.
+- Session details show sign-in, the last recorded credential refresh, and expiry
+  as full UTC dates and times. The recorded client string is expandable and is
+  not a verified device name. The current-session badge is not a presence signal.
+- The security page matches Next Admin: bulk revocation ends other sessions and
+  preserves the current one. The account menu is the separate action for signing
+  out of the current session. A confirmed zero count means there were no other
+  active sessions to end. Single and bulk actions use one local in-flight gate
+  and suppress results from a superseded auth scope. The session list is read
+  again after confirmation or an uncertain result, without retrying the mutation
+  or treating a list read as proof of that mutation. Old results do not enable
+  controls for a newer observation. Other tabs and already-sent requests are not
+  serialized by the local gate.
 
 ## Known limitations / pending implementation
 

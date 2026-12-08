@@ -958,8 +958,13 @@ pub fn build_shared_runtime_extensions_with_host_providers(
                     .to_string(),
             ));
         }
-        let host =
-            extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+        // Forum moderation factories need the boot-owned event transport before
+        // the final host capability snapshot is published.
+        let host = extensions.apply_to_host_runtime(
+            rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+            ),
+        );
         rustok_moderation::materialize_moderation_subject_adapter_registry(&mut extensions, &host)
             .map_err(|error| {
                 Error::Message(format!(

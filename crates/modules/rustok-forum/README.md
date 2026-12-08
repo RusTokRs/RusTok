@@ -226,7 +226,8 @@ See the canonical settings contract in
   Reply removal from an already archived topic changes the topic's own count but
   never releases category/member counters a second time.
   Re-pending invalidates both category and topic projections in the transaction.
-  Trusted effects acquire category → topic → solution → subject/revision scopes,
+  Trusted effects and exact UGC translation writes acquire category → topic → solution
+  → subject/revision scopes for replies,
   then recheck the discovered reply parent and reviewed revision. SQLite reserves
   the writer before parent discovery; PostgreSQL retains Serializable isolation.
   Hide/reject and public/solution removal also invalidate the topic projection.
@@ -548,8 +549,23 @@ wrappers. Each one has an owner decision or a follow-up task in
   files the same mutations from topic and reply report actions. Not yet implemented: automatic flags
   (a `rustok-moderation` policy, not a forum setting), free-text descriptions, report rate limits, and REST transport.
   See [`DECISIONS/2026-10-09-forum-user-reports-via-moderation.md`](../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
-- The host's Notifications intake decoder handles `forum.topic.replied` through
-  the selected Events route. It describes the approved reply and fans out to topic-level
+- Forum notification target admission requires current resource Read in addition to
+  the category/topic audience. Reply notifications require both parent topic and
+  reply Read; the shared provider gate covers fanout, mention delivery and inbox
+  target authorization. A retained role or unrelated permission cannot replace
+  a revoked Forum grant. The public-only profile retains its anonymous admission.
+  The Notifications storefront unread badge now counts only currently authorized rows
+  through both native and GraphQL. Group summaries now count only authorized members
+  and use visible latest-item ordering, lookahead and cursors. Inbox and exact-group
+  item pages likewise use visible lookahead and cursors. Storefront group-state commands
+  also select only currently authorized eligible rows before mutation and expose only
+  their counts and continuation; raw maintenance commands remain internal.
+- Reply notification audience pagination advances over raw subscription rows even when
+  topic-level preferences suppress every candidate in a category page. The continuation
+  remains available until the raw category scan is exhausted; the SQLite regression is
+  authored but has not been executed.
+- Reply notifications are delivered. `forum.topic.replied` is claimed by the host outbox
+  intake decoder, described against the approved reply, and fanned out to topic-level
   watchers first and to the owning category's watchers second: an explicit topic-level row
   always wins (so `Normal` with replies off suppresses the category default), `Muted` rows
   and the reply author are never recipients, and each candidate is rechecked against that
@@ -575,9 +591,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   outlive the visibility rules which currently allow them.
 - Topic move (`FORUM-21A`) has an owner service but no transport or UI.
   Topic revision history has services but no API or UI. History and relation snapshot services require
-  resource Read plus Manage-All; ordinary current-content read is not historical access. Newly added
-  quote references require target Read and non-public target/parent admission, while exact existing
-  references remain preservable. New targets use the canonical transactional parent-topic audience,
+  resource Read plus Manage-All; ordinary current-content read is not historical access. Historical
+  quote text is not yet publicly resolvable; the accepted [quote content history ADR](../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
+  defines immutable body snapshots, revision mappings and publication proof. Newly added
+  quote references require target Read and parent topic Read (including reply targets), plus
+  non-public target/parent admission, while exact existing references remain preservable. New targets use the canonical transactional parent-topic audience,
   including inherited category and topic-local restrictions, with host facts and the actual caller context.
   Contextless owner commands cannot satisfy external-fact-only rules. Historical publication checks remain open.
 - Attachment relations have a service but no transport or UI.

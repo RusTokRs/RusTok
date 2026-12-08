@@ -25,10 +25,13 @@ ssr = ["leptos/ssr"]
 
 [dependencies]
 rustok-ui-core.workspace = true
-leptos = { workspace = true, features = ["csr"] }
+leptos.workspace = true
 leptos_router.workspace = true
 
 serde_urlencoded.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+leptos = { workspace = true, features = ["csr"] }
 
 [package.metadata.cargo-udeps.ignore]
 normal = ["leptos_router"]

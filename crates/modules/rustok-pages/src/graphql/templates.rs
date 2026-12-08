@@ -31,6 +31,19 @@ impl From<PageTemplateRecord> for GqlPageTemplate {
     }
 }
 
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlPageTemplateUsageEntry {
+    pub id: Uuid,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlPageTemplateUsagePage {
+    pub locale: String,
+    pub items: Vec<GqlPageTemplateUsageEntry>,
+    pub next_after: Option<Uuid>,
+}
+
 fn scope(
     ctx: &Context<'_>,
     requested: Option<Uuid>,
@@ -80,6 +93,28 @@ impl PageTemplateQuery {
         serde_json::to_string(&project).map_err(|err| async_graphql::Error::new(err.to_string()))
     }
 
+    /// Render unsaved layout slots without modifying the catalog or a page.
+    async fn preview_page_layout_draft(
+        &self,
+        ctx: &Context<'_>,
+        locale: String,
+        header_symbol_ids: Vec<String>,
+        footer_symbol_ids: Vec<String>,
+    ) -> Result<String> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, None, Permission::PAGES_MANAGE)?;
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .render_draft_layout_preview(
+                tenant_id,
+                &security,
+                &locale,
+                &header_symbol_ids,
+                &footer_symbol_ids,
+            )
+            .await
+            .map_err(super::map_pages_error)
+    }
+
     async fn page_templates(
         &self,
         ctx: &Context<'_>,
@@ -109,6 +144,31 @@ impl PageTemplateQuery {
             .await
             .map(|opt| opt.map(Into::into))
             .map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+
+    /// Published translations using this assigned layout, for manual review.
+    async fn page_template_published_usage(
+        &self,
+        ctx: &Context<'_>,
+        key: String,
+        locale: String,
+        after: Option<Uuid>,
+    ) -> Result<GqlPageTemplateUsagePage> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, None, Permission::PAGES_MANAGE)?;
+        let page = PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .published_usage(tenant_id, &security, &key, &locale, after)
+            .await
+            .map_err(super::map_pages_error)?;
+        Ok(GqlPageTemplateUsagePage {
+            locale: page.locale,
+            items: page
+                .items
+                .into_iter()
+                .map(|(id, title)| GqlPageTemplateUsageEntry { id, title })
+                .collect(),
+            next_after: page.next_after,
+        })
     }
 
     /// Exact-locale keys usable by the creator. Non-default keys and definitions require manage.

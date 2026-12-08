@@ -136,6 +136,31 @@ pages-layout-permissionsHint = Non-default layouts require pages:manage for buil
 pages-builder-staleDraft = The saved page changed in another session. This draft is preserved but cannot be saved over the newer page. Copy the project JSON now; it can expire. Open the saved page in a private window using an address without fly_draft and merge your changes manually.
 pages-builder-recoveryProject = Draft project JSON to copy
 
+pages-layoutEditor-previewDraft = Preview unsaved layout
+pages-layoutEditor-header = Header
+pages-layoutEditor-footer = Footer
+pages-layoutEditor-content = Page content (fixed)
+pages-layoutEditor-choose = Choose a symbol
+pages-layoutEditor-add = Add
+pages-layoutEditor-empty = No symbols in this section.
+pages-layoutEditor-up = Move up
+pages-layoutEditor-down = Move down
+pages-layoutEditor-remove = Remove
+pages-layoutEditor-notInCatalog = Unavailable in this locale
+pages-layoutEditor-catalogLoading = Loading symbols…
+pages-layoutEditor-catalogUnavailable = The symbol catalog could not be loaded. Saving is disabled.
+pages-layoutEditor-missing = Remove unavailable symbols or restore them in this locale before saving.
+
+pages-layoutUsage-title = Published pages using a layout
+pages-layoutUsage-key = Layout key
+pages-layoutUsage-view = Find published pages
+pages-layoutUsage-loading = Checking layout usage…
+pages-layoutUsage-empty = No published pages use this layout in this locale.
+pages-layoutUsage-failed = Could not check layout usage
+pages-layoutUsage-help = Review these pages after a layout change. This report does not publish or check whether a page is already up to date.
+pages-layoutUsage-next = Next results
+pages-layoutUsage-first = Back to first results
+
 pages-symbolUsage-title = Pages to review
 pages-symbolUsage-view = View affected pages
 pages-symbolUsage-loading = Checking page references…
@@ -164,3 +189,7 @@ pages-list-empty = No pages yet.
 pages-list-previous = Previous
 pages-list-next = Next
 pages-list-pagination = Result pages
+
+pages-symbolEditor-idRequired = Symbol ID cannot be empty
+pages-symbolEditor-idCharacters = Symbol ID must use ASCII letters, digits, hyphens, underscores, dots, or colons
+pages-symbolEditor-idTooLong = Symbol ID must not exceed 128 characters

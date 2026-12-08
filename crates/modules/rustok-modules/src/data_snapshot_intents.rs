@@ -15,7 +15,10 @@ use uuid::Uuid;
 use crate::backend::SupportedBackend;
 use crate::{
     ArtifactDataObject, ArtifactDataScope,
-    data::{configure_tenant_scope, revision_value, uuid_from_row},
+    data::{
+        configure_tenant_scope, private_object_key_state, publish_private_object_key_idempotent,
+        reserve_private_object_key_on, revision_value, uuid_from_row,
+    },
     promotion::digest_json,
 };
 
@@ -29,6 +32,8 @@ pub enum SnapshotIntentError {
     InvalidIntentState(Uuid),
     #[error("Snapshot copy identity was reused with different evidence")]
     IdempotencyConflict,
+    #[error("Snapshot copy source metadata does not match its physical identity")]
+    SourceMismatch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +54,12 @@ impl SnapshotCopyKind {
 
 #[derive(Serialize)]
 pub(crate) struct SnapshotCopyRequest<'a> {
+    /// Namespace that owns the destination physical key.
     pub scope: &'a ArtifactDataScope,
+    /// Namespace that currently owns the immutable source bytes. Its identity
+    /// is persisted separately so existing operation digests remain stable.
+    #[serde(skip_serializing)]
+    pub source_scope: &'a ArtifactDataScope,
     pub snapshot_id: Uuid,
     pub operation_id: Uuid,
     pub operation_kind: SnapshotCopyKind,
@@ -63,9 +73,11 @@ pub(crate) struct SnapshotCopyIntent {
     pub tenant_id: Uuid,
     pub data_owner_id: Uuid,
     pub namespace_instance_id: Uuid,
+    pub source_namespace_instance_id: Uuid,
     pub snapshot_id: Uuid,
     pub operation_id: Uuid,
     pub operation_kind: SnapshotCopyKind,
+    pub status: String,
     pub operation_request_digest: String,
     pub object_name: String,
     pub target_storage_key: String,
@@ -96,13 +108,21 @@ impl ArtifactDataSnapshotIntentService {
         candidate_target_key: &str,
     ) -> Result<SnapshotCopyIntent, SnapshotIntentError> {
         request.scope.validate().map_err(storage_error)?;
+        request.source_scope.validate().map_err(storage_error)?;
+        let same_namespace =
+            request.scope.namespace_instance_id == request.source_scope.namespace_instance_id;
         if request.snapshot_id.is_nil()
             || request.operation_id.is_nil()
             || request.source_storage_key.is_empty()
             || candidate_target_key.is_empty()
+            || request.source_storage_key == candidate_target_key
             || !crate::installation::valid_digest(request.operation_request_digest)
             || !crate::installation::valid_digest(&request.object.digest_sha256)
             || request.object.name.is_empty()
+            || request.scope.tenant_id != request.source_scope.tenant_id
+            || request.scope.data_owner_id != request.source_scope.data_owner_id
+            || request.scope.data_contract_digest != request.source_scope.data_contract_digest
+            || (request.operation_kind == SnapshotCopyKind::Snapshot) != same_namespace
         {
             return Err(SnapshotIntentError::InvalidCommand);
         }
@@ -114,29 +134,46 @@ impl ArtifactDataSnapshotIntentService {
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
         let intent_id = Uuid::new_v4();
-        transaction.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
-            "INSERT INTO module_artifact_data_snapshot_copy_intents
-             (intent_id, tenant_id, data_owner_id, namespace_instance_id, snapshot_id, operation_id,
-              operation_kind, operation_request_digest, request_digest, object_name,
-              source_storage_key, target_storage_key, digest_sha256, size_bytes, status, created_at)
-             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'intent', {})
-             ON CONFLICT (tenant_id, data_owner_id, namespace_instance_id, operation_id, operation_kind, object_name)
-             DO NOTHING",
-            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-            backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
-            backend.placeholder(7), backend.placeholder(8), backend.placeholder(9),
-            backend.placeholder(10), backend.placeholder(11), backend.placeholder(12),
-            backend.placeholder(13), backend.placeholder(14), backend.placeholder(15),
-        ), vec![
-            backend.uuid_value(intent_id), backend.uuid_value(request.scope.tenant_id),
-            backend.uuid_value(request.scope.data_owner_id), backend.uuid_value(request.scope.namespace_instance_id),
-            backend.uuid_value(request.snapshot_id), backend.uuid_value(request.operation_id),
-            request.operation_kind.as_str().into(), request.operation_request_digest.to_owned().into(),
-            request_digest.clone().into(), request.object.name.clone().into(),
-            request.source_storage_key.to_owned().into(), candidate_target_key.to_owned().into(),
-            request.object.digest_sha256.clone().into(), revision_value(request.object.size_bytes).map_err(storage_error)?,
-            Utc::now().into(),
-        ])).await.map_err(storage_error)?;
+        let inserted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_data_snapshot_copy_intents
+                     (intent_id, tenant_id, data_owner_id, namespace_instance_id,
+                      source_namespace_instance_id, snapshot_id, operation_id, operation_kind,
+                      operation_request_digest, request_digest, object_name, source_storage_key,
+                      target_storage_key, digest_sha256, size_bytes, status, created_at)
+                     VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'intent', {})
+                     ON CONFLICT (tenant_id, data_owner_id, namespace_instance_id, operation_id, operation_kind, object_name)
+                     DO NOTHING",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                    backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
+                    backend.placeholder(7), backend.placeholder(8), backend.placeholder(9),
+                    backend.placeholder(10), backend.placeholder(11), backend.placeholder(12),
+                    backend.placeholder(13), backend.placeholder(14), backend.placeholder(15),
+                    backend.placeholder(16),
+                ),
+                vec![
+                    backend.uuid_value(intent_id),
+                    backend.uuid_value(request.scope.tenant_id),
+                    backend.uuid_value(request.scope.data_owner_id),
+                    backend.uuid_value(request.scope.namespace_instance_id),
+                    backend.uuid_value(request.source_scope.namespace_instance_id),
+                    backend.uuid_value(request.snapshot_id),
+                    backend.uuid_value(request.operation_id),
+                    request.operation_kind.as_str().into(),
+                    request.operation_request_digest.to_owned().into(),
+                    request_digest.clone().into(),
+                    request.object.name.clone().into(),
+                    request.source_storage_key.to_owned().into(),
+                    candidate_target_key.to_owned().into(),
+                    request.object.digest_sha256.clone().into(),
+                    revision_value(request.object.size_bytes).map_err(storage_error)?,
+                    Utc::now().into(),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?;
         let row =
             transaction
                 .query_one_raw(Statement::from_sql_and_values(
@@ -168,6 +205,57 @@ impl ArtifactDataSnapshotIntentService {
             return Err(SnapshotIntentError::IdempotencyConflict);
         }
         let intent = intent_from_row(&row, backend)?;
+        if intent.source_namespace_instance_id != request.source_scope.namespace_instance_id {
+            return Err(SnapshotIntentError::IdempotencyConflict);
+        }
+        if !source_metadata_matches(&transaction, &request).await? {
+            return Err(SnapshotIntentError::SourceMismatch);
+        }
+        if inserted.rows_affected() == 1 {
+            reserve_private_object_key_on(
+                &transaction,
+                intent.tenant_id,
+                intent.data_owner_id,
+                intent.namespace_instance_id,
+                &intent.target_storage_key,
+            )
+            .await
+            .map_err(storage_error)?;
+        } else {
+            let allocation = private_object_key_state(
+                &transaction,
+                intent.tenant_id,
+                intent.data_owner_id,
+                intent.namespace_instance_id,
+                &intent.target_storage_key,
+            )
+            .await
+            .map_err(storage_error)?;
+            let allocation_is_valid = match allocation {
+                Some((state, false)) if state == "published" => true,
+                Some((state, false)) if state == "reserved" => intent.status != "committed",
+                _ => false,
+            };
+            if !allocation_is_valid {
+                return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
+            }
+        }
+        if intent.status != "committed" {
+            let source_allocation = private_object_key_state(
+                &transaction,
+                request.source_scope.tenant_id,
+                request.source_scope.data_owner_id,
+                request.source_scope.namespace_instance_id,
+                request.source_storage_key,
+            )
+            .await
+            .map_err(storage_error)?;
+            if !matches!(source_allocation, Some((ref state, false)) if state == "published") {
+                return Err(SnapshotIntentError::Storage(
+                    "snapshot copy source has no active published physical identity".into(),
+                ));
+            }
+        }
         transaction.commit().await.map_err(storage_error)?;
         Ok(intent)
     }
@@ -183,6 +271,18 @@ impl ArtifactDataSnapshotIntentService {
             .map_err(storage_error)?;
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        let allocation = private_object_key_state(
+            &transaction,
+            intent.tenant_id,
+            intent.data_owner_id,
+            intent.namespace_instance_id,
+            &intent.target_storage_key,
+        )
+        .await
+        .map_err(storage_error)?;
+        if !matches!(allocation, Some((ref state, false)) if state == "reserved" || state == "published") {
+            return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
+        }
         let result = transaction.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
             "UPDATE module_artifact_data_snapshot_copy_intents SET status = CASE
                WHEN status = 'intent' THEN 'staging' ELSE status END
@@ -275,7 +375,75 @@ impl ArtifactDataSnapshotIntentService {
     }
 }
 
-async fn intent_metadata_committed<C: ConnectionTrait>(
+async async fn source_metadata_matches<C: ConnectionTrait>(
+    db: &C,
+    request: &SnapshotCopyRequest<'_>,
+) -> Result<bool, SnapshotIntentError> {
+    let backend = SupportedBackend::new(db.get_database_backend()).map_err(storage_error)?;
+    let (sql, values) = match request.operation_kind {
+        SnapshotCopyKind::Snapshot => (
+            "SELECT 1 FROM module_artifact_data_snapshot_objects object
+             JOIN module_artifact_data_snapshots snapshot ON snapshot.tenant_id = object.tenant_id
+              AND snapshot.snapshot_id = object.snapshot_id
+             WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
+              AND object.source_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
+              AND object.content_type = {7}
+              AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
+              AND snapshot.request_digest = {10} AND snapshot.data_contract_digest = {11}
+              AND snapshot.status IN ('staging', 'ready')",
+            vec![
+                backend.uuid_value(request.source_scope.tenant_id),
+                backend.uuid_value(request.snapshot_id),
+                request.object.name.clone().into(),
+                request.source_storage_key.to_owned().into(),
+                request.object.digest_sha256.clone().into(),
+                revision_value(request.object.size_bytes).map_err(storage_error)?,
+                request.object.content_type.clone().into(),
+                backend.uuid_value(request.source_scope.data_owner_id),
+                backend.uuid_value(request.source_scope.namespace_instance_id),
+                request.operation_request_digest.to_owned().into(),
+                request.source_scope.data_contract_digest.clone().into(),
+            ],
+        ),
+        SnapshotCopyKind::Restore => (
+            "SELECT 1 FROM module_artifact_data_snapshot_objects object
+             JOIN module_artifact_data_snapshots snapshot ON snapshot.tenant_id = object.tenant_id
+              AND snapshot.snapshot_id = object.snapshot_id
+             WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
+              AND object.snapshot_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
+              AND object.content_type = {7}
+              AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
+              AND snapshot.data_contract_digest = {10} AND snapshot.status = 'ready'",
+            vec![
+                backend.uuid_value(request.source_scope.tenant_id),
+                backend.uuid_value(request.snapshot_id),
+                request.object.name.clone().into(),
+                request.source_storage_key.to_owned().into(),
+                request.object.digest_sha256.clone().into(),
+                revision_value(request.object.size_bytes).map_err(storage_error)?,
+                request.object.content_type.clone().into(),
+                backend.uuid_value(request.source_scope.data_owner_id),
+                backend.uuid_value(request.source_scope.namespace_instance_id),
+                request.source_scope.data_contract_digest.clone().into(),
+            ],
+        ),
+    };
+    let mut sql = sql.to_owned();
+    for index in 1..=values.len() {
+        sql = sql.replace(&format!("{{{index}}}"), &backend.placeholder(index));
+    }
+    Ok(db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            sql,
+            values,
+        ))
+        .await
+        .map_err(storage_error)?
+        .is_some())
+}
+
+fn intent_metadata_committed<C: ConnectionTrait>(
     db: &C,
     intent: &SnapshotCopyIntent,
 ) -> Result<bool, SnapshotIntentError> {
@@ -288,6 +456,7 @@ async fn intent_metadata_committed<C: ConnectionTrait>(
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.snapshot_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
               AND snapshot.data_owner_id = {7} AND snapshot.namespace_instance_id = {8}
+              AND snapshot.namespace_instance_id = {10}
               AND snapshot.request_digest = {9} AND snapshot.status IN ('staging', 'ready')",
         SnapshotCopyKind::Restore =>
             "SELECT 1 FROM module_artifact_data_objects object
@@ -316,6 +485,8 @@ async fn intent_metadata_committed<C: ConnectionTrait>(
     ];
     if intent.operation_kind == SnapshotCopyKind::Restore {
         values.push(backend.uuid_value(intent.operation_id));
+    } else {
+        values.push(backend.uuid_value(intent.source_namespace_instance_id));
     }
     Ok(db
         .query_one_raw(Statement::from_sql_and_values(
@@ -346,11 +517,14 @@ fn intent_from_row(
             .map_err(storage_error)?,
         snapshot_id: uuid_from_row(row, "snapshot_id", backend).map_err(storage_error)?,
         operation_id: uuid_from_row(row, "operation_id", backend).map_err(storage_error)?,
+        source_namespace_instance_id: uuid_from_row(row, "source_namespace_instance_id", backend)
+            .map_err(storage_error)?,
         operation_kind: match kind.as_str() {
             "snapshot" => SnapshotCopyKind::Snapshot,
             "restore" => SnapshotCopyKind::Restore,
             _ => return Err(SnapshotIntentError::InvalidCommand),
         },
+        status,
         operation_request_digest: row
             .try_get("", "operation_request_digest")
             .map_err(storage_error)?,
@@ -371,6 +545,36 @@ pub(crate) async fn mark_copy_intent_committed_on<C: ConnectionTrait>(
         return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
     }
     let backend = SupportedBackend::new(db.get_database_backend()).map_err(storage_error)?;
+    // Recovery may find metadata committed while the durable intent is still
+    // at its initial state. Advance through staging before committing; the
+    // database guard intentionally forbids an intent -> committed shortcut.
+    db.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "UPDATE module_artifact_data_snapshot_copy_intents SET status = 'staging'
+             WHERE tenant_id = {} AND intent_id = {} AND target_storage_key = {}
+               AND status = 'intent'",
+            backend.placeholder(1),
+            backend.placeholder(2),
+            backend.placeholder(3),
+        ),
+        vec![
+            backend.uuid_value(intent.tenant_id),
+            backend.uuid_value(intent.intent_id),
+            intent.target_storage_key.clone().into(),
+        ],
+    ))
+    .await
+    .map_err(storage_error)?;
+    publish_private_object_key_idempotent(
+        db,
+        intent.tenant_id,
+        intent.data_owner_id,
+        intent.namespace_instance_id,
+        &intent.target_storage_key,
+    )
+    .await
+    .map_err(storage_error)?;
     let updated = db
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),

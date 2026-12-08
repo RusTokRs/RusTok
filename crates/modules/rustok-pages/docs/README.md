@@ -66,7 +66,9 @@ channel visibility and deterministic published artifacts.
   URL and image describe the same bound translation. Both public SEO and
   sitemap alternate links require an exact published landing for that language;
   a route that can only fall back to another language is not advertised as a
-  translation. The SEO authoring view still lists all translation metadata.
+  translation. Public SEO does not invent a route when the storefront locale
+  chain finds no translation. The SEO editor and bulk tools may then show the
+  first available translation in locale order, with that translation's own URL.
 - The revision journal of a document is readable under the document read rule
   (`pages:update` or `pages:publish` over the page); restoring a revision
   requires `pages:update`.
@@ -97,12 +99,21 @@ channel visibility and deterministic published artifacts.
 Pages owns an exact-locale, revision-guarded layout catalog. Non-default layouts
 compose their header and footer symbols into the page body for builder preview,
 review and reviewed publish; published artifacts remain immutable. The Leptos
-admin manages layout symbol IDs, but is not a full visual layout editor. Authenticated
+admin's interactive layout form arranges named catalog symbols above and below
+a fixed page-content slot, with keyboard-accessible move and remove controls.
+It edits slot order and membership, not the contents of a reusable symbol.
+The standalone admin can open an unsaved slot arrangement as a read-only
+preview document with a fixed sample body. It resolves exact-locale symbols
+under `pages:manage` and uses the existing preview response policy with form
+submission disabled. Preview neither saves the layout nor republishes pages.
+A full Fly template canvas and native no-JavaScript layout writes remain open. Authenticated
 `pages:create` principals can list usable exact-locale layout keys; without
-`pages:manage` only virtual `default` is returned, because builder composition of
-non-default layouts currently requires that grant. Full definitions and authoring
-remain `pages:manage`-only. Editors without it cannot compose existing non-default
-pages in the builder; a page-scoped preview authorization path remains open. Both create
+`pages:manage` only virtual `default` is returned. Full catalog definitions,
+arbitrary layout previews and catalog changes remain `pages:manage`-only.
+The builder preview of an existing page takes only its page ID, exact document
+locale and transient body; Pages rechecks source authority and resolves the
+assigned layout itself in a read snapshot. Saved previews still read their body
+from storage. Neither preview writes the working copy or published artifact. Both create
 forms check the chosen key against the catalog and recheck immediately before
 creation, failing visibly on lookup errors. Both request opt-in `checkedLayout`
 creation: for a single translation it checks exact tenant/locale existence while
@@ -112,8 +123,22 @@ deletion. The server must be deployed before clients send the new input field. R
 publish must resolve non-default layouts for every page locale. The new database and
 concurrency behavior has not yet been verified in this environment.
 See the [page layout decision](../../../../DECISIONS/2026-10-09-page-layouts-and-menu-page-links.md).
-Site symbols still require manual re-review and re-publication of dependent
-pages after a shared edit.
+Layout and site-symbol edits still require manual review and republication.
+Direct symbol writes compare the opaque `revision` returned by `siteSymbols`
+or `siteSymbol` for the exact tenant, locale and case-sensitive ID. Omit
+`expectedRevision` on `saveSiteSymbol` only for creation; edits and
+`deleteSiteSymbol` require the observed revision. A stale write reports
+`PAGE_SITE_SYMBOL_REVISION_CONFLICT` instead of overwriting or deleting the
+current definition. A null display name also removes the old name from the
+Fly definition. Pages checks the precondition and dependencies under the
+catalog writer lock; existing published artifacts and the page-body catalog
+revision contract are unchanged. This API cutover requires deploying the
+server and its admin client together.
+The Leptos Pages admin has a native GET report linked from each custom layout
+(`pageTemplatePublishedUsage`, `pages:manage`). It pages through currently
+assigned pages with a published landing in the exact requested locale and
+links to their corresponding editor. It neither publishes nor claims any
+listed landing is stale.
 
 Document, create and lifecycle receipt migrations target PostgreSQL in
 production and SQLite in integration tests. GraphQL idempotency keys are optional for

@@ -397,6 +397,10 @@ fn catalog_entry_to_module_info(module: &MarketplaceModule) -> ModuleInfo {
     }
 }
 
+fn is_candidate_build(build: &BuildJob) -> bool {
+    build.manifest_ref.starts_with("platform_candidate:")
+}
+
 fn is_build_active(build: &BuildJob) -> bool {
     matches!(
         build.status,
@@ -1345,10 +1349,17 @@ pub fn ModulesList(
             .await
             {
                 Ok(build) => {
-                    set_composition_revision.set(Some(build.manifest_revision));
+                    let candidate = is_candidate_build(&build);
+                    if !candidate {
+                        set_composition_revision.set(Some(build.manifest_revision));
+                        set_selected_tab.set(ModulesTab::Installed);
+                    }
                     push_build_job(build);
-                    set_selected_tab.set(ModulesTab::Installed);
-                    set_success_message.set(Some(format!("Install queued for {}", slug_clone)));
+                    set_success_message.set(Some(if candidate {
+                        format!("Candidate install requested for {slug_clone}. The running platform is unchanged.")
+                    } else {
+                        format!("Install queued for {slug_clone}")
+                    }));
                     refresh_orchestration_state(
                         refresh_token,
                         refresh_tenant,
@@ -1390,9 +1401,16 @@ pub fn ModulesList(
             .await
             {
                 Ok(build) => {
-                    set_composition_revision.set(Some(build.manifest_revision));
+                    let candidate = is_candidate_build(&build);
+                    if !candidate {
+                        set_composition_revision.set(Some(build.manifest_revision));
+                    }
                     push_build_job(build);
-                    set_success_message.set(Some(format!("Uninstall queued for {}", slug_clone)));
+                    set_success_message.set(Some(if candidate {
+                        format!("Candidate uninstall requested for {slug_clone}. The running platform is unchanged.")
+                    } else {
+                        format!("Uninstall queued for {slug_clone}")
+                    }));
                     refresh_orchestration_state(
                         refresh_token,
                         refresh_tenant,
@@ -2093,6 +2111,7 @@ pub fn ModulesList(
                         <Show when=move || latest_build().is_some() fallback=move || view! { <p class="text-sm text-muted-foreground">"No platform builds yet. The first install, uninstall, or upgrade will queue one."</p> }>
                             {move || latest_build().map(|build| {
                                 let progress_value = build.progress.clamp(0, 100);
+                                let is_candidate = is_candidate_build(&build);
                                 view! {
                                     <div class="space-y-4">
                                         <div class="flex items-center justify-between gap-3">
@@ -2106,6 +2125,11 @@ pub fn ModulesList(
                                             </div>
                                             <span class="text-sm font-semibold text-card-foreground">{format!("{}%", progress_value)}</span>
                                         </div>
+                                        <Show when=move || is_candidate>
+                                            <p class="text-xs text-muted-foreground">
+                                                "Candidate build only. A successful build does not install or remove the module on the running platform."
+                                            </p>
+                                        </Show>
                                         <progress class="h-2 w-full overflow-hidden rounded-full accent-primary" max="100" value=progress_value></progress>
                                         <p class="text-xs text-muted-foreground">{move || if active_build_state.get().is_some() { "Platform actions stay locked until the current build finishes.".to_string() } else { "No active build. The latest completed job is shown for context.".to_string() }}</p>
                                         <Show when=move || active_build_state.get().as_ref().is_some_and(is_build_active)>

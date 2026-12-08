@@ -153,6 +153,7 @@ fn build_command_spec_getters_and_render() {
         cargo_package: "rustok-server".to_string(),
         cargo_profile: "release".to_string(),
         cargo_target: None,
+        cargo_no_default_features: false,
         cargo_features: vec!["admin".to_string()],
         cargo_command: String::new(),
         admin_build: None,

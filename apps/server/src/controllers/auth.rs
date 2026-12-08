@@ -29,11 +29,12 @@ use crate::services::email::{
 };
 use crate::services::server_runtime_context::ServerAuthRuntime;
 pub use rustok_auth::{
-    AcceptInviteParams, AuthResponse, ChangePasswordParams, ConfirmResetParams,
-    ConfirmVerificationParams, CookieSessionResponse, GenericStatusResponse, InviteAcceptResponse,
-    LoginParams, LogoutResponse, RefreshRequest, RegisterParams, RequestResetParams,
-    RequestVerificationParams, ResetRequestResponse, SessionItem, SessionListParams,
-    SessionsResponse, UpdateProfileParams, UserInfo, UserResponse, VerificationRequestResponse,
+    AcceptInviteParams, ActiveSessionListParams, AuthResponse, ChangePasswordParams,
+    ConfirmResetParams, ConfirmVerificationParams, CookieSessionResponse, GenericStatusResponse,
+    InviteAcceptResponse, LoginParams, LogoutResponse, RefreshRequest, RegisterParams,
+    RequestResetParams, RequestVerificationParams, ResetRequestResponse, SessionItem,
+    SessionListParams, SessionsResponse, UpdateProfileParams, UserInfo, UserResponse,
+    VerificationRequestResponse,
 };
 
 fn user_info_from_model(
@@ -949,14 +950,15 @@ async fn confirm_verification(
 
 #[utoipa::path(get, path = "/api/auth/sessions", tag = "auth", security(("bearer_auth" = [])),
     params(
-        ("limit" = Option<u64>, Query, description = "Maximum number of sessions to return (1-100)")
+        ("limit" = Option<u64>, Query, description = "Maximum number of sessions, including the current session (1-100)"),
+        ("after" = Option<uuid::Uuid>, Query, description = "Seek past this other session ID from the previous page")
     ),
     responses((status = 200, description = "Active sessions", body = SessionsResponse)))]
 async fn list_sessions(
     State(ctx): State<ServerAuthRuntime>,
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
-    Query(params): Query<SessionListParams>,
+    Query(params): Query<ActiveSessionListParams>,
 ) -> Result<Response> {
     tracing::debug!(user_id = %current.user.id, "auth::list_sessions entry");
     let requested_limit = params.limit;
@@ -969,6 +971,7 @@ async fn list_sessions(
         current.user.id,
         authority,
         limit,
+        params.after,
     )
     .await
     .map_err(|error: AuthLifecycleError| Error::from(error))?;

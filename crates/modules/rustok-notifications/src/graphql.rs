@@ -5,16 +5,14 @@ use rustok_api::{
     AuthContext, PortActor, PortContext, PortError, PortErrorKind, TenantContext,
     graphql::require_module_enabled, request::RequestContext,
 };
-use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
-    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, NotificationError, NotificationInboxGroupStateAction,
+    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, NotificationInboxGroupStateAction,
     NotificationInboxGroupStatePage, NotificationInboxGroupSummaryPage, NotificationInboxItem,
     NotificationInboxStorefrontGroupItemsRequest, NotificationInboxStorefrontGroupStateRequest,
     NotificationInboxStorefrontGroupSummaryRequest, NotificationInboxStorefrontOpenDecision,
     NotificationInboxStorefrontOpenRequest, NotificationInboxStorefrontPort,
-    NotificationInboxUnreadCountRequest, NotificationInboxUnreadCountService,
     in_process_notification_inbox_storefront_port,
 };
 
@@ -182,17 +180,10 @@ impl NotificationsQuery {
     ) -> Result<GqlNotificationInboxUnreadCount> {
         let scope = authenticated_scope(ctx)?;
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        let db = ctx
-            .data_opt::<DatabaseConnection>()
-            .cloned()
-            .ok_or_else(capability_unavailable)?;
-        let count = NotificationInboxUnreadCountService::new(db)
-            .count_unread(NotificationInboxUnreadCountRequest {
-                tenant_id: scope.tenant_id,
-                recipient_id: scope.recipient_id,
-            })
+        let count = grouped_storefront_port(ctx)?
+            .unread_count(scope.port_context("unread-count"))
             .await
-            .map_err(map_notification_error)?;
+            .map_err(map_port_error)?;
 
         Ok(GqlNotificationInboxUnreadCount {
             unread_count: count.unread_count,
@@ -302,7 +293,6 @@ impl NotificationsMutation {
 #[derive(Clone)]
 struct AuthenticatedInboxScope {
     tenant_id: Uuid,
-    recipient_id: Uuid,
     actor: PortActor,
     claims: Vec<String>,
     locale: String,
@@ -374,7 +364,6 @@ fn authenticated_scope(ctx: &Context<'_>) -> Result<AuthenticatedInboxScope> {
 
     Ok(AuthenticatedInboxScope {
         tenant_id: tenant.id,
-        recipient_id: auth.user_id,
         actor: auth.port_actor(),
         claims: auth.permissions.iter().map(ToString::to_string).collect(),
         locale,
@@ -560,21 +549,6 @@ fn map_port_error(error: PortError) -> async_graphql::Error {
     }
 }
 
-fn map_notification_error(error: NotificationError) -> async_graphql::Error {
-    match error {
-        NotificationError::Validation(_) => public_error(
-            "NOTIFICATION_VALIDATION_ERROR",
-            "notification inbox identity is invalid",
-            false,
-        ),
-        other => public_error(
-            "NOTIFICATION_INBOX_UNAVAILABLE",
-            PUBLIC_UNAVAILABLE_MESSAGE,
-            other.is_retryable(),
-        ),
-    }
-}
-
 fn capability_unavailable() -> async_graphql::Error {
     public_error(
         "NOTIFICATION_INBOX_UNAVAILABLE",
@@ -599,6 +573,7 @@ fn public_error(
 mod tests {
     use super::*;
     use sea_orm::DbErr;
+    use crate::{NotificationError, inbox_storefront_port::notification_error_to_port_error};
 
     fn extension_json(error: &async_graphql::Error, key: &str) -> Option<serde_json::Value> {
         error
@@ -611,9 +586,9 @@ mod tests {
 
     #[test]
     fn database_errors_map_to_generic_retryable_graphql_envelope() {
-        let error = map_notification_error(NotificationError::Database(DbErr::Custom(
-            "secret database detail".to_string(),
-        )));
+        let error = map_port_error(notification_error_to_port_error(
+            NotificationError::Database(DbErr::Custom("secret database detail".to_string())),
+        ));
 
         assert_eq!(error.message, PUBLIC_UNAVAILABLE_MESSAGE);
         assert_eq!(
@@ -629,11 +604,11 @@ mod tests {
 
     #[test]
     fn validation_errors_keep_stable_safe_code() {
-        let error = map_notification_error(NotificationError::Validation(
-            "internal validation detail".to_string(),
+        let error = map_port_error(notification_error_to_port_error(
+            NotificationError::Validation("internal validation detail".to_string()),
         ));
 
-        assert_eq!(error.message, "notification inbox identity is invalid");
+        assert_eq!(error.message, "notification inbox request is invalid");
         assert_eq!(
             extension_json(&error, "code").and_then(|value| value.as_str().map(ToOwned::to_owned)),
             Some("NOTIFICATION_VALIDATION_ERROR".to_string())
