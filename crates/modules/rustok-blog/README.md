@@ -407,8 +407,12 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   After assembling the draft response, the owner rechecks the exact credential,
   expiry and module admission before returning it, including when publication
   and subsequent unpublication occurred while the read was in flight.
-- `revoke_token` reports a missing or foreign token as `PreviewTokenNotFound`
-  (`PREVIEW_TOKEN_NOT_FOUND`), never as a missing post.
+- `revoke_token` locks the tenant-scoped parent post before checking current
+  ownership and deleting the credential. A missing, foreign or concurrently
+  removed token returns `PreviewTokenNotFound` (`PREVIEW_TOKEN_NOT_FOUND`),
+  never a missing-post error or a successful zero-row deletion. The owner and
+  REST creation DTOs omit bearer secrets from Debug diagnostics without changing
+  the one-time serialized response.
 - A token authorizes a read of a draft only, so leaving the draft state revokes the post's
   tokens inside the same lifecycle transaction: publishing (manually or through
   `blog_scheduled_publish`) and archiving both delete them. The accessor already refuses to
@@ -419,7 +423,10 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   The Blog-to-Forum demotion owner locks the same source post before reading its
   translations and keeps the lock through source deletion, so the destination
   cannot copy one revision and then delete a newer source revision.
-- Retention is tenant-scoped: `cleanup_expired(tenant_id, limit)` (limit clamped to
+- Retention is tenant-scoped and oldest-expiry-first, with token ID as a
+  deterministic tie-breaker. Cleanup selects only IDs and rechecks tenant and
+  expiry at deletion; expired-tenant discovery groups IDs in SQL.
+  `cleanup_expired(tenant_id, limit)` (limit clamped to
   `MAX_PREVIEW_TOKEN_CLEANUP_BATCH` = 500) is drained by the `blog_preview_token_cleanup`
   module-work registration of `src/services/scheduler.rs`, and deleting a post removes its tokens through
   the `fk_blog_preview_tokens_post` cascade. Like every Blog worker it runs only in host modes

@@ -69,12 +69,12 @@ Unlike legacy iframe-based embedding, `@rustok/pages-frontend` renders published
 ### 2. Branch Completeness & Anti-Swallowing
 - `fetchPublishedPage`: Throws typed errors containing backend GraphQL error messages when GraphQL execution fails.
 - `fetchPublishedPage`: a response with GraphQL errors throws even when partial data came with it, so a landing lost to a resolver error (for example an artifact integrity failure) never reads as a page without a landing. There is no fallback content source.
-- The storefront route (`app/[locale]/pages/[slug]`) maps a failed read, a missing page and a page without a landing to `notFound()`, and logs a failed read.
+- The storefront route (`app/[locale]/pages/[slug]`) uses `notFound()` only after a successful read establishes that the page or published landing is unavailable. Transport, GraphQL and malformed response errors reach the locale error boundary. Its retry re-fetches the route without displaying raw service messages.
 - Non-matching or invalid selectors in link clicks (e.g. invalid hash syntax) are caught and ignored safely without throwing runtime unhandled exceptions.
 
 ### 3. State Transition Integrity
 - `FlyActionBridge` reads Cart's capability and observation, and requests open/close/toggle only when enabled. Purchases go to Product for SKU validation and a fresh Pricing observation; the user confirms there.
-- The storefront has no draft or preview state: a page is either published with a landing (rendered) or absent (`notFound()`).
+- The storefront has no draft or preview state. A successful read renders a published page with a landing or returns `notFound()`; a failed read is a separate error state.
 - `generateMetadata` and the page component share one page read per request (React `cache`), so the metadata and the rendered landing describe the same snapshot.
 
 ### 4. Side-Effect Completeness

@@ -48,17 +48,21 @@ Rationale:
 
 ## Consequences
 
-Because the storefront never displays `Closed` topics, public aggregates such as
-`category.topic_count` should exclude `Closed` (and `Archived`) topics. Imported
-topics finalized as `Closed` must therefore not keep the `+1` granted when the
-temporary row was inserted as `Open`. (See `topic.rs::finalize_import_topic_in_tx`
-and the review finding E1.)
+**Correction (2026-12-08):** storefront visibility and persisted owner aggregates
+are different contracts. The canonical database guards (migrations 45 and 46),
+ordinary close/reopen/archive commands and counter reconciliation count all
+non-deleted, non-archived topics, including Closed and Pending, and their approved
+replies. Viewer-visible storefront counts are selected separately. Historical
+imports must obey the same persisted invariant: Closed retains the provisional
+contribution; Archived releases both category counters and reconciles all
+affected authors, while retaining its own approved-reply count. This replaces the
+earlier import-only interpretation of finding E1; the visibility decision is unchanged.
 
 ## Open product decisions (not changed here)
 
-- Whether a `Closed` topic's `category.topic_count` contribution should be
-  excluded is a product choice; this document records the current consistent
-  implementation (exclude `Closed`/`Archived` from public aggregates).
+- A future change to the persisted count definition would require a separate
+  product decision, migration and all writer/read/reconciliation paths to change
+  together; this correction retains the deployed non-archived invariant.
 - Author self-close/self-lock remains explicitly out of scope per
   `2026-11-02-forum-remove-unwired-closing-and-digest-settings.md`.
 
@@ -91,8 +95,8 @@ an additional independent gate. Currency/timezone are not applicable.
 ## Events and projections
 
 No event contract changes. Existing lifecycle transactions own counter updates;
-category counts must not retain a temporary Open import contribution when the
-final state is Closed or Archived. Historical counter repair is not added here.
+stored category/member counts must not retain a temporary Open import contribution
+when the final state is Archived. Historical counter repair is not added here.
 
 ## Failure semantics
 
@@ -112,5 +116,6 @@ storefront contract. Treating it as a tombstone would break owner management.
 ## Verification
 
 Source inspection covered visibility and engagement guards and import counter
-finalization. Node/Python source checks ran; Rust compilation and database-backed
-lifecycle checks remain unexecuted because the toolchain is absent.
+finalization. Node/Python source checks ran for the original review only. The
+2026-12-08 correction adds a SQLite regression for distinct authors and closed,
+pending and archived imports; compilation and database-backed checks are unrun.

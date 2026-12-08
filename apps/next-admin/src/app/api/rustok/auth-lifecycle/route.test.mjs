@@ -17,9 +17,8 @@ const source = stripTypeScriptTypes(
 const admin = 'https://admin.example.test';
 const api = 'https://rustok.example.test';
 
-async function confirm(ownerResponse) {
-  const calls = [];
-  const post = compileFunction(source + '\nreturn POST;', [
+function lifecyclePost(fetch) {
+  return compileFunction(source + '\nreturn POST;', [
     'isSameOriginRequest',
     'readBoundedBody',
     'RUSTOK_API_BASE_URL',
@@ -28,11 +27,16 @@ async function confirm(ownerResponse) {
     isSameOriginRequest,
     (request) => request.text(),
     api,
-    async (url, init) => {
-      calls.push({ url, headers: new Headers(init.headers) });
-      return ownerResponse();
-    }
+    fetch
   );
+}
+
+async function confirm(ownerResponse) {
+  const calls = [];
+  const post = lifecyclePost(async (url, init) => {
+    calls.push({ url, headers: new Headers(init.headers) });
+    return ownerResponse();
+  });
 
   let gateway;
   const originalFetch = globalThis.fetch;
@@ -128,5 +132,35 @@ test('a browser transport failure cannot confirm or replay the reset', async () 
     assert.equal(sends, 1);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('public lifecycle operations require an exact HTTP 200 acknowledgement', async () => {
+  const operations = [
+    { action: 'request-verification', email: 'person@example.test' },
+    { action: 'confirm-verification', token: 'synthetic-token' },
+    { action: 'request-password-reset', email: 'person@example.test' }
+  ];
+  for (const operation of operations) {
+    for (const [ownerStatus, expectedStatus] of [[200, 200], [202, 502]]) {
+      const post = lifecyclePost(async () =>
+        Response.json({ status: 'ok' }, { status: ownerStatus })
+      );
+      const response = await post(
+        new Request(admin + '/api/rustok/auth-lifecycle', {
+          method: 'POST',
+          headers: { origin: admin, 'content-type': 'application/json' },
+          body: JSON.stringify({ ...operation, tenantSlug: 'demo' })
+        })
+      );
+      assert.equal(response.status, expectedStatus, operation.action);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(
+        await response.json(),
+        ownerStatus === 200
+          ? { status: 'ok' }
+          : { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' }
+      );
+    }
   }
 });

@@ -58,7 +58,7 @@ pub struct PreviewTokenService {
     taxonomy_port: Arc<dyn BlogTaxonomyPort>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PreviewToken {
     pub id: Uuid,
     /// The plaintext bearer token. Present exactly once, on the value returned
@@ -69,6 +69,18 @@ pub struct PreviewToken {
     pub post_id: Uuid,
     pub expires_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
+}
+
+// Bearer credentials must not escape through diagnostics, including error paths.
+impl std::fmt::Debug for PreviewToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewToken")
+            .field("id", &self.id)
+            .field("post_id", &self.post_id)
+            .field("expires_at", &self.expires_at)
+            .field("created_at", &self.created_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// SHA-256 digest (hex) under which a preview token is stored and looked up.
@@ -364,11 +376,17 @@ impl PreviewTokenService {
             return Err(BlogError::preview_token_not_found(token_id));
         };
 
-        // Verify the caller has permission (author or admin)
-        let post_service = PostService::new(self.db.clone(), self.event_bus.clone());
-        let post = post_service
-            .find_post(tenant_id, token_record.post_id)
-            .await?;
+        // Acquire the parent before mutating its credential, in the same
+        // order as minting and lifecycle deletion. Recheck current ownership
+        // under that lock rather than authorizing against a stale post.
+        let txn = self.db.begin().await.map_err(BlogError::from)?;
+        let post = blog_post::Entity::find_by_id(token_record.post_id)
+            .filter(blog_post::Column::TenantId.eq(tenant_id))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .map_err(BlogError::from)?
+            .ok_or_else(|| BlogError::preview_token_not_found(token_id))?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -376,13 +394,19 @@ impl PreviewTokenService {
             post.author_id,
         )?;
 
-        blog_preview_token::Entity::delete_many()
+        let deleted = blog_preview_token::Entity::delete_many()
             .filter(blog_preview_token::Column::Id.eq(token_id))
             .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
-            .exec(&self.db)
+            .filter(blog_preview_token::Column::PostId.eq(post.id))
+            .exec(&txn)
             .await
             .map_err(BlogError::from)?;
-
+        // A concurrent revoke, lifecycle transition or retention pass may
+        // already have removed the credential after the initial lookup.
+        if deleted.rows_affected == 0 {
+            return Err(BlogError::preview_token_not_found(token_id));
+        }
+        txn.commit().await.map_err(BlogError::from)?;
         Ok(())
     }
 
@@ -408,6 +432,7 @@ impl PreviewTokenService {
             .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
             .filter(blog_preview_token::Column::PostId.eq(post_id))
             .order_by_desc(blog_preview_token::Column::CreatedAt)
+            .order_by_desc(blog_preview_token::Column::Id)
             .limit(MAX_PREVIEW_TOKEN_LIST_LIMIT)
             .all(&self.db)
             .await
@@ -435,21 +460,24 @@ impl PreviewTokenService {
     #[instrument(skip(self))]
     pub async fn cleanup_expired(&self, tenant_id: Uuid, limit: u32) -> BlogResult<u64> {
         let now = Utc::now();
-        let expired = blog_preview_token::Entity::find()
+        let ids = blog_preview_token::Entity::find()
             .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
             .filter(blog_preview_token::Column::ExpiresAt.lte(now))
+            .select_only()
+            .column(blog_preview_token::Column::Id)
+            .order_by_asc(blog_preview_token::Column::ExpiresAt)
+            .order_by_asc(blog_preview_token::Column::Id)
             .limit(u64::from(bounded_cleanup_batch(limit)))
+            .into_tuple::<Uuid>()
             .all(&self.db)
             .await
             .map_err(BlogError::from)?;
-        if expired.is_empty() {
+        if ids.is_empty() {
             return Ok(0);
         }
-        let ids = expired
-            .into_iter()
-            .map(|token| token.id)
-            .collect::<Vec<_>>();
         let result = blog_preview_token::Entity::delete_many()
+            .filter(blog_preview_token::Column::TenantId.eq(tenant_id))
+            .filter(blog_preview_token::Column::ExpiresAt.lte(now))
             .filter(blog_preview_token::Column::Id.is_in(ids))
             .exec(&self.db)
             .await
@@ -475,16 +503,17 @@ impl PreviewTokenService {
     #[instrument(skip(self))]
     pub async fn list_tenants_with_expired_tokens(&self) -> BlogResult<Vec<Uuid>> {
         let now = Utc::now();
-        let tokens = blog_preview_token::Entity::find()
+        blog_preview_token::Entity::find()
             .filter(blog_preview_token::Column::TenantId.is_not_null())
             .filter(blog_preview_token::Column::ExpiresAt.lte(now))
+            .select_only()
+            .column(blog_preview_token::Column::TenantId)
+            .group_by(blog_preview_token::Column::TenantId)
+            .order_by_asc(blog_preview_token::Column::TenantId)
+            .into_tuple::<Uuid>()
             .all(&self.db)
             .await
-            .map_err(BlogError::from)?;
-        let mut tenants: Vec<Uuid> = tokens.into_iter().map(|t| t.tenant_id).collect();
-        tenants.sort_unstable();
-        tenants.dedup();
-        Ok(tenants)
+            .map_err(BlogError::from)
     }
 }
 

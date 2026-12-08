@@ -120,6 +120,11 @@
 - Topic and reply voting lives in forum-owned services and transport adapters; the
   read-path exposes `vote_score` plus viewer-specific `current_user_vote`, while
   GraphQL/REST can set or clear votes without expanding the module permission surface.
+  An identical admitted vote is an atomic no-op: it preserves the vote row's
+  timestamps and does not issue a Search projection invalidation. Inserts,
+  changed votes, and effective clears retain transactional invalidation.
+  Both summary fields come from one grouped SQL statement: a concurrent vote
+  cannot split the score and the viewer's own vote across database snapshots.
 - Category and topic subscriptions live in forum-owned services and transport
   adapters; the read-path exposes viewer-specific `is_subscribed`, and GraphQL/REST
   can subscribe or unsubscribe without introducing a new permission family.
@@ -186,6 +191,13 @@ See the canonical settings contract in
 - `storefront::ForumView` (publishable Leptos package)
 
 ## Publication aggregates and edit guards
+
+- Historical import finalization matches ordinary archival: an archived topic
+  retains its own approved-reply count but releases its full category contribution
+  and reconciles all affected member statistics, including distinct reply authors.
+  Closed and Pending remain counted in stored owner aggregates; storefront counts
+  apply viewer-visible selection separately. Both import entrypoints share the
+  finalizer. The SQLite regression is authored, not executed.
 
 - Explicit moderation, trusted moderation hide/reject, edit re-pending and reply removal
   share `services/reply_publication.rs`.

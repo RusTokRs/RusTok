@@ -6,10 +6,10 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
-    CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
+    CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumAudienceConstraints,
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, SetForumCategoryAudiencePolicyInput,
-    SubscriptionService, TopicService, VoteService,
+    ReplyService, SubscriptionService, TopicService, VoteService,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
@@ -243,5 +243,110 @@ async fn exercise(database: &PostgresForumTestDb) -> TestResult<()> {
         .await?,
         0
     );
+    Ok(())
+}
+
+async fn projection_revision(db: &DatabaseConnection, tenant: Uuid) -> TestResult<i64> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT COALESCE(MAX(revision), 0)::BIGINT AS value
+             FROM forum_projection_revision_counters WHERE tenant_id = $1",
+            [tenant.into()],
+        ))
+        .await?
+        .ok_or_else(|| std::io::Error::other("missing projection revision aggregate"))?;
+    Ok(row.try_get("", "value")?)
+}
+
+#[tokio::test]
+async fn identical_votes_do_not_advance_search_projection_revision() -> TestResult<()> {
+    let Some(database) = PostgresForumTestDb::setup("vote_noop").await? else {
+        return Ok(());
+    };
+    let outcome = exercise_vote_noop(&database).await;
+    database.cleanup().await?;
+    outcome
+}
+
+async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
+    let db = &database.db;
+    let tenant = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let user_id = Uuid::new_v4();
+    let voter = SecurityContext::new(UserRole::Customer, Some(user_id));
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let category = CategoryService::new(db.clone())
+        .with_event_bus(bus.clone())
+        .create(
+            tenant,
+            admin.clone(),
+            CreateCategoryInput {
+                locale: "en".into(),
+                name: "Vote no-op".into(),
+                slug: "vote-noop".into(),
+                description: None,
+                icon: None,
+                color: None,
+                parent_id: None,
+                position: Some(0),
+                moderated: false,
+            },
+        )
+        .await?;
+    let topic = TopicService::new(db.clone(), bus.clone())
+        .create(
+            tenant,
+            admin.clone(),
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category.id,
+                title: "Vote no-op topic".into(),
+                slug: Some("vote-noop-topic".into()),
+                body: rustok_api::RichTextDocument::single_paragraph("Body"),
+                metadata: serde_json::json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        )
+        .await?;
+    let reply = ReplyService::new(db.clone(), bus.clone())
+        .create(
+            tenant,
+            admin,
+            topic.id,
+            CreateReplyInput {
+                locale: "en".into(),
+                content: rustok_api::RichTextDocument::single_paragraph("Reply"),
+                parent_reply_id: None,
+            },
+        )
+        .await?;
+    let votes = VoteService::new(db.clone()).with_event_bus(bus);
+    let mut expected = projection_revision(db, tenant).await?;
+    for (value, delta) in [(1, 1), (1, 0), (-1, 1), (-1, 0)] {
+        votes
+            .set_topic_vote(tenant, topic.id, voter.clone(), viewer_context(tenant, user_id), value)
+            .await?;
+        expected += delta;
+        assert_eq!(projection_revision(db, tenant).await?, expected);
+        votes
+            .set_reply_vote(tenant, reply.id, voter.clone(), viewer_context(tenant, user_id), value)
+            .await?;
+        expected += delta;
+        assert_eq!(projection_revision(db, tenant).await?, expected);
+        let topic_vote = votes.topic_vote_summary(tenant, topic.id, Some(user_id)).await?;
+        let reply_vote = votes.reply_vote_summary(tenant, reply.id, Some(user_id)).await?;
+        assert_eq!((topic_vote.score, topic_vote.current_user_vote), (value, Some(value)));
+        assert_eq!((reply_vote.score, reply_vote.current_user_vote), (value, Some(value)));
+    }
+    for delta in [1, 0] {
+        votes.clear_topic_vote(tenant, topic.id, voter.clone()).await?;
+        expected += delta;
+        assert_eq!(projection_revision(db, tenant).await?, expected);
+        votes.clear_reply_vote(tenant, reply.id, voter.clone()).await?;
+        expected += delta;
+        assert_eq!(projection_revision(db, tenant).await?, expected);
+    }
     Ok(())
 }

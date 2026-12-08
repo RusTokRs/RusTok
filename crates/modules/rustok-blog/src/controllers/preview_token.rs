@@ -19,13 +19,24 @@ pub struct CreatePreviewTokenInput {
 
 /// The create result is the only response that ever carries the plaintext
 /// token, and it does so exactly once.
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 pub struct PreviewTokenCreatedResponse {
     pub id: Uuid,
     pub token: String,
     pub post_id: Uuid,
     pub expires_at: String,
     pub created_at: String,
+}
+
+impl std::fmt::Debug for PreviewTokenCreatedResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewTokenCreatedResponse")
+            .field("id", &self.id)
+            .field("post_id", &self.post_id)
+            .field("expires_at", &self.expires_at)
+            .field("created_at", &self.created_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A token listing entry: identity and expiry only, never a credential.
@@ -183,4 +194,26 @@ pub async fn revoke_preview_token(
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creation_response_serializes_secret_but_never_debugs_it() {
+        let plaintext = "preview-bearer-secret";
+        let response = PreviewTokenCreatedResponse {
+            id: Uuid::new_v4(),
+            token: plaintext.to_owned(),
+            post_id: Uuid::new_v4(),
+            expires_at: "2026-12-09T00:00:00Z".to_owned(),
+            created_at: "2026-12-08T00:00:00Z".to_owned(),
+        };
+        assert!(!format!("{response:?}").contains(plaintext));
+        assert_eq!(
+            serde_json::to_value(&response).expect("serialize")["token"].as_str(),
+            Some(plaintext)
+        );
+    }
 }

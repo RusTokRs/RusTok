@@ -152,7 +152,7 @@ async fn exchange_refresh_token_at(
         if status.is_server_error() && attempt == 0 {
             continue;
         }
-        if !status.is_success() {
+        if status != reqwest::StatusCode::OK {
             return Err(AuthError::from_status(status.as_u16(), false));
         }
         let payload = match response.json::<RestAuthResponse>().await {
@@ -564,7 +564,7 @@ async fn auth_rest_cookie_logout_at(
         .send()
         .await
         .map_err(|_| ServerFnError::new("Logout request failed"))?;
-    if !response.status().is_success() {
+    if response.status() != reqwest::StatusCode::OK {
         // Do not copy a potentially credential-bearing upstream body into diagnostics.
         return Err(ServerFnError::new(format!(
             "HTTP error: {} (logout failed)",
@@ -619,7 +619,13 @@ where
     }
 
     let response = request.send().await.map_err(ServerFnError::new)?;
-    if !response.status().is_success() {
+    let status = response.status();
+    if status != reqwest::StatusCode::OK {
+        if status.is_success() || status.is_redirection() {
+            return Err(ServerFnError::new(format!(
+                "Unexpected Auth acknowledgement status: {status}"
+            )));
+        }
         return Err(ServerFnError::new(rest_error_message(response).await));
     }
 
@@ -853,14 +859,18 @@ mod tests {
         assert!(!error.to_string().contains("fake-token"));
         received.await.unwrap();
 
-        let (url, received) =
-            mock_logout_api(http_reply("200 OK", r#"{"status":"unknown"}"#, "")).await;
-        assert!(
-            auth_rest_cookie_logout_at(&url, "shop", &logout_envelope(), None)
-                .await
-                .is_err()
-        );
-        received.await.unwrap();
+        for (status, body) in [
+            ("200 OK", r#"{"status":"unknown"}"#),
+            ("202 Accepted", r#"{"status":"ok"}"#),
+        ] {
+            let (url, received) = mock_logout_api(http_reply(status, body, "")).await;
+            assert!(
+                auth_rest_cookie_logout_at(&url, "shop", &logout_envelope(), None)
+                    .await
+                    .is_err()
+            );
+            received.await.unwrap();
+        }
     }
 
     #[tokio::test]
