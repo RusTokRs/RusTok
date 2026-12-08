@@ -187,6 +187,13 @@ See the canonical settings contract in
 
 ## Publication aggregates and edit guards
 
+- Historical import finalization matches ordinary archival: an archived topic
+  retains its own approved-reply count but releases its full category contribution
+  and reconciles all affected member statistics, including distinct reply authors.
+  Closed and Pending remain counted in stored owner aggregates; storefront counts
+  apply viewer-visible selection separately. Both import entrypoints share the
+  finalizer. The SQLite regression is authored, not executed.
+
 - Explicit moderation, trusted moderation hide/reject, edit re-pending and reply removal
   share `services/reply_publication.rs`.
   The new status is persisted before derived topic/category/member counts are touched.

@@ -222,30 +222,48 @@ impl TopicService {
         active.reply_count = Set(approved_reply_count.max(0));
         active.last_reply_at = Set(last_reply_at.map(Into::into));
         active.updated_at = Set(prepared.created_at.into());
-        active.update(txn).await?;
-
-        // The temporary row was inserted as `Open` and counted (+1) so reply
-        // guards could admit historical replies. A topic imported straight into
-        // `Archived` or `Closed` is not part of the public topic set (the
-        // storefront only lists `Open` topics), so it must not keep that
-        // contribution to the public aggregates.
-        if prepared.record.status == crate::state_machine::TopicStatus::Archived
-            || prepared.record.status == crate::state_machine::TopicStatus::Closed
-        {
-            CategoryService::adjust_counters_in_tx(
-                txn,
-                tenant_id,
-                prepared.record.category_id,
-                -1,
-                0,
-            )
-            .await?;
-            UserStatsService::adjust_topic_count_in_tx(txn, tenant_id, prepared.author_id(), -1)
-                .await?;
-        }
-        Ok(())
+        let topic = active.update(txn).await?;
+        reconcile_finalized_import_topic_aggregates_in_tx(txn, &topic).await
     }
 }
+
+/// The provisional Open topic and its approved replies were counted on insert.
+/// Only archival releases stored category/member contributions, as in ordinary
+/// moderation and the database counter guards. Closed/Pending visibility is a
+/// separate read policy. The archived topic retains its own reply count.
+async fn reconcile_finalized_import_topic_aggregates_in_tx(
+    txn: &DatabaseTransaction,
+    topic: &forum_topic::Model,
+) -> ForumResult<()> {
+    if topic.status != TopicStatus::Archived {
+        return Ok(());
+    }
+    let reply_delta = topic.reply_count.checked_neg().ok_or_else(|| {
+        ForumError::Validation("Forum imported reply counter delta overflow".to_string())
+    })?;
+    CategoryService::adjust_counters_in_tx(
+        txn,
+        topic.tenant_id,
+        topic.category_id,
+        -1,
+        reply_delta,
+    )
+    .await?;
+    // Reconcile all affected authors, not only the topic author. Reply authors
+    // may differ, and the canonical recount also preserves unrelated threads.
+    UserStatsService::reconcile_topic_thread_user_stats_in_tx(
+        txn,
+        topic.tenant_id,
+        topic.id,
+        topic.author_id,
+        None,
+    )
+    .await
+}
+
+#[cfg(test)]
+#[path = "topic_import_aggregate_tests.rs"]
+mod import_aggregate_tests;
 
 use std::collections::{HashMap, HashSet};
 
