@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Select, SelectOption, Size};
 
 use crate::i18n::t;
 use crate::transport::access_signing::{AccessSigningSelection, review_access_signing};
@@ -64,26 +65,27 @@ pub(super) fn AccessSigningPanel() -> impl IntoView {
                         </div>
                         {signer.map(|signer| {
                             let signing_label = format!("{} · {} · {}", signer.algorithm, signer.kid, generation.get_value());
-                            let choices = signer.verification_only;
-                            let has_keys = !choices.is_empty();
+                            let has_keys = !signer.verification_only.is_empty();
+                            let choices = std::iter::once(SelectOption::new("", label("signing.choose", "Select a key")))
+                                .chain(signer.verification_only.into_iter().map(|key| {
+                                    let name = format!("{} · {}", key.algorithm, key.kid);
+                                    SelectOption::new(key.kid, name)
+                                }))
+                                .collect::<Vec<_>>();
                             view! {
                                 <p class="text-sm">{label("signing.active", "Active signer / generation")}: <code>{signing_label}</code></p>
                                 {if has_keys {
                                     view! {
                                         <label class="block text-sm">
                                             {label("signing.candidate", "Verification key to check")}
-                                            <select class="mt-1 block w-full rounded-md border bg-background px-2 py-1"
-                                                prop:value=move || selected.get()
-                                                on:change=move |ev| {
+                                            <Select size=Size::Sm class="mt-1 block w-full"
+                                                options=Signal::derive(move || choices.clone())
+                                                value=selected.read_only()
+                                                on_change=Callback::new(move |kid| {
                                                     pending.set(None);
-                                                    selected.set(event_target_value(&ev));
-                                                }>
-                                                <option value="">{label("signing.choose", "Select a key")}</option>
-                                                {choices.into_iter().map(|key| {
-                                                    let name = format!("{} · {}", key.algorithm, key.kid);
-                                                    view! { <option value=key.kid>{name}</option> }
-                                                }).collect_view()}
-                                            </select>
+                                                    selected.set(kid);
+                                                })
+                                            />
                                         </label>
                                         <Button disabled=Signal::derive(move || selected.with(String::is_empty))
                                             on_click=Callback::new(move |_| pending.set(Some(AccessSigningSelection {
