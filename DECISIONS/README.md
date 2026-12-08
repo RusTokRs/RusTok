@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-08](./2026-12-08-module-physical-object-identity.md) | Modules physical object identity | Accepted | In progress | Extends [Direct object-store runtime and owner-local lifecycle](./2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md) |
 | [2026-12-08](./2026-12-08-leptos-module-package-selection.md) | Select Leptos module packages at build time | Accepted | In progress | Extends [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md) |
 | [2026-12-06](./2026-12-06-forum-mention-email-delivery.md) | Opt-in email for Forum mentions | Proposed | In progress | Extends [Durable side-effect recovery](./2026-11-12-durable-side-effect-recovery.md) and [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |
 | [2026-12-05](./2026-12-05-brand-logo-media-retention.md) | Durable Media retention for Brand logos | Proposed | Not started | Extends [Product image Media reference retention](./2026-10-17-product-image-media-reference-retention.md) and [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |

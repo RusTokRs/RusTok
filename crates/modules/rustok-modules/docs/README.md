@@ -110,6 +110,29 @@ other storage paths, old keys after deletion, independent retention holds
 and interrupted private-object deletes still require stronger fencing.
 Published digest-addressed CAS still has no generation-conditioned delete.
 
+### Permanent private upload key authority
+
+Migration m20261208_000229_reserve_private_object_keys establishes Modules-owned permanent allocation
+evidence for direct object uploads and upload chunks. New keys retain the
+namespace-first calendar/shard layout but use the disjoint `.object` and
+`.part` suffixes. Allocate and commit before any storage put; a collision
+or an uncertain allocation result never authorizes a put. Only the exact
+owner transaction publishing live metadata advances reserved to published.
+The allocation survives deletion, failed writes, and namespace purge.
+Database guards prohibit deletion, rewriting identities, and state reset.
+
+GC rechecks live chunks in addition to object and staging-snapshot
+references. Reserved-only keys cannot be collected. Expired claims are
+reclaimable only with published allocation evidence, and a missing object
+can then complete the exact claim. Older queued keys still permit their
+first delete, but an interrupted claim needs offline reconciliation.
+Drain old writers/collectors before migration and ensure the new suffix
+space is empty; historical deleted keys cannot be reconstructed. Reserved
+orphan allocations are intentionally retained. Independent retention races,
+copy/restore/snapshot key reuse, and published digest CAS generations remain
+pending. See [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
+Regression sources are authored; database and storage execution are pending.
+
 ### Published CAS staging identity
 
 Byte and file staging share one create-only write path. File staging keeps

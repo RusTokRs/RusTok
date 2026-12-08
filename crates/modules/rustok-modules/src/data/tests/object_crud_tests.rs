@@ -150,7 +150,7 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
             rollback_hold: false,
         })]),
     );
-    let result = SeaOrmArtifactDataObjectGcService::new(database, storage)
+    let result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
         .sweep_tenant(scope.tenant_id, 10, &policy).await.unwrap();
     assert_eq!(result.deleted, 0);
     assert_eq!(result.retained, 1);
@@ -158,6 +158,40 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
         broker.read_object(&scope, "original").await.unwrap().unwrap().data,
         Bytes::from_static(b"original"),
     );
+
+    broker
+        .delete_object(&scope, ArtifactDataObjectDeleteRequest {
+            name: "original".into(),
+            expected_revision: original.object.revision,
+            idempotency_key: Uuid::new_v4(),
+        })
+        .await
+        .unwrap();
+    // Simulate a crashed worker after its external delete, before completion.
+    let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
+    database.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        "UPDATE module_artifact_data_object_gc_candidates
+         SET state = 'deleting', revision = 2, delete_started_at = ?",
+        vec![backend.datetime_value(now - chrono::Duration::hours(1))],
+    )).await.unwrap();
+    storage.objects.delete(&Path::from(stored.storage_key.as_str())).await.unwrap();
+
+    let result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
+        .sweep_tenant(scope.tenant_id, 10, &policy).await.unwrap();
+    assert_eq!(result.deleted, 1);
+    assert!(storage.objects.head(&Path::from(stored.storage_key.as_str())).await.is_err());
+    // The physical key remains allocated after the candidate and bytes disappear.
+    assert!(broker.put_object(&scope, upload("after-gc", b"new")).await.is_err());
+    assert!(database.execute_unprepared("DELETE FROM module_artifact_data_physical_keys").await.is_err());
+    assert!(database.execute_unprepared(
+        "UPDATE module_artifact_data_physical_keys SET state = 'reserved'"
+    ).await.is_err());
+    assert!(database.execute_unprepared(
+        "INSERT OR REPLACE INTO module_artifact_data_physical_keys
+         SELECT storage_key, tenant_id, data_owner_id, namespace_instance_id, 'reserved'
+         FROM module_artifact_data_physical_keys"
+    ).await.is_err());
 }
 
 #[tokio::test]

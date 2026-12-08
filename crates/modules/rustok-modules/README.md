@@ -187,6 +187,13 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
 
 ## Known Limitations / Pending Implementation
 
+- Direct private object uploads and upload chunks now reserve never-reused
+  physical keys before writing bytes and commit publication evidence with live
+  metadata. GC claim takeover for older, unregistered keys requires offline
+  recovery. Reserved-only allocations (including ambiguous writes) are not
+  automatically collected. Copy, restore, snapshot and published CAS
+  physical-generation cutover and storage concurrency verification remain
+  pending.
 - Published CAS staging uses create-only writes, validates the exact canonical
   staging identity before publish/discard, and rechecks the bytes buffered by
   file staging. Inventory rejects noncanonical digest paths. Permanent

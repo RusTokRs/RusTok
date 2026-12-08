@@ -108,6 +108,13 @@ boundary now uses create-only writes, validates canonical stage identity
 and exact buffered file content, and rejects noncanonical inventory paths.
 Source regression coverage is added; execution remains pending.
 
+Direct uploads and chunks now allocate permanent owner-scoped physical
+keys before any external write and atomically publish their allocation
+evidence with metadata. GC recovery uses that evidence rather than time
+alone; older interrupted claims remain offline-only. Reserved-only orphan
+reconciliation and other writers are not migrated. See the accepted
+[physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
+
 The next storage-authority cutover must distinguish logical content digest
 from a durable, never-reused physical object identity. Under an accepted
 layout/cutover ADR, bind every publication reservation, read, inventory

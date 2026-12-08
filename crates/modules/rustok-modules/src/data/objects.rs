@@ -195,10 +195,11 @@ where
             },
             self.infrastructure.now(),
             self.infrastructure.new_id(),
-            "bin",
+            "object",
         )
         .map_err(|error| ArtifactDataError::Storage(error.to_string()))?
         .to_string();
+        reserve_private_object_key(&self.db, scope, &generated_key).await?;
         // A physical key is an immutable byte identity. Even an unlikely
         // generated-key collision must not overwrite an existing object.
         let mut options = self.storage.put_options(&requested.content_type);
@@ -245,12 +246,15 @@ where
         .await
         {
             Ok(stored) => stored,
-            Err(error) => {
-                delete_uploaded_object_best_effort(
-                    &self.storage,
-                    &Path::from(uploaded_path.as_str()),
-                )
-                .await;
+            Err(primary) => {
+                let error = rollback_artifact_data_error(transaction, primary).await;
+                if !matches!(&error, ArtifactDataError::RollbackFailed { .. }) {
+                    delete_uploaded_object_best_effort(
+                        &self.storage,
+                        &Path::from(uploaded_path.as_str()),
+                    )
+                    .await;
+                }
                 return Err(error);
             }
         };

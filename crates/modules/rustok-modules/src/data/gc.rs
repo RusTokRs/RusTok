@@ -42,9 +42,9 @@ impl ArtifactDataObjectLedgerRetentionSnapshot {
 /// 3. delete exactly the claimed candidate revision in a completion
 ///    transaction.
 ///
-/// A crash between those steps leaves a `deleting` candidate. Once its claim
-/// lease expires, a later sweep performs the final snapshot-reference recheck
-/// again, reclaims it, and retries the idempotent external delete.
+/// A crash between those steps leaves a `deleting` candidate. Lease-based
+/// recovery requires permanent publication evidence for a never-reused
+/// physical key; old keys without that evidence require offline recovery.
 #[derive(Clone)]
 pub struct SeaOrmArtifactDataObjectGcService {
     db: DatabaseConnection,
@@ -104,7 +104,7 @@ impl SeaOrmArtifactDataObjectGcService {
                 continue;
             }
 
-            let Some(claimed_revision) = self
+            let Some((claimed_revision, permanent_identity)) = self
                 .claim_candidate(tenant_id, &candidate, Utc::now())
                 .await?
             else {
@@ -119,11 +119,16 @@ impl SeaOrmArtifactDataObjectGcService {
             // lock. Only now may the sweep cross the external storage
             // boundary; uncertainty leaves the durable claim for lease-based
             // retry instead of rolling back an already-deleted object.
-            self.storage
+            match self
+                .storage
                 .objects
                 .delete(&Path::from(candidate.storage_key.as_str()))
                 .await
-                .map_err(storage_error)?;
+            {
+                Ok(()) => {}
+                Err(object_store::Error::NotFound { .. }) if permanent_identity => {}
+                Err(error) => return Err(storage_error(error)),
+            }
 
             self.complete_candidate(tenant_id, &candidate, claimed_revision)
                 .await?;
@@ -342,7 +347,7 @@ impl SeaOrmArtifactDataObjectGcService {
         tenant_id: Uuid,
         candidate: &ArtifactDataObjectGcCandidate,
         claimed_at: DateTime<Utc>,
-    ) -> Result<Option<u64>, ArtifactDataError> {
+    ) -> Result<Option<(u64, bool)>, ArtifactDataError> {
         let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(storage_error)?;
@@ -421,6 +426,31 @@ impl SeaOrmArtifactDataObjectGcService {
             .optional_datetime_from_row(&candidate_row, "delete_started_at")
             .map_err(storage_error)?;
 
+        let key_state = private_object_key_state(
+            &transaction,
+            &candidate.scope,
+            &candidate.storage_key,
+        )
+        .await?;
+        let permanent_identity = match key_state.as_deref() {
+            Some("published") => true,
+            Some("reserved") => {
+                transaction.commit().await.map_err(storage_error)?;
+                return Ok(None);
+            }
+            None => {
+                // Missing allocation evidence for the new layout fails closed.
+                if candidate.storage_key.ends_with(".object")
+                    || candidate.storage_key.ends_with(".part")
+                {
+                    transaction.commit().await.map_err(storage_error)?;
+                    return Ok(None);
+                }
+                false
+            }
+            Some(_) => return Err(storage_error("unknown physical key state")),
+        };
+
         match state.as_str() {
             "queued" => {
                 if delete_started_at.is_some() {
@@ -447,7 +477,7 @@ impl SeaOrmArtifactDataObjectGcService {
                                 .to_string(),
                         )
                     })?;
-                if claimed_at < stale_at {
+                if !permanent_identity || claimed_at < stale_at {
                     transaction.commit().await.map_err(storage_error)?;
                     return Ok(None);
                 }
@@ -479,6 +509,27 @@ impl SeaOrmArtifactDataObjectGcService {
             .await
             .map_err(storage_error)?;
         if live_reference.is_some() {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(None);
+        }
+
+        let chunk_reference = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT 1 AS present FROM module_artifact_data_object_upload_chunks
+                     WHERE tenant_id = {} AND storage_key = {} LIMIT 1",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                ),
+                vec![
+                    backend.uuid_value(tenant_id),
+                    candidate.storage_key.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?;
+        if chunk_reference.is_some() {
             transaction.commit().await.map_err(storage_error)?;
             return Ok(None);
         }
@@ -556,7 +607,7 @@ impl SeaOrmArtifactDataObjectGcService {
         }
 
         transaction.commit().await.map_err(storage_error)?;
-        Ok(Some(claimed_revision))
+        Ok(Some((claimed_revision, permanent_identity)))
     }
 
     async fn complete_candidate(

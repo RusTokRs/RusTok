@@ -74,6 +74,8 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 
 ### Module Control Plane and Workers
 
+- [ADR: Modules physical object identity](../DECISIONS/2026-12-08-module-physical-object-identity.md) — permanent physical allocation and generation-bound collection authority; implementation in progress.
+
 RusToK provides a sandboxed, extensible module runtime supporting native Rust crates, isolated Rhai scripting workers, and WASM guest modules managed through `rustok-modules` and platform build/node workers.
 
 - [`rustok-modules` Control-Plane Documentation](../crates/modules/rustok-modules/docs/README.md)

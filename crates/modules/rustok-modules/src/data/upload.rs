@@ -250,10 +250,11 @@ where
             },
             self.infrastructure.now(),
             self.infrastructure.new_id(),
-            "chunk",
+            "part",
         )
         .map_err(|error| ArtifactDataError::Storage(error.to_string()))?
         .to_string();
+        reserve_private_object_key(&self.db, scope, &stored_path).await?;
 
         // Stage bytes before opening the owner transaction. A remote object
         // store must never hold the namespace, installation or RBAC SQL locks.
@@ -410,7 +411,7 @@ where
                 projected_staging_bytes,
             )?;
             let stored_size = chunk.data.len() as u64;
-            transaction
+            let inserted = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
@@ -438,6 +439,10 @@ where
                 ))
                 .await
                 .map_err(storage_error)?;
+            if inserted.rows_affected() != 1 {
+                return Err(storage_error("upload chunk publication was not recorded"));
+            }
+            publish_private_object_key(&transaction, scope, &stored_path).await?;
             Ok(true)
         }
         .await;

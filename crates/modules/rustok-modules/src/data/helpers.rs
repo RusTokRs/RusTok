@@ -49,6 +49,112 @@ pub(crate) async fn configure_tenant_scope<C: ConnectionTrait>(
         .map_err(storage_error)
 }
 
+/// Permanently allocate a key before any external write. A failed or
+/// ambiguous write never releases the allocation.
+pub(crate) async fn reserve_private_object_key(
+    db: &DatabaseConnection,
+    scope: &ArtifactDataScope,
+    storage_key: &str,
+) -> Result<(), ArtifactDataError> {
+    let transaction = db.begin().await.map_err(storage_error)?;
+    configure_tenant_scope(&transaction, scope.tenant_id).await?;
+    let backend =
+        SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+    let result = transaction
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "INSERT INTO module_artifact_data_physical_keys
+                 (storage_key, tenant_id, data_owner_id, namespace_instance_id, state)
+                 VALUES ({}, {}, {}, {}, 'reserved')",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4),
+            ),
+            vec![
+                storage_key.to_owned().into(),
+                backend.uuid_value(scope.tenant_id),
+                backend.uuid_value(scope.data_owner_id),
+                backend.uuid_value(scope.namespace_instance_id),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?;
+    if result.rows_affected() != 1 {
+        return Err(storage_error("physical key allocation was not recorded"));
+    }
+    transaction.commit().await.map_err(storage_error)
+}
+
+/// Publication evidence becomes visible atomically with the live metadata.
+/// A reserved-only key may still have an in-flight write.
+pub(crate) async fn publish_private_object_key(
+    transaction: &DatabaseTransaction,
+    scope: &ArtifactDataScope,
+    storage_key: &str,
+) -> Result<(), ArtifactDataError> {
+    let backend =
+        SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+    let result = transaction
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_artifact_data_physical_keys SET state = 'published'
+                 WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
+                   AND namespace_instance_id = {} AND state = 'reserved'",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4),
+            ),
+            vec![
+                storage_key.to_owned().into(),
+                backend.uuid_value(scope.tenant_id),
+                backend.uuid_value(scope.data_owner_id),
+                backend.uuid_value(scope.namespace_instance_id),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?;
+    if result.rows_affected() != 1 {
+        return Err(storage_error("physical key publication was not recorded"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn private_object_key_state(
+    transaction: &DatabaseTransaction,
+    scope: &ArtifactDataScope,
+    storage_key: &str,
+) -> Result<Option<String>, ArtifactDataError> {
+    let backend =
+        SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT state FROM module_artifact_data_physical_keys
+                 WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
+                   AND namespace_instance_id = {}",
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4),
+            ),
+            vec![
+                storage_key.to_owned().into(),
+                backend.uuid_value(scope.tenant_id),
+                backend.uuid_value(scope.data_owner_id),
+                backend.uuid_value(scope.namespace_instance_id),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?;
+    row.map(|row| row.try_get("", "state").map_err(storage_error))
+        .transpose()
+}
+
 /// Rechecks that an object namespace is still serving and is not held by
 /// an in-progress record/object migration. The active namespace read acquires
 /// the namespace row lock first, so a migration hold cannot appear between the

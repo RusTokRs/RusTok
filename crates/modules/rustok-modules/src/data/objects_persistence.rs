@@ -318,6 +318,7 @@ pub(crate) async fn persist_artifact_data_object(
         ))
         .await
         .map_err(storage_error)?;
+    publish_private_object_key(transaction, scope, storage_key).await?;
     Ok(stored)
 }
 

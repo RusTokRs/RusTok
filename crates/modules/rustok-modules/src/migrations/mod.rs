@@ -109,6 +109,7 @@ mod m20261202_000225_require_registry_release_owner_fence;
 mod m20261208_000226_bind_transition_rollback_receipts;
 mod m20261208_000227_fence_blob_gc_retention_admission;
 mod m20261208_000228_preserve_blob_gc_revision_authority;
+mod m20261208_000229_reserve_private_object_keys;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -225,6 +226,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000226_bind_transition_rollback_receipts::Migration),
         Box::new(m20261208_000227_fence_blob_gc_retention_admission::Migration),
         Box::new(m20261208_000228_preserve_blob_gc_revision_authority::Migration),
+        Box::new(m20261208_000229_reserve_private_object_keys::Migration),
     ]
 }
 
