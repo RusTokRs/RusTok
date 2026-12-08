@@ -110,8 +110,6 @@ fn authoritative_comment_count(total: u64) -> Result<i32, Error> {
     })
 }
 
-/// Projects Comments lifecycle invalidations into Blog-owned reply-count state.
-///
 /// One post whose stored public count differed from the authoritative Comments total.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct BlogCommentCountReconciliationChange {
@@ -130,6 +128,8 @@ pub struct BlogCommentCountReconciliationReport {
     pub next_after_post_id: Option<Uuid>,
 }
 
+/// Projects Comments lifecycle invalidations into Blog-owned reply-count state.
+///
 /// The Comments owner remains authoritative. The handler captures the current
 /// per-post projection revision, reads the public total through Comments outside
 /// a Blog transaction, then opens a short transaction and locks the tenant-scoped
