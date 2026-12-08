@@ -46,7 +46,7 @@ use super::tenant_security::GraphqlTenantPolicy;
 use crate::services::app_lifecycle::StopHandle;
 use crate::services::build_event_hub::BuildEventHub;
 use crate::services::field_definition_cache::FieldDefinitionCache;
-use crate::services::field_definition_registry_bootstrap::build_field_def_registry;
+use crate::services::field_definition_registry_bootstrap::build_governed_field_def_registry;
 use crate::services::flex_attached_values::FlexAttachedValuesGraphqlAdapter;
 use crate::services::flex_standalone_service::FlexStandaloneSeaOrmService;
 use flex::graphql::FlexGraphqlRuntime;
@@ -245,7 +245,10 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
             graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
         )),
         db.clone(),
-        build_field_def_registry(&transactional_event_bus),
+        build_governed_field_def_registry(
+            &transactional_event_bus,
+            graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+        ),
         Arc::new(field_definition_cache),
         Arc::new(attached_values),
     );

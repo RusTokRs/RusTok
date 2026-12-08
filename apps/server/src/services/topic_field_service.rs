@@ -10,7 +10,7 @@
 
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -74,13 +74,23 @@ impl TopicFieldService {
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionInput,
     ) -> Result<(Model, EventEnvelope), FlexError> {
+        Self::create_with_admission(
+            db, events, tenant_id, actor_id, input, &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        ).await
+    }
+
+    pub(crate) async fn create_with_admission(
+        db: &DatabaseConnection,
+        events: &dyn TransactionalEventWriter,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        input: CreateFieldDefinitionInput,
+        admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+    ) -> Result<(Model, EventEnvelope), FlexError> {
         // The field-key format rule belongs to Flex; delegating it here rejects a
         // malformed key before this adapter opens a transaction or reads state.
         flex::validate_field_definition_key(&input.field_key)?;
-        let txn = db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = admission.begin(db, tenant_id, "topic").await?;
         // Serialize the count-and-insert guard on databases with row-level locks.
         // SQLite has no SELECT FOR UPDATE; its write transaction remains the fallback.
         let tenant_query = crate::models::tenants::Entity::find_by_id(tenant_id);
@@ -174,10 +184,21 @@ impl TopicFieldService {
         id: Uuid,
         input: UpdateFieldDefinitionInput,
     ) -> Result<(Model, EventEnvelope), FlexError> {
-        let txn = db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Self::update_with_admission(
+            db, events, tenant_id, actor_id, id, input, &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        ).await
+    }
+
+    pub(crate) async fn update_with_admission(
+        db: &DatabaseConnection,
+        events: &dyn TransactionalEventWriter,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        id: Uuid,
+        input: UpdateFieldDefinitionInput,
+        admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+    ) -> Result<(Model, EventEnvelope), FlexError> {
+        let txn = admission.begin(db, tenant_id, "topic").await?;
         let query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
         let row = match db.get_database_backend() {
             sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
@@ -241,10 +262,20 @@ impl TopicFieldService {
         actor_id: Option<Uuid>,
         id: Uuid,
     ) -> Result<EventEnvelope, FlexError> {
-        let txn = db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Self::deactivate_with_admission(
+            db, events, tenant_id, actor_id, id, &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        ).await
+    }
+
+    pub(crate) async fn deactivate_with_admission(
+        db: &DatabaseConnection,
+        events: &dyn TransactionalEventWriter,
+        tenant_id: Uuid,
+        actor_id: Option<Uuid>,
+        id: Uuid,
+        admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+    ) -> Result<EventEnvelope, FlexError> {
+        let txn = admission.begin(db, tenant_id, "topic").await?;
         let query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant_id));
         let row = match db.get_database_backend() {
             sea_orm::DatabaseBackend::Postgres | sea_orm::DatabaseBackend::MySql => {
@@ -279,12 +310,20 @@ impl TopicFieldService {
         tenant_id: Uuid,
         ids: &[Uuid],
     ) -> Result<Vec<Model>, FlexError> {
+        Self::reorder_with_admission(
+            db, tenant_id, ids, &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        ).await
+    }
+
+    pub(crate) async fn reorder_with_admission(
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+        admission: &dyn flex::registry::FieldDefinitionWriteAdmission,
+    ) -> Result<Vec<Model>, FlexError> {
         flex::validate_field_definition_reorder_request(ids)?;
 
-        let txn = db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = admission.begin(db, tenant_id, "topic").await?;
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .order_by_asc(Column::Id);

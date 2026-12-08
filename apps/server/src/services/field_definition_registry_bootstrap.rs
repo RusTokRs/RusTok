@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use uuid::Uuid;
 
 use rustok_core::field_schema::FlexError;
@@ -38,10 +38,34 @@ use flex::{
 use flex::{GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE};
 use rustok_core::events::TransactionalEventBus;
 
-struct UserFieldDefinitionService(TransactionalEventBus);
-struct OrderFieldDefinitionService(TransactionalEventBus);
-struct ProductFieldDefinitionService(TransactionalEventBus);
-struct TopicFieldDefinitionService(TransactionalEventBus);
+use flex::registry::{DetachedFieldDefinitionWriteAdmission, FieldDefinitionWriteAdmission};
+
+struct UserFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
+struct OrderFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
+struct ProductFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
+struct TopicFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
+
+struct ServerFieldDefinitionWriteAdmission(Option<rustok_core::ModuleRegistry>);
+
+#[async_trait]
+impl FieldDefinitionWriteAdmission for ServerFieldDefinitionWriteAdmission {
+    async fn begin(
+        &self,
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        entity_type: &str,
+    ) -> Result<DatabaseTransaction, FlexError> {
+        let registry = self.0.as_ref().ok_or_else(|| {
+            FlexError::Database("Flex definition write authority is unavailable".into())
+        })?;
+        let owner = flex::entity_type::attached_donor_module_slug(entity_type)
+            .ok_or_else(|| FlexError::UnknownEntityType(entity_type.to_string()))?;
+        super::effective_module_policy::begin_governed_flex_write(
+            db, registry, tenant_id, Some(owner), true,
+        )
+        .await
+    }
+}
 
 macro_rules! impl_field_definition_view_source {
     ($model:ty) => {
@@ -139,7 +163,7 @@ macro_rules! impl_field_definition_service_adapter {
                 tenant_id: Uuid,
                 ids: &[Uuid],
             ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-                let rows = <$service>::reorder(db, tenant_id, ids).await?;
+                let rows = <$service>::reorder_with_admission(db, tenant_id, ids, self.1.as_ref()).await?;
                 Ok(rows
                     .into_iter()
                     .map(field_definition_model_to_view)
@@ -154,7 +178,7 @@ macro_rules! impl_field_definition_service_adapter {
                 input: CreateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
                 let (row, event) =
-                    <$service>::create(db, &self.0, tenant_id, actor_id, input.into()).await?;
+                    <$service>::create_with_admission(db, &self.0, tenant_id, actor_id, input.into(), self.1.as_ref()).await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
@@ -167,7 +191,7 @@ macro_rules! impl_field_definition_service_adapter {
                 input: UpdateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
                 let (row, event) =
-                    <$service>::update(db, &self.0, tenant_id, actor_id, id, input.into()).await?;
+                    <$service>::update_with_admission(db, &self.0, tenant_id, actor_id, id, input.into(), self.1.as_ref()).await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
@@ -178,7 +202,7 @@ macro_rules! impl_field_definition_service_adapter {
                 actor_id: Option<Uuid>,
                 id: Uuid,
             ) -> Result<EventEnvelope, FlexError> {
-                <$service>::deactivate(db, &self.0, tenant_id, actor_id, id).await
+                <$service>::deactivate_with_admission(db, &self.0, tenant_id, actor_id, id, self.1.as_ref()).await
             }
         }
     };
@@ -193,26 +217,41 @@ impl_field_definition_service_adapter!(
 );
 impl_field_definition_service_adapter!(TopicFieldDefinitionService, "topic", TopicFieldService);
 
+/// Detached registry for isolated persistence/read adapters.
 pub fn build_field_def_registry(events: &TransactionalEventBus) -> FieldDefRegistry {
+    build_registry_with_admission(events, Arc::new(DetachedFieldDefinitionWriteAdmission))
+}
+
+pub(crate) fn build_governed_field_def_registry(
+    events: &TransactionalEventBus,
+    registry: Option<rustok_core::ModuleRegistry>,
+) -> FieldDefRegistry {
+    build_registry_with_admission(events, Arc::new(ServerFieldDefinitionWriteAdmission(registry)))
+}
+
+fn build_registry_with_admission(
+    events: &TransactionalEventBus,
+    admission: Arc<dyn FieldDefinitionWriteAdmission>,
+) -> FieldDefRegistry {
     let mut registry = FieldDefRegistry::new();
-    registry.register(Arc::new(UserFieldDefinitionService(events.clone())));
+    registry.register(Arc::new(UserFieldDefinitionService(events.clone(), admission.clone())));
     // Historical definition tables are not proof that their owners are
     // selected in this deployment. Keep Auth as the required donor and
     // expose optional donors only with their native owner feature.
     if cfg!(feature = "mod-order") {
-        registry.register(Arc::new(OrderFieldDefinitionService(events.clone())));
+        registry.register(Arc::new(OrderFieldDefinitionService(events.clone(), admission.clone())));
     }
     if cfg!(feature = "mod-product") {
-        registry.register(Arc::new(ProductFieldDefinitionService(events.clone())));
+        registry.register(Arc::new(ProductFieldDefinitionService(events.clone(), admission.clone())));
     }
     if cfg!(feature = "mod-forum") {
-        registry.register(Arc::new(TopicFieldDefinitionService(events.clone())));
+        registry.register(Arc::new(TopicFieldDefinitionService(events.clone(), admission.clone())));
     }
     #[cfg(feature = "mod-taxonomy")]
     registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
         Arc::new(events.clone()),
-    )));
+    ).with_write_admission(admission)));
     registry
 }
 
@@ -228,6 +267,49 @@ mod tests {
     fn registry() -> flex::FieldDefRegistry {
         let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
         build_field_def_registry(&events)
+    }
+
+    #[tokio::test]
+    async fn governed_registry_denies_every_definition_write_without_authority() {
+        use flex::CreateFieldDefinitionCommand;
+        use rustok_core::field_schema::FieldType;
+
+        let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
+        let registry = super::build_governed_field_def_registry(&events, None);
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant_id = uuid::Uuid::new_v4();
+        let id = uuid::Uuid::new_v4();
+        // No donor tables: every mutation must fail at the authority boundary.
+        for donor in ["user", "product", "order", "topic", "taxonomy.category"] {
+            let Ok(service) = registry.get(donor) else { continue };
+            let create = service.create(&db, tenant_id, None, CreateFieldDefinitionCommand {
+                field_key: "test".into(),
+                field_type: FieldType::Text,
+                label: std::collections::HashMap::from([("en".into(), "Test".into())]),
+                description: None,
+                is_localized: false,
+                is_required: false,
+                default_value: None,
+                validation: None,
+                position: None,
+            }).await;
+            let update = service.update(&db, tenant_id, None, id, flex::UpdateFieldDefinitionCommand {
+                label: None,
+                description: None,
+                is_localized: None,
+                is_required: None,
+                default_value: None,
+                validation: None,
+                position: None,
+                is_active: Some(false),
+            }).await;
+            let deactivate = service.deactivate(&db, tenant_id, None, id).await;
+            let reorder = service.reorder(&db, tenant_id, &[id]).await;
+            for error in [create.err(), update.err(), deactivate.err(), reorder.err()] {
+                assert!(matches!(error, Some(FlexError::Database(message))
+                    if message == "Flex definition write authority is unavailable"), "{donor}");
+            }
+        }
     }
 
     #[test]

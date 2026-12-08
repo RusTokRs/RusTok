@@ -20,7 +20,7 @@ use rustok_core::events::TransactionalEventWriter;
 use rustok_core::field_schema::FlexError;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, TransactionTrait,
 };
 use serde_json::Value as JsonValue;
@@ -84,48 +84,10 @@ impl FlexStandaloneSeaOrmService {
                 return Err(FlexError::Database("Flex write authority is unavailable".into()));
             }
         };
-        // READ COMMITTED is essential: a waiter must observe the owner's
-        // committed disable after acquiring the lifecycle cursor, not a
-        // snapshot taken before the wait. SQLite reserves the writer through
-        // the tenant/composition owner lock helpers before reading policy.
-        let txn = match self.db.get_database_backend() {
-            DbBackend::Postgres => self.db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await,
-            DbBackend::Sqlite => self.db.begin().await,
-            _ => return Err(FlexError::Database("Unsupported Flex write backend".into())),
-        }
-        .map_err(|error| FlexError::Database(error.to_string()))?;
-        let admitted = async {
-            // Tenant parent -> composition -> lifecycle cursor -> Flex rows.
-            if !rustok_auth::lock_active_auth_tenant(&txn, tenant_id)
-                .await
-                .map_err(|error| FlexError::Database(error.to_string()))?
-            {
-                return Err(FlexError::Database("Flex write tenant is unavailable".into()));
-            }
-            let (_, policy, _) =
-                super::effective_module_policy::lock_static_module_policy_in_transaction(
-                    &self.db, &txn, registry, tenant_id,
-                )
-                .await
-                .map_err(|error| {
-                    tracing::warn!(tenant_id = %tenant_id, error = %error, "Flex write policy unavailable");
-                    FlexError::Database("Flex write policy is unavailable".into())
-                })?;
-            if !policy.decision("flex").enabled {
-                return Err(FlexError::Database("Flex write denied by current module policy".into()));
-            }
-            Ok(())
-        }
-        .await;
-        match admitted {
-            Ok(()) => Ok(txn),
-            Err(error) => {
-                txn.rollback().await.map_err(|rollback| {
-                    FlexError::Database(format!("{error}; Flex admission rollback failed: {rollback}"))
-                })?;
-                Err(error)
-            }
-        }
+        super::effective_module_policy::begin_governed_flex_write(
+            &self.db, registry, tenant_id, None, false,
+        )
+        .await
     }
 
     async fn get_schema_or_not_found(

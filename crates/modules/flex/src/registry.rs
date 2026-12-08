@@ -4,7 +4,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use async_trait::async_trait;
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
@@ -259,6 +259,35 @@ macro_rules! impl_field_definition_command_conversions {
 }
 
 /// Runtime contract for read/reorder operations on field definitions.
+/// Opens the actual owner write transaction. The serving host must supply
+/// its Modules lifecycle authority; detached persistence is explicit.
+#[async_trait]
+pub trait FieldDefinitionWriteAdmission: Send + Sync {
+    async fn begin(
+        &self,
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        entity_type: &str,
+    ) -> Result<DatabaseTransaction, FlexError>;
+}
+
+/// Isolated persistence for detached embedders and tests only.
+pub struct DetachedFieldDefinitionWriteAdmission;
+
+#[async_trait]
+impl FieldDefinitionWriteAdmission for DetachedFieldDefinitionWriteAdmission {
+    async fn begin(
+        &self,
+        db: &DatabaseConnection,
+        _tenant_id: Uuid,
+        _entity_type: &str,
+    ) -> Result<DatabaseTransaction, FlexError> {
+        db.begin()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))
+    }
+}
+
 #[async_trait]
 pub trait FieldDefinitionService: Send + Sync {
     /// Entity type key (for example: `"user"`, `"product"`).
