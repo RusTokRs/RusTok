@@ -63,12 +63,6 @@ impl ForumHttpRuntime {
             .with_taxonomy_port(self.taxonomy_port.clone())
     }
 
-    fn read_model_service(&self) -> crate::ForumReadModelService {
-        crate::ForumReadModelService::new(self.db_clone())
-            .with_settings_providers(self.settings_providers.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-    }
-
     fn quote_command_service(&self) -> crate::ForumQuoteCommandService {
         crate::ForumQuoteCommandService::new(self.db_clone())
             .with_event_bus(self.event_bus())

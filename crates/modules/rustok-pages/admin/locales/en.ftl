@@ -198,3 +198,13 @@ pages-symbolEditor-visualHelp = Select a layer to edit its content or styles. Sa
 pages-symbolEditor-visualClose = Return to JSON
 pages-symbolEditor-visualSave = Save symbol
 pages-symbolEditor-visualMissingId = Enter a valid symbol ID first.
+
+pages-nativeSymbol-title = Edit shared section text
+pages-nativeSymbol-help = Open a symbol, choose a text layer and save. Published pages do not change automatically.
+pages-nativeSymbol-locale = Document locale
+pages-nativeSymbol-browse = Show symbols
+pages-nativeSymbol-empty = This locale has no site symbols.
+pages-nativeSymbol-layersEmpty = No editable single-line text layer is selected.
+pages-nativeSymbol-text = Layer text
+pages-nativeSymbol-save = Save text
+pages-nativeSymbol-preview = Section preview

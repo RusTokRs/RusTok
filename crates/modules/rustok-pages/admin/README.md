@@ -195,5 +195,9 @@ resolved from the same locale and remain references in the edited definition.
 Save writes only that symbol through the existing revision-checked catalog
 mutation; it neither changes the layout's slot order nor republishes pages.
 Use **Return to JSON** to see the last valid document, or Undo in Fly to repair
-an invalid edit before saving. The non-hydrated workbench still has no visual
-symbol editing.
+an invalid edit before saving. The standalone SSR workbench also offers **Edit shared section text**. Open a
+locale and symbol, choose a plain single-line text or heading layer and submit
+the native form. It uses the same isolated preview and Fly command validation,
+binds to the verified browser session and rechecks the symbol revision before
+writing. Nested references and rich or multiline layers stay unchanged. Adding
+blocks and editing styles still uses the hydrated Fly workspace.

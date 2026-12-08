@@ -3090,7 +3090,7 @@ pub fn FlyEditorWorkspace(
                         <div data-fly-ssr-only="true" hidden=move || !wasm_hydrated.get()>
                             {if section_symbol {
                                 let title = panel_messages.preview.clone();
-                                match section_preview(&document, workspace_csp_nonce.as_deref()) {
+                                match render_section_preview(&document, workspace_csp_nonce.as_deref()) {
                                     Ok(srcdoc) => view! {
                                         <iframe class="block min-h-60 w-full rounded border"
                                             title=title sandbox="" referrerpolicy="no-referrer"
@@ -3192,7 +3192,10 @@ fn selected_workspace_component(editor: &FlyEditor, section_symbol: bool) -> Opt
 /// A reusable definition may supply broad styles or form controls. Never mount
 /// its markup or CSS in the authoring document. Layer selection stays outside
 /// this inert, opaque-origin preview.
-fn section_preview(document: &ProjectDocument, nonce: Option<&str>) -> fly::FlyResult<String> {
+pub fn render_section_preview(
+    document: &ProjectDocument,
+    nonce: Option<&str>,
+) -> fly::FlyResult<String> {
     let resolved = fly::resolve_symbol_instances(document)?;
     let policy = RenderPolicy {
         allow_relative_urls: false,
@@ -3230,7 +3233,7 @@ mod tests {
             ]}]
         }))
         .unwrap();
-        let html = section_preview(&doc, Some("preview-nonce")).unwrap();
+        let html = render_section_preview(&doc, Some("preview-nonce")).unwrap();
         assert!(html.contains("Brand in preview"));
         assert!(html.contains("default-src 'none'"));
         assert!(html.contains("form-action 'none'"));

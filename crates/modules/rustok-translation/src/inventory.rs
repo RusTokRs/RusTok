@@ -477,8 +477,10 @@ impl TranslationInventoryService {
             // Acquire the writer lock before reading the checkpoint. A deferred
             // read transaction cannot safely upgrade after a concurrent writer.
             let lock = provider_checkpoint::Entity::update_many()
-                .col_expr(provider_checkpoint::Column::Revision,
-                    sea_orm::sea_query::Expr::col(provider_checkpoint::Column::Revision).into())
+                .col_expr(
+                    provider_checkpoint::Column::Revision,
+                    sea_orm::sea_query::Expr::col(provider_checkpoint::Column::Revision),
+                )
                 .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
                 .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
                 .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()))

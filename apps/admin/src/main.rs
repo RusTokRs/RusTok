@@ -15,7 +15,7 @@
 async fn main() {
     use axum::{
         Extension, Json, Router,
-        extract::Path,
+        extract::{DefaultBodyLimit, Path},
         http::{HeaderMap, StatusCode, header::AUTHORIZATION},
         middleware,
         routing::{get, post},
@@ -511,6 +511,12 @@ async fn main() {
             rustok_pages_admin::LAYOUT_DRAFT_PREVIEW_PATH,
             get(page_layout_draft_preview),
         )
+        .route(
+            rustok_pages_admin::NATIVE_SYMBOL_TEXT_SAVE_PATH,
+            post(rustok_pages_admin::save_native_symbol_text).layer(DefaultBodyLimit::max(
+                rustok_pages_admin::NATIVE_SYMBOL_TEXT_FORM_LIMIT,
+            )),
+        )
         .leptos_routes_with_context(
             &options,
             unique_routes,
@@ -519,6 +525,7 @@ async fn main() {
                     .map(|parts| request_auth_snapshot(&parts))
                     .unwrap_or_default();
                 provide_server_auth_snapshot(snapshot);
+                provide_context(rustok_pages_admin::NativeSymbolTextEditorMounted);
                 provide_context(rustok_ui_transport::UiTransportPath::Graphql);
                 provide_context(index_upstream.clone());
                 if let Some(nonce) = request_csp_nonce() {

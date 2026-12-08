@@ -421,7 +421,7 @@ pub async fn save_site_symbol(
     name: Option<String>,
     content_json: String,
     expected_revision: Option<String>,
-) -> Result<crate::model::SiteSymbolSummary, TransportError> {
+) -> Result<crate::model::SiteSymbolSummary, rustok_graphql::GraphqlOperationError> {
     graphql_adapter::save_site_symbol(
         token,
         tenant_slug,

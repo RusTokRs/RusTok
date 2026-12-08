@@ -16,11 +16,11 @@ use crate::moderation_report::SharedForumModerationReportPort;
 use crate::ports::taxonomy::ForumTaxonomyPort;
 use crate::services::moderation_report::ForumModerationReportService;
 use crate::{
-    ForumCategoryAudienceReadService, ForumReadModelService, ForumReplyAudienceReadService,
-    ForumSettingsProviders, ForumStorefrontReadStateService, ForumTopicAudienceListService,
-    ForumTopicAudienceReadService, ForumVisibilityScopedReadStateService, ModerationService,
-    ReplyService, SharedForumAudienceFactsPort, SharedForumPostingPolicyFactsComposer,
-    SubscriptionService, TopicService, VoteService,
+    ForumCategoryAudienceReadService, ForumReplyAudienceReadService, ForumSettingsProviders,
+    ForumStorefrontReadStateService, ForumTopicAudienceListService, ForumTopicAudienceReadService,
+    ForumVisibilityScopedReadStateService, ModerationService, ReplyService,
+    SharedForumAudienceFactsPort, SharedForumPostingPolicyFactsComposer, SubscriptionService,
+    TopicService, VoteService,
 };
 
 /// Manifest-attached Forum GraphQL runtime capabilities.
@@ -126,15 +126,6 @@ impl ForumGraphqlRuntimeData {
         &self,
     ) -> Option<Arc<dyn NotificationInboxReconciliationInspectPort>> {
         self.notification_reconciliation.clone()
-    }
-
-    pub(crate) fn read_model_service(&self, db: DatabaseConnection) -> ForumReadModelService {
-        let mut service =
-            ForumReadModelService::new(db).with_settings_providers(self.settings_providers.clone());
-        if let Some(taxonomy) = self.taxonomy_port.clone() {
-            service = service.with_taxonomy_port(taxonomy);
-        }
-        service
     }
 
     pub(crate) fn category_service(&self, db: DatabaseConnection) -> crate::CategoryService {

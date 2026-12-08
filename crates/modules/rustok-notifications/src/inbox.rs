@@ -199,10 +199,10 @@ impl NotificationInboxOpenService {
                         notification_id: stored.id,
                     })
                     .await?;
-                if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
-                    if !accept(stored)? {
-                        return Ok(());
-                    }
+                if matches!(decision, NotificationInboxOpenDecision::Allowed { .. })
+                    && !accept(stored)?
+                {
+                    return Ok(());
                 }
             }
             if complete {

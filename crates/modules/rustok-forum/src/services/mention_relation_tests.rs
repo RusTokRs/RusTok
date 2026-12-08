@@ -797,7 +797,7 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
         txn.commit().await.unwrap();
         assert_eq!(relation_revision_count(&db, tenant).await, before + if admit { 1 } else { 0 });
     }
-    assert!(taxonomy.calls.lock().unwrap().iter().any(|call| *call == "parents"));
+    assert!(taxonomy.calls.lock().unwrap().contains(&"parents"));
 }
 
 #[tokio::test]

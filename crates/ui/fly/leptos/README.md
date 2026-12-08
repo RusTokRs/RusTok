@@ -55,3 +55,6 @@ and theme controls and keeps the synthetic root out of the property inspector.
 Selection and edits use the usual Fly palette, layers, inspector and history.
 Its preview expands nested definitions for display only and runs as an inert,
 sandboxed iframe, not as HTML or styles inserted into the host document.
+
+SSR hosts can reuse `render_section_preview` to build the same isolated
+preview document without mounting the hydrated workspace.

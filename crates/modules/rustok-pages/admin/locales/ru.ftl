@@ -194,3 +194,13 @@ pages-symbolEditor-visualHelp = Выберите слой, чтобы измен
 pages-symbolEditor-visualClose = Вернуться к JSON
 pages-symbolEditor-visualSave = Сохранить символ
 pages-symbolEditor-visualMissingId = Сначала укажите допустимый идентификатор символа.
+
+pages-nativeSymbol-title = Редактировать текст общих секций
+pages-nativeSymbol-help = Откройте символ, выберите текстовый слой и сохраните. Опубликованные страницы не меняются автоматически.
+pages-nativeSymbol-locale = Язык документа
+pages-nativeSymbol-browse = Показать символы
+pages-nativeSymbol-empty = Для этого языка нет общих символов.
+pages-nativeSymbol-layersEmpty = Не выбран слой с редактируемым однострочным текстом.
+pages-nativeSymbol-text = Текст слоя
+pages-nativeSymbol-save = Сохранить текст
+pages-nativeSymbol-preview = Предпросмотр секции

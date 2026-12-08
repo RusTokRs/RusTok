@@ -3051,7 +3051,7 @@ pub(crate) async fn lock_job_aggregate(
     job_id: Uuid,
 ) -> TranslationResult<()> {
     let locked = job::Entity::update_many()
-        .col_expr(job::Column::Revision, Expr::col(job::Column::Revision).into())
+        .col_expr(job::Column::Revision, Expr::col(job::Column::Revision))
         .filter(job::Column::Id.eq(job_id))
         .filter(job::Column::TenantId.eq(tenant_id))
         .exec(transaction)

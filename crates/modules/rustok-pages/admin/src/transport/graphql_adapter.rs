@@ -13,7 +13,6 @@ use crate::model::{
     PublishPageReceipt, RollbackPageReceipt,
 };
 
-#[cfg(feature = "ssr")]
 use rustok_graphql::{GraphqlOperationError, execute_with_metadata};
 
 pub type ApiError = GraphqlHttpError;
@@ -1277,20 +1276,24 @@ pub async fn save_site_symbol(
     name: Option<String>,
     content_json: String,
     expected_revision: Option<String>,
-) -> Result<crate::model::SiteSymbolSummary, ApiError> {
-    let response: SaveSiteSymbolResponse = request(
-        SAVE_SITE_SYMBOL_MUTATION,
-        SaveSiteSymbolVariables {
-            input: SaveSiteSymbolInputPayload {
-                symbol_id,
-                locale,
-                name,
-                content_json,
-                expected_revision,
-            },
-        },
+) -> Result<crate::model::SiteSymbolSummary, GraphqlOperationError> {
+    let response: SaveSiteSymbolResponse = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            SAVE_SITE_SYMBOL_MUTATION,
+            Some(SaveSiteSymbolVariables {
+                input: SaveSiteSymbolInputPayload {
+                    symbol_id,
+                    locale,
+                    name,
+                    content_json,
+                    expected_revision,
+                },
+            }),
+        ),
         token,
         tenant_slug,
+        None,
     )
     .await?;
     Ok(response.save_site_symbol)

@@ -71,6 +71,10 @@ fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> b
     {
         return false;
     }
+    // The Pages native form consumes a verified browser session and its CSRF token.
+    if path == rustok_pages_admin::NATIVE_SYMBOL_TEXT_SAVE_PATH {
+        return method == Method::POST;
+    }
     // Explicit page-builder consumers and existing cookie-based native calls.
     if let Some(rest) = path.strip_prefix("/api/admin/pages/") {
         let mut segments = rest.splitn(2, '/');
@@ -319,6 +323,19 @@ mod tests {
             "/api/admin/pages/123/builder/intents",
             &headers
         ));
+    }
+
+    #[test]
+    fn native_symbol_text_form_uses_only_a_verified_post_snapshot() {
+        let path = rustok_pages_admin::NATIVE_SYMBOL_TEXT_SAVE_PATH;
+        let mut headers = HeaderMap::new();
+        assert!(request_needs_snapshot(&Method::POST, path, &headers));
+        assert!(!request_needs_snapshot(&Method::GET, path, &headers));
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer explicit"),
+        );
+        assert!(!request_needs_snapshot(&Method::POST, path, &headers));
     }
 
     #[tokio::test]
