@@ -12,6 +12,7 @@ mod metrics;
 mod password;
 mod recovery;
 mod refresh;
+pub(crate) use refresh::report_refresh_storage_error;
 mod sessions;
 mod types;
 
