@@ -13,6 +13,14 @@ pub(crate) struct StarterRecoveryInput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct StarterRecoveryPreview {
+    pub html: String,
+    pub page_index: u32,
+    pub page_count: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct StarterEditorSnapshot {
     pub revision: String,
     pub content_json: String,

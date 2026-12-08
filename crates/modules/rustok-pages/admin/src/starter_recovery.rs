@@ -7,8 +7,8 @@ use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Textarea};
 
 use crate::{
-    access::effective_permissions_grant, i18n::t, model::StarterRecoveryInput,
-    starter_editor::recovered_editor_href, transport,
+    access::effective_permissions_grant, core::starter_recovery_preview_index, i18n::t,
+    model::StarterRecoveryInput, starter_editor::recovered_editor_href, transport,
 };
 
 #[component]
@@ -37,10 +37,16 @@ pub(crate) fn StarterRecovery(
     let category_label = message("pages.starter.category", "Category");
     let locale_label = message("pages.starter.visualLocale", "Language for shared sections");
     let json_label = message("pages.starter.visualDraftJson", "Starter draft JSON");
-    let preview_label = message("pages.starter.recoveryPreview", "Preview first page");
+    let preview_label = message("pages.starter.recoveryPreview", "Preview page");
+    let page_label = message("pages.starter.recoveryPreviewPage", "Page number");
+    let page_count_label = message("pages.starter.recoveryPreviewPageCount", "Page count:");
+    let invalid_page = message(
+        "pages.starter.recoveryPreviewPageInvalid",
+        "Enter a whole page number within the template's range.",
+    );
     let preview_help = message(
         "pages.starter.recoveryPreviewHelp",
-        "Preview checks and renders the first page in the chosen language. It does not create a starter or load external media.",
+        "Preview checks and renders the selected page in the chosen language. It does not create a starter or load external media.",
     );
     let preview_failed = message(
         "pages.starter.recoveryPreviewFailed",
@@ -68,10 +74,20 @@ pub(crate) fn StarterRecovery(
     }));
     let previewing = RwSignal::new(false);
     let preview = RwSignal::new(None::<String>);
+    let page_number = RwSignal::new("1".to_string());
+    let page_count = RwSignal::new(None::<u32>);
+    let page_index = Memo::new(move |_| {
+        page_number.with(|number| starter_recovery_preview_index(number, page_count.get()))
+    });
     let preview_generation = RwSignal::new(0u64);
     let invalidate_preview = move || {
         preview_generation.update(|value| *value = value.wrapping_add(1));
         preview.set(None);
+    };
+    let reset_preview_pages = move || {
+        invalidate_preview();
+        page_count.set(None);
+        page_number.set("1".to_string());
     };
     let reading = RwSignal::new(false);
     let busy = RwSignal::new(false);
@@ -88,6 +104,9 @@ pub(crate) fn StarterRecovery(
             return;
         }
         let Some(context) = owner() else { return };
+        let Some(request_index) = page_index.get_untracked() else {
+            return;
+        };
         let request_locale = locale.get_untracked();
         let request_json = json.get_untracked();
         let generation = preview_generation.get_untracked();
@@ -101,6 +120,7 @@ pub(crate) fn StarterRecovery(
                 context.1.clone(),
                 request_locale,
                 request_json,
+                request_index,
             )
             .await;
             if preview.is_disposed() || owner() != Some(context) {
@@ -111,13 +131,23 @@ pub(crate) fn StarterRecovery(
                 return;
             }
             match result {
-                Ok(html) => match crate::core::starter_preview_for_console(
-                    html,
-                    preview_nonce.get_value().as_deref(),
-                ) {
-                    Some(html) => preview.set(Some(html)),
-                    None => failure.set(Some(preview_failed.get_value())),
-                },
+                Ok(result)
+                    if result.page_index == request_index
+                        && result.page_index < result.page_count
+                        && result.page_count <= fly::DEFAULT_MAXIMUM_PAGES as u32 =>
+                {
+                    match crate::core::starter_preview_for_console(
+                        result.html,
+                        preview_nonce.get_value().as_deref(),
+                    ) {
+                        Some(html) => {
+                            page_count.set(Some(result.page_count));
+                            preview.set(Some(html));
+                        }
+                        None => failure.set(Some(preview_failed.get_value())),
+                    }
+                }
+                Ok(_) => failure.set(Some(preview_failed.get_value())),
                 Err(error) => failure.set(Some(format!("{} {error}", preview_failed.get_value()))),
             }
         });
@@ -178,7 +208,7 @@ pub(crate) fn StarterRecovery(
                 }
                 match result {
                     Ok(text) => {
-                        invalidate_preview();
+                        reset_preview_pages();
                         json.set(text);
                         status.set(true);
                     }
@@ -263,13 +293,31 @@ pub(crate) fn StarterRecovery(
                         {file_input()}
                         <label class="block text-sm">{json_label.get_value()}
                             <Textarea value=json.read_only() set_value=json.write_only() rows=8
-                                on_input=Callback::new(move |_| invalidate_preview())
+                                on_input=Callback::new(move |_| reset_preview_pages())
                                 class="font-mono text-xs" required=true />
                         </label>
+                        <label class="block text-sm">{page_label.get_value()}
+                            <Input input_mode="numeric" value=page_number.read_only() set_value=page_number.write_only()
+                                on_change=Callback::new(move |_| invalidate_preview())
+                                on:keydown=move |event: leptos::ev::KeyboardEvent| {
+                                    if event.key() == "Enter" && !event.is_composing() {
+                                        event.prevent_default();
+                                        show_preview();
+                                    }
+                                }
+                                invalid=move || page_index.get().is_none() />
+                        </label>
+                        {move || page_count.get().map(|count| view! {
+                            <p class="text-sm">{page_count_label.get_value()}{" "}{count}</p>
+                        })}
+                        <Show when=move || page_index.get().is_none()>
+                            <p class="text-sm" role="status">{invalid_page.get_value()}</p>
+                        </Show>
                     </fieldset>
                     <div class="flex flex-wrap gap-2">
                         <Button r#type="button" variant=ButtonVariant::Outline loading=move || previewing.get()
-                            disabled=move || busy.get() || reading.get() || json.with(|text| text.trim().is_empty())
+                            disabled=move || busy.get() || reading.get() || page_index.get().is_none()
+                                || json.with(|text| text.trim().is_empty())
                             on_click=Box::new(show_preview)>{preview_label.get_value()}</Button>
                         <Button r#type="submit" loading=move || busy.get() disabled=move || reading.get() || previewing.get()>
                             {submit_label.get_value()}

@@ -241,11 +241,13 @@ revision. It returns a fresh revision or a conflict; it never creates
 a starter, saves shared definitions, or changes an existing page. Neither
 operation grants arbitrary template access to a page editor.
 
-`previewPageStarterRecovery(contentJson, locale[, tenantId])` validates the
-same bounded recovery body with tenant-wide management access and the exact
-locale's shared-section catalog. It renders only the first page without a
-layout in the same inert, network-restricted preview envelope as
-`previewPageStarter`. It does not reserve a key, create a starter, or modify
+`previewPageStarterRecovery(contentJson, locale[, pageIndex, tenantId])`
+validates the same bounded recovery body with tenant-wide management access
+and the exact locale's shared-section catalog. It returns
+`{ html, pageIndex, pageCount }` for one zero-based page (the first if omitted)
+without a layout, under the same inert, network-restricted policy as
+`previewPageStarter`. A page index outside the blueprint fails validation;
+the renderer does not switch back to the first page. It does not reserve a key, create a starter, or modify
 any existing record. Static preview restrictions do not replace validation
 when the operator later saves or publishes a page.
 

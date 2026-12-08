@@ -199,6 +199,13 @@ pub struct GqlPageStarterEditorSnapshot {
     pub content_json: String,
 }
 
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlStarterRecoveryPreview {
+    pub html: String,
+    pub page_index: u32,
+    pub page_count: u32,
+}
+
 #[derive(Default)]
 pub struct PageStarterQuery;
 
@@ -263,14 +270,26 @@ impl PageStarterQuery {
         ctx: &Context<'_>,
         content_json: String,
         locale: String,
+        page_index: Option<u32>,
         tenant_id: Option<Uuid>,
-    ) -> Result<String> {
+    ) -> Result<GqlStarterRecoveryPreview> {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
-        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .preview_recovery_draft(tenant_id, &security, &locale, &content_json)
+        let preview = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .preview_recovery_draft(
+                tenant_id,
+                &security,
+                &locale,
+                &content_json,
+                page_index.unwrap_or(0),
+            )
             .await
-            .map_err(starter_error)
+            .map_err(starter_error)?;
+        Ok(GqlStarterRecoveryPreview {
+            html: preview.html,
+            page_index: preview.page_index,
+            page_count: preview.page_count,
+        })
     }
 
     /// A null expected revision reads the current tenant row without modifying it.

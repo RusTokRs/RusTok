@@ -1886,7 +1886,8 @@ async fn raw_and_copied_starters_keep_references_not_catalog_snapshots() -> Test
 }
 
 #[tokio::test]
-async fn recovery_preview_is_first_page_only_and_creates_no_records() -> TestResult<()> {
+async fn recovery_preview_renders_only_the_requested_page_and_creates_no_records() -> TestResult<()>
+{
     use rustok_api::Permission;
     use rustok_core::UserRole;
     use rustok_pages::entities::{page, page_starter};
@@ -1908,13 +1909,25 @@ async fn recovery_preview_is_first_page_only_and_creates_no_records() -> TestRes
         ]
     })
     .to_string();
-    let html = service
-        .preview_recovery_draft(tenant, &actor, "en", &body)
+    let first = service
+        .preview_recovery_draft(tenant, &actor, "en", &body, 0)
         .await?;
-    assert!(html.contains("Recovery first page"));
-    assert!(!html.contains("Another recovery page"));
-    assert!(html.contains("form-action 'none'"));
-    assert!(html.contains("<div inert>"));
+    assert_eq!((first.page_index, first.page_count), (0, 2));
+    assert!(first.html.contains("Recovery first page"));
+    assert!(!first.html.contains("Another recovery page"));
+    assert!(first.html.contains("form-action 'none'"));
+    assert!(first.html.contains("<div inert>"));
+    let second = service
+        .preview_recovery_draft(tenant, &actor, "en", &body, 1)
+        .await?;
+    assert_eq!((second.page_index, second.page_count), (1, 2));
+    assert!(second.html.contains("Another recovery page"));
+    assert!(!second.html.contains("Recovery first page"));
+    assert!(second.html.contains("form-action 'none'"));
+    assert!(matches!(
+        service.preview_recovery_draft(tenant, &actor, "en", &body, 2).await,
+        Err(PagesError::Validation(message)) if message.contains("out of range")
+    ));
     let reader = SecurityContext::from_permissions(
         UserRole::Manager,
         Some(Uuid::new_v4()),
@@ -1922,13 +1935,13 @@ async fn recovery_preview_is_first_page_only_and_creates_no_records() -> TestRes
     );
     assert!(matches!(
         service
-            .preview_recovery_draft(tenant, &reader, "en", &body)
+            .preview_recovery_draft(tenant, &reader, "en", &body, 1)
             .await,
         Err(PagesError::Forbidden(_))
     ));
     assert!(matches!(
         service
-            .preview_recovery_draft(tenant, &actor, "en", "{}")
+            .preview_recovery_draft(tenant, &actor, "en", "{}", 0)
             .await,
         Err(PagesError::Validation(_))
     ));

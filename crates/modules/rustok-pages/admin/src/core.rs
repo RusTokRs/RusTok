@@ -3,6 +3,14 @@ use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_ui_core::{AdminQueryKey, normalize_ui_text, parse_ui_csv};
 use serde_json::{Value, json};
 
+/// Convert a recovery form's one-based page number into the exact index
+/// used by Fly. Before the first preview, the page count is not yet known.
+pub(crate) fn starter_recovery_preview_index(number: &str, page_count: Option<u32>) -> Option<u32> {
+    let count = page_count.unwrap_or(fly::DEFAULT_MAXIMUM_PAGES as u32);
+    let index = number.trim().parse::<u32>().ok()?.checked_sub(1)?;
+    (index < count).then_some(index)
+}
+
 /// Fit a static starter preview to the admin frame's inherited style policy.
 pub(crate) fn starter_preview_for_console(html: String, nonce: Option<&str>) -> Option<String> {
     match nonce {
@@ -940,6 +948,16 @@ pub fn compute_symbol_usage(
 #[cfg(test)]
 mod starter_draft_tests {
     use super::*;
+
+    #[test]
+    fn recovery_preview_index_never_falls_back_to_first_page() {
+        assert_eq!(starter_recovery_preview_index(" 2 ", Some(2)), Some(1));
+        assert_eq!(starter_recovery_preview_index("1", None), Some(0));
+        assert_eq!(starter_recovery_preview_index("0", Some(2)), None);
+        assert_eq!(starter_recovery_preview_index("3", Some(2)), None);
+        assert_eq!(starter_recovery_preview_index("2.0", None), None);
+        assert_eq!(starter_recovery_preview_index("", None), None);
+    }
 
     #[test]
     fn recovery_file_preserves_utf8_json_and_handles_the_size_boundary() {

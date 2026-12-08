@@ -218,6 +218,14 @@ pub struct PageStarterEditorSnapshot {
     pub content_json: String,
 }
 
+/// A read-only recovery preview identified by its position in the input blueprint.
+#[derive(Clone, Debug)]
+pub struct StarterRecoveryPreview {
+    pub html: String,
+    pub page_index: u32,
+    pub page_count: u32,
+}
+
 #[derive(Clone)]
 pub struct PageStarterService {
     db: DatabaseConnection,
@@ -465,20 +473,30 @@ impl PageStarterService {
         .await
     }
 
-    /// Render the first page of a pasted recovery body without creating a row.
+    /// Render an exact zero-based page in a recovery body without creating a row.
     pub async fn preview_recovery_draft(
         &self,
         tenant_id: Uuid,
         security: &SecurityContext,
         locale: &str,
         content_json: &str,
-    ) -> PagesResult<String> {
+        page_index: u32,
+    ) -> PagesResult<StarterRecoveryPreview> {
         require_scope(security, Action::Manage)?;
         let locale = normalize_locale(locale)?;
         let mut content = parse_recovery_content(content_json)?;
         let document = self
             .validate_editor_blueprint(tenant_id, &locale, &mut content)
             .await?;
+        let page_count = u32::try_from(document.project().pages.len())
+            .map_err(|_| PagesError::validation("Starter preview contains too many pages"))?;
+        if page_index >= page_count {
+            return Err(PagesError::validation(
+                "Starter preview page index is out of range",
+            ));
+        }
+        let index = usize::try_from(page_index)
+            .map_err(|_| PagesError::validation("Starter preview page index is out of range"))?;
         // Cloning enforces the same identity checks as creating a new starter and
         // turns the blueprint into the page shape consumed by the static renderer.
         let page_document = document
@@ -490,7 +508,15 @@ impl PageStarterService {
             .map_err(|error| PagesError::validation(format!("Invalid starter symbols: {error}")))?;
         strip_site_symbol_projection(&mut resolved.project_mut().extensions);
         let project = encode_starter_editor_document(&resolved)?;
-        render_starter_preview(sanitize_starter_preview_body(&project)?)
+        let html = render_starter_preview(
+            sanitize_starter_preview_body(&project)?,
+            fly::PageSelection::Index(index),
+        )?;
+        Ok(StarterRecoveryPreview {
+            html,
+            page_index,
+            page_count,
+        })
     }
 
     async fn validate_editor_blueprint(
@@ -918,7 +944,7 @@ impl PageStarterService {
             sanitize_starter_preview_body(&project)?
         };
         snapshot.commit().await?;
-        render_starter_preview(project)
+        render_starter_preview(project, fly::PageSelection::First)
     }
 
     async fn get_selected_on(
@@ -971,11 +997,14 @@ fn sanitize_starter_preview_body(project: &serde_json::Value) -> PagesResult<ser
         .map_err(|error| PagesError::validation(format!("Unsafe starter preview: {error}")))
 }
 
-fn render_starter_preview(project: serde_json::Value) -> PagesResult<String> {
+fn render_starter_preview(
+    project: serde_json::Value,
+    page: fly::PageSelection,
+) -> PagesResult<String> {
     let html = rustok_page_builder::render::PageBuilderRenderer
         .render_document_html(
             project,
-            fly::PageSelection::First,
+            page,
             rustok_page_builder::static_landing::static_publish_render_policy(),
         )
         .map_err(|error| {
