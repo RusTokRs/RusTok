@@ -482,6 +482,31 @@ impl TopicService {
         topic_owner::TopicService::find_topic_in_tx(txn, tenant_id, topic_id).await
     }
 
+    /// Embedded Flex command; the caller retains its admitted transaction.
+    /// No private persistence model or storage lock crosses the owner facade.
+    pub async fn update_flex_attached_values_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        locale: &str,
+        payload: Option<serde_json::Value>,
+    ) -> Result<(), rustok_core::field_schema::FlexError> {
+        super::topic::TopicService::update_flex_attached_values_in_tx(
+            txn, tenant_id, topic_id, locale, payload,
+        )
+        .await
+    }
+
+    /// Embedded Flex clear command in the caller's admitted transaction.
+    pub async fn delete_flex_attached_values_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+    ) -> Result<(), rustok_core::field_schema::FlexError> {
+        super::topic::TopicService::delete_flex_attached_values_in_tx(txn, tenant_id, topic_id)
+            .await
+    }
+
     pub(crate) async fn find_topic_for_update_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,

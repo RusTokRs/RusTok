@@ -1,5 +1,7 @@
 # rustok-order
 
+Administrative Flex attached-value update/clear uses explicit Order-owned embedded transaction commands. The host admits Flex and Order against current module policy; Order locks its aggregate, reads the current field schema and persists shared/localized values in that same transaction. Non-Flex operational metadata remains intact. This is not a remote FBA write contract.
+
 ## Known Limitations / Pending Implementation
 
 The mandatory bounded saved-inventory-binding read and its return-restock consumer are source-only.

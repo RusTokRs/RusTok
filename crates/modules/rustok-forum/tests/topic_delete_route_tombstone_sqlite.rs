@@ -12,6 +12,7 @@ use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -123,6 +124,23 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .delete(tenant_id, topic_id, admin)
         .await?;
+
+    // The embedded Flex commands must respect the same deleted-topic fence.
+    // No schema or value write should be reached for a deleted owner.
+    let txn = db.begin().await?;
+    assert!(matches!(
+        TopicService::update_flex_attached_values_in_tx(
+            &txn, tenant_id, topic_id, "en", Some(serde_json::json!({})),
+        ).await,
+        Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
+    ));
+    txn.rollback().await?;
+    let txn = db.begin().await?;
+    assert!(matches!(
+        TopicService::delete_flex_attached_values_in_tx(&txn, tenant_id, topic_id).await,
+        Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == topic_id
+    ));
+    txn.rollback().await?;
 
     let alias = db
         .query_one_raw(Statement::from_sql_and_values(

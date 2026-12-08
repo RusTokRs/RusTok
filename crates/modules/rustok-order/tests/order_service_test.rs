@@ -13,7 +13,7 @@ use rustok_order::services::OrderService;
 use rustok_test_utils::{db::setup_test_db, mock_transactional_event_bus};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait,
-    QueryFilter, Statement,
+    QueryFilter, Statement, TransactionTrait,
 };
 use std::str::FromStr;
 use uuid::Uuid;
@@ -1299,6 +1299,77 @@ async fn localized_order_custom_fields_resolve_from_attached_values() {
     assert_eq!(localized_rows[0].field_key, "gift_message");
     assert_eq!(localized_rows[0].locale, "de-DE");
     assert_eq!(localized_rows[0].value, serde_json::json!("Danke"));
+}
+
+#[tokio::test]
+async fn embedded_flex_order_commands_share_the_caller_transaction() {
+    let db = setup_test_db().await;
+    support::ensure_order_schema(&db).await;
+    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let tenant_id = Uuid::new_v4();
+    insert_order_field_definition(&db, tenant_id, "delivery_note", false, false, None, 0).await;
+    insert_order_field_definition(&db, tenant_id, "gift_message", true, false, None, 1).await;
+
+    let created = service
+        .create_order(tenant_id, Uuid::new_v4(), create_order_input())
+        .await
+        .unwrap();
+    let txn = db.begin().await.unwrap();
+    OrderService::update_flex_attached_values_in_tx(
+        &txn,
+        tenant_id,
+        created.id,
+        "en",
+        Some(serde_json::json!({"delivery_note": "careful", "gift_message": "hello"})),
+    )
+    .await
+    .unwrap();
+    let stored = order::Entity::find_by_id(created.id)
+        .one(&txn).await.unwrap().unwrap();
+    assert_eq!(stored.metadata["delivery_note"], "careful");
+    assert_eq!(stored.metadata["source"], "order-test");
+    assert!(stored.metadata.get("gift_message").is_none());
+    txn.rollback().await.unwrap();
+
+    let stored = order::Entity::find_by_id(created.id)
+        .one(&db).await.unwrap().unwrap();
+    assert_eq!(stored.metadata["source"], "order-test");
+    assert!(stored.metadata.get("delivery_note").is_none());
+    assert!(flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+        .await.unwrap().is_none());
+
+    let txn = db.begin().await.unwrap();
+    OrderService::update_flex_attached_values_in_tx(
+        &txn,
+        tenant_id,
+        created.id,
+        "en",
+        Some(serde_json::json!({"delivery_note": "careful", "gift_message": "hello"})),
+    )
+    .await
+    .unwrap();
+    txn.commit().await.unwrap();
+    let localized = flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+        .await.unwrap().unwrap();
+    assert_eq!(localized["gift_message"], "hello");
+
+    let txn = db.begin().await.unwrap();
+    assert!(matches!(
+        OrderService::delete_flex_attached_values_in_tx(&txn, Uuid::new_v4(), created.id).await,
+        Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == created.id
+    ));
+    txn.rollback().await.unwrap();
+
+    let txn = db.begin().await.unwrap();
+    OrderService::delete_flex_attached_values_in_tx(&txn, tenant_id, created.id)
+        .await.unwrap();
+    txn.commit().await.unwrap();
+    let stored = order::Entity::find_by_id(created.id)
+        .one(&db).await.unwrap().unwrap();
+    assert_eq!(stored.metadata["source"], "order-test");
+    assert!(stored.metadata.get("delivery_note").is_none());
+    assert!(flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+        .await.unwrap().is_none());
 }
 
 #[tokio::test]

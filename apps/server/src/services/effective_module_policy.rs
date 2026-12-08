@@ -239,8 +239,82 @@ pub(super) async fn lock_static_module_policy_in_transaction(
     Ok((snapshot.revision, policy, state))
 }
 
+/// Begin a Flex owner transaction with the tenant-parent fence only.
+/// Callers must acquire any earlier owner identity fences and then call
+/// `admit_flex_write_in_transaction` before reading or mutating Flex data.
+pub(super) async fn begin_flex_write_tenant(
+    db: &DatabaseConnection,
+    tenant_id: uuid::Uuid,
+    exclusive_tenant: bool,
+) -> Result<sea_orm::DatabaseTransaction, rustok_core::field_schema::FlexError> {
+    use rustok_core::field_schema::FlexError;
+    use sea_orm::{
+        ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter,
+        QuerySelect, TransactionTrait,
+    };
+
+    // A waiter must see a committed disable after acquiring the lifecycle
+    // cursor. SQLite reserves the writer through the tenant owner helper.
+    let txn = match db.get_database_backend() {
+        DbBackend::Postgres => db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await,
+        DbBackend::Sqlite => db.begin().await,
+        _ => return Err(FlexError::Database("Unsupported Flex write backend".into())),
+    }
+    .map_err(|error| FlexError::Database(error.to_string()))?;
+
+    // Definition create paths need the strongest tenant lock for count
+    // admission; acquire it before any composition or lifecycle lock.
+    let active = if exclusive_tenant && db.get_database_backend() == DbBackend::Postgres {
+        crate::models::tenants::Entity::find_by_id(tenant_id)
+            .filter(crate::models::tenants::Column::IsActive.eq(true))
+            .lock_exclusive()
+            .one(&txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?
+            .is_some()
+    } else {
+        rustok_auth::lock_active_auth_tenant(&txn, tenant_id)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?
+    };
+    if !active {
+        txn.rollback().await.map_err(|error| FlexError::Database(error.to_string()))?;
+        return Err(FlexError::Database("Flex write tenant is unavailable".into()));
+    }
+    Ok(txn)
+}
+
+/// The canonical Flex and optional donor decision, held through the caller's
+/// owner transaction. Never call this before required tenant/identity locks.
+pub(super) async fn admit_flex_write_in_transaction(
+    db: &DatabaseConnection,
+    txn: &sea_orm::DatabaseTransaction,
+    registry: &ModuleRegistry,
+    tenant_id: uuid::Uuid,
+    donor_module: Option<&str>,
+) -> Result<(), rustok_core::field_schema::FlexError> {
+    use rustok_core::field_schema::FlexError;
+
+    let (_, policy, _) = lock_static_module_policy_in_transaction(db, txn, registry, tenant_id)
+        .await
+        .map_err(|error| {
+            tracing::warn!(tenant_id = %tenant_id, error = %error, "Flex write policy unavailable");
+            FlexError::Database("Flex write policy is unavailable".into())
+        })?;
+    if !policy.decision("flex").enabled
+        || donor_module.is_some_and(|slug| !policy.decision(slug).enabled)
+    {
+        return Err(FlexError::Database("Flex write denied by current module policy".into()));
+    }
+    Ok(())
+}
+
 /// Begin an owner transaction admitted against current static Flex/donor
 /// policy. Tenant parent -> composition -> lifecycle cursor -> domain rows.
+/// The Auth user donor instead acquires its identity fence between the tenant
+/// and policy phases, preserving Auth's existing user-before-policy order.
 pub(super) async fn begin_governed_flex_write(
     db: &DatabaseConnection,
     registry: &ModuleRegistry,
@@ -249,57 +323,9 @@ pub(super) async fn begin_governed_flex_write(
     exclusive_tenant: bool,
 ) -> Result<sea_orm::DatabaseTransaction, rustok_core::field_schema::FlexError> {
     use rustok_core::field_schema::FlexError;
-    use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QuerySelect, TransactionTrait};
 
-    // READ COMMITTED is essential: a waiter must observe the owner's
-    // committed disable after acquiring the lifecycle cursor, not a
-    // snapshot taken before the wait. SQLite reserves the writer through
-    // the tenant/composition owner lock helpers before reading policy.
-    let txn = match db.get_database_backend() {
-        DbBackend::Postgres => db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await,
-        DbBackend::Sqlite => db.begin().await,
-        _ => return Err(FlexError::Database("Unsupported Flex write backend".into())),
-    }
-    .map_err(|error| FlexError::Database(error.to_string()))?;
-    let admitted = async {
-        // Tenant parent -> composition -> lifecycle cursor -> Flex rows.
-        // Legacy definition creation already takes FOR UPDATE on the
-        // tenant for count admission. Acquire that strongest mode here,
-        // before composition/cursor, never upgrade after those locks.
-        let active = if exclusive_tenant && db.get_database_backend() == DbBackend::Postgres {
-            crate::models::tenants::Entity::find_by_id(tenant_id)
-                .filter(crate::models::tenants::Column::IsActive.eq(true))
-                .lock_exclusive()
-                .one(&txn)
-                .await
-                .map_err(|error| FlexError::Database(error.to_string()))?
-                .is_some()
-        } else {
-            rustok_auth::lock_active_auth_tenant(&txn, tenant_id)
-                .await
-                .map_err(|error| FlexError::Database(error.to_string()))?
-        };
-        if !active {
-            return Err(FlexError::Database("Flex write tenant is unavailable".into()));
-        }
-        let (_, policy, _) =
-            lock_static_module_policy_in_transaction(
-                db, &txn, registry, tenant_id,
-            )
-            .await
-            .map_err(|error| {
-                tracing::warn!(tenant_id = %tenant_id, error = %error, "Flex write policy unavailable");
-                FlexError::Database("Flex write policy is unavailable".into())
-            })?;
-        if !policy.decision("flex").enabled
-            || donor_module.is_some_and(|slug| !policy.decision(slug).enabled)
-        {
-            return Err(FlexError::Database("Flex write denied by current module policy".into()));
-        }
-        Ok(())
-    }
-    .await;
-    match admitted {
+    let txn = begin_flex_write_tenant(db, tenant_id, exclusive_tenant).await?;
+    match admit_flex_write_in_transaction(db, &txn, registry, tenant_id, donor_module).await {
         Ok(()) => Ok(txn),
         Err(error) => {
             txn.rollback().await.map_err(|rollback| {

@@ -561,6 +561,87 @@ impl TopicService {
         model.ok_or(ForumError::TopicNotFound(topic_id))
     }
 
+    /// Embedded transaction participant for Flex administration. The host
+    /// owns lifecycle admission and commit; this owner controls its row lock
+    /// and the mutation of its aggregate and locale-specific attached values.
+    pub(crate) async fn update_flex_attached_values_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        locale: &str,
+        payload: Option<Value>,
+    ) -> Result<(), rustok_core::field_schema::FlexError> {
+        use rustok_core::field_schema::FlexError;
+
+        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id)
+            .await
+            .map_err(|error| match error {
+                ForumError::TopicNotFound(_) | ForumError::TopicDeleted => FlexError::NotFound(topic_id),
+                error => FlexError::Database(error.to_string()),
+            })?;
+        let schema = load_topic_custom_fields_schema(txn, tenant_id)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let prepared = flex::prepare_attached_values_update(
+            txn,
+            flex::AttachedEntityRef {
+                tenant_id,
+                entity_type: flex::TOPIC_ENTITY_TYPE,
+                entity_id: topic_id,
+            },
+            schema.clone(),
+            locale,
+            &topic.metadata,
+            payload,
+        )
+        .await?;
+        let metadata = match prepared.metadata.as_ref() {
+            Some(values) => flex::merge_donor_flex_metadata(&schema, &topic.metadata, values),
+            None => topic.metadata.clone(),
+        };
+        let mut active: forum_topic::ActiveModel = topic.into();
+        active.metadata = Set(metadata);
+        active.updated_at = Set(Utc::now().into());
+        active.update(txn).await.map_err(|error| FlexError::Database(error.to_string()))?;
+        if let (Some(locale), Some(values)) = (
+            prepared.locale.as_deref(),
+            prepared.localized_values.as_ref(),
+        ) {
+            flex::persist_localized_values(
+                txn, tenant_id, flex::TOPIC_ENTITY_TYPE, topic_id, locale, values,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Remove only attached Flex values in the admitted owner transaction.
+    /// Non-Flex operational metadata remains with the aggregate.
+    pub(crate) async fn delete_flex_attached_values_in_tx(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+    ) -> Result<(), rustok_core::field_schema::FlexError> {
+        use rustok_core::field_schema::FlexError;
+
+        let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id)
+            .await
+            .map_err(|error| match error {
+                ForumError::TopicNotFound(_) | ForumError::TopicDeleted => FlexError::NotFound(topic_id),
+                error => FlexError::Database(error.to_string()),
+            })?;
+        let schema = load_topic_custom_fields_schema(txn, tenant_id)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let (reserved, _) = flex::split_donor_metadata(&schema, &topic.metadata);
+        let mut active: forum_topic::ActiveModel = topic.into();
+        active.metadata = Set(Value::Object(reserved));
+        active.updated_at = Set(Utc::now().into());
+        active.update(txn).await.map_err(|error| FlexError::Database(error.to_string()))?;
+        flex::delete_attached_localized_values(txn, tenant_id, flex::TOPIC_ENTITY_TYPE, topic_id).await?;
+        Ok(())
+    }
+
     pub(crate) async fn find_topic_for_update_in_tx(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -1448,7 +1529,7 @@ fn normalize_tags(tags: &[String]) -> Vec<String> {
 }
 
 async fn load_topic_custom_fields_schema(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
 ) -> ForumResult<CustomFieldsSchema> {
     let rows = topic_field_definitions_storage::Entity::find()
