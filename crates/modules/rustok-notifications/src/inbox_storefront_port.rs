@@ -316,17 +316,27 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
     ) -> Result<NotificationInboxGroupStatePage, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::write())?;
         request.validate()?;
-        self.group_state
-            .apply_page(NotificationInboxGroupStateRequest {
-                tenant_id: scope.tenant_id,
-                recipient_id: scope.recipient_id,
-                group_key: request.group_key,
-                action: request.action,
-                cursor: request.cursor,
-                limit: request.limit,
-            })
-            .await
-            .map_err(notification_error_to_port_error)
+        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        tokio::time::timeout(
+            deadline,
+            self.group_state.apply_visible_page(
+                NotificationInboxGroupStateRequest {
+                    tenant_id: scope.tenant_id,
+                    recipient_id: scope.recipient_id,
+                    group_key: request.group_key,
+                    action: request.action,
+                    cursor: request.cursor,
+                    limit: request.limit,
+                },
+                &self.open,
+            ),
+        )
+        .await
+        .map_err(|_| PortError::timeout(
+            "notifications.storefront.group_state_deadline",
+            "notification inbox group state deadline exceeded",
+        ))?
+        .map_err(notification_error_to_port_error)
     }
 }
 

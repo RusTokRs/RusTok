@@ -92,8 +92,10 @@ The Notifications storefront unread-count correction now delegates native and Gr
 to the same visibility-authorized owner scan. Internal stored-state counts remain
 separate. The group-summary owner now also reauthorizes each member and derives
 latest-item ordering, cursor and lookahead from visible rows only. Inbox and exact-group
-item pages now use the same visible-only continuation rule; raw group-state command
-metadata still needs review. Historical quote text
+item pages now use the same visible-only continuation rule. Storefront group-state
+commands select live-authorized eligible rows before mutation and derive counters and
+continuation from that selection; raw maintenance commands stay separate. Verification
+is pending, and external authorization is not a distributed serializable snapshot. Historical quote text
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 

@@ -36,7 +36,8 @@ produce continuation. Raw candidates are selected in bounded keyset batches usin
 their latest raw row as an internal upper bound, and the result buffer retains at
 most the visible page plus lookahead (with one temporary insertion). The same
 storefront deadline caps both aggregate reads. There is no schema or wire-shape
-change. The group-state command still uses raw pagination and needs its own metadata review. Runtime policy is evaluated per row rather than
+change. The internal raw group-state command remains separate from the live-authorized
+storefront command. Runtime policy is evaluated per row rather than
 a distributed serializable snapshot. Regressions authored, not executed:
 `cargo test -p rustok-notifications --test inbox_group_summary_sqlite --test inbox_storefront_port_sqlite`.
 
@@ -49,7 +50,10 @@ only when another authorized item exists. An entirely revoked group is
 indistinguishable from an absent group. Storefront group-item reads use the
 same five-second maximum request deadline as aggregate reads. No schema or
 wire-shape change. Policy is evaluated per row, not as a distributed snapshot.
-Group-state command metadata remains an open security boundary.
+Storefront group-state commands also select only live-authorized eligible rows before
+mutation, derive counters/cursors/lookahead from that selection, and respect the request
+deadline. Internal maintenance commands retain raw semantics. Earlier per-row writes
+remain durable on later failure or timeout. Authorization is not a distributed snapshot.
 Regression sources updated; run `cargo test -p rustok-notifications --test inbox_listing_sqlite --test inbox_group_listing_sqlite --test inbox_group_summary_sqlite --test inbox_storefront_port_sqlite`.
 Not executed in this session.
 

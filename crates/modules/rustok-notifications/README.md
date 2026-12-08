@@ -407,8 +407,11 @@ direct unread-to-read timestamp equality, seen-to-read history, mark-unread time
 clearing, and terminal archive. Continuation derives from the last scanned eligible
 row. The response exposes only `scanned`, `changed`, `next_cursor`, and `has_more`.
 Missing, foreign, and already-satisfied scopes are empty without notification
-identity. The command calls no privacy/source/target/delivery owner and changes no
-delivery attempt.
+identity. The internal raw command calls no privacy/source/target/delivery owner.
+The storefront command instead selects eligible rows through live authorization before
+any mutation; its counters, lookahead and continuation describe only visible rows.
+The storefront deadline bounds the request; earlier successful per-row transitions
+remain durable on a later failure or timeout. Neither path changes delivery attempts.
 
 SQLite evidence is `tests/inbox_group_state_sqlite.rs`; the source guard is
 `scripts/verify/verify-forum-notification-inbox-group-state.mjs`.

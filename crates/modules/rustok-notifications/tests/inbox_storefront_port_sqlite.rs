@@ -412,7 +412,7 @@ async fn storefront_reads_derive_exact_scope_and_delegate_authorized_owners() {
 }
 
 #[tokio::test]
-async fn storefront_unread_count_rechecks_every_row_after_access_revocation() {
+async fn storefront_reads_and_group_state_recheck_every_row_after_access_revocation() {
     let db = setup().await;
     let tenant_id = Uuid::from_u128(900);
     let recipient_id = Uuid::from_u128(910);
@@ -456,6 +456,51 @@ async fn storefront_unread_count_rechecks_every_row_after_access_revocation() {
     // Current authorization is a read, not reconciliation or delivery.
     assert_eq!(load_notification(&db, Uuid::from_u128(1000)).await.state, NotificationState::Unread);
     assert_eq!(load_notification(&db, Uuid::from_u128(1100)).await.state, NotificationState::Unread);
+    let page = service.list_group_items(
+        read_context(tenant_id, recipient_id),
+        NotificationInboxStorefrontGroupItemsRequest {
+            group_key: GROUP_A.to_string(), state: None, cursor: None, limit: 1,
+        },
+    ).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, Uuid::from_u128(1101));
+    assert!(page.has_more);
+    let next = service.list_group_items(
+        read_context(tenant_id, recipient_id),
+        NotificationInboxStorefrontGroupItemsRequest {
+            group_key: GROUP_A.to_string(), state: None, cursor: page.next_cursor, limit: 1,
+        },
+    ).await.unwrap();
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(next.items[0].id, Uuid::from_u128(1102));
+    assert!(!next.has_more);
+    assert!(next.next_cursor.is_none());
+
+    let request = NotificationInboxStorefrontGroupStateRequest {
+        group_key: GROUP_A.to_string(),
+        action: NotificationInboxGroupStateAction::MarkRead,
+        cursor: None,
+        limit: 1,
+    };
+    let result = service.apply_group_state(
+        write_context(tenant_id, recipient_id), request.clone(),
+    ).await.unwrap();
+    assert_eq!((result.scanned, result.changed, result.has_more), (1, 1, false));
+    assert!(result.next_cursor.is_none());
+    assert_eq!(load_notification(&db, Uuid::from_u128(1101)).await.state, NotificationState::Read);
+    for id in (1000..1064).chain(std::iter::once(1100)) {
+        assert_eq!(load_notification(&db, Uuid::from_u128(id)).await.state, NotificationState::Unread);
+    }
+    let hidden = service.apply_group_state(
+        write_context(tenant_id, recipient_id), request.clone(),
+    ).await.unwrap();
+    let missing = service.apply_group_state(
+        write_context(tenant_id, recipient_id),
+        NotificationInboxStorefrontGroupStateRequest { group_key: GROUP_B.to_string(), ..request },
+    ).await.unwrap();
+    assert_eq!(hidden, missing);
+    assert_eq!((hidden.scanned, hidden.changed, hidden.has_more), (0, 0, false));
+    assert!(hidden.next_cursor.is_none());
     assert_eq!(delivery_count(&db, tenant_id).await, 0);
 }
 

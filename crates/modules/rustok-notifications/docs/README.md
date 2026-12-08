@@ -229,8 +229,10 @@ in `created_at DESC, id DESC` order, reuses the shared 20/64 bounds and `i1` cur
 and delegates every selected identity to `NotificationInboxStateService`. Its page
 returns only `scanned`, `changed`, `next_cursor`, and `has_more`.
 
-These state owners call no privacy/source/target/delivery owner and create no
-delivery attempt. Earlier per-row transitions remain durable and idempotent if a
+Internal raw state commands call no privacy/source/target/delivery owner. The
+storefront group-state command uses live-authorized eligible-row selection before
+mutation; hidden rows cannot affect counters or continuation. The storefront deadline
+bounds the operation. Neither path creates a delivery attempt. Earlier per-row transitions remain durable and idempotent if a
 later operation fails.
 
 ### Exact unread count

@@ -557,8 +557,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   The Notifications storefront unread badge now counts only currently authorized rows
   through both native and GraphQL. Group summaries now count only authorized members
   and use visible latest-item ordering, lookahead and cursors. Inbox and exact-group
-  item pages likewise use visible lookahead and cursors. Group-state mutation metadata
-  remains a separate review.
+  item pages likewise use visible lookahead and cursors. Storefront group-state commands
+  also select only currently authorized eligible rows before mutation and expose only
+  their counts and continuation; raw maintenance commands remain internal.
 - Reply notification audience pagination advances over raw subscription rows even when
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is
