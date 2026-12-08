@@ -48,7 +48,9 @@ pub use page::{
 #[cfg(feature = "runtime")]
 pub use page::{PageScheduledPublishWorkAdapter, PageScheduledPublishWorkRegistration};
 pub use page_builder_artifact::{PageBuilderArtifactService, PublishedLandingArtifact};
-pub use page_starter::{PageStarterRecord, PageStarterService, SavePageStarterInput};
+pub use page_starter::{
+    PageStarterRecord, PageStarterService, SavePageStarterInput, StarterPreview,
+};
 pub use page_template::{MAX_TEMPLATE_SECTIONS, PageTemplateRecord, PageTemplateService};
 pub use scenario_baseline::{
     PageBuilderScenarioBaselineRecord, PageBuilderScenarioBaselineService,

@@ -445,11 +445,16 @@ test('starter metadata and delete send the observed tenant revision and do not s
 test('starter preview reads the observed locale and revision with the explicitly selected layout without invoking create or instantiate', async () => {
   const calls = [];
   const preview = '<!doctype html><html><head></head><body>Preview</body></html>';
-  const api = createApiModule(async (...args) => { calls.push(args); return { previewPageStarter: preview }; });
+  const api = createApiModule(async (...args) => { calls.push(args); return { previewPageStarter: { html: preview, missingSectionKeys: [] } }; });
   const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
   const starter = { key: 'team', revision: 'observed' };
-  assert.equal(await api.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), preview);
+  assert.deepEqual(await api.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), { html: preview });
   assert.deepEqual(calls, [[api.PREVIEW_PAGE_STARTER_QUERY, { key: 'team', expectedRevision: 'observed', locale: 'fr-CA', layoutKey: 'chosen-layout', tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]]);
+  const missingSectionKeys = ['banner', 'footer'];
+  const missing = createApiModule(async () => ({ previewPageStarter: { html: null, missingSectionKeys } }));
+  assert.deepEqual(await missing.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), { missingSectionKeys });
+  const contradictory = createApiModule(async () => ({ previewPageStarter: { html: preview, missingSectionKeys } }));
+  await assert.rejects(() => contradictory.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), /Invalid starter preview/);
   const invalid = createApiModule(async () => ({ previewPageStarter: null }));
   await assert.rejects(() => invalid.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), /Invalid starter preview/);
 });

@@ -6,7 +6,9 @@ use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_pages::dto::{CreatePageInput, PageBodyInput, PageTranslationInput};
 use rustok_pages::error::PagesError;
-use rustok_pages::services::page_starter::{CopyPageStarterInput, UpdatePageStarterMetadataInput};
+use rustok_pages::services::page_starter::{
+    CopyPageStarterInput, StarterPreview, UpdatePageStarterMetadataInput,
+};
 use rustok_pages::{PageService, PageStarterService, PagesModule, SavePageStarterInput};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -145,6 +147,131 @@ async fn starter_catalog_returns_builtins_when_tenant_has_no_overrides() -> Test
 }
 
 #[tokio::test]
+async fn starter_preview_reports_reachable_missing_keys_for_the_exact_locale() -> TestResult<()> {
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::{SaveSiteSymbolInput, SiteSymbolService, entities::site_symbol};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let manager = SecurityContext::system();
+    let service = PageStarterService::new(db.clone());
+    let symbols = SiteSymbolService::new(db.clone());
+    for locale in ["fr", "fr-CA"] {
+        for (id, body) in [
+            (
+                "badge",
+                json!({"id": "copy", "type": "text", "content": "Ready section"}),
+            ),
+            (
+                "banner",
+                json!({"id": "child", "type": "symbol", "symbolId": "badge"}),
+            ),
+            (
+                "aside",
+                json!({"id": "copy2", "type": "text", "content": "Other section"}),
+            ),
+            (
+                "unused",
+                json!({"id": "unused-copy", "type": "text", "content": "Unrelated"}),
+            ),
+            (
+                "unrelated",
+                json!({"id": "unrelated-child", "type": "symbol", "symbolId": "unused"}),
+            ),
+        ] {
+            symbols
+                .save(
+                    tenant,
+                    &manager,
+                    SaveSiteSymbolInput {
+                        symbol_id: id.into(),
+                        locale: locale.into(),
+                        name: None,
+                        expected_revision: None,
+                        content: json!({"id": id, "components": [body]}),
+                    },
+                )
+                .await?;
+        }
+    }
+    let source = service
+        .save(
+            tenant,
+            &manager,
+            SavePageStarterInput {
+                key: "shared-preview".into(),
+                name: "Shared preview".into(),
+                category: "custom".into(),
+                description: None,
+                thumbnail_url: None,
+                default_template_key: None,
+                expected_revision: None,
+                content: json!({"pages": [
+                    {"id": "p1", "component": {"id": "root1", "type": "wrapper", "components": [
+                        {"id": "a", "type": "symbol", "symbolId": "banner"},
+                        {"id": "b", "type": "symbol", "symbolId": "banner"}
+                    ]}},
+                    {"id": "p2", "component": {"id": "root2", "type": "wrapper", "components": [
+                        {"id": "c", "type": "symbol", "symbolId": "aside"}
+                    ]}}
+                ]}),
+            },
+        )
+        .await?;
+    // Simulate missing translations / stale dependencies already in the catalog.
+    site_symbol::Entity::delete_many()
+        .filter(site_symbol::Column::TenantId.eq(tenant))
+        .filter(site_symbol::Column::Locale.eq("fr-CA"))
+        .filter(site_symbol::Column::SymbolId.is_in(["badge", "aside", "unused"]))
+        .exec(&db)
+        .await?;
+    let result = service
+        .preview_selected(
+            tenant,
+            &manager,
+            &source.key,
+            source.revision,
+            "fr-CA",
+            None,
+        )
+        .await?;
+    assert!(matches!(result, StarterPreview::MissingSections(keys) if keys == ["aside", "badge"]));
+    let creator = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_READ, Permission::PAGES_CREATE],
+    );
+    assert!(matches!(
+        service
+            .preview_selected(
+                tenant,
+                &creator,
+                &source.key,
+                source.revision,
+                "fr-CA",
+                None
+            )
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    let result = service
+        .preview_selected(tenant, &manager, &source.key, source.revision, "fr", None)
+        .await?;
+    assert!(matches!(result, StarterPreview::Html(html) if html.contains("Ready section")));
+    assert_eq!(
+        service
+            .get(tenant, &manager, &source.key)
+            .await?
+            .expect("starter remains")
+            .revision,
+        source.revision,
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_hash()
 -> TestResult<()> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -166,9 +293,12 @@ async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_ha
             },
         )
         .await?;
-    let html = service
+    let StarterPreview::Html(html) = service
         .preview_selected(tenant, &actor, &source.key, source.revision, "fr-CA", None)
-        .await?;
+        .await?
+    else {
+        panic!("built-in prose should not need shared sections");
+    };
     let css = fly::document_html_stylesheet(&html).expect("canonical stylesheet");
     let hash = STANDARD.encode(Sha256::digest(css.as_bytes()));
     assert!(html.contains(&format!("default-src 'none'; style-src 'sha256-{hash}'")));
@@ -244,9 +374,12 @@ async fn starter_preview_composes_only_an_explicit_authorized_exact_locale_layou
         )
         .await?;
     let key = "about-company";
-    let rendered = service
+    let StarterPreview::Html(rendered) = service
         .preview_selected(tenant, &manager, key, None, "fr-CA", Some("candidate"))
-        .await?;
+        .await?
+    else {
+        panic!("expected preview with complete layout");
+    };
     let html = rendered
         .split_once("</head><body>")
         .expect("renderer envelope")
@@ -272,9 +405,12 @@ async fn starter_preview_composes_only_an_explicit_authorized_exact_locale_layou
             .await,
         Err(PagesError::Forbidden(_))
     ));
-    let default_html = service
+    let StarterPreview::Html(default_html) = service
         .preview_selected(tenant, &creator, key, None, "fr-CA", Some("default"))
-        .await?;
+        .await?
+    else {
+        panic!("expected preview with default layout");
+    };
     assert!(!default_html.contains("Candidate Header"));
     assert!(default_html.contains("Our Mission"));
     let after = PageTemplateService::new(db.clone())

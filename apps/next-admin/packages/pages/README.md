@@ -33,7 +33,9 @@ preflight rechecks the choice, and the server independently checks all page
 locales (PostgreSQL/SQLite; non-default assignment fails closed on MySQL).
 **Preview starter** renders the selected saved starter with this exact-locale
 layout; it never applies a suggestion or creates a page. Changing the context
-or selection discards the old preview. The static sandbox omits external media.
+or selection discards the old preview. If a linked section required by the starter
+is unavailable for that exact locale, the form shows the missing keys instead of
+a partial preview. The static sandbox omits external media.
 Creation validates existence, not a layout revision. This integration has not yet
 been verified against a running server or in a browser.
 

@@ -182,9 +182,14 @@ It resolves the exact observed starter and locale in one read snapshot. If
 tenant-wide Pages management and the exact tenant/locale layout used for new
 pages on PostgreSQL or SQLite. Its sections and linked symbols are resolved
 from the same snapshot. The suggested layout is never applied implicitly.
-The response is a static inert document with a stylesheet-hash CSP, no network
-sources, and `form-action 'none'`; clients embed it only in an empty-sandbox
-iframe. It creates neither a page nor a working copy.
+With `pages:manage` for linked starters, it checks direct and nested references
+reachable from every page of the starter, with no fallback locale. A missing
+dependency yields `{ html: null, missingSectionKeys }` (sorted and deduplicated),
+never an incomplete preview or section definitions. Otherwise `missingSectionKeys`
+is empty and `html` is a static inert document with a stylesheet-hash CSP, no
+network sources and `form-action 'none'`, embedded in an empty-sandbox iframe.
+The preview creates neither a page nor a working copy and cannot authorize a
+subsequent write.
 
 Every starter body write and instantiation validates the Fly page structure
 before cloning: the project needs at least one editable page, valid distinct
