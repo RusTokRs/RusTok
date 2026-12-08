@@ -274,6 +274,8 @@ digests and cannot change the active composition or an existing intake record.
   client without fallback to legacy storage. Other targets, credential
   reissuance, privileged policy changes and independent live verification
   remain deployment gates; no serving activation is wired.
+  Migration 000301 adds permanent drain/plan-bound principal identity commitments
+  and irreversible local retirement; no credential issuance or provider revocation.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

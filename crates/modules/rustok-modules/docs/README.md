@@ -444,6 +444,23 @@ already accepted requests, scheduled work and other targets remain
 separate evidence requirements. The tool is never called by the
 serving host and emits a policy observation, not a complete fence receipt.
 
+Migration 000301 adds a drain/plan-bound permanent storage principal
+registry and append-only retirement facts. Registration is a trusted offline
+declaration, not provider admission. The identity commitment must hash a
+canonical provider/issuer/immutable subject tuple, independent of target,
+purpose, mutable name and policy; the authenticated external manifest
+retains that tuple and encoding. SQL reserves UUID and identity digest
+globally and cannot reclassify a registered legacy identity or erase its
+retirement. Commands serialize on the existing cutover row and accept exact
+replay only. Read the joined current record rather than treating an old
+registration receipt as active authority. The registry does not authenticate
+the external identity commitment, establish a complete census or issue or
+revoke provider credentials. Credential issuance admission, authenticated
+manifest ingestion and independent effective permission verification remain
+open. Existing 000242 attestations are not upgraded into registry facts.
+No serving path or FROZEN transition is enabled. SQLite regression source
+authored, not executed.
+
 The generation owner additionally exposes an explicit separated-client
 composition: legacy reads and staging use the first client, while
 generation publication, copy-target verification, reads and GC use the

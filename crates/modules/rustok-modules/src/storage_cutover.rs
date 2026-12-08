@@ -1,5 +1,10 @@
 //! Owner-only authority for the first, database-side CAS cutover boundary.
 //! Neither this state nor a zero outstanding count proves external quiescence.
+mod principal_registry;
+pub use principal_registry::{StoragePrincipalPurpose, StoragePrincipalRegistration,
+    StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
+    StoragePrincipalRecord};
+
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
 use std::sync::{Arc, OnceLock};

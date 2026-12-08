@@ -1950,7 +1950,9 @@ backend preflight.
   [AWS S3 operator tool](../../crates/utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
   supports actual reviewed bucket policy application, conservative preconditions,
   immutable generation-writer RoleId denial and trust-policy readback;
-  it does not certify target coverage or privileged
+  Migration 000301 adds permanent drain/plan-bound principal identity and local
+  retirement records. These do not authenticate the manifest, issue credentials
+  or revoke provider access. The AWS tool does not certify target coverage or privileged
   administrator/role isolation. Generation maintenance has separate
   legacy/staging and generation clients without fallback. Non-AWS providers
   and production integration remain open. The receipt is not a provider

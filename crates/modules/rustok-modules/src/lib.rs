@@ -278,7 +278,9 @@ pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverSer
     LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation, LegacyCasReconciliationDisposition,
     LegacyCasReconciliationReceipt, LegacyWorkerShutdownReceipt, LegacyWorkerShutdownAttestation, LegacyWorkerShutdownSource, UnacknowledgedLegacyWorker,
     LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt, LegacyCredentialFenceAttestation,
-    LegacyCredentialFenceReceipt};
+    LegacyCredentialFenceReceipt, StoragePrincipalPurpose, StoragePrincipalRegistration,
+    StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
+    StoragePrincipalRecord};
 pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,
