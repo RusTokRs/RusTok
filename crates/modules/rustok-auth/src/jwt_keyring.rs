@@ -308,6 +308,15 @@ impl ValidatedJwtKeyring {
         self.active_algorithm
     }
 
+    pub(crate) fn verification_history(
+        &self,
+        now: i64,
+    ) -> impl Iterator<Item = (&str, JwtSigningAlgorithm, i64)> {
+        self.history.iter().filter_map(move |(kid, key)| {
+            (now < key.verify_until).then_some((kid.as_str(), key.algorithm, key.verify_until))
+        })
+    }
+
     /// Exact ID lookup; retirement remains a live clock check, never cached.
     pub(crate) fn select(
         &self,

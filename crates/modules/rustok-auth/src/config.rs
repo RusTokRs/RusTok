@@ -15,8 +15,8 @@ use crate::credentials::{
 };
 use crate::error::{AuthError, Result};
 use crate::jwt_keyring::{
-    AccessJwtKeyring, JwtSigningAlgorithm, KeyringInput, SpecialJwtKeyring, SpecialJwtKeyrings,
-    ValidatedJwtKeyrings,
+    AccessJwtKeyring, JwtPurpose, JwtSigningAlgorithm, KeyringInput, SpecialJwtKeyring,
+    SpecialJwtKeyrings, ValidatedJwtKeyrings,
 };
 
 const DEFAULT_ACCESS_EXPIRATION_SECS: u64 = 900; // 15 minutes
@@ -154,6 +154,28 @@ pub struct JwtLeaseReadiness {
     current: Arc<RwLock<VersionedJwtKeys>>,
 }
 
+/// Access signer and public-only history observed on one serving replica.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JwtAccessSigningObservation {
+    pub generation: u64,
+    pub signer: Option<JwtAccessSignerObservation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JwtAccessSignerObservation {
+    pub kid: String,
+    pub algorithm: &'static str,
+    pub verification_only: Vec<JwtAccessVerifierObservation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JwtAccessVerifierObservation {
+    pub kid: String,
+    pub algorithm: &'static str,
+    /// Exclusive Unix timestamp in seconds.
+    pub verify_until: i64,
+}
+
 impl JwtLeaseReadiness {
     /// Sample the real lease gate under a single read fence.
     pub(crate) fn operational_state(&self) -> Option<(u64, bool, bool, f64, bool)> {
@@ -173,6 +195,58 @@ impl JwtLeaseReadiness {
             remaining,
             !clock_healthy || guard.clock.faulted(),
         ))
+    }
+
+    /// Exposes identifiers only, never key material or a publication capability.
+    /// No signer is advertised if this replica cannot currently perform crypto.
+    pub fn access_signing_observation(&self) -> Result<JwtAccessSigningObservation> {
+        let guard = self.current.read().map_err(|_| keyring_runtime_error())?;
+        let generation = guard.generation;
+        let mut observation = JwtAccessSigningObservation {
+            generation,
+            signer: None,
+        };
+        let observed_at = ClockSample::now();
+        if !guard.lease_required || !guard.permits_crypto_at(observed_at) {
+            return Ok(observation);
+        }
+
+        // A live cluster generation always carries a prepared snapshot. This
+        // read must never initialize key material or acquire write authority.
+        let prepared = guard
+            .keys
+            .prepared
+            .get()
+            .ok_or_else(keyring_runtime_error)?;
+        let ring = prepared
+            .as_ref()
+            .map_err(Clone::clone)?
+            .for_purpose(JwtPurpose::Access);
+        let checked_at = ClockSample::now();
+        if !guard.permits_crypto_at(checked_at) {
+            return Ok(observation);
+        }
+        let now = checked_at
+            .utc()
+            .ok_or_else(keyring_runtime_error)?
+            .timestamp();
+        let mut verification_only: Vec<_> = ring
+            .verification_history(now)
+            .map(
+                |(kid, algorithm, verify_until)| JwtAccessVerifierObservation {
+                    kid: kid.to_owned(),
+                    algorithm: algorithm.as_str(),
+                    verify_until,
+                },
+            )
+            .collect();
+        verification_only.sort_unstable_by(|a, b| a.kid.cmp(&b.kid));
+        observation.signer = Some(JwtAccessSignerObservation {
+            kid: ring.active_kid().to_owned(),
+            algorithm: ring.signing_algorithm().as_str(),
+            verification_only,
+        });
+        Ok(observation)
     }
 
     pub fn is_ready(&self) -> bool {
@@ -979,6 +1053,61 @@ mod tests {
         pair: &RsaKeyPairFixture,
     ) -> Vec<u8> {
         serde_json::to_vec(&fixture.document_with_access(generation, kid, pair, None)).unwrap()
+    }
+
+    #[test]
+    fn operator_access_signer_snapshot_discloses_only_leased_access_metadata() {
+        let fixture = JwtKeyringFixture::generate().unwrap();
+        let other = RsaKeyPairFixture::generate().unwrap();
+        let expired = RsaKeyPairFixture::generate().unwrap();
+        let mut document = fixture.document(1);
+        document["access"] = crate::jwt_keyring::es256_test_access("access-ec");
+        let now = chrono::Utc::now().timestamp();
+        document["access"]["keyring"]["verification_keys"] = serde_json::json!([
+            { "kid": "rs-live", "material": other.public_pem(), "verify_until": now + 3600 },
+            { "kid": "rs-expired", "material": expired.public_pem(), "verify_until": now - 1 },
+        ]);
+        let (_, config) = build_auth_config_from_document(
+            secret(),
+            900,
+            Default::default(),
+            document.to_string().as_bytes(),
+        )
+        .unwrap();
+        let (_, publisher) = config.into_cluster_jwt(1).unwrap();
+        let view = publisher.lease_readiness().unwrap();
+        assert_eq!(
+            view.access_signing_observation().unwrap(),
+            JwtAccessSigningObservation {
+                generation: 1,
+                signer: None,
+            }
+        );
+
+        let authority = Arc::new(ClockGuard::new());
+        let lease = LeaseDeadline::new(
+            ClockSample::now(),
+            Duration::from_secs(10),
+            authority.clone(),
+        )
+        .unwrap();
+        assert!(publisher.install_lease(1, lease).unwrap());
+        let observed = view.access_signing_observation().unwrap();
+        assert_eq!(observed.generation, 1);
+        assert_eq!(
+            observed.signer.unwrap(),
+            JwtAccessSignerObservation {
+                kid: "access-ec".into(),
+                algorithm: "ES256",
+                verification_only: vec![JwtAccessVerifierObservation {
+                    kid: "rs-live".into(),
+                    algorithm: "RS256",
+                    verify_until: now + 3600,
+                }],
+            }
+        );
+        authority.trip();
+        assert!(view.access_signing_observation().unwrap().signer.is_none());
     }
 
     #[test]

@@ -7,7 +7,8 @@ use crate::services::settings_service::{SettingsError, SettingsService};
 use rustok_api::{HostAuthority, Permission, graphql::GraphQLError, has_effective_permission};
 
 use super::types::{
-    EventDeliveryConfigurationPayload, IggyConnectorConfigurationPayload, PlatformSettingsPayload,
+    AccessJwtSigningStatus, EventDeliveryConfigurationPayload, IggyConnectorConfigurationPayload,
+    PlatformSettingsPayload,
 };
 use super::{require_host_authority, require_tenant_settings_scope};
 
@@ -40,6 +41,23 @@ pub struct SettingsQuery;
 
 #[Object]
 impl SettingsQuery {
+    /// Host-global read-only key status. This is not a switch receipt or a
+    /// claim about other replicas; no secret source is accessed.
+    async fn access_jwt_signing_status(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Option<AccessJwtSigningStatus>> {
+        require_host_authority(ctx, HostAuthority::Read)?;
+        let runtime = ctx.data::<ServerRuntimeContext>()?;
+        let Some(view) = runtime.shared_get::<rustok_auth::JwtLeaseReadiness>() else {
+            return Ok(None);
+        };
+        let observation = view.access_signing_observation().map_err(|error| {
+            graphql_settings_internal_error("Unable to read access JWT signing status", error)
+        })?;
+        Ok(Some(observation.into()))
+    }
+
     async fn iggy_connector_configuration(
         &self,
         ctx: &Context<'_>,
@@ -159,6 +177,72 @@ impl SettingsQuery {
 mod tests {
     use super::{graphql_settings_internal_error, map_platform_settings_error};
     use crate::services::settings_service::SettingsError;
+
+    #[tokio::test]
+    async fn access_signing_status_requires_host_read_and_does_not_infer_a_signer() {
+        use super::{AuthContext, Permission, ServerRuntimeContext, SettingsQuery};
+        use async_graphql::{EmptyMutation, EmptySubscription, Schema, Value};
+        use rustok_api::HostAuthorityContext;
+        use uuid::Uuid;
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let runtime = ServerRuntimeContext::new(db, Default::default());
+        let tenant_role = AuthContext {
+            user_id: Uuid::new_v4(),
+            tenant_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            permissions: vec![Permission::SETTINGS_READ, Permission::SETTINGS_MANAGE],
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        };
+        let schema = Schema::build(SettingsQuery, EmptyMutation, EmptySubscription)
+            .data(tenant_role)
+            .data(runtime.clone())
+            .finish();
+        let query = "{ accessJwtSigningStatus { generation signer { kid algorithm verificationOnly { kid algorithm verifyUntil } } } }";
+        let denied = schema.execute(query).await;
+        assert_eq!(denied.errors.len(), 1);
+        assert_eq!(
+            denied.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|ext| ext.get("code")),
+            Some(&Value::String("PERMISSION_DENIED".into())),
+        );
+
+        let authority = HostAuthorityContext::read(Uuid::new_v4());
+        let absent =
+            crate::host_authority::with_host_authority_scope(authority, schema.execute(query))
+                .await;
+        assert!(absent.errors.is_empty(), "{:?}", absent.errors);
+        assert_eq!(
+            absent.data.into_json().unwrap(),
+            serde_json::json!({ "accessJwtSigningStatus": null })
+        );
+
+        let fixture = rustok_test_utils::jwt::JwtKeyringFixture::generate().unwrap();
+        let (_, auth) = rustok_auth::build_auth_config_from_document(
+            "test-only-independently-provisioned-auth-root".into(),
+            900,
+            Default::default(),
+            fixture.document(1).to_string().as_bytes(),
+        )
+        .unwrap();
+        let (_, publisher) = auth.into_cluster_jwt(1).unwrap();
+        runtime.shared_insert(publisher.lease_readiness().unwrap());
+
+        let unleased =
+            crate::host_authority::with_host_authority_scope(authority, schema.execute(query))
+                .await;
+        assert!(unleased.errors.is_empty(), "{:?}", unleased.errors);
+        assert_eq!(
+            unleased.data.into_json().unwrap(),
+            serde_json::json!({
+                "accessJwtSigningStatus": { "generation": "1", "signer": null }
+            })
+        );
+    }
 
     #[test]
     fn invalid_settings_category_is_bad_user_input_without_echoing_input() {

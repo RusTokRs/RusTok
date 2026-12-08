@@ -547,6 +547,21 @@ when its contents change. Never reuse an ID or key material: durable admission e
 continuity, purpose separation and terminal removal. The root MAC secret and issuer/audience/TTL/password policy are not
 rotated here.
 
+### Operator access signing status
+
+The host-only GraphQL query `accessJwtSigningStatus` reports the answering
+replica's generation and its leased signer (`kid`, `algorithm`) plus unexpired
+verification-only keys (`kid`, `algorithm`, `verifyUntil`). The generation
+and exclusive Unix-second cutoffs are decimal strings, so large values are
+lossless. A missing runtime reports null; an enrolled replica with no usable
+lease reports its generation with a null signer. Only explicit host read
+authority is accepted, not a tenant's settings permissions.
+
+No key material, fingerprint, configuration path or write capability is
+returned. This is a replica observation, not proof of cluster convergence or
+a receipt for switching. Verification-only entries are not signing candidates.
+The deployment source remains the only writer of complete key generations.
+
 ### Durable generation admission
 
 The Auth-owned fence migration inventory is shared by application schema
