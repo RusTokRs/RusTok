@@ -90,6 +90,17 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         } else {
             host
         };
+    let host = match ctx
+        .shared_get::<Arc<super::event_transport_factory::EventRuntime>>()
+        .and_then(|runtime| runtime.outbox_queue_observer(ctx.db()))
+    {
+        Some(observer) => {
+            host.with_shared_value(rustok_api::SharedOutboxTenantDiagnostics(Arc::new(
+                super::event_delivery_control_adapter::ServerOutboxTenantDiagnostics(observer),
+            )))
+        }
+        None => host,
+    };
     // Native FFA admin adapters reuse the same RBAC role writer and module
     // availability provider as GraphQL; no parallel mutation authority is created.
     let host = if extensions

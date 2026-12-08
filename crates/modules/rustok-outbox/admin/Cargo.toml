@@ -21,9 +21,6 @@ ssr = [
   "rustok-auth-ui/ssr",
   "rustok-api/server",
   "dep:leptos_axum",
-  "dep:rustok-core",
-  "dep:rustok-outbox",
-  "dep:sea-orm",
 ]
 
 [dependencies]
@@ -34,16 +31,12 @@ rustok-auth-ui.workspace = true
 rustok-api = { workspace = true, default-features = false }
 
 rustok-ui-i18n.workspace = true
-rustok-core = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
-sea-orm = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 uuid.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true

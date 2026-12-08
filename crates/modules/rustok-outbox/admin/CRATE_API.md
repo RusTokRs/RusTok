@@ -5,7 +5,9 @@
 - Integrates with `rustok-ui-core` and `rustok-ui-i18n` for styling, layout, and localization.
 
 ## Domain Collaborations
-- Collaborates with `rustok-outbox` to display event relay states and counters.
+- Reads relay diagnostics through `rustok-api::SharedOutboxTenantDiagnostics`
+  injected by the server, after checking the authenticated tenant and
+  `logs:read`. It does not import the delivery runtime or query its tables.
 - Collaborates with `apps/admin` as a registered admin module extension.
 
 ## Public surface

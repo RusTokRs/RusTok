@@ -93,7 +93,8 @@ pub use digest::{
 };
 pub use event_delivery::{
     EventDeliveryConfigurationSnapshot, EventDeliveryControl, EventDeliveryControlError,
-    EventDeliveryUpdateOutcome, SharedEventDeliveryControl,
+    EventDeliveryUpdateOutcome, OutboxTenantDiagnostics, OutboxTenantDiagnosticsSnapshot,
+    SharedEventDeliveryControl, SharedOutboxTenantDiagnostics,
 };
 pub use locale::{
     LocaleTypeError, PLATFORM_FALLBACK_LOCALE, RuntimeLocale, StoredLocale, TenantLocale,

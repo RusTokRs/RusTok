@@ -16,8 +16,8 @@ pub use consumers::OutboxConsumer;
 pub use entity::{Entity as SysEvents, Model as SysEvent};
 pub use migration::SysEventsMigration;
 pub use observation::{
-    OutboxQueueCounts, OutboxQueueSnapshot, oldest_pending_event_at, outbox_queue_counts,
-    outbox_queue_snapshot,
+    OutboxQueueCounts, OutboxQueueSnapshot, TenantOutboxCounters, oldest_pending_event_at,
+    outbox_queue_counts, outbox_queue_snapshot, tenant_outbox_counters,
 };
 pub use rustok_core::events::TransactionalEventBus;
 pub use transactional::OutboxEventWriter;

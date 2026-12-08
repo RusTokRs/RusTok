@@ -73,3 +73,36 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
         })
     }
 }
+
+/// Binds the admin read port to the Outbox observer admitted by Events.
+pub(super) struct ServerOutboxTenantDiagnostics(pub rustok_events_module::OutboxQueueObserver);
+
+#[async_trait]
+impl rustok_api::OutboxTenantDiagnostics for ServerOutboxTenantDiagnostics {
+    async fn snapshot(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<rustok_api::OutboxTenantDiagnosticsSnapshot, rustok_api::PortError> {
+        use rustok_core::{HealthStatus, RusToKModule};
+
+        let counters = self.0.tenant_counters(tenant_id).await.map_err(|error| {
+            tracing::warn!(%error, "Outbox tenant diagnostics query failed");
+            rustok_api::PortError::unavailable(
+                "outbox_diagnostics_unavailable",
+                "Outbox diagnostics are unavailable",
+            )
+        })?;
+        let health = match rustok_outbox::OutboxModule.health().await {
+            HealthStatus::Healthy => "healthy",
+            HealthStatus::Degraded => "degraded",
+            HealthStatus::Unhealthy => "unhealthy",
+        };
+        Ok(rustok_api::OutboxTenantDiagnosticsSnapshot {
+            health,
+            pending: counters.pending,
+            dispatched: counters.dispatched,
+            failed: counters.failed,
+            max_retry_count: counters.max_retry_count,
+        })
+    }
+}

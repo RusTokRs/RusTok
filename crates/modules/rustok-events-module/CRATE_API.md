@@ -28,7 +28,9 @@ for an admitted Outbox publisher. This also covers a previously saved
 Outbox-to-Iggy route during a controlled drain. The standalone Iggy journal
 and in-memory transports do not expose this observer. A scrape reads the
 full snapshot, the admin status reads only pending and failed counts, and
-readiness reads only the oldest pending timestamp.
+readiness reads only the oldest pending timestamp. The tenant operator view
+uses `tenant_counters(tenant_id)`; the server exposes it to the native admin
+through the read-only `rustok-api` diagnostics port after tenant authorization.
 
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.

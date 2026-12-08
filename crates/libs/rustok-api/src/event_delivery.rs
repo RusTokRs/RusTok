@@ -52,3 +52,25 @@ impl std::fmt::Debug for SharedEventDeliveryControl {
         f.debug_struct("SharedEventDeliveryControl").finish()
     }
 }
+
+/// Tenant-scoped diagnostics from the admitted Outbox backend, not a publisher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutboxTenantDiagnosticsSnapshot {
+    pub health: &'static str,
+    pub pending: u64,
+    pub dispatched: u64,
+    pub failed: u64,
+    pub max_retry_count: u64,
+}
+
+#[async_trait]
+pub trait OutboxTenantDiagnostics: Send + Sync {
+    /// The caller must authorize the tenant before reading its diagnostics.
+    async fn snapshot(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<OutboxTenantDiagnosticsSnapshot, crate::PortError>;
+}
+
+#[derive(Clone)]
+pub struct SharedOutboxTenantDiagnostics(pub Arc<dyn OutboxTenantDiagnostics>);

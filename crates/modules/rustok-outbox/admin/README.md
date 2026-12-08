@@ -22,9 +22,10 @@ Leptos admin UI package for the `rustok-outbox` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/outbox`.
-- Reads tenant-scoped outbox relay counters only when the host-selected Events
-  writer uses Outbox. With Iggy, the page reports that Outbox is inactive
-  without querying its tables.
+- Requests tenant-scoped counters through a read-only API capability provided
+  by the server when Events admits Outbox. This UI package has no database
+  driver or relay runtime dependency. Without that capability, diagnostics
+  are unavailable; the UI does not open a queue or fall back to SQL.
 
 ## Documentation
 

@@ -55,8 +55,9 @@ and joins them before closing their shared connector.
    come from the admitted Events writer and are absent for Iggy. Readiness
    validates the Iggy journal and broker route against the admitted runtime.
    The Outbox dead-letter list and replay API return `404 outbox_inactive`
-   when Events is not using Outbox. The native Outbox page reports that
-   Outbox is inactive without querying its tables.
+   when Events is not using Outbox. The native Outbox page consumes a
+   tenant-scoped read port that the server provides only when Events admits
+   Outbox. The UI package does not query Outbox tables.
 
 The connector accepts a resolver and key for the password. It resolves the
 password inside the server process.

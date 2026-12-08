@@ -14,7 +14,9 @@ pub use module::EventsModule;
 #[cfg(feature = "outbox-publisher")]
 mod observation;
 #[cfg(feature = "outbox-publisher")]
-pub use observation::{OutboxQueueCounts, OutboxQueueObserver, OutboxQueueSnapshot};
+pub use observation::{
+    OutboxQueueCounts, OutboxQueueObserver, OutboxQueueSnapshot, TenantOutboxCounters,
+};
 
 #[cfg(any(feature = "outbox-publisher", feature = "iggy-publisher"))]
 mod publisher;
