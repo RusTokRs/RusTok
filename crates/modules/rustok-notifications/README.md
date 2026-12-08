@@ -270,8 +270,12 @@ The count reflects stored owner state. Current recipient privacy or source chang
 affect it after exact or scheduled reconciliation archives unavailable rows. The
 service invokes no recipient-policy, source, target, or delivery owner, mutates no
 notification timestamps or delivery attempts, and exposes no notification or target
-identity. SQLite evidence is `tests/inbox_count_sqlite.rs`. The exact count is exposed through
-the authenticated native and GraphQL storefront read planes and the manifest-mounted unread badge.
+identity. SQLite evidence is `tests/inbox_count_sqlite.rs`. This is an internal stored-state
+count, not a recipient-visible aggregate. The authenticated native and GraphQL storefront read
+planes and the manifest-mounted unread badge instead use the shared open-time privacy and
+source authorization pipeline over every unread row, in bounded raw batches. Denied rows
+do not contribute; dependency failures or the capped five-second request deadline fail
+closed without a partial count. No reconciliation or delivery mutation is performed.
 
 ### 7. Bounded mark-all-read
 

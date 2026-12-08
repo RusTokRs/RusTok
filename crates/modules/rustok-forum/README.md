@@ -554,8 +554,8 @@ wrappers. Each one has an owner decision or a follow-up task in
   reply Read; the shared provider gate covers fanout, mention delivery and inbox
   target authorization. A retained role or unrelated permission cannot replace
   a revoked Forum grant. The public-only profile retains its anonymous admission.
-  Notifications-owned stored unread/group counts are still a separate privacy gap;
-  current target authorization does not make those aggregate values visibility-filtered.
+  The Notifications storefront unread badge now counts only currently authorized rows
+  through both native and GraphQL. Group summary counts and raw cursor metadata remain open.
 - Reply notification audience pagination advances over raw subscription rows even when
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is

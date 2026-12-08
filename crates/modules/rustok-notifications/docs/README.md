@@ -239,7 +239,9 @@ later operation fails.
 non-nil tenant and recipient. Tenant, recipient, and state filters precede
 aggregation, and the query reuses `idx_notifications_inbox`. Missing or foreign
 scopes return zero. The count reflects stored state and converges after
-reconciliation archives unavailable rows.
+reconciliation archives unavailable rows. This raw count is internal only. Both native and
+GraphQL storefront unread badges use the same live-authorized scan via the storefront port;
+all raw batches must complete within the request deadline or no count is returned.
 
 ### Bounded inbox reconciliation
 

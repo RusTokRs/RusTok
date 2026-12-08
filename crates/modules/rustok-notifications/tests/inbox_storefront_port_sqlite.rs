@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -39,6 +39,26 @@ const GROUP_B: &str = "g1:test-source:00000000-0000-0000-0000-000000000002";
 #[derive(Clone)]
 struct AllowPolicy;
 
+#[derive(Clone)]
+struct RevocablePolicy {
+    revoked: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl NotificationRecipientPolicy for RevocablePolicy {
+    async fn evaluate(
+        &self,
+        request: NotificationRecipientPolicyRequest,
+    ) -> Result<NotificationRecipientPolicyDecision, NotificationRecipientPolicyError> {
+        if self.revoked.load(Ordering::SeqCst) && request.target.id == Uuid::from_u128(901) {
+            return Ok(NotificationRecipientPolicyDecision::Suppress {
+                reason: rustok_notifications::NotificationRecipientSuppression::Blocked,
+            });
+        }
+        Ok(NotificationRecipientPolicyDecision::Allow)
+    }
+}
+
 #[async_trait]
 impl NotificationRecipientPolicy for AllowPolicy {
     async fn evaluate(
@@ -51,6 +71,30 @@ impl NotificationRecipientPolicy for AllowPolicy {
 
 #[derive(Clone)]
 struct AllowSource;
+
+#[derive(Clone)]
+struct RevocableSource {
+    revoked: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl NotificationSourceProvider for RevocableSource {
+    fn slug(&self) -> NotificationSourceSlug { AllowSource.slug() }
+    fn display_name(&self) -> &'static str { AllowSource.display_name() }
+    fn supported_types(&self) -> Vec<NotificationTypeKey> { AllowSource.supported_types() }
+    async fn describe_event(&self, request: DescribeNotificationRequest) -> NotificationProviderResult<Option<NotificationSemanticDescriptor>> {
+        AllowSource.describe_event(request).await
+    }
+    async fn resolve_audience(&self, request: ResolveNotificationAudienceRequest) -> NotificationProviderResult<NotificationAudiencePage> {
+        AllowSource.resolve_audience(request).await
+    }
+    async fn authorize_target_open(&self, request: AuthorizeNotificationTargetRequest) -> NotificationProviderResult<NotificationOpenAuthorization> {
+        if self.revoked.load(Ordering::SeqCst) && request.target.id == Uuid::from_u128(902) {
+            return Ok(NotificationOpenAuthorization::Unavailable);
+        }
+        AllowSource.authorize_target_open(request).await
+    }
+}
 
 #[async_trait]
 impl NotificationSourceProvider for AllowSource {
@@ -364,6 +408,54 @@ async fn storefront_reads_derive_exact_scope_and_delegate_authorized_owners() {
         }
     }
 
+    assert_eq!(delivery_count(&db, tenant_id).await, 0);
+}
+
+#[tokio::test]
+async fn storefront_unread_count_rechecks_every_row_after_access_revocation() {
+    let db = setup().await;
+    let tenant_id = Uuid::from_u128(900);
+    let recipient_id = Uuid::from_u128(910);
+    insert_tenant(&db, tenant_id).await;
+    insert_user(&db, tenant_id, recipient_id).await;
+
+    // The first complete raw page becomes invisible after privacy is revoked.
+    // The count must still reach a later visible unread row.
+    for index in 0..64u128 {
+        seed_notification(
+            &db, Uuid::from_u128(1000 + index), tenant_id, recipient_id,
+            GROUP_A, Uuid::from_u128(901), NotificationState::Unread,
+            fixed_time() + ChronoDuration::seconds(3),
+        ).await;
+    }
+    for (id, target, state, seconds) in [
+        (1100, 902, NotificationState::Unread, 2),
+        (1101, 903, NotificationState::Unread, 1),
+        (1102, 903, NotificationState::Read, 0),
+    ] {
+        seed_notification(
+            &db, Uuid::from_u128(id), tenant_id, recipient_id, GROUP_A,
+            Uuid::from_u128(target), state, fixed_time() + ChronoDuration::seconds(seconds),
+        ).await;
+    }
+
+    let privacy_revoked = Arc::new(AtomicBool::new(false));
+    let source_revoked = Arc::new(AtomicBool::new(false));
+    let mut registry = NotificationSourceRegistry::default();
+    registry.register(RevocableSource { revoked: source_revoked.clone() }).unwrap();
+    let service = NotificationInboxStorefrontService::new(
+        db.clone(), Arc::new(registry),
+        Arc::new(RevocablePolicy { revoked: privacy_revoked.clone() }),
+    );
+    let context = read_context(tenant_id, recipient_id);
+    assert_eq!(service.unread_count(context.clone()).await.unwrap().unread_count, 66);
+    privacy_revoked.store(true, Ordering::SeqCst);
+    assert_eq!(service.unread_count(context.clone()).await.unwrap().unread_count, 2);
+    source_revoked.store(true, Ordering::SeqCst);
+    assert_eq!(service.unread_count(context).await.unwrap().unread_count, 1);
+    // Current authorization is a read, not reconciliation or delivery.
+    assert_eq!(load_notification(&db, Uuid::from_u128(1000)).await.state, NotificationState::Unread);
+    assert_eq!(load_notification(&db, Uuid::from_u128(1100)).await.state, NotificationState::Unread);
     assert_eq!(delivery_count(&db, tenant_id).await, 0);
 }
 

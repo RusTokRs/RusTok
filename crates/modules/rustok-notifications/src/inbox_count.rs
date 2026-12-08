@@ -17,7 +17,9 @@ pub struct NotificationInboxUnreadCount {
     pub unread_count: u64,
 }
 
-/// Counts exact-recipient inbox rows whose owner state is unread.
+/// Counts exact-recipient inbox rows whose owner state is unread for internal maintenance.
+/// This is not a visibility-authorized storefront total; never expose it to a recipient.
+/// The native and GraphQL storefront port uses the live open-time authorization scan.
 ///
 /// The owner query is scoped by tenant and recipient before applying the unread-state filter.
 /// Missing, cross-tenant, and empty recipient scopes all return zero, so this read does not expose

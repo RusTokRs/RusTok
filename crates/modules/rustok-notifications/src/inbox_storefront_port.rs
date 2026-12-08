@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::{NotificationSourceRegistry, NotificationTargetRoute};
 use async_trait::async_trait;
@@ -13,10 +13,7 @@ use crate::inbox::{
     NotificationInboxOpenDecision, NotificationInboxOpenRequest, NotificationInboxOpenService,
     NotificationInboxPage,
 };
-use crate::inbox_count::{
-    NotificationInboxUnreadCount, NotificationInboxUnreadCountRequest,
-    NotificationInboxUnreadCountService,
-};
+use crate::inbox_count::NotificationInboxUnreadCount;
 use crate::inbox_group::{NotificationInboxGroupListRequest, NotificationInboxGroupListService};
 use crate::inbox_group_state::{
     NotificationInboxGroupStateAction, NotificationInboxGroupStatePage,
@@ -150,7 +147,6 @@ pub trait NotificationInboxStorefrontPort: Send + Sync {
 #[derive(Clone)]
 pub struct NotificationInboxStorefrontService {
     mention_email: MentionEmailConsentService,
-    unread_count: NotificationInboxUnreadCountService,
     group_summaries: NotificationInboxGroupSummaryService,
     group_items: NotificationInboxGroupListService,
     open: NotificationInboxOpenService,
@@ -165,7 +161,6 @@ impl NotificationInboxStorefrontService {
     ) -> Self {
         Self {
             mention_email: MentionEmailConsentService::new(db.clone()),
-            unread_count: NotificationInboxUnreadCountService::new(db.clone()),
             group_summaries: NotificationInboxGroupSummaryService::new(
                 db.clone(),
                 registry.clone(),
@@ -220,13 +215,20 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         context: PortContext,
     ) -> Result<NotificationInboxUnreadCount, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        self.unread_count
-            .count_unread(NotificationInboxUnreadCountRequest {
-                tenant_id: scope.tenant_id,
-                recipient_id: scope.recipient_id,
-            })
-            .await
-            .map_err(notification_error_to_port_error)
+        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        let unread_count = tokio::time::timeout(
+            deadline,
+            self.open.count_visible_unread(scope.tenant_id, scope.recipient_id),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "notifications.storefront.aggregate_deadline",
+                "notification inbox aggregate deadline exceeded",
+            )
+        })?
+        .map_err(notification_error_to_port_error)?;
+        Ok(NotificationInboxUnreadCount { unread_count })
     }
 
     async fn list_group_summaries(

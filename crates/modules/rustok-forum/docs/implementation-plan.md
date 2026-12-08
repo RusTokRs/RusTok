@@ -88,9 +88,9 @@ mention integration regressions retain unrelated permissions and exercise grant
 revocation independently of the audience role. Required checks (not executed):
 `cargo check -p rustok-forum` and `cargo test -p rustok-forum --test notification_recipient_target_open_sqlite --test notification_recipient_topic_subscription_audience_sqlite --test notification_recipient_mention_audience_sqlite`.
 
-The Notifications owner's raw stored unread count and per-group counts still need
-an explicit visibility-authorized aggregate contract; the provider gate protects
-item/open admission but cannot change those owner queries. Historical quote text
+The Notifications storefront unread-count correction now delegates native and GraphQL
+to the same visibility-authorized owner scan. Internal stored-state counts remain
+separate. Per-group counts and raw cursor metadata still need remediation. Historical quote text
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 

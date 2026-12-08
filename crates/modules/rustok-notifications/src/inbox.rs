@@ -9,6 +9,7 @@ use crate::{
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Select,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -111,6 +112,100 @@ impl NotificationInboxOpenService {
             db,
             registry,
             policy,
+        }
+    }
+
+    /// Count only unread rows admitted by the same live policy as opening an item.
+    /// No partial count or raw cursor is returned. The storefront port enforces
+    /// the request deadline around the complete scan.
+    pub(crate) async fn count_visible_unread(
+        &self,
+        tenant_id: Uuid,
+        recipient_id: Uuid,
+    ) -> NotificationResult<u64> {
+        let mut count = 0u64;
+        self.scan_authorized_rows(
+            tenant_id,
+            recipient_id,
+            notification::Entity::find()
+                .filter(notification::Column::State.eq(NotificationState::Unread)),
+            |_| {
+                count = count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                Ok(())
+            },
+        )
+        .await?;
+        Ok(count)
+    }
+
+    /// Internal bounded keyset scan. The cursor is advanced from raw rows even
+    /// when a whole batch is denied. Owner failures abort rather than returning
+    /// an incomplete aggregate. Never expose the raw scan position to callers.
+    pub(crate) async fn scan_authorized_rows(
+        &self,
+        tenant_id: Uuid,
+        recipient_id: Uuid,
+        select: Select<notification::Entity>,
+        mut accept: impl FnMut(notification::Model) -> NotificationResult<()> + Send,
+    ) -> NotificationResult<()> {
+        if tenant_id.is_nil() || recipient_id.is_nil() {
+            return Err(NotificationError::Validation(
+                "notification inbox aggregate identity must not be nil".to_string(),
+            ));
+        }
+        let select = select
+            .filter(notification::Column::TenantId.eq(tenant_id))
+            .filter(notification::Column::RecipientId.eq(recipient_id));
+        let batch_size = u64::from(MAX_NOTIFICATION_INBOX_PAGE_SIZE);
+        let mut cursor: Option<InboxCursor> = None;
+        loop {
+            let mut query = select.clone();
+            if let Some(position) = &cursor {
+                query = query.filter(
+                    Condition::any()
+                        .add(notification::Column::CreatedAt.lt(position.created_at.to_owned()))
+                        .add(
+                            Condition::all()
+                                .add(notification::Column::CreatedAt.eq(position.created_at.to_owned()))
+                                .add(notification::Column::Id.lt(position.id)),
+                        ),
+                );
+            }
+            let rows = query
+                .order_by_desc(notification::Column::CreatedAt)
+                .order_by_desc(notification::Column::Id)
+                .limit(batch_size)
+                .all(&self.db)
+                .await?;
+            let Some(last) = rows.last() else {
+                return Ok(());
+            };
+            let next = InboxCursor {
+                created_at: last.created_at.to_owned(),
+                id: last.id,
+            };
+            if cursor.as_ref().is_some_and(|previous| {
+                (&next.created_at, next.id) >= (&previous.created_at, previous.id)
+            }) {
+                return Err(NotificationError::CursorDidNotAdvance);
+            }
+            let complete = rows.len() < batch_size as usize;
+            for stored in rows {
+                let decision = self
+                    .authorize_open(NotificationInboxOpenRequest {
+                        tenant_id,
+                        recipient_id,
+                        notification_id: stored.id,
+                    })
+                    .await?;
+                if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
+                    accept(stored)?;
+                }
+            }
+            if complete {
+                return Ok(());
+            }
+            cursor = Some(next);
         }
     }
 

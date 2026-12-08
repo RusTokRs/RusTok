@@ -13,6 +13,19 @@ degraded behavior, mandatory recipient privacy, tenant capability enforcement,
 and module-owned UI packages while inbox and delivery products are implemented
 incrementally.
 
+## Storefront unread-count privacy remediation — 2026-12-08
+
+**Status: source-ready, verification pending.** Preserve the internal FORUM-20X
+stored-state query for owner maintenance. It is not a user-visible aggregate.
+Native and GraphQL unread counts both delegate to the composed storefront port,
+which reuses the current recipient privacy and source target-open checks for
+all unread rows in bounded keyset batches. A suppressed batch cannot end the
+scan; dependency errors and the request deadline (capped at five seconds) refuse
+partial totals. No schema or wire shape changes. Group summary counts and raw
+pagination metadata remain a separate privacy remediation. SQLite revocation
+regression authored, not executed; verify with `cargo test -p rustok-notifications
+--test inbox_storefront_port_sqlite` and `cargo check -p rustok-notifications`.
+
 ## Current state
 
 Forum publishes live neutral providers for `forum.topic.created` and

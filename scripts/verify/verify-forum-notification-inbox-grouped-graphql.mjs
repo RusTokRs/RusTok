@@ -147,6 +147,7 @@ for (const marker of [
   "in_process_notification_inbox_storefront_port(",
   "inputs.db_clone()",
   "async fn notification_inbox_unread_count",
+  '.unread_count(scope.port_context("unread-count"))',
   "async fn notification_inbox_group_summaries",
   "async fn notification_inbox_group_items",
   "let scope = authenticated_scope(ctx)?;",
