@@ -1923,7 +1923,7 @@ async fn resolve_quote_content_native(
         HostRuntimeContext, OptionalAuthContext, Permission, RequestContext, TenantContext,
         has_any_effective_permission, normalize_locale_tag,
     };
-    use rustok_core::SecurityContext;
+    use rustok_core::security_context_from_access_token;
     use rustok_forum::{
         ForumContentTarget, ForumQuoteContentReadService, ForumTopicReadOperation,
         ForumTopicReadTransport, SharedForumAudienceFactsPort, topic_read_audience_port_context,
@@ -1935,6 +1935,11 @@ async fn resolve_quote_content_native(
         .map_err(ServerFnError::new)?;
     if tenant.id.is_nil() {
         return Err(ServerFnError::new("Invalid Forum tenant"));
+    }
+    match rustok_api::is_tenant_module_enabled(&runtime.db_clone(), tenant.id, "forum").await {
+        Ok(true) => {}
+        Ok(false) => return Err(ServerFnError::new("Module 'forum' is not enabled for this tenant")),
+        Err(error) => return Err(server_error(rustok_forum::ForumError::Database(error))),
     }
     let auth = leptos_axum::extract::<OptionalAuthContext>()
         .await
@@ -1998,7 +2003,7 @@ async fn resolve_quote_content_native(
         service
             .resolve_authenticated_owner_visible(
                 tenant.id,
-                SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
+                security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
                 context,
                 target,
                 revision_id,
@@ -2022,7 +2027,7 @@ async fn resolve_quote_content_native(
         service
             .resolve_authenticated_storefront_visible(
                 tenant.id,
-                SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
+                security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
                 context,
                 target,
                 revision_id,

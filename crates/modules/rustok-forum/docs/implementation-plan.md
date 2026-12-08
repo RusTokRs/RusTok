@@ -78,6 +78,15 @@ mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
 
+Transport review: Native quote reads enforce tenant-module enablement, and
+GraphQL/Native preserve the grant-aware security principal as REST does.
+GraphQL locale validation preserves the typed Forum error. REST OpenAPI
+documents channel/module denial and internal failure. Existing Leptos full-reply
+quoting uses its rendered effective locale and verifies the exact snapshot before
+pinning; closed/switched/submitted editors reject delayed completions.
+Added pure storefront regressions and OpenAPI route coverage; runtime verification
+remains pending. No new UI or API is introduced.
+
 SQLite insert guards now prevent REPLACE from rewriting snapshots, mappings,
 admission records or their journal evidence when recursive triggers are off.
 Repeated approval skips existing admission rows; their original proof remains
@@ -115,8 +124,8 @@ content-revision copying of user/audience mentions and quote links, and unchange
 mention-event counts. The GraphQL SDL test checks both quote-content fields.
 The Next.js QuoteTooltip now consumes the public GraphQL resolver and falls back to
 text-only when the exact snapshot is unavailable or does not contain the captured
-selection. The Leptos storefront exposes the same resolver API but has no quote-selection
-UI yet. The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
+selection. The Leptos full-reply quote button now uses the same exact resolver; there is no
+separate text-selection tooltip. The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
 Native adapter authorization tests remain open. The SQLite lifecycle regression covers
 archived-topic owner access versus an ordinary reader. Compilation and tests were not run.
 

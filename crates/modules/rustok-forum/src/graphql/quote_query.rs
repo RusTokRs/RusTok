@@ -3,7 +3,7 @@ use rustok_api::{
     AuthContext, Permission, RequestContext, TenantContext, graphql::require_module_enabled,
     normalize_locale_tag,
 };
-use rustok_core::SecurityContext;
+use rustok_core::security_context_from_access_token;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -67,7 +67,7 @@ impl ForumQuoteContentQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
         let locale = normalize_locale_tag(&locale)
-            .ok_or_else(|| async_graphql::Error::new("Invalid quote content locale"))?;
+            .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
         let target = content_target(target_kind, target_id);
         let runtime = super::forum_graphql_runtime(ctx);
         let service = runtime.quote_content_read_service(db.clone());
@@ -85,7 +85,7 @@ impl ForumQuoteContentQuery {
             service
                 .resolve_authenticated_storefront_visible(
                     tenant_id,
-                    SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
+                    security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
                     context,
                     target,
                     revision_id,
@@ -143,7 +143,7 @@ impl ForumQuoteContentQuery {
             }
         };
         let locale = normalize_locale_tag(&locale)
-            .ok_or_else(|| async_graphql::Error::new("Invalid quote content locale"))?;
+            .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
         let request = ctx.data_opt::<RequestContext>();
         let context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
@@ -157,7 +157,7 @@ impl ForumQuoteContentQuery {
             .quote_content_read_service(db.clone())
             .resolve_authenticated_owner_visible(
                 tenant_id,
-                SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions),
+                security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
                 context,
                 target,
                 revision_id,

@@ -1,5 +1,6 @@
 use crate::model::{
     CreateStorefrontForumReplyDraft, CreateStorefrontForumTopicDraft, StorefrontForumComposerQuote,
+    StorefrontForumQuoteContent,
 };
 use rustok_ui_core::css_hex_accent_class;
 use uuid::Uuid;
@@ -235,6 +236,30 @@ pub fn forum_storefront_quote_revision(revision_id: Option<i64>) -> Option<i64> 
     revision_id.filter(|value| *value > 0)
 }
 
+/// The existing full-reply quote button may pin only the snapshot matching
+/// the rendered text, effective locale and exact relation identity.
+pub(crate) fn verified_reply_quote_revision(
+    target_id: &str,
+    locale: &str,
+    revision_id: i64,
+    rendered_text: &str,
+    snapshot: &StorefrontForumQuoteContent,
+) -> Option<i64> {
+    let locale = rustok_api::normalize_locale_tag(locale)?;
+    let snapshot_locale = rustok_api::normalize_locale_tag(&snapshot.locale)?;
+    if snapshot.target_kind == "reply"
+        && snapshot.target_id == target_id
+        && snapshot.revision_id == revision_id
+        && snapshot_locale == locale
+        && !rendered_text.trim().is_empty()
+        && rendered_text.split_whitespace().eq(snapshot.content_plain_text.split_whitespace())
+    {
+        forum_storefront_quote_revision(Some(revision_id))
+    } else {
+        None
+    }
+}
+
 /// Reason codes the storefront report action may send. These match the
 /// Moderation owner vocabulary; unknown values fail closed in the Forum report
 /// service instead of being rewritten here.
@@ -394,6 +419,7 @@ pub struct ComposerState {
     pub is_submitting: bool,
     pub error: Option<String>,
     drafts: std::collections::HashMap<ComposerTarget, ComposerDraft>,
+    editor_generation: u64,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -415,6 +441,37 @@ pub(crate) enum ComposerSubmission {
 }
 
 impl ComposerState {
+    fn invalidate_quote_lookups(&mut self) {
+        self.editor_generation = self.editor_generation.wrapping_add(1);
+    }
+
+    /// Bind the lookup to the current editor before awaiting transport.
+    pub(crate) fn begin_reply_quote(
+        &mut self,
+        topic_id: String,
+        topic_title: String,
+    ) -> Option<u64> {
+        if self.is_submitting {
+            return None;
+        }
+        if !self.is_open {
+            self.open_reply(topic_id, topic_title, None);
+        }
+        Some(self.editor_generation)
+    }
+
+    /// A closed, switched, reset or submitted editor cannot consume an old quote.
+    pub(crate) fn finish_reply_quote(
+        &mut self,
+        generation: u64,
+        quote: ComposerQuote,
+        text: String,
+    ) {
+        if self.is_open && !self.is_submitting && self.editor_generation == generation {
+            self.append_quote(quote, Some(text));
+        }
+    }
+
     fn target(&self) -> ComposerTarget {
         match self.mode {
             ComposerMode::Reply => ComposerTarget::Reply(
@@ -448,6 +505,7 @@ impl ComposerState {
         if self.is_submitting || self.category_id == category_id {
             return;
         }
+        self.invalidate_quote_lookups();
         let previous = self.target();
         self.save_draft();
         self.category_id = category_id;
@@ -483,6 +541,7 @@ impl ComposerState {
                 quotes,
             }),
         };
+        self.invalidate_quote_lookups();
         self.is_submitting = true;
         self.error = None;
         Some(submission)
@@ -502,6 +561,7 @@ impl ComposerState {
         if self.is_submitting {
             return;
         }
+        self.invalidate_quote_lookups();
         self.save_draft();
         self.mode = ComposerMode::Reply;
         self.category_id = None;
@@ -517,6 +577,7 @@ impl ComposerState {
         if self.is_submitting {
             return;
         }
+        self.invalidate_quote_lookups();
         self.save_draft();
         self.mode = ComposerMode::Topic;
         self.topic_id = None;
@@ -529,6 +590,7 @@ impl ComposerState {
     }
 
     pub fn close(&mut self) {
+        self.invalidate_quote_lookups();
         self.is_open = false;
         self.is_minimized = false;
     }
@@ -578,6 +640,7 @@ impl ComposerState {
     }
 
     pub fn reset(&mut self) {
+        self.invalidate_quote_lookups();
         self.drafts.remove(&self.target());
         self.title.clear();
         self.content.clear();
@@ -642,6 +705,51 @@ mod composer_tests {
             snippet: Some("quoted text".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn reply_quote_pins_only_the_matching_rendered_snapshot() {
+        let mut snapshot = StorefrontForumQuoteContent {
+            target_kind: "reply".into(),
+            target_id: "quoted".into(),
+            revision_id: 7,
+            snapshot_id: 11,
+            locale: "en".into(),
+            title: None,
+            content: "{}".into(),
+            content_html: "<p>quoted text</p>".into(),
+            content_plain_text: "quoted text".into(),
+        };
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted  text", &snapshot), Some(7));
+        assert_eq!(verified_reply_quote_revision("quoted", "ru", 7, "quoted text", &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("other", "en", 7, "quoted text", &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 8, "quoted text", &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted", &snapshot), None);
+        snapshot.content_plain_text = "edited text".into();
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted text", &snapshot), None);
+    }
+
+    #[test]
+    fn delayed_reply_quote_cannot_reopen_or_mutate_a_replaced_editor() {
+        let mut state = ComposerState::default();
+        let generation = state.begin_reply_quote("a".into(), "A".into()).unwrap();
+        state.close();
+        state.finish_reply_quote(generation, quote(), "late".into());
+        assert!(!state.is_open);
+        assert!(state.quotes.is_empty());
+        state.open_reply("a".into(), "A".into(), None);
+        state.finish_reply_quote(generation, quote(), "late".into());
+        assert!(state.quotes.is_empty());
+
+        let generation = state.begin_reply_quote("a".into(), "A".into()).unwrap();
+        state.open_topic(Some("category".into()));
+        state.finish_reply_quote(generation, quote(), "late".into());
+        assert!(state.quotes.is_empty());
+        let generation = state.begin_reply_quote("a".into(), "A".into()).unwrap();
+        assert_eq!(state.mode, ComposerMode::Topic);
+        state.finish_reply_quote(generation, quote(), "verified".into());
+        assert_eq!(state.quotes, vec![quote()]);
+        assert!(state.content.contains("verified"));
     }
 
     #[test]

@@ -23,6 +23,20 @@ fn quote_revision_fields_are_distinct_from_content_version_fields() {
     }
 }
 
+#[test]
+fn quote_content_openapi_exposes_both_exact_read_routes() {
+    let document = rustok_forum::openapi::openapi_document();
+    for suffix in ["", "/owner"] {
+        let path = format!("/api/forum/quotes/{{target_kind}}/{{target_id}}/{{revision_id}}{suffix}");
+        let operation = document.paths.paths.get(&path)
+            .and_then(|item| item.get.as_ref())
+            .expect("exact quote read must be registered");
+        for status in ["200", "400", "403", "404", "500"] {
+            assert!(operation.responses.responses.contains_key(status), "{path}: missing {status}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn quote_revision_uses_global_relation_primary_key_scoped_to_exact_target_and_locale() {
     let mut options = ConnectOptions::new(format!(

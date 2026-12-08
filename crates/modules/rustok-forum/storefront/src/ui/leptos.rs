@@ -21,10 +21,12 @@ use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels,
     forum_storefront_category_card_view_model, forum_storefront_quote_revision,
     forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, topic_status_class,
+    verified_reply_quote_revision,
 };
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{
     ForumCategoryListItem, ForumReplyDetail, ForumReplyPage, ForumTopicDetail, StorefrontForumData,
+    StorefrontForumQuoteTargetKind,
 };
 use crate::transport;
 
@@ -883,6 +885,7 @@ fn ReplyCard(
     let status_class = topic_status_class(reply.status.as_str());
     let content = reply.content.clone();
     let content_locale = reply.effective_locale.clone();
+    let quote_locale = content_locale.clone();
     let reply_id = reply.id.clone();
     let quoted_text = reply.content_plain_text.clone();
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -914,6 +917,7 @@ fn ReplyCard(
                     {can_reply.then(|| {
                         let reply_id = reply_id.clone();
                         let quoted_text = quoted_text.clone();
+                        let quote_locale = quote_locale.clone();
                         let topic_id = topic_id.clone();
                         let topic_title = topic_title.clone();
                         view! {
@@ -929,38 +933,51 @@ fn ReplyCard(
                                     let quoted_text = quoted_text.clone();
                                     let topic_id = topic_id.clone();
                                     let topic_title = topic_title.clone();
-                                    let locale = route_context.locale.clone();
-                                    // Pin the quote with the selected-reply relation revision.
-                                    // Per-visible-reply fan-out of the reactions content
-                                    // revision stays forbidden; this lookup runs only for
-                                    // the reply the author chose to quote.
+                                    let locale = quote_locale.clone();
+                                    let Some(generation) = composer.try_update(|state| {
+                                        state.begin_reply_quote(topic_id, topic_title)
+                                    }).flatten() else {
+                                        return;
+                                    };
+                                    // Lookup only the selected reply, using the rendered locale.
                                     spawn_local(async move {
                                         let revision_id = match transport::fetch_storefront_reply_quote_revision(
                                             reply_id.clone(),
-                                            locale,
-                                        )
-                                        .await
-                                        {
+                                            Some(locale.clone()),
+                                        ).await {
                                             Ok(value) => value
                                                 .and_then(|revision| revision.parse::<i64>().ok())
-                                                .and_then(|revision| {
-                                                    forum_storefront_quote_revision(Some(revision))
-                                                }),
+                                                .and_then(|revision| forum_storefront_quote_revision(Some(revision))),
                                             Err(_) => None,
                                         };
-                                        composer.update(|state| {
-                                            state.open_reply(topic_id.clone(), topic_title.clone(), None);
-                                            state.append_quote(
+                                        let revision_id = if let Some(revision_id) = revision_id {
+                                            match transport::fetch_storefront_quote_content(
+                                                StorefrontForumQuoteTargetKind::Reply,
+                                                reply_id.clone(),
+                                                revision_id,
+                                                locale.clone(),
+                                            ).await {
+                                                Ok(Some(snapshot)) => verified_reply_quote_revision(
+                                                    &reply_id, &locale, revision_id, &quoted_text, &snapshot,
+                                                ),
+                                                Ok(None) | Err(_) => None,
+                                            }
+                                        } else {
+                                            None
+                                        };
+                                        if composer.try_get_untracked().is_some() {
+                                            composer.update(|state| state.finish_reply_quote(
+                                                generation,
                                                 ComposerQuote {
                                                     target_kind: "REPLY".to_string(),
-                                                    target_id: reply_id.clone(),
+                                                    target_id: reply_id,
                                                     revision_id,
                                                     author_handle: None,
                                                     snippet: Some(quoted_text.clone()),
                                                 },
-                                                Some(quoted_text.clone()),
-                                            );
-                                        });
+                                                quoted_text,
+                                            ));
+                                        }
                                     });
                                 }
                             >

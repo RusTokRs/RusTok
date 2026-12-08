@@ -111,8 +111,10 @@ fn not_found() -> HttpError {
     ),
     responses(
         (status = 200, description = "Published quote content", body = ForumQuoteContentResponse),
-        (status = 400, description = "Invalid quote target"),
-        (status = 404, description = "Quote target is not currently visible")
+        (status = 400, description = "Invalid quote target or locale"),
+        (status = 403, description = "Forum module or channel is disabled"),
+        (status = 404, description = "Quote target is not currently visible"),
+        (status = 500, description = "Forum operation could not be completed")
     )
 )]
 pub async fn get_public_quote_content(
@@ -187,7 +189,8 @@ pub async fn get_public_quote_content(
         (status = 400, description = "Invalid quote target"),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"),
-        (status = 404, description = "Quote target is not visible")
+        (status = 404, description = "Quote target is not visible"),
+        (status = 500, description = "Forum operation could not be completed")
     )
 )]
 pub async fn get_owner_quote_content(
