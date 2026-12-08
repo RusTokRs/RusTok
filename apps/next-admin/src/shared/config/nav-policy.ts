@@ -18,7 +18,7 @@ function canAccessItem(
   item: NavItem,
   role: string | undefined,
   enabledModules: string[],
-  rbacReadAllowed: boolean
+  allowedCapabilities: ReadonlySet<string>
 ): boolean {
   if (item.moduleSlug && !enabledModules.includes(item.moduleSlug)) {
     return false;
@@ -28,7 +28,7 @@ function canAccessItem(
   if (item.access.requireOrg) return false;
   if (
     item.access.capability &&
-    (item.access.capability !== 'rbac.read' || !rbacReadAllowed)
+    !allowedCapabilities.has(item.access.capability)
   ) {
     return false;
   }
@@ -41,15 +41,15 @@ function filterNavItem(
   item: NavItem,
   role: string | undefined,
   enabledModules: string[],
-  rbacReadAllowed: boolean
+  allowedCapabilities: ReadonlySet<string>
 ): NavItem | null {
-  if (!canAccessItem(item, role, enabledModules, rbacReadAllowed)) {
+  if (!canAccessItem(item, role, enabledModules, allowedCapabilities)) {
     return null;
   }
 
   const filteredChildren =
     item.items
-      ?.map((child) => filterNavItem(child, role, enabledModules, rbacReadAllowed))
+      ?.map((child) => filterNavItem(child, role, enabledModules, allowedCapabilities))
       .filter((child): child is NavItem => Boolean(child)) ?? [];
 
   if (filteredChildren.length === 0 && item.url === '#') {
@@ -66,9 +66,9 @@ export function filterNavItems(
   items: NavItem[],
   role: string | undefined,
   enabledModules: string[],
-  rbacReadAllowed: boolean
+  allowedCapabilities: ReadonlySet<string>
 ): NavItem[] {
   return items
-    .map((item) => filterNavItem(item, role, enabledModules, rbacReadAllowed))
+    .map((item) => filterNavItem(item, role, enabledModules, allowedCapabilities))
     .filter((item): item is NavItem => Boolean(item));
 }

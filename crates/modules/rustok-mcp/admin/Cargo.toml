@@ -26,7 +26,6 @@ ssr = [
   "leptos/ssr",
   "rustok-auth-ui/ssr",
   "dep:leptos_axum",
-  "dep:rustok-api",
   "dep:rustok-core",
   "rustok-mcp/auth-context",
   "dep:uuid",
@@ -37,7 +36,7 @@ ssr = [
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
-rustok-api = { workspace = true, optional = true, default-features = false }
+rustok-api.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-mcp = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }

@@ -42,7 +42,6 @@ app-nav-group-overview = Overview
 app-nav-modules = Modules
 app-nav-search = Search
 app-nav-roles = Roles
-app-nav-mcp = MCP
 app-nav-installer = Installer
 app-nav-overview = Overview
 app-nav-settings = Settings

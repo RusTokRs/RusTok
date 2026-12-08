@@ -6,7 +6,6 @@ use rustok_auth_ui::ui::leptos::components::ProtectedRoute;
 use rustok_auth_ui::ui::leptos::context::AuthProvider;
 
 use crate::AdminLocaleProvider;
-use crate::app::providers::enabled_modules::ModuleGuard;
 use crate::pages::{
     dashboard::Dashboard, design_system::DesignSystemPage, installer::InstallerPage,
     module_admin::ModuleAdminPage, modules::Modules, not_found::NotFound,
@@ -58,14 +57,7 @@ pub fn App() -> impl IntoView {
                                 <Route path=path!("/apps") view=OAuthAppsPage />
                                 <Route path=path!("/ai") view=|| view! { <Redirect path="/modules/ai" /> } />
                                 <Route path=path!("/ai/diagnostics") view=|| view! { <Redirect path="/modules/ai/diagnostics" /> } />
-                                <Route
-                                    path=path!("/mcp")
-                                    view=|| view! {
-                                        <ModuleGuard slug="mcp">
-                                            <rustok_mcp_admin::McpAdmin />
-                                        </ModuleGuard>
-                                    }
-                                />
+                                <Route path=path!("/mcp") view=rustok_mcp_admin::McpAdminRoute />
                                 <Route
                                     path=path!("/workflows")
                                     view=|| view! { <Redirect path="/modules/workflow" /> }

@@ -16,6 +16,7 @@ import '@rustok/product-admin';
 import '@rustok/brand-admin/register';
 import '@rustok/product-bundles-admin/register';
 import '@rustok/product-relations-admin/register';
+import '@rustok/mcp-admin/register';
 import '@rustok/media-admin';
 import '@rustok/pages-admin';
 import '@rustok/search-admin';

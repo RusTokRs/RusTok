@@ -21,3 +21,7 @@ The package consumes `rustok-mcp` and shared platform contracts. The admin host 
 - [CRATE_API.md](CRATE_API.md)
 
 See the [MCP documentation](../docs/README.md) and the [module UI guide](../../../../docs/UI/module-package-implementation.md).
+
+The owner exports the `/mcp` route component and sidebar link. Both use the current
+verified user's effective `mcp:manage` permission, not a tenant module slug.
+Native/GraphQL requests still enforce their own permission and scope checks.

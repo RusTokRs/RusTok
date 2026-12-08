@@ -4,6 +4,7 @@ import { useSession } from 'next-auth/react';
 import type { NavItem } from '@/types';
 import { filterNavItems } from '@/shared/config/nav-policy';
 import { useEnabledModules } from './use-enabled-modules';
+import { useAdminCapabilityDecisions } from '@/shared/lib/admin-capability-access';
 import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
 
 export function useFilteredNavItems(items: NavItem[]) {
@@ -12,8 +13,14 @@ export function useFilteredNavItems(items: NavItem[]) {
   const enabledModules = useEnabledModules();
   const rbacReadAllowed = useRbacReadAccess().status === 'allowed';
 
-  return useMemo(
-    () => filterNavItems(items, role, enabledModules, rbacReadAllowed),
-    [enabledModules, items, role, rbacReadAllowed]
-  );
+  const decisions = useAdminCapabilityDecisions();
+
+  return useMemo(() => {
+    const allowed = new Set<string>();
+    if (rbacReadAllowed) allowed.add('rbac.read');
+    for (const [id, decision] of decisions) {
+      if (decision.status === 'allowed') allowed.add(id);
+    }
+    return filterNavItems(items, role, enabledModules, allowed);
+  }, [enabledModules, items, role, rbacReadAllowed, decisions]);
 }

@@ -117,6 +117,10 @@ root and generated files; this is provenance evidence, not a hash inferred from 
   - Leptos FFA package `crates/modules/rustok-mcp/admin`
   - Next host route `/dashboard/mcp` and Leptos host route `/mcp` only mount the owner packages and
     do not own MCP transport logic
+  - MCP is a deployed infrastructure capability, not a tenant-toggled module in `modules.toml`.
+    The owner publishes its own sidebar links and admits the management workspace with effective
+    `mcp:manage`; Next reads `mcpAdminAvailable` from the owner GraphQL surface. Reads and
+    commands still enforce permissions at their transport and owner boundaries.
 - REST, GraphQL and native admin use the same `McpManagementPort`. The host supplies composition dependencies.
 - owner-defined GraphQL query, mutation, and DTO surface behind the `graphql` feature
 

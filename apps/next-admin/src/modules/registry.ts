@@ -6,6 +6,7 @@ import type {
 import type { NavItem } from '@/types';
 
 const moduleRegistry = new Map<string, AdminModule>();
+const capabilityNavRegistry = new Map<string, NavItem[]>();
 const componentRegistry = new Map<string, AdminComponentRegistration>();
 
 function attachModuleSlug(items: NavItem[], moduleSlug: string): NavItem[] {
@@ -58,8 +59,17 @@ export function getAdminModules(): AdminModule[] {
   return Array.from(moduleRegistry.values());
 }
 
+export function registerAdminCapabilityNav(capability: string, navItems: NavItem[]) {
+  capabilityNavRegistry.set(capability, navItems.map(item => ({
+    ...item, access: { ...item.access, capability }
+  })));
+}
+
 export function getAdminNavItems(): NavItem[] {
-  return Array.from(moduleRegistry.values()).flatMap((m) => m.navItems);
+  return [
+    ...Array.from(moduleRegistry.values()).flatMap((m) => m.navItems),
+    ...Array.from(capabilityNavRegistry.values()).flat()
+  ];
 }
 
 export function getAdminComponentsForSlot(

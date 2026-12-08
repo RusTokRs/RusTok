@@ -651,6 +651,61 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "graphql")]
+    #[tokio::test]
+    async fn admin_availability_requires_management_permission_and_a_composed_runtime() {
+        use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
+        use rustok_api::AuthContext;
+        use rustok_core::ModuleRuntimeExtensions;
+
+        use crate::{McpManagementRuntime, graphql::McpQuery};
+
+        let runtime = permission_test_runtime(TestHost {
+            disabled_permission: None,
+            availability_failed: false,
+        })
+        .await;
+        let mut composed = ModuleRuntimeExtensions::default();
+        composed.insert(McpManagementRuntime::new(Arc::new(runtime)));
+        let composed = Arc::new(composed);
+        let uncomposed = Arc::new(ModuleRuntimeExtensions::default());
+
+        for (permissions, extensions, expected) in [
+            (None, composed.clone(), false),
+            (Some(vec![Permission::MCP_READ]), composed.clone(), false),
+            (
+                Some(vec![Permission::MODULES_MANAGE]),
+                composed.clone(),
+                false,
+            ),
+            (Some(vec![Permission::MCP_MANAGE]), uncomposed, false),
+            (Some(vec![Permission::MCP_MANAGE]), composed, true),
+        ] {
+            let schema = Schema::build(McpQuery, EmptyMutation, EmptySubscription)
+                .data(extensions)
+                .finish();
+            let request = Request::new("{ mcpAdminAvailable }");
+            let request = match permissions {
+                Some(permissions) => request.data(AuthContext {
+                    user_id: Uuid::new_v4(),
+                    session_id: Uuid::new_v4(),
+                    tenant_id: Uuid::new_v4(),
+                    permissions,
+                    client_id: None,
+                    scopes: Vec::new(),
+                    grant_type: "direct".to_owned(),
+                }),
+                None => request,
+            };
+            let response = schema.execute(request).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            assert_eq!(
+                response.data.into_json().unwrap()["mcpAdminAvailable"],
+                expected
+            );
+        }
+    }
+
     #[tokio::test]
     async fn granted_permissions_are_canonicalized_without_a_module_registry() {
         let runtime = permission_test_runtime(TestHost {

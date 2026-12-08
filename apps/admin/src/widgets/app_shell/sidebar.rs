@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_query_map};
-use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant};
 
 use crate::app::modules::{
     AdminSlot, ShellLinkSection, components_for_slot, module_navigation_entries,
@@ -18,6 +18,7 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let i18n = use_admin_locale();
     let current_user = use_current_user();
     let tenant = use_tenant();
+    let auth = use_auth();
     let enabled_modules = use_enabled_modules();
 
     let nav_audience = Signal::derive(move || {
@@ -118,31 +119,6 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                             }}
                             {move || {
                                 let enabled = enabled_modules.get();
-                                let links: Vec<_> = [
-                                    ("mcp", "/mcp", "app.nav.mcp"),
-                                ]
-                                .into_iter()
-                                .filter(|(slug, _, _)| enabled.contains(*slug))
-                                .map(|(_, href, key)| NavChild {
-                                    href: href.to_string(),
-                                    label: i18n.translate(key),
-                                })
-                                .collect();
-                                if links.is_empty() {
-                                    return ().into_any();
-                                }
-                                view! {
-                                    <NavContainer
-                                        sidebar_open=sidebar_open
-                                        label=move || i18n.translate("app.nav.group.operations").to_string()
-                                        icon="activity"
-                                        children=links
-                                    />
-                                }.into_any()
-                            }}
-
-                            {move || {
-                                let enabled = enabled_modules.get();
                                 components_for_slot(AdminSlot::NavItem, Some(&enabled))
                                     .into_iter()
                                     .map(|component| (component.render)())
@@ -151,6 +127,41 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                         </div>
                     }
                     .into_any()
+                }}
+
+                {move || {
+                    if !auth.client_scope().is_ready() {
+                        return ().into_any();
+                    }
+
+                    let links = current_user.with(|user| {
+                        user.as_ref().map(|user| {
+                            // Deployment capabilities are composed by the host;
+                            // each owner supplies its own link and admission rule.
+                            [rustok_mcp_admin::mcp_admin_nav(&user.permissions)]
+                                .into_iter()
+                                .flatten()
+                                .map(|(href, label)| NavChild {
+                                    href: href.to_string(),
+                                    label: label.to_string(),
+                                })
+                                .collect::<Vec<_>>()
+                        }).unwrap_or_default()
+                    });
+
+                    if links.is_empty() {
+                        return ().into_any();
+                    }
+                    view! {
+                        <div class="pt-3">
+                            <NavContainer
+                                sidebar_open=sidebar_open
+                                label=move || i18n.translate("app.nav.group.operations").to_string()
+                                icon="activity"
+                                children=links
+                            />
+                        </div>
+                    }.into_any()
                 }}
 
                 <Show when=move || !module_nav_groups.get().is_empty()>

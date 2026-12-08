@@ -42,7 +42,6 @@ app-nav-group-overview = Обзор
 app-nav-modules = Модули
 app-nav-search = Поиск
 app-nav-roles = Роли
-app-nav-mcp = MCP
 app-nav-installer = Установщик
 app-nav-overview = Обзор
 app-nav-settings = Настройки
