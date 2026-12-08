@@ -195,6 +195,14 @@ the runtime and its Leptos packages, not shared dependencies such as Taxonomy
 or the separate schema packages used by the installer. Candidate compilation
 is not deployment or activation.
 
+The managed membership preflight checks the serving manifest against its
+actual registry, then checks the target against the selected server build
+features rather than the old registry. A target that retains a module feature
+without membership, lacks a required optional native runtime feature, or
+selects a different build package is rejected before queueing. This is a
+feature-selection check, not proof of transitive Cargo exclusion, a successful
+build or deployment. Both dependency preview and mutation enforce it.
+
 Native installation resolves the selected package and its transitive ordinary
 dependencies against the active manifest and the local package catalog. The
 preview lists absent required packages; both admin clients allow confirmation

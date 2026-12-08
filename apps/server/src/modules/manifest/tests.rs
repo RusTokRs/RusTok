@@ -280,14 +280,17 @@ fn blog_install_selection_controls_native_and_leptos_build_features() {
 }
 
 #[test]
+#[serial]
 fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     let manifest = ManifestManager::load().unwrap();
     let mut without = manifest.clone();
     ManifestManager::uninstall_module(&mut without, "forum").unwrap();
     let impact = ManifestManager::preview_install_dependencies(&without, "forum").unwrap();
     assert!(impact.missing_dependencies.is_empty());
+    ManifestManager::validate_candidate_build_selection(&without).unwrap();
     let removed = ManifestManager::build_execution_plan(&without);
     ManifestManager::install_builtin_module(&mut without, "forum", Some("0.1.0".into())).unwrap();
+    ManifestManager::validate_candidate_build_selection(&without).unwrap();
     let restored = ManifestManager::build_execution_plan(&without);
     for plan in [&removed, &restored] {
         assert!(plan.cargo_features.iter().any(|f| f == "mod-taxonomy"));
@@ -312,6 +315,41 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
         restored.storefront_build.unwrap().cargo_features,
         ["ssr", "ui-blog", "ui-forum"]
     );
+}
+
+#[test]
+#[serial]
+fn native_candidate_rejects_unmanaged_retained_features_and_missing_runtime_features() {
+    let mut manifest = ManifestManager::load().unwrap();
+    ManifestManager::uninstall_module(&mut manifest, "forum").unwrap();
+    ManifestManager::validate_candidate_build_selection(&manifest).unwrap();
+
+    // The pilot intentionally retains unmanaged Cargo defaults. An absent
+    // unrelated module must not be silently compiled into this candidate.
+    manifest.modules.remove("media").unwrap();
+    let error = ManifestManager::validate_candidate_build_selection(&manifest).unwrap_err();
+    assert!(
+        matches!(error, ManifestError::InvalidBuildSurface(reason)
+            if reason.contains("retained without membership: [media]"))
+    );
+
+    let mut manifest = ManifestManager::load().unwrap();
+    let mut missing = manifest.modules["forum"].clone();
+    missing.path = Some("crates/modules/rustok-candidate-test-absent".to_owned());
+    missing.entry_type = Some("CandidateTestModule".to_owned());
+    manifest.modules.insert("candidate_test".to_owned(), missing);
+    let error = ManifestManager::validate_candidate_build_selection(&manifest).unwrap_err();
+    assert!(
+        matches!(error, ManifestError::InvalidBuildSurface(reason)
+            if reason.contains("missing runtime features: [candidate_test]"))
+    );
+
+    let mut manifest = ManifestManager::load().unwrap();
+    manifest.app = "different-build-package".to_owned();
+    assert!(matches!(
+        ManifestManager::validate_candidate_build_selection(&manifest),
+        Err(ManifestError::InvalidBuildSurface(_))
+    ));
 }
 
 // Use an intentionally invalid build surface to force late validation

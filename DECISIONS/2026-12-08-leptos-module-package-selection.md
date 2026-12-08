@@ -103,6 +103,15 @@ binary. A proposed incompatible manifest may be used for a build plan, but must
 not be switched into the active runtime by bypassing serving-registry validation.
 Admission, compilation and atomic release activation are different boundaries.
 
+For the managed membership pilot, preflight validates the serving manifest
+against the actual serving registry and checks the proposed target against the
+same server feature selection used by the build plan. An absent target slug
+with a retained `mod-*` feature, an optional native runtime entry without a
+selected feature, or a non-server build package rejects the preview and
+mutation before build enqueue. This implements the manifest/feature drift
+contract for candidate inputs without comparing the target to the old binary
+or pretending that direct feature selection proves transitive package removal.
+
 ## Data, transaction, and concurrency boundary
 
 The Blog and Forum Install/Uninstall commands request candidate compilation only. The

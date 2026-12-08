@@ -531,6 +531,52 @@ impl ManifestManager {
         validate_default_corequisite_selection(manifest)
     }
 
+    /// A native membership candidate may differ from the serving registry, but
+    /// its own build plan must still select exactly the declared module features.
+    /// This is a preflight check, not compiled-registry or deployment evidence.
+    pub(crate) fn validate_candidate_build_selection(
+        manifest: &ModulesManifest,
+    ) -> Result<(), ManifestError> {
+        let plan = Self::build_execution_plan(manifest);
+        if plan.cargo_package != "rustok-server" || !plan.cargo_no_default_features {
+            return Err(ManifestError::InvalidBuildSurface(
+                "Native membership candidates require the rustok-server build package"
+                    .to_owned(),
+            ));
+        }
+
+        let selected = plan
+            .cargo_features
+            .iter()
+            .filter_map(|feature| feature.strip_prefix("mod-"))
+            .collect::<BTreeSet<_>>();
+        let unexpected = selected
+            .iter()
+            .filter(|slug| !manifest.modules.contains_key(**slug))
+            .copied()
+            .collect::<Vec<_>>();
+        let missing = resolve_module_specs(manifest)?
+            .into_iter()
+            .filter(|(slug, spec)| {
+                spec.source == "path"
+                    && !spec.required
+                    && spec.runtime.as_deref().map(str::trim) != Some("extension")
+                    && spec.entry_type.is_some()
+                    && !selected.contains(slug.as_str())
+            })
+            .map(|(slug, _)| slug)
+            .collect::<BTreeSet<_>>();
+
+        if !unexpected.is_empty() || !missing.is_empty() {
+            return Err(ManifestError::InvalidBuildSurface(format!(
+                "Native candidate feature selection does not match the target manifest; retained without membership: [{}]; missing runtime features: [{}]",
+                unexpected.join(", "),
+                missing.into_iter().collect::<Vec<_>>().join(", ")
+            )));
+        }
+        Ok(())
+    }
+
     pub fn validate_with_registry(
         manifest: &ModulesManifest,
         registry: &ModuleRegistry,

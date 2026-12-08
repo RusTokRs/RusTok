@@ -138,7 +138,9 @@ fn validate_build_manifest(
 ) -> Result<(), ManifestError> {
     ManifestManager::validate(manifest)?;
     ManifestManager::validate_deployment_selection(manifest)?;
-    if !candidate {
+    if candidate {
+        ManifestManager::validate_candidate_build_selection(manifest)?;
+    } else {
         ManifestManager::validate_with_registry(manifest, registry)?;
     }
     Ok(())
@@ -309,6 +311,9 @@ impl PlatformCompositionService {
     ) -> Result<PlatformCompositionDependencyPreview, PlatformCompositionError> {
         let owner = ModuleControlPlane::new(db.clone()).composition();
         let snapshot = Self::snapshot_from_owner(owner.active_snapshot().await?)?;
+        if change.is_candidate() {
+            ManifestManager::validate_with_registry(&snapshot.manifest, registry)?;
+        }
         let mut target = snapshot.manifest;
         let impact = match change {
             PlatformCompositionModuleChange::Install { module_slug, .. } => {
@@ -405,8 +410,8 @@ fn static_installed_module_view(module: InstalledManifestModule) -> StaticInstal
 }
 
 impl PlatformCompositionBuildService {
-    /// Adapts a native module mutation and enqueues its build. Blog membership
-    /// changes prepare a candidate without mutating the serving composition.
+    /// Adapts a native module mutation and enqueues its build. Managed native
+    /// membership changes prepare a candidate without mutating the serving composition.
     pub async fn apply_module_mutation_and_request_build(
         db: &DatabaseConnection,
         event_publisher: std::sync::Arc<dyn BuildEventPublisher>,
@@ -430,10 +435,11 @@ impl PlatformCompositionBuildService {
         };
 
         let candidate = mutation.change.is_candidate();
-        let (command, base_manifest_hash) = match Self::adapt_module_mutation(db, mutation).await {
-            Ok(command) => command,
-            Err(error) => return Self::fail_admitted_operation(&owner, lease, error).await,
-        };
+        let (command, base_manifest_hash) =
+            match Self::adapt_module_mutation(db, registry, mutation).await {
+                Ok(command) => command,
+                Err(error) => return Self::fail_admitted_operation(&owner, lease, error).await,
+            };
         Self::run_admitted_build(
             event_publisher,
             registry,
@@ -483,6 +489,7 @@ impl PlatformCompositionBuildService {
 
     async fn adapt_module_mutation(
         db: &DatabaseConnection,
+        registry: &rustok_core::ModuleRegistry,
         mutation: PlatformCompositionModuleMutation,
     ) -> Result<(PlatformCompositionBuildCommand, String), PlatformCompositionBuildError> {
         let snapshot = PlatformCompositionService::active_snapshot(db).await?;
@@ -492,6 +499,10 @@ impl PlatformCompositionBuildService {
                 current: snapshot.revision,
             }
             .into());
+        }
+        if mutation.change.is_candidate() {
+            ManifestManager::validate_with_registry(&snapshot.manifest, registry)
+                .map_err(PlatformCompositionError::from)?;
         }
         let base_manifest_hash = snapshot.manifest_hash;
         let mut manifest = snapshot.manifest;
