@@ -121,6 +121,31 @@ This adapter is in-process/shared-database only. See the canonical
 
 ### Mounted Product storefront evidence
 
+To exercise the Query Graph list through both mounted HTTP transports without
+external services, run this fixture with the embedded storefront:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-commerce,embed-storefront \
+  --test product_remote_storefront_http mounted_native_and_graphql_catalog_use_one_direct_product_read_per_request
+```
+
+The fixture starts a loopback server and uses isolated SQLite platform state
+and a counting Product test double. It verifies one selected owner call for
+each native or GraphQL request, including empty results and owner unavailability.
+To include the real Product owner and authenticated gRPC on loopback, set
+`RUSTOK_PRODUCT_QUERY_GRAPH_HTTP_DATABASE_URL` to a **fresh disposable** local
+PostgreSQL database named `qg_http_*` (an explicit port is required), then run:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-commerce,embed-storefront \
+  --test product_remote_storefront_http -- --ignored --exact query_graph_postgres::both_mounted_lists_reach_real_postgres_product_over_grpc
+```
+
+The real-owner fixture applies owner migrations and seeds test data; it never
+uses the application's configured database. It is independent of the
+standalone Product and Taxonomy fixture below.
+
+
 Build the host HTTP test executable with the Commerce profile selected.
 
 ```sh

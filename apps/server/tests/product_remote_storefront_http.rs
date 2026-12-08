@@ -309,6 +309,10 @@ async fn response_json(response: reqwest::Response) -> TestResult<(StatusCode, V
 }
 
 #[cfg(feature = "embed-storefront")]
+#[path = "product_remote_storefront_http/query_graph_postgres.rs"]
+mod query_graph_postgres;
+
+#[cfg(feature = "embed-storefront")]
 mod query_graph_direct_http {
     use std::sync::Mutex;
 

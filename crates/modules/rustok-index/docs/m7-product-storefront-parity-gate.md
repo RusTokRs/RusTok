@@ -47,8 +47,35 @@ when it rejects a request or is stopped. The server with `mod-commerce` and the
 Product storefront with `ssr` pass the scoped `cargo check`. The Commerce
 GraphQL resolver test verifies the selected list binding, request preservation
 and a typed failure when that binding is missing. All 10 tests in that
-Commerce contract test binary passed. This is not a mounted HTTP/UI or deployment
-check and does not establish server-side SQL cancellation for all direct reads.
+Commerce contract test binary passed. These tests do not establish server-side
+SQL cancellation for all direct reads.
+
+### Mounted HTTP boundary — passed on an isolated host
+
+The [production-router fixture](../../../../apps/server/tests/product_remote_storefront_http.rs)
+uses an ephemeral loopback listener, fresh in-memory SQLite platform state and
+an explicit counting Product test double in the external provider slot. With
+`mod-commerce,embed-storefront`, the native `POST /api/fn/product/storefront/catalog-list`
+and GraphQL `storefrontProductCatalog` made exactly one call to the same selected
+Product list port per request (six total). Both transported the same scope, locale,
+pagination and search. They agreed on success and empty results; owner
+unavailability did not cause a second read and exposed no internal error detail.
+
+The native request intentionally omits the empty optional attribute filter list.
+Leptos form encoding omits empty vectors; the server input now defaults that field
+to an empty vector instead of rejecting the list before dispatch.
+
+The [real Product packet](../../../../apps/server/tests/product_remote_storefront_http/query_graph_postgres.rs)
+also passed with both mounted HTTP routes using the authenticated Product gRPC
+adapter, the real `CatalogService`, and a separate disposable PostgreSQL 16.13
+database without Index tables. Eight successful HTTP requests produced exactly
+eight authenticated Product list RPCs. Both routes agreed on literal percent
+matching, locale fallback, draft and channel exclusion, an empty search result,
+and an empty second page with the exact total retained. After the gRPC listener
+stopped, both returned unavailable rather than an empty or locally served list.
+The counting Product fixture also passed again. Both tests use loopback and an
+isolated host; they are not browser rendering, a separate-process deployment,
+or production qualification.
 
 ## Request-shape policy — source complete
 
