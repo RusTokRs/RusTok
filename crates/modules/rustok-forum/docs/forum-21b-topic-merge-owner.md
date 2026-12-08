@@ -16,7 +16,7 @@ This owner note records the source boundary checked by `verify-forum-topic-merge
 - marker: # FORUM-21M checked cross-category topic merge
 - marker: `source_ready_maintainer_execution_pending`
 - marker: crates/modules/rustok-forum/contracts/forum-topic-merge-cross-category.json
-- marker: category `topic_count` values do not change
+- marker: source category `topic_count` decreases once; target count is unchanged
 - marker: m20260803_000019_allow_cross_category_topic_merge_redirect_edges
 - marker: forum.topic.merged / schema version 1
 - marker: No command above was run by the implementation agent

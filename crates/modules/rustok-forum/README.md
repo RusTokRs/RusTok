@@ -72,7 +72,9 @@
   reconciliations (subscriptions, read states, votes, tags, audience membership)
   inside the same transaction through each domain owner's idempotent core.
   Relations follow the retained target atomically with the merge receipt, keyed
-  by deterministic operation ids derived from the merge operation.
+  by deterministic operation ids derived from the merge operation. Search receives
+  one invalidation per affected topic/category after all follow-ups. Standalone
+  tag/audience recovery publishes its own invalidations on new receipts only.
   Standalone recovery acquires the existing tenant merge lock before any
   domain-specific reconciliation lock or topic row. Audience recovery also
   acquires the category-tree lock before changing policy; this preserves the

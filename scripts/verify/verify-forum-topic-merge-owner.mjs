@@ -127,7 +127,7 @@ assert.equal(contract.solution_resolution.event_contract_changed, false);
 assert.equal(contract.cross_category_merge.task, "FORUM-21M");
 assert.equal(contract.cross_category_merge.source_tombstone_retains_source_category, true);
 assert.equal(contract.cross_category_merge.target_retains_target_category, true);
-assert.equal(contract.cross_category_merge.source_category_topic_count_delta, 0);
+assert.equal(contract.cross_category_merge.source_category_topic_count_delta, -1);
 assert.equal(contract.cross_category_merge.target_category_topic_count_delta, 0);
 assert.equal(
   contract.cross_category_merge.source_category_reply_count_delta,
@@ -352,6 +352,8 @@ const eventInsert = service.indexOf("forum_domain_event::ActiveModel", replyMove
 const receiptInsert = service.indexOf("forum_topic_merge_operation::ActiveModel", eventInsert);
 const auditInsert = service.indexOf("forum_topic_merge_solution_resolution::ActiveModel", receiptInsert);
 const invalidation = service.indexOf("publish_forum_topic_projection_in_tx(", receiptInsert);
+const followUp = service.indexOf("reconcile_topic_merge_follow_up_relations_in_tx(", receiptInsert);
+assert.ok(receiptInsert < followUp && followUp < invalidation);
 // The merge order that carries meaning: the receipt is read before any work, the solution plan is
 // computed from live rows before those rows move, and every mutating step lands before the immutable
 // event and receipt rows are written. The relative order of the reply move and the category counter
