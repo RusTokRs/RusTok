@@ -587,8 +587,8 @@ wrappers. Each one has an owner decision or a follow-up task in
 - Topic move (`FORUM-21A`) has an owner service but no transport or UI.
   Topic revision history has services but no API or UI. History and relation snapshot services require
   resource Read plus Manage-All; ordinary current-content read is not historical access. Newly added
-  quote references require target Read and non-public target/parent admission, while exact existing
-  references remain preservable. New targets use the canonical transactional parent-topic audience,
+  quote references require target Read and parent topic Read (including reply targets), plus
+  non-public target/parent admission, while exact existing references remain preservable. New targets use the canonical transactional parent-topic audience,
   including inherited category and topic-local restrictions, with host facts and the actual caller context.
   Contextless owner commands cannot satisfy external-fact-only rules. Historical publication checks remain open.
 - Attachment relations have a service but no transport or UI.

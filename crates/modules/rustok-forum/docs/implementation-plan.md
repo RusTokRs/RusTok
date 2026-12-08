@@ -34,6 +34,30 @@ integration, migration/backfill, tests, public contracts, documentation and
 required runtime evidence are complete. Source-ready slices remain
 `in_progress`.
 
+## Quote parent Read authority — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The shared mention/quote
+owner previously checked a reply's Read scope but evaluated its parent only through
+audience and lifecycle policy. A new reference could therefore be admitted when
+the actor had reply Read but no topic Read. Require parent topic Read for both
+target kinds before the transaction-local audience decision. Previously admitted
+exact references remain preservable. The SQLite owner regression independently
+revokes each grant, confirms no relation revision on denial, and retains exact
+reference replay after revocation. This applies to every writer using the shared
+relation owner; no transport-specific guard or schema change is required.
+
+Historical quote body resolution is still open: relation IDs are not content
+history IDs, the projection fingerprint does not retain the body, and the
+baseline seed does not advance on existing locale changes by writers that bypass
+relation materialization (including exact UGC translation apply). An eventual
+public historical resolver must prove the exact localized body for the pinned
+relation revision and its publication admission, then evaluate current target
+access. Never substitute the latest body or infer publication from current status.
+Existing unprovable historical versions must remain unavailable, not be fabricated.
+Required checks: `cargo check -p rustok-forum` and
+`cargo test -p rustok-forum --lib reply_quote_requires_both_reply_and_parent_topic_read`.
+Not executed in this session.
+
 ## Notification recipient Read authority — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The Forum provider

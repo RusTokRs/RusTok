@@ -171,8 +171,8 @@ automatic diagnostic or requires evidence from the owner.
 - **Failure:** ordinary resource Read admitted unrestricted historical body and relation snapshot
   reads; newly added quote references verified only a tenant/target/revision tuple.
 - **Correction:** unmounted operator history requires Read plus Manage-All on the exact resource.
-  New quote references require target Read/ownership and current non-public target/parent admission;
-  preserve already-stored exact references when editing. New references also require the canonical
+  New quote references require target Read/ownership, parent topic Read even for reply targets,
+  and current non-public target/parent admission; preserve already-stored exact references when editing. New references also require the canonical
   transaction-local topic audience, including inherited category layers, topic-local policy and
   owner-supplied facts. All mounted quote-writing transports must pass the authenticated context;
   contextless owner commands cannot satisfy external-fact-only constraints. The historical

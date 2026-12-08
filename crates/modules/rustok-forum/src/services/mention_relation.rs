@@ -845,10 +845,10 @@ async fn validate_new_quote_read_access_in_tx(
             .one(txn)
             .await?
             .ok_or_else(ForumError::quote_target_unavailable)?;
-        if target.kind() == ForumContentTargetKind::Topic {
-            enforce_owned_scope(security, resource, Action::Read, topic.author_id)
-                .map_err(|_| ForumError::quote_target_unavailable())?;
-        }
+        // A reply belongs to a topic: its audience cannot grant access when
+        // the actor has lost the parent topic's resource Read permission.
+        enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id)
+            .map_err(|_| ForumError::quote_target_unavailable())?;
         if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
             && !can_read_non_public(security, Resource::ForumTopics, topic.author_id)
         {
