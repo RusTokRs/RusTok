@@ -18,7 +18,9 @@ tenant starter at its observed revision. No existing page or shared symbol is
 changed. **Edit in Fly** opens the selected tenant starter revision in
 the configured interactive Rust admin, in a new tab; Next does not
 implement a parallel editor. Use **Show draft JSON** in that workspace to
-copy unsaved starter content before closing or reloading. The create
+copy unsaved starter content before closing or reloading. **Open saved
+version in a new tab** lets you compare the saved version without closing
+the draft. The create
 form offers exact-locale layout keys and shows whether the starter's suggested key
 is available, without applying it automatically. Catalog errors stop creation; a
 preflight rechecks the choice, and the server independently checks all page

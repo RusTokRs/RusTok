@@ -33,7 +33,7 @@ const COPY_PAGE_STARTER_MUTATION: &str = "mutation CopyPageStarter($input: CopyG
 const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetadata($input: UpdateGqlPageStarterMetadataInput!) { updatePageStarterMetadata(input: $input) }";
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
 const REPLACE_STARTER_FROM_PAGE_MUTATION: &str = "mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!) { replacePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
-const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: String!, $expectedRevision: UUID!, $locale: String!) { pageStarterEditorDocument(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
+const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: String!, $expectedRevision: UUID, $locale: String!) { pageStarterEditorDocument(key: $key, expectedRevision: $expectedRevision, locale: $locale) { revision contentJson } }";
 const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description thumbnailUrl defaultTemplateKey revision } }";
@@ -522,13 +522,13 @@ pub(crate) async fn starter_editor_document(
     token: Option<String>,
     tenant_slug: Option<String>,
     key: &str,
-    expected_revision: &str,
+    expected_revision: Option<&str>,
     locale: &str,
-) -> Result<String, ApiError> {
+) -> Result<crate::model::StarterEditorSnapshot, ApiError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Response {
-        page_starter_editor_document: String,
+        page_starter_editor_document: crate::model::StarterEditorSnapshot,
     }
     let response: Response = request(
         STARTER_EDITOR_DOCUMENT_QUERY,

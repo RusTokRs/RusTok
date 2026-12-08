@@ -12,6 +12,19 @@ use crate::{access::effective_permissions_grant, core::starter_draft_json, i18n:
 
 const KEY: &str = "pages_starter_key";
 const REVISION: &str = "pages_starter_revision";
+const LOCALE: &str = "pages_starter_locale";
+const LATEST: &str = "latest";
+
+fn comparison_href(base: &str, key: &str, locale: &str) -> String {
+    format!(
+        "{base}?{}",
+        encode_ui_query_pairs(&[(KEY, key), (REVISION, LATEST), (LOCALE, locale)])
+    )
+}
+
+fn requested_revision(value: String) -> Option<String> {
+    (value != LATEST).then_some(value)
+}
 
 pub(crate) fn editor_href(base: &str, key: &str, revision: &str) -> String {
     format!(
@@ -27,6 +40,7 @@ pub(crate) fn StarterEditorRoute(
 ) -> impl IntoView {
     let key = use_route_query_value(KEY);
     let revision = use_route_query_value(REVISION);
+    let locale = use_route_query_value(LOCALE);
     let user = use_current_user();
     let tenant = use_tenant();
     let owner = Memo::new(move |_| {
@@ -59,8 +73,12 @@ pub(crate) fn StarterEditorRoute(
             return view! { <p role="alert">{invalid.get_value()}</p> }.into_any();
         };
         if interactive.get() {
-            view! { <StarterDocumentEditor starter_key=key initial_revision=revision
-            default_locale=default_locale.get_value() starter_generation /> }
+            let initial_locale = locale
+                .get()
+                .and_then(|tag| rustok_ui_i18n::normalize_locale_tag(&tag))
+                .unwrap_or_else(|| default_locale.get_value());
+            view! { <StarterDocumentEditor starter_key=key initial_revision=requested_revision(revision)
+            default_locale=initial_locale starter_generation /> }
             .into_any()
         } else {
             view! { <p>{unsupported.get_value()}</p> }.into_any()
@@ -71,7 +89,7 @@ pub(crate) fn StarterEditorRoute(
 #[component]
 fn StarterDocumentEditor(
     starter_key: String,
-    initial_revision: String,
+    initial_revision: Option<String>,
     default_locale: String,
     starter_generation: RwSignal<u64>,
 ) -> impl IntoView {
@@ -96,8 +114,18 @@ fn StarterDocumentEditor(
     let saved = message("pages.starter.visualSaved", "Starter content saved");
     let failed = message(
         "pages.starter.visualFailed",
-        "Save not confirmed. Copy your draft before reloading, then check the catalog in another tab.",
+        "Save not confirmed. Open the saved version in a new tab to compare without losing these edits.",
     );
+    let comparison_label = message(
+        "pages.starter.visualCompare",
+        "Open saved version in a new tab",
+    );
+    let comparison_help = message(
+        "pages.starter.visualCompareHelp",
+        "You are opening the current saved version. This tab will not import or merge edits from the original tab.",
+    );
+    let compare_mode = initial_revision.is_none();
+    let workspace_path = StoredValue::new(context.module_route_base("pages"));
     let unsaved = message("pages.starter.visualUnsaved", "Unsaved changes");
     let show_copy = message("pages.starter.visualShowCopy", "Show draft JSON");
     let hide_copy = message("pages.starter.visualHideCopy", "Hide draft JSON");
@@ -146,25 +174,34 @@ fn StarterDocumentEditor(
         busy.set(true);
         feedback.set(None);
         spawn_local(async move {
-            let result =
-                transport::starter_editor_document(auth, owner.1.clone(), &key, &expected, &locale)
-                    .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|raw| {
-                        GrapesJsCodec::decode_str(&raw).map_err(|error| error.to_string())
-                    });
+            let result = transport::starter_editor_document(
+                auth,
+                owner.1.clone(),
+                &key,
+                expected.as_deref(),
+                &locale,
+            )
+            .await;
             if opened.is_disposed() || scope() != Some(owner) {
                 return;
             }
-            busy.set(false);
+            let result = result
+                .map_err(|error| error.to_string())
+                .and_then(|snapshot| {
+                    GrapesJsCodec::decode_str(&snapshot.content_json)
+                        .map(|document| (snapshot.revision, document))
+                        .map_err(|error| error.to_string())
+                });
             match result {
-                Ok(document) => {
+                Ok((observed, document)) => {
+                    revision.set(Some(observed));
                     saved_document.set(Some(document.clone()));
                     draft.set(Some(document.clone()));
                     opened.set(Some((locale, document)));
                 }
                 Err(error) => feedback.set(Some((false, error))),
             }
+            busy.set(false);
         });
     };
     let on_change = Callback::new(move |document: ProjectDocument| {
@@ -186,7 +223,8 @@ fn StarterDocumentEditor(
         else {
             return;
         };
-        let Some(document) = draft.get_untracked() else {
+        let (Some(document), Some(expected)) = (draft.get_untracked(), revision.get_untracked())
+        else {
             return;
         };
         let content = match GrapesJsCodec::encode_value(&document)
@@ -200,7 +238,6 @@ fn StarterDocumentEditor(
             }
         };
         let key = key.get_value();
-        let expected = revision.get_untracked();
         let auth = token.get_untracked();
         busy.set(true);
         feedback.set(None);
@@ -219,7 +256,7 @@ fn StarterDocumentEditor(
             }
             match result {
                 Ok(new_revision) => {
-                    revision.set(new_revision);
+                    revision.set(Some(new_revision));
                     saved_document.set(Some(document));
                     if !dirty.get_untracked() {
                         copy_open.set(false);
@@ -238,6 +275,17 @@ fn StarterDocumentEditor(
         <section class="space-y-3 rounded-xl border border-border p-4">
             <h2 class="font-semibold">{heading.get_value()}{": "}{key.get_value()}</h2>
             <p class="text-sm">{help.get_value()}</p>
+            {compare_mode.then(|| view! { <p class="text-sm">{comparison_help.get_value()}</p> })}
+            {move || {
+                let active_locale = opened.with(|session| session.as_ref().map(|(locale, _)| locale.clone()))
+                    .or_else(|| rustok_ui_i18n::normalize_locale_tag(&locale.get()));
+                active_locale.map(|locale| view! {
+                    <a class="text-sm underline" target="_blank" rel="noopener noreferrer"
+                        href=comparison_href(&workspace_path.get_value(), &key.get_value(), &locale)>
+                        {comparison_label.get_value()}
+                    </a>
+                })
+            }}
             <Show when=move || opened.with(Option::is_none)>
                 <form class="flex flex-wrap items-end gap-2" on:submit=move |event| {
                     event.prevent_default();
@@ -293,5 +341,22 @@ fn StarterDocumentEditor(
                 </div>
             })}
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparison_has_an_explicit_latest_selector_and_preserves_locale() {
+        assert_eq!(
+            comparison_href("/ru/modules/pages", "my:key", "pt-BR"),
+            "/ru/modules/pages?pages_starter_key=my%3Akey&pages_starter_revision=latest&pages_starter_locale=pt-BR"
+        );
+        assert_eq!(requested_revision("latest".into()), None);
+        // An invalid or empty pinned token must not turn into a current-version read.
+        assert_eq!(requested_revision("".into()), Some("".into()));
+        assert_eq!(requested_revision("LATEST".into()), Some("LATEST".into()));
     }
 }

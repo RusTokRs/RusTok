@@ -921,20 +921,21 @@ async fn visual_starter_save_preserves_identity_and_metadata_and_checks_locale_a
     );
     assert!(matches!(
         service
-            .open_editor(tenant, &read_only, "editable", observed, "en")
+            .open_editor(tenant, &read_only, "editable", Some(observed), "en")
             .await,
         Err(PagesError::Forbidden(_))
     ));
     assert!(matches!(
         service
-            .open_editor(tenant, &actor, "blank", observed, "en")
+            .open_editor(tenant, &actor, "blank", None, "en")
             .await,
         Err(PagesError::StarterRevisionConflict)
     ));
     let opened = service
-        .open_editor(tenant, &actor, "editable", observed, "en")
+        .open_editor(tenant, &actor, "editable", Some(observed), "en")
         .await?;
-    let mut edited: serde_json::Value = serde_json::from_str(&opened)?;
+    assert_eq!(opened.revision, observed);
+    let mut edited: serde_json::Value = serde_json::from_str(&opened.content_json)?;
     assert_eq!(edited["flyDocumentKind"], "starter_preset");
     assert_eq!(edited["pages"][0]["id"], "stable-page");
     assert_eq!(edited["flySymbols"][0], definition);
@@ -956,6 +957,33 @@ async fn visual_starter_save_preserves_identity_and_metadata_and_checks_locale_a
         .save_editor_document(tenant, &actor, "editable", observed, "en", edited.clone())
         .await?;
     assert_ne!(observed, revision);
+    assert!(matches!(
+        service
+            .open_editor(tenant, &actor, "editable", Some(observed), "en")
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    let latest = service
+        .open_editor(tenant, &actor, "editable", None, "en")
+        .await?;
+    assert_eq!(latest.revision, revision);
+    let body: serde_json::Value = serde_json::from_str(&latest.content_json)?;
+    assert_eq!(
+        body["pages"][0]["component"]["components"][0]["content"],
+        "Edited in Fly"
+    );
+    assert!(matches!(
+        service
+            .open_editor(Uuid::new_v4(), &actor, "editable", None, "en")
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(matches!(
+        service
+            .open_editor(tenant, &read_only, "editable", None, "en")
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
     assert!(matches!(
         service
             .save_editor_document(tenant, &actor, "editable", observed, "en", edited)

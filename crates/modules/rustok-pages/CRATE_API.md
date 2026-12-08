@@ -205,8 +205,11 @@ No page or shared symbol is written or republished. Both interactive admin
 surfaces offer this action on the source page, separately from creating a
 new starter and editing catalog metadata.
 
-`pageStarterEditorDocument(key, expectedRevision, locale[, tenantId])` opens the
-observed tenant body for a Pages manager. Existing page-shaped blueprints
+`pageStarterEditorDocument(key, locale[, expectedRevision, tenantId])` returns
+`{ revision, contentJson }` from the same tenant row for a Pages manager with
+read access. A supplied revision pins the read; omission reads the current
+saved row for explicit comparison. Neither mode opens a built-in, updates a
+row, or silently switches a pinned read to the current revision. Existing page-shaped blueprints
 open as Fly `StarterPreset` without allocating a page or remapping its nodes.
 The editor replaces any embedded symbol definitions with the selected
 locale's current definitions for linked previews. Missing references can

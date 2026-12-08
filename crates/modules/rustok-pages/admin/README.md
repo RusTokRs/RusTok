@@ -33,6 +33,11 @@ The selected language is only used to read and validate shared sections;
 the starter itself is not locale-scoped. The preview does not load a layout.
 A document save changes neither catalog metadata, shared definitions, nor pages.
 Conflicting or uncertain saves keep the draft in the open workspace.
+**Open saved version in a new tab** loads the current tenant starter at the
+same shared-section locale and leaves the original workspace unchanged.
+After a stale catalog link, the same action opens a fresh comparison tab
+without relaxing the original revision check. The new tab uses the revision
+returned with its own saved body; it never merges or imports the other tab's edits.
 **Show draft JSON** exposes the latest unsaved starter body as read-only
 text to copy before refreshing or closing the tab. It includes all pages and
 keeps shared-section references without exporting the projected catalog or

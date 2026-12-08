@@ -162,6 +162,12 @@ fn scope(
     Ok((tenant.id, security))
 }
 
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlPageStarterEditorSnapshot {
+    pub revision: Uuid,
+    pub content_json: String,
+}
+
 #[derive(Default)]
 pub struct PageStarterQuery;
 
@@ -208,20 +214,25 @@ impl PageStarterQuery {
             .map_err(starter_error)
     }
 
+    /// A null expected revision reads the current tenant row without modifying it.
     async fn page_starter_editor_document(
         &self,
         ctx: &Context<'_>,
         key: String,
-        expected_revision: Uuid,
+        expected_revision: Option<Uuid>,
         locale: String,
         tenant_id: Option<Uuid>,
-    ) -> Result<String> {
+    ) -> Result<GqlPageStarterEditorSnapshot> {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
-        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+        let snapshot = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
             .open_editor(tenant_id, &security, &key, expected_revision, &locale)
             .await
-            .map_err(starter_error)
+            .map_err(starter_error)?;
+        Ok(GqlPageStarterEditorSnapshot {
+            revision: snapshot.revision,
+            content_json: snapshot.content_json,
+        })
     }
 
     async fn page_starter(

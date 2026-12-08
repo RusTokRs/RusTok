@@ -126,6 +126,13 @@ pub struct SavedPageStarterSnapshot {
     pub source_revision: String,
 }
 
+/// The authoring body and write token observed together on one tenant row.
+#[derive(Clone, Debug)]
+pub struct PageStarterEditorSnapshot {
+    pub revision: Uuid,
+    pub content_json: String,
+}
+
 #[derive(Clone)]
 pub struct PageStarterService {
     db: DatabaseConnection,
@@ -278,20 +285,25 @@ impl PageStarterService {
         })
     }
 
-    /// Open an observed tenant starter without allocating a Page or remapping its nodes.
+    /// Open the exact observed tenant starter, or the current one for an explicit
+    /// comparison. Neither selection falls back to a built-in or acquires a write lease.
     pub async fn open_editor(
         &self,
         tenant_id: Uuid,
         security: &SecurityContext,
         key: &str,
-        expected_revision: Uuid,
+        expected_revision: Option<Uuid>,
         locale: &str,
-    ) -> PagesResult<String> {
+    ) -> PagesResult<PageStarterEditorSnapshot> {
         require_scope(security, Action::Manage)?;
         let locale = normalize_locale(locale)?;
-        let starter =
-            Self::get_selected_on(&self.db, tenant_id, security, key, Some(expected_revision))
-                .await?;
+        let starter = Self::get_on(&self.db, tenant_id, security, key)
+            .await?
+            .ok_or_else(starter_conflict)?;
+        let revision = starter.revision.ok_or_else(starter_conflict)?;
+        if expected_revision.is_some_and(|expected| expected != revision) {
+            return Err(starter_conflict());
+        }
         let mut document = decode_starter_editor_document(&starter.content)?;
         match document.document_kind() {
             fly::DocumentKind::Page | fly::DocumentKind::StarterPreset => {
@@ -309,8 +321,14 @@ impl PageStarterService {
         }
         // Missing dependencies are shown as preview errors, so the editor can
         // still open the layer tree and repair references.
-        serde_json::to_string(&encode_starter_editor_document(&document)?)
-            .map_err(|error| PagesError::validation(format!("Cannot serialize starter: {error}")))
+        let content_json = serde_json::to_string(&encode_starter_editor_document(&document)?)
+            .map_err(|error| {
+                PagesError::validation(format!("Cannot serialize starter: {error}"))
+            })?;
+        Ok(PageStarterEditorSnapshot {
+            revision,
+            content_json,
+        })
     }
 
     /// Save only the edited blueprint. Catalog metadata and site symbols have
