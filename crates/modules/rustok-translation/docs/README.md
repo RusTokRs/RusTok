@@ -140,7 +140,10 @@ The implemented persistence foundation owns:
   across tombstone and purge restarts;
 - owner-validated proposal drafts, review submission, and approval transitions
   with operation-specific idempotency bindings, item revision CAS, persisted QA
-  evidence, and translator/reviewer separation. Public direct proposal save
+  evidence, and translator/reviewer separation. The review queue reads item
+  and current proposal in one tenant-scoped statement. Failed QA evidence can
+  be persisted only while the same item revision and review stage are current;
+  a late rejection cannot replace accepted evidence. Public direct proposal save
   accepts manual and user-selected memory origins only; AI and import provenance
   is assigned by the dedicated internal machine and validated interchange paths.
   GraphQL and native transport share this service-level guard;

@@ -743,18 +743,7 @@ impl TranslationWorkflowService {
         let glossary = job_glossary_snapshot(&self.database, tenant_id, item.job_id).await?;
         let validation = evaluate_patch_qa(&snapshot, &patch, owner_validation, glossary.as_ref())?;
         if !validation.accepted {
-            proposal::Entity::update_many()
-                .col_expr(
-                    proposal::Column::QaIssues,
-                    Expr::value(serde_json::to_value(validation.issues)?),
-                )
-                .col_expr(
-                    proposal::Column::UpdatedAt,
-                    Expr::value(Utc::now().fixed_offset()),
-                )
-                .filter(proposal::Column::Id.eq(proposal.id))
-                .filter(proposal::Column::TenantId.eq(tenant_id))
-                .exec(&self.database)
+            self.record_rejected_transition_qa(&item, proposal.id, validation.issues)
                 .await?;
             return Err(TranslationError::ProposalValidationFailed);
         }
@@ -773,6 +762,13 @@ impl TranslationWorkflowService {
             }
         }
         lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
+        if let Some(existing) =
+            find_proposal_by_submission_idempotency(&transaction, tenant_id, &idempotency_key)
+                .await?
+        {
+            transaction.rollback().await?;
+            return replay_submission(existing, &request_hash);
+        }
         let proposal_update = proposal::Entity::update_many()
             .col_expr(proposal::Column::SubmittedAt, Expr::value(Some(now)))
             .col_expr(
@@ -868,18 +864,7 @@ impl TranslationWorkflowService {
         let glossary = job_glossary_snapshot(&self.database, tenant_id, item.job_id).await?;
         let validation = evaluate_patch_qa(&snapshot, &patch, owner_validation, glossary.as_ref())?;
         if !validation.accepted {
-            proposal::Entity::update_many()
-                .col_expr(
-                    proposal::Column::QaIssues,
-                    Expr::value(serde_json::to_value(validation.issues)?),
-                )
-                .col_expr(
-                    proposal::Column::UpdatedAt,
-                    Expr::value(Utc::now().fixed_offset()),
-                )
-                .filter(proposal::Column::Id.eq(proposal.id))
-                .filter(proposal::Column::TenantId.eq(tenant_id))
-                .exec(&self.database)
+            self.record_rejected_transition_qa(&item, proposal.id, validation.issues)
                 .await?;
             return Err(TranslationError::ProposalValidationFailed);
         }
@@ -898,6 +883,13 @@ impl TranslationWorkflowService {
             }
         }
         lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
+        if let Some(existing) =
+            find_proposal_by_approval_idempotency(&transaction, tenant_id, &idempotency_key)
+                .await?
+        {
+            transaction.rollback().await?;
+            return replay_approval(existing, &context, &request_hash);
+        }
         let proposal_update = proposal::Entity::update_many()
             .col_expr(
                 proposal::Column::ApprovedByActorKind,
@@ -962,6 +954,46 @@ impl TranslationWorkflowService {
         transaction.commit().await?;
         crate::observability::record_job_lifecycle("proposal_approved");
         proposal_record(persisted)
+    }
+
+    async fn record_rejected_transition_qa(
+        &self,
+        observed: &job_item::Model,
+        proposal_id: Uuid,
+        issues: Vec<TranslationPatchIssue>,
+    ) -> TranslationResult<()> {
+        let transaction = self.database.begin().await?;
+        lock_job_aggregate(&transaction, observed.tenant_id, observed.job_id).await?;
+        let current = find_item(&transaction, observed.tenant_id, observed.id).await?;
+        if current.revision != observed.revision
+            || current.status != observed.status
+            || current.current_proposal_id != Some(proposal_id)
+        {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+        let mut query = proposal::Entity::update_many()
+            .col_expr(
+                proposal::Column::QaIssues,
+                Expr::value(serde_json::to_value(issues)?),
+            )
+            .col_expr(
+                proposal::Column::UpdatedAt,
+                Expr::value(Utc::now().fixed_offset()),
+            )
+            .filter(proposal::Column::TenantId.eq(observed.tenant_id))
+            .filter(proposal::Column::ItemId.eq(observed.id))
+            .filter(proposal::Column::Id.eq(proposal_id))
+            .filter(proposal::Column::ApprovedAt.is_null());
+        query = match current.status.as_str() {
+            "draft" => query.filter(proposal::Column::SubmittedAt.is_null()),
+            "in_review" => query.filter(proposal::Column::SubmittedAt.is_not_null()),
+            _ => return Err(TranslationError::WorkflowRevisionConflict),
+        };
+        if query.exec(&transaction).await?.rows_affected != 1 {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+        transaction.commit().await?;
+        Ok(())
     }
 
     pub async fn assign_item(

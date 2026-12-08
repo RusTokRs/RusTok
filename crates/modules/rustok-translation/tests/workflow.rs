@@ -63,7 +63,7 @@ use sea_orm::{
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tempfile::TempDir;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use uuid::Uuid;
 
 #[cfg(feature = "graphql")]
@@ -77,12 +77,20 @@ struct ApplyProviderState {
     calls: AtomicUsize,
     validation_calls: AtomicUsize,
     fail_validation_at: AtomicUsize,
+    delayed_qa_rejection: Mutex<Option<DelayedQaRejection>>,
     fail_after_commit: AtomicBool,
     wrong_source_locale: AtomicBool,
     wrong_target_locale: AtomicBool,
     next_error: Mutex<Option<PortError>>,
     receipts: Mutex<BTreeMap<String, TranslationApplicationReceipt>>,
     apply_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
+}
+
+#[derive(Clone)]
+struct DelayedQaRejection {
+    idempotency_key: String,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
 }
 
 struct SnapshotProvider {
@@ -191,7 +199,7 @@ impl TranslationTargetProvider for SnapshotProvider {
 
     async fn validate_patch(
         &self,
-        _context: PortContext,
+        context: PortContext,
         request: TranslationPatchRequest,
     ) -> Result<TranslationPatchValidation, PortError> {
         let call = self
@@ -201,6 +209,22 @@ impl TranslationTargetProvider for SnapshotProvider {
             + 1;
         if call == self.apply_state.fail_validation_at.load(Ordering::SeqCst) {
             return Err(unavailable());
+        }
+        let delayed = self.apply_state.delayed_qa_rejection.lock().await.clone();
+        if let Some(delayed) = delayed.filter(|gate| {
+            context.idempotency_key.as_deref() == Some(gate.idempotency_key.as_str())
+        }) {
+            delayed.entered.notify_one();
+            delayed.release.notified().await;
+            return Ok(TranslationPatchValidation {
+                accepted: false,
+                issues: vec![TranslationPatchIssue {
+                    field: Some(FieldKey::new("title").unwrap()),
+                    severity: TranslationPatchIssueSeverity::Error,
+                    code: "owner.rejected".to_string(),
+                    message: "Owner rejected this validation attempt".to_string(),
+                }],
+            });
         }
         request
             .validate()
@@ -3420,6 +3444,87 @@ async fn progress_rebuild_repairs_drift_is_idempotent_and_tenant_isolated() {
         .await
         .unwrap_err();
     assert!(matches!(error, TranslationError::JobNotFound));
+}
+
+#[tokio::test]
+async fn late_rejected_approval_cannot_replace_committed_qa_evidence() {
+    let (database, service, tenant_id, state) = fixture_with_apply_state().await;
+    let service = Arc::new(service);
+    let job = service
+        .create_job(write_context(tenant_id, "late-qa-job"), job_input("de"))
+        .await
+        .unwrap();
+    let item = service
+        .add_item(
+            write_context(tenant_id, "late-qa-item"),
+            AddItemInput {
+                job_id: job.id,
+                identity: identity("late-qa-item"),
+            },
+        )
+        .await
+        .unwrap();
+    let proposal_id = submit_item(
+        &service,
+        tenant_id,
+        Uuid::new_v4(),
+        item.id,
+        "late-qa-submitted",
+    )
+    .await;
+    let gate = DelayedQaRejection {
+        idempotency_key: "late-qa-rejected".to_string(),
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+    };
+    *state.delayed_qa_rejection.lock().await = Some(gate.clone());
+
+    let input = ApproveProposalInput {
+        item_id: item.id,
+        proposal_id,
+    };
+    let late = tokio::spawn({
+        let service = Arc::clone(&service);
+        let input = input.clone();
+        let context =
+            user_write_context(tenant_id, Uuid::new_v4(), Action::Resolve, "late-qa-rejected");
+        async move { service.approve_proposal(context, input).await }
+    });
+    tokio::time::timeout(Duration::from_secs(3), gate.entered.notified())
+        .await
+        .expect("stale approval must enter owner validation");
+    let winner_context =
+        user_write_context(tenant_id, Uuid::new_v4(), Action::Resolve, "late-qa-approved");
+    let approved = service
+        .approve_proposal(winner_context.clone(), input.clone())
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    assert!(matches!(
+        late.await.unwrap(),
+        Err(TranslationError::WorkflowRevisionConflict)
+    ));
+    let replayed = service.approve_proposal(winner_context, input).await.unwrap();
+    assert_eq!(replayed, approved);
+    assert!(replayed.qa_accepted);
+
+    let queue = TranslationProgressService::new(
+        database,
+        Arc::new(TranslationTargetRegistry::default()),
+        Arc::new(TestTenantLocalePolicies),
+    )
+    .list_reviewer_queue(
+        read_context(tenant_id),
+        ReviewerQueueInput {
+            job_id: job.id,
+            assignee: None,
+            include_unassigned: true,
+            limit: 1,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(queue.is_empty());
 }
 
 #[tokio::test]

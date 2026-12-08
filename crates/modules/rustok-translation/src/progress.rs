@@ -218,40 +218,28 @@ impl TranslationProgressService {
                 .filter(job_item::Column::AssignedActorKind.is_not_null())
                 .filter(job_item::Column::AssignedActorId.is_not_null());
         }
+        // Item state and proposal evidence must come from the same statement:
+        // an approval can commit between two successive PostgreSQL reads.
         let items = query
+            .find_also_related(proposal::Entity)
             .order_by_asc(job_item::Column::UpdatedAt)
             .order_by_asc(job_item::Column::Id)
             .limit(u64::from(input.limit))
             .all(&self.database)
             .await?;
-        let proposal_ids = items
-            .iter()
-            .filter_map(|item| item.current_proposal_id)
-            .collect::<Vec<_>>();
-        let proposals = if proposal_ids.is_empty() {
-            BTreeMap::new()
-        } else {
-            proposal::Entity::find()
-                .filter(proposal::Column::TenantId.eq(tenant_id))
-                .filter(proposal::Column::Id.is_in(proposal_ids))
-                .all(&self.database)
-                .await?
-                .into_iter()
-                .map(|proposal| (proposal.id, proposal))
-                .collect()
-        };
 
         items
             .into_iter()
-            .map(|item| {
+            .map(|(item, proposal)| {
                 let proposal_id = item.current_proposal_id.ok_or_else(|| {
                     TranslationError::InvalidProgressSource(
                         "in-review job item has no current proposal".to_string(),
                     )
                 })?;
-                let proposal = proposals.get(&proposal_id).ok_or_else(|| {
+                let proposal = proposal.ok_or_else(|| {
                     TranslationError::InvalidProgressSource(
-                        "in-review job item references a missing current proposal".to_string(),
+                        "in-review job item references a missing or mismatched current proposal"
+                            .to_string(),
                     )
                 })?;
                 let submitted_at = proposal.submitted_at.ok_or_else(|| {

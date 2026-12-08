@@ -30,6 +30,19 @@ pub struct Model {
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::proposal::Entity",
+        from = "(Column::TenantId, Column::Id, Column::CurrentProposalId)",
+        to = "(super::proposal::Column::TenantId, super::proposal::Column::ItemId, super::proposal::Column::Id)"
+    )]
+    CurrentProposal,
+}
+
+impl Related<super::proposal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::CurrentProposal.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}
