@@ -297,6 +297,7 @@ fn map_reply_response(reply: ReplyResponse) -> GqlForumReply {
     GqlForumReply {
         id: reply.id,
         quote_revision_id: reply.quote_revision_id,
+        saved_quotes: reply.saved_quotes.into_iter().map(Into::into).collect(),
         requested_locale: reply.requested_locale,
         locale: reply.locale,
         effective_locale: reply.effective_locale,

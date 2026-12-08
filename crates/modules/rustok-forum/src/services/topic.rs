@@ -281,6 +281,7 @@ struct TopicResponseParts {
     solution_reply_id: Option<Uuid>,
     is_deleted: bool,
     quote_revision_ids: super::revision::LocalizedQuoteRevisionIds,
+    saved_quote_references: super::revision::SavedQuoteReferences,
 }
 
 use chrono::Utc;
@@ -432,6 +433,9 @@ impl TopicService {
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn, tenant_id, crate::mentions::ForumContentTargetKind::Topic, &[topic_id],
         ).await?;
+        let saved_quote_references = super::revision::saved_quote_references_in(
+            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Topic, &quote_revision_ids,
+        ).await?;
         txn.commit().await?;
         let channel_slugs = self.load_channel_slugs(tenant_id, topic_id).await?;
         let metadata = self
@@ -469,6 +473,7 @@ impl TopicService {
                 solution_reply_id,
                 is_deleted,
                 quote_revision_ids,
+                saved_quote_references,
             },
             &locale,
             fallback_locale.as_deref(),
@@ -1355,13 +1360,17 @@ fn to_topic_response(
     let body = resolved
         .item
         .ok_or_else(|| ForumError::Validation("Forum topic body is unavailable".to_string()))?;
-    let quote_revision_id = parts.quote_revision_ids
-        .get(&(topic.id, body.locale.clone()))
-        .map(ToString::to_string);
+    let revision = parts.quote_revision_ids.get(&(topic.id, body.locale.clone()));
+    let saved_quotes = revision
+        .and_then(|id| parts.saved_quote_references.get(id))
+        .cloned()
+        .unwrap_or_default();
+    let quote_revision_id = revision.map(ToString::to_string);
     let body = project_stored_discussion(&body.body)?;
 
     Ok(TopicResponse {
         quote_revision_id,
+        saved_quotes,
         id: topic.id,
         requested_locale: locale.to_string(),
         locale: locale.to_string(),

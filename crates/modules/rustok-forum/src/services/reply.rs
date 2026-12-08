@@ -105,6 +105,9 @@ impl ReplyService {
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &[reply_id],
         ).await?;
+        let saved_quote_references = super::revision::saved_quote_references_in(
+            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &quote_revision_ids,
+        ).await?;
         txn.commit().await?;
         let solution_reply_id = self
             .load_solution_reply_id_for_topic(tenant_id, reply.topic_id)
@@ -117,6 +120,7 @@ impl ReplyService {
             reply,
             bodies,
             &quote_revision_ids,
+            &saved_quote_references,
             vote_summary,
             solution_reply_id,
             &locale,
@@ -231,6 +235,9 @@ impl ReplyService {
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &reply_ids,
         ).await?;
+        let saved_quote_references = super::revision::saved_quote_references_in(
+            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &quote_revision_ids,
+        ).await?;
         txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
@@ -245,6 +252,7 @@ impl ReplyService {
                     reply,
                     bodies_map.get(&reply_id).cloned().unwrap_or_default(),
                     &quote_revision_ids,
+                    &saved_quote_references,
                     vote_summaries.get(&reply_id).copied().unwrap_or_default(),
                     solution_reply_id,
                     &locale,
@@ -492,6 +500,7 @@ fn to_reply_response(
     reply: forum_reply::Model,
     bodies: Vec<forum_reply_body::Model>,
     quote_revision_ids: &super::revision::LocalizedQuoteRevisionIds,
+    saved_quote_references: &super::revision::SavedQuoteReferences,
     vote_summary: VoteSummary,
     solution_reply_id: Option<Uuid>,
     locale: &str,
@@ -503,13 +512,17 @@ fn to_reply_response(
     let body = resolved
         .item
         .ok_or_else(|| ForumError::Validation("Forum reply body is unavailable".to_string()))?;
-    let quote_revision_id = quote_revision_ids
-        .get(&(reply.id, body.locale.clone()))
-        .map(ToString::to_string);
+    let revision = quote_revision_ids.get(&(reply.id, body.locale.clone()));
+    let saved_quotes = revision
+        .and_then(|id| saved_quote_references.get(id))
+        .cloned()
+        .unwrap_or_default();
+    let quote_revision_id = revision.map(ToString::to_string);
     let content = project_stored_discussion(&body.body)?;
 
     Ok(ReplyResponse {
         quote_revision_id,
+        saved_quotes,
         id: reply.id,
         requested_locale: locale.to_string(),
         locale: locale.to_string(),

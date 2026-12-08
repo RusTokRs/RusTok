@@ -7,7 +7,7 @@ use rustok_api::{RichTextDocument, RichTextView};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::ForumQuoteReferenceInput;
+use super::{ForumQuoteReferenceInput, ForumSavedQuoteReference};
 use crate::error::{ForumError, ForumResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -167,6 +167,9 @@ pub struct ReplyResponse {
     /// Decimal string preserves the full identifier on JavaScript transports.
     /// This is not publication proof or an authorization grant.
     pub quote_revision_id: Option<String>,
+    /// Authored links belonging only to the displayed localized revision.
+    #[serde(default)]
+    pub saved_quotes: Vec<ForumSavedQuoteReference>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -215,6 +218,7 @@ mod tests {
         ReplyResponse {
             id: Uuid::new_v4(),
             quote_revision_id: None,
+            saved_quotes: Vec::new(),
             requested_locale: "en".into(),
             locale: "en".into(),
             effective_locale: "en".into(),

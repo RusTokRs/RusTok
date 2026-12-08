@@ -79,6 +79,7 @@ pub use dto::{
     ForumProjectionOwnerTenantHeadResponse, ForumQuoteContentQuery, ForumQuoteContentResponse,
     ForumQuoteReferenceInput, ForumQuoteTargetKindInput,
     ForumRelationQuoteResponse, ForumRelationSnapshotQuery, ForumRelationSnapshotResponse,
+    ForumSavedQuoteReference,
     ForumReplyStreamWidgetPreview, ForumSettingsValidationError, ForumSubscriptionPolicyResponse,
     ForumSubscriptionResponse, ForumSubscriptionTargetType, ForumTopicDetailWidgetPreview,
     ForumTopicListOrder, ForumTopicListWidgetPreview, ForumUserStatsResponse,

@@ -136,6 +136,7 @@ fn map_topic_response(topic: TopicResponse) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
         quote_revision_id: topic.quote_revision_id,
+        saved_quotes: topic.saved_quotes.into_iter().map(Into::into).collect(),
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,

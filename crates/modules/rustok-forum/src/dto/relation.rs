@@ -37,6 +37,17 @@ pub struct ForumRelationQuoteResponse {
     pub revision_id: i64,
 }
 
+/// An authored reference attached to the exact displayed source revision.
+/// Contains no target content or authorization claim; readers must resolve
+/// it through the current-access-aware historical quote owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ForumSavedQuoteReference {
+    pub target_kind: String,
+    pub target_id: Uuid,
+    pub revision_id: String,
+    pub locale: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ForumRelationSnapshotResponse {
     pub revision_id: i64,

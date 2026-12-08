@@ -891,6 +891,13 @@ than request the latest revision at quote time. Next also checks the DOM
 revision identity when the source document is unchanged; Leptos binds it to
 the rendered reply card lifetime. Missing or unsafe IDs remain text-only.
 Publication and current-access verification remain separate and mandatory.
+Detail reads now include `saved_quotes`, scoped to the same localized source
+revision as the body. The target locale comes from the immutable target
+relation revision; these are authored reference descriptors only, not target
+content or proof of current access. Historical text must still be obtained
+through the shared resolver. The persisted author-written text in a post is
+not a revocable snapshot projection. UI display of saved historical references
+and the administrative editors remain pending.
 The standalone revision transport endpoints remain source-wired pending
 repository-wide consumer review and removal. Runtime verification is pending.
 

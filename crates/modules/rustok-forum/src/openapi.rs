@@ -98,6 +98,7 @@ use utoipa::OpenApi;
             crate::ForumQuoteContentQuery,
             crate::ForumQuoteContentResponse,
             crate::ForumRelationQuoteResponse,
+            crate::ForumSavedQuoteReference,
             crate::CategoryCursorQuery,
             crate::TopicCursorQuery,
             crate::TopicUnreadCursorQuery,

@@ -16,6 +16,7 @@ fn quote_revision_fields_are_distinct_from_content_version_fields() {
     for kind in ["type GqlForumTopic {", "type GqlForumReply {"] {
         let fields = sdl.split(kind).nth(1).unwrap().split('}').next().unwrap();
         assert!(fields.contains("quoteRevisionId: String"), "{kind} must expose an exact decimal revision");
+        assert!(fields.contains("savedQuotes: [GqlForumSavedQuoteReference!]!"), "{kind} must expose saved references");
     }
     for field in [
         "forumStorefrontTopicQuoteRevision(",

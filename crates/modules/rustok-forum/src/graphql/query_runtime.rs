@@ -798,6 +798,7 @@ fn map_topic_response(
     GqlForumTopic {
         id: topic.id,
         quote_revision_id: topic.quote_revision_id,
+        saved_quotes: topic.saved_quotes.into_iter().map(Into::into).collect(),
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,
@@ -833,6 +834,7 @@ fn map_reply_response(
     GqlForumReply {
         id: reply.id,
         quote_revision_id: reply.quote_revision_id,
+        saved_quotes: reply.saved_quotes.into_iter().map(Into::into).collect(),
         requested_locale: reply.requested_locale,
         locale: reply.locale,
         effective_locale: reply.effective_locale,

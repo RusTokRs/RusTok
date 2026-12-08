@@ -27,9 +27,29 @@ pub struct GqlForumCategory {
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct GqlForumSavedQuoteReference {
+    pub target_kind: String,
+    pub target_id: Uuid,
+    pub revision_id: String,
+    pub locale: String,
+}
+
+impl From<crate::dto::ForumSavedQuoteReference> for GqlForumSavedQuoteReference {
+    fn from(value: crate::dto::ForumSavedQuoteReference) -> Self {
+        Self {
+            target_kind: value.target_kind,
+            target_id: value.target_id,
+            revision_id: value.revision_id,
+            locale: value.locale,
+        }
+    }
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumTopic {
     pub id: Uuid,
     pub quote_revision_id: Option<String>,
+    pub saved_quotes: Vec<GqlForumSavedQuoteReference>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -87,6 +107,7 @@ pub struct GqlForumTopicListItem {
 pub struct GqlForumReply {
     pub id: Uuid,
     pub quote_revision_id: Option<String>,
+    pub saved_quotes: Vec<GqlForumSavedQuoteReference>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
