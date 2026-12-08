@@ -31,6 +31,41 @@ pub(crate) fn starter_json_filename(key: &str, draft: bool) -> String {
     format!("starter-{key}-{source}.json")
 }
 
+// Bound the browser's local read to the recovery API's published 1 MiB limit.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) const STARTER_RECOVERY_FILE_BYTES: usize = 1024 * 1024;
+
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StarterRecoveryFileError {
+    TooLarge,
+    NotUtf8,
+    NotJsonObject,
+    #[cfg(target_arch = "wasm32")]
+    ReadFailed,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn starter_recovery_file_json(
+    bytes: Vec<u8>,
+) -> Result<String, StarterRecoveryFileError> {
+    use StarterRecoveryFileError::*;
+    if bytes.len() > STARTER_RECOVERY_FILE_BYTES {
+        return Err(TooLarge);
+    }
+
+    let mut text = String::from_utf8(bytes).map_err(|_| NotUtf8)?;
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    // Preserve the supplied text. This preflight only recognizes a JSON object;
+    // Pages still validates the imported Fly blueprint and section references.
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(_)) => Ok(text),
+        Ok(_) | Err(_) => Err(NotJsonObject),
+    }
+}
+
 /// Export a compact starter body, not the shared catalog projected into the editor.
 pub(crate) fn starter_blueprint_json(document: &fly::ProjectDocument) -> fly::FlyResult<String> {
     let mut body = document.clone();
@@ -895,6 +930,33 @@ pub fn compute_symbol_usage(
 #[cfg(test)]
 mod starter_draft_tests {
     use super::*;
+
+    #[test]
+    fn recovery_file_preserves_utf8_json_and_handles_the_size_boundary() {
+        use StarterRecoveryFileError::*;
+        let text = "{\"title\":\"Черновик\",\"pages\":[]}";
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(text.as_bytes());
+        assert_eq!(starter_recovery_file_json(bytes).unwrap(), text);
+        assert_eq!(starter_recovery_file_json(vec![0xff]), Err(NotUtf8));
+        assert_eq!(
+            starter_recovery_file_json(b"[]".to_vec()),
+            Err(NotJsonObject)
+        );
+        assert_eq!(
+            starter_recovery_file_json(b"{oops}".to_vec()),
+            Err(NotJsonObject)
+        );
+
+        let mut exact = b"{}".to_vec();
+        exact.resize(STARTER_RECOVERY_FILE_BYTES, b' ');
+        assert_eq!(
+            starter_recovery_file_json(exact.clone()).unwrap().len(),
+            exact.len()
+        );
+        exact.push(b' ');
+        assert_eq!(starter_recovery_file_json(exact), Err(TooLarge));
+    }
 
     #[test]
     fn download_filename_distinguishes_saved_and_draft_without_path_characters() {

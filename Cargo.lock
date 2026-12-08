@@ -17689,6 +17689,7 @@ dependencies = [
  "leptos-ui-routing",
  "rustok-api",
  "rustok-auth-ui",
+ "rustok-forms-leptos",
  "rustok-graphql",
  "rustok-media-admin",
  "rustok-page-builder",

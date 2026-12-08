@@ -23,8 +23,9 @@ content before closing or reloading. Either JSON panel offers a local
 **Download JSON** link. **Open saved
 version in a new tab** lets you compare the saved version without closing
 the draft. **Recover starter from JSON** uses the same Rust admin to create
-a separate starter, even when the original has been deleted. It never writes
-over an existing key. The Rust workspace requests the browser's reload/close
+a separate starter, even when the original has been deleted. Choose a local
+JSON file or paste its text, then review and submit. It never writes over an
+existing key. The Rust workspace requests the browser's reload/close
 warning for unsaved editor changes and unsaved recovery JSON. The create
 form offers exact-locale layout keys and shows whether the starter's suggested key
 is available, without applying it automatically. Catalog errors stop creation; a

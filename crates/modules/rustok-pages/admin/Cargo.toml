@@ -79,7 +79,8 @@ url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPropertyBag", "Url"] }
+rustok-forms-leptos.workspace = true
+web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPropertyBag", "File", "FileList", "HtmlInputElement", "Url"] }
 
 [build-dependencies]
 serde = { workspace = true, features = ["derive"] }
