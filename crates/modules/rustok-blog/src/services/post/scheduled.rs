@@ -76,6 +76,7 @@ impl PostService {
                     post.id,
                     post.author_id,
                     post.version,
+                    BlogPostStatus::Draft,
                     BlogPostStatus::Published,
                     Some(post.published_at.map(Into::into).unwrap_or(now)),
                     None,

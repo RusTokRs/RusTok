@@ -1,4 +1,5 @@
 use super::*;
+use super::super::commands::apply_status_transition_in_tx;
 
 fn post_edit_input(version: i32) -> UpdatePostInput {
     UpdatePostInput {
@@ -690,4 +691,108 @@ async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
     let result = super::super::pin::confirm_pin_state_in_tx(&txn, tenant_id, &stale).await;
     assert!(matches!(result, Err(BlogError::Conflict(_))));
     txn.rollback().await.unwrap();
+}
+
+
+#[tokio::test]
+async fn lifecycle_transition_write_enforces_the_source_state_and_transition_graph() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post_id = service
+        .create_post(
+            tenant_id,
+            admin,
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Transition source guard".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("transition-source-guard".into()),
+                publish: false,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: None,
+            },
+        )
+        .await
+        .expect("draft should be created");
+    let post = service
+        .find_post(tenant_id, post_id)
+        .await
+        .expect("post should load");
+
+    let txn = db.begin().await.expect("transaction should begin");
+    let invalid_edge = apply_status_transition_in_tx(
+        &txn,
+        tenant_id,
+        post_id,
+        post.author_id,
+        post.version,
+        BlogPostStatus::Draft,
+        BlogPostStatus::Archived,
+        None,
+        Some(chrono::Utc::now()),
+    )
+    .await;
+    assert!(
+        invalid_edge.is_err(),
+        "Draft -> Archived is not a legal owner transition"
+    );
+    txn.rollback()
+        .await
+        .expect("invalid transition transaction should roll back");
+
+    // Simulate a stale/foreign writer changing the source state without advancing
+    // the revision. The mutation predicate must still refuse to overwrite it.
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE blog_posts SET status = ? WHERE tenant_id = ? AND id = ?",
+        [
+            "archived".to_string().into(),
+            tenant_id.into(),
+            post_id.into(),
+        ],
+    ))
+    .await
+    .expect("source-state drift fixture should be stored");
+
+    let txn = db.begin().await.expect("transaction should begin");
+    let stale_edge = apply_status_transition_in_tx(
+        &txn,
+        tenant_id,
+        post_id,
+        post.author_id,
+        post.version,
+        BlogPostStatus::Draft,
+        BlogPostStatus::Published,
+        Some(chrono::Utc::now()),
+        None,
+    )
+    .await;
+    assert!(
+        matches!(stale_edge, Err(BlogError::Conflict(_))),
+        "a matching version must not override a different persisted source status"
+    );
+    txn.rollback()
+        .await
+        .expect("stale transition transaction should roll back");
+
+    let after = service
+        .find_post(tenant_id, post_id)
+        .await
+        .expect("post should remain readable");
+    assert_eq!(after.status, "archived");
+    assert_eq!(after.version, post.version);
 }
