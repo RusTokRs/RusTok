@@ -14,7 +14,7 @@ use rustok_forum::{
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
     ForumTopicAudienceListService, ForumTopicAudienceReadService, ListTopicsFilter,
-    SetForumCategoryAudiencePolicyInput, TopicService,
+    SetForumCategoryAudiencePolicyInput, TopicService, TopicUnreadCursorQuery,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -900,4 +900,92 @@ async fn selection_read_failures_do_not_become_successful_empty_pages() {
         .await
         .is_err()
     );
+}
+#[tokio::test]
+async fn owner_unread_topic_list_applies_audience_before_unread_filter_and_pagination() {
+    let fixture = fixture().await;
+    let service = ForumTopicAudienceListService::with_audience_facts(
+        fixture.db.clone(),
+        fixture.event_bus.clone(),
+        Arc::new(TrustFactsPort {
+            low_trust_user_id: fixture.low_trust_user_id,
+        }),
+    )
+    .with_settings_providers(default_public_settings());
+
+    let low_security = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
+    let first = service
+        .list_authenticated_owner_visible_with_unread_audience_context(
+            fixture.tenant_id,
+            low_security.clone(),
+            read_context(
+                fixture.tenant_id,
+                fixture.low_trust_user_id,
+                "low-owner-unread-1",
+            ),
+            TopicUnreadCursorQuery {
+                limit: Some(1),
+                unread_only: true,
+                ..Default::default()
+            },
+            Some("en"),
+        )
+        .await
+        .expect("low-trust unread page should resolve");
+    assert_eq!(first.items.len(), 1);
+    assert!(first.items[0].is_unread);
+    assert_eq!(first.items[0].topic.category_id, fixture.public_category);
+    let cursor = first
+        .next_cursor
+        .clone()
+        .expect("second authorized unread topic should produce a cursor");
+    assert!(first.has_more);
+
+    let second = service
+        .list_authenticated_owner_visible_with_unread_audience_context(
+            fixture.tenant_id,
+            low_security,
+            read_context(
+                fixture.tenant_id,
+                fixture.low_trust_user_id,
+                "low-owner-unread-2",
+            ),
+            TopicUnreadCursorQuery {
+                cursor: Some(cursor),
+                limit: Some(1),
+                unread_only: true,
+                ..Default::default()
+            },
+            Some("en"),
+        )
+        .await
+        .expect("low-trust unread continuation should resolve");
+    assert_eq!(second.items.len(), 1);
+    assert!(second.items[0].is_unread);
+    assert_eq!(second.items[0].topic.category_id, fixture.public_category);
+    assert_ne!(first.items[0].topic.id, second.items[0].topic.id);
+    assert!(!second.has_more);
+    assert!(second.next_cursor.is_none());
+
+    let trusted_security = SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id));
+    let trusted = service
+        .list_authenticated_owner_visible_with_unread_audience_context(
+            fixture.tenant_id,
+            trusted_security,
+            read_context(
+                fixture.tenant_id,
+                fixture.trusted_user_id,
+                "trusted-owner-unread",
+            ),
+            TopicUnreadCursorQuery {
+                limit: Some(10),
+                unread_only: true,
+                ..Default::default()
+            },
+            Some("en"),
+        )
+        .await
+        .expect("trusted unread page should resolve");
+    assert_eq!(trusted.items.len(), 4);
+    assert!(trusted.items.iter().all(|item| item.is_unread));
 }

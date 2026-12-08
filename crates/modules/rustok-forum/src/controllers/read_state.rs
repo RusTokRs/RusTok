@@ -9,8 +9,9 @@ use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
 use crate::{
-    ForumTopicReadOperation, ForumTopicReadState, ForumTopicReadTransport,
-    ForumVisibilityScopedReadStateService, MarkForumTopicReadInput, MarkForumTopicsReadBatchInput,
+    ForumTopicAudienceListService, ForumTopicReadOperation, ForumTopicReadState,
+    ForumTopicReadTransport, ForumVisibilityScopedReadStateService, MarkForumTopicReadInput,
+    MarkForumTopicsReadBatchInput,
     MarkForumTopicsReadBatchResult, TopicUnreadCursorPage, TopicUnreadCursorQuery,
     topic_read_audience_port_context,
 };
@@ -74,13 +75,33 @@ pub async fn list_unread_topics(
         "Permission denied: forum_topics:list required",
     )?;
 
-    query.locale = query.locale.or(Some(request_context.locale));
-    query.fallback_locale = query
+    let locale = query
+        .locale
+        .clone()
+        .unwrap_or_else(|| request_context.locale.clone());
+    query.locale = Some(locale.clone());
+    let fallback_locale = query
         .fallback_locale
+        .clone()
         .or(Some(tenant.default_locale.clone()));
-    let page = runtime
-        .read_model_service()
-        .list_topics_with_unread(tenant.id, forum_security(&auth), query)
+    query.fallback_locale = fallback_locale.clone();
+    let audience_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::Rest,
+        ForumTopicReadOperation::TopicList,
+        tenant.id,
+        &auth,
+        Some(&request_context),
+        locale.as_str(),
+    )
+    .map_err(crate::controllers::map_forum_error)?;
+    let page = topic_audience_list_service(&runtime)
+        .list_authenticated_owner_visible_with_unread_audience_context(
+            tenant.id,
+            forum_security(&auth),
+            audience_context,
+            query,
+            fallback_locale.as_deref(),
+        )
         .await
         .map_err(crate::controllers::map_forum_error)?;
     Ok(Json(page))
@@ -352,6 +373,22 @@ fn visibility_scoped_read_service(
         None => ForumVisibilityScopedReadStateService::new(runtime.db_clone()),
     }
     .with_taxonomy_port(runtime.taxonomy_port.clone())
+}
+
+fn topic_audience_list_service(
+    runtime: &crate::controllers::ForumHttpRuntime,
+) -> ForumTopicAudienceListService {
+    let service = match runtime.audience_facts.clone() {
+        Some(facts) => ForumTopicAudienceListService::with_audience_facts(
+            runtime.db_clone(),
+            runtime.event_bus(),
+            facts,
+        ),
+        None => ForumTopicAudienceListService::new(runtime.db_clone(), runtime.event_bus()),
+    };
+    service
+        .with_taxonomy_port(runtime.taxonomy_port.clone())
+        .with_settings_providers(runtime.settings_providers.clone())
 }
 
 fn ensure_forum_permission(

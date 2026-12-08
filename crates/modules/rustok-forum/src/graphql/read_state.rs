@@ -9,6 +9,7 @@ use rustok_api::{
     AuthContext, Permission, RequestContext, TenantContext,
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
 };
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;
@@ -146,6 +147,7 @@ impl ForumReadStateQuery {
     ) -> Result<GqlForumTopicUnreadPage> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let auth = super::require_forum_permission(
             ctx,
             &[Permission::FORUM_TOPICS_LIST],
@@ -157,20 +159,30 @@ impl ForumReadStateQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let fallback_locale = fallback_locale.or_else(|| Some(tenant.default_locale.clone()));
 
+        let audience_context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Graphql,
+            ForumTopicReadOperation::TopicList,
+            tenant_id,
+            auth,
+            ctx.data_opt::<RequestContext>(),
+            locale.as_str(),
+        )?;
         let page = super::forum_graphql_runtime(ctx)
-            .read_model_service(db.clone())
-            .list_topics_with_unread(
+            .topic_audience_list_service(db.clone(), event_bus.clone())
+            .list_authenticated_owner_visible_with_unread_audience_context(
                 tenant_id,
                 forum_security(auth),
+                audience_context,
                 TopicUnreadCursorQuery {
                     cursor,
                     limit,
                     category_id,
                     status: status.map(Into::into),
                     locale: Some(locale),
-                    fallback_locale,
+                    fallback_locale: fallback_locale.clone(),
                     unread_only,
                 },
+                fallback_locale.as_deref(),
             )
             .await?;
         observe_unread_topic_locale_resolution(&page.items);

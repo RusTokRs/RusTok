@@ -55,6 +55,23 @@ automatic diagnostic or requires evidence from the owner.
   [PostgreSQL regression](../../crates/modules/rustok-forum/tests/topic_merge_recovery_lock_postgres.rs).
   Regression authored, not executed.
 
+### P-UNREAD-AUDIENCE-PARITY — Apply the exact topic audience before unread pagination
+
+- **Failure:** REST and GraphQL unread-topic queries used the raw read-model
+  candidate query while ordinary topic lists used the audience-aware owner
+  list. Category/topic audience restrictions could therefore be absent from
+  unread results, and filtering after the read-model page would also produce
+  sparse pages and incorrect cursors.
+- **Canonical correction:** select the exact authorized owner-visible topic
+  sequence first, attach canonical unread summaries only to those IDs, and
+  scan bounded authorized batches until a dense unread page plus one authorized
+  unread lookahead is found. The continuation cursor belongs to the last
+  returned unread topic, not the last scanned topic.
+- **Evidence:** [audience list owner](../../crates/modules/rustok-forum/src/services/topic_audience_list.rs),
+  [read-model materializer](../../crates/modules/rustok-forum/src/services/read_model_owner.rs),
+  [owner unread regression](../../crates/modules/rustok-forum/tests/topic_owner_audience_read_sqlite.rs).
+  Tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

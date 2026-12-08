@@ -311,6 +311,67 @@ impl ForumReadModelService {
             .collect()
     }
 
+    /// Materializes a caller-selected, already-authorized topic ID sequence
+    /// without running a second independent visibility selection.
+    pub(crate) async fn materialize_topic_ids_for_audience(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        topic_ids: &[Uuid],
+        locale: &str,
+        fallback_locale: Option<&str>,
+    ) -> ForumResult<Vec<TopicReadModel>> {
+        enforce_scope(&security, Resource::ForumTopics, Action::List)?;
+        let user_id = security.user_id.ok_or_else(|| {
+            ForumError::forbidden(
+                "Authenticated user context is required for topic read-model materialization",
+            )
+        })?;
+        if topic_ids.len() > MAX_FORUM_READ_LIMIT as usize {
+            return Err(ForumError::Validation(format!(
+                "Forum topic read-model materialization is limited to {MAX_FORUM_READ_LIMIT} topic IDs"
+            )));
+        }
+        let mut seen = HashSet::with_capacity(topic_ids.len());
+        if topic_ids.iter().any(|topic_id| !seen.insert(*topic_id)) {
+            return Err(ForumError::Validation(
+                "Forum topic read-model materialization requires unique topic IDs".to_string(),
+            ));
+        }
+        if topic_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let locale = normalized_locale(Some(locale))?;
+        let fallback_locale = normalized_optional_locale(fallback_locale)?;
+        let topics = forum_topic::Entity::find()
+            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            .filter(forum_topic::Column::Id.is_in(topic_ids.to_vec()))
+            .filter(Expr::cust("deleted_at IS NULL"))
+            .all(&self.db)
+            .await?;
+        let mut topics_by_id = topics
+            .into_iter()
+            .map(|topic| (topic.id, topic))
+            .collect::<HashMap<_, _>>();
+        let ordered_topics = topic_ids
+            .iter()
+            .map(|topic_id| {
+                topics_by_id
+                    .remove(topic_id)
+                    .ok_or(ForumError::TopicNotFound(*topic_id))
+            })
+            .collect::<ForumResult<Vec<_>>>()?;
+        self.materialize_topic_read_models(
+            tenant_id,
+            ordered_topics,
+            &locale,
+            fallback_locale.as_deref(),
+            Some(user_id),
+        )
+        .await
+    }
+
     pub async fn list_replies(
         &self,
         tenant_id: Uuid,
