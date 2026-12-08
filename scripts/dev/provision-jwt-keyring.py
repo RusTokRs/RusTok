@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit, one-time RSA JWT keyring provisioning for isolated POSIX dev/test.
+"""Explicit, one-time JWT keyring provisioning for isolated POSIX dev/test.
 
 Never invoked by host startup. Does not provision a MAC root, rotate an
 enrolled generation, or modify any database/authority/witness state.
@@ -19,9 +19,16 @@ PURPOSES = ("access", "password_reset", "email_verification", "invite")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def generate_ring(purpose: str) -> dict:
+def generate_ring(purpose: str, algorithm: str) -> dict:
+    if algorithm == "RS256":
+        options = ["-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"]
+    elif algorithm == "ES256" and purpose == "access":
+        options = ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                   "-pkeyopt", "ec_param_enc:named_curve"]
+    else:
+        raise ValueError("This JWT purpose does not support the requested algorithm")
     private = subprocess.run(
-        ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+        ["openssl", "genpkey", *options],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -33,14 +40,17 @@ def generate_ring(purpose: str) -> dict:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ).stdout
-    return {
-        "keyring": {"active_kid": f"{purpose}-{uuid.uuid4().hex}"},
-        "rsa_private_key_pem": private.decode("ascii"),
-        "rsa_public_key_pem": public.decode("ascii"),
-    }
+    ring = {"keyring": {"active_kid": f"{purpose}-{uuid.uuid4().hex}"}}
+    if algorithm == "ES256":
+        ring.update(algorithm=algorithm, private_key_pem=private.decode("ascii"),
+                    public_key_pem=public.decode("ascii"))
+    else:
+        ring.update(rsa_private_key_pem=private.decode("ascii"),
+                    rsa_public_key_pem=public.decode("ascii"))
+    return ring
 
 
-def provision(output: Path) -> None:
+def provision(output: Path, access_algorithm: str) -> None:
     if os.name != "posix":
         raise ValueError("Provisioning requires POSIX private-file permissions")
     parent = output.parent.resolve(strict=True)
@@ -55,7 +65,7 @@ def provision(output: Path) -> None:
 
     document = {"generation": 1}
     for purpose in PURPOSES:
-        document[purpose] = generate_ring(purpose)
+        document[purpose] = generate_ring(purpose, access_algorithm if purpose == "access" else "RS256")
 
     # Publish only a complete private file. Hard-link admission is atomic and
     # refuses replacement, including a concurrent provisioner or symlink.
@@ -93,14 +103,16 @@ def provision(output: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="New JSON file in a private directory outside the checkout")
+    parser.add_argument("--access-algorithm", choices=("RS256", "ES256"), default="RS256",
+                        help="Access JWT signature algorithm; internal links remain RS256")
     args = parser.parse_args()
     try:
-        provision(args.output)
+        provision(args.output, args.access_algorithm)
     except subprocess.CalledProcessError:
-        parser.exit(1, "OpenSSL RSA key generation failed; no keyring was published\n")
+        parser.exit(1, "OpenSSL JWT key generation failed; no keyring was published\n")
     except (OSError, ValueError) as error:
         parser.exit(1, f"JWT keyring provisioning failed: {error}\n")
-    print("Created private generation-1 RSA keyring for isolated development/test")
+    print(f"Created private generation-1 keyring with {args.access_algorithm} access signing")
 
 
 if __name__ == "__main__":

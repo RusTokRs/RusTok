@@ -60,21 +60,13 @@ sticky; and production opens the external authority before application
 migrations. Focused source regressions are authored but unrun; scoped checks
 and real PostgreSQL contention/restore evidence remain pending.
 
-RS256-only JWT target: [accepted ADR](../../../../DECISIONS/2026-11-25-rs256-only-jwt.md).
-All repository-owned JWT signing and verification now use RS256 exclusively.
-The mandatory generation-bearing file is the only key source; the document
-contains no algorithm marker or alternate key source. JOSE verification pins
-RS256 before exact kid lookup. The shared test fixture and POSIX dev/test
-provisioner produce four independent RSA purpose pairs; no HS256 signer,
-verifier, derivation, secret inventory, algorithm enum or default key
-constructor remains. Durable fence and witness metadata retain a fixed RS256
-assertion for authenticated-state continuity; any HS256 metadata is rejected.
-Removing that marker requires a separately authorized offline conversion
-preserving tombstones, revoked identities, generation and witness revision.
-Scoped compilation, regression execution and independent-replica rollout
-evidence remain pending. Do not reset non-disposable authority or witness
-state; retained-state deployment remains blocked until the converter is
-available.
+Access JWT signing follows the [per-key access JWT decision](../../../../DECISIONS/2026-12-08-access-jwt-key-algorithms.md).
+The complete deployment document supports an explicit ES256 access signer while
+RS256 remains supported and the default for fresh provisioning. Link token purposes
+stay RS256-only. Both access algorithms share exact key-ID verification and the
+existing durable fence. No legacy migration or production cutover is part of this
+development stage. Regression execution and independent-replica rollout evidence
+remain pending.
 
 JWT migration consolidation is blocked by the repository-wide
 [admission guide](../../../../docs/guides/safe-database-migrations-and-squashing.md).
@@ -279,22 +271,12 @@ Access JWT signatures, durable fence MAC domains and refresh/session storage
 are unchanged. Stop old host writers before deploying new instances. Source
 regressions authored, unrun. See [canonical Auth MAC proofs](../../../../DECISIONS/2026-11-25-canonical-auth-mac-proofs.md).
 
-JWT purpose keyrings, mandatory key IDs and verification retirement are
-source-implemented. All repository-owned JWT signing and verification are
-RS256-only; the mandatory complete keyring file supplies four independent
-purpose pairs and server bootstrap performs durable admission before
-application migrations and listener startup. The keyring document has no
-algorithm selector; JOSE verification pins RS256 before exact kid lookup.
-No HS256 signer, verifier, derivation or fallback remains. Durable metadata
-retains a fixed RS256 assertion for continuity; persisted HS256 fails closed,
-and incompatible retained stores remain blocked pending the authenticated
-offline converter. Scoped compilation, regression execution and
-independent-replica rollout evidence remain pending. Reissue obsolete
-development tokens and shared-key special links.
-Canonical RSA modulus identity, private/public pair enforcement at signing,
-strict JOSE header admission, post-signature retirement fencing and checked
-signed-time conversion are source-implemented. Focused regressions are
-authored but not executed.
+JWT purpose keyrings, mandatory exact key IDs and verification retirement are
+source-implemented. The admitted access signer may be RS256 or ES256. Link
+purposes and their history remain RS256-only. No HS256 verifier or fallback remains.
+Canonical RSA modulus and P-256 point identities, pair validation and post-signature
+retirement checks apply to prepared credentials. Focused regressions are authored,
+not executed.
 Immutable prepared JWT snapshots are source-implemented: all-purpose admission,
 shared once-only initialization, private key configuration and candidate detachment.
 Process-local hot reload now shares a publication fence across all AuthConfig clones;
@@ -314,7 +296,7 @@ Scoped checks are pending. See the
 ## JWT and CSRF hardening (source only)
 
 Browser confirmation MAC binds the direct session and bounds expiry;
-previous forms require restart. RS256 host config now also validates the
+previous forms require restart. Host config also validates the
 symmetric secret. JWT time claims and chrono duration construction fail closed.
 Source regressions authored, unrun. Deployment must provision the symmetric
 secret even with RSA signing; keep server clocks synchronized.

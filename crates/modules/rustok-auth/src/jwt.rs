@@ -496,7 +496,7 @@ fn issuance_is_live(
 // ─── Key helpers ─────────────────────────────────────────────────────
 
 fn prepared_header(ring: &ValidatedJwtKeyring, purpose: JwtPurpose) -> Header {
-    let mut header = Header::new(Algorithm::RS256);
+    let mut header = Header::new(ring.signing_algorithm().jose());
     header.kid = Some(ring.active_kid().to_string());
     header.typ = Some(purpose.typ().to_string());
     header
@@ -558,14 +558,17 @@ fn decode_for_purpose<T: DeserializeOwned>(
     let before = config.credential_now()?;
     let (claims, cutoff) = config.with_jwt_operation(|prepared| {
         let selected = prepared.for_purpose(purpose);
-        if header.typ != purpose.typ() || header.alg != Algorithm::RS256 {
+        if header.typ != purpose.typ() {
             return Err(AuthError::InvalidAccessToken);
         }
         let kid = header.kid.as_str();
-        let (key, cutoff) = selected
+        let (key, algorithm, cutoff) = selected
             .select(kid, before.timestamp())
             .ok_or(AuthError::InvalidAccessToken)?;
-        let validation = strict_jwt_validation(config);
+        if header.alg != algorithm.jose() {
+            return Err(AuthError::InvalidAccessToken);
+        }
+        let validation = strict_jwt_validation(config, algorithm.jose());
         let claims = decode::<T>(token, key, &validation)
             .map_err(|_| AuthError::InvalidAccessToken)?
             .claims;
@@ -594,8 +597,8 @@ fn valid_token_times(iat: usize, exp: usize, checked_at: chrono::DateTime<Utc>) 
     iat > 0 && iat <= now && iat < expiration.timestamp() && now < expiration.timestamp()
 }
 
-fn strict_jwt_validation(config: &AuthConfig) -> Validation {
-    let mut validation = Validation::new(Algorithm::RS256);
+fn strict_jwt_validation(config: &AuthConfig, algorithm: Algorithm) -> Validation {
+    let mut validation = Validation::new(algorithm);
     validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     validation.validate_exp = true;
     validation.validate_nbf = true;
@@ -631,6 +634,106 @@ mod tests {
 
     fn test_config() -> AuthConfig {
         config_from_document(&JwtKeyringFixture::generate().unwrap().document(1))
+    }
+
+    #[test]
+    fn es256_access_uses_shared_direct_and_oauth_pipeline_and_retains_rsa_history() {
+        let fixture = JwtKeyringFixture::generate().unwrap();
+        let base = fixture.document(1);
+        let old = config_from_document(&base);
+        let (user, tenant, session) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let issue = |config| {
+            encode_access_token(config, user, tenant, UserRole::Customer, session).unwrap()
+        };
+        let old_token = issue(&old);
+
+        let mut next = base.clone();
+        next["generation"] = serde_json::json!(2);
+        next["access"] = crate::jwt_keyring::es256_test_access("access-ec");
+        next["access"]["keyring"]["verification_keys"] = serde_json::json!([{
+            "kid": "access",
+            "material": fixture.access.public_pem(),
+            "verify_until": Utc::now().timestamp() + 3600,
+        }]);
+        let config = config_from_document(&next);
+
+        let direct = issue(&config);
+        assert_eq!(decode_header(&direct).unwrap().alg, Algorithm::ES256);
+        assert_eq!(
+            decode_access_token(&config, &direct).unwrap().session_id,
+            session
+        );
+        assert_eq!(decode_access_token(&config, &old_token).unwrap().sub, user);
+        assert!(decode_access_token(&old, &direct).is_err());
+
+        let scopes = vec!["read".to_string()];
+        for grant_type in ["authorization_code", "client_credentials"] {
+            let client_id = Uuid::new_v4();
+            let id = Uuid::new_v4();
+            let oauth = encode_oauth_access_token(
+                &config,
+                OauthAccessTokenInput {
+                    app_id: user,
+                    tenant_id: tenant,
+                    role: UserRole::Customer,
+                    client_id,
+                    scopes: &scopes,
+                    grant_type,
+                    expires_in_secs: 900,
+                    token_id: id,
+                },
+            )
+            .unwrap();
+            assert_eq!(decode_header(&oauth).unwrap().alg, Algorithm::ES256);
+            let claims = decode_access_token(&config, &oauth).unwrap();
+            assert_eq!(
+                (claims.grant_type.as_str(), claims.client_id, claims.jti),
+                (grant_type, Some(client_id), Some(id))
+            );
+        }
+
+        let reset = encode_password_reset_token(&config, tenant, "user@example.com", 900).unwrap();
+        assert_eq!(decode_header(&reset).unwrap().alg, Algorithm::RS256);
+        assert!(decode_password_reset_token(&config, &reset).is_ok());
+
+        next["access"]["keyring"]["verification_keys"][0]["verify_until"] =
+            serde_json::json!(Utc::now().timestamp() - 1);
+        let retired = config_from_document(&next);
+        assert!(decode_access_token(&retired, &old_token).is_err());
+        assert!(decode_access_token(&retired, &direct).is_ok());
+    }
+
+    #[test]
+    fn access_key_configuration_rejects_mismatched_and_cross_purpose_material() {
+        let fixture = JwtKeyringFixture::generate().unwrap();
+        let good = crate::jwt_keyring::es256_test_access("access-ec");
+        let bad_public = crate::jwt_keyring::es256_test_access("another-ec");
+        let check = |doc: &serde_json::Value| {
+            crate::build_auth_config_from_document(
+                ROOT.to_string(),
+                900,
+                Default::default(),
+                doc.to_string().as_bytes(),
+            )
+            .is_ok()
+        };
+
+        let mut doc = fixture.document(1);
+        doc["access"] = good.clone();
+        assert!(check(&doc));
+        doc["access"]["public_key_pem"] = bad_public["public_key_pem"].clone();
+        assert!(!check(&doc));
+        doc["access"]["public_key_pem"] = serde_json::json!(fixture.access.public_pem());
+        assert!(!check(&doc));
+        doc["access"] = good.clone();
+        doc["access"]["algorithm"] = serde_json::json!("PS256");
+        assert!(!check(&doc));
+        doc["access"] = good.clone();
+        doc["password_reset"]["keyring"]["verification_keys"] = serde_json::json!([{
+            "kid": "link-ec", "material": good["public_key_pem"],
+            "algorithm": "ES256", "verify_until": Utc::now().timestamp() + 3600,
+        }]);
+        assert!(!check(&doc));
     }
 
     #[test]

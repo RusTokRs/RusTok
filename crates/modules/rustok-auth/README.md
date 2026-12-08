@@ -50,7 +50,7 @@ FFA package and framework-neutral session models in `rustok-ui-auth`.
 - Provide `VerifiedMailboxReader` to trusted delivery adapters for an exact,
   uncached read of the current confirmed address in an active tenant. Unverified
   addresses and inactive accounts are ineligible.
-- Fail auth configuration fast for malformed or mismatched RS256 keys and keep
+- Fail auth configuration fast for malformed or mismatched JWT keys and keep
   OAuth code exchange and refresh rotation on one transactional execution path.
 
 ## Interactions
@@ -113,7 +113,7 @@ OAuth application presentation copy is owner-localized in `oauth_app_translation
 
 ### Validated configuration boundary
 
-`AuthConfig` policy fields are private and exposed through read-only getters. Public `with_*` builders return `Result`, validate the complete policy bounds, and refuse policy changes after promotion to a live JWT runtime. Host configuration should prefer `AuthSettingsOverrides` with `build_auth_config_from_document` so the final policy and RSA keyring are validated together.
+`AuthConfig` policy fields are private and exposed through read-only getters. Public `with_*` builders return `Result`, validate the complete policy bounds, and refuse policy changes after promotion to a live JWT runtime. Host configuration should prefer `AuthSettingsOverrides` with `build_auth_config_from_document` so the final policy and JWT keyring are validated together.
 
 ## Docs
 
@@ -218,10 +218,8 @@ Next Storefront, mobile/native proof handling, generated API header documentatio
 and multi-replica runtime evidence remain pending. See the
 [proof-bound refresh ADR](../../../DECISIONS/2026-11-26-session-refresh-retry-proof.md).
 
-JWT purpose keyrings, immutable prepared snapshots, fixed RS256 signing and
-verification, exact key selection and retirement are source-implemented.
-Mixed HS256/RS256 runtime branches, default key derivation, algorithm selectors
-and the transitional keyring-document marker have been removed. Scoped
+JWT purpose keyrings, immutable prepared snapshots, per-key access JWT algorithms, exact key selection and retirement are source-implemented.
+RS256 and ES256 share one access JWT path; link-token purposes stay RS256-only. There is no HS256 JWT path, fallback or global algorithm selector. Scoped
 compilation, regression execution and coordinated replica rollout evidence
 remain pending. Optional process-local file-backed hot reload, durable
 generation fencing, identity tombstones, cluster lease/drain fencing,
@@ -236,12 +234,12 @@ File bootstrap constructs the selected complete key source directly without
 instantiating default signing inputs. Candidate grant admission rejects local
 policy mismatches and unmanaged publishers before durable grant mutation.
 Do not reset non-disposable security state. See the
-[cutover contract](docs/README.md#rs256-only-cutover).
+[algorithm contract](docs/README.md#access-jwt-signing-algorithms).
 All JWT purposes require an exact key ID; missing-ID access and raw-root
 verification bridges are removed. Access grant type/scopes and invite nonce
 are mandatory; previously accepted missing fields are rejected.
 The keyring document uses one unversioned format with a bounded monotonic
-generation and contains no algorithm field or alternate key source.
+generation; explicit access and verifier entries can bind an algorithm without introducing an alternate key source.
 Password-reset credential binding and OAuth consent MAC proofs use one
 unversioned canonical format. Zero-legacy cleanup remains open for other
 unreleased token formats and broader config compatibility. Ambiguous or empty RSA key sources

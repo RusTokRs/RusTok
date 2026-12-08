@@ -4,7 +4,9 @@ use std::time::Duration;
 use crate::jwt_clock::{ClockGuard, ClockSample, LeaseDeadline};
 use crate::jwt_fence::LocalJwtHistory;
 
-use jsonwebtoken::{Algorithm, Header, Validation, decode, encode};
+#[cfg(test)]
+use jsonwebtoken::Algorithm;
+use jsonwebtoken::{Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 
 use crate::credentials::{
@@ -13,8 +15,8 @@ use crate::credentials::{
 };
 use crate::error::{AuthError, Result};
 use crate::jwt_keyring::{
-    JwtKeyring, SpecialJwtKeyring, SpecialJwtKeyrings, ValidatedJwtKeyrings, rsa_signing_key,
-    verification_key,
+    AccessJwtKeyring, JwtSigningAlgorithm, KeyringInput, SpecialJwtKeyring, SpecialJwtKeyrings,
+    ValidatedJwtKeyrings,
 };
 
 const DEFAULT_ACCESS_EXPIRATION_SECS: u64 = 900; // 15 minutes
@@ -67,7 +69,7 @@ const MIN_REFRESH_EXPIRATION_SECS: u64 = 60 * 5;
 const MAX_REFRESH_EXPIRATION_SECS: u64 = 60 * 60 * 24 * 365;
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Rs256KeyPairProbe {
+struct JwtKeyPairProbe {
     probe: String,
 }
 
@@ -96,10 +98,8 @@ struct JwtKeyState {
 
 #[derive(Clone)]
 pub(crate) struct JwtKeyInputs {
-    pub(crate) jwt_keyring: JwtKeyring,
+    pub(crate) access: KeyringInput,
     pub(crate) special_jwt_keyrings: SpecialJwtKeyrings,
-    pub(crate) rsa_private_key_pem: String,
-    pub(crate) rsa_public_key_pem: String,
 }
 
 #[derive(Clone)]
@@ -193,7 +193,7 @@ pub struct JwtKeyringPublisher {
 #[serde(deny_unknown_fields)]
 struct JwtKeyringDocument {
     generation: u64,
-    access: SpecialJwtKeyring,
+    access: AccessJwtKeyring,
     password_reset: SpecialJwtKeyring,
     email_verification: SpecialJwtKeyring,
     invite: SpecialJwtKeyring,
@@ -213,9 +213,7 @@ impl JwtKeyringDocument {
         Ok((
             doc.generation,
             JwtKeyInputs {
-                jwt_keyring: doc.access.keyring,
-                rsa_private_key_pem: doc.access.rsa_private_key_pem,
-                rsa_public_key_pem: doc.access.rsa_public_key_pem,
+                access: doc.access.into_input(),
                 special_jwt_keyrings: SpecialJwtKeyrings {
                     password_reset: doc.password_reset,
                     email_verification: doc.email_verification,
@@ -935,22 +933,25 @@ pub fn validate_auth_config(config: &AuthConfig) -> Result<()> {
     config.with_prepared_jwt(|_| Ok(()))
 }
 
-pub(crate) fn validate_rs256_key_pair(private_key_pem: &str, public_key_pem: &str) -> Result<()> {
-    let encoding_key = rsa_signing_key(private_key_pem, public_key_pem)?;
-    let decoding_key = verification_key(public_key_pem)?;
+pub(crate) fn validate_jwt_key_pair(
+    algorithm: JwtSigningAlgorithm,
+    encoding_key: &jsonwebtoken::EncodingKey,
+    decoding_key: &jsonwebtoken::DecodingKey,
+) -> Result<()> {
+    let algorithm = algorithm.jose();
     let token = encode(
-        &Header::new(Algorithm::RS256),
-        &Rs256KeyPairProbe {
+        &Header::new(algorithm),
+        &JwtKeyPairProbe {
             probe: "rustok-auth-config".to_string(),
         },
-        &encoding_key,
+        encoding_key,
     )
-    .map_err(|_| AuthError::Internal("RS256 private key cannot sign tokens".to_string()))?;
-    let mut validation = Validation::new(Algorithm::RS256);
+    .map_err(|_| AuthError::Internal("JWT private key cannot sign tokens".to_string()))?;
+    let mut validation = Validation::new(algorithm);
     validation.required_spec_claims.clear();
     validation.validate_exp = false;
-    decode::<Rs256KeyPairProbe>(&token, &decoding_key, &validation).map_err(|_| {
-        AuthError::Internal("RS256 private/public keys do not form a pair".to_string())
+    decode::<JwtKeyPairProbe>(&token, decoding_key, &validation).map_err(|_| {
+        AuthError::Internal("JWT private/public keys do not form a pair".to_string())
     })?;
     Ok(())
 }

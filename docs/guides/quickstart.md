@@ -33,7 +33,7 @@ Notes:
 ## Launch with Docker Compose
 
 Install Docker Compose, Python 3.9+, OpenSSL, and `curl`. For a new development database,
-provision the private RSA keyring once using the [local setup instructions](../../README.md#local-stack-launch).
+provision the private JWT keyring once using the [local setup instructions](../../README.md#local-stack-launch).
 Reuse the authorized keyring when starting an existing database.
 
 ```bash

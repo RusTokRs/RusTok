@@ -1,15 +1,78 @@
 //! Deployment-owned JWT key selection. Only the active key can sign.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use jsonwebtoken::{DecodingKey, EncodingKey, crypto::aws_lc::DEFAULT_PROVIDER};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto::aws_lc::DEFAULT_PROVIDER};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::config::{JwtKeyInputs, mac_root_is_valid, validate_rs256_key_pair};
+use crate::config::{JwtKeyInputs, mac_root_is_valid, validate_jwt_key_pair};
 use crate::error::{AuthError, Result};
-use crate::jwt_fence::{KeyMetadata, RS256_ALGORITHM_MARKER, RingMetadata};
+use crate::jwt_fence::{KeyMetadata, RingMetadata};
 
 const MAX_VERIFICATION_KEYS: usize = 16;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(crate) enum JwtSigningAlgorithm {
+    #[default]
+    Rs256,
+    Es256,
+}
+
+impl JwtSigningAlgorithm {
+    pub(crate) const ALL: [Self; 2] = [Self::Rs256, Self::Es256];
+    pub(crate) fn jose(self) -> Algorithm {
+        match self {
+            Self::Rs256 => Algorithm::RS256,
+            Self::Es256 => Algorithm::ES256,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Rs256 => "RS256",
+            Self::Es256 => "ES256",
+        }
+    }
+
+    pub(crate) fn permitted_for(self, purpose: JwtPurpose) -> bool {
+        self == Self::Rs256 || purpose == JwtPurpose::Access
+    }
+
+    fn prepare_public(self, pem: &str) -> Result<DecodingKey> {
+        match self {
+            Self::Rs256 => verification_key(pem),
+            Self::Es256 => es256_verification_key(pem),
+        }
+    }
+
+    fn prepare_private(self, pem: &str, public_pem: &str) -> Result<EncodingKey> {
+        match self {
+            Self::Rs256 => rsa_signing_key(pem, public_pem),
+            Self::Es256 if pem.trim().starts_with("-----BEGIN PRIVATE KEY-----") => {
+                EncodingKey::from_ec_pem(pem.trim().as_bytes()).map_err(|_| invalid_config())
+            }
+            Self::Es256 => Err(invalid_config()),
+        }
+    }
+
+    fn identities(self, key: &DecodingKey) -> Result<([u8; 32], [u8; 32])> {
+        match self {
+            Self::Rs256 => Ok((rsa_identity(key)?, rsa_verification_identity(key)?)),
+            Self::Es256 => {
+                let point = key.try_get_as_bytes().map_err(|_| invalid_config())?;
+                // This binding is to the P-256 point, not to the PEM text or
+                // the selected JWT algorithm name.
+                let mut digest = Sha256::new();
+                digest.update(b"EC-P256");
+                digest.update(point);
+                let identity = digest.finalize().into();
+                Ok((identity, identity))
+            }
+        }
+    }
+}
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +88,8 @@ struct VerificationKey {
     kid: String,
     material: String,
     verify_until: i64,
+    #[serde(default)]
+    algorithm: JwtSigningAlgorithm,
 }
 
 impl std::fmt::Debug for JwtKeyring {
@@ -52,7 +117,6 @@ impl JwtKeyring {
         if !valid_kid(&self.active_kid) || self.verification_keys.len() > MAX_VERIFICATION_KEYS {
             return Err(invalid_config());
         }
-        verification_key(active_material)?;
         for (index, key) in self.verification_keys.iter().enumerate() {
             if !valid_kid(&key.kid)
                 || key.kid == self.active_kid
@@ -64,7 +128,6 @@ impl JwtKeyring {
             {
                 return Err(invalid_config());
             }
-            verification_key(&key.material)?;
         }
         Ok(())
     }
@@ -80,7 +143,7 @@ pub(crate) enum JwtPurpose {
 }
 
 impl JwtPurpose {
-    const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 4] = [
         Self::Access,
         Self::PasswordReset,
         Self::EmailVerification,
@@ -124,65 +187,72 @@ impl std::fmt::Debug for SpecialJwtKeyrings {
     }
 }
 
-pub(crate) struct PurposeKeyringRef<'a> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum AccessJwtKeyring {
+    Rsa(SpecialJwtKeyring),
+    Bound(KeyringInput),
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct KeyringInput {
+    keyring: JwtKeyring,
+    algorithm: JwtSigningAlgorithm,
+    private_key_pem: String,
+    public_key_pem: String,
+}
+
+impl AccessJwtKeyring {
+    pub(crate) fn into_input(self) -> KeyringInput {
+        match self {
+            Self::Rsa(rsa) => KeyringInput {
+                keyring: rsa.keyring,
+                algorithm: JwtSigningAlgorithm::Rs256,
+                private_key_pem: rsa.rsa_private_key_pem,
+                public_key_pem: rsa.rsa_public_key_pem,
+            },
+            Self::Bound(input) => input,
+        }
+    }
+}
+
+struct PurposeKeyringRef<'a> {
     ring: &'a JwtKeyring,
-    rsa_private: &'a str,
-    rsa_public: &'a str,
+    algorithm: JwtSigningAlgorithm,
+    private_pem: &'a str,
+    public_pem: &'a str,
 }
 
 impl<'a> PurposeKeyringRef<'a> {
     fn for_inputs(inputs: &'a JwtKeyInputs, purpose: JwtPurpose) -> Self {
-        match purpose {
-            JwtPurpose::Access => Self {
-                ring: &inputs.jwt_keyring,
-                rsa_private: &inputs.rsa_private_key_pem,
-                rsa_public: &inputs.rsa_public_key_pem,
-            },
-            JwtPurpose::PasswordReset => Self {
-                ring: &inputs.special_jwt_keyrings.password_reset.keyring,
-                rsa_private: &inputs
-                    .special_jwt_keyrings
-                    .password_reset
-                    .rsa_private_key_pem,
-                rsa_public: &inputs
-                    .special_jwt_keyrings
-                    .password_reset
-                    .rsa_public_key_pem,
-            },
-            JwtPurpose::EmailVerification => Self {
-                ring: &inputs.special_jwt_keyrings.email_verification.keyring,
-                rsa_private: &inputs
-                    .special_jwt_keyrings
-                    .email_verification
-                    .rsa_private_key_pem,
-                rsa_public: &inputs
-                    .special_jwt_keyrings
-                    .email_verification
-                    .rsa_public_key_pem,
-            },
-            JwtPurpose::Invite => Self {
-                ring: &inputs.special_jwt_keyrings.invite.keyring,
-                rsa_private: &inputs.special_jwt_keyrings.invite.rsa_private_key_pem,
-                rsa_public: &inputs.special_jwt_keyrings.invite.rsa_public_key_pem,
-            },
+        let special = match purpose {
+            JwtPurpose::Access => {
+                let input = &inputs.access;
+                return Self {
+                    ring: &input.keyring,
+                    algorithm: input.algorithm,
+                    private_pem: &input.private_key_pem,
+                    public_pem: &input.public_key_pem,
+                };
+            }
+            JwtPurpose::PasswordReset => &inputs.special_jwt_keyrings.password_reset,
+            JwtPurpose::EmailVerification => &inputs.special_jwt_keyrings.email_verification,
+            JwtPurpose::Invite => &inputs.special_jwt_keyrings.invite,
+        };
+        Self {
+            ring: &special.keyring,
+            algorithm: JwtSigningAlgorithm::Rs256,
+            private_pem: &special.rsa_private_key_pem,
+            public_pem: &special.rsa_public_key_pem,
         }
-    }
-
-    fn active_material(&self) -> &'a str {
-        self.rsa_public
-    }
-
-    fn validate(&self) -> Result<()> {
-        self.ring.validate(self.active_material())?;
-        validate_rs256_key_pair(self.rsa_private, self.active_material())
     }
 }
 
 /// Compare canonical RSA moduli, not PEM/DER representations. Reusing a modulus
 /// with a different exponent is also unsafe.
-fn key_identity(material: &str) -> Result<[u8; 32]> {
-    let key = verification_key(material)?;
-    let (modulus, _) = rsa_public_components(&key)?;
+fn rsa_identity(key: &DecodingKey) -> Result<[u8; 32]> {
+    let (modulus, _) = rsa_public_components(key)?;
     let mut digest = Sha256::new();
     digest.update(b"RS256");
     digest.update(modulus);
@@ -192,7 +262,7 @@ fn key_identity(material: &str) -> Result<[u8; 32]> {
 }
 
 /// Exact verification identity is stricter than the RSA modulus reuse identity.
-fn verification_identity(key: &DecodingKey) -> Result<[u8; 32]> {
+fn rsa_verification_identity(key: &DecodingKey) -> Result<[u8; 32]> {
     let (modulus, exponent) = rsa_public_components(key)?;
     let mut digest = Sha256::new();
     digest.update(b"RS256-verification");
@@ -211,6 +281,7 @@ pub(crate) struct ValidatedJwtKeyring {
     active_kid: String,
     signing_key: EncodingKey,
     active_verification_key: DecodingKey,
+    active_algorithm: JwtSigningAlgorithm,
     active_identity: [u8; 32],
     active_verification_identity: [u8; 32],
     history: HashMap<String, PreparedVerificationKey>,
@@ -218,6 +289,7 @@ pub(crate) struct ValidatedJwtKeyring {
 
 struct PreparedVerificationKey {
     key: DecodingKey,
+    algorithm: JwtSigningAlgorithm,
     identity: [u8; 32],
     verification_identity: [u8; 32],
     verify_until: i64,
@@ -232,17 +304,25 @@ impl ValidatedJwtKeyring {
         &self.signing_key
     }
 
+    pub(crate) fn signing_algorithm(&self) -> JwtSigningAlgorithm {
+        self.active_algorithm
+    }
+
     /// Exact ID lookup; retirement remains a live clock check, never cached.
-    pub(crate) fn select(&self, kid: &str, now: i64) -> Option<(&DecodingKey, Option<i64>)> {
+    pub(crate) fn select(
+        &self,
+        kid: &str,
+        now: i64,
+    ) -> Option<(&DecodingKey, JwtSigningAlgorithm, Option<i64>)> {
         if !valid_kid(kid) {
             return None;
         }
         if kid == self.active_kid {
-            return Some((&self.active_verification_key, None));
+            return Some((&self.active_verification_key, self.active_algorithm, None));
         }
         let previous = self.history.get(kid)?;
         let cutoff = previous.verify_until;
-        (now < cutoff).then_some((&previous.key, Some(cutoff)))
+        (now < cutoff).then_some((&previous.key, previous.algorithm, Some(cutoff)))
     }
 
     fn prepare(
@@ -251,28 +331,36 @@ impl ValidatedJwtKeyring {
         identities: &mut HashSet<[u8; 32]>,
     ) -> Result<Self> {
         let selected = PurposeKeyringRef::for_inputs(inputs, purpose);
-        selected.validate()?;
-        let active = selected.active_material();
-        let active_identity = key_identity(active)?;
+        let active_algorithm = selected.algorithm;
+        if !active_algorithm.permitted_for(purpose) {
+            return Err(invalid_config());
+        }
+        selected.ring.validate(selected.public_pem)?;
+        let active_verification_key = active_algorithm.prepare_public(selected.public_pem)?;
+        let (active_identity, active_verification_identity) =
+            active_algorithm.identities(&active_verification_key)?;
         if !identities.insert(active_identity) {
             return Err(invalid_config());
         }
-        let signing_key = rsa_signing_key(selected.rsa_private, active)?;
-        let active_verification_key = verification_key(active)?;
-        let active_verification_identity = verification_identity(&active_verification_key)?;
+        let signing_key =
+            active_algorithm.prepare_private(selected.private_pem, selected.public_pem)?;
+        validate_jwt_key_pair(active_algorithm, &signing_key, &active_verification_key)?;
         let mut history = HashMap::with_capacity(selected.ring.verification_keys.len());
         for previous in &selected.ring.verification_keys {
-            let identity = key_identity(&previous.material)?;
+            if !previous.algorithm.permitted_for(purpose) {
+                return Err(invalid_config());
+            }
+            let key = previous.algorithm.prepare_public(&previous.material)?;
+            let (identity, verification_identity) = previous.algorithm.identities(&key)?;
             if !identities.insert(identity) {
                 return Err(invalid_config());
             }
-            let key = verification_key(&previous.material)?;
-            let verification_identity = verification_identity(&key)?;
             if history
                 .insert(
                     previous.kid.clone(),
                     PreparedVerificationKey {
                         key,
+                        algorithm: previous.algorithm,
                         identity,
                         verification_identity,
                         verify_until: previous.verify_until,
@@ -287,6 +375,7 @@ impl ValidatedJwtKeyring {
             active_kid: selected.ring.active_kid.clone(),
             signing_key,
             active_verification_key,
+            active_algorithm,
             active_identity,
             active_verification_identity,
             history,
@@ -333,7 +422,7 @@ impl ValidatedJwtKeyrings {
                     identity: fingerprint(&ring.active_identity)?,
                     verification_identity: fingerprint(&ring.active_verification_identity)?,
                     verify_until: None,
-                    algorithm: RS256_ALGORITHM_MARKER.to_string(),
+                    algorithm: ring.active_algorithm.as_str().to_string(),
                 },
             );
             for (kid, history) in &ring.history {
@@ -343,14 +432,14 @@ impl ValidatedJwtKeyrings {
                         identity: fingerprint(&history.identity)?,
                         verification_identity: fingerprint(&history.verification_identity)?,
                         verify_until: Some(history.verify_until),
-                        algorithm: RS256_ALGORITHM_MARKER.to_string(),
+                        algorithm: history.algorithm.as_str().to_string(),
                     },
                 );
             }
             result.insert(
                 purpose.typ().to_string(),
                 RingMetadata {
-                    algorithm: RS256_ALGORITHM_MARKER.to_string(),
+                    algorithm: ring.active_algorithm.as_str().to_string(),
                     keys,
                 },
             );
@@ -423,6 +512,55 @@ pub(crate) fn verification_key(material: &str) -> Result<DecodingKey> {
     Ok(key)
 }
 
+fn es256_verification_key(material: &str) -> Result<DecodingKey> {
+    let pem = material.trim();
+    if !pem.starts_with("-----BEGIN PUBLIC KEY-----") || pem.contains("PRIVATE KEY-----") {
+        return Err(invalid_config());
+    }
+    let object = pem::parse(pem).map_err(|_| invalid_config())?;
+    if object.tag() != "PUBLIC KEY" {
+        return Err(invalid_config());
+    }
+    let key = DecodingKey::from_ec_pem(pem.as_bytes()).map_err(|_| invalid_config())?;
+    let point = key.try_get_as_bytes().map_err(|_| invalid_config())?;
+    // Require canonical uncompressed points. Parse the full SPKI as well
+    // so the curve declared in DER and the point are both checked.
+    if point.len() != 65 || point.first() != Some(&4) {
+        return Err(invalid_config());
+    }
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, object.contents())
+        .parse()
+        .map_err(|_| invalid_config())?;
+    Ok(key)
+}
+
+#[cfg(test)]
+pub(crate) fn es256_test_access(kid: &str) -> serde_json::Value {
+    use aws_lc_rs::{
+        encoding::{AsDer, PublicKeyX509Der},
+        rand::SystemRandom,
+        signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
+    };
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+    let private = EcdsaKeyPair::generate_pkcs8(algorithm, &SystemRandom::new()).unwrap();
+    let pair = EcdsaKeyPair::from_pkcs8(algorithm, private.as_ref()).unwrap();
+    let public: PublicKeyX509Der<'_> = pair.public_key().as_der().unwrap();
+    let pem = |label: &str, der: &[u8]| {
+        format!(
+            "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+            STANDARD.encode(der)
+        )
+    };
+    serde_json::json!({
+        "algorithm": "ES256",
+        "keyring": { "active_kid": kid },
+        "private_key_pem": pem("PRIVATE KEY", private.as_ref()),
+        "public_key_pem": pem("PUBLIC KEY", public.as_ref()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,14 +584,14 @@ mod tests {
             .unwrap()
             .for_purpose(JwtPurpose::Access);
         assert_eq!(
-            ring.select("old", 199).map(|(_, cutoff)| cutoff),
+            ring.select("old", 199).map(|(_, _, cutoff)| cutoff),
             Some(Some(200))
         );
         assert!(ring.select("old", 200).is_none());
         assert!(ring.select("", 149).is_none());
         assert!(ring.select("unknown", 149).is_none());
         assert_eq!(
-            ring.select("next", 200).map(|(_, cutoff)| cutoff),
+            ring.select("next", 200).map(|(_, _, cutoff)| cutoff),
             Some(None)
         );
     }
@@ -463,8 +601,8 @@ mod tests {
         let pair = rustok_test_utils::jwt::RsaKeyPairFixture::generate().unwrap();
         let padded = format!(" \n{}\n", pair.public_pem());
         assert_eq!(
-            key_identity(pair.public_pem()).unwrap(),
-            key_identity(&padded).unwrap()
+            rsa_identity(&verification_key(pair.public_pem()).unwrap()).unwrap(),
+            rsa_identity(&verification_key(&padded).unwrap()).unwrap()
         );
     }
 

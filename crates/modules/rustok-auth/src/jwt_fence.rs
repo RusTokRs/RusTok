@@ -11,9 +11,11 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::error::Result;
+use crate::jwt_keyring::{JwtPurpose, JwtSigningAlgorithm};
 use crate::{AuthConfig, AuthError, JwtKeyringPublisher};
 
-pub(crate) const RS256_ALGORITHM_MARKER: &str = "RS256";
+#[cfg(test)]
+const RS256_ALGORITHM_MARKER: &str = "RS256";
 
 mod authority;
 mod observability;
@@ -52,7 +54,6 @@ pub struct JwtRevocationReceipt {
 }
 
 fn revocation_purpose(purpose: &str) -> Result<&'static str> {
-    use crate::jwt_keyring::JwtPurpose;
     let purpose = match purpose {
         "access" => JwtPurpose::Access,
         "password-reset" => JwtPurpose::PasswordReset,
@@ -97,14 +98,23 @@ impl KeyMetadata {
 
 pub(crate) type Snapshot = BTreeMap<String, RingMetadata>;
 
-fn homogeneous_snapshot(snapshot: &Snapshot) -> bool {
-    snapshot.values().all(|ring| {
-        ring.algorithm == RS256_ALGORITHM_MARKER
-            && ring
-                .keys
-                .values()
-                .all(|key| key.algorithm == RS256_ALGORITHM_MARKER)
-    })
+fn valid_algorithm_snapshot(snapshot: &Snapshot) -> bool {
+    snapshot.len() == JwtPurpose::ALL.len()
+        && JwtPurpose::ALL.into_iter().all(|purpose| {
+            let Some(ring) = snapshot.get(purpose.typ()) else {
+                return false;
+            };
+            let mut active = ring.keys.values().filter(|key| key.verify_until.is_none());
+            active
+                .next()
+                .is_some_and(|key| key.algorithm == ring.algorithm)
+                && active.next().is_none()
+                && ring.keys.values().all(|key| {
+                    JwtSigningAlgorithm::ALL.into_iter().any(|algorithm| {
+                        algorithm.permitted_for(purpose) && algorithm.as_str() == key.algorithm
+                    })
+                })
+        })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -132,9 +142,6 @@ fn rolling_compatible(old: &Snapshot, next: &Snapshot, now_ms: i64, horizon_ms: 
         let Some(after) = next.get(purpose) else {
             return false;
         };
-        if before.algorithm != after.algorithm {
-            return false;
-        }
         // Every currently accepted old verifier remains accepted, with no
         // shortened history deadline. The outgoing signer covers overlap.
         for (kid, key) in &before.keys {
@@ -237,8 +244,8 @@ impl Ledger {
     fn advance(mut self, generation: u64, next: Snapshot, now: i64) -> Result<Self> {
         if generation <= self.generation
             || next.len() != self.current.len()
-            || !homogeneous_snapshot(&next)
-            || !homogeneous_snapshot(&self.current)
+            || !valid_algorithm_snapshot(&next)
+            || !valid_algorithm_snapshot(&self.current)
             || self.contains_revoked(&next)
         {
             return Err(rejected());
@@ -246,9 +253,6 @@ impl Ledger {
 
         for (purpose, ring) in &next {
             let old = self.current.get(purpose).ok_or_else(rejected)?;
-            if old.algorithm != ring.algorithm {
-                return Err(rejected());
-            }
             for (kid, key) in &ring.keys {
                 let previous = old.keys.get(kid);
                 let seen = self.seen.get(purpose).and_then(|keys| keys.get(kid));
@@ -425,7 +429,7 @@ impl StoredFence {
                             && generation == grant.generation.to_string()
                     });
                 !valid_key
-                    || !homogeneous_snapshot(&grant.snapshot)
+                    || !valid_algorithm_snapshot(&grant.snapshot)
                     || grant.until_ms <= 0
                     || grant.until_ms > self.lease_until_ms
                     || i64::try_from(grant.generation)
@@ -465,7 +469,7 @@ impl StoredFence {
             .map_err(|_| unavailable())?;
         let ledger: Ledger = serde_json::from_str(&self.payload).map_err(|_| unavailable())?;
         if i64::try_from(ledger.generation).ok() != Some(self.generation)
-            || !homogeneous_snapshot(&ledger.current)
+            || !valid_algorithm_snapshot(&ledger.current)
             || ledger.seen.values().map(BTreeMap::len).sum::<usize>() > MAX_ENROLLED_KEYS
         {
             return Err(unavailable());
@@ -1256,7 +1260,7 @@ mod tests {
     }
 
     #[test]
-    fn durable_snapshot_rejects_non_rs256_markers() {
+    fn durable_snapshot_rejects_unsupported_and_inconsistent_algorithm_metadata() {
         let keys = FenceKeys::generate();
         let config = keys.config(
             ROOT,
@@ -1268,11 +1272,11 @@ mod tests {
         let snapshot = config
             .fence_snapshot(|identity| mac.identity(identity))
             .unwrap();
-        assert!(homogeneous_snapshot(&snapshot));
+        assert!(valid_algorithm_snapshot(&snapshot));
 
         let mut ring_marker = snapshot.clone();
         ring_marker.get_mut("JWT").unwrap().algorithm = "HS256".to_string();
-        assert!(!homogeneous_snapshot(&ring_marker));
+        assert!(!valid_algorithm_snapshot(&ring_marker));
 
         let mut key_marker = snapshot;
         key_marker
@@ -1282,11 +1286,65 @@ mod tests {
             .get_mut("new")
             .unwrap()
             .algorithm = "HS256".to_string();
-        assert!(!homogeneous_snapshot(&key_marker));
+        assert!(!valid_algorithm_snapshot(&key_marker));
     }
 
     #[test]
-    fn durable_key_metadata_requires_the_fixed_rs256_marker() {
+    fn mixed_algorithm_rolling_overlap_requires_staging_and_keeps_retirement_terminal() {
+        let keys = FenceKeys::generate();
+        let now = chrono::Utc::now().timestamp();
+        let until = now + 3600;
+        let ec = crate::jwt_keyring::es256_test_access("next-ec");
+        let mut staged = keys.rings.document(2);
+        staged["access"]["keyring"]["verification_keys"] = serde_json::json!([{
+            "kid": "next-ec", "material": ec["public_key_pem"], "algorithm": "ES256", "verify_until": until,
+        }]);
+        let mut switched = keys.rings.document(3);
+        switched["access"] = ec;
+        switched["access"]["keyring"]["verification_keys"] = serde_json::json!([{
+            "kid": "access", "material": keys.rings.access.public_pem(), "verify_until": until,
+        }]);
+
+        let mac = FenceMac::new(ROOT).unwrap();
+        let prepare = |doc: &serde_json::Value| {
+            crate::build_auth_config_from_document(
+                ROOT.to_string(),
+                900,
+                Default::default(),
+                doc.to_string().as_bytes(),
+            )
+            .unwrap()
+            .1
+            .fence_snapshot(|identity| mac.identity(identity))
+            .unwrap()
+        };
+        let initial = prepare(&keys.rings.document(1));
+        let staged = prepare(&staged);
+        let switched = prepare(&switched);
+        assert!(!rolling_compatible(
+            &initial,
+            &switched,
+            now * 1000,
+            (now + 10) * 1000
+        ));
+        assert!(rolling_compatible(
+            &staged,
+            &switched,
+            now * 1000,
+            (now + 10) * 1000
+        ));
+        let ledger = Ledger::enroll(1, initial.clone())
+            .advance(2, staged, now)
+            .unwrap()
+            .advance(3, switched, now)
+            .unwrap();
+        assert_eq!(ledger.current["JWT"].algorithm, "ES256");
+        assert_eq!(ledger.current["JWT"].keys["access"].algorithm, "RS256");
+        assert!(ledger.advance(4, initial, now).is_err());
+    }
+
+    #[test]
+    fn durable_key_metadata_requires_an_explicit_algorithm() {
         let old =
             r#"{"identity":"material","verification_identity":"verifier","verify_until":null}"#;
         assert!(serde_json::from_str::<KeyMetadata>(old).is_err());

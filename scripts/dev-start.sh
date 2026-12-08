@@ -289,7 +289,7 @@ case "${1:-start}" in
         echo "  logs [service]     Follow logs (all services or specific service)"
         echo "  status             Show service status"
         echo ""
-        echo "Before start: provision or restore a complete RSA keyring as described in README.md."
+        echo "Before start: provision or restore a complete JWT keyring as described in README.md."
         echo "Set RUSTOK_DEV_JWT_KEYRING_DIR in the shell for a non-default directory."
         echo ""
         echo "Profiles:"

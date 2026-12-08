@@ -1,4 +1,4 @@
-"""Regression coverage for explicit development RSA provisioning."""
+"""Regression coverage for explicit development JWT provisioning."""
 from __future__ import annotations
 
 import json
@@ -28,7 +28,7 @@ class ProvisionJwtKeyringTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
             kids, public_keys = set(), set()
             for ring in document.values():
-                self.assertEqual(ring["algorithm"], "RS256")
+                self.assertNotIn("algorithm", ring)
                 kids.add(ring["keyring"]["active_kid"])
                 public = ring["rsa_public_key_pem"].encode("ascii")
                 private = ring["rsa_private_key_pem"].encode("ascii")
@@ -45,6 +45,32 @@ class ProvisionJwtKeyringTests(unittest.TestCase):
             rejected = subprocess.run(command, capture_output=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertTrue(output.read_bytes() == original, "Existing keyring changed")
+
+    def test_es256_is_explicit_and_only_changes_the_access_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "keyring.json"
+            subprocess.run(
+                [sys.executable, str(SCRIPT), "--output", str(output), "--access-algorithm", "ES256"],
+                check=True, capture_output=True,
+            )
+            document = json.loads(output.read_text())
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+            access = document.pop("access")
+            self.assertEqual(access["algorithm"], "ES256")
+            self.assertNotIn("rsa_private_key_pem", access)
+            private = access["private_key_pem"].encode("ascii")
+            info = subprocess.run(
+                ["openssl", "pkey", "-text_pub", "-noout"], input=private,
+                check=True, capture_output=True,
+            ).stdout
+            self.assertIn(b"prime256v1", info)
+            public = subprocess.run(
+                ["openssl", "pkey", "-pubout"], input=private, check=True, capture_output=True,
+            ).stdout
+            self.assertEqual(public, access["public_key_pem"].encode("ascii"))
+            for purpose in ("password_reset", "email_verification", "invite"):
+                self.assertNotIn("algorithm", document[purpose])
+                self.assertIn("rsa_private_key_pem", document[purpose])
 
     def test_concurrent_provisioners_publish_exactly_one_complete_document(self):
         with tempfile.TemporaryDirectory() as directory:

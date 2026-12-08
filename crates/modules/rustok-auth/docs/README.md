@@ -410,15 +410,13 @@ selection with two independent RS256 key pairs, plus OAuth access and missing-ID
 rejection. Compile and multi-replica execution evidence remain pending.
 See [purpose keyring ADR](../../../../DECISIONS/2026-11-25-jwt-purpose-keyrings.md).
 
-### RS256-only cutover
+### Access JWT signing algorithms
 
-The accepted [RS256-only JWT architecture](../../../../DECISIONS/2026-11-25-rs256-only-jwt.md)
-replaces algorithm migration. The executable host now accepts only complete
-generation-bearing documents containing four independent RS256 purpose rings.
-The keyring file is mandatory for every server environment; static/default
-startup fallback is removed, and every startup candidate passes durable
-generation admission before publication. Generation zero is no longer a
-runtime mode.
+The [per-key access JWT decision](../../../../DECISIONS/2026-12-08-access-jwt-key-algorithms.md) enables RS256 and ES256 for direct and OAuth access JWTs.
+Password reset, email verification and invite remain RS256-only. The mandatory
+complete generation document selects the signer; there is no startup fallback or
+tenant-level algorithm setting. Every startup candidate passes durable generation
+admission before publication.
 
 The independent MAC root is not JWT material. It continues to serve host MAC
 proofs, OAuth consent CSRF, credential binding and durable authority/witness
@@ -438,15 +436,12 @@ browser-smoke and reference-artifact CI host jobs provision fresh isolated
 RSA keyrings in runner temporary storage and remove them after use; private
 keys are not placed in the repository, logs, artifacts or caches.
 
-The durable authenticated metadata retains its fixed `RS256` assertion only
-for state continuity; it is not a selector, and persisted `HS256` metadata is
-rejected. Removing that marker requires a separately authorized authenticated
-offline converter preserving tombstones, revoked identities, generation and
-witness revision. No converter is delivered here. Never reset authority or
-witness to bypass admission; block retained-state deployments until conversion
-is available. Only explicitly disposable development state may be replaced
-together with fresh keys and invalidation of old tokens.
-The cutover does not authorize data deletion.
+Authenticated metadata binds the exact key ID, purpose, algorithm and verifier.
+The access ring records its active signer's algorithm; its bounded public-only
+history can contain RS256 and ES256 together. All other rings, including history,
+are RS256-only. Unsupported algorithms, including HS256, fail closed. No existing
+database or authority state is converted by this change. Never reset an enrolled
+authority or witness to bypass admission.
 
 ### Isolated development and test provisioning
 
@@ -480,12 +475,9 @@ fallback, or authority/witness reset is introduced.
 
 Do not use this command as a rotation, recovery or conversion procedure for
 an enrolled store. Use a different private output path for each isolated
-test store. The server executable uses the generation-bearing RS256-only
-keyring. No runtime algorithm selector or document-level algorithm field
-remains. The fixed `RS256` assertion in authenticated durable authority
-metadata is intentionally retained until an offline converter can preserve
-tombstones, revoked identities, generation and witness revision; it is not a
-runtime selector.
+test store. To explicitly select ES256 in a fresh store, add
+`--access-algorithm ES256` to the provisioning command. Without that flag the
+provisioner stays on RS256. The three link keys remain RSA in both cases.
 
 ### Process-local hot reload
 
@@ -528,8 +520,23 @@ Example shape (replace every placeholder with a distinct, matching RSA key pair)
 }
 ```
 
- Replace the
-mounted file atomically and increase `generation`. The host checks every two
+An explicit access entry instead uses `algorithm`, `private_key_pem` and
+`public_key_pem` alongside `keyring`. For ES256 use a P-256 PKCS#8 private
+key and its matching PEM public key with an uncompressed point. The RSA
+entry above remains valid. Entries in `keyring.verification_keys` use `kid`,
+`material`, `verify_until` (exclusive Unix timestamp in seconds) and an
+optional `algorithm` defaulting to RS256. Set `"algorithm": "ES256"` on
+each ES256 history entry.
+
+To switch signers without a cluster drain, first publish a generation that
+adds the candidate only as a public verifier and admit it on all replicas.
+Then publish a higher generation with the candidate active and the outgoing
+key in public history. Allow the full access-token lifetime past the last
+possible issuance by the outgoing signer when choosing its cutoff. A retired
+signer cannot become active again; provision a new key to switch back.
+Only use this procedure when all participating hosts support both algorithms.
+
+Replace the mounted file atomically and increase `generation`. The host checks every two
 seconds, validates all four rings and production secret policy before publication,
 then replaces the generation and prepared keys together under a write fence.
 Existing AuthConfig clones share the live source. Synchronous signing and
@@ -544,13 +551,11 @@ rotated here.
 
 The Auth-owned fence migration inventory is shared by application schema
 installation, the independent authority import and Auth regression fixtures.
-The durable fence, authority, witness and observability regressions use fresh
-independent RSA pairs per isolated ledger, with stable identity across its
-generations and public-only history. Source checks require the fixed RS256
-metadata assertion and reject HS256 snapshots. The marker is persisted only
-for authenticated-state continuity; it never selects a verifier. Removing it
-requires the separately authorized retained-state converter.
-These source regressions have not been executed.
+The durable fence, authority, witness and observability regressions use stable
+canonical identities across generations. Per-key metadata identifies the allowed
+signature algorithm and does not act as a request-side selector. Source regressions
+cover mixed verifier staging/promotion, terminal retirement and rejection of
+unsupported or inconsistent algorithm metadata; test execution remains pending.
 The three pending migration identities remain append-only until the
 [consolidation admission guide](../../../../docs/guides/safe-database-migrations-and-squashing.md)
 is satisfied. Do not infer permission to reset a retained security database
@@ -1438,7 +1443,7 @@ admitted retry that outlasts grace conflicts without revocation; a new
 historical presentation outside grace still revokes the lineage. Refresh cookie
 lifetime is recomputed after commit; an already committed rotation may return
 an expiry error if commit consumed its remaining lifetime. Recovery never changes rotation history
-or extends the refresh deadline; it issues a fresh RS256 access token with
+or extends the refresh deadline; it issues a fresh access token with
 current authority. Missing or incorrect proofs do not allow historical
 refresh. Proof reuse cannot resurrect a historical digest. Unrecoverable
 duplicates return REST 409 / GraphQL CONFLICT. No proof or plaintext token is

@@ -248,7 +248,7 @@ and surface read errors. Runtime and browser verification remain required.
   confirmation verifies the new address, revokes other sessions and delegated
   OAuth tokens, and notifies the previous mailbox.
 - HMAC-SHA256/HKDF-SHA256 and Argon2id are not JWT signing alternatives; the
-  backend JWT runtime is RS256-only.
+  backend selects an admitted RS256 or ES256 access signer; the BFF does not select it.
 
 A profile form save sends an explicit empty name when the field is cleared.
 Omitting the field or sending null leaves its stored value unchanged.

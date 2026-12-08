@@ -213,10 +213,11 @@ OAuth consent CSRF, credential binding and durable authority/witness
 authentication. It is never JWT signing or verification material.
 
 The executable requires `RUSTOK_JWT_KEYRING_FILE` in every environment. The
-file must contain a complete generation-bearing document with four distinct
-RSA pairs: access (including OAuth access), password reset, email verification
-and invite. All four rings must be RS256; missing files, missing pairs,
-invalid history and key reuse fail closed. There is no static/default HS256
+file must contain four independent signing pairs. Access (direct and OAuth)
+supports RS256 and explicit ES256; password reset, email verification, and
+invite remain RS256-only. Missing files, missing pairs, invalid history, and
+key reuse fail closed. See the [Auth key document contract](../../crates/modules/rustok-auth/docs/README.md#process-local-hot-reload).
+There is no static/default HS256
 fallback and no inline, environment or `settings.auth.algorithm` crypto
 override. `settings.auth` is limited to policy fields:
 `refresh_expiration`, `issuer`, `audience` and `min_password_length`.

@@ -219,10 +219,10 @@ for (const marker of [
 
 const keyring = readRepo(keyringPath);
 assertOrder(
-  rustFunction(authConfig, "validate_rs256_key_pair"),
-  ["rsa_signing_key(", "verification_key(", "Header::new(Algorithm::RS256)",
-    "Validation::new(Algorithm::RS256)", "decode::<Rs256KeyPairProbe>("],
-  `${authConfigPath}: key-pair probe must sign and verify with RS256`,
+  rustFunction(authConfig, "validate_jwt_key_pair"),
+  ["algorithm.jose()", "Header::new(algorithm)", "Validation::new(algorithm)",
+    "decode::<JwtKeyPairProbe>("],
+  `${authConfigPath}: key-pair probe must sign and verify with the exact configured algorithm`,
 );
 assertOrder(
   rustFunction(keyring, "rsa_signing_key"),
@@ -234,6 +234,12 @@ assertOrder(
   rustFunction(keyring, "verification_key"),
   ["DecodingKey::from_rsa_pem", "rsa_public_components("],
   `${keyringPath}: verification key must parse and validate RSA public components`,
+);
+
+assertOrder(
+  rustFunction(keyring, "es256_verification_key"),
+  ["DecodingKey::from_ec_pem", "point.len() != 65", "ECDSA_P256_SHA256_FIXED", ".parse()"],
+  `${keyringPath}: verification-only EC keys must be validated on the P-256 curve`,
 );
 
 for (const marker of [

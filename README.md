@@ -320,7 +320,7 @@ For a native setup, see the [local bootstrap guide](docs/guides/quickstart.md#bo
 
 ### Local Stack Launch
 
-For a **fresh, isolated development security store**, provision the RSA
+For a **fresh, isolated development security store**, provision the JWT
 keyring once (POSIX, Python 3.9+ and OpenSSL):
 
 ```bash
@@ -329,6 +329,8 @@ python3 scripts/dev/provision-jwt-keyring.py --output "$HOME/.local/share/rustok
 ./scripts/dev-start.sh
 ```
 
+RS256 is the default. For fresh isolated development with ES256 access tokens,
+add `--access-algorithm ES256` to the provisioning command.
 Reuse the same keyring for subsequent launches. The development stack mounts
 the dedicated directory read-only; export `RUSTOK_DEV_JWT_KEYRING_DIR` in
 your shell to select a different private directory outside the checkout.
