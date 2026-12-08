@@ -40,6 +40,9 @@ enum ChangePageFixture {
     MissingCursor,
     WrongOwner,
     ProviderOutage,
+    SparsePage,
+    OversizedPage,
+    ScanCycle,
 }
 
 #[derive(Clone)]
@@ -104,6 +107,12 @@ impl TranslationTargetProvider for CursorProvider {
             None => (
                 "scan-asset-1",
                 Some(OpaqueCursor::new("scan-page-1").unwrap()),
+            ),
+            Some("scan-page-1") if matches!(self.page, ChangePageFixture::ScanCycle) => (
+                "scan-asset-2", Some(OpaqueCursor::new("scan-page-2").unwrap()),
+            ),
+            Some("scan-page-2") if matches!(self.page, ChangePageFixture::ScanCycle) => (
+                "scan-asset-3", Some(OpaqueCursor::new("scan-page-1").unwrap()),
             ),
             Some("scan-page-1") => ("scan-asset-2", None),
             Some(_) => {
@@ -176,10 +185,18 @@ impl TranslationTargetProvider for CursorProvider {
                 "provider is unavailable",
             ));
         }
-        if matches!(
+        if matches!(self.page, ChangePageFixture::SparsePage) && request.after.is_none() {
+            return Ok(TranslationTargetChangePage {
+                changes: Vec::new(),
+                next_cursor: Some(OpaqueCursor::new("cursor-sparse").unwrap()),
+            });
+        }
+        if (matches!(
             self.page,
-            ChangePageFixture::Valid | ChangePageFixture::Deleted
-        ) && request.after.is_some()
+            ChangePageFixture::Valid | ChangePageFixture::Deleted | ChangePageFixture::ScanCycle
+        ) && request.after.is_some())
+            || (matches!(self.page, ChangePageFixture::SparsePage)
+                && request.after.as_ref().is_some_and(|cursor| cursor.as_str() == "cursor-1"))
         {
             return Ok(TranslationTargetChangePage {
                 changes: Vec::new(),
@@ -191,7 +208,10 @@ impl TranslationTargetProvider for CursorProvider {
             ChangePageFixture::Valid
             | ChangePageFixture::Deleted
             | ChangePageFixture::MissingCursor
-            | ChangePageFixture::ProviderOutage => OwnerSlug::new("media").unwrap(),
+            | ChangePageFixture::ProviderOutage
+            | ChangePageFixture::SparsePage
+            | ChangePageFixture::OversizedPage
+            | ChangePageFixture::ScanCycle => OwnerSlug::new("media").unwrap(),
         };
         Ok(TranslationTargetChangePage {
             changes: vec![TranslationTargetChange {
@@ -207,13 +227,16 @@ impl TranslationTargetProvider for CursorProvider {
                 } else {
                     TranslationResourceLifecycle::Active
                 },
-            }],
+            }; if matches!(self.page, ChangePageFixture::OversizedPage) { usize::from(request.limit) + 1 } else { 1 }],
             next_cursor: match self.page {
                 ChangePageFixture::MissingCursor => None,
                 ChangePageFixture::Valid
                 | ChangePageFixture::Deleted
                 | ChangePageFixture::WrongOwner
-                | ChangePageFixture::ProviderOutage => Some(OpaqueCursor::new("cursor-1").unwrap()),
+                | ChangePageFixture::ProviderOutage
+                | ChangePageFixture::SparsePage
+                | ChangePageFixture::OversizedPage
+                | ChangePageFixture::ScanCycle => Some(OpaqueCursor::new("cursor-1").unwrap()),
             },
         })
     }
@@ -388,6 +411,53 @@ fn inventory_test_database() -> (PathBuf, SqliteTestFileGuard) {
     ));
     let guard = SqliteTestFileGuard(database_path.clone());
     (database_path, guard)
+}
+
+#[tokio::test]
+async fn oversized_change_page_is_rejected_without_checkpoint() {
+    let (database, service, context) = fixture(ChangePageFixture::OversizedPage).await;
+    assert!(matches!(
+        service.sync_provider_changes(context, OwnerSlug::new("media").unwrap(),
+            ResourceKind::new("asset").unwrap(), 1).await.unwrap_err(),
+        TranslationError::InvalidRequest(_)
+    ));
+    assert_eq!(inventory_resource::Entity::find().count(&database).await.unwrap(), 0);
+    assert_eq!(provider_checkpoint::Entity::find().count(&database).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn failed_initial_inventory_write_does_not_create_checkpoint() {
+    let (database, service, context) = fixture(ChangePageFixture::Valid).await;
+    database.execute_unprepared("DROP TABLE translation_inventory_resources").await.unwrap();
+    assert!(service.sync_provider_changes(context, OwnerSlug::new("media").unwrap(),
+        ResourceKind::new("asset").unwrap(), 10).await.is_err());
+    assert_eq!(provider_checkpoint::Entity::find().count(&database).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn rebuild_drains_sparse_advancing_change_pages() {
+    let (database, service, context) = fixture(ChangePageFixture::SparsePage).await;
+    let result = service.rebuild_provider_inventory(context, OwnerSlug::new("media").unwrap(),
+        ResourceKind::new("asset").unwrap(), TenantLocale::new("en").unwrap(),
+        TenantLocale::new("de").unwrap(), 1).await.unwrap();
+    assert_eq!(result.checkpoint.as_ref().unwrap().as_str(), "cursor-1");
+    assert_eq!(result.checkpoint_revision, 4);
+    assert_eq!(inventory_resource::Entity::find().count(&database).await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn rebuild_rejects_nonadjacent_cursor_cycle_without_replacing_inventory() {
+    let (database, service, context) = fixture(ChangePageFixture::ScanCycle).await;
+    assert!(matches!(
+        service.rebuild_provider_inventory(context, OwnerSlug::new("media").unwrap(),
+            ResourceKind::new("asset").unwrap(), TenantLocale::new("en").unwrap(),
+            TenantLocale::new("de").unwrap(), 1).await.unwrap_err(),
+        TranslationError::FullRescanCursorDidNotAdvance
+    ));
+    let rows = inventory_resource::Entity::find().all(&database).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].resource_id, "asset-1");
+    assert_eq!(provider_checkpoint::Entity::find().one(&database).await.unwrap().unwrap().revision, 2);
 }
 
 #[tokio::test]

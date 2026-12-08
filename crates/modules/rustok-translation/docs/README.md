@@ -51,7 +51,12 @@ The implemented persistence foundation owns:
   revision protection, provider-identity isolation, and cursor-progress
   validation;
 - bounded full-rescan recovery that atomically replaces one provider's
-  inventory only while its checkpoint remains unchanged;
+  inventory only while the exact drained checkpoint remains unchanged. Sparse
+  advancing change pages do not terminate the drain; change-page overflow,
+  baseline cursor cycles, conflicting duplicate observations and excessive
+  baseline pages fail closed. Initial checkpoint creation and projection writes
+  share one transaction; SQLite acquires its writer lock before reading the
+  checkpoint in both mutation paths;
 - file-backed inventory concurrency where independent database pools read one
   checkpoint revision and converge on one update plus one typed conflict, and
   separate-process outage recovery that resumes cursor sync before an atomic

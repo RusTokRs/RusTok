@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 use chrono::Utc;
 use rustok_api::{Action, PortContext, Resource, TenantLocale};
@@ -37,6 +37,7 @@ pub struct TranslationInventoryRebuildResult {
 
 const MAX_FULL_RESCAN_CHANGE_PAGES: usize = 10_000;
 const MAX_FULL_RESCAN_RESOURCES: usize = 100_000;
+const MAX_FULL_RESCAN_LIST_PAGES: usize = 100_000;
 
 pub struct TranslationInventoryService {
     database: DatabaseConnection,
@@ -63,6 +64,7 @@ impl TranslationInventoryService {
             self.sync_provider_changes_inner(context, owner_slug, resource_kind, limit),
         )
         .await
+        .map(|(result, _)| result)
     }
 
     async fn sync_provider_changes_inner(
@@ -71,7 +73,7 @@ impl TranslationInventoryService {
         owner_slug: OwnerSlug,
         resource_kind: ResourceKind,
         limit: u16,
-    ) -> TranslationResult<TranslationInventorySyncResult> {
+    ) -> TranslationResult<(TranslationInventorySyncResult, bool)> {
         context.require_policy(rustok_api::PortCallPolicy::read())?;
         let security = SecurityContext::try_from_port_context(&context)?;
         if security.get_scope(Resource::Translations, Action::Update) == PermissionScope::None {
@@ -113,6 +115,11 @@ impl TranslationInventoryService {
             .validate()
             .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
         let page = provider.read_changes(context, request).await?;
+        if page.changes.len() > usize::from(limit) {
+            return Err(TranslationError::InvalidRequest(
+                "translation provider change page exceeded its requested bound".to_string(),
+            ));
+        }
         if !page.changes.is_empty() && page.next_cursor.is_none() {
             return Err(TranslationError::MissingCheckpointCursor);
         }
@@ -140,7 +147,23 @@ impl TranslationInventoryService {
             );
             latest_changes.insert(key, change);
         }
+        // A sparse page may advance an opaque cursor without returning rows.
+        // Only a page with no changes and no cursor advancement ends the drain.
+        let drained = latest_changes.is_empty()
+            && page.next_cursor.as_ref().is_none_or(|next| Some(next) == after.as_ref());
         let now = Utc::now().fixed_offset();
+        let transaction = self.database.begin().await?;
+        if matches!(self.database.get_database_backend(), DbBackend::Sqlite) {
+            use sea_orm::ConnectionTrait;
+            if let Err(error) = transaction
+                .execute_unprepared("PRAGMA busy_timeout = 5000")
+                .await
+            {
+                tracing::debug!(error = %error, "translation inventory busy_timeout PRAGMA best-effort failed");
+            }
+        }
+        // Insert (or conflict) inside the same transaction. On SQLite this is
+        // also the first write, acquiring the writer lock before any reads.
         provider_checkpoint::Entity::insert(provider_checkpoint::ActiveModel {
             id: Set(generate_id()),
             tenant_id: Set(tenant_id),
@@ -159,27 +182,14 @@ impl TranslationInventoryService {
             .do_nothing()
             .to_owned(),
         )
-        .exec_without_returning(&self.database)
+        .exec_without_returning(&transaction)
         .await?;
-
-        let transaction = self.database.begin().await?;
-        if matches!(self.database.get_database_backend(), DbBackend::Sqlite) {
-            use sea_orm::ConnectionTrait;
-            if let Err(error) = transaction
-                .execute_unprepared("PRAGMA busy_timeout = 5000")
-                .await
-            {
-                tracing::debug!(error = %error, "translation inventory busy_timeout PRAGMA best-effort failed");
-            }
-        }
         let current_checkpoint_query = provider_checkpoint::Entity::find()
             .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
             .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
             .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()));
-        // SQLite lacks SELECT FOR UPDATE; sync relies on transaction isolation via
-        // `BEGIN IMMEDIATE` semantics and checkpoint CAS. In production SQLite is not
-        // intended for concurrent inventory sync; set `PRAGMA busy_timeout = 5000` at
-        // connection pool level to avoid `database is locked` under tests.
+        // PostgreSQL/MySQL lock the checkpoint row; SQLite already holds the
+        // database writer lock acquired by the first write in this transaction.
         let current_checkpoint = match self.database.get_database_backend() {
             DbBackend::Postgres | DbBackend::MySql => {
                 current_checkpoint_query
@@ -300,11 +310,11 @@ impl TranslationInventoryService {
         }
         transaction.commit().await?;
 
-        Ok(TranslationInventorySyncResult {
+        Ok((TranslationInventorySyncResult {
             observed_resources: latest_changes.len() as u64,
             checkpoint: cursor,
             checkpoint_revision,
-        })
+        }, drained))
     }
 
     pub async fn rebuild_provider_inventory(
@@ -363,38 +373,34 @@ impl TranslationInventoryService {
             return Err(TranslationError::FullRescanUnavailable);
         }
 
-        let mut drained = false;
+        let mut drained_checkpoint = None;
         for _ in 0..MAX_FULL_RESCAN_CHANGE_PAGES {
-            let result = self
-                .sync_provider_changes(
-                    context.clone(),
-                    owner_slug.clone(),
-                    resource_kind.clone(),
-                    page_size,
-                )
-                .await?;
-            if result.observed_resources == 0 {
-                drained = true;
+            let (result, drained) = observability::observe_provider_operation(
+                ProviderOperation::ChangeSync,
+                self.sync_provider_changes_inner(
+                    context.clone(), owner_slug.clone(), resource_kind.clone(), page_size,
+                ),
+            ).await?;
+            if drained {
+                drained_checkpoint = Some(result);
                 break;
             }
         }
-        if !drained {
-            return Err(TranslationError::FullRescanChangeDrainLimit);
-        }
+        let expected_checkpoint =
+            drained_checkpoint.ok_or(TranslationError::FullRescanChangeDrainLimit)?;
 
         let tenant_id =
             Uuid::parse_str(&context.tenant_id).map_err(|_| TranslationError::InvalidTenantId)?;
-        let expected_checkpoint = provider_checkpoint::Entity::find()
-            .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
-            .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
-            .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()))
-            .one(&self.database)
-            .await?
-            .ok_or(TranslationError::CheckpointConflict)?;
 
         let mut resources = BTreeMap::<(String, String), TranslationTargetChange>::new();
         let mut cursor = None;
+        let mut seen_cursors = BTreeSet::new();
+        let mut list_pages = 0usize;
         loop {
+            list_pages += 1;
+            if list_pages > MAX_FULL_RESCAN_LIST_PAGES {
+                return Err(TranslationError::FullRescanResourceLimit);
+            }
             let request = ListTranslationResourcesRequest {
                 source_locale: source_locale.clone(),
                 target_locale: target_locale.clone(),
@@ -407,10 +413,9 @@ impl TranslationInventoryService {
             if page.changes.len() > usize::from(page_size) {
                 return Err(TranslationError::FullRescanPageOverflow);
             }
-            if page.next_cursor.as_ref().map(OpaqueCursor::as_str)
-                == cursor.as_ref().map(OpaqueCursor::as_str)
-                && page.next_cursor.is_some()
-            {
+            if page.next_cursor.as_ref().is_some_and(|next| {
+                !seen_cursors.insert(next.as_str().to_string())
+            }) {
                 return Err(TranslationError::FullRescanCursorDidNotAdvance);
             }
             for resource in page.changes {
@@ -428,7 +433,13 @@ impl TranslationInventoryService {
                         .map(|value| value.as_str().to_string())
                         .unwrap_or_default(),
                 );
-                resources.insert(key, resource);
+                if let Some(previous) = resources.insert(key, resource.clone())
+                    && previous != resource
+                {
+                    return Err(TranslationError::InvalidRequest(
+                        "translation inventory baseline contains conflicting resource observations".to_string(),
+                    ));
+                }
                 if resources.len() > MAX_FULL_RESCAN_RESOURCES {
                     return Err(TranslationError::FullRescanResourceLimit);
                 }
@@ -450,14 +461,27 @@ impl TranslationInventoryService {
                 tracing::debug!(error = %error, "translation inventory busy_timeout PRAGMA best-effort failed");
             }
         }
+        if self.database.get_database_backend() == DbBackend::Sqlite {
+            // Acquire the writer lock before reading the checkpoint. A deferred
+            // read transaction cannot safely upgrade after a concurrent writer.
+            let lock = provider_checkpoint::Entity::update_many()
+                .col_expr(provider_checkpoint::Column::Revision,
+                    sea_orm::sea_query::Expr::col(provider_checkpoint::Column::Revision).into())
+                .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
+                .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
+                .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()))
+                .filter(provider_checkpoint::Column::Revision.eq(expected_checkpoint.checkpoint_revision))
+                .exec(&transaction).await?;
+            if lock.rows_affected != 1 {
+                return Err(TranslationError::CheckpointConflict);
+            }
+        }
         let current_checkpoint_query = provider_checkpoint::Entity::find()
             .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
             .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
             .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()));
-        // SQLite lacks SELECT FOR UPDATE; sync relies on transaction isolation via
-        // `BEGIN IMMEDIATE` semantics and checkpoint CAS. In production SQLite is not
-        // intended for concurrent inventory sync; set `PRAGMA busy_timeout = 5000` at
-        // connection pool level to avoid `database is locked` under tests.
+        // PostgreSQL/MySQL lock the checkpoint row; SQLite already holds the
+        // database writer lock acquired by the first write in this transaction.
         let current_checkpoint = match self.database.get_database_backend() {
             DbBackend::Postgres | DbBackend::MySql => {
                 current_checkpoint_query
@@ -474,8 +498,9 @@ impl TranslationInventoryService {
             }
         }
         .ok_or(TranslationError::CheckpointConflict)?;
-        if current_checkpoint.revision != expected_checkpoint.revision
-            || current_checkpoint.cursor != expected_checkpoint.cursor
+        if current_checkpoint.revision != expected_checkpoint.checkpoint_revision
+            || current_checkpoint.cursor.as_deref()
+                != expected_checkpoint.checkpoint.as_ref().map(OpaqueCursor::as_str)
         {
             if let Err(rollback_err) = transaction.rollback().await {
                 tracing::warn!(%rollback_err, "failed to rollback inventory baseline checkpoint conflict transaction");
@@ -535,14 +560,13 @@ impl TranslationInventoryService {
         if update.rows_affected != 1 {
             return Err(TranslationError::CheckpointConflict);
         }
-        transaction.commit().await?;
-
         let checkpoint = current_checkpoint
             .cursor
             .as_deref()
             .map(OpaqueCursor::new)
             .transpose()
             .map_err(|_| TranslationError::CheckpointConflict)?;
+        transaction.commit().await?;
         Ok(TranslationInventoryRebuildResult {
             observed_resources: resources.len() as u64,
             checkpoint,
