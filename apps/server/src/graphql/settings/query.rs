@@ -58,6 +58,34 @@ impl SettingsQuery {
         Ok(Some(observation.into()))
     }
 
+    /// Advisory preflight for the isolated file-based operator command.
+    /// This does not reserve a grant or activate a key.
+    async fn isolated_access_jwt_promotion_ready(
+        &self,
+        ctx: &Context<'_>,
+        expected_generation: String,
+        kid: String,
+    ) -> Result<bool> {
+        require_host_authority(ctx, HostAuthority::Read)?;
+        let generation = expected_generation
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 0 && value.to_string() == expected_generation)
+            .ok_or_else(|| {
+                <FieldError as GraphQLError>::bad_user_input("Invalid JWT generation")
+            })?;
+        let runtime = ctx.data::<ServerRuntimeContext>()?;
+        let Some(observation) = runtime.shared_get::<rustok_auth::JwtOperationalMetrics>() else {
+            return Ok(false);
+        };
+        observation
+            .isolated_access_promotion_ready(generation, &kid)
+            .await
+            .map_err(|error| {
+                graphql_settings_internal_error("JWT promotion readiness is unavailable", error)
+            })
+    }
+
     async fn iggy_connector_configuration(
         &self,
         ctx: &Context<'_>,
@@ -212,6 +240,27 @@ mod tests {
         );
 
         let authority = HostAuthorityContext::read(Uuid::new_v4());
+        let preflight =
+            r#"{ isolatedAccessJwtPromotionReady(expectedGeneration: "1", kid: "access-next") }"#;
+        let denied_preflight = schema.execute(preflight).await;
+        assert_eq!(denied_preflight.errors.len(), 1);
+        assert_eq!(
+            denied_preflight.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|ext| ext.get("code")),
+            Some(&Value::String("PERMISSION_DENIED".into())),
+        );
+        let missing_authority =
+            crate::host_authority::with_host_authority_scope(authority, schema.execute(preflight))
+                .await;
+        assert!(missing_authority.errors.is_empty());
+        assert_eq!(
+            missing_authority.data.into_json().unwrap(),
+            serde_json::json!({
+                "isolatedAccessJwtPromotionReady": false
+            })
+        );
         let absent =
             crate::host_authority::with_host_authority_scope(authority, schema.execute(query))
                 .await;

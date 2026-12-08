@@ -13,7 +13,8 @@ use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{FenceMac, JwtGenerationFence, unavailable};
+use super::{FenceMac, JwtGenerationFence, Ledger, StoredFence, unavailable};
+use crate::jwt_keyring::{JwtPurpose, valid_kid};
 use crate::{JwtKeyringPublisher, JwtLeaseReadiness, error::Result};
 
 const OUTCOMES: &[(&str, &str)] = &[
@@ -153,6 +154,7 @@ pub struct JwtOperationalMetrics {
     fence: JwtGenerationFence,
     mac: Arc<FenceMac>,
     local: JwtLeaseReadiness,
+    incarnation: uuid::Uuid,
 }
 
 impl JwtGenerationFence {
@@ -164,6 +166,7 @@ impl JwtGenerationFence {
             fence: self.clone(),
             mac: Arc::new(self.checked_mac(publisher.lease_root())?),
             local: publisher.lease_readiness()?,
+            incarnation: publisher.incarnation(),
         })
     }
 
@@ -173,7 +176,72 @@ impl JwtGenerationFence {
     }
 }
 
+/// A conservative preflight for an isolated file-based operator handoff. This
+/// is about the staged verifier, not admission of a yet-unpublished candidate.
+fn staged_access_promotion_ready(
+    stored: &StoredFence,
+    ledger: &Ledger,
+    kid: &str,
+    incarnation: uuid::Uuid,
+) -> Result<bool> {
+    let Some(ring) = ledger.current.get(JwtPurpose::Access.typ()) else {
+        return Err(unavailable());
+    };
+    let Some(key) = ring.keys.get(kid) else {
+        return Ok(false);
+    };
+    let Some(cutoff) = key.verify_until else {
+        return Ok(false);
+    };
+    let Some(binding) = ledger
+        .seen
+        .get(JwtPurpose::Access.typ())
+        .and_then(|keys| keys.get(kid))
+    else {
+        return Err(unavailable());
+    };
+    if binding.identity != key.identity {
+        return Err(unavailable());
+    }
+    if binding.ever_active
+        || binding.revoked_at_ms.is_some()
+        || cutoff <= stored.now_ms.div_euclid(1000)
+        || ledger.contains_revoked(&ledger.current)
+        || stored.drain_until_ms > stored.now_ms
+        || stored.untracked_until_ms > stored.now_ms
+    {
+        return Ok(false);
+    }
+    let grants = stored.live_grants()?;
+    Ok(grants.len() == 1
+        && grants
+            .get(&format!("{incarnation}:{}", ledger.generation))
+            .is_some_and(|grant| {
+                grant.generation == ledger.generation && grant.snapshot == ledger.current
+            }))
+}
+
 impl JwtOperationalMetrics {
+    /// Observe an unused staged access verifier on an exact, single-grant
+    /// generation. No reservation, publication or durable write authority.
+    pub async fn isolated_access_promotion_ready(
+        &self,
+        generation: u64,
+        kid: &str,
+    ) -> Result<bool> {
+        if generation == 0 || !valid_kid(kid) {
+            return Ok(false);
+        }
+        let stored = self.fence.load().await?;
+        if i64::try_from(generation).ok() != Some(stored.generation) {
+            return Ok(false);
+        }
+        let Some(ledger) = stored.ledger(&self.mac)? else {
+            return Ok(false);
+        };
+        staged_access_promotion_ready(&stored, &ledger, kid, self.incarnation)
+    }
+
     /// Read the authority without modifying it or renewing a lease.
     pub async fn cluster_snapshot(&self) -> Result<JwtClusterObservation> {
         let stored = self.fence.load().await?;
@@ -433,6 +501,63 @@ mod tests {
         assert!(unknown.contains("rustok_auth_jwt_collection_status 0\n"));
         assert!(unknown.contains("rustok_auth_jwt_durable_generation NaN\n"));
         assert!(unknown.contains("rustok_auth_jwt_local_ready 0\n"));
+    }
+
+    #[tokio::test]
+    async fn isolated_promotion_requires_unused_staged_key_and_own_exclusive_grant() {
+        let keys = FenceKeys::generate();
+        let fence = JwtGenerationFence::new(database().await);
+        let first = keys.config(ROOT, "initial", keys.old(), None);
+        fence.admit(1, &first).await.unwrap();
+        let (_, publisher) = first.into_cluster_jwt(1).unwrap();
+        assert!(fence.renew(&publisher).await.unwrap());
+
+        let staged = keys.config(
+            ROOT,
+            "initial",
+            keys.old(),
+            Some(("next", &keys.next, chrono::Utc::now().timestamp() + 3600)),
+        );
+        assert_eq!(
+            fence.admit(2, &staged).await.unwrap(),
+            JwtAdmission::Admitted
+        );
+        assert!(fence.activate(&publisher, 2, staged.clone()).await.unwrap());
+        let observer = fence.operational_metrics(&publisher).unwrap();
+        assert!(
+            !observer
+                .isolated_access_promotion_ready(1, "next")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !observer
+                .isolated_access_promotion_ready(2, "initial")
+                .await
+                .unwrap()
+        );
+        assert!(
+            observer
+                .isolated_access_promotion_ready(2, "next")
+                .await
+                .unwrap()
+        );
+
+        let (_, other) = staged.into_cluster_jwt(2).unwrap();
+        let other_observer = fence.operational_metrics(&other).unwrap();
+        assert!(
+            !other_observer
+                .isolated_access_promotion_ready(2, "next")
+                .await
+                .unwrap()
+        );
+        assert!(fence.renew(&other).await.unwrap());
+        assert!(
+            !observer
+                .isolated_access_promotion_ready(2, "next")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

@@ -562,6 +562,54 @@ returned. This is a replica observation, not proof of cluster convergence or
 a receipt for switching. Verification-only entries are not signing candidates.
 The deployment source remains the only writer of complete key generations.
 
+### Activating a prepared access key on one development host
+
+For an **isolated POSIX development host**, use
+`scripts/dev/activate-jwt-access-key.py`. The current generation must already
+contain the next key as an unused verification-only entry. Prepare a separate
+document for exactly the next generation: put the selected key pair in
+`access`, move the outgoing public verifier into history, and leave the other
+history and all three link rings unchanged. This command requires an outgoing
+cutoff more than 30 days and two minutes away (the maximum configurable access
+lifetime plus handoff allowance), and a staged key with over two minutes left.
+
+Run from the deployment side of the private directory mount. Both documents
+and a host-read token file must be caller-owned private regular files outside
+the checkout. Pass the built server binary and its matching configuration
+environment for the existing database-free validator. The port must address
+the exact same development server directly on IPv4 loopback, not a proxy or
+load balancer. All writers of this directory must cooperate with the command's
+file lock; do not use a single-file bind mount or a secret-manager-controlled
+path.
+
+```sh
+python3 scripts/dev/activate-jwt-access-key.py activate \
+  --active /private/jwt.json --candidate /private/jwt-next.json \
+  --server-bin /path/to/rustok-server --expected-generation 2 --kid access-ec \
+  --host-token-file /private/host-read-token --port 5150 --confirm
+```
+
+The host-only `isolatedAccessJwtPromotionReady` query checks the authenticated
+authority: the exact generation must contain the unused staged verifier, and
+the answering replica must hold the only tracked current grant. This is a
+preflight, not a reservation. The command validates both files, checks the
+current signer and staged identity metadata, then atomically replaces the
+document. Runtime admission still owns actual activation.
+
+Exit zero and `locally_active` mean that the answering server reported the
+exact generation, key ID and algorithm under a live lease. Exit two means
+file durability or application could not be confirmed; do not rewrite or
+roll back the file in response. Recheck without writing:
+
+```sh
+python3 scripts/dev/activate-jwt-access-key.py observe \
+  --generation 3 --kid access-ec --algorithm ES256 \
+  --host-token-file /private/host-read-token --port 5150
+```
+
+This does not activate a production cluster, expose private material to the
+browser, or create a tenant mutator.
+
 ### Durable generation admission
 
 The Auth-owned fence migration inventory is shared by application schema
