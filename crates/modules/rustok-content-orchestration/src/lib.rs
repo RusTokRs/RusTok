@@ -32,7 +32,10 @@ pub use blog_taxonomy::{
     feature = "mod-comments"
 ))]
 mod bridge;
-#[cfg(all(feature = "mod-content", feature = "mod-blog", feature = "mod-forum"))]
+#[cfg(all(
+    feature = "mod-content",
+    any(feature = "mod-blog", feature = "mod-forum")
+))]
 mod route_resolver;
 
 pub use runtime::{SharedContentOrchestrationService, build_content_orchestration_service};
@@ -52,7 +55,10 @@ pub use runtime::content_orchestration_from_shared;
     feature = "mod-comments"
 ))]
 pub use bridge::ServerContentOrchestrationBridge;
-#[cfg(all(feature = "mod-content", feature = "mod-blog", feature = "mod-forum"))]
+#[cfg(all(
+    feature = "mod-content",
+    any(feature = "mod-blog", feature = "mod-forum")
+))]
 pub use route_resolver::OwnerCanonicalRouteResolver;
 
 #[cfg(all(

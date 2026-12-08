@@ -124,7 +124,7 @@ mod-accounting = ["dep:rustok-accounting", "rustok-distribution/mod-accounting"]
 mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation"]
 mod-content   = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content", "rustok-distribution/mod-content"]
 mod-blog      = ["dep:rustok-blog", "dep:rustok-content", "dep:rustok-translation-targets", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog", "rustok-distribution/mod-blog", "rustok-blog/runtime", "rustok-admin?/ui-blog", "rustok-storefront?/ui-blog"]
-mod-forum     = ["dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum", "rustok-distribution/mod-forum"]
+mod-forum     = ["dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum", "rustok-distribution/mod-forum", "rustok-admin?/ui-forum", "rustok-storefront?/ui-forum"]
 mod-reactions = ["dep:rustok-reactions", "rustok-reactions/graphql", "rustok-distribution/mod-reactions"]
 mod-notifications = ["dep:rustok-notifications", "rustok-notifications/server", "rustok-distribution/mod-notifications"]
 mod-comments  = ["dep:rustok-comments", "rustok-comments/server", "rustok-content-orchestration/mod-comments", "rustok-distribution/mod-comments"]
@@ -170,6 +170,7 @@ rustok-worker-transport.workspace = true
 rustok-distribution = { workspace = true, default-features = false }
 rustok-api = { workspace = true, features = ["server"] }
 rustok-build.workspace = true
+rustok-manifest = { workspace = true, default-features = false }
 rustok-auth = { workspace = true, features = ["graphql"] }
 rustok-cache = { workspace = true, features = ["redis-cache"] }
 rustok-channel.workspace = true

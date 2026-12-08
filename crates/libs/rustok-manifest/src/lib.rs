@@ -20,6 +20,7 @@
 //!   hashes of resolved module configurations under the `snapshot-hash` feature.
 
 pub mod error;
+pub mod native_build;
 pub mod snapshot;
 pub mod types;
 pub mod validation;

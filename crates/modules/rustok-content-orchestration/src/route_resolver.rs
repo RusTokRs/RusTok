@@ -6,21 +6,33 @@
 //! errors are returned, and the resolver never falls back to another owner.
 
 use async_trait::async_trait;
+#[cfg(feature = "mod-blog")]
 use rustok_blog::{BLOG_ROUTE_PREFIX, BlogPostRouteOwner, CANONICAL_POST_ROUTE_LOCALE};
+#[cfg(feature = "mod-forum")]
+use rustok_content::resolve_by_locale;
 use rustok_content::{
     CanonicalRouteResolver, ContentError, ContentResult, ResolvedContentRoute,
-    normalize_locale_code, normalize_route, resolve_by_locale,
+    normalize_locale_code, normalize_route,
 };
+#[cfg(feature = "mod-forum")]
 use rustok_forum::services::topic_routes::{
     FORUM_ROUTE_PREFIX, ForumTopicRouteOwner, forum_topic_route,
 };
+#[cfg(feature = "mod-forum")]
 use rustok_forum::{TopicStatus, forum_topic, forum_topic_translation};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::DatabaseConnection;
+#[cfg(feature = "mod-forum")]
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
-use crate::errors::{blog_error_to_content_error, forum_error_to_content_error};
+#[cfg(feature = "mod-blog")]
+use crate::errors::blog_error_to_content_error;
+#[cfg(feature = "mod-forum")]
+use crate::errors::forum_error_to_content_error;
 
+#[cfg(feature = "mod-blog")]
 const BLOG_SLUG_PARAM: &str = "slug=";
+#[cfg(feature = "mod-forum")]
 const FORUM_TOPIC_PARAM: &str = "topic=";
 
 #[derive(Debug)]
@@ -33,6 +45,7 @@ impl OwnerCanonicalRouteResolver {
         Self { db }
     }
 
+    #[cfg(feature = "mod-blog")]
     async fn resolve_blog(
         &self,
         tenant_id: Uuid,
@@ -83,6 +96,7 @@ impl OwnerCanonicalRouteResolver {
         }))
     }
 
+    #[cfg(feature = "mod-forum")]
     async fn resolve_forum(
         &self,
         tenant_id: Uuid,
@@ -168,6 +182,7 @@ impl OwnerCanonicalRouteResolver {
             return Err(ContentError::validation("target_id must not be nil"));
         }
         match target_kind {
+            #[cfg(feature = "mod-blog")]
             "blog_post" => {
                 let canonical = BlogPostRouteOwner::find_canonical_route_by_post_id(
                     &self.db, tenant_id, target_id,
@@ -179,6 +194,7 @@ impl OwnerCanonicalRouteResolver {
                     None => missing_target(target_kind, target_id),
                 }
             }
+            #[cfg(feature = "mod-forum")]
             "forum_topic" => {
                 let exists = forum_topic::Entity::find_by_id(target_id)
                     .filter(forum_topic::Column::TenantId.eq(tenant_id))
@@ -191,6 +207,12 @@ impl OwnerCanonicalRouteResolver {
                     missing_target(target_kind, target_id)
                 }
             }
+            // Redirect records can outlive an uninstalled destination module.
+            // Never probe its tables or advertise a route for an absent owner.
+            #[cfg(not(feature = "mod-blog"))]
+            "blog_post" => Ok(None),
+            #[cfg(not(feature = "mod-forum"))]
+            "forum_topic" => Ok(None),
             other => Err(ContentError::validation(format!(
                 "unknown canonical route target kind `{other}`"
             ))),
@@ -218,16 +240,49 @@ impl CanonicalRouteResolver for OwnerCanonicalRouteResolver {
         if tenant_id.is_nil() {
             return Err(ContentError::validation("tenant_id must not be nil"));
         }
-        let locale = normalize_locale_code(locale)
+        let _effective_locale = normalize_locale_code(locale)
             .ok_or_else(|| ContentError::validation("locale must not be empty"))?;
         let route = normalize_route(route)?;
 
+        #[cfg(feature = "mod-blog")]
         if route.starts_with(BLOG_ROUTE_PREFIX) {
             return self.resolve_blog(tenant_id, &route).await;
         }
+        #[cfg(feature = "mod-forum")]
         if route.starts_with(FORUM_ROUTE_PREFIX) {
-            return self.resolve_forum(tenant_id, &locale, &route).await;
+            return self
+                .resolve_forum(tenant_id, &_effective_locale, &route)
+                .await;
         }
         Ok(None)
+    }
+}
+
+#[cfg(all(test, not(all(feature = "mod-blog", feature = "mod-forum"))))]
+mod sliced_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn absent_route_owner_never_accesses_its_tables() {
+        let resolver = OwnerCanonicalRouteResolver::new(DatabaseConnection::Disconnected);
+        let tenant_id = Uuid::new_v4();
+        #[cfg(not(feature = "mod-forum"))]
+        let (kind, route) = ("forum_topic", "/modules/forum?topic=deadbeef");
+        #[cfg(not(feature = "mod-blog"))]
+        let (kind, route) = ("blog_post", "/modules/blog?slug=retired");
+        assert!(
+            resolver
+                .resolve_route(tenant_id, "en", route)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            resolver
+                .canonical_for_target(tenant_id, kind, Uuid::new_v4())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

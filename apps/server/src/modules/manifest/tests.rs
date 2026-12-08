@@ -280,6 +280,41 @@ fn blog_install_selection_controls_native_and_leptos_build_features() {
 }
 
 #[test]
+fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
+    let manifest = ManifestManager::load().unwrap();
+    let mut without = manifest.clone();
+    ManifestManager::uninstall_module(&mut without, "forum").unwrap();
+    let impact = ManifestManager::preview_install_dependencies(&without, "forum").unwrap();
+    assert!(impact.missing_dependencies.is_empty());
+    let removed = ManifestManager::build_execution_plan(&without);
+    ManifestManager::install_builtin_module(&mut without, "forum", Some("0.1.0".into())).unwrap();
+    let restored = ManifestManager::build_execution_plan(&without);
+    for plan in [&removed, &restored] {
+        assert!(plan.cargo_features.iter().any(|f| f == "mod-taxonomy"));
+        assert!(plan.cargo_features.iter().any(|f| f == "mod-blog"));
+        assert!(plan.cargo_no_default_features);
+    }
+    assert!(!removed.cargo_features.iter().any(|f| f == "mod-forum"));
+    assert!(restored.cargo_features.iter().any(|f| f == "mod-forum"));
+    assert_eq!(
+        removed.admin_build.unwrap().cargo_features,
+        ["hydrate", "ui-blog"]
+    );
+    assert_eq!(
+        restored.admin_build.unwrap().cargo_features,
+        ["hydrate", "ui-blog", "ui-forum"]
+    );
+    assert_eq!(
+        removed.storefront_build.unwrap().cargo_features,
+        ["ssr", "ui-blog"]
+    );
+    assert_eq!(
+        restored.storefront_build.unwrap().cargo_features,
+        ["ssr", "ui-blog", "ui-forum"]
+    );
+}
+
+#[test]
 fn derives_single_role_build_plans_without_cross_role_surfaces() {
     let mut manifest = ModulesManifest {
         app: "rustok-server".to_string(),

@@ -54,29 +54,35 @@ runtime policy.
 
 ## Migration and cutover
 
-First expose and verify the Blog package boundary without changing the existing
-standard full-profile selections. Then derive all managed server and Leptos command
-features from the pinned composition snapshot and migrate the remaining hardwired
-packages. The generated registry and the Cargo graph must agree for each build
-mode.
+Blog and Forum are the first managed modules, without changing the existing
+standard full-profile selections. Extend snapshot-derived server and Leptos
+features to the remaining hardwired packages as their edges are made optional.
+The generated registry and the Cargo graph must agree for each build mode.
 
 The current admin graph also reaches the Blog backend through the AI owner
 integration. The Blog UI boundary can be removed independently; it does not
 justify removing a backend crate still reached by a different selected module.
 
+Forum's Leptos admin and storefront packages disappear together when absent.
+The Forum owner crate is still reachable through the shared migration inventory;
+do not remove migration ownership or recorded history to force an empty Cargo
+edge. A composition with only Blog or only Forum still installs the shared route
+resolver for the remaining owner. Redirects to an absent owner do not query
+that owner's tables.
+
 The build plan persists explicit feature selections so executing a queued plan
-cannot silently reenable Blog through Cargo or Trunk defaults. Legacy persisted
-plans retain their previous defaults when these fields are missing. The interim
+cannot silently reenable Blog or Forum through Cargo or Trunk defaults.
+Legacy persisted plans retain their previous defaults when these fields are missing. The interim
 pilot preserves other module selections; it is not evidence that every package
 can already be removed. Embedded admin assets must be generated before compiling
 the server that embeds them.
 
 The native embedded release scripts use the same staged
 `RUSTOK_MODULES_MANIFEST` for the admin browser build and server build. The
-release feature resolver validates that file and selects admin hydration plus
-`ui-blog` only for an installed Blog. The server build starts from the exact
-declared default feature list, selects it explicitly to prevent Cargo from
-restoring `mod-blog`, and preserves the other release surfaces. An absent
+release feature resolver validates that file. It derives hydration and optional
+Leptos packages through the same selector as the queued build plan. The server
+starts from the exact declared defaults, omits the corresponding managed module
+features when absent, and preserves unrelated release surfaces. An absent
 explicit snapshot is an error; an unspecified snapshot uses the repository
 composition. The server Docker builder accepts a context-relative snapshot
 with its `RUSTOK_MODULES_MANIFEST` build argument. These build paths do not
@@ -89,7 +95,7 @@ Admission, compilation and atomic release activation are different boundaries.
 
 ## Data, transaction, and concurrency boundary
 
-The Blog Install/Uninstall commands request candidate compilation only. The
+The Blog and Forum Install/Uninstall commands request candidate compilation only. The
 composition owner guards the base revision, canonicalizes the target, and
 atomically stores the queued build and idempotent request receipt without
 replacing the active state. A candidate `platform_candidate:<base revision>`
@@ -106,7 +112,8 @@ New candidate jobs bind the active base revision and canonical base manifest
 hash to the canonical target manifest hash, deployment profile, and exact
 execution plan. The owner checks the base inside the queue transaction; the
 executor checks the target and plan before running a command. Old unbound
-candidate jobs must be re-requested. A completed local build can export these
+candidate jobs must be re-requested. Re-request previously queued candidates
+if the exact plan changes with a new builder; never substitute a new plan. A completed local build can export these
 identities via `core rebuild --handoff --build_id <uuid>` without running any
 command or exposing the manifest in CLI output. This handoff is an input to
 release preparation, not a signed build receipt. It carries neither a deployed
@@ -126,10 +133,10 @@ verified input to its CAS source and artifact evidence.
 
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test
-payload. A Blog candidate still needs a trusted source preparation path that
+payload. A Blog or Forum candidate still needs a trusted source preparation path that
 materializes its pinned target and builds the exact Leptos feature selection.
-The static publisher's generated distribution manifest is not the Blog target
-snapshot. Release admission and rollout must not infer the Blog target from
+The static publisher's generated distribution manifest is not the native candidate's target
+snapshot. Release admission and rollout must not infer the target from
 these digests or accept the local handoff as evidence that the trusted worker
 compiled it.
 
@@ -143,7 +150,10 @@ registry validation.
 ## Verification
 
 Verify removal and reinstall with `cargo tree` (including transitive paths) and
-scoped checks with and without Blog. Verify read-only handoff replay, rejection
+scoped checks with and without the managed module. Run the
+[Forum package-selection gate](../scripts/verify/verify-leptos-forum-package-selection.sh)
+with the repository-pinned Cargo. It checks both embedded and standalone Leptos
+package edges and verifies retained Blog and Taxonomy dependencies. Verify read-only handoff replay, rejection
 of stale or altered build inputs, and eventually release readiness and an
 install/uninstall cycle through the deployment owner.
 

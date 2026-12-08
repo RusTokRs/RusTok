@@ -322,16 +322,19 @@ async fn manifest_validation_error_does_not_update_state_or_enqueue_build() {
 }
 
 #[tokio::test]
-async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_serving_snapshot() {
-    for currently_installed in [false, true] {
+async fn managed_membership_buttons_queue_candidate_builds_without_mutating_the_serving_snapshot() {
+    for (slug, currently_installed) in ["blog", "forum"]
+        .into_iter()
+        .flat_map(|slug| [false, true].map(|installed| (slug, installed)))
+    {
         let mut manifest: ModulesManifest =
             toml::from_str(include_str!("../../../modules.toml")).unwrap();
         if !currently_installed {
-            manifest.modules.remove("blog").unwrap();
+            manifest.modules.remove(slug).unwrap();
             manifest
                 .settings
                 .default_enabled
-                .retain(|slug| slug != "blog");
+                .retain(|selected| selected != slug);
         }
         let db = setup_db_with_manifest(true, &manifest).await;
         let base = PlatformCompositionService::active_snapshot(&db)
@@ -339,11 +342,11 @@ async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_ser
             .unwrap();
         let change = if currently_installed {
             PlatformCompositionModuleChange::Uninstall {
-                module_slug: "blog".into(),
+                module_slug: slug.into(),
             }
         } else {
             PlatformCompositionModuleChange::Install {
-                module_slug: "blog".into(),
+                module_slug: slug.into(),
                 version: "0.1.0".into(),
             }
         };
@@ -368,18 +371,20 @@ async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_ser
         );
         assert_eq!(outcome.build.manifest_revision, base.revision);
         assert_eq!(
-            outcome.snapshot.manifest.modules.contains_key("blog"),
+            outcome.snapshot.manifest.modules.contains_key(slug),
             !currently_installed
         );
+        assert!(outcome.snapshot.manifest.modules.contains_key("taxonomy"));
         let plan = rustok_build::parse_execution_plan(
             outcome.build.id,
             outcome.build.modules_delta.as_ref(),
         )
         .unwrap();
+        let selected_feature = format!("mod-{slug}");
         assert_eq!(
             plan.cargo_features
                 .iter()
-                .any(|feature| feature == "mod-blog"),
+                .any(|feature| feature == &selected_feature),
             !currently_installed
         );
         let binding = &outcome.build.modules_delta.as_ref().unwrap()["candidate_binding"];
@@ -403,7 +408,7 @@ async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_ser
         let exported: toml::Value =
             toml::from_str(std::str::from_utf8(release_input.manifest_bytes()).unwrap()).unwrap();
         assert_eq!(
-            exported["modules"].get("blog").is_some(),
+            exported["modules"].get(slug).is_some(),
             !currently_installed,
         );
         assert_eq!(release_input.handoff.build_id, outcome.build.id);

@@ -20,10 +20,10 @@
 
 ## Build composition
 
-Default builds select Blog via `ui-blog`. An explicit build with default
-features off and only `ssr` omits the Blog UI crate; add `ui-blog` to restore
-it. Blog Install/Uninstall queues a candidate from the target snapshot. Its
-progress does not change the Installed list or the serving menu. A successful
+Default builds select Blog and Forum via `ui-blog` and `ui-forum`. Without
+default features, `ssr`, `csr` and `hydrate` do not select either UI package.
+Blog and Forum Install/Uninstall queue candidates from their target snapshots.
+Build progress does not change the Installed list or the serving menu. A successful
 build is not activation; the running platform keeps its previous selection.
 
 The platform Install/Uninstall controls request a dependency preview before
@@ -38,7 +38,7 @@ when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
 no longer contribute to the generated registry for that build. This does not
 change which crates Cargo compiles; that still follows the Cargo feature graph.
 The embedded release builder also uses that snapshot to choose hydration
-features, so an excluded Blog page is not compiled into the browser bundle.
+features, so excluded Blog and Forum pages are not compiled into the browser bundle.
 When building admin and server together, the release wrapper gives both steps
 one staged copy of the snapshot.
 

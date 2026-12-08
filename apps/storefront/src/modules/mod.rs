@@ -1,5 +1,5 @@
 mod core;
-#[cfg(feature = "ssr")]
+#[cfg(all(feature = "ssr", feature = "ui-forum"))]
 mod forum_reactions_composition;
 mod generated_ui_codegen {
     include!(concat!(env!("OUT_DIR"), "/module_ui_codegen.rs"));
@@ -12,7 +12,7 @@ mod search_composition;
 
 use std::sync::OnceLock;
 
-#[cfg(feature = "ssr")]
+#[cfg(all(feature = "ssr", feature = "ui-forum"))]
 pub use forum_reactions_composition::ForumStorefrontComposition;
 pub use registry::{
     StorefrontComponentRegistration, StorefrontPageLookup, StorefrontPageRegistration,

@@ -16,8 +16,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["ssr", "ui-blog"]
+default = ["ssr", "ui-blog", "ui-forum"]
 ui-blog = ["dep:rustok-blog-storefront"]
+ui-forum = ["dep:rustok-forum-storefront"]
 csr = ["leptos/csr", "rustok-auth-ui/csr"]
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
 pages-inline-edit = [
@@ -68,8 +69,7 @@ ssr = [
   "rustok-commerce-storefront/ssr",
   "dep:rustok-fulfillment-storefront",
   "rustok-fulfillment-storefront/ssr",
-  "dep:rustok-forum-storefront",
-  "rustok-forum-storefront/ssr",
+  "rustok-forum-storefront?/ssr",
   "dep:rustok-reactions-storefront",
   "rustok-reactions-storefront/ssr",
   "dep:rustok-groups-storefront",

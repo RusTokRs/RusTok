@@ -1,24 +1,29 @@
 use leptos::prelude::*;
+use rustok_page_builder_admin::PageBuilderContributionHostContext;
+#[cfg(feature = "ui-forum")]
 use rustok_page_builder_admin::{
-    PageBuilderContributionHostContext, PageBuilderContributionHostExtension,
-    PageBuilderContributionPreviewError, PageBuilderContributionPreviewFuture,
-    PageBuilderContributionPreviewPort, PageBuilderContributionPreviewRequest,
-    PageBuilderContributionPropertyError, PageBuilderContributionPropertyIssue,
-    PageBuilderContributionPropertyPort, PageBuilderContributionPropertySchema,
-    PageBuilderContributionPropertySchemaFuture, PageBuilderContributionPropertySchemaRequest,
-    PageBuilderContributionPropertyValidation, PageBuilderContributionPropertyValidationFuture,
+    PageBuilderContributionHostExtension, PageBuilderContributionPreviewError,
+    PageBuilderContributionPreviewFuture, PageBuilderContributionPreviewPort,
+    PageBuilderContributionPreviewRequest, PageBuilderContributionPropertyError,
+    PageBuilderContributionPropertyIssue, PageBuilderContributionPropertyPort,
+    PageBuilderContributionPropertySchema, PageBuilderContributionPropertySchemaFuture,
+    PageBuilderContributionPropertySchemaRequest, PageBuilderContributionPropertyValidation,
+    PageBuilderContributionPropertyValidationFuture,
     PageBuilderContributionPropertyValidationRequest,
 };
 use std::collections::HashSet;
 #[cfg(feature = "ssr")]
 use std::str::FromStr;
+#[cfg(feature = "ui-forum")]
 use std::sync::Arc;
 #[cfg(feature = "ui-blog")]
 mod blog;
 
+#[cfg(feature = "ui-forum")]
 #[derive(Debug, Clone, Copy, Default)]
 struct ForumPageBuilderPreviewPort;
 
+#[cfg(feature = "ui-forum")]
 impl PageBuilderContributionPreviewPort for ForumPageBuilderPreviewPort {
     fn preview(
         &self,
@@ -51,9 +56,11 @@ impl PageBuilderContributionPreviewPort for ForumPageBuilderPreviewPort {
     }
 }
 
+#[cfg(feature = "ui-forum")]
 #[derive(Debug, Clone, Copy, Default)]
 struct ForumPageBuilderPropertyPort;
 
+#[cfg(feature = "ui-forum")]
 impl PageBuilderContributionPropertyPort for ForumPageBuilderPropertyPort {
     fn schema(
         &self,
@@ -262,10 +269,11 @@ pub fn PageBuilderContributionScope(
 fn required_contribution_permissions(enabled_modules: &HashSet<String>) -> Vec<String> {
     let mut permissions = Vec::new();
     if enabled_modules.contains("forum") {
+        #[cfg(feature = "ui-forum")]
         permissions.extend(rustok_forum_admin::forum_contribution_manifest().required_permissions);
     }
-    #[cfg(feature = "ui-blog")]
     if enabled_modules.contains("blog") {
+        #[cfg(feature = "ui-blog")]
         permissions.extend(rustok_blog_admin::blog_contribution_manifest().required_permissions);
     }
     permissions.sort();
@@ -295,8 +303,11 @@ fn ResolvedPageBuilderContributionScope(
     permissions: Vec<String>,
     children: ChildrenFn,
 ) -> impl IntoView {
-    let mut extensions = Vec::new();
+    let extensions = Vec::new();
+    #[cfg(any(feature = "ui-blog", feature = "ui-forum"))]
+    let mut extensions = extensions;
     if enabled_modules.contains("forum") {
+        #[cfg(feature = "ui-forum")]
         extensions.push(
             PageBuilderContributionHostExtension::new(
                 rustok_forum_admin::forum_contribution_manifest(),
@@ -309,8 +320,8 @@ fn ResolvedPageBuilderContributionScope(
             .with_property_port(Arc::new(ForumPageBuilderPropertyPort)),
         );
     }
-    #[cfg(feature = "ui-blog")]
     if enabled_modules.contains("blog") {
+        #[cfg(feature = "ui-blog")]
         extensions.push(blog::extension(rustok_auth_ui::ui::leptos::use_auth()));
     }
 

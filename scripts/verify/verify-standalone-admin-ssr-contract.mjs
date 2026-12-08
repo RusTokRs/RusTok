@@ -59,10 +59,10 @@ requireMarkers("apps/admin/Cargo.toml", [
   'output-name = "rustok-admin"',
   'site-root = "target/site"',
   'site-pkg-dir = "pkg"',
-  'bin-features = ["ssr", "ui-blog"]',
+  'bin-features = ["ssr", "ui-blog", "ui-forum"]',
   'bin-default-features = false',
   'bin-cargo-args = ["--locked"]',
-  'lib-features = ["hydrate", "ui-blog"]',
+  'lib-features = ["hydrate", "ui-blog", "ui-forum"]',
   'lib-default-features = false',
   'lib-cargo-args = ["--locked"]',
 ]);

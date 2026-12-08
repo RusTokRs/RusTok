@@ -27,15 +27,17 @@
 
 ## Build composition
 
-Default builds select Blog via `ui-blog`. An explicit build with default
-features off and only `ssr` omits the Blog UI crate; add `ui-blog` to restore
-it. Managed build plans select Blog from the target snapshot. Live native
+Default builds select Blog and Forum via `ui-blog` and `ui-forum`. Without
+default features, `ssr` does not select either UI package. Managed build plans
+select both from the target snapshot. Live native
 membership changes still require a candidate build and activation boundary;
 selecting compile features does not change the serving composition.
 
 The SSR module UI generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
 when supplied, or workspace `modules.toml` for ordinary builds. The snapshot
-selects generated UI registrations, not the Cargo dependency graph.
+selects generated UI registrations; corresponding managed Cargo features must
+be selected before compilation. Without `ui-forum`, the Forum-specific SSR
+route mounts are also absent.
 
 ## Standalone CSR tenant
 

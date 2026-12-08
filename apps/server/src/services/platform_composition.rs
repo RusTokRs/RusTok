@@ -90,7 +90,7 @@ impl PlatformCompositionModuleChange {
     fn is_candidate(&self) -> bool {
         matches!(
             self,
-            Self::Install { module_slug, .. } | Self::Uninstall { module_slug } if module_slug == "blog"
+            Self::Install { module_slug, .. } | Self::Uninstall { module_slug } if rustok_manifest::native_build::supports_native_membership_candidate(module_slug)
         )
     }
 

@@ -179,17 +179,17 @@ state in both. See the [browser verification record](../../crates/modules/rustok
 
 ## Manifest-derived build plans
 
-The Blog pilot selects `mod-blog` for the native server and `ui-blog` for the
-Leptos surfaces from the target composition. Direct builds still use their
-checked-in default profile. The queued executor receives an explicit feature
-selection, generates the embedded admin bundle first, and serializes jobs that
-write to the same workspace. Removing Blog UI does not remove shared dependencies
-such as the Blog owner crate reached by the current AI integration.
+The managed Blog and Forum pilots use `mod-blog` and `mod-forum` for the
+native server and `ui-blog` and `ui-forum` for Leptos. Direct builds still use
+the checked-in defaults. Candidate build plans and embedded release builders
+share one feature-selection policy. For queued jobs, the executor builds the
+embedded admin bundle first and serializes writes to the same workspace.
 
-Blog Install/Uninstall queues a revision-bound candidate without updating the
-serving composition. The runtime still verifies the active manifest against
-its own compiled registry. Candidate compilation is not deployment or
-activation, and does not change that verification.
+Install/Uninstall for those modules queues a revision-bound candidate without
+updating the serving composition. The runtime still verifies the active
+manifest against its own compiled registry. Removing Forum's runtime and UI
+does not remove Taxonomy or the Forum owner crate needed by the shared
+migration inventory. Candidate compilation is not deployment or activation.
 
 ## Production container configuration
 
@@ -286,6 +286,10 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 - [Platform docs index](../../docs/index.md)
 
 ## Known Limitations / Pending Implementation
+
+- Blog and Forum candidate snapshots are not yet wired to trusted signed-build
+  admission and activation. Staging must prove uninstall, reinstall, preserved
+  data and rollback before operators rely on the controls in production.
 
 - The current feature settings use a fixed set of boolean keys. Cohort rollout
   is tracked as a [deployment-driven extension](docs/implementation-plan.md#targeted-feature-rollout-and-database-support).

@@ -23,8 +23,9 @@ bench = false
 doc = false
 
 [features]
-default = ["ssr", "ui-blog"]
+default = ["ssr", "ui-blog", "ui-forum"]
 ui-blog = ["dep:rustok-blog-admin"]
+ui-forum = ["dep:rustok-forum-admin"]
 pages-inline-edit-launch = ["rustok-pages-admin/inline-edit-launch"]
 csr = [
   "leptos/csr",
@@ -44,7 +45,7 @@ csr = [
   "rustok-page-builder-admin/csr",
   "rustok-blog-admin?/csr",
   "rustok-index-admin/csr",
-  "rustok-forum-admin/csr",
+  "rustok-forum-admin?/csr",
   "rustok-party-admin/csr",
   "rustok-deal-admin/csr",
   "rustok-billing-admin/csr",
@@ -81,7 +82,7 @@ hydrate = [
   "rustok-forms-admin/hydrate",
   "rustok-seo-admin/hydrate",
   "rustok-fulfillment-admin/hydrate",
-  "rustok-forum-admin/hydrate",
+  "rustok-forum-admin?/hydrate",
   "rustok-inventory-admin/hydrate",
   "rustok-order-admin/hydrate",
   "rustok-pricing-admin/hydrate",
@@ -151,7 +152,7 @@ ssr = [
   "rustok-forms-admin/ssr",
   "rustok-seo-admin/ssr",
   "rustok-fulfillment-admin/ssr",
-  "rustok-forum-admin/ssr",
+  "rustok-forum-admin?/ssr",
   "rustok-inventory-admin/ssr",
   "rustok-order-admin/ssr",
   "rustok-pricing-admin/ssr",
@@ -238,7 +239,7 @@ rustok-comments-admin = { path = "../../crates/modules/rustok-comments/admin", d
 rustok-commerce-admin = { path = "../../crates/modules/rustok-commerce/admin", default-features = false }
 rustok-customer-admin = { path = "../../crates/modules/rustok-customer/admin", default-features = false }
 rustok-fulfillment-admin = { path = "../../crates/modules/rustok-fulfillment/admin", default-features = false }
-rustok-forum-admin = { path = "../../crates/modules/rustok-forum/admin", default-features = false }
+rustok-forum-admin = { path = "../../crates/modules/rustok-forum/admin", default-features = false, optional = true }
 rustok-groups-admin = { path = "../../crates/modules/rustok-groups/admin", default-features = false }
 rustok-index-admin = { path = "../../crates/modules/rustok-index/admin", default-features = false }
 rustok-inventory-admin = { path = "../../crates/modules/rustok-inventory/admin", default-features = false }
@@ -286,10 +287,10 @@ site-root = "target/site"
 site-pkg-dir = "pkg"
 site-addr = "127.0.0.1:3001"
 reload-port = 3002
-bin-features = ["ssr", "ui-blog"]
+bin-features = ["ssr", "ui-blog", "ui-forum"]
 bin-default-features = false
 bin-cargo-args = ["--locked"]
-lib-features = ["hydrate", "ui-blog"]
+lib-features = ["hydrate", "ui-blog", "ui-forum"]
 lib-default-features = false
 lib-cargo-args = ["--locked"]
 

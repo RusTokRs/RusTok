@@ -6,7 +6,7 @@ dist = "dist"
 public_url = "/"
 locked = true
 no_default_features = true
-features = ["csr", "ui-blog"]
+features = ["csr", "ui-blog", "ui-forum"]
 
 [watch]
 ignore = ["./dist"]

@@ -97,9 +97,9 @@ pub fn stop_product_buyer_client() {
 #[cfg(all(feature = "ssr", feature = "product-buyer-assets"))]
 mod product_buyer_assets;
 
-#[cfg(feature = "ssr")]
+#[cfg(all(feature = "ssr", feature = "ui-forum"))]
 mod forum_category_route;
-#[cfg(feature = "ssr")]
+#[cfg(all(feature = "ssr", feature = "ui-forum"))]
 mod forum_topic_route;
 
 #[cfg(feature = "ssr")]
@@ -1012,47 +1012,9 @@ async fn render_blog_feed_response(
     }
 }
 
-#[cfg(feature = "ssr")]
-pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
-    if let Err(error) = any_spawner::Executor::init_tokio() {
-        tracing::debug!(%error, "any_spawner executor already initialized");
-    }
-    let public_resources = Router::new().route("/assets/app.css", get(app_css_handler));
-    #[cfg(feature = "ui-blog")]
-    let public_resources = with_blog_feed_routes(public_resources, &runtime);
-    let public_resources = public_resources.layer(from_fn_with_state(
-        runtime.clone(),
-        provide_leptos_request_context,
-    ));
-    let documents = Router::new()
-        .route(
-            "/",
-            get(
-                |nonce: Option<Extension<CspNonce>>,
-                 axum::extract::Query(params): axum::extract::Query<
-                    std::collections::HashMap<String, String>,
-                >| async move {
-                    let locale = resolve_storefront_locale(None, &params);
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
-                    render_shell_response(locale.as_str(), params, nonce).await
-                },
-            ),
-        )
-        .route(
-            "/{locale}",
-            get(
-                |Path(locale_path_prefix): Path<String>,
-                 nonce: Option<Extension<CspNonce>>,
-                 axum::extract::Query(params): axum::extract::Query<
-                    std::collections::HashMap<String, String>,
-                >| async move {
-                    let locale =
-                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
-                    let nonce = nonce.as_ref().map(|Extension(value)| value);
-                    render_shell_response(locale.as_str(), params, nonce).await
-                },
-            ),
-        )
+#[cfg(all(feature = "ssr", feature = "ui-forum"))]
+fn with_forum_routes(router: Router) -> Router {
+    router
         .route(
             "/{locale}/forum/c/{slug}",
             get(
@@ -1102,6 +1064,52 @@ pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
                 },
             ),
         )
+}
+
+#[cfg(feature = "ssr")]
+pub fn router(runtime: rustok_api::HostRuntimeContext) -> Router {
+    if let Err(error) = any_spawner::Executor::init_tokio() {
+        tracing::debug!(%error, "any_spawner executor already initialized");
+    }
+    let public_resources = Router::new().route("/assets/app.css", get(app_css_handler));
+    #[cfg(feature = "ui-blog")]
+    let public_resources = with_blog_feed_routes(public_resources, &runtime);
+    let public_resources = public_resources.layer(from_fn_with_state(
+        runtime.clone(),
+        provide_leptos_request_context,
+    ));
+    let documents = Router::new()
+        .route(
+            "/",
+            get(
+                |nonce: Option<Extension<CspNonce>>,
+                 axum::extract::Query(params): axum::extract::Query<
+                    std::collections::HashMap<String, String>,
+                >| async move {
+                    let locale = resolve_storefront_locale(None, &params);
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    render_shell_response(locale.as_str(), params, nonce).await
+                },
+            ),
+        )
+        .route(
+            "/{locale}",
+            get(
+                |Path(locale_path_prefix): Path<String>,
+                 nonce: Option<Extension<CspNonce>>,
+                 axum::extract::Query(params): axum::extract::Query<
+                    std::collections::HashMap<String, String>,
+                >| async move {
+                    let locale =
+                        resolve_storefront_locale(Some(locale_path_prefix.as_str()), &params);
+                    let nonce = nonce.as_ref().map(|Extension(value)| value);
+                    render_shell_response(locale.as_str(), params, nonce).await
+                },
+            ),
+        );
+    #[cfg(feature = "ui-forum")]
+    let documents = with_forum_routes(documents);
+    let documents = documents
         .route(
             "/modules/{route_segment}",
             get(

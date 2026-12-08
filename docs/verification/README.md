@@ -249,6 +249,14 @@ Constituent gates include:
 - Prevention of forbidden stale terminology and ungrounded claims.
 - Front matter schema validation on governed documentation.
 
+
+For changes to managed native Install/Uninstall, run
+`bash scripts/verify/verify-leptos-blog-package-selection.sh` and
+`bash scripts/verify/verify-leptos-forum-package-selection.sh`. Also check the
+native server and Leptos admin hydration against installation and removal
+snapshots. The package checks do not replace signed staging rollout, data
+retention, or rollback evidence.
+
 ## Minimum Verification Path for Platform Modules
 
 For scoped platform modules, the canonical local path is:
