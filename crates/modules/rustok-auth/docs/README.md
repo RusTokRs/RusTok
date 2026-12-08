@@ -31,12 +31,16 @@ depend on those hashes.
 Manual and manifest OAuth policy updates verify the persisted app and the
 exact credential retirement after the owner writes. Redirect, scope, grant,
 and permission changes retire outstanding tokens, codes and consent; an
-equivalent policy or copy-only edit does not. A manual policy change
-corroborates host UTC under the app and credential locks and uses one instant
-for the policy update and its credential retirement. If that observation is
-unavailable, neither effect is committed. Copy-only writes and explicit
-revocation do not require a separate security timestamp in the app owner;
-authenticated callers still enforce their normal admission checks. App
+equivalent policy or copy-only edit does not. Manual policy changes and
+first-party manifest policy changes or reactivations corroborate host UTC
+under the app and credential locks and use one instant for the app update and
+credential retirement. If that observation is unavailable, neither effect
+commits. A first-party resync with identical app state and English source
+copy leaves both rows unchanged and does not append a translation journal entry.
+Existing first-party apps journal only actual source-copy or lifecycle changes.
+Copy-only writes and explicit revocation do not require a separate security
+timestamp in the app owner; authenticated callers still enforce their normal
+admission checks. App
 deactivation and manifest reactivation publish the resulting lifecycle to
 the Translation change journal in the same transaction, without changing
 the copy revision solely because of a lifecycle transition.

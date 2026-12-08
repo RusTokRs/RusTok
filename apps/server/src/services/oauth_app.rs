@@ -566,11 +566,8 @@ impl OAuthAppService {
             &input.grant_types,
             &granted_permissions,
         ) {
-            // A policy edit retires credentials but can also grant new
-            // authority. Corroborate the timestamp after taking the fences.
-            lock_oauth_app_credentials(tx, app_id, tenant_id).await?;
-            let now = rustok_auth::application_clock::verified_now(tx).await?;
-            let receipt = retire_locked_oauth_app_credentials(tx, app_id, tenant_id, now).await?;
+            let (now, receipt) =
+                retire_oauth_credentials_for_policy_change(tx, app_id, tenant_id).await?;
             (now, Some(receipt))
         } else {
             // Display-only changes do not use this time for an Auth decision.
@@ -1969,6 +1966,19 @@ impl OAuthAppRevocationSettlement {
 /// Retire every outstanding app credential in the same app-locked transaction
 /// as the policy/lifecycle mutation. A successful UPDATE count is necessary
 /// but not sufficient: triggers may suppress, rewrite or delete the target rows.
+async fn retire_oauth_credentials_for_policy_change(
+    db: &DatabaseTransaction,
+    app_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<(chrono::DateTime<Utc>, OAuthAppRevocationSettlement)> {
+    // A policy change may grant authority. Do not use the clock-free
+    // protective revocation path for policy admission.
+    lock_oauth_app_credentials(db, app_id, tenant_id).await?;
+    let now = rustok_auth::application_clock::verified_now(db).await?;
+    let receipt = retire_locked_oauth_app_credentials(db, app_id, tenant_id, now).await?;
+    Ok((now, receipt))
+}
+
 async fn revoke_oauth_app_credentials(
     db: &DatabaseTransaction,
     app_id: Uuid,
@@ -2360,14 +2370,6 @@ async fn update_first_party_app_from_manifest(
     granted_permissions: &[String],
 ) -> Result<()> {
     ensure_manifest_app_ownership(app, slug, "first_party")?;
-    let now = Utc::now();
-    let retirement = if !app.is_active()
-        || oauth_app_policy_changed(app, redirect_uris, scopes, grant_types, granted_permissions)
-    {
-        Some(revoke_oauth_app_credentials(db, app.id, tenant_id, now).await?)
-    } else {
-        None
-    };
     let mut expected = app.clone();
     expected.scopes = serde_json::to_value(scopes).map_err(|_| Error::InternalServerError)?;
     expected.grant_types =
@@ -2392,6 +2394,28 @@ async fn update_first_party_app_from_manifest(
     if retire_secret {
         expected.client_secret_hash = None;
     }
+    let desired_description = format!("Auto-created for {slug}");
+    let copy_matches = |row: &crate::models::oauth_app_translations::Model| {
+        row.name == name && row.description.as_deref() == Some(desired_description.as_str())
+    };
+    let copy_changed = !oauth_apps::resolve_translation(db, tenant_id, app.id, "en")
+        .await?
+        .as_ref()
+        .is_some_and(copy_matches);
+    if &expected == app && !copy_changed {
+        return Ok(());
+    }
+
+    let reactivated = !app.is_active();
+    let (now, retirement) = if reactivated
+        || oauth_app_policy_changed(app, redirect_uris, scopes, grant_types, granted_permissions)
+    {
+        let (now, receipt) =
+            retire_oauth_credentials_for_policy_change(db, app.id, tenant_id).await?;
+        (now, Some(receipt))
+    } else {
+        (Utc::now(), None)
+    };
     expected.updated_at = persisted_oauth_app_timestamp(db, now)?;
     let mut update = oauth_apps::Entity::update_many()
         .col_expr(oauth_apps::Column::IsActive, Expr::value(true))
@@ -2424,7 +2448,10 @@ async fn update_first_party_app_from_manifest(
             Expr::value(Some(slug.to_string())),
         )
         .col_expr(oauth_apps::Column::AutoCreated, Expr::value(true))
-        .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now))
+        .col_expr(
+            oauth_apps::Column::UpdatedAt,
+            Expr::value(expected.updated_at),
+        )
         .filter(oauth_apps::Column::Id.eq(app.id))
         .filter(oauth_apps::Column::TenantId.eq(tenant_id))
         .filter(oauth_apps::Column::AppType.eq("first_party"))
@@ -2450,35 +2477,30 @@ async fn update_first_party_app_from_manifest(
             "first-party OAuth app `{slug}` changed ownership during manifest sync"
         )));
     }
-    oauth_apps::upsert_translation(
-        db,
-        tenant_id,
-        app.id,
-        "en",
-        name.to_string(),
-        Some(format!("Auto-created for {slug}")),
-    )
-    .await
-    .map_err(|error| {
-        tracing::error!(
-            tenant_id = %tenant_id,
-            slug = slug,
-            error = %error,
-            "Failed to upsert first-party OAuth app translation during manifest sync"
-        );
-        Error::InternalServerError
-    })?;
-    oauth_apps::record_translation_change(db, &expected, Some(rustok_core::generate_id()))
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                tenant_id = %tenant_id,
-                slug = slug,
-                error = %error,
-                "Failed to record first-party OAuth app translation change during manifest sync"
-            );
-            Error::InternalServerError
-        })?;
+    if copy_changed {
+        oauth_apps::upsert_translation(
+            db,
+            tenant_id,
+            app.id,
+            "en",
+            name.to_string(),
+            Some(desired_description.clone()),
+        )
+        .await?;
+    }
+    // Translation consumers track copy and lifecycle, not security policy.
+    if copy_changed || reactivated {
+        oauth_apps::record_translation_change(db, &expected, Some(rustok_core::generate_id()))
+            .await?;
+    }
+    if !oauth_apps::resolve_translation(db, tenant_id, app.id, "en")
+        .await?
+        .as_ref()
+        .is_some_and(copy_matches)
+    {
+        tracing::error!(%tenant_id, app_id = %app.id, "Manifest OAuth copy did not settle");
+        return Err(Error::InternalServerError);
+    }
     verify_oauth_app_settlement(db, &expected, "first-party manifest update").await?;
     if let Some(receipt) = retirement {
         receipt.verify(db).await?;
@@ -6472,6 +6494,88 @@ mod tests {
         );
         assert!(!persisted.auto_created);
         assert!(persisted.manifest_ref.is_none());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn unchanged_first_party_manifest_preserves_app_copy_and_journal() {
+        let (db, tenant) = test_db_with_manifest_tenant().await;
+        let mut manifest = crate::modules::ModulesManifest::default();
+        manifest.build.server.embed_admin = false;
+        manifest.build.server.embed_storefront = false;
+        manifest.build.storefront.clear();
+        manifest.build.admin.stack = "next".to_string();
+        manifest.build.admin.public_url = "https://admin.example.com".to_string();
+        manifest.build.admin.redirect_uris =
+            vec!["https://admin.example.com/auth/callback".to_string()];
+        sync_app_connections(&db, tenant.id, &manifest)
+            .await
+            .expect("seed first-party OAuth app");
+        let app = OAuthAppsEntity::find()
+            .filter(oauth_apps::Column::TenantId.eq(tenant.id))
+            .filter(oauth_apps::Column::Slug.eq("next-admin"))
+            .one(&db)
+            .await
+            .expect("read app")
+            .expect("first-party app");
+        let copy = oauth_apps::resolve_translation(&db, tenant.id, app.id, "en")
+            .await
+            .expect("read English copy")
+            .expect("manifest copy");
+
+        // Simulate unavailable clock storage without poisoning the process latch.
+        db.execute_unprepared(
+            "ALTER TABLE auth_application_clock RENAME TO unavailable_application_clock",
+        )
+        .await
+        .expect("isolate clock storage");
+
+        // Guard policy writes separately from SQLite's unchanged lock reservation.
+        for statement in [
+            "CREATE TRIGGER forbid_noop_manifest_app_update BEFORE UPDATE OF scopes ON oauth_apps
+             BEGIN SELECT RAISE(FAIL, 'unexpected OAuth app update'); END",
+            "CREATE TRIGGER forbid_noop_manifest_copy_update BEFORE UPDATE ON oauth_app_translations
+             BEGIN SELECT RAISE(FAIL, 'unexpected OAuth copy update'); END",
+            "CREATE TRIGGER forbid_noop_manifest_journal BEFORE INSERT ON oauth_app_translation_change_journal
+             BEGIN SELECT RAISE(FAIL, 'unexpected OAuth copy event'); END",
+        ] {
+            db.execute_unprepared(statement)
+                .await
+                .expect("install no-op write guard");
+        }
+        sync_app_connections(&db, tenant.id, &manifest)
+            .await
+            .expect("identical manifest must not rewrite app, copy, or journal");
+        let current = OAuthAppsEntity::find_by_id(app.id)
+            .one(&db)
+            .await
+            .expect("read unchanged app");
+        assert_eq!(current, Some(app.clone()));
+        let current_copy = oauth_apps::resolve_translation(&db, tenant.id, app.id, "en")
+            .await
+            .expect("read unchanged copy");
+        assert_eq!(current_copy, Some(copy));
+
+        for name in [
+            "forbid_noop_manifest_app_update",
+            "forbid_noop_manifest_copy_update",
+            "forbid_noop_manifest_journal",
+        ] {
+            db.execute_unprepared(&format!("DROP TRIGGER {name}"))
+                .await
+                .expect("remove no-op write guard");
+        }
+        manifest.build.admin.redirect_uris =
+            vec!["https://admin.example.com/new-callback".to_string()];
+        assert!(matches!(
+            sync_app_connections(&db, tenant.id, &manifest).await,
+            Err(Error::Database(_)),
+        ));
+        let unchanged = OAuthAppsEntity::find_by_id(app.id)
+            .one(&db)
+            .await
+            .expect("read app after failed policy change");
+        assert_eq!(unchanged, Some(app));
     }
 
     #[tokio::test]

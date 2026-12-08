@@ -42,6 +42,8 @@ Rules:
 - manual edits and revocation are blocked for manifest-managed apps in both admin UIs.
 - client secret rotation is allowed for standalone `first_party` apps. It
   revokes their service tokens but keeps public browser PKCE tokens.
+- Reapplying an unchanged standalone connection preserves its timestamps and
+  credentials and does not create another translation change.
 - Removing a managed connection retires its secret along with tokens and
   consent. Re-adding it keeps the client ID for browser PKCE; provision a new
   secret before resuming confidential SSR requests.
