@@ -170,6 +170,46 @@ mod tests {
     }
 
     #[test]
+    fn brand_navigation_and_direct_route_follow_the_same_owner_policy() {
+        use crate::app::modules::{
+            AdminPageLookup, lookup_page_for_route_segment, module_navigation_entries,
+        };
+
+        let audience = super::ModuleNavAudience::new("admin", &[]);
+        let mut enabled = HashSet::from(["product".to_owned(), "brand".to_owned()]);
+        for brand_enabled in [true, false, true] {
+            if brand_enabled {
+                enabled.insert("brand".to_owned());
+            } else {
+                enabled.remove("brand");
+            }
+
+            let groups = build_module_nav_groups(
+                module_navigation_entries(),
+                &enabled,
+                &audience,
+                "en",
+                "Overview",
+                "Settings",
+            );
+            let has_link = groups
+                .iter()
+                .flat_map(|group| &group.items)
+                .flat_map(|item| &item.children)
+                .any(|link| link.href == "/modules/brands");
+            assert_eq!(has_link, brand_enabled);
+
+            let page = lookup_page_for_route_segment("brands", Some(&enabled));
+            match (brand_enabled, page) {
+                (true, AdminPageLookup::Found(page)) | (false, AdminPageLookup::Disabled(page)) => {
+                    assert_eq!(page.module_slug, "brand");
+                }
+                _ => panic!("unexpected Brand route decision for enabled={brand_enabled}"),
+            }
+        }
+    }
+
+    #[test]
     fn active_href_policy_handles_dashboard_modules_and_nested_routes() {
         assert!(href_is_active("/", None, "/dashboard"));
         assert!(href_is_active("/dashboard", None, "/dashboard"));

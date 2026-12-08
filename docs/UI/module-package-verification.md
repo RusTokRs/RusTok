@@ -43,6 +43,20 @@ For a headless or support-only module, verify that no standalone menu item is
 created. A package discovered in the source tree is not evidence that its
 route is mounted in the deployed composition.
 
+### Module navigation regression
+
+- Next.js: `npm --prefix apps/next-admin run test:e2e:module-navigation`
+  exercises the actual admin shell in Chromium against a loopback fixture. Brand
+  must disappear from the sidebar and reject its direct route after a disabled
+  policy is observed, then reappear when re-enabled. MCP shows and mounts its
+  workspace only when the separate management capability is granted. Denied
+  routes must not fetch owner data. The test uses a loopback IP to guard against
+  Next.js rewriting it to localhost before the gateway origin check.
+- Leptos: `cargo test -p rustok-admin --lib brand_navigation_and_direct_route_follow_the_same_owner_policy`
+  checks the manifest-generated Brands link and route against the same effective
+  policy. This is registry coverage, not an authenticated browser run.
+
+
 ## Minimum Checks for Any Module UI Change
 
 Run in this order:

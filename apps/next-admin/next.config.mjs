@@ -7,6 +7,9 @@ const __dirname = path.dirname(__filename);
 
 /** @type {import('next').NextConfig} */
 const baseConfig = {
+  // Keep the received origin for exact same-origin checks in admin gateways.
+  // Normalized NextRequest URLs rewrite loopback IP hosts to localhost.
+  skipProxyUrlNormalize: true,
   output: 'standalone',
   outputFileTracingRoot: path.resolve(__dirname, '../..'),
 

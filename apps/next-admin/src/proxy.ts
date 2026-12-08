@@ -33,13 +33,13 @@ export default auth((req) => {
     nextUrl.pathname.startsWith('/dashboard/');
   if (isDashboardRoute) {
     if (requiresEmailVerification) {
-      return NextResponse.redirect(new URL('/verify-email', nextUrl.origin));
+      return NextResponse.redirect(new URL('/verify-email', req.url));
     }
     if (!isAuthenticated) {
       return NextResponse.redirect(
         new URL(
           adminSignInHref(nextUrl.pathname + nextUrl.search),
-          nextUrl.origin
+          req.url
         )
       );
     }
@@ -52,7 +52,7 @@ export default auth((req) => {
       : isAuthenticated
         ? '/dashboard'
         : '/auth/sign-in';
-    return NextResponse.redirect(new URL(destination, nextUrl.origin));
+    return NextResponse.redirect(new URL(destination, req.url));
   }
 
   return NextResponse.next({
