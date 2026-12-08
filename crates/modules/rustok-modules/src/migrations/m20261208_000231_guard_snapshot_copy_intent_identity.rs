@@ -1,5 +1,5 @@
 //! Immutable physical identity and monotonic lifecycle for snapshot-copy intents.
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, Statement};
 use sea_orm_migration::prelude::*;
 
 use crate::backend::SupportedBackend;

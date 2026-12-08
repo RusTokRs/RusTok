@@ -180,7 +180,7 @@ impl MigrationTrait for Migration {
                        ADD CONSTRAINT module_artifact_data_snapshot_copy_intents_source_namespace_check
                        CHECK (source_namespace_instance_id <> '00000000-0000-0000-0000-000000000000')"
                 ).await?;
-                db.execute_unprepared(&source_guard).await?;
+                db.execute_unprepared(source_guard).await?;
             }
             SupportedBackend::Sqlite => {
                 db.execute_unprepared(

@@ -375,7 +375,7 @@ impl ArtifactDataSnapshotIntentService {
     }
 }
 
-async async fn source_metadata_matches<C: ConnectionTrait>(
+async fn source_metadata_matches<C: ConnectionTrait>(
     db: &C,
     request: &SnapshotCopyRequest<'_>,
 ) -> Result<bool, SnapshotIntentError> {
@@ -443,7 +443,7 @@ async async fn source_metadata_matches<C: ConnectionTrait>(
         .is_some())
 }
 
-fn intent_metadata_committed<C: ConnectionTrait>(
+async fn intent_metadata_committed<C: ConnectionTrait>(
     db: &C,
     intent: &SnapshotCopyIntent,
 ) -> Result<bool, SnapshotIntentError> {
