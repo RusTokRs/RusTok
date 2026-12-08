@@ -46,16 +46,13 @@ struct Plan {
 }
 
 pub fn run(args: &[String]) -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .context("workspace root missing")?
-        .canonicalize()?;
     let Some(command) = args.first() else {
         return help();
     };
     if command == "--help" || command == "-h" {
         return help();
     }
+    let root = migration_workspace(&std::env::current_dir()?)?;
     let allowed: &[&str] = match command.as_str() {
         "plan" => &["--reference", "--output"],
         "verify-fresh" => &[
@@ -189,6 +186,23 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
         args.first().unwrap_or(&"operation")
     );
     Ok(output.stdout)
+}
+
+fn migration_workspace(directory: &Path) -> Result<PathBuf> {
+    let checkout = git(directory, &["rev-parse", "--show-toplevel"])
+        .context("run the migration commands inside a RusToK checkout")?;
+    let checkout = String::from_utf8(checkout).context("workspace root is not UTF-8")?;
+    let root = Path::new(checkout.trim_end_matches(['\r', '\n'])).canonicalize()?;
+    ensure!(
+        directory.canonicalize()?.starts_with(&root)
+            && root.join("xtask/Cargo.toml").is_file()
+            && root
+                .join("crates/utils/rustok-migrations/Cargo.toml")
+                .is_file(),
+        "not a RusToK checkout: {}",
+        root.display()
+    );
+    Ok(root)
 }
 
 fn commit(root: &Path, reference: &str) -> Result<String> {
@@ -1317,15 +1331,21 @@ mod tests {
             fs::create_dir(&repository)?;
             fs::create_dir(&destination)?;
             git(&repository, &["init", "--quiet", "--initial-branch=main"])?;
+            for package in ["xtask", "crates/utils/rustok-migrations"] {
+                let path = repository.join(package);
+                fs::create_dir_all(&path)?;
+                fs::write(path.join("Cargo.toml"), "[package]\n")?;
+            }
             fs::write(repository.join(".gitignore"), "/target/\n")?;
             fs::write(
                 repository.join(".gitattributes"),
-                "ignored.rs export-ignore\n",
+                "ignored.rs export-ignore\ncheckout.cmd text eol=crlf\n",
             )?;
             fs::write(
                 repository.join("ignored.rs"),
                 b"nested migration helper\r\n",
             )?;
+            fs::write(repository.join("checkout.cmd"), b"echo fixture\n")?;
             git(&repository, &["add", "."])?;
             git(
                 &repository,
@@ -1343,6 +1363,39 @@ mod tests {
                 ],
             )?;
             let identity = commit(&repository, "HEAD")?;
+
+            let linked = fixture.join("linked");
+            git(
+                &repository,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--detach",
+                    linked.to_str().context("worktree path is not UTF-8")?,
+                    &identity,
+                ],
+            )?;
+            let linked_root = migration_workspace(&linked.join("xtask"))?;
+            assert_eq!(linked_root, linked.canonicalize()?);
+            fs::write(linked.join("ignored.rs"), b"linked candidate")?;
+            let linked_plan = Path::new("target/migrations/linked");
+            prepare(&linked_root, &identity, linked_plan)?;
+            assert!(!repository.join(linked_plan).exists());
+            let linked_plan = linked.join(linked_plan);
+            assert_eq!(
+                fs::read(linked_plan.join("candidate/ignored.rs"))?,
+                b"linked candidate"
+            );
+            assert_eq!(
+                fs::read(linked_plan.join("reference/checkout.cmd"))?,
+                b"echo fixture\n"
+            );
+            assert_eq!(
+                fs::read(linked_plan.join("candidate/checkout.cmd"))?,
+                b"echo fixture\r\n"
+            );
+
             let expected = git_snapshot(&repository, &identity, Some(&destination))?;
             assert!(expected.files.iter().any(|file| file.path == "ignored.rs"));
             validate_snapshot(&destination, &expected)?;

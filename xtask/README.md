@@ -549,8 +549,10 @@ schema/data comparison belong to `rustok-migrations`. `xtask` invokes the scoped
 owner tools as processes so ordinary tooling does not acquire all domain-module
 dependencies.
 
-Candidate changes are prepared in the current working branch. Reference builds
-use disposable source snapshots without creating branches.
+Run the migration commands from the intended Git checkout or one of its
+subdirectories. The commands resolve the active worktree from that location,
+including when Cargo reuses an `xtask` executable compiled in another
+checkout. Reference builds use disposable source snapshots.
 
 ```powershell
 cargo build --locked -p rustok-migrations --no-default-features --bin verify-migrations
@@ -566,9 +568,12 @@ Rust code on the local machine; this command is not an untrusted-code sandbox.
 
 `plan` copies the exact Git blobs of the original chain and all current tracked
 and nonignored untracked candidate files, including nested helpers and SQL.
-It binds paths, file modes, deletions and bytes. Symlinks, reparse points,
-submodules and unresolved index conflicts fail. The original reference is a
-local comparison input, not a trusted release boundary.
+It binds paths, file modes, deletions and bytes. Checkout conversions such as
+`eol=crlf` can produce byte differences between Git blobs and working files
+even when Git reports a clean file. The snapshot retains the exact bytes that
+each build will use. Symlinks, reparse points, submodules and unresolved index
+conflicts fail. The original reference is a local comparison input, not a
+trusted release boundary.
 
 `plan.json` is published after both snapshots are written and the working
 source, `main`, and `HEAD` are rechecked. If preparation fails, it removes its
