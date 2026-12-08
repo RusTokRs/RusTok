@@ -1113,6 +1113,7 @@ export class FlyBrowserAdapter {
     this.lastSequence = null;
     this.geometry = new Map();
     this.dropAxes = new Map();
+    this.geometryRejected = false;
     this.selectedId = null;
     this.hoveredId = null;
     this.activeDrag = null;
@@ -1422,16 +1423,9 @@ export class FlyBrowserAdapter {
   applyBrowserMessage(message) {
     if (message?.type === "geometry_snapshot") {
       if (isObject(message.resource_limit)) {
-        this.geometry.clear();
-        this.dropAxes.clear();
-        this.activeDrop = null;
-        this.drawSelection();
-        this.drawDrop();
-        reportResourceLimit(
-          this,
-          message.resource_limit,
-          "geometry_components",
-        );
+        this.geometryRejected = true;
+        this.invalidateCanvasGeometry();
+        reportResourceLimit(this, message.resource_limit, "geometry_components");
         return;
       }
       const components = Array.isArray(message.components)
@@ -1444,24 +1438,18 @@ export class FlyBrowserAdapter {
         DEFAULT_MAX_GEOMETRY_COMPONENTS,
       );
       if (components.length > limit) {
-        this.geometry.clear();
-        this.dropAxes.clear();
-        this.activeDrop = null;
-        this.drawSelection();
-        this.drawDrop();
+        this.geometryRejected = true;
+        this.invalidateCanvasGeometry();
         reportResourceLimit(
           this,
-          {
-            kind: "geometry_components",
-            limit,
-            observed: components.length,
-          },
+          { kind: "geometry_components", limit, observed: components.length },
           "geometry_components",
         );
         return;
       }
       if (this.root.dataset.flyResourceLimited === "geometry_components") {
         delete this.root.dataset.flyResourceLimited;
+        this.root.querySelector(RESOURCE_STATUS_SELECTOR)?.remove();
       }
     }
     switch (message.type) {
@@ -1489,6 +1477,8 @@ export class FlyBrowserAdapter {
             });
           }
         }
+        this.geometryRejected = this.geometry.size === 0;
+        if (this.geometryRejected) this.cancelDrag();
         this.drawSelection();
         this.drawDrop();
         break;
@@ -1511,14 +1501,11 @@ export class FlyBrowserAdapter {
       case "teardown":
         this.root.dataset.flyCanvasConnected = "false";
         this.iframePointerInside = false;
-        this.geometry.clear();
-        this.dropAxes.clear();
         // Not a selection: the canvas went away, and the forms that the server rendered still
         // name the component that the server holds. They keep it, so nothing is announced.
         this.selectedId = null;
         this.hoveredId = null;
-        this.cancelDrag();
-        this.drawSelection();
+        this.invalidateCanvasGeometry();
         break;
       default:
         break;
@@ -1546,11 +1533,12 @@ export class FlyBrowserAdapter {
             if (!nativeDragHandle) event.preventDefault();
             return;
           }
+          if (!this.beginDrag({ kind: "block", block_id: blockId })) {
+            event.preventDefault();
+            return;
+          }
           event.dataTransfer?.setData("application/x-fly-block", blockId);
           event.dataTransfer?.setData("text/plain", blockId);
-          this.activeDrag = { kind: "block", block_id: blockId };
-          this.activeDrop = null;
-          this.root.dataset.flyDragging = "block";
         },
         { signal },
       );
@@ -1606,15 +1594,13 @@ export class FlyBrowserAdapter {
           event.preventDefault();
           return;
         }
-        event.dataTransfer?.setData(
-          "application/x-fly-component",
-          componentId,
-        );
+        if (!this.beginDrag({ kind: "component", component_id: componentId })) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer?.setData("application/x-fly-component", componentId);
         event.dataTransfer?.setData("text/plain", componentId);
         this.select(componentId, "ssr-control", componentElement);
-        this.activeDrag = { kind: "component", component_id: componentId };
-        this.activeDrop = null;
-        this.root.dataset.flyDragging = "component";
       },
       { signal },
     );
@@ -1652,11 +1638,7 @@ export class FlyBrowserAdapter {
             event.preventDefault();
             const blockId = actionElement.closest("[data-fly-block-id]")
               ?.dataset.flyBlockId;
-            if (blockId) {
-              this.activeDrag = { kind: "block", block_id: blockId };
-              this.activeDrop = null;
-              this.root.dataset.flyDragging = "block";
-            }
+            if (blockId) this.beginDrag({ kind: "block", block_id: blockId });
             break;
           }
           case "select-component":
@@ -1668,12 +1650,7 @@ export class FlyBrowserAdapter {
             const intent = action.slice(7);
             if (intent === "begin_selected_move") {
               if (this.selectedId) {
-                this.activeDrag = {
-                  kind: "component",
-                  component_id: this.selectedId,
-                };
-                this.activeDrop = null;
-                this.root.dataset.flyDragging = "component";
+                this.beginDrag({ kind: "component", component_id: this.selectedId });
               }
             } else if (intent === "cancel_drag") {
               this.cancelDrag();
@@ -1750,11 +1727,7 @@ export class FlyBrowserAdapter {
       () => {
         this.lastSequence = null;
         this.iframePointerInside = false;
-        this.geometry.clear();
-        this.dropAxes.clear();
-        this.activeDrop = null;
-        this.drawSelection();
-        this.drawDrop();
+        this.invalidateCanvasGeometry();
       },
       { signal },
     );
@@ -1847,6 +1820,23 @@ export class FlyBrowserAdapter {
     };
     this.cancelDrag();
     return this.emitIntent("drop", payload);
+  }
+
+  invalidateCanvasGeometry() {
+    this.geometry.clear();
+    this.dropAxes.clear();
+    this.cancelDrag();
+    this.drawSelection();
+  }
+
+  beginDrag(source) {
+    // The canvas explicitly reported that its target map is unusable.
+    if (this.geometryRejected) return false;
+    this.activeDrag = source;
+    this.activeDrop = null;
+    this.root.dataset.flyDragging = source.kind;
+    this.drawDrop();
+    return true;
   }
 
   cancelDrag() {

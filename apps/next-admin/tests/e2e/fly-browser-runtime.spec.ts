@@ -726,3 +726,55 @@ test('geometry snapshots fail closed when the canvas resource limit is exceeded'
     'none'
   );
 });
+
+
+test('a geometry limit cancels the drag and recovery does not resume it', async ({ page }) => {
+  await mountRuntime(
+    page,
+    '<div id="target" data-fly-component-id="target" style="width:160px;height:120px"></div>',
+    { maxGeometryComponents: 1 }
+  );
+  await installDeferredFetch(page);
+  const root = page.locator('#fly-root');
+  const begin = page.locator('#begin-drag');
+  const target = page.frameLocator('#canvas-a-frame').locator('#target');
+  const resourceStatus = root.locator('[data-fly-browser-status="resource-limit"]');
+  await begin.click();
+  await expect(root).toHaveAttribute('data-fly-dragging', 'block');
+
+  await target.evaluate((element) => {
+    const doc = element.ownerDocument;
+    const extra = doc.createElement('div');
+    extra.dataset.flyComponentId = 'over-limit';
+    doc.body.append(extra);
+    doc.defaultView?.dispatchEvent(new Event('resize'));
+  });
+  await expect(root).toHaveAttribute('data-fly-resource-limited', 'geometry_components');
+  await expect(resourceStatus).toContainText('geometry_components');
+  await expect(root).not.toHaveAttribute('data-fly-dragging', 'block');
+
+  await begin.click();
+  await expect(root).not.toHaveAttribute('data-fly-dragging', 'block');
+  await target.evaluate((element) => {
+    const doc = element.ownerDocument;
+    doc.querySelector('[data-fly-component-id="over-limit"]')?.remove();
+    doc.defaultView?.dispatchEvent(new Event('resize'));
+  });
+  await expect(root).not.toHaveAttribute('data-fly-resource-limited', 'geometry_components');
+  await expect(resourceStatus).toHaveCount(0);
+
+  await target.dispatchEvent('pointerup', {
+    clientX: 20,
+    clientY: 20,
+    pointerType: 'mouse',
+    isPrimary: true,
+  });
+  await target.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  const requests = await page.evaluate(() => (
+    globalThis as typeof globalThis & { __flyRequests?: unknown[] }
+  ).__flyRequests ?? []);
+  expect(requests).toEqual([]);
+
+  await begin.click();
+  await expect(root).toHaveAttribute('data-fly-dragging', 'block');
+});

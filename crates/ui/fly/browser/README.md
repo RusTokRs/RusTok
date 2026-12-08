@@ -21,6 +21,8 @@ SSR-first browser adapter assets and protocol contracts for Fly editors.
   writing mode and reverse flow), not from a vertical-only assumption.
 - Cancel host-owned drags when the pointer leaves the iframe; mouse pointer-up outside the child
   browsing context cannot complete the child runtime's drag.
+  A rejected or empty geometry snapshot, or iframe reload, also cancels the gesture. After a
+  rejection, fresh drag starts are blocked until geometry returns and clears the warning.
 - Provide `FLY_ACTIONS_JS` for published actions. Target resolution and tab, accordion and slider
   group traversal are confined to the nearest landing body (or standalone document body), with
   renderer-owned hooks preferred to authored IDs. Tab panels may sit outside a nested tablist
