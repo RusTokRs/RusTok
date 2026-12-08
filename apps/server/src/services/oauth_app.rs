@@ -829,7 +829,7 @@ impl OAuthAppService {
 
         let retirement = revoke_oauth_app_credentials(tx, app_id, tenant_id, now).await?;
         if lifecycle_changed {
-            oauth_apps::record_translation_change(tx, &expected, Some(rustok_core::generate_id()))
+            oauth_apps::record_translation_change(tx, &expected, rustok_core::generate_id())
                 .await?;
         }
         let stored = verify_oauth_app_settlement(tx, &expected, "manual revocation").await?;
@@ -1805,7 +1805,7 @@ pub async fn sync_app_connections(
 
         let retirement = revoke_oauth_app_credentials(&tx, current_app.id, tenant_id, now).await?;
         if lifecycle_changed {
-            oauth_apps::record_translation_change(&tx, &expected, Some(rustok_core::generate_id()))
+            oauth_apps::record_translation_change(&tx, &expected, rustok_core::generate_id())
                 .await?;
         }
         verify_oauth_app_settlement(&tx, &expected, "manifest orphan cleanup").await?;
@@ -2187,7 +2187,7 @@ async fn upsert_embedded_app(
             expected.is_active = true;
             expected.revoked_at = None;
             expected.updated_at = persisted_oauth_app_timestamp(db, now)?;
-            oauth_apps::record_translation_change(db, &expected, Some(rustok_core::generate_id()))
+            oauth_apps::record_translation_change(db, &expected, rustok_core::generate_id())
                 .await?;
             verify_oauth_app_settlement(db, &expected, "embedded app reactivation").await?;
             retirement.verify(db).await?;
@@ -2490,8 +2490,7 @@ async fn update_first_party_app_from_manifest(
     }
     // Translation consumers track copy and lifecycle, not security policy.
     if copy_changed || reactivated {
-        oauth_apps::record_translation_change(db, &expected, Some(rustok_core::generate_id()))
-            .await?;
+        oauth_apps::record_translation_change(db, &expected, rustok_core::generate_id()).await?;
     }
     if !oauth_apps::resolve_translation(db, tenant_id, app.id, "en")
         .await?
@@ -6549,6 +6548,101 @@ mod tests {
             assert_eq!(counts.try_get::<i64>("", "copies").expect("copies"), 0);
             assert_eq!(counts.try_get::<i64>("", "changes").expect("changes"), 0);
         }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn oauth_app_update_rolls_back_unsettled_copy_and_journal() {
+        let (db, tenant) = test_db_with_manifest_tenant().await;
+        let app = oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            insert_revocation_app(&db, tenant.id, "copy-settlement"),
+        )
+        .await;
+        let before = OAuthAppsEntity::find_by_id(app.id)
+            .one(&db)
+            .await
+            .expect("read app before edit")
+            .expect("existing app");
+        let before_copy = oauth_apps::resolve_translation(&db, tenant.id, app.id, "en")
+            .await
+            .expect("read copy before edit")
+            .expect("existing copy");
+        let update = || {
+            oauth_apps::scope_runtime_copy_locale(
+                "en".to_string(),
+                OAuthAppService::update_app(
+                    &db,
+                    tenant.id,
+                    app.id,
+                    UpdateOAuthAppInput {
+                        name: "Revised label".to_string(),
+                        description: Some("New copy".to_string()),
+                        icon_url: None,
+                        redirect_uris: vec!["https://partner.example.com/callback".to_string()],
+                        scopes: vec!["openid".to_string()],
+                        grant_types: vec![
+                            "authorization_code".to_string(),
+                            "refresh_token".to_string(),
+                        ],
+                        granted_permissions: vec![],
+                    },
+                ),
+            )
+        };
+
+        for fault in [
+            "BEFORE UPDATE ON oauth_app_translations BEGIN SELECT RAISE(IGNORE); END",
+            "BEFORE INSERT ON oauth_app_translation_change_journal BEGIN SELECT RAISE(IGNORE); END",
+            "AFTER INSERT ON oauth_app_translation_change_journal
+             BEGIN UPDATE oauth_app_translation_change_journal
+             SET resource_revision = 'invalid' WHERE change_seq = NEW.change_seq; END",
+            "AFTER INSERT ON oauth_app_translation_change_journal
+             BEGIN UPDATE oauth_app_translations SET name = 'Different label'
+             WHERE app_id = NEW.app_id AND tenant_id = NEW.tenant_id AND locale = 'en'; END",
+        ] {
+            db.execute_unprepared(&format!("CREATE TRIGGER oauth_copy_fault {fault}"))
+                .await
+                .expect("install storage fault");
+            assert!(update().await.is_err(), "edit must not confirm: {fault}");
+            assert_eq!(
+                OAuthAppsEntity::find_by_id(app.id)
+                    .one(&db)
+                    .await
+                    .expect("read app"),
+                Some(before.clone()),
+            );
+            assert_eq!(
+                oauth_apps::resolve_translation(&db, tenant.id, app.id, "en")
+                    .await
+                    .expect("read copy"),
+                Some(before_copy.clone()),
+            );
+            db.execute_unprepared("DROP TRIGGER oauth_copy_fault")
+                .await
+                .expect("remove storage fault");
+        }
+        let stored = update().await.expect("healthy edit commits");
+        assert_eq!(stored.name, "Revised label");
+        let entries = db
+            .query_all_raw(sea_orm::Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT resource_revision FROM oauth_app_translation_change_journal
+                 WHERE tenant_id = ? AND app_id = ? ORDER BY change_seq",
+                [tenant.id.into(), app.id.into()],
+            ))
+            .await
+            .expect("read journal");
+        assert_eq!(entries.len(), 2, "only create and healthy edit publish");
+        let copy = oauth_apps::load_translations(&db, tenant.id, app.id)
+            .await
+            .expect("read settled copy");
+        assert_eq!(
+            entries[1]
+                .try_get::<String>("", "resource_revision")
+                .expect("revision"),
+            oauth_apps::translation_resource_revision(&stored, &copy),
+        );
     }
 
     #[tokio::test]

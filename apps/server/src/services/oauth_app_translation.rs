@@ -256,8 +256,8 @@ impl OAuthAppTranslationService {
                 tenant_id,
                 app_id,
                 target_locale.as_str(),
-                name,
-                description,
+                name.clone(),
+                description.clone(),
             )
             .await?;
             oauth_apps::Entity::update_many()
@@ -268,6 +268,14 @@ impl OAuthAppTranslationService {
                 .await?;
         }
 
+        let leased_operation_id = operation_lease.as_ref().map(|lease| lease.operation_id);
+        let operation_id = if unchanged {
+            leased_operation_id
+        } else {
+            let operation_id = leased_operation_id.unwrap_or_else(rustok_core::generate_id);
+            oauth_apps::record_translation_change(&txn, &app, operation_id).await?;
+            Some(operation_id)
+        };
         let translations_after = oauth_apps::load_translations(&txn, tenant_id, app_id).await?;
         let target_after = exact_locale_row(&translations_after, &target_locale)
             .cloned()
@@ -275,15 +283,14 @@ impl OAuthAppTranslationService {
                 app_id,
                 locale: target_locale,
             })?;
+        if target_after.name != name || target_after.description != description {
+            return Err(sea_orm::DbErr::Custom(
+                "OAuth app target translation did not settle".to_string(),
+            )
+            .into());
+        }
         let resource_revision =
             oauth_apps::translation_resource_revision(&app, &translations_after);
-        let operation_id = operation_lease
-            .as_ref()
-            .map(|lease| lease.operation_id)
-            .or_else(|| (!unchanged).then(rustok_core::generate_id));
-        if !unchanged {
-            oauth_apps::record_translation_change(&txn, &app, operation_id).await?;
-        }
         let receipt = OAuthAppTranslationApplyReceipt {
             operation_id,
             app_id,

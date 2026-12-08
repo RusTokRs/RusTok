@@ -151,15 +151,13 @@ impl ActiveModel {
             description.clone(),
         )
         .await?;
-        let operation_id = rustok_core::generate_id();
-        record_translation_change(transaction, &expected, Some(operation_id)).await?;
+        record_translation_change(transaction, &expected, rustok_core::generate_id()).await?;
         verify_created_app(
             transaction,
             &expected,
             &locale,
             &name,
             description.as_deref(),
-            operation_id,
         )
         .await?;
         expected.name = name;
@@ -174,10 +172,7 @@ impl ActiveModel {
         db.update_oauth_app_model(self).await
     }
 
-    async fn update_in_transaction<C>(self, db: &C) -> Result<Model, DbErr>
-    where
-        C: ConnectionTrait,
-    {
+    async fn update_in_transaction(self, db: &DatabaseTransaction) -> Result<Model, DbErr> {
         let name = active_value(&self.name);
         let description_changed = !matches!(self.description, ActiveValue::NotSet);
         let description = active_value(&self.description).unwrap_or(None);
@@ -221,25 +216,35 @@ impl ActiveModel {
         };
 
         let mut model = database_active(self).update(db).await?;
-        let mut copy_changed = false;
-        if let Some((locale, resolved_name, resolved_description, changed)) = localized_update {
-            if changed {
-                upsert_translation(
-                    db,
-                    tenant_id,
-                    app_id,
-                    locale.as_str(),
-                    resolved_name.clone(),
-                    resolved_description.clone(),
-                )
-                .await?;
-            }
-            copy_changed = changed;
-            model.name = resolved_name;
-            model.description = resolved_description;
+        let copy_changed = localized_update
+            .as_ref()
+            .is_some_and(|(_, _, _, changed)| *changed);
+        if let Some((locale, name, description, true)) = &localized_update {
+            upsert_translation(
+                db,
+                tenant_id,
+                app_id,
+                locale,
+                name.clone(),
+                description.clone(),
+            )
+            .await?;
         }
         if copy_changed || lifecycle_changed {
-            record_translation_change(db, &model, Some(rustok_core::generate_id())).await?;
+            record_translation_change(db, &model, rustok_core::generate_id()).await?;
+        }
+        if let Some((locale, name, description, _)) = localized_update {
+            let copy = verify_translation(
+                db,
+                tenant_id,
+                app_id,
+                &locale,
+                &name,
+                description.as_deref(),
+            )
+            .await?;
+            model.name = copy.name;
+            model.description = copy.description;
         }
         Ok(model)
     }
@@ -260,7 +265,7 @@ pub(crate) fn persisted_app_timestamp(
     }
 }
 
-/// Read the app, source copy and matching journal entry after the last write.
+/// Read the app and its initial source copy after the verified journal write.
 /// An insert's returned row alone does not include later database-side effects.
 async fn verify_created_app(
     db: &DatabaseTransaction,
@@ -268,7 +273,6 @@ async fn verify_created_app(
     locale: &str,
     name: &str,
     description: Option<&str>,
-    operation_id: Uuid,
 ) -> Result<(), DbErr> {
     let stored = Entity::find_by_id(expected.id)
         .filter(Column::TenantId.eq(expected.tenant_id))
@@ -284,39 +288,6 @@ async fn verify_created_app(
     ) {
         return Err(DbErr::Custom(
             "New OAuth app copy did not settle".to_string(),
-        ));
-    }
-    let revision = translation_resource_revision(expected, &translations);
-    let lifecycle = translation_lifecycle(expected);
-    let backend = db.get_database_backend();
-    let sql = match backend {
-        DbBackend::Postgres => {
-            "SELECT resource_revision, lifecycle FROM oauth_app_translation_change_journal
-             WHERE operation_id = $1 AND tenant_id = $2 AND app_id = $3"
-        }
-        DbBackend::Sqlite => {
-            "SELECT resource_revision, lifecycle FROM oauth_app_translation_change_journal
-             WHERE operation_id = ? AND tenant_id = ? AND app_id = ?"
-        }
-        _ => return Err(DbErr::Custom("Unsupported OAuth app database".to_string())),
-    };
-    let journal = db
-        .query_one_raw(Statement::from_sql_and_values(
-            backend,
-            sql,
-            [
-                operation_id.into(),
-                expected.tenant_id.into(),
-                expected.id.into(),
-            ],
-        ))
-        .await?
-        .ok_or_else(|| DbErr::Custom("New OAuth app journal entry did not settle".to_string()))?;
-    if journal.try_get::<String>("", "resource_revision")? != revision
-        || journal.try_get::<String>("", "lifecycle")? != lifecycle.as_str()
-    {
-        return Err(DbErr::Custom(
-            "New OAuth app journal entry did not settle".to_string(),
         ));
     }
     Ok(())
@@ -392,17 +363,14 @@ fn copy_write_locale(auto_created: bool) -> Result<String, DbErr> {
         })
 }
 
-pub async fn upsert_translation<C>(
-    db: &C,
+pub(crate) async fn upsert_translation(
+    db: &DatabaseTransaction,
     tenant_id: Uuid,
     app_id: Uuid,
     locale: &str,
     name: String,
     description: Option<String>,
-) -> Result<oauth_app_translations::Model, DbErr>
-where
-    C: ConnectionTrait,
-{
+) -> Result<oauth_app_translations::Model, DbErr> {
     let locale = normalize_runtime_copy_locale(locale)?;
     let now: DateTimeWithTimeZone = chrono::Utc::now().into();
     let mut insert = Query::insert();
@@ -423,8 +391,8 @@ where
             tenant_id.into(),
             app_id.into(),
             locale.clone().into(),
-            name.into(),
-            description.into(),
+            name.clone().into(),
+            description.clone().into(),
             now.into(),
             now.into(),
         ])
@@ -442,11 +410,31 @@ where
     db.execute_raw(db.get_database_backend().build(&insert))
         .await?;
 
-    resolve_translation(db, tenant_id, app_id, locale.as_str())
+    verify_translation(
+        db,
+        tenant_id,
+        app_id,
+        &locale,
+        &name,
+        description.as_deref(),
+    )
+    .await
+}
+
+async fn verify_translation(
+    db: &DatabaseTransaction,
+    tenant_id: Uuid,
+    app_id: Uuid,
+    locale: &str,
+    name: &str,
+    description: Option<&str>,
+) -> Result<oauth_app_translations::Model, DbErr> {
+    resolve_translation(db, tenant_id, app_id, locale)
         .await?
+        .filter(|copy| copy.name == name && copy.description.as_deref() == description)
         .ok_or_else(|| {
             DbErr::Custom(format!(
-                "OAuth app translation missing after upsert: app {app_id}, locale `{locale}`"
+                "OAuth app translation did not settle: app {app_id}, locale `{locale}`"
             ))
         })
 }
@@ -531,41 +519,77 @@ pub fn translation_resource_revision(
     )
 }
 
-pub async fn record_translation_change<C>(
-    db: &C,
+/// Publish the exact copy revision and lifecycle in the caller's transaction.
+pub(crate) async fn record_translation_change(
+    db: &DatabaseTransaction,
     app: &Model,
-    operation_id: Option<Uuid>,
-) -> Result<(), DbErr>
-where
-    C: ConnectionTrait,
-{
+    operation_id: Uuid,
+) -> Result<(), DbErr> {
     let translations = load_translations(db, app.tenant_id, app.id).await?;
     if translations.is_empty() {
+        // An app without presentation copy has no Translation resource to publish.
         return Ok(());
     }
     let revision = translation_resource_revision(app, &translations);
     let lifecycle = translation_lifecycle(app);
     let backend = db.get_database_backend();
-    let sql = match backend {
-        sea_orm::DatabaseBackend::Postgres => {
-            "INSERT INTO oauth_app_translation_change_journal (operation_id, tenant_id, app_id, resource_revision, lifecycle) VALUES ($1, $2, $3, $4, $5)"
-        }
-        sea_orm::DatabaseBackend::Sqlite | sea_orm::DatabaseBackend::MySql | _ => {
-            "INSERT INTO oauth_app_translation_change_journal (operation_id, tenant_id, app_id, resource_revision, lifecycle) VALUES (?, ?, ?, ?, ?)"
-        }
+    let (insert, select) = match backend {
+        DbBackend::Postgres => (
+            "INSERT INTO oauth_app_translation_change_journal (operation_id, tenant_id, app_id, resource_revision, lifecycle)
+             VALUES ($1, $2, $3, $4, $5)",
+            "SELECT resource_revision, lifecycle FROM oauth_app_translation_change_journal
+             WHERE operation_id = $1 AND tenant_id = $2 AND app_id = $3",
+        ),
+        DbBackend::Sqlite => (
+            "INSERT INTO oauth_app_translation_change_journal (operation_id, tenant_id, app_id, resource_revision, lifecycle)
+             VALUES (?, ?, ?, ?, ?)",
+            "SELECT resource_revision, lifecycle FROM oauth_app_translation_change_journal
+             WHERE operation_id = ? AND tenant_id = ? AND app_id = ?",
+        ),
+        _ => return Err(DbErr::Custom("Unsupported OAuth app database".to_string())),
     };
-    db.execute_raw(Statement::from_sql_and_values(
-        backend,
-        sql,
-        vec![
-            operation_id.into(),
-            app.tenant_id.into(),
-            app.id.into(),
-            revision.into(),
-            lifecycle.as_str().into(),
-        ],
-    ))
-    .await?;
+    let written = db
+        .execute_raw(Statement::from_sql_and_values(
+            backend,
+            insert,
+            [
+                operation_id.into(),
+                app.tenant_id.into(),
+                app.id.into(),
+                revision.clone().into(),
+                lifecycle.as_str().into(),
+            ],
+        ))
+        .await?;
+    let unsettled =
+        || DbErr::Custom("OAuth app translation journal entry did not settle".to_string());
+    if written.rows_affected() != 1 {
+        return Err(unsettled());
+    }
+    let journal = db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            select,
+            [operation_id.into(), app.tenant_id.into(), app.id.into()],
+        ))
+        .await?
+        .ok_or_else(unsettled)?;
+    if journal.try_get::<String>("", "resource_revision")? != revision
+        || journal.try_get::<String>("", "lifecycle")? != lifecycle.as_str()
+    {
+        return Err(unsettled());
+    }
+    let stored = Entity::find_by_id(app.id)
+        .filter(Column::TenantId.eq(app.tenant_id))
+        .one(db)
+        .await?
+        .ok_or_else(unsettled)?;
+    let settled_copy = load_translations(db, app.tenant_id, app.id).await?;
+    if translation_lifecycle(&stored) != lifecycle
+        || translation_resource_revision(&stored, &settled_copy) != revision
+    {
+        return Err(unsettled());
+    }
     Ok(())
 }
 

@@ -321,7 +321,11 @@ OAuth application presentation copy is canonical in
 compatibility fields, not runtime authority; the server's OAuth app owner wrapper
 maps create, update and manifest-sync writes into translation rows and returns a
 locale-scoped projection in the same transaction. Translation change-journal
-updates are committed with the copy change. Readers must resolve copy through the
+writes verify the operation's stored revision and lifecycle against the final
+presentation state before committing with the copy change. Manual copy edits and
+Translation applies also confirm the requested locale, name and description rather
+than returning the input or accepting any existing row as a receipt. A missing or
+changed publication aborts the owner transaction. Readers must resolve copy through the
 owner translation API, while credential validation must use security-only app
 lookups and must not depend on presentation hydration. Transports must not add a
 competing JSON or request-local fallback.
