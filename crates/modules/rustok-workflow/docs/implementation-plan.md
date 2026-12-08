@@ -1,5 +1,21 @@
 # Implementation plan for `rustok-workflow`
 
+## Workflow signal delivery verification
+
+On 2026-12-08, the `emit_event` path passed on PostgreSQL 16.13 through
+Outbox and both bundled and external Apache Iggy 0.10.0. The local fixture
+used the Workflow service and registered listener with the regular delivery
+components. Each profile committed the emitting step, ran the exact signal
+trigger once, and stopped the signal chain before returning to the originating
+Workflow. Re-delivery to a restarted listener reused the completed execution.
+
+Both Iggy runs used the candidate schema without `sys_events`. The initial
+signal committed with the WAL publisher stopped. After the publisher restarted,
+the Iggy consumer acknowledged both signals. A fresh consumer group replayed
+the same broker messages, and the execution journal retained the original
+execution IDs. Production installer admission is tracked in the
+[Events implementation plan](../../../libs/rustok-events/docs/implementation-plan.md#before-the-first-stable-release).
+
 ## Monotonic cron revision follow-up (source only)
 
 Definition timestamps advance strictly across quick edits or backward
@@ -99,12 +115,13 @@ transfer to this package.
    **Done when:** native and GraphQL paths provide reproducible parity evidence
    for the published read-projection profiles.
 
-2. **Finish production execution-history hardening.** Extend the existing
-   duplicate-delivery protection with real PostgreSQL history coverage and
-   operational evidence for journal persistence and trigger replay.
+2. **Finish production execution-history hardening.** Validate tenant isolation,
+   history queries, and failure/retry behavior for the wider execution surface.
+   The [signal delivery verification](#workflow-signal-delivery-verification)
+   covers PostgreSQL journal persistence and broker replay for `emit_event`.
    **Depends on:** PostgreSQL test environment and trigger runtime fixtures.
-   **Done when:** duplicate events, tenant isolation, history queries, and
-   failure/retry behavior are validated against the production persistence path.
+   **Done when:** those remaining cases are validated against the production
+   persistence path.
 
 3. **Evolve steps and observability only through workflow ownership.** Complete
    `alloy_script` and `notify` capabilities, add `workflow.execution.*`
