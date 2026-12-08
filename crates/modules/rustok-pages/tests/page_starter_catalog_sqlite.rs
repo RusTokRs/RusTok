@@ -1681,3 +1681,68 @@ async fn layout_create_and_same_locale_delete_do_not_both_commit() -> TestResult
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn recovered_starter_is_create_only_and_never_uses_an_embedded_catalog() -> TestResult<()> {
+    use rustok_pages::services::page_starter::RecoverPageStarterInput;
+
+    let tenant = Uuid::new_v4();
+    let service = PageStarterService::new(setup_db(tenant).await?);
+    let actor = SecurityContext::system();
+    let content = json!({
+        "flyDocumentKind": "starter_preset",
+        "pages": [{"id": "home", "component": {"id": "root", "type": "wrapper"}}],
+        "flySymbols": [{"id": "untrusted", "components": []}],
+        "flySymbolsRevision": "untrusted"
+    });
+    let input = |key: &str, content_json: String| RecoverPageStarterInput {
+        key: key.into(),
+        name: "Recovered".into(),
+        category: "custom".into(),
+        locale: "en".into(),
+        content_json,
+    };
+    let recovered = service
+        .recover_editor_draft(tenant, &actor, input("recovered", content.to_string()))
+        .await?;
+    assert_eq!(recovered.default_template_key, "default");
+    assert_eq!(recovered.content["pages"], content["pages"]);
+    assert!(recovered.content.get("flySymbols").is_none());
+    assert!(recovered.content.get("flySymbolsRevision").is_none());
+    assert!(matches!(
+        service
+            .recover_editor_draft(tenant, &actor, input("recovered", content.to_string()))
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert_eq!(
+        service
+            .get(tenant, &actor, "recovered")
+            .await?
+            .unwrap()
+            .revision,
+        recovered.revision
+    );
+    let mut unresolved = content.clone();
+    unresolved["pages"][0]["component"]["components"] =
+        json!([{"id": "linked", "type": "symbol", "symbolId": "untrusted"}]);
+    for (key, body) in [
+        ("blank", content.to_string()),
+        ("missing-section", unresolved.to_string()),
+        ("too-large", " ".repeat(1024 * 1024 + 1)),
+    ] {
+        assert!(matches!(
+            service
+                .recover_editor_draft(tenant, &actor, input(key, body))
+                .await,
+            Err(PagesError::Validation(_))
+        ));
+    }
+    assert!(
+        service
+            .get(tenant, &actor, "missing-section")
+            .await?
+            .is_none()
+    );
+    Ok(())
+}

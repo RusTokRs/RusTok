@@ -223,6 +223,15 @@ revision. It returns a fresh revision or a conflict; it never creates
 a starter, saves shared definitions, or changes an existing page. Neither
 operation grants arbitrary template access to a page editor.
 
+`recoverPageStarter(input[, tenantId])` imports a copied `StarterPreset`
+JSON (up to 1 MiB) into a separate starter. It requires the same management
+scope and validates section references against the current tenant catalog in
+the selected exact locale. It removes any embedded section catalog,
+rejects built-in keys, and uses an atomic create-only insert for tenant keys.
+Name and category are supplied by the caller; cover and description stay
+empty and the suggested layout is `default`. The source starter, templates,
+shared sections and existing pages are never mutated.
+
 ## Current menu contract
 
 - Base `menus` and `menu_items` rows contain only language-neutral identity,

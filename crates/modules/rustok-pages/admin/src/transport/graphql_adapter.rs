@@ -34,6 +34,7 @@ const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetada
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
 const REPLACE_STARTER_FROM_PAGE_MUTATION: &str = "mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!) { replacePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: String!, $expectedRevision: UUID, $locale: String!) { pageStarterEditorDocument(key: $key, expectedRevision: $expectedRevision, locale: $locale) { revision contentJson } }";
+const RECOVER_STARTER_MUTATION: &str = "mutation RecoverPageStarter($input: RecoverPageStarterGqlInput!) { recoverPageStarter(input: $input) { key revision } }";
 const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description thumbnailUrl defaultTemplateKey revision } }";
@@ -538,6 +539,32 @@ pub(crate) async fn starter_editor_document(
     )
     .await?;
     Ok(response.page_starter_editor_document)
+}
+
+pub(crate) async fn recover_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::StarterRecoveryInput,
+) -> Result<(String, String), ApiError> {
+    #[derive(Deserialize)]
+    struct CreatedStarter {
+        key: String,
+        revision: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        recover_page_starter: CreatedStarter,
+    }
+    let response: Response = request(
+        RECOVER_STARTER_MUTATION,
+        serde_json::json!({ "input": input }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    let created = response.recover_page_starter;
+    Ok((created.key, created.revision))
 }
 
 pub(crate) async fn save_starter_document(

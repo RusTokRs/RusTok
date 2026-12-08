@@ -38,6 +38,7 @@ mod rollback_control;
 mod standalone_metadata;
 mod starter_admin;
 mod starter_editor;
+mod starter_recovery;
 mod symbol_workspace;
 pub mod templates_admin;
 mod transport;

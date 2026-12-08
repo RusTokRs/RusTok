@@ -1494,6 +1494,7 @@ pages-starter-replaceEmpty = No tenant starters to replace.
 pages-starter-replaceReload = Reload starters
 pages-starter-replaced = Starter content replaced from
 pages-starter-replaceCheck = Check the catalog before retrying. The response may not confirm whether the replacement was saved.
+pages-starter-recoveryTitle = Recover starter from JSON
 pages-starter-visualEdit = Edit in Fly
 
 pages-starter-manageTitle = Manage starter catalog

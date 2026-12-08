@@ -91,6 +91,10 @@ pub(crate) fn StarterCatalogManager(
             .unwrap_or_default()
             .module_route_base("pages"),
     );
+    let recovery_label = StoredValue::new(text(
+        "pages.starter.recoveryTitle",
+        "Recover starter from JSON",
+    ));
     let selection = RwSignal::new(None::<Selection>);
     let copy_selection = RwSignal::new(None::<CopySelection>);
     let copy_key = RwSignal::new(String::new());
@@ -306,6 +310,10 @@ pub(crate) fn StarterCatalogManager(
                 selection.set(None); copy_selection.set(None); confirming.set(false); feedback.set(None);
                 starter_generation.update(|generation| *generation = generation.wrapping_add(1));
             }>{reload_label}</button>
+            <a class="text-sm underline" target="_blank" rel="noopener noreferrer"
+                href=crate::starter_editor::recovery_href(&workspace_path.get_value())>
+                {recovery_label.get_value()}
+            </a>
             <Suspense fallback=move || view! { <p>{loading.clone()}</p> }>
                 {move || catalog.get().map(|(loaded_tenant, generation, actor, result)| {
                     if loaded_tenant != tenant.get() || generation != starter_generation.get()

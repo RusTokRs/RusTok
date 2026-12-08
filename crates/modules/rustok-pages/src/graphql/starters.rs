@@ -10,9 +10,9 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::services::page_starter::{
-    CopyPageStarterInput, ReplacePageStarterFromPageInput, SavePageStarterFromPageInput,
-    SavedPageStarterSnapshot, UpdatePageStarterMetadataInput, starter_thumbnail_link,
-    validate_starter_thumbnail,
+    CopyPageStarterInput, RecoverPageStarterInput, ReplacePageStarterFromPageInput,
+    SavePageStarterFromPageInput, SavedPageStarterSnapshot, UpdatePageStarterMetadataInput,
+    starter_thumbnail_link, validate_starter_thumbnail,
 };
 use crate::{PageStarterRecord, PageStarterService, PagesError, SavePageStarterInput};
 
@@ -100,6 +100,15 @@ pub struct SavePageStarterFromPageGqlInput {
     pub category: String,
     pub name: String,
     pub description: Option<String>,
+}
+
+#[derive(InputObject)]
+pub struct RecoverPageStarterGqlInput {
+    pub key: String,
+    pub name: String,
+    pub category: String,
+    pub locale: String,
+    pub content_json: String,
 }
 
 #[derive(Clone, Debug, InputObject)]
@@ -306,6 +315,32 @@ impl PageStarterMutation {
             .await
             .map_err(starter_error)?;
         Ok(snapshot.into())
+    }
+
+    /// Restore a Fly JSON copy at an unused tenant key, never over a saved starter.
+    async fn recover_page_starter(
+        &self,
+        ctx: &Context<'_>,
+        input: RecoverPageStarterGqlInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<GqlPageStarter> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .recover_editor_draft(
+                tenant_id,
+                &security,
+                RecoverPageStarterInput {
+                    key: input.key,
+                    name: input.name,
+                    category: input.category,
+                    locale: input.locale,
+                    content_json: input.content_json,
+                },
+            )
+            .await
+            .map(Into::into)
+            .map_err(starter_error)
     }
 
     async fn save_page_starter_document(

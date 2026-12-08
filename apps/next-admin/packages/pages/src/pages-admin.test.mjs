@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
-import { builderUrlForLayoutAssignment, builderUrlForLayoutUsage, builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
+import { builderUrlForLayoutAssignment, builderUrlForLayoutUsage, builderUrlForPage, builderUrlForStarter, builderUrlForStarterRecovery, storefrontUrlForPage } from './api/urls.ts';
 import { createPageFromStarter, LayoutSelectionError, suggestedLayoutChoice } from './model/create-page.ts';
 
 // Load api/pages.ts by injecting mock graphqlRequest
@@ -105,6 +105,12 @@ test('starter link opens the observed revision without selecting a Page', () => 
   assert.equal(url.searchParams.get('pages_starter_key'), 'my&starter');
   assert.equal(url.searchParams.get('pages_starter_revision'), 'observed');
   assert.equal(url.searchParams.get('page_id'), null);
+});
+
+test('starter recovery link addresses no existing template or page', () => {
+  const url = new URL(builderUrlForStarterRecovery('https://builder.example/'));
+  assert.equal(url.pathname, '/modules/pages');
+  assert.deepEqual([...url.searchParams], [['pages_starter_recovery', '1']]);
 });
 
 test('builderUrlForPage constructs deep link to Leptos admin editor', () => {

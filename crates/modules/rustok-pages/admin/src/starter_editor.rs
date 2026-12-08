@@ -14,6 +14,11 @@ const KEY: &str = "pages_starter_key";
 const REVISION: &str = "pages_starter_revision";
 const LOCALE: &str = "pages_starter_locale";
 const LATEST: &str = "latest";
+const RECOVERY: &str = "pages_starter_recovery";
+
+pub(crate) fn recovery_href(base: &str) -> String {
+    format!("{base}?{RECOVERY}=1")
+}
 
 fn comparison_href(base: &str, key: &str, locale: &str) -> String {
     format!(
@@ -33,6 +38,18 @@ pub(crate) fn editor_href(base: &str, key: &str, revision: &str) -> String {
     )
 }
 
+pub(crate) fn recovered_editor_href(
+    base: &str,
+    key: &str,
+    revision: &str,
+    locale: String,
+) -> String {
+    rustok_ui_core::apply_ui_query_pairs(
+        &editor_href(base, key, revision),
+        &[(LOCALE, Some(locale))],
+    )
+}
+
 #[component]
 pub(crate) fn StarterEditorRoute(
     default_locale: String,
@@ -41,6 +58,7 @@ pub(crate) fn StarterEditorRoute(
     let key = use_route_query_value(KEY);
     let revision = use_route_query_value(REVISION);
     let locale = use_route_query_value(LOCALE);
+    let recovery = use_route_query_value(RECOVERY);
     let user = use_current_user();
     let tenant = use_tenant();
     let owner = Memo::new(move |_| {
@@ -65,8 +83,21 @@ pub(crate) fn StarterEditorRoute(
     move || {
         let key = key.get();
         let revision = revision.get();
+        let recover = recovery.with(|value| value.as_deref() == Some("1"));
         if key.is_none() && revision.is_none() {
-            return ().into_any();
+            if !recover {
+                return ().into_any();
+            }
+            if owner.get().is_none() {
+                return view! { <p role="alert">{invalid.get_value()}</p> }.into_any();
+            }
+            return if interactive.get() {
+                view! { <crate::starter_recovery::StarterRecovery
+                default_locale=default_locale.get_value() starter_generation /> }
+                .into_any()
+            } else {
+                view! { <p>{unsupported.get_value()}</p> }.into_any()
+            };
         }
         // A tenant or actor change invalidates this editor, not just its next save.
         let (Some(key), Some(revision), Some(_)) = (key, revision, owner.get()) else {

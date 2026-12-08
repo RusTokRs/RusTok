@@ -180,10 +180,13 @@ metadata. Unknown receipts remain read-only and do not resubmit operations.
 
 ## Known Limitations / Pending Implementation
 
-- **Starter recovery is manual.** The visual starter editor does not persist
-  unsaved changes across reloads or support reimporting or merging a copied
-  draft. Copy the draft before leaving and reapply changes against the latest
-  catalog revision.
+- **Starter recovery never replaces an existing row.** Copy the exported JSON
+  before leaving. **Recover starter from JSON** in either catalog opens the
+  interactive Rust admin, where you can paste up to 1 MiB and create a
+  separate tenant starter at an unused key. It works without the source
+  starter. Choose the exact locale for shared sections and supply a new key,
+  name and category; no original metadata, cover, or layout is carried over.
+  There is no automatic browser backup, merge, or in-place reimport.
 
 - **A failed draft save is not retried on its own.** When the save that follows an applied edit is
   rejected, the browser intent still succeeds: the response carries `save_failure` and asks for a

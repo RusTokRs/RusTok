@@ -20,7 +20,9 @@ the configured interactive Rust admin, in a new tab; Next does not
 implement a parallel editor. Use **Show draft JSON** in that workspace to
 copy unsaved starter content before closing or reloading. **Open saved
 version in a new tab** lets you compare the saved version without closing
-the draft. The create
+the draft. **Recover starter from JSON** uses the same Rust admin to create
+a separate starter, even when the original has been deleted. It never writes
+over an existing key. The create
 form offers exact-locale layout keys and shows whether the starter's suggested key
 is available, without applying it automatically. Catalog errors stop creation; a
 preflight rechecks the choice, and the server independently checks all page

@@ -31,6 +31,12 @@ export function builderUrlForStarter(builderBaseUrl: string, key: string, revisi
   return `${base}/modules/pages?${query.toString()}`;
 }
 
+/** Restore a saved Fly draft independently of the original catalog row. */
+export function builderUrlForStarterRecovery(builderBaseUrl: string): string {
+  const base = builderBaseUrl.replace(/\/+$/, '');
+  return `${base}/modules/pages?pages_starter_recovery=1`;
+}
+
 /** Opens the owner admin's read-only publication comparison for an exact layout and locale. */
 export function builderUrlForLayoutUsage(builderBaseUrl: string, key: string, locale: string): string {
   const base = builderBaseUrl.replace(/\/+$/, '');

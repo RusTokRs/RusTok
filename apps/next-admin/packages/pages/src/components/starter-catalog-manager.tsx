@@ -5,7 +5,7 @@ import { useRef, useState, useTransition } from 'react';
 
 import { copyPageStarter, deleteStarter, updateStarterMetadata } from '../api/pages';
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
-import { builderUrlForStarter } from '../api/urls';
+import { builderUrlForStarter, builderUrlForStarterRecovery } from '../api/urls';
 
 type CatalogContext = {
   expectedSessionId: string | null | undefined;
@@ -110,6 +110,11 @@ export function StarterCatalogManager({
     <section className='my-4 rounded-lg border p-4'>
       <h2>{t('starter.manageTitle')}</h2>
       <p>{t('starter.manageHint')}</p>
+      {builderBaseUrl ? (
+        <a className='mr-2 underline' href={builderUrlForStarterRecovery(builderBaseUrl)} target='_blank' rel='noopener noreferrer'>
+          {t('starter.recoveryTitle')}
+        </a>
+      ) : null}
       <button type='button' disabled={pending} onClick={() => {
         setSelection(null);
         setCopySelection(null);

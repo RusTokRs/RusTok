@@ -101,6 +101,15 @@ pub struct SavePageStarterFromPageInput {
     pub description: Option<String>,
 }
 
+/// Recover an exported Fly draft as a new catalog entry without a source row.
+pub struct RecoverPageStarterInput {
+    pub key: String,
+    pub name: String,
+    pub category: String,
+    pub locale: String,
+    pub content_json: String,
+}
+
 /// Replace only the document of an observed tenant starter with a saved page body.
 #[derive(Clone, Debug)]
 pub struct ReplacePageStarterFromPageInput {
@@ -347,13 +356,63 @@ impl PageStarterService {
         let key = key.trim();
         fly::validate_identifier(key)
             .map_err(|err| PagesError::validation(format!("Invalid starter key: {err}")))?;
-        remove_embedded_symbol_catalog(&mut content)?;
-        let mut document = decode_starter_editor_document(&content)?;
+        self.validate_editor_blueprint(tenant_id, &locale, &mut content)
+            .await?;
+        validate_starter_content(&content)?;
+        self.update_document_at_revision(tenant_id, key, expected_revision, &content)
+            .await
+    }
+
+    /// Imports a portable starter body at a newly chosen key. No existing row,
+    /// built-in template, shared section, or installed page is changed.
+    pub async fn recover_editor_draft(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        input: RecoverPageStarterInput,
+    ) -> PagesResult<PageStarterRecord> {
+        require_scope(security, Action::Manage)?;
+        let locale = normalize_locale(&input.locale)?;
+        require_unused_builtin_key(&input.key)?;
+        const MAX_RECOVERY_JSON_BYTES: usize = 1024 * 1024;
+        if input.content_json.len() > MAX_RECOVERY_JSON_BYTES {
+            return Err(PagesError::validation("Starter draft JSON exceeds 1 MiB"));
+        }
+        let mut content = serde_json::from_str(&input.content_json).map_err(|error| {
+            PagesError::validation(format!("Invalid starter draft JSON: {error}"))
+        })?;
+        self.validate_editor_blueprint(tenant_id, &locale, &mut content)
+            .await?;
+        self.save(
+            tenant_id,
+            security,
+            SavePageStarterInput {
+                key: input.key,
+                name: input.name,
+                category: input.category,
+                description: None,
+                thumbnail_url: None,
+                default_template_key: None,
+                content,
+                expected_revision: None,
+            },
+        )
+        .await
+    }
+
+    async fn validate_editor_blueprint(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        content: &mut serde_json::Value,
+    ) -> PagesResult<()> {
+        remove_embedded_symbol_catalog(content)?;
+        let mut document = decode_starter_editor_document(content)?;
         if document.document_kind() != fly::DocumentKind::StarterPreset {
             return Err(PagesError::validation("Expected a Fly starter blueprint"));
         }
         if fly::document_has_symbol_instances(&document) {
-            let symbols = load_site_symbols_for_locale(&self.db, tenant_id, &locale).await?;
+            let symbols = load_site_symbols_for_locale(&self.db, tenant_id, locale).await?;
             fly::set_symbol_descriptors(&mut document, symbols);
             fly::resolve_symbol_instances(&document).map_err(|error| {
                 PagesError::validation(format!("Invalid starter symbols: {error}"))
@@ -367,9 +426,7 @@ impl PageStarterService {
         if let Some(error) = report.errors().next() {
             return Err(PagesError::validation(error.message.clone()));
         }
-        validate_starter_content(&content)?;
-        self.update_document_at_revision(tenant_id, key, expected_revision, &content)
-            .await
+        Ok(())
     }
 
     async fn update_document_at_revision(

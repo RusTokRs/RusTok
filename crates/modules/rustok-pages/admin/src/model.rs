@@ -1,6 +1,16 @@
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StarterRecoveryInput {
+    pub key: String,
+    pub name: String,
+    pub category: String,
+    pub locale: String,
+    pub content_json: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StarterEditorSnapshot {

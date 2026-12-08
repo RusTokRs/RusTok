@@ -1230,6 +1230,8 @@ export type AppMessageKey =
   | 'pages.starter.previewHelp'
   | 'pages-starter-previewLoading'
   | 'pages.starter.previewLoading'
+  | 'pages-starter-recoveryTitle'
+  | 'pages.starter.recoveryTitle'
   | 'pages-starter-reload'
   | 'pages.starter.reload'
   | 'pages-starter-replaceCheck'
@@ -4218,6 +4220,8 @@ export interface AppMessageArgs {
   'pages.starter.previewHelp'?: Record<string, never>;
   'pages-starter-previewLoading'?: Record<string, never>;
   'pages.starter.previewLoading'?: Record<string, never>;
+  'pages-starter-recoveryTitle'?: Record<string, never>;
+  'pages.starter.recoveryTitle'?: Record<string, never>;
   'pages-starter-reload'?: Record<string, never>;
   'pages.starter.reload'?: Record<string, never>;
   'pages-starter-replaceCheck'?: Record<string, never>;
@@ -7207,6 +7211,8 @@ export interface AppMessages {
   'pages.starter.previewHelp': Record<string, never>;
   'pages-starter-previewLoading': Record<string, never>;
   'pages.starter.previewLoading': Record<string, never>;
+  'pages-starter-recoveryTitle': Record<string, never>;
+  'pages.starter.recoveryTitle': Record<string, never>;
   'pages-starter-reload': Record<string, never>;
   'pages.starter.reload': Record<string, never>;
   'pages-starter-replaceCheck': Record<string, never>;
