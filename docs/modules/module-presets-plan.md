@@ -11,8 +11,8 @@ language: markdown
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Baseline reviewed: `412b3ef775e7d8968d226ff42b8869f5532c54d6` (2026-12-08).
-- Delivery progress: **0 / 10 acceptance stages**. MP-01 owner catalog is source-implemented; compilation, scoped tests and owner review are pending. No install or runtime behavior is claimed.
-- Next stage: finish MP-01 acceptance; then MP-02. Update this single plan after each integrated slice with its commit, evidence and remaining blockers. A source change without required verification does not close a stage.
+- Delivery progress: **0 / 10 acceptance stages**. MP-01 owner preset policy and complete first-party discovery inventory are source-implemented; compilation, scoped tests and owner review are pending. No install or runtime behavior is claimed.
+- Next stage: MP-01 verification/owner review; MP-02 shared selection preview remains open. Update this single plan after each integrated slice with its commit, evidence and remaining blockers. A source change without required verification does not close a stage.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
 
@@ -90,6 +90,13 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 - All preset roots and independent choices exist in the root manifest and have package manifests in the reviewed tree. The server's `builtin_module_catalog` is incomplete independently of active composition (for example it lacks AI, Iggy Connector, Alloy, Navigation and several CRM/Marketplace roots); the host's current catalog merges it with installed composition, so removing such modules can hide them. Complete selectable catalog and real package/version/availability resolution are required before MP-02 preview can be exposed. Do not equate root manifest membership with guaranteed installability.
 - `rustok-ai/server` directly enables Alloy, Media and Order dependencies plus domain adapters, while the AI package manifest declares no mandatory domain dependencies. Distribution AI/Translation is separately feature-gated. Keep these current dependencies visible as MP-03/MP-05 blockers; they cannot be satisfied by silently adding unrelated modules to every AI selection. AI and Iggy still use Core runtime protection while optional in the manifest; do not flip that protection before scoped lifecycle is safe. Alloy package is verified and capability-only; the neutral sandbox must remain independent.
 - Social Graph remains unconditionally registered and Flex an unconditional distribution dependency. These are existing core-only build blockers, not new required modules. No new Cargo dependency, transport, database schema, worker or lifecycle authority was introduced.
+
+## MP-01 inventory checkpoint (2026-12-08)
+
+- Reviewed base: `3e92249aba4d63c67f607177ada09693a63104cd`. Extended the existing server first-party catalog from 27 to 65 shipped entries (38 previously missing), including all twelve mandatory modules, all functional preset roots and independently selectable AI/Iggy/Alloy. Catalog discovery no longer depends on those entries being present in the active manifest. This is the existing catalog boundary, not a second registry; new entries defer dependency/version/UI facts to their owner package manifests.
+- Added source regressions for catalog coverage and crate/path/runtime/required agreement with the shipped full manifest, preset validation against the independent catalog, and discovery from a reduced core-only composition with materialized package contracts. No active composition, default enablement, feature list or lifecycle policy changed. Compilation/tests and owner review remain pending.
+- Product declares Inventory and Pricing as deployment co-requisites, not ordinary dependency edges. MP-02 must incorporate the existing co-requisite admission policy without creating reverse dependency cycles or silently adding advanced optional choices. Exact versions, availability, multi-root closure/exclusion reasons and stale confirmation are still open; native candidate support is not implied by listing a module.
+- The previous inventory gap is source-addressed, not verified. AI adapter isolation and safe AI/Iggy lifecycle, unconditional Social Graph/Flex dependencies, full native candidate coverage and installer rollout remain unchanged.
 
 ## 7. Existing blockers to carry forward
 

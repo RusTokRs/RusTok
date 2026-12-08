@@ -1,5 +1,9 @@
 # Documentation: `apps/server`
 
+## First-party catalog discovery
+
+`modules::manifest::builtin_module_catalog` enumerates first-party selectable modules independently of installed membership. `ManifestManager::catalog_modules` overlays installed specs and materialized owner package metadata; dependency selection continues to require actual package contracts. This exposes previously missing preset roots to the existing catalog without adding a new catalog transport or claiming support for unverified native builds. Source regressions are pending execution. See the [module presets plan](../../../docs/modules/module-presets-plan.md).
+
 ## Auth admin transaction settlement and request lifetime
 
 User/invite and OAuth admin transaction checkpoints now require the exact

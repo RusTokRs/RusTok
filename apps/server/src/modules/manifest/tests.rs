@@ -86,6 +86,58 @@ fn iggy_connector_entrypoint_is_excluded_from_the_static_module_registry() {
 }
 
 #[test]
+fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
+    // The full shipped composition is a regression fixture, not runtime catalog
+    // input. A reduced deployment must not erase the selectable inventory.
+    let shipped: ModulesManifest =
+        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
+    let catalog = builtin_module_catalog();
+    for (slug, spec) in &shipped.modules {
+        let builtin = catalog.get(slug.as_str())
+            .unwrap_or_else(|| panic!("missing first-party catalog entry: {slug}"));
+        assert_eq!(builtin.crate_name, spec.crate_name, "{slug}");
+        assert_eq!(builtin.path, spec.path, "{slug}");
+        assert_eq!(builtin.source, spec.source, "{slug}");
+        assert_eq!(builtin.required, spec.required, "{slug}");
+        assert_eq!(
+            builtin.runtime.as_deref().unwrap_or("module"),
+            spec.runtime.as_deref().unwrap_or("module"),
+            "{slug}"
+        );
+    }
+    let required = catalog.values().filter(|spec| spec.required).count();
+    assert_eq!(required, 12);
+    rustok_modules::module_preset_catalog()
+        .validate_against(catalog.iter().map(|(slug, spec)| (*slug, spec.required)))
+        .unwrap();
+}
+
+#[test]
+#[serial]
+fn reduced_composition_keeps_optional_modules_discoverable() {
+    let mut manifest = ManifestManager::load().unwrap();
+    manifest.modules.retain(|_, spec| spec.required);
+    manifest.settings.default_enabled.clear();
+    let installed_before = serde_json::to_value(&manifest).unwrap();
+    let catalog = ManifestManager::catalog_modules(&manifest).unwrap();
+    rustok_modules::module_preset_catalog()
+        .validate_against(catalog.iter().map(|module| (module.slug.as_str(), module.required)))
+        .unwrap();
+    for slug in [
+        "ai", "iggy_connector", "alloy", "pages", "page_builder", "navigation",
+        "party", "deal", "marketplace", "workflow", "finance",
+    ] {
+        let entry = catalog.iter().find(|module| module.slug == slug).unwrap();
+        assert!(!entry.required, "{slug}");
+        assert!(!manifest.modules.contains_key(slug), "{slug}");
+        assert!(entry.version.is_some(), "missing package version for {slug}");
+    }
+    let profile = catalog.iter().find(|module| module.slug == "profiles").unwrap();
+    assert!(profile.depends_on.iter().any(|slug| slug == "social_graph"));
+    assert_eq!(serde_json::to_value(&manifest).unwrap(), installed_before);
+}
+
+#[test]
 fn required_kernel_cannot_be_removed_from_manifest() {
     let manifest: ModulesManifest =
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();

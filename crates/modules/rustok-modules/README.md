@@ -32,7 +32,7 @@ around the owner contracts.
 
 ## Functional presets (source only)
 
-The owner exposes `module_preset_catalog` as a read-only selection policy with ten composable root sets, default AI and independent opt-in Iggy Connector/Alloy. Validation consumes trusted selectable-catalog membership; it does not resolve or activate modules. The existing native catalog does not yet cover all preset roots, and current AI/Iggy lifecycle and AI domain dependency wiring are not changed. Installation, transport/client integration and verification remain pending in the [separate presets plan](../../../docs/modules/module-presets-plan.md).
+The owner exposes `module_preset_catalog` as a read-only selection policy with ten composable root sets, default AI and independent opt-in Iggy Connector/Alloy. Validation consumes trusted selectable-catalog membership; it does not resolve or activate modules. The server first-party discovery inventory now includes the preset roots independently of installed composition; verification, native candidate coverage, current AI/Iggy lifecycle and AI domain dependency wiring remain open. Installation, transport/client integration and verification remain pending in the [separate presets plan](../../../docs/modules/module-presets-plan.md).
 
 ## Responsibilities
 
