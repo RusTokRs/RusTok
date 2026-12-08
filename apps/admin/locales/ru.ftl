@@ -396,3 +396,10 @@ cache-settings-saving = Сохранение…
 cache-settings-saved = Настройки кэша успешно сохранены
 cache-settings-error = Не удалось сохранить настройки кэша
 
+app-auth-checking = Проверяем ваш сеанс…
+app-auth-sign_in_required = Войдите, чтобы открыть эту страницу.
+app-auth-verify_required = Подтвердите адрес электронной почты, чтобы продолжить.
+app-auth-unconfirmed = Не удалось подтвердить сеанс. Обновите страницу, чтобы повторить проверку, или войдите.
+app-auth-sign_in = Войти
+app-auth-verify_email = Подтвердить email
+app-auth-reload = Обновить страницу

@@ -5,7 +5,7 @@ use leptos::task::spawn_local;
 use leptos_use::use_interval_fn;
 
 use super::storage;
-use crate::model::{AuthError, AuthSession, AuthUser, ClientAuthScope};
+use crate::model::{AuthError, AuthSession, AuthUser, ClientAuthScope, ProtectedRouteStatus};
 use crate::transport::{self, browser_epoch};
 
 pub use browser_epoch::{AUTH_SCOPE_CHANGE_EVENT, AUTH_SCOPE_CHANGE_STORAGE_KEY};
@@ -148,6 +148,8 @@ pub struct AuthContext {
     session_state: RwSignal<Option<AuthSession>>,
     loading_state: RwSignal<bool>,
     error_state: RwSignal<Option<String>>,
+    // A definitive renewal denial is evidence for one settled generation only.
+    reauthentication_generation: RwSignal<Option<u64>>,
     scope: RwSignal<ClientAuthScope>,
     projection_epoch: RwSignal<browser_epoch::Epoch>,
     source: String,
@@ -175,6 +177,7 @@ impl AuthContext {
             session_state: session,
             loading_state: is_loading,
             error_state: error,
+            reauthentication_generation: RwSignal::new(None),
             scope: RwSignal::new(ClientAuthScope::new(!cfg!(target_arch = "wasm32"))),
             projection_epoch: RwSignal::new(observed_epoch),
             source: provider_id(),
@@ -702,6 +705,28 @@ impl AuthContext {
             .transpose()
     }
 
+    fn settle_failed_refresh(&self, transition: ScopeTransition, error: AuthError) -> AuthError {
+        let expected_generation = transition.started_scope.generation.checked_add(1);
+        if !transition.complete(false) {
+            return AuthError::Network;
+        }
+        // Do not infer this from an access-token read, timeout, malformed
+        // reply, or ownership conflict. The refresh operation itself refused.
+        if error == AuthError::Unauthorized
+            && let Some(generation) = expected_generation
+            && generation < u64::MAX
+            && self
+                .scope
+                .try_get_untracked()
+                .is_some_and(|scope| scope.generation == generation)
+        {
+            let _ = self
+                .reauthentication_generation
+                .try_update(|slot| *slot = Some(generation));
+        }
+        error
+    }
+
     async fn refresh_session_locked(&self) -> Result<(), AuthError> {
         let expected = self.expected_session_id()?;
         let transition = self.begin_scope_transition(false)?;
@@ -714,8 +739,8 @@ impl AuthContext {
             .map(|session| session.tenant.clone())
             .or_else(storage::get_tenant);
         let Some(tenant) = tenant else {
-            transition.complete(false);
-            return Err(AuthError::Unauthorized);
+            // With no workspace to send, silent restoration cannot proceed.
+            return Err(self.settle_failed_refresh(transition, AuthError::Unauthorized));
         };
         let result = transport::refresh_session_unlocked(tenant, expected).await;
         if !transition.is_current() {
@@ -733,13 +758,7 @@ impl AuthContext {
                     Err(AuthError::Network)
                 };
             }
-            Err(error) => {
-                return if transition.complete(false) {
-                    Err(error)
-                } else {
-                    Err(AuthError::Network)
-                };
-            }
+            Err(error) => return Err(self.settle_failed_refresh(transition, error)),
         };
         let previous_user = self.user.try_get_untracked().flatten();
         if !refresh_matches_identity(
@@ -828,6 +847,46 @@ impl AuthContext {
                 Err(error)
             }
         }
+    }
+
+    pub(super) fn protected_route_status(&self) -> ProtectedRouteStatus {
+        self.protected_route_status_at(now_unix_secs(), cfg!(target_arch = "wasm32"))
+    }
+
+    fn protected_route_status_at(&self, now: i64, browser: bool) -> ProtectedRouteStatus {
+        use ProtectedRouteStatus::*;
+
+        let scope = self.client_scope();
+        if scope.generation == u64::MAX {
+            // An abandoned transition can retain its pending bit. No active
+            // operation will settle this provider; recovery needs a new page.
+            return Unconfirmed;
+        }
+        if self.is_loading.try_get().unwrap_or_default() || scope.is_pending() {
+            return Checking;
+        }
+        if scope.is_ready() {
+            return match (
+                self.session.try_get().flatten(),
+                self.user.try_get().flatten(),
+            ) {
+                (Some(session), Some(user)) if !session.is_expired(now) => {
+                    if user.email_verification_required {
+                        VerifyEmail
+                    } else {
+                        Admitted
+                    }
+                }
+                (None, None) if browser => SignIn,
+                // On SSR an empty snapshot can also mean skipped/exchange
+                // failure. It is not evidence that the credential is absent.
+                _ => Unconfirmed,
+            };
+        }
+        if self.reauthentication_generation.try_get().flatten() == Some(scope.generation) {
+            return SignIn;
+        }
+        Unconfirmed
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -1043,6 +1102,81 @@ mod tests {
             email_verification_required: false,
             permissions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn protected_route_keeps_an_unconfirmed_session_on_the_original_page() {
+        use ProtectedRouteStatus::*;
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            assert_eq!(auth.protected_route_status_at(100, false), Unconfirmed);
+            assert_eq!(auth.protected_route_status_at(100, true), SignIn);
+
+            auth.user_state.set(Some(user()));
+            auth.session_state.set(Some(session()));
+            assert_eq!(auth.protected_route_status_at(100, true), Admitted);
+
+            let transition = auth.begin_scope_transition(false).unwrap();
+            assert_eq!(auth.protected_route_status_at(100, true), Checking);
+            assert_eq!(
+                auth.settle_failed_refresh(transition, AuthError::Network),
+                AuthError::Network
+            );
+            assert_eq!(auth.protected_route_status_at(100, true), Unconfirmed);
+            assert!(auth.session().get_untracked().is_some());
+            assert_eq!(auth.get_token(), None);
+
+            let transition = auth.begin_scope_transition(false).unwrap();
+            assert!(transition.complete(true));
+            assert_eq!(auth.protected_route_status_at(100, true), Admitted);
+        });
+    }
+
+    #[test]
+    fn protected_route_sign_in_evidence_is_scoped_to_the_renewal_that_was_denied() {
+        use ProtectedRouteStatus::*;
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            let transition = auth.begin_scope_transition(false).unwrap();
+            assert_eq!(
+                auth.settle_failed_refresh(transition, AuthError::Unauthorized),
+                AuthError::Unauthorized
+            );
+            assert_eq!(auth.protected_route_status_at(100, true), SignIn);
+
+            let transition = auth.begin_scope_transition(false).unwrap();
+            assert_eq!(auth.protected_route_status_at(100, true), Checking);
+            assert_eq!(
+                auth.settle_failed_refresh(transition, AuthError::Http(409)),
+                AuthError::Http(409)
+            );
+            assert_eq!(auth.protected_route_status_at(100, true), Unconfirmed);
+            let transition = auth.begin_scope_transition(false).unwrap();
+            drop(transition);
+            assert_eq!(auth.protected_route_status_at(100, true), Unconfirmed);
+        });
+    }
+
+    #[test]
+    fn protected_route_requires_fresh_verified_observation_before_email_redirect() {
+        use ProtectedRouteStatus::*;
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            let mut identity = user();
+            identity.email_verification_required = true;
+            auth.user_state.set(Some(identity));
+            auth.session_state.set(Some(AuthSession {
+                expires_at: 1_000,
+                ..session()
+            }));
+            assert_eq!(auth.protected_route_status_at(939, false), VerifyEmail);
+            assert_eq!(auth.protected_route_status_at(940, true), Unconfirmed);
+            auth.scope.update(|scope| scope.set_verified(false));
+            assert_eq!(auth.protected_route_status_at(939, true), Unconfirmed);
+        });
     }
 
     #[test]

@@ -20,7 +20,6 @@ impl ClientAuthScope {
         self.verified && !self.pending && self.generation < u64::MAX
     }
 
-    #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn is_pending(self) -> bool {
         self.pending
     }

@@ -1,8 +1,9 @@
 use leptos::prelude::*;
 use leptos_router::SsrMode;
-use leptos_router::components::{ParentRoute, Redirect, Route, Router, Routes};
+use leptos_router::components::{A, ParentRoute, Redirect, Route, Router, Routes};
 use leptos_router::path;
-use leptos_ui_routing::AdminRouteMount;
+use leptos_ui_routing::{AdminRouteMount, mounted_href};
+use rustok_auth_ui::model::ProtectedRouteStatus;
 use rustok_auth_ui::ui::leptos::components::ProtectedRoute;
 use rustok_auth_ui::ui::leptos::context::AuthProvider;
 
@@ -17,6 +18,55 @@ use rustok_auth_admin::{
     AcceptInvite, Login, OAuthAppsPage, Profile, Register, ResetPassword, Security, UserDetails,
     Users, VerifyEmail,
 };
+
+#[component]
+fn AdminProtectedRoute() -> impl IntoView {
+    let locale = crate::app::providers::locale::use_admin_locale();
+    let fallback = Callback::new(move |status| {
+        use ProtectedRouteStatus::*;
+        let key = match status {
+            Checking => "app.auth.checking",
+            SignIn => "app.auth.sign_in_required",
+            VerifyEmail => "app.auth.verify_required",
+            Unconfirmed => "app.auth.unconfirmed",
+            // The Auth-owned guard mounts the protected outlet in this state.
+            Admitted => return ().into_any(),
+        };
+        view! {
+            <main class="grid min-h-screen place-items-center px-6">
+                <div class="grid max-w-md gap-4 text-center">
+                    <p role="status">{move || locale.translate(key)}</p>
+                    {match status {
+                        SignIn => view! {
+                            <A href=mounted_href("/login") attr:class="text-primary underline">
+                                {move || locale.translate("app.auth.sign_in")}
+                            </A>
+                        }.into_any(),
+                        VerifyEmail => view! {
+                            <A href=mounted_href("/verify-email") attr:class="text-primary underline">
+                                {move || locale.translate("app.auth.verify_email")}
+                            </A>
+                        }.into_any(),
+                        Unconfirmed => view! {
+                            <div class="flex flex-wrap justify-center gap-4">
+                                <a href="" rel="external" class="text-primary underline">
+                                    {move || locale.translate("app.auth.reload")}
+                                </a>
+                                <A href=mounted_href("/login") attr:class="text-primary underline">
+                                    {move || locale.translate("app.auth.sign_in")}
+                                </A>
+                            </div>
+                        }.into_any(),
+                        _ => ().into_any(),
+                    }}
+                </div>
+            </main>
+        }
+        .into_any()
+    });
+
+    view! { <ProtectedRoute fallback=fallback /> }
+}
 
 #[component]
 pub fn App() -> impl IntoView {
@@ -44,7 +94,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/verify-email") view=|| view! { <VerifyEmail language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/install") view=InstallerPage />
 
-                        <ParentRoute path=path!("") view=ProtectedRoute>
+                        <ParentRoute path=path!("") view=AdminProtectedRoute>
                             // The layout resolves module availability for every surface it wraps:
                             // the sidebar renders the module navigation and `ModuleGuard` reads the
                             // same decision. The default mode (`OutOfOrder`) streams that

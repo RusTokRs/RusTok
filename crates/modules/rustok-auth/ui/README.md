@@ -100,6 +100,13 @@ URL. The direct WASM Fetch path now rejects redirects before following them. The
 refresh/logout races. Admin SSR
 inspects every Cookie header and preserves the cookie on an unclassified exchange failure; it
 still renders an anonymous snapshot on failure, not proof of guest identity.
+The Leptos admin route distinguishes checking, admitted, verification required,
+sign-in required, and unconfirmed restoration. Only admitted mounts protected
+content. A definitive renewal denial can request sign-in for that observed
+generation; transient and conflicting outcomes stay on the original URL with
+a reload action. The no-script host renders recovery links rather than a
+permanent spinner. An empty SSR snapshot remains unconfirmed, not guest proof.
+
 Native login, registration and rotation (including document SSR) set the BFF
 cookie's absolute `Expires` from the Auth REST receipt's `refresh_expires_at`
 instead of applying a host TTL. A missing, invalid or elapsed deadline

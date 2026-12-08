@@ -21,7 +21,10 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
 ### Components
 - `AuthProvider(children, tenant_slug?)`: canonical context provider. An optional resolved host tenant binds only missing public tenant metadata; foreign saved tenants refuse.
 - `RequireAuth`: component wrapper requiring an authenticated session before rendering children.
-- `ProtectedRoute`: router wrapper protecting private route views.
+- `ProtectedRoute(fallback)`: mounts private route views only in the
+  `Admitted` state. The host renders all other `ProtectedRouteStatus` values
+  via its fallback. Browser redirects are reserved for definitive sign-in
+  or email-verification requirements; `Unconfirmed` stays on the current URL.
 - `GuestRoute`: router wrapper restricting views to unauthenticated guests.
 
 ### Reactive Hooks

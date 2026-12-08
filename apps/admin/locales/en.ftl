@@ -396,3 +396,10 @@ cache-settings-saving = Saving…
 cache-settings-saved = Cache settings saved successfully
 cache-settings-error = Failed to save cache settings
 
+app-auth-checking = Checking your session…
+app-auth-sign_in_required = Sign in to open this page.
+app-auth-verify_required = Verify your email address to continue.
+app-auth-unconfirmed = We could not confirm your session. Reload the page to try again, or sign in.
+app-auth-sign_in = Sign in
+app-auth-verify_email = Verify email
+app-auth-reload = Reload this page
