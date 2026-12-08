@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CreateReplyInput, ForumError, ForumModule, ForumTopicMergeService, MergeForumTopicInput,
-    ModerationService, ReplyService, TopicService,
+    ForumReplyRangeMoveService, MoveForumReplyRangeInput, ModerationService, ReplyService, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -644,4 +644,124 @@ async fn topic_revision_count(db: &DatabaseConnection, topic_id: Uuid) -> i64 {
         ),
     )
     .await
+}
+
+
+#[tokio::test]
+async fn restore_rejects_mismatched_snapshot_author_without_consuming_tombstone() {
+    let db = setup_db().await;
+    let tenant_id = Uuid::new_v4();
+    let author_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
+    let category_id = Uuid::new_v4();
+    let topic_id = Uuid::new_v4();
+    seed_category(&db, tenant_id, category_id, false).await;
+    seed_topic(&db, tenant_id, category_id, topic_id, author_id, false).await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
+    let replies = ReplyService::new(db.clone(), event_bus(db.clone()))
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let topics = TopicService::new(db.clone(), event_bus(db.clone()))
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let reply = replies.create(tenant_id, admin.clone(), topic_id, reply_input("restore identity"))
+        .await.expect("reply");
+    replies.delete(tenant_id, reply.id, admin.clone()).await.expect("delete reply");
+
+    // Deliberately corrupt stored recovery metadata; the owner must reject
+    // it before status, statistics, solution, outbox or snapshot mutation.
+    for (table, owner) in [
+        ("forum_reply_delete_snapshots", "reply"),
+        ("forum_topic_reply_delete_snapshots", "topic"),
+    ] {
+        if owner == "topic" {
+            replies.restore(tenant_id, reply.id, admin.clone()).await.expect("valid reply restore");
+            topics.delete(tenant_id, topic_id, admin.clone()).await.expect("delete thread");
+        }
+        db.execute_unprepared(&format!(
+            "UPDATE {table} SET author_id = {} WHERE tenant_id = {} AND reply_id = {}",
+            sql_uuid(other_id), sql_uuid(tenant_id), sql_uuid(reply.id),
+        )).await.expect("corrupt snapshot fixture");
+        if owner == "reply" {
+            assert!(matches!(
+                replies.restore(tenant_id, reply.id, admin.clone()).await,
+                Err(ForumError::ReplyRestoreUnavailable(id)) if id == reply.id
+            ));
+        } else {
+            assert!(matches!(
+                topics.restore(tenant_id, topic_id, admin.clone()).await,
+                Err(ForumError::TopicRestoreUnavailable(id)) if id == topic_id
+            ));
+            assert!(topic_deleted(&db, topic_id).await);
+        }
+        assert!(reply_deleted(&db, reply.id).await);
+        assert_eq!(topic_reply_count(&db, topic_id).await, 0);
+        assert_eq!(category_reply_count(&db, category_id).await, 0);
+        assert_eq!(scalar_i64(&db, format!(
+            "SELECT COUNT(*) FROM {table} WHERE tenant_id = {} AND reply_id = {}",
+            sql_uuid(tenant_id), sql_uuid(reply.id),
+        )).await, 1);
+        db.execute_unprepared(&format!(
+            "UPDATE {table} SET author_id = {} WHERE tenant_id = {} AND reply_id = {}",
+            sql_uuid(author_id), sql_uuid(tenant_id), sql_uuid(reply.id),
+        )).await.expect("repair fixture");
+    }
+    topics.restore(tenant_id, topic_id, admin).await.expect("valid thread restore");
+    assert!(!reply_deleted(&db, reply.id).await);
+    assert_eq!(topic_reply_count(&db, topic_id).await, 1);
+    assert_eq!(category_reply_count(&db, category_id).await, 1);
+}
+
+#[tokio::test]
+async fn reply_relocation_rejects_tombstones_before_mutation() {
+    let db = setup_db().await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let category_id = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO users (id, tenant_id) VALUES ({}, {})",
+        sql_uuid(actor_id), sql_uuid(tenant_id),
+    )).await.expect("user seed");
+    seed_category(&db, tenant_id, category_id, false).await;
+    seed_topic(&db, tenant_id, category_id, source, actor_id, false).await;
+    seed_topic(&db, tenant_id, category_id, target, actor_id, false).await;
+    let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
+    let replies = ReplyService::new(db.clone(), event_bus(db.clone()))
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let deleted = replies.create(tenant_id, admin.clone(), source, reply_input("deleted"))
+        .await.expect("first reply");
+    replies.create(tenant_id, admin.clone(), source, reply_input("remaining"))
+        .await.expect("remaining reply");
+    replies.delete(tenant_id, deleted.id, admin.clone()).await.expect("delete reply");
+
+    let position = scalar_i64(&db, format!(
+        "SELECT position FROM forum_replies WHERE id = {}", sql_uuid(deleted.id),
+    )).await;
+    assert!(matches!(
+        ForumReplyRangeMoveService::new(db.clone(), event_bus(db.clone()))
+            .move_reply_range(tenant_id, source, admin.clone(), MoveForumReplyRangeInput {
+                operation_id: Uuid::new_v4(),
+                target_topic_id: target,
+                start_position: position,
+                end_position: position,
+                reason: "Move tombstone".into(),
+            }).await,
+        Err(ForumError::ReplyDeleted)
+    ));
+    assert!(matches!(
+        ForumTopicMergeService::new(db.clone(), event_bus(db.clone()))
+            .merge_topic(tenant_id, target, admin.clone(), MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: source,
+                reason: "Merge with tombstone".into(),
+            }).await,
+        Err(ForumError::ReplyDeleted)
+    ));
+    assert_eq!(topic_status(&db, source).await, "open");
+    assert_eq!(topic_reply_count(&db, source).await, 1);
+    assert_eq!(topic_reply_count(&db, target).await, 0);
+    assert!(reply_deleted(&db, deleted.id).await);
+    replies.restore(tenant_id, deleted.id, admin).await.expect("snapshot remains restorable");
+    assert_eq!(topic_reply_count(&db, source).await, 2);
+    assert_eq!(topic_reply_count(&db, target).await, 0);
 }

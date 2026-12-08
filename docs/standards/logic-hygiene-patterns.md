@@ -20,6 +20,16 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-FORUM-RESTORE-IDENTITY-AND-TOMBSTONE-RELOCATION — Preserve recovery ownership
+
+- **Failure:** restore used saved author metadata for counters without verifying
+  the tombstone owner; relocation attempted to rewrite immutable deleted rows.
+- **Correction:** validate restore identity and solution consistency before replay.
+  Reject relocation of selected tombstones under the existing topic/tree locks,
+  not by disabling a database guard or dropping rows.
+- **Evidence:** Forum topic/reply restore owners, merge/range-move owners and
+  `owner_lifecycle_sqlite`. Source regressions authored, unrun.
+
 ### P-FORUM-AUTHOR-EDIT-AUDIENCE — Ownership is not current audience admission
 
 - **Failure:** `Update:Own` still edited content after revocation of the current

@@ -247,6 +247,12 @@ impl ForumReplyRangeMoveService {
             prepared.end_position,
         )
         .await?;
+        // Moving a deleted row would rewrite its immutable tombstone and
+        // invalidate the restore snapshot's topic identity. Reject the
+        // complete range rather than silently dropping selected replies.
+        if selected.iter().any(|reply| reply.status == ReplyStatus::Deleted) {
+            return Err(ForumError::ReplyDeleted);
+        }
         let selected_ids = selected
             .iter()
             .map(|reply| reply.id)

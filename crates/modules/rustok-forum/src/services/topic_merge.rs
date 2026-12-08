@@ -264,6 +264,18 @@ impl ForumTopicMergeService {
             target_solution.as_ref(),
         )?;
 
+        // A whole merge relocates every source reply. Delete snapshots and
+        // tombstones are immutable; do not bypass the database guard or
+        // silently leave part of the source thread behind.
+        if forum_reply::Entity::find()
+            .filter(forum_reply::Column::TenantId.eq(tenant_id))
+            .filter(forum_reply::Column::TopicId.eq(source.id))
+            .filter(forum_reply::Column::Status.eq(ReplyStatus::Deleted))
+            .count(&txn)
+            .await? > 0
+        {
+            return Err(ForumError::ReplyDeleted);
+        }
         let source_reply_count = forum_reply::Entity::find()
             .filter(forum_reply::Column::TenantId.eq(tenant_id))
             .filter(forum_reply::Column::TopicId.eq(source.id))

@@ -859,6 +859,15 @@ impl ReplyService {
         let snapshot = load_reply_delete_snapshot_in_tx(&txn, tenant_id, reply_id)
             .await?
             .ok_or(ForumError::ReplyRestoreUnavailable(reply_id))?;
+        if snapshot.topic_id != reply.topic_id
+            || snapshot.author_id != reply.author_id
+            || (snapshot.solution_marked_at.is_some()
+                && snapshot.previous_status != ReplyStatus::Approved)
+            || (snapshot.solution_marked_at.is_none()
+                && snapshot.solution_marked_by_user_id.is_some())
+        {
+            return Err(ForumError::ReplyRestoreUnavailable(reply_id));
+        }
 
         if snapshot.solution_marked_at.is_some()
             && forum_solution::Entity::find()

@@ -267,6 +267,12 @@ See the canonical settings contract in
   replies remain deleted. Down restores the strict prior target validator without
   rewriting already restored relations.
   See [topic replay decision](../../../DECISIONS/2026-11-26-forum-topic-restore-solution-replay.md).
+- Restore validates the snapshot's author and parent identity against the locked
+  tombstone before replay, and checks solution ownership/status consistency.
+  Merge and reply-range relocation reject selected deleted replies with
+  `FORUM_REPLY_DELETED` before mutation; they never rewrite immutable tombstones
+  or silently omit them. A whole merge containing deleted replies is unavailable
+  until an explicit, separately designed tombstone relocation contract exists.
 - Author `Update:Own` also requires the current topic audience under the same category-tree
   and topic locks as the edit, including the parent of a reply. Empty reply updates cannot return
   a revoked author's body; they use the selected-read admission and recheck. The existing

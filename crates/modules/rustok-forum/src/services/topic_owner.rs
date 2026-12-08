@@ -465,7 +465,9 @@ impl TopicService {
                 .one(&txn)
                 .await?
                 .ok_or(ForumError::TopicRestoreUnavailable(topic_id))?;
-            if reply.status != ReplyStatus::Deleted {
+            // The snapshot is authoritative for the previous status, not
+            // for changing ownership or crediting another member's counters.
+            if reply.status != ReplyStatus::Deleted || reply.author_id != reply_snapshot.author_id {
                 return Err(ForumError::TopicRestoreUnavailable(topic_id));
             }
         }
@@ -475,7 +477,9 @@ impl TopicService {
                 .iter()
                 .find(|reply| reply.reply_id == solution_reply_id)
                 .ok_or(ForumError::TopicRestoreUnavailable(topic_id))?;
-            if solution_snapshot.previous_status != ReplyStatus::Approved {
+            if solution_snapshot.previous_status != ReplyStatus::Approved
+                || solution_snapshot.author_id != snapshot.solution_author_id
+            {
                 return Err(ForumError::TopicRestoreUnavailable(topic_id));
             }
             let _marked_at = snapshot
@@ -484,6 +488,11 @@ impl TopicService {
                 .ok_or(ForumError::TopicRestoreUnavailable(topic_id))?
                 .parse::<chrono::DateTime<chrono::FixedOffset>>()
                 .map_err(|_| ForumError::TopicRestoreUnavailable(topic_id))?;
+        } else if snapshot.solution_author_id.is_some()
+            || snapshot.solution_marked_by_user_id.is_some()
+            || snapshot.solution_marked_at.is_some()
+        {
+            return Err(ForumError::TopicRestoreUnavailable(topic_id));
         }
 
         unarchive_topic_for_restore_in_tx(&txn, tenant_id, topic_id, &snapshot).await?;
