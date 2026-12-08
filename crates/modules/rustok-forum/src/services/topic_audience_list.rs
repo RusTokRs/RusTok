@@ -18,7 +18,7 @@ use crate::dto::{
 use crate::error::{ForumError, ForumResult};
 
 use super::engagement_mode::ForumSettingsProviders;
-use super::read_model_owner::ForumReadModelService;
+use crate::ForumReadModelService;
 use super::rbac::enforce_scope;
 use super::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
