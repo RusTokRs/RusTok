@@ -374,3 +374,14 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   immediately before both new-transition and exact-replay commits. Host
   adapters use it to recheck time-bounded credentials after owner lock waits;
   expiry rolls back the state, receipt and outbox writes.
+
+
+## Native composition intake
+
+- `ModuleControlPlane::native_candidate_build_admission` composes the owner
+  with a read-only source CAS and the host's required approval policy.
+- `NativeCandidateBuildAdmissionAuthorizer` must authorize the platform actor
+  and exact reviewed code digest while holding its authority until commit.
+- `admit` pins both verified digests against the current serving base and
+  locked build. A conflicting build ID or idempotency key cannot alter lineage.
+  It does not expose a worker claim, sign, publish, or activate a release.

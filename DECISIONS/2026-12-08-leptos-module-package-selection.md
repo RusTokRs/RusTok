@@ -142,6 +142,21 @@ The overlay does not contain a Cargo workspace and is not accepted as a
 replacement for the trusted platform code archive. Admission must bind both
 CAS digests and validate the currently serving base under the owner fence.
 
+Before signing, the Modules owner now has a durable native candidate intake.
+A host authorizer must approve the platform principal and independently
+establish that the exact code digest was reviewed. Intake compares the
+overlay against the validated queued candidate, then re-reads both the
+serving revision/hash and the immutable build under the admission transaction.
+The write permanently binds the code and overlay digests to that build. An
+exact retry reuses the record only while the base is current; conflicting
+identity reuse is rejected. PostgreSQL and SQLite reject inserts against a
+stale serving base and forbid replacing admitted inputs.
+
+Native intake is deliberately separate from promoted-module work claims.
+There is not yet a production host adapter or a native signing worker claim;
+the old worker cannot consume these records. A future native claim and release
+activation must each recheck the base and verify exact role-bundle evidence.
+
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test
 payload. A Blog or Forum candidate still needs a trusted source preparation path that

@@ -185,7 +185,18 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   Alloy drafts, catalog DTOs, or mutable OCI references.
 - `apps/server` bootstraps this Core module without owning marketplace policy.
 
+## Native composition build intake
+
+The Modules owner admits an exact Blog or Forum composition candidate only
+after host authorization, verification of its overlay, and comparison with
+the locked serving revision and hash. An admitted input pins both CAS
+digests and cannot change the active composition or an existing intake record.
+
 ## Known Limitations / Pending Implementation
+
+- Native composition intake has no production host adapter or worker claim.
+  It is not a signed build or activation, and the promoted-module worker
+  does not read it.
 
 - Direct private object uploads, upload chunks, snapshot copies and restore
   copies now reserve never-reused physical keys before writing bytes. Snapshot

@@ -225,6 +225,23 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Server-side intake for exact native composition candidates. Its durable
+    /// records are not visible to the existing promoted-module worker.
+    pub fn native_candidate_build_admission<A>(
+        &self,
+        authorizer: A,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::SeaOrmNativeCandidateBuildAdmissionService<A>
+    where
+        A: crate::NativeCandidateBuildAdmissionAuthorizer,
+    {
+        crate::SeaOrmNativeCandidateBuildAdmissionService::new(
+            self.db.clone(),
+            authorizer,
+            source_cas,
+        )
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(

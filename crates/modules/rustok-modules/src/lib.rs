@@ -62,6 +62,12 @@ mod marketplace_content;
 mod mcp;
 mod migration_preflight;
 pub mod migrations;
+mod native_candidate_admission;
+pub use native_candidate_admission::{
+    NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
+    NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
+    SeaOrmNativeCandidateBuildAdmissionService,
+};
 #[cfg(feature = "oci-distribution")]
 mod oci;
 pub mod oci_admission;
