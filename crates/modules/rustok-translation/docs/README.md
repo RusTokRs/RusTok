@@ -195,7 +195,12 @@ The implemented persistence foundation owns:
   original generation command and reconstructed request digest, retrieves only
   an already completed provider result whose content-free execution binding
   matches that exact batch, and resumes canonical proposal save without another
-  billable translation call.
+  billable translation call. Retrying the original generation key while in
+  `saving` also uses result recovery, not `translate_batch`; it retains normal
+  assignment enforcement and does not create an operator recovery receipt.
+  A missing completed result preserves the saving state and memory pins.
+  Concurrent proposal saves resolve the idempotency winner under the job lock
+  before attempting the unique proposal revision.
 
 File-backed separate-process evidence closes the original runtime before
 recovery and covers both durable `saving` states: no proposal persisted yet,

@@ -624,6 +624,21 @@ impl TranslationWorkflowService {
             }
         }
         lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
+        // A concurrent save may have committed while owner QA ran. Resolve the
+        // idempotency winner before attempting the unique proposal revision.
+        if let Some(existing) =
+            find_proposal_by_idempotency(&transaction, tenant_id, &idempotency_key).await?
+        {
+            transaction.rollback().await?;
+            return replay_proposal(existing, &context, &request_hash, enforce_current_assignment);
+        }
+        let current = find_item(&transaction, tenant_id, item.id).await?;
+        if current.revision != item.revision || current.status != item.status {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+        if enforce_current_assignment {
+            enforce_assignment(&current, &context)?;
+        }
         proposal::Entity::insert(proposal::ActiveModel {
             id: Set(proposal_id),
             tenant_id: Set(tenant_id),

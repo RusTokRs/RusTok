@@ -1613,6 +1613,70 @@ async fn machine_recovery_child_process() {
 }
 
 #[tokio::test]
+async fn original_generation_retry_recovers_both_saving_boundaries_without_new_execution() {
+    for already_saved in [false, true] {
+        let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
+        let port = Arc::new(RecoveryMachinePort {
+            descriptor: descriptor(100),
+            recover_calls: AtomicUsize::new(0),
+            recovered_result: Some(result()),
+        });
+        let service = recovery_service(database.clone(), port.clone());
+        let input = prepare_saving_recovery(&service, tenant_id, operation_id).await;
+        let context = machine_control_context(tenant_id, actor_id, "fixture-machine")
+            .with_claim(Permission::new(Resource::Translations, Action::Update).to_string());
+        let prior_id = if already_saved {
+            let operation = find_operation(&database, tenant_id, operation_id).await.unwrap();
+            Some(save_proposal_without_completing_operation(
+                &service, context.clone(), &operation, &input,
+            ).await)
+        } else {
+            None
+        };
+        let outcome = service.generate_proposal(context.clone(), input.proposal.clone()).await.unwrap();
+        let MachineProposalOutcome::Completed(completed) = outcome else {
+            panic!("expected the existing execution to be settled");
+        };
+        if let Some(prior_id) = prior_id {
+            assert_eq!(completed.proposal_id, prior_id);
+        }
+        assert_eq!(completed.operation_id, operation_id);
+        assert_eq!(port.recover_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(crate::entities::proposal::Entity::find().count(&database).await.unwrap(), 1);
+        assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 0);
+        assert_eq!(machine_recovery::Entity::find().count(&database).await.unwrap(), 0);
+        let replay = service.generate_proposal(context, input.proposal).await.unwrap();
+        let MachineProposalOutcome::Completed(replayed) = replay else {
+            panic!("expected completed replay");
+        };
+        assert_eq!(completed.proposal_id, replayed.proposal_id);
+        assert_eq!(port.recover_calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn original_generation_retry_with_missing_result_preserves_saving_and_pins() {
+    let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
+    let port = Arc::new(RecoveryMachinePort {
+        descriptor: descriptor(100),
+        recover_calls: AtomicUsize::new(0),
+        recovered_result: None,
+    });
+    let service = recovery_service(database.clone(), port.clone());
+    let input = prepare_saving_recovery(&service, tenant_id, operation_id).await;
+    let context = machine_control_context(tenant_id, actor_id, "fixture-machine")
+        .with_claim(Permission::new(Resource::Translations, Action::Update).to_string());
+    assert!(matches!(
+        service.generate_proposal(context, input.proposal).await,
+        Err(TranslationError::MachineRecoveryResultUnavailable)
+    ));
+    assert_eq!(port.recover_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(find_operation(&database, tenant_id, operation_id).await.unwrap().status, "saving");
+    assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 1);
+    assert_eq!(crate::entities::proposal::Entity::find().count(&database).await.unwrap(), 0);
+}
+
+#[tokio::test]
 async fn stuck_save_recovery_is_audited_and_never_starts_a_new_execution() {
     let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
     let machine_port = Arc::new(RecoveryMachinePort {

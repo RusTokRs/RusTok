@@ -143,6 +143,10 @@ impl TranslationMachineService {
                 return Err(TranslationError::MachineOperationCancelled);
             }
             validate_operation_adapter(existing, self.machine_port.descriptor())?;
+            if existing.status == "saving" {
+                return self.resume_saving_operation(context, &input, tenant_id, existing.clone(), false)
+                    .await.map(Box::new).map(MachineProposalOutcome::Completed);
+            }
         }
 
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
@@ -184,8 +188,14 @@ impl TranslationMachineService {
         )
         .await?;
         validate_operation_replay(&operation, &context, &command_hash)?;
-        if !matches!(operation.status.as_str(), "completed" | "cancelled") {
-            validate_operation_adapter(&operation, self.machine_port.descriptor())?;
+        match operation.status.as_str() {
+            "completed" => return machine_proposal_record(operation)
+                .map(Box::new).map(MachineProposalOutcome::Completed),
+            "cancelled" => return Err(TranslationError::MachineOperationCancelled),
+            "saving" => return self.resume_saving_operation(context, &input, tenant_id, operation, false)
+                .await.map(Box::new).map(MachineProposalOutcome::Completed),
+            "registered" => validate_operation_adapter(&operation, self.machine_port.descriptor())?,
+            _ => return Err(TranslationError::WorkflowRevisionConflict),
         }
         if !created && operation.machine_request_digest != machine_request_digest {
             request = self
@@ -198,15 +208,6 @@ impl TranslationMachineService {
         if operation.machine_request_digest != machine_request_digest {
             return Err(TranslationError::IdempotencyConflict);
         }
-        if operation.status == "completed" {
-            return machine_proposal_record(operation)
-                .map(Box::new)
-                .map(MachineProposalOutcome::Completed);
-        }
-        if operation.status == "cancelled" {
-            return Err(TranslationError::MachineOperationCancelled);
-        }
-
         if created {
             let health = self.machine_port.health(context.clone()).await?;
             if health.state == MachineTranslationProviderState::Unavailable {
@@ -221,7 +222,11 @@ impl TranslationMachineService {
         }
         let current = find_operation(&self.database, tenant_id, operation.id).await?;
         match current.status.as_str() {
-            "registered" | "saving" => {}
+            "registered" => {}
+            "saving" => {
+                return self.resume_saving_operation(context, &input, tenant_id, current, false)
+                    .await.map(Box::new).map(MachineProposalOutcome::Completed);
+            }
             "completed" => {
                 return machine_proposal_record(current)
                     .map(Box::new)
@@ -410,9 +415,23 @@ impl TranslationMachineService {
         if operation.status != "saving" {
             return Err(TranslationError::MachineOperationTerminal(operation.status));
         }
-        validate_recovery_proposal_input(&operation, &input.proposal)?;
+        self.resume_saving_operation(context, &input.proposal, tenant_id, operation, true).await
+    }
+
+    /// The original actor's retry and explicit operator recovery both read the
+    /// already-completed provider result. Only explicit recovery may bypass
+    /// the current assignment; an ordinary retry retains normal write authority.
+    async fn resume_saving_operation(
+        &self,
+        context: PortContext,
+        input: &GenerateMachineProposalInput,
+        tenant_id: Uuid,
+        operation: machine_operation::Model,
+        explicit_recovery: bool,
+    ) -> TranslationResult<MachineProposalRecord> {
+        validate_recovery_proposal_input(&operation, input)?;
         let request = self
-            .rebuild_recovery_request(context.clone(), tenant_id, &operation, &input.proposal)
+            .rebuild_recovery_request(context.clone(), tenant_id, &operation, input)
             .await?;
         let execution_idempotency_key =
             child_idempotency_key(&operation.idempotency_key, "machine-port")?;
@@ -442,17 +461,16 @@ impl TranslationMachineService {
             &operation.idempotency_key,
             "save-proposal",
         )?);
-        let proposal = self
-            .workflow
-            .save_recovered_machine_proposal(
-                save_context,
-                SaveProposalInput {
-                    item_id: input.proposal.item_id,
-                    origin: ProposalOrigin::Ai,
-                    values,
-                },
-            )
-            .await?;
+        let proposal_input = SaveProposalInput {
+            item_id: input.item_id,
+            origin: ProposalOrigin::Ai,
+            values,
+        };
+        let proposal = if explicit_recovery {
+            self.workflow.save_recovered_machine_proposal(save_context, proposal_input).await?
+        } else {
+            self.workflow.save_machine_proposal(save_context, proposal_input).await?
+        };
         complete_operation(
             &self.database,
             tenant_id,
