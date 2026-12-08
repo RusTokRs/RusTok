@@ -189,3 +189,7 @@ pages-list-empty = No pages yet.
 pages-list-previous = Previous
 pages-list-next = Next
 pages-list-pagination = Result pages
+
+pages-symbolEditor-idRequired = Symbol ID cannot be empty
+pages-symbolEditor-idCharacters = Symbol ID must use ASCII letters, digits, hyphens, underscores, dots, or colons
+pages-symbolEditor-idTooLong = Symbol ID must not exceed 128 characters

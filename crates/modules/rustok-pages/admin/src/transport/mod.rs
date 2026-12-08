@@ -420,9 +420,18 @@ pub async fn save_site_symbol(
     locale: String,
     name: Option<String>,
     content_json: String,
+    expected_revision: Option<String>,
 ) -> Result<crate::model::SiteSymbolSummary, TransportError> {
-    graphql_adapter::save_site_symbol(token, tenant_slug, symbol_id, locale, name, content_json)
-        .await
+    graphql_adapter::save_site_symbol(
+        token,
+        tenant_slug,
+        symbol_id,
+        locale,
+        name,
+        content_json,
+        expected_revision,
+    )
+    .await
 }
 
 pub async fn delete_site_symbol(
@@ -430,8 +439,10 @@ pub async fn delete_site_symbol(
     tenant_slug: Option<String>,
     symbol_id: String,
     locale: String,
+    expected_revision: String,
 ) -> Result<bool, TransportError> {
-    graphql_adapter::delete_site_symbol(token, tenant_slug, symbol_id, locale).await
+    graphql_adapter::delete_site_symbol(token, tenant_slug, symbol_id, locale, expected_revision)
+        .await
 }
 
 pub async fn fetch_site_symbol_usage(

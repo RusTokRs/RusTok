@@ -124,6 +124,16 @@ publish must resolve non-default layouts for every page locale. The new database
 concurrency behavior has not yet been verified in this environment.
 See the [page layout decision](../../../../DECISIONS/2026-10-09-page-layouts-and-menu-page-links.md).
 Layout and site-symbol edits still require manual review and republication.
+Direct symbol writes compare the opaque `revision` returned by `siteSymbols`
+or `siteSymbol` for the exact tenant, locale and case-sensitive ID. Omit
+`expectedRevision` on `saveSiteSymbol` only for creation; edits and
+`deleteSiteSymbol` require the observed revision. A stale write reports
+`PAGE_SITE_SYMBOL_REVISION_CONFLICT` instead of overwriting or deleting the
+current definition. A null display name also removes the old name from the
+Fly definition. Pages checks the precondition and dependencies under the
+catalog writer lock; existing published artifacts and the page-body catalog
+revision contract are unchanged. This API cutover requires deploying the
+server and its admin client together.
 The Leptos Pages admin has a native GET report linked from each custom layout
 (`pageTemplatePublishedUsage`, `pages:manage`). It pages through currently
 assigned pages with a published landing in the exact requested locale and

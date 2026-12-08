@@ -52,13 +52,13 @@ const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUs
 const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { pageTemplates(locale: $locale) { key locale headerSymbolIds footerSymbolIds revision } }";
 #[cfg(feature = "ssr")]
 const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayout($id: UUID!, $locale: String!, $document: String!) { previewAssignedPageLayout(id: $id, locale: $locale, document: $document) }";
-const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt } }";
+const SITE_SYMBOLS_QUERY: &str = "query SiteSymbols($locale: String!) { siteSymbols(locale: $locale) { symbolId locale name contentJson createdAt updatedAt revision } }";
 const SITE_SYMBOL_USAGE_QUERY: &str = "query SiteSymbolUsage($symbolId: String!, $locale: String!) { siteSymbolUsage(symbolId: $symbolId, locale: $locale) }";
 const SITE_SYMBOL_USAGE_PAGES_QUERY: &str = "query SiteSymbolUsagePages($symbolId: String!, $locale: String!) { siteSymbolUsagePages(symbolId: $symbolId, locale: $locale) { id title } }";
 const SAVE_PAGE_TEMPLATE_MUTATION: &str = "mutation SavePageTemplate($key: String!, $locale: String!, $headerSymbolIds: [String!]!, $footerSymbolIds: [String!]!, $expectedRevision: Long) { savePageTemplate(key: $key, locale: $locale, headerSymbolIds: $headerSymbolIds, footerSymbolIds: $footerSymbolIds, expectedRevision: $expectedRevision) { key locale headerSymbolIds footerSymbolIds revision } }";
 const DELETE_PAGE_TEMPLATE_MUTATION: &str = "mutation DeletePageTemplate($key: String!, $locale: String!, $expectedRevision: Long!) { deletePageTemplate(key: $key, locale: $locale, expectedRevision: $expectedRevision) }";
-const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt } }";
-const DELETE_SITE_SYMBOL_MUTATION: &str = "mutation DeleteSiteSymbol($symbolId: String!, $locale: String!) { deleteSiteSymbol(symbolId: $symbolId, locale: $locale) }";
+const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt revision } }";
+const DELETE_SITE_SYMBOL_MUTATION: &str = "mutation DeleteSiteSymbol($symbolId: String!, $locale: String!, $expectedRevision: String!) { deleteSiteSymbol(symbolId: $symbolId, locale: $locale, expectedRevision: $expectedRevision) }";
 const PUBLISH_IDEMPOTENCY_FORMAT: &str = "pages_admin_publish_v1";
 const ROLLBACK_IDEMPOTENCY_FORMAT: &str = "pages_admin_rollback_v1";
 
@@ -461,6 +461,8 @@ struct SaveSiteSymbolInputPayload {
     name: Option<String>,
     #[serde(rename = "contentJson")]
     content_json: String,
+    #[serde(rename = "expectedRevision")]
+    expected_revision: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -468,6 +470,8 @@ struct DeleteSiteSymbolVariables {
     #[serde(rename = "symbolId")]
     symbol_id: String,
     locale: String,
+    #[serde(rename = "expectedRevision")]
+    expected_revision: String,
 }
 
 async fn request<V, T>(
@@ -1272,6 +1276,7 @@ pub async fn save_site_symbol(
     locale: String,
     name: Option<String>,
     content_json: String,
+    expected_revision: Option<String>,
 ) -> Result<crate::model::SiteSymbolSummary, ApiError> {
     let response: SaveSiteSymbolResponse = request(
         SAVE_SITE_SYMBOL_MUTATION,
@@ -1281,6 +1286,7 @@ pub async fn save_site_symbol(
                 locale,
                 name,
                 content_json,
+                expected_revision,
             },
         },
         token,
@@ -1295,10 +1301,15 @@ pub async fn delete_site_symbol(
     tenant_slug: Option<String>,
     symbol_id: String,
     locale: String,
+    expected_revision: String,
 ) -> Result<bool, ApiError> {
     let response: DeleteSiteSymbolResponse = request(
         DELETE_SITE_SYMBOL_MUTATION,
-        DeleteSiteSymbolVariables { symbol_id, locale },
+        DeleteSiteSymbolVariables {
+            symbol_id,
+            locale,
+            expected_revision,
+        },
         token,
         tenant_slug,
     )

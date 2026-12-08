@@ -495,7 +495,10 @@ mod tests {
 
     #[test]
     fn symbol_id_and_content_validation() {
-        assert_eq!(validate_symbol_id("site-header").unwrap(), "site-header");
+        assert_eq!(
+            validate_symbol_id("Site.Header:main").unwrap(),
+            "Site.Header:main"
+        );
         assert_eq!(
             validate_symbol_id("").unwrap_err(),
             SymbolValidationError::EmptyId
@@ -686,16 +689,11 @@ pub fn validate_symbol_id(id: &str) -> Result<String, SymbolValidationError> {
     if trimmed.is_empty() {
         return Err(SymbolValidationError::EmptyId);
     }
-    if trimmed.len() > 64 {
+    if trimmed.len() > fly::MAXIMUM_IDENTIFIER_LENGTH {
         return Err(SymbolValidationError::IdTooLong);
     }
-    if !trimmed
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-    {
-        return Err(SymbolValidationError::InvalidCharacters);
-    }
-    Ok(trimmed.to_ascii_lowercase())
+    fly::validate_identifier(trimmed).map_err(|_| SymbolValidationError::InvalidCharacters)?;
+    Ok(trimmed.to_string())
 }
 
 pub fn validate_symbol_content_json(content: &str) -> Result<Value, SymbolValidationError> {
@@ -767,17 +765,11 @@ pub fn compute_symbol_usage(
     templates: &[crate::model::PageTemplateSummary],
     dependent_page_ids: Vec<String>,
 ) -> SiteSymbolUsageInfo {
-    let normalized_id = symbol_id.trim().to_ascii_lowercase();
     let mut dependent_templates: Vec<String> = templates
         .iter()
         .filter(|tpl| {
-            tpl.header_symbol_ids
-                .iter()
-                .any(|id| id.trim().eq_ignore_ascii_case(&normalized_id))
-                || tpl
-                    .footer_symbol_ids
-                    .iter()
-                    .any(|id| id.trim().eq_ignore_ascii_case(&normalized_id))
+            tpl.header_symbol_ids.iter().any(|id| id == symbol_id)
+                || tpl.footer_symbol_ids.iter().any(|id| id == symbol_id)
         })
         .map(|tpl| tpl.key.clone())
         .collect();
@@ -789,7 +781,7 @@ pub fn compute_symbol_usage(
     pages.dedup();
 
     SiteSymbolUsageInfo {
-        symbol_id: normalized_id,
+        symbol_id: symbol_id.to_owned(),
         dependent_templates,
         dependent_page_ids: pages,
     }

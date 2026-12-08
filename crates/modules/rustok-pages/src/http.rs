@@ -192,6 +192,11 @@ fn map_publication_error(error: PagesError) -> HttpError {
             "PAGE_STARTER_REVISION_CONFLICT",
             message,
         ),
+        PagesError::SiteSymbolRevisionConflict => HttpError::new(
+            StatusCode::CONFLICT,
+            crate::error::PAGE_SITE_SYMBOL_REVISION_CONFLICT,
+            message,
+        ),
         PagesError::PublishRuntimeReviewInvalid(_) => HttpError::new(
             StatusCode::BAD_REQUEST,
             PAGE_BUILDER_PUBLISH_RUNTIME_REVIEW_INVALID,

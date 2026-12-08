@@ -65,6 +65,7 @@ async fn save_validates_identifiers_and_symbol_descriptors() -> TestResult<()> {
                 tenant,
                 &actor,
                 SaveSiteSymbolInput {
+                    expected_revision: None,
                     symbol_id: "invalid/slash".into(),
                     locale: "en".into(),
                     name: Some("Bad ID".into()),
@@ -82,6 +83,7 @@ async fn save_validates_identifiers_and_symbol_descriptors() -> TestResult<()> {
                 tenant,
                 &actor,
                 SaveSiteSymbolInput {
+                    expected_revision: None,
                     symbol_id: "valid-header".into(),
                     locale: "en".into(),
                     name: Some("Bad Content".into()),
@@ -98,6 +100,7 @@ async fn save_validates_identifiers_and_symbol_descriptors() -> TestResult<()> {
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "site-header".into(),
                 locale: "en".into(),
                 name: Some("Site Header".into()),
@@ -125,6 +128,7 @@ async fn save_validates_identifiers_and_symbol_descriptors() -> TestResult<()> {
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: Some(saved.revision),
                 symbol_id: "site-header".into(),
                 locale: "en".into(),
                 name: Some("Updated Header".into()),
@@ -146,6 +150,22 @@ async fn save_validates_identifiers_and_symbol_descriptors() -> TestResult<()> {
         "Updated Navigation"
     );
 
+    let removed_name = service
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                symbol_id: updated.symbol_id,
+                locale: updated.locale,
+                name: None,
+                content: updated.content,
+                expected_revision: Some(updated.revision),
+            },
+        )
+        .await?;
+    assert_eq!(removed_name.name, None);
+    assert!(removed_name.content.get("name").is_none());
+
     Ok(())
 }
 
@@ -162,6 +182,7 @@ async fn tenant_and_locale_isolation() -> TestResult<()> {
             tenant1,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "main-nav".into(),
                 locale: "en".into(),
                 name: Some("Main Nav EN".into()),
@@ -175,6 +196,7 @@ async fn tenant_and_locale_isolation() -> TestResult<()> {
             tenant1,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "main-nav".into(),
                 locale: "ru".into(),
                 name: Some("Main Nav RU".into()),
@@ -211,11 +233,12 @@ async fn nested_symbol_dependencies_are_validated_and_protected_from_deletion() 
     let service = SiteSymbolService::new(db);
     let actor = SecurityContext::system();
 
-    service
+    let inner = service
         .save(
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "inner".into(),
                 locale: "en".into(),
                 name: None,
@@ -231,6 +254,7 @@ async fn nested_symbol_dependencies_are_validated_and_protected_from_deletion() 
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "outer".into(),
                 locale: "en".into(),
                 name: None,
@@ -250,7 +274,9 @@ async fn nested_symbol_dependencies_are_validated_and_protected_from_deletion() 
         )
         .await?;
 
-    let delete_error = service.delete(tenant, &actor, "inner", "en").await;
+    let delete_error = service
+        .delete(tenant, &actor, "inner", "en", &inner.revision)
+        .await;
     assert!(
         delete_error.is_err(),
         "a definition referenced by another symbol must not be deleted"
@@ -262,6 +288,7 @@ async fn nested_symbol_dependencies_are_validated_and_protected_from_deletion() 
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: Some(inner.revision),
                 symbol_id: "inner".into(),
                 locale: "en".into(),
                 name: None,
@@ -283,6 +310,7 @@ async fn nested_symbol_dependencies_are_validated_and_protected_from_deletion() 
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "dangling".into(),
                 locale: "en".into(),
                 name: None,
@@ -311,11 +339,12 @@ async fn delete_rejects_mismatched_stored_symbol_identity() -> TestResult<()> {
     let tenant = Uuid::new_v4();
     let service = SiteSymbolService::new(db.clone());
     let actor = SecurityContext::system();
-    service
+    let saved = service
         .save(
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "header".into(),
                 locale: "en".into(),
                 name: Some("Header".into()),
@@ -338,7 +367,7 @@ async fn delete_rejects_mismatched_stored_symbol_identity() -> TestResult<()> {
     active.update(&db).await?;
 
     let error = service
-        .delete(tenant, &actor, "header", "en")
+        .delete(tenant, &actor, "header", "en", &saved.revision)
         .await
         .expect_err("delete must not operate on a row whose content identity is corrupt");
     assert!(error.to_string().contains("identity mismatch"));
@@ -362,11 +391,12 @@ async fn deletion_reference_protection() -> TestResult<()> {
     let actor = SecurityContext::system();
 
     // 1. Create site symbol "site-footer"
-    symbol_service
+    let saved = symbol_service
         .save(
             tenant,
             &actor,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "site-footer".into(),
                 locale: "en".into(),
                 name: Some("Site Footer".into()),
@@ -390,7 +420,7 @@ async fn deletion_reference_protection() -> TestResult<()> {
 
     // Attempting to delete symbol while referenced by template fails
     let delete_err = symbol_service
-        .delete(tenant, &actor, "site-footer", "en")
+        .delete(tenant, &actor, "site-footer", "en", &saved.revision)
         .await;
     assert!(
         delete_err.is_err(),
@@ -433,7 +463,7 @@ async fn deletion_reference_protection() -> TestResult<()> {
 
     // Attempting to delete symbol while referenced by page body fails
     let delete_page_err = symbol_service
-        .delete(tenant, &actor, "site-footer", "en")
+        .delete(tenant, &actor, "site-footer", "en", &saved.revision)
         .await;
     assert!(
         delete_page_err.is_err(),
@@ -445,11 +475,59 @@ async fn deletion_reference_protection() -> TestResult<()> {
 
     // 4. Deleting now succeeds
     symbol_service
-        .delete(tenant, &actor, "site-footer", "en")
+        .delete(tenant, &actor, "site-footer", "en", &saved.revision)
         .await?;
 
     let remaining = symbol_service.list(tenant, &actor, "en").await?;
     assert!(remaining.is_empty());
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_catalog_editor_cannot_replace_or_delete_a_newer_definition() -> TestResult<()> {
+    let service = SiteSymbolService::new(fixture().await?);
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::system();
+    let input = |text, expected_revision| SaveSiteSymbolInput {
+        symbol_id: "Site.Header:main".into(),
+        locale: "en".into(),
+        name: None,
+        expected_revision,
+        content: json!({"components": [{"id": "copy", "type": "text", "content": text}]}),
+    };
+
+    let first = service.save(tenant, &actor, input("first", None)).await?;
+    let latest = service
+        .save(tenant, &actor, input("newer", Some(first.revision.clone())))
+        .await?;
+    assert_ne!(first.revision, latest.revision);
+    for expected in [None, Some(first.revision.clone())] {
+        assert!(matches!(
+            service.save(tenant, &actor, input("stale", expected)).await,
+            Err(rustok_pages::PagesError::SiteSymbolRevisionConflict)
+        ));
+    }
+    assert!(matches!(
+        service
+            .delete(tenant, &actor, &first.symbol_id, "en", &first.revision)
+            .await,
+        Err(rustok_pages::PagesError::SiteSymbolRevisionConflict)
+    ));
+    assert_eq!(
+        service.list(tenant, &actor, "en").await?,
+        vec![latest.clone()]
+    );
+
+    service
+        .delete(tenant, &actor, &latest.symbol_id, "en", &latest.revision)
+        .await?;
+    assert!(matches!(
+        service
+            .save(tenant, &actor, input("recreate", Some(latest.revision)))
+            .await,
+        Err(rustok_pages::PagesError::SiteSymbolRevisionConflict)
+    ));
+    assert!(service.list(tenant, &actor, "en").await?.is_empty());
     Ok(())
 }

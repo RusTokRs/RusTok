@@ -463,6 +463,75 @@ async fn a_service_token_never_owns_a_page_by_its_subject_id() -> TestResult<()>
 }
 
 #[tokio::test]
+async fn symbol_graphql_mutations_require_the_observed_revision() -> TestResult<()> {
+    const SAVE: &str = r#"mutation Save($input: SaveGqlSiteSymbolInput!) {
+        saveSiteSymbol(input: $input) { symbolId revision }
+    }"#;
+    const DELETE: &str = r#"mutation Delete($revision: String!) {
+        deleteSiteSymbol(symbolId: "Header.Main", locale: "en", expectedRevision: $revision)
+    }"#;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let manager = schema(
+        &db,
+        tenant_id,
+        None,
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let input = |text, revision| {
+        json!({"input": {
+            "symbolId": "Header.Main",
+            "locale": "en",
+            "contentJson": json!({"components": [{"id": "copy", "type": "text", "content": text}]}).to_string(),
+            "expectedRevision": revision,
+        }})
+    };
+    let created = execute(&manager, SAVE, input("one", Value::Null)).await?;
+    let revision = created["saveSiteSymbol"]["revision"].clone();
+    assert!(revision.is_string());
+    let saved = execute(&manager, SAVE, input("two", revision.clone())).await?;
+    assert_ne!(saved["saveSiteSymbol"]["revision"], revision);
+
+    for (query, variables) in [
+        (SAVE, input("duplicate", Value::Null)),
+        (SAVE, input("stale", revision.clone())),
+        (DELETE, json!({"revision": revision})),
+    ] {
+        let response = manager
+            .execute(GraphqlRequest::new(query).variables(Variables::from_json(variables)))
+            .await;
+        let error = response.errors.first().expect("stale write must fail");
+        assert_eq!(
+            error
+                .extensions
+                .as_ref()
+                .and_then(|extensions| extensions.get("code")),
+            Some(&async_graphql::Value::from(
+                "PAGE_SITE_SYMBOL_REVISION_CONFLICT"
+            ))
+        );
+    }
+    let current = execute(
+        &manager,
+        r#"{ siteSymbols(locale: "en") { symbolId revision } }"#,
+        json!({}),
+    )
+    .await?;
+    assert_eq!(current["siteSymbols"], json!([saved["saveSiteSymbol"]]));
+    assert_eq!(
+        execute(
+            &manager,
+            DELETE,
+            json!({"revision": saved["saveSiteSymbol"]["revision"]})
+        )
+        .await?,
+        json!({"deleteSiteSymbol": true})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn unsaved_layout_preview_renders_order_without_saving_or_crossing_locale() -> TestResult<()>
 {
     const PREVIEW: &str = r#"query DraftLayout($locale: String!) {
@@ -482,6 +551,7 @@ async fn unsaved_layout_preview_renders_order_without_saving_or_crossing_locale(
                 tenant_id,
                 &system,
                 SaveSiteSymbolInput {
+                    expected_revision: None,
                     symbol_id: id.into(),
                     locale: "en".into(),
                     name: None,
@@ -669,6 +739,7 @@ async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -
             tenant_id,
             &system,
             SaveSiteSymbolInput {
+                expected_revision: None,
                 symbol_id: "review-header".into(),
                 locale: "en".into(),
                 name: None,

@@ -27,6 +27,7 @@ struct SymbolCatalogScope {
 struct SymbolDeleteDialog {
     request_id: u64,
     symbol_id: String,
+    revision: String,
     scope: SymbolCatalogScope,
     // None means the lookup is still running; Err is never an empty dependency list.
     usage: Option<Result<core::SiteSymbolUsageInfo, String>>,
@@ -99,7 +100,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let symbol_id = RwSignal::new(String::new());
     let symbol_name = RwSignal::new(String::new());
     let symbol_content_json = RwSignal::new(core::default_symbol_content_json("Header"));
-    let symbol_is_editing = RwSignal::new(false);
+    let symbol_revision = RwSignal::new(None::<String>);
     let symbol_busy = RwSignal::new(false);
     let delete_dialog_target = RwSignal::new(None::<SymbolDeleteDialog>);
     let delete_request_id = RwSignal::new(0_u64);
@@ -217,8 +218,8 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         });
     };
 
-    let check_symbol_deletion = move |symbol_id: String| {
-        if delete_busy.get_untracked() {
+    let check_symbol_deletion = move |symbol_id: String, revision: String| {
+        if delete_busy.get_untracked() || editor_scope.get_untracked() != template_scope() {
             return;
         }
         delete_request_id.update(|id| *id = id.wrapping_add(1));
@@ -229,6 +230,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         delete_dialog_target.set(Some(SymbolDeleteDialog {
             request_id,
             symbol_id: symbol_id.clone(),
+            revision,
             scope: scope.clone(),
             usage: None,
         }));
@@ -266,7 +268,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     };
 
     let confirm_symbol_deletion = move |request_id: u64| {
-        if delete_busy.get_untracked() {
+        if delete_busy.get_untracked() || editor_scope.get_untracked() != template_scope() {
             return;
         }
         let Some(scope) = catalog_scope_now() else {
@@ -278,19 +280,24 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         else {
             return;
         };
+        let epoch = editor_epoch.get_untracked();
         delete_busy.set(true);
         spawn_local(async move {
             let SymbolDeleteDialog {
-                scope, symbol_id, ..
+                scope,
+                symbol_id,
+                revision,
+                ..
             } = dialog;
             let result = transport::delete_site_symbol(
                 scope.token.clone(),
                 scope.tenant.clone(),
                 symbol_id.clone(),
                 scope.locale.clone(),
+                revision,
             )
             .await;
-            if delete_busy.try_get_untracked().is_none() {
+            if editor_epoch.try_get_untracked() != Some(epoch) {
                 return;
             }
             if catalog_scope_now().as_ref() == Some(&scope) {
@@ -319,51 +326,28 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         });
     };
 
-    let templates_token = token;
-    let templates_tenant = tenant;
-    let templates_locale = selected_locale;
-    // Both catalogs are resolved by the request: a `LocalResource` is `pending()` under `ssr`, so
-    // the tabs it feeds would render their skeleton in every response.
+    // The result key contains no token (Resources may serialize their values during SSR).
+    let resource_scope = move || (template_scope(), refresh_generation.get());
     let templates_resource = Resource::new(
-        move || {
-            (
-                templates_token.get(),
-                templates_tenant.get(),
-                templates_locale.get(),
-                refresh_generation.get(),
-            )
-        },
-        move |(token, tenant, locale, generation)| async move {
+        move || (token.get(), resource_scope()),
+        move |(token, scope)| async move {
+            let (_, tenant, locale) = &scope.0;
             let result =
                 transport::fetch_page_templates(token, tenant.clone(), locale.clone()).await;
-            ((tenant, locale, generation), result)
+            (scope, result)
         },
     );
-
-    let symbols_token = token;
-    let symbols_tenant = tenant;
-    let symbols_locale = selected_locale;
     let symbols_resource = Resource::new(
-        move || {
-            (
-                symbols_token.get(),
-                symbols_tenant.get(),
-                symbols_locale.get(),
-                refresh_generation.get(),
-            )
-        },
-        move |(token, tenant, locale, generation)| async move {
+        move || (token.get(), resource_scope()),
+        move |(token, scope)| async move {
+            let (_, tenant, locale) = &scope.0;
             let result = transport::fetch_site_symbols(token, tenant.clone(), locale.clone()).await;
-            ((tenant, locale, generation), result)
+            (scope, result)
         },
     );
 
     let layout_catalog: Signal<LayoutSymbolCatalog> = Signal::derive(move || {
-        let scope = (
-            tenant.get(),
-            selected_locale.get(),
-            refresh_generation.get(),
-        );
+        let scope = resource_scope();
         symbols_resource
             .get()
             .filter(|(loaded, _)| *loaded == scope)
@@ -387,23 +371,28 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         template_is_editing.set(false);
     };
 
+    let reset_symbol_form = move || {
+        symbol_id.set(String::new());
+        symbol_name.set(String::new());
+        symbol_content_json.set(core::default_symbol_content_json("Header"));
+        symbol_revision.set(None);
+    };
+
     Effect::new(move |_| {
         let current = template_scope();
         if editor_scope.get_untracked() != current {
             editor_scope.set(current);
             editor_epoch.update(|value| *value = value.wrapping_add(1));
             reset_template_form();
+            reset_symbol_form();
             template_busy.set(false);
+            symbol_busy.set(false);
+            delete_busy.set(false);
+            delete_dialog_target.set(None);
+            usage_report.set(None);
             feedback.set(None);
         }
     });
-
-    let reset_symbol_form = move || {
-        symbol_id.set(String::new());
-        symbol_name.set(String::new());
-        symbol_content_json.set(core::default_symbol_content_json("Header"));
-        symbol_is_editing.set(false);
-    };
 
     let save_template_action = move |event: SubmitEvent| {
         event.prevent_default();
@@ -490,36 +479,36 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         });
     };
 
+    let symbol_ui_locale = StoredValue::new(ui_locale.clone());
     let save_symbol_action = move |event: SubmitEvent| {
         event.prevent_default();
-        if symbol_busy.get_untracked() {
+        if symbol_busy.get_untracked() || editor_scope.get_untracked() != template_scope() {
             return;
         }
 
         let raw_id = symbol_id.get_untracked();
         let validated_id = match core::validate_symbol_id(&raw_id) {
             Ok(id) => id,
-            Err(SymbolValidationError::EmptyId) => {
-                feedback.set(Some((true, "Symbol ID cannot be empty".to_string())));
-                return;
-            }
-            Err(SymbolValidationError::InvalidCharacters) => {
-                feedback.set(Some((
-                    true,
-                    "Symbol ID must contain only alphanumeric characters, dashes, and underscores"
-                        .to_string(),
-                )));
-                return;
-            }
-            Err(SymbolValidationError::IdTooLong) => {
-                feedback.set(Some((
-                    true,
-                    "Symbol ID must not exceed 64 characters".to_string(),
-                )));
-                return;
-            }
-            Err(_) => {
-                feedback.set(Some((true, "Invalid symbol ID".to_string())));
+            Err(error) => {
+                let message = match error {
+                    SymbolValidationError::EmptyId => t(
+                        symbol_ui_locale.get_value().as_deref(),
+                        "pages.symbolEditor.idRequired",
+                        "Symbol ID cannot be empty",
+                    ),
+                    SymbolValidationError::InvalidCharacters => t(
+                        symbol_ui_locale.get_value().as_deref(),
+                        "pages.symbolEditor.idCharacters",
+                        "Symbol ID must use ASCII letters, digits, hyphens, underscores, dots, or colons",
+                    ),
+                    SymbolValidationError::IdTooLong => t(
+                        symbol_ui_locale.get_value().as_deref(),
+                        "pages.symbolEditor.idTooLong",
+                        "Symbol ID must not exceed 128 characters",
+                    ),
+                    _ => "Invalid symbol ID".to_string(),
+                };
+                feedback.set(Some((true, message)));
                 return;
             }
         };
@@ -545,6 +534,8 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
             return;
         };
 
+        let epoch = editor_epoch.get_untracked();
+        let revision = symbol_revision.get_untracked();
         symbol_busy.set(true);
         feedback.set(None);
 
@@ -556,28 +547,31 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                 scope.locale.clone(),
                 name_val,
                 raw_json,
+                revision,
             )
             .await;
-            if symbol_busy.try_get_untracked().is_none() {
+            if editor_epoch.try_get_untracked() != Some(epoch) {
                 return;
             }
-            if catalog_scope_now().as_ref() == Some(&scope) {
-                match result {
-                    Ok(saved) => {
-                        feedback.set(Some((
-                            false,
-                            format!("Symbol `{}` saved successfully", saved.symbol_id),
-                        )));
-                        reset_symbol_form();
-                        refresh_generation.update(|g| *g = g.wrapping_add(1));
-                        load_symbol_usage(saved.symbol_id, scope);
-                    }
-                    Err(err) => {
-                        feedback.set(Some((true, format!("Failed to save symbol: {err}"))));
-                    }
+            symbol_busy.set(false);
+            if catalog_scope_now().as_ref() != Some(&scope) {
+                return;
+            }
+            match result {
+                Ok(saved) => {
+                    feedback.set(Some((
+                        false,
+                        format!("Symbol `{}` saved successfully", saved.symbol_id),
+                    )));
+                    reset_symbol_form();
+                    refresh_generation.update(|g| *g = g.wrapping_add(1));
+                    load_symbol_usage(saved.symbol_id, scope);
+                }
+                Err(err) => {
+                    feedback.set(Some((true, format!("Failed to save symbol: {err}"))));
+                    refresh_generation.update(|g| *g = g.wrapping_add(1));
                 }
             }
-            symbol_busy.set(false);
         });
     };
 
@@ -646,7 +640,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                         type="text"
                         class="w-20 rounded-lg border border-input bg-background px-2 py-1 text-sm text-center"
                         prop:value=move || selected_locale.get()
-                        prop:disabled=move || template_busy.get()
+                        prop:disabled=move || template_busy.get() || symbol_busy.get() || delete_busy.get()
                         on:change=move |event| {
                             let val = event_target_value(&event).trim().to_ascii_lowercase();
                             if !val.is_empty() {
@@ -672,7 +666,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                             }>
                                 {move || {
-                                    let scope = (tenant.get(), selected_locale.get(), refresh_generation.get());
+                                    let scope = resource_scope();
                                     templates_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
                                         .map(|(_, result)| match result {
                                         Ok(templates) if templates.is_empty() => view! {
@@ -943,7 +937,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                             }>
                                 {move || {
-                                    let scope = (tenant.get(), selected_locale.get(), refresh_generation.get());
+                                    let scope = resource_scope();
                                     symbols_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
                                         .map(|(_, result)| match result {
                                         Ok(symbols) if symbols.is_empty() => view! {
@@ -963,6 +957,10 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         let edit_id = symbol.symbol_id.clone();
                                                         let edit_name = symbol.name.clone().unwrap_or_default();
                                                         let edit_json = symbol.content_json.clone();
+                                                        let edit_revision = symbol.revision.clone();
+                                                        let delete_revision = symbol.revision.clone();
+                                                        let edit_scope = scope.clone();
+                                                        let delete_scope = scope.clone();
                                                         let delete_id = symbol.symbol_id.clone();
                                                         let usage_id = symbol.symbol_id.clone();
                                                         let usage_view = usage_view.clone();
@@ -971,8 +969,8 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         let used_in_templates: Vec<String> = current_templates
                                                             .iter()
                                                             .filter(|tpl| {
-                                                                tpl.header_symbol_ids.iter().any(|id| id.eq_ignore_ascii_case(&sym_id_check))
-                                                                    || tpl.footer_symbol_ids.iter().any(|id| id.eq_ignore_ascii_case(&sym_id_check))
+                                                                tpl.header_symbol_ids.iter().any(|id| id == &sym_id_check)
+                                                                    || tpl.footer_symbol_ids.iter().any(|id| id == &sym_id_check)
                                                             })
                                                             .map(|tpl| tpl.key.clone())
                                                             .collect();
@@ -1018,11 +1016,15 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                     <button
                                                                         type="button"
                                                                         class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                                                                        disabled=move || symbol_busy.get()
                                                                         on:click=move |_| {
+                                                                            if edit_scope != resource_scope() || symbol_busy.get_untracked() {
+                                                                                return;
+                                                                            }
                                                                             symbol_id.set(edit_id.clone());
                                                                             symbol_name.set(edit_name.clone());
                                                                             symbol_content_json.set(edit_json.clone());
-                                                                            symbol_is_editing.set(true);
+                                                                            symbol_revision.set(Some(edit_revision.clone()));
                                                                         }
                                                                     >
                                                                         "Edit"
@@ -1043,7 +1045,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                         type="button"
                                                                         class="rounded-lg border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
                                                                         disabled=move || delete_busy.get()
-                                                                        on:click=move |_| check_symbol_deletion(delete_id.clone())
+                                                                        on:click=move |_| {
+                                                                            if delete_scope == resource_scope() {
+                                                                                check_symbol_deletion(delete_id.clone(), delete_revision.clone());
+                                                                            }
+                                                                        }
                                                                     >
                                                                         "Delete"
                                                                     </button>
@@ -1067,7 +1073,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                         // Site Symbol Editor Card
                         <aside class="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm">
                             <h3 class="mb-3 font-semibold text-card-foreground">
-                                {move || if symbol_is_editing.get() { "Edit Site Symbol" } else { "Create Site Symbol" }}
+                                {move || if symbol_revision.with(|revision| revision.is_some()) { "Edit Site Symbol" } else { "Create Site Symbol" }}
                             </h3>
                             <form on:submit=save_symbol_action class="space-y-4">
                                 <div>
@@ -1079,7 +1085,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                         class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono"
                                         placeholder="e.g. site-header, footer-main"
                                         prop:value=move || symbol_id.get()
-                                        prop:disabled=move || symbol_is_editing.get() || symbol_busy.get()
+                                        prop:disabled=move || symbol_revision.with(|revision| revision.is_some()) || symbol_busy.get()
                                         on:input=move |event| symbol_id.set(event_target_value(&event))
                                         required
                                     />
@@ -1123,12 +1129,17 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                     >
                                         {move || if symbol_busy.get() { "Saving..." } else { "Save Symbol" }}
                                     </button>
-                                    {move || if symbol_is_editing.get() {
+                                    {move || if symbol_revision.with(|revision| revision.is_some()) {
                                         view! {
                                             <button
                                                 type="button"
                                                 class="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted"
-                                                on:click=move |_| reset_symbol_form()
+                                                disabled=move || symbol_busy.get()
+                                                on:click=move |_| {
+                                                    if !symbol_busy.get_untracked() {
+                                                        reset_symbol_form();
+                                                    }
+                                                }
                                             >
                                                 "Cancel"
                                             </button>
@@ -1148,7 +1159,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
             {move || {
                 let scope = catalog_scope();
                 delete_dialog_target.get().filter(|dialog| dialog.scope == scope).map(|dialog| {
-                    let SymbolDeleteDialog { request_id, symbol_id: sym_id, usage, .. } = dialog;
+                    let SymbolDeleteDialog { request_id, symbol_id: sym_id, revision, usage, .. } = dialog;
                     let retry_id = sym_id.clone();
                     let is_deleting = delete_busy.get();
 
@@ -1268,7 +1279,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                             <button
                                                 type="button"
                                                 class="rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted"
-                                                on:click=move |_| check_symbol_deletion(retry_id.clone())
+                                                on:click=move |_| check_symbol_deletion(retry_id.clone(), revision.clone())
                                             >
                                                 "Retry"
                                             </button>
@@ -1471,6 +1482,7 @@ mod tests {
         let mut dialog = SymbolDeleteDialog {
             request_id: 7,
             symbol_id: "site-header".into(),
+            revision: "observed".into(),
             scope: scope.clone(),
             usage: None,
         };

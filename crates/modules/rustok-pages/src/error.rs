@@ -35,6 +35,9 @@ pub enum PagesError {
     #[error("Starter revision conflict: reload before writing")]
     StarterRevisionConflict,
 
+    #[error("Site symbol already exists or changed; reload it before saving or deleting")]
+    SiteSymbolRevisionConflict,
+
     #[error("Cannot delete published page")]
     CannotDeletePublished,
 
@@ -100,6 +103,8 @@ pub const PAGE_BUILDER_PUBLISH_RUNTIME_REVIEW_INVALID: &str =
 pub const PAGE_BUILDER_PUBLISH_SANITIZE_FAILED: &str = "PAGE_BUILDER_PUBLISH_SANITIZE_FAILED";
 pub const PAGE_BUILDER_PUBLISH_RUNTIME_MATERIALIZATION_MISMATCH: &str =
     "PAGE_BUILDER_PUBLISH_RUNTIME_MATERIALIZATION_MISMATCH";
+pub const PAGE_SITE_SYMBOL_REVISION_CONFLICT: &str = "PAGE_SITE_SYMBOL_REVISION_CONFLICT";
+
 pub const PAGE_CREATE_IDEMPOTENCY_CONFLICT: &str = "PAGE_CREATE_IDEMPOTENCY_CONFLICT";
 pub const PAGE_CREATE_OPERATION_INTEGRITY: &str = "PAGE_CREATE_OPERATION_INTEGRITY";
 pub const PAGE_LIFECYCLE_IDEMPOTENCY_CONFLICT: &str = "PAGE_LIFECYCLE_IDEMPOTENCY_CONFLICT";
@@ -219,6 +224,11 @@ impl From<PagesError> for RichError {
             )
             .with_user_message("The starter changed. Reload before writing.")
             .with_error_code("PAGE_STARTER_REVISION_CONFLICT"),
+            PagesError::SiteSymbolRevisionConflict => RichError::new(
+                ErrorKind::Conflict,
+                "Site symbol already exists or changed",
+            )
+            .with_error_code(PAGE_SITE_SYMBOL_REVISION_CONFLICT),
             PagesError::CannotDeletePublished => {
                 RichError::new(ErrorKind::BusinessLogic, "Cannot delete published page")
                     .with_user_message("Published pages cannot be deleted. Unpublish them first.")

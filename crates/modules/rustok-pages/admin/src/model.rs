@@ -322,6 +322,7 @@ pub struct SiteSymbolSummary {
     #[serde(rename = "symbolId")]
     pub symbol_id: String,
     pub locale: String,
+    pub revision: String,
     pub name: Option<String>,
     #[serde(rename = "contentJson")]
     pub content_json: String,

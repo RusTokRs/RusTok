@@ -102,7 +102,7 @@ Close the open implementation gap in `PageService::publish_reviewed`:
 ## Data, transaction, and concurrency boundary
 
 - **Transaction boundary:** Page publish, template save, and symbol save run in tenant-scoped database transactions.
-- **Revision CAS:** `page_templates` and `site_symbols` use monotonically increasing `revision: i64`. Publishing a page locks the page row, checks expected body revisions, and verifies the layout snapshot revision.
+- **Revision CAS:** `page_templates` uses monotonically increasing `revision: i64`. The catalog returns an opaque revision for a site symbol, derived from persisted identity and content. Creating cannot replace an existing ID; editing or deleting requires the observed symbol revision under the same locale writer lock used for page-body catalog changes. This write precondition is distinct from the whole-catalog snapshot used in page documents. Publishing a page locks the page row, checks expected body revisions, and verifies the layout snapshot revision.
 - **Destructive operations:** Deleting a `page_template` fails closed if active published pages reference it, unless an explicit re-assignment key is provided.
 
 ## Context dimensions

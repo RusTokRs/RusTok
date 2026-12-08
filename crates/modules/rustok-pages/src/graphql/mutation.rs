@@ -451,6 +451,7 @@ pub(crate) fn map_pages_error(error: PagesError) -> async_graphql::Error {
     let code = match &error {
         PagesError::VersionConflict { .. } => PAGE_METADATA_VERSION_CONFLICT,
         PagesError::PageNotFound(_) => "PAGE_NOT_FOUND",
+        PagesError::SiteSymbolRevisionConflict => crate::error::PAGE_SITE_SYMBOL_REVISION_CONFLICT,
         PagesError::DuplicateSlug { .. } => "DUPLICATE_SLUG",
         PagesError::Forbidden(_) => "PAGES_PERMISSION_DENIED",
         PagesError::FeatureDisabled { .. } => "FEATURE_DISABLED",

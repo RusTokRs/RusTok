@@ -15,6 +15,7 @@ pub struct GqlSiteSymbol {
     pub locale: String,
     pub name: Option<String>,
     pub content_json: String,
+    pub revision: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -22,6 +23,7 @@ pub struct GqlSiteSymbol {
 impl From<SiteSymbolRecord> for GqlSiteSymbol {
     fn from(value: SiteSymbolRecord) -> Self {
         Self {
+            revision: value.revision,
             symbol_id: value.symbol_id,
             locale: value.locale,
             name: value.name,
@@ -36,8 +38,11 @@ impl From<SiteSymbolRecord> for GqlSiteSymbol {
 pub struct SaveGqlSiteSymbolInput {
     pub symbol_id: String,
     pub locale: String,
+    /// Display name. Null clears any name embedded in the definition.
     pub name: Option<String>,
     pub content_json: String,
+    /// Omit to create; otherwise submit the last observed symbol revision.
+    pub expected_revision: Option<String>,
 }
 
 fn scope(
@@ -123,12 +128,13 @@ impl SiteSymbolMutation {
             locale: input.locale,
             name: input.name,
             content,
+            expected_revision: input.expected_revision,
         };
         SiteSymbolService::new(ctx.data::<DatabaseConnection>()?.clone())
             .save(tenant_id, &security, service_input)
             .await
             .map(Into::into)
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::map_pages_error)
     }
 
     async fn delete_site_symbol(
@@ -136,14 +142,21 @@ impl SiteSymbolMutation {
         ctx: &Context<'_>,
         symbol_id: String,
         locale: String,
+        expected_revision: String,
         tenant_id: Option<Uuid>,
     ) -> Result<bool> {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
         SiteSymbolService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .delete(tenant_id, &security, &symbol_id, &locale)
+            .delete(
+                tenant_id,
+                &security,
+                &symbol_id,
+                &locale,
+                &expected_revision,
+            )
             .await
             .map(|()| true)
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::map_pages_error)
     }
 }

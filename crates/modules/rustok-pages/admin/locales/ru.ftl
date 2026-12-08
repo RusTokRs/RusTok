@@ -185,3 +185,7 @@ pages-list-empty = Страниц пока нет.
 pages-list-previous = Назад
 pages-list-next = Далее
 pages-list-pagination = Страницы результатов
+
+pages-symbolEditor-idRequired = Укажите идентификатор символа
+pages-symbolEditor-idCharacters = Используйте латинские буквы, цифры, дефис, подчёркивание, точку или двоеточие
+pages-symbolEditor-idTooLong = Идентификатор не должен быть длиннее 128 символов

@@ -6,10 +6,12 @@ use chrono::Utc;
 use rustok_api::{Action, Resource, TenantLocale};
 use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,
+    DbBackend, EntityTrait, IsolationLevel, QueryFilter, QueryOrder, SqliteTransactionMode,
+    TransactionOptions, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -22,6 +24,7 @@ pub struct SiteSymbolRecord {
     pub locale: String,
     pub name: Option<String>,
     pub content: serde_json::Value,
+    pub revision: String,
     pub created_at: chrono::DateTime<Utc>,
     pub updated_at: chrono::DateTime<Utc>,
 }
@@ -38,7 +41,9 @@ impl TryFrom<site_symbol::Model> for SiteSymbolRecord {
                 row.symbol_id
             )));
         }
+        let revision = symbol_revision(&row)?;
         Ok(Self {
+            revision,
             symbol_id: row.symbol_id,
             locale: row.locale,
             name: row.name,
@@ -55,6 +60,8 @@ pub struct SaveSiteSymbolInput {
     pub locale: String,
     pub name: Option<String>,
     pub content: serde_json::Value,
+    /// None means create only. Updates require the revision returned by a catalog read.
+    pub expected_revision: Option<String>,
 }
 
 #[derive(Clone)]
@@ -105,7 +112,7 @@ impl SiteSymbolService {
             .transpose()
     }
 
-    /// Create or update a site symbol. Content is validated as a well-formed Fly `SymbolDescriptor`.
+    /// Create or update a site symbol under the same locale writer lock as page saves.
     pub async fn save(
         &self,
         tenant_id: Uuid,
@@ -124,10 +131,12 @@ impl SiteSymbolService {
             );
             if let Some(name) = &input.name {
                 obj.insert("name".to_string(), serde_json::Value::String(name.clone()));
+            } else {
+                obj.remove("name");
             }
         }
 
-        let descriptor = fly::SymbolDescriptor::from_value(&content).ok_or_else(|| {
+        fly::SymbolDescriptor::from_value(&content).ok_or_else(|| {
             PagesError::validation(
                 "Site symbol content must be a valid symbol descriptor with non-empty id",
             )
@@ -142,11 +151,8 @@ impl SiteSymbolService {
             )));
         }
 
-        let name = input.name.or(descriptor.name);
-        let now = Utc::now();
-
-        let tx = self.db.begin().await?;
-        crate::services::page::lock_site_symbol_catalog_in_tx(&tx, tenant_id, &locale).await?;
+        let name = input.name;
+        let tx = self.begin_write(tenant_id, &locale).await?;
 
         let existing_rows = site_symbol::Entity::find()
             .filter(site_symbol::Column::TenantId.eq(tenant_id))
@@ -154,6 +160,9 @@ impl SiteSymbolService {
             .order_by_asc(site_symbol::Column::SymbolId)
             .all(&tx)
             .await?;
+        let existing = existing_rows.iter().find(|row| row.symbol_id == symbol_id);
+        require_current_revision(existing, input.expected_revision.as_deref())?;
+
         let mut candidate_catalog = Vec::with_capacity(existing_rows.len() + 1);
         let mut replacing_existing = false;
         for row in &existing_rows {
@@ -177,11 +186,8 @@ impl SiteSymbolService {
         }
         validate_symbol_catalog(candidate_catalog)?;
 
-        let existing = existing_rows
-            .into_iter()
-            .find(|row| row.symbol_id == symbol_id);
-
-        let record = match existing {
+        let now = Utc::now();
+        let record = match existing.cloned() {
             Some(row) => {
                 let mut active: site_symbol::ActiveModel = row.into();
                 active.name = Set(name.clone());
@@ -217,22 +223,13 @@ impl SiteSymbolService {
         security: &SecurityContext,
         symbol_id: &str,
         locale: &str,
+        expected_revision: &str,
     ) -> PagesResult<()> {
         require_all(security, Action::Manage)?;
         let locale = normalize_locale(locale)?;
         let symbol_id = normalize_id(symbol_id)?;
 
-        let tx = self.db.begin().await?;
-        crate::services::page::lock_site_symbol_catalog_in_tx(&tx, tenant_id, &locale).await?;
-
-        let existing =
-            site_symbol::Entity::find_by_id((tenant_id, locale.clone(), symbol_id.clone()))
-                .one(&tx)
-                .await?;
-        if existing.is_none() {
-            tx.rollback().await?;
-            return Err(PagesError::validation("Site symbol not found"));
-        }
+        let tx = self.begin_write(tenant_id, &locale).await?;
 
         let catalog_rows = site_symbol::Entity::find()
             .filter(site_symbol::Column::TenantId.eq(tenant_id))
@@ -269,6 +266,11 @@ impl SiteSymbolService {
             }
         }
 
+        require_current_revision(
+            catalog_rows.iter().find(|row| row.symbol_id == symbol_id),
+            Some(expected_revision),
+        )?;
+
         let template_refs =
             crate::services::page::template_symbol_ids(&tx, tenant_id, &locale).await?;
         if template_refs.contains(&symbol_id) {
@@ -304,6 +306,56 @@ impl SiteSymbolService {
         tx.commit().await?;
         Ok(())
     }
+
+    async fn begin_write(&self, tenant_id: Uuid, locale: &str) -> PagesResult<DatabaseTransaction> {
+        let options = match self.db.get_database_backend() {
+            // Read the revision after any previous holder of the advisory lock has committed.
+            DbBackend::Postgres => TransactionOptions {
+                isolation_level: Some(IsolationLevel::ReadCommitted),
+                ..Default::default()
+            },
+            DbBackend::Sqlite => TransactionOptions {
+                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                ..Default::default()
+            },
+            _ => {
+                return Err(PagesError::validation(
+                    "Site symbol writes are not supported on this database",
+                ));
+            }
+        };
+        let tx = self.db.begin_with_options(options).await?;
+        crate::services::page::lock_site_symbol_catalog_in_tx(&tx, tenant_id, locale).await?;
+        Ok(tx)
+    }
+}
+
+fn symbol_revision(row: &site_symbol::Model) -> PagesResult<String> {
+    // Mint a token from persisted data, not from client JSON or a wall-clock comparison.
+    // Including creation identity also fences replacement of a deleted definition.
+    let bytes = serde_json::to_vec(&(
+        row.tenant_id,
+        &row.locale,
+        &row.symbol_id,
+        row.created_at.timestamp_micros(),
+        &row.name,
+        &row.content,
+    ))
+    .map_err(|error| {
+        PagesError::validation(format!("Unable to encode site symbol revision: {error}"))
+    })?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+
+fn require_current_revision(
+    row: Option<&site_symbol::Model>,
+    expected_revision: Option<&str>,
+) -> PagesResult<()> {
+    let current = row.map(symbol_revision).transpose()?;
+    if current.as_deref() != expected_revision {
+        return Err(PagesError::SiteSymbolRevisionConflict);
+    }
+    Ok(())
 }
 
 fn validate_symbol_catalog(symbols: Vec<serde_json::Value>) -> PagesResult<()> {
