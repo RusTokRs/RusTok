@@ -182,6 +182,11 @@ pub async fn run() -> Result<()> {
         keyring_path,
         digest,
     } = prepared;
+    let dev_jwt_activation = crate::services::dev_jwt_activation::DevJwtActivationConfig::from_env(
+        &keyring_path,
+        port,
+        production,
+    )?;
     validate_oauth_metadata_issuer(
         &auth_config,
         crate::routes::oauth_surface_enabled(rustok_settings.runtime.host_mode, &rustok_settings),
@@ -301,18 +306,19 @@ pub async fn run() -> Result<()> {
     // Bind the original validated host document before any consumer can
     // construct an HTTP surface using a different snapshot.
     runtime_ctx.bind_router_settings_snapshot(config.settings.clone())?;
-    runtime_ctx.shared_insert(
-        supervisor
-            .publisher
-            .lease_readiness()
-            .map_err(crate::auth::auth_err)?,
-    );
-    runtime_ctx.shared_insert(
-        supervisor
-            .fence
-            .operational_metrics(&supervisor.publisher)
-            .map_err(crate::auth::auth_err)?,
-    );
+    let view = supervisor
+        .publisher
+        .lease_readiness()
+        .map_err(crate::auth::auth_err)?;
+    let metrics = supervisor
+        .fence
+        .operational_metrics(&supervisor.publisher)
+        .map_err(crate::auth::auth_err)?;
+    if let Some(activation) = dev_jwt_activation {
+        runtime_ctx.shared_insert(activation.into_control(view.clone(), metrics.clone()));
+    }
+    runtime_ctx.shared_insert(view);
+    runtime_ctx.shared_insert(metrics);
 
     let result = with_runtime_shutdown(&runtime_ctx, async {
         let mut supervisor = Box::pin(supervisor.run(production));
@@ -1016,7 +1022,7 @@ async fn prepare_jwt_bootstrap(
     })
 }
 
-async fn read_jwt_keyring_file(path: &Path) -> Result<Vec<u8>> {
+pub(crate) async fn read_jwt_keyring_file(path: &Path) -> Result<Vec<u8>> {
     const MAX: usize = rustok_auth::MAX_JWT_KEYRING_DOCUMENT_BYTES;
     let metadata = tokio::fs::metadata(path)
         .await

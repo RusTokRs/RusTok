@@ -86,11 +86,62 @@ fn map_platform_settings_update_error(error: SettingsError) -> FieldError {
     }
 }
 
+fn admits_access_activation_origin(headers: &axum::http::HeaderMap) -> bool {
+    let single = |name, expected: &str| {
+        let mut values = headers.get_all(name).iter();
+        values.next().and_then(|value| value.to_str().ok()) == Some(expected)
+            && values.next().is_none()
+    };
+    if headers.contains_key("sec-fetch-site") {
+        return single("sec-fetch-site", "same-origin");
+    }
+    // The Next BFF issues this only after checking the browser's actual
+    // origin and does not forward the browser's Origin header upstream.
+    !headers.contains_key(axum::http::header::ORIGIN)
+        && single("x-rustok-admin-origin-verified", "1")
+}
+
 #[derive(Default)]
 pub struct SettingsMutation;
 
 #[Object]
 impl SettingsMutation {
+    /// Change the signer only through the explicitly enabled deployment operation.
+    async fn activate_dev_access_jwt(
+        &self,
+        ctx: &Context<'_>,
+        expected_generation: String,
+        kid: String,
+    ) -> Result<String> {
+        let authority = require_host_authority(ctx, HostAuthority::Manage)?;
+        if !ctx
+            .data_opt::<axum::http::HeaderMap>()
+            .is_some_and(admits_access_activation_origin)
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Same-origin admin request required",
+            ));
+        }
+        let selection = rustok_auth::AccessActivationSelection::parse(&expected_generation, kid)
+            .ok_or_else(|| {
+                <FieldError as GraphQLError>::bad_user_input("Invalid access key selection")
+            })?;
+        let runtime = ctx.data::<ServerRuntimeContext>()?;
+        let control = runtime
+            .shared_get::<rustok_auth::SharedAccessActivation>()
+            .ok_or_else(|| {
+                <FieldError as GraphQLError>::permission_denied(
+                    "Local JWT activation is not enabled",
+                )
+            })?;
+        Ok(control
+            .0
+            .activate(authority.actor_id(), selection)
+            .await
+            .as_str()
+            .to_owned())
+    }
+
     async fn update_iggy_connector_configuration(
         &self,
         ctx: &Context<'_>,
@@ -204,6 +255,30 @@ impl SettingsMutation {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jwt_activation_does_not_accept_cross_origin_or_ambiguous_browser_metadata() {
+        use axum::http::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        assert!(!super::admits_access_activation_origin(&headers));
+        headers.insert(
+            "x-rustok-admin-origin-verified",
+            HeaderValue::from_static("1"),
+        );
+        assert!(super::admits_access_activation_origin(&headers));
+        headers.insert(
+            "origin",
+            HeaderValue::from_static("https://external.example"),
+        );
+        assert!(!super::admits_access_activation_origin(&headers));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        assert!(!super::admits_access_activation_origin(&headers));
+        headers.remove("origin");
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(super::admits_access_activation_origin(&headers));
+        headers.append("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(!super::admits_access_activation_origin(&headers));
+    }
+
     use super::{
         FieldError, graphql_settings_internal_error, map_event_delivery_settings_error,
         map_iggy_settings_error, map_platform_settings_update_error,

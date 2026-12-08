@@ -7,6 +7,7 @@ const REVIEW = `
   query AccessSigningReview($generation: String!, $kid: String!) {
     accessJwtSigningStatus { ${ACCESS_FIELDS} }
     isolatedAccessJwtPromotionReady(expectedGeneration: $generation, kid: $kid)
+    devAccessJwtActivationAvailable(expectedGeneration: $generation, kid: $kid)
   }
 `;
 
@@ -18,6 +19,7 @@ export type AccessSigningReview = {
     signer: (Key & { verificationOnly: Key[] }) | null;
   } | null;
   isolatedAccessJwtPromotionReady?: boolean;
+  devAccessJwtActivationAvailable?: boolean;
 };
 
 export function accessSigningReview(session: OAuthAppSession, selection?: AccessSigningSelection) {
@@ -46,4 +48,24 @@ export function reviewedArguments(review: AccessSigningReview, selection: Access
     return null;
   }
   return `--expected-generation=${selection.generation} --kid=${selection.kid}`;
+}
+
+const ACTIVATE = `
+  mutation ActivateDevAccessJwt($generation: String!, $kid: String!) {
+    activateDevAccessJwt(expectedGeneration: $generation, kid: $kid)
+  }
+`;
+
+export async function activateAccessSigning(
+  session: OAuthAppSession,
+  selection: AccessSigningSelection
+) {
+  const response = await graphqlRequest<AccessSigningSelection, { activateDevAccessJwt: string }>(
+    ACTIVATE,
+    selection,
+    undefined,
+    session.tenantSlug,
+    { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
+  );
+  return response.activateDevAccessJwt;
 }

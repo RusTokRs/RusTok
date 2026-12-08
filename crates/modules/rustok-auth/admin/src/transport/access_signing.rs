@@ -55,6 +55,8 @@ pub struct AccessSigningReview {
     pub access_jwt_signing_status: Option<AccessSigningStatus>,
     #[serde(default)]
     pub isolated_access_jwt_promotion_ready: bool,
+    #[serde(default)]
+    pub dev_access_jwt_activation_available: bool,
 }
 
 impl AccessSigningReview {
@@ -83,7 +85,7 @@ pub async fn review_access_signing(
     #[cfg(all(target_arch = "wasm32", feature = "csr", not(feature = "hydrate")))]
     {
         const STATUS: &str = "query AccessSigningStatus { accessJwtSigningStatus { generation signer { kid algorithm verificationOnly { kid algorithm } } } }";
-        const REVIEW: &str = "query AccessSigningReview($generation: String!, $kid: String!) { accessJwtSigningStatus { generation signer { kid algorithm verificationOnly { kid algorithm } } } isolatedAccessJwtPromotionReady(expectedGeneration: $generation, kid: $kid) }";
+        const REVIEW: &str = "query AccessSigningReview($generation: String!, $kid: String!) { accessJwtSigningStatus { generation signer { kid algorithm verificationOnly { kid algorithm } } } isolatedAccessJwtPromotionReady(expectedGeneration: $generation, kid: $kid) devAccessJwtActivationAvailable(expectedGeneration: $generation, kid: $kid) }";
         let result = if let Some(selection) = selection {
             super::request(REVIEW, selection, _token, _tenant).await
         } else {
@@ -118,7 +120,7 @@ async fn access_signing_review_native(
         .shared_get::<rustok_auth::JwtLeaseReadiness>()
         .ok_or_else(unavailable)?;
 
-    let ready = if let Some(selection) = selection {
+    let (ready, can_activate) = if let Some(selection) = selection {
         if selection.command_arguments().is_none() {
             return Err(ServerFnError::new("Invalid access key selection"));
         }
@@ -126,12 +128,24 @@ async fn access_signing_review_native(
         let observer = runtime
             .shared_get::<rustok_auth::JwtOperationalMetrics>()
             .ok_or_else(unavailable)?;
-        observer
+        let ready = observer
             .isolated_access_promotion_ready(generation, &selection.kid)
             .await
-            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?;
+        let mut can_activate = false;
+        if ready && authority.allows(HostAuthority::Manage) {
+            if let Some(control) = runtime.shared_get::<rustok_auth::SharedAccessActivation>() {
+                let selection = rustok_auth::AccessActivationSelection::parse(
+                    &selection.generation,
+                    selection.kid,
+                )
+                .ok_or_else(unavailable)?;
+                can_activate = control.0.prepared_for(&selection).await;
+            }
+        }
+        (ready, can_activate)
     } else {
-        false
+        (false, false)
     };
     // Read after any async preflight. The client also checks that the
     // observed generation still matches the selection.
@@ -155,7 +169,63 @@ async fn access_signing_review_native(
             }),
         }),
         isolated_access_jwt_promotion_ready: ready,
+        dev_access_jwt_activation_available: can_activate,
     }))
+}
+
+pub async fn activate_access_signing(
+    selection: AccessSigningSelection,
+    _token: Option<String>,
+    _tenant: Option<String>,
+) -> String {
+    #[cfg(all(target_arch = "wasm32", feature = "csr", not(feature = "hydrate")))]
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Response {
+            activate_dev_access_jwt: String,
+        }
+        const MUTATION: &str = "mutation ActivateDevAccessJwt($generation: String!, $kid: String!) { activateDevAccessJwt(expectedGeneration: $generation, kid: $kid) }";
+        super::request::<_, Response>(MUTATION, selection, _token, _tenant)
+            .await
+            .map(|r| r.activate_dev_access_jwt)
+            .unwrap_or_else(|_| "unconfirmed".into())
+    }
+    #[cfg(not(all(target_arch = "wasm32", feature = "csr", not(feature = "hydrate"))))]
+    {
+        activate_access_signing_native(selection)
+            .await
+            .unwrap_or_else(|_| "unconfirmed".into())
+    }
+}
+
+#[leptos::prelude::server(prefix = "/api/fn", endpoint = "auth/activate-dev-access-signing")]
+async fn activate_access_signing_native(
+    selection: AccessSigningSelection,
+) -> Result<String, leptos::prelude::ServerFnError> {
+    use leptos::prelude::{ServerFnError, use_context};
+    use rustok_api::{HostAuthority, HostAuthorityContext, HostRuntimeContext};
+
+    let denied = || ServerFnError::new("Same-origin host operator request required");
+    let authority = leptos_axum::extract::<HostAuthorityContext>()
+        .await
+        .map_err(|_| denied())?;
+    if !authority.allows(HostAuthority::Manage) {
+        return Err(denied());
+    }
+    rustok_auth_ui::ui::leptos::ssr::require_same_origin_rpc().await?;
+    let selection =
+        rustok_auth::AccessActivationSelection::parse(&selection.generation, selection.kid)
+            .ok_or_else(|| ServerFnError::new("Invalid access key selection"))?;
+    let control = use_context::<HostRuntimeContext>()
+        .and_then(|runtime| runtime.shared_get::<rustok_auth::SharedAccessActivation>())
+        .ok_or_else(|| ServerFnError::new("Local JWT activation is not enabled"))?;
+    Ok(control
+        .0
+        .activate(authority.actor_id(), selection)
+        .await
+        .as_str()
+        .to_owned())
 }
 
 #[cfg(test)]
@@ -181,6 +251,7 @@ mod tests {
                 }),
             }),
             isolated_access_jwt_promotion_ready: false,
+            dev_access_jwt_activation_available: false,
         };
         assert_eq!(review.reviewed_arguments(&selection), None);
         review.isolated_access_jwt_promotion_ready = true;

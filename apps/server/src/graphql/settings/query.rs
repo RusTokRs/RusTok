@@ -86,6 +86,28 @@ impl SettingsQuery {
             })
     }
 
+    /// Optional write surface for the isolated development deployment only.
+    async fn dev_access_jwt_activation_available(
+        &self,
+        ctx: &Context<'_>,
+        expected_generation: String,
+        kid: String,
+    ) -> Result<bool> {
+        if require_host_authority(ctx, HostAuthority::Manage).is_err() {
+            return Ok(false);
+        }
+        let Some(selection) =
+            rustok_auth::AccessActivationSelection::parse(&expected_generation, kid)
+        else {
+            return Ok(false);
+        };
+        let runtime = ctx.data::<ServerRuntimeContext>()?;
+        let Some(control) = runtime.shared_get::<rustok_auth::SharedAccessActivation>() else {
+            return Ok(false);
+        };
+        Ok(control.0.prepared_for(&selection).await)
+    }
+
     async fn iggy_connector_configuration(
         &self,
         ctx: &Context<'_>,

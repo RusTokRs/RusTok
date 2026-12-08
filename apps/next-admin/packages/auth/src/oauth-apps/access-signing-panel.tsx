@@ -5,12 +5,13 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { Button } from '@/shared/ui/shadcn/button';
 import {
   accessSigningReview,
+  activateAccessSigning,
   reviewedArguments,
   type AccessSigningReview
 } from './access-signing';
 import type { OAuthAppSession } from './api';
 
-type Check = { kind: 'busy' } | { kind: 'done'; args: string | null };
+type Check = { kind: 'busy' } | { kind: 'done'; args: string | null; canActivate: boolean };
 
 export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
   const t = useTranslations('signing');
@@ -19,12 +20,16 @@ export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
   const [status, setStatus] = useState<AccessSigningReview['accessJwtSigningStatus']>(null);
   const [selected, setSelected] = useState('');
   const [check, setCheck] = useState<Check | null>(null);
+  const [activation, setActivation] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
   useEffect(() => {
     const attempt = ++current.current;
     setStatus(null);
     setCheck(null);
     setSelected('');
+    setActivation(null);
+    inFlight.current = false;
     void accessSigningReview(session).then(
       (response) => {
         if (attempt === current.current) setStatus(response.accessJwtSigningStatus);
@@ -48,10 +53,27 @@ export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
     try {
       const review = await accessSigningReview(session, selection);
       if (attempt === current.current) {
-        setCheck({ kind: 'done', args: reviewedArguments(review, selection) });
+        setCheck({ kind: 'done', args: reviewedArguments(review, selection), canActivate: review.devAccessJwtActivationAvailable === true });
       }
     } catch {
-      if (attempt === current.current) setCheck({ kind: 'done', args: null });
+      if (attempt === current.current) setCheck({ kind: 'done', args: null, canActivate: false });
+    }
+  };
+
+  const activateSelected = async () => {
+    if (inFlight.current || !selected || check?.kind !== 'done' || !check.args || !check.canActivate) return;
+    inFlight.current = true;
+    const attempt = ++current.current;
+    setActivation('waiting');
+    let outcome = 'unconfirmed';
+    try {
+      outcome = await activateAccessSigning(session, { generation, kid: selected });
+    } catch {
+      // Never replay a mutation with no exact receipt.
+    }
+    if (attempt === current.current) {
+      inFlight.current = false;
+      setActivation(outcome);
     }
   };
 
@@ -59,7 +81,7 @@ export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
     <section className='space-y-3 rounded-lg border p-4'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h3 className='font-semibold'>{t('title')}</h3>
-        <Button type='button' variant='outline' onClick={() => {
+        <Button type='button' variant='outline' disabled={activation === 'waiting'} onClick={() => {
           current.current += 1;
           setStatus(null);
           setCheck(null);
@@ -79,10 +101,12 @@ export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
                 {t('candidate')}
                 <select
                   className='mt-1 block w-full rounded-md border bg-background px-2 py-1'
+                  disabled={activation === 'waiting'}
                   value={selected}
                   onChange={(event) => {
                     current.current += 1;
                     setSelected(event.target.value);
+                    setActivation(null);
                     setCheck(null);
                   }}
                 >
@@ -92,7 +116,7 @@ export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
                   ))}
                 </select>
               </label>
-              <Button type='button' disabled={!selected || check?.kind === 'busy'} onClick={checkSelected}>
+              <Button type='button' disabled={!selected || check?.kind === 'busy' || activation === 'waiting'} onClick={checkSelected}>
                 {t('check')}
               </Button>
               {check?.kind === 'busy' ? <p role='status'>{t('checking')}</p> : null}
@@ -101,6 +125,18 @@ export function AccessSigningPanel({ session }: { session: OAuthAppSession }) {
                   <div>
                     <p className='text-sm'>{t('arguments')}</p>
                     <code className='break-all'>{check.args}</code>
+                    {check.canActivate ? (
+                      <div>
+                        <Button type='button' disabled={activation !== null} onClick={activateSelected}>
+                          {t('activate')}
+                        </Button>
+                        {activation ? <p role='status'>{t(
+                          activation === 'waiting' ? 'activating' :
+                          activation === 'locally_active' ? 'activated' :
+                          activation === 'not_started' ? 'notStarted' : 'unknown'
+                        )}</p> : null}
+                      </div>
+                    ) : null}
                   </div>
                 ) : <p role='status'>{t('notReady')}</p>
               ) : null}

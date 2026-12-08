@@ -2200,6 +2200,12 @@ export type AppMessageKey =
   | 'security.subtitle'
   | 'security-title'
   | 'security.title'
+  | 'signing-activate'
+  | 'signing.activate'
+  | 'signing-activated'
+  | 'signing.activated'
+  | 'signing-activating'
+  | 'signing.activating'
   | 'signing-active'
   | 'signing.active'
   | 'signing-arguments'
@@ -2218,12 +2224,16 @@ export type AppMessageKey =
   | 'signing.noKeys'
   | 'signing-notReady'
   | 'signing.notReady'
+  | 'signing-notStarted'
+  | 'signing.notStarted'
   | 'signing-refresh'
   | 'signing.refresh'
   | 'signing-title'
   | 'signing.title'
   | 'signing-unavailable'
   | 'signing.unavailable'
+  | 'signing-unknown'
+  | 'signing.unknown'
   | 'translation-action-activateGlossary'
   | 'translation.action.activateGlossary'
   | 'translation-action-addItem'
@@ -5138,6 +5148,12 @@ export interface AppMessageArgs {
   'security.subtitle'?: Record<string, never>;
   'security-title'?: Record<string, never>;
   'security.title'?: Record<string, never>;
+  'signing-activate'?: Record<string, never>;
+  'signing.activate'?: Record<string, never>;
+  'signing-activated'?: Record<string, never>;
+  'signing.activated'?: Record<string, never>;
+  'signing-activating'?: Record<string, never>;
+  'signing.activating'?: Record<string, never>;
   'signing-active'?: Record<string, never>;
   'signing.active'?: Record<string, never>;
   'signing-arguments'?: Record<string, never>;
@@ -5156,12 +5172,16 @@ export interface AppMessageArgs {
   'signing.noKeys'?: Record<string, never>;
   'signing-notReady'?: Record<string, never>;
   'signing.notReady'?: Record<string, never>;
+  'signing-notStarted'?: Record<string, never>;
+  'signing.notStarted'?: Record<string, never>;
   'signing-refresh'?: Record<string, never>;
   'signing.refresh'?: Record<string, never>;
   'signing-title'?: Record<string, never>;
   'signing.title'?: Record<string, never>;
   'signing-unavailable'?: Record<string, never>;
   'signing.unavailable'?: Record<string, never>;
+  'signing-unknown'?: Record<string, never>;
+  'signing.unknown'?: Record<string, never>;
   'translation-action-activateGlossary'?: Record<string, never>;
   'translation.action.activateGlossary'?: Record<string, never>;
   'translation-action-addItem'?: Record<string, never>;
@@ -8077,6 +8097,12 @@ export interface AppMessages {
   'security.subtitle': Record<string, never>;
   'security-title': Record<string, never>;
   'security.title': Record<string, never>;
+  'signing-activate': Record<string, never>;
+  'signing.activate': Record<string, never>;
+  'signing-activated': Record<string, never>;
+  'signing.activated': Record<string, never>;
+  'signing-activating': Record<string, never>;
+  'signing.activating': Record<string, never>;
   'signing-active': Record<string, never>;
   'signing.active': Record<string, never>;
   'signing-arguments': Record<string, never>;
@@ -8095,12 +8121,16 @@ export interface AppMessages {
   'signing.noKeys': Record<string, never>;
   'signing-notReady': Record<string, never>;
   'signing.notReady': Record<string, never>;
+  'signing-notStarted': Record<string, never>;
+  'signing.notStarted': Record<string, never>;
   'signing-refresh': Record<string, never>;
   'signing.refresh': Record<string, never>;
   'signing-title': Record<string, never>;
   'signing.title': Record<string, never>;
   'signing-unavailable': Record<string, never>;
   'signing.unavailable': Record<string, never>;
+  'signing-unknown': Record<string, never>;
+  'signing.unknown': Record<string, never>;
   'translation-action-activateGlossary': Record<string, never>;
   'translation.action.activateGlossary': Record<string, never>;
   'translation-action-addItem': Record<string, never>;

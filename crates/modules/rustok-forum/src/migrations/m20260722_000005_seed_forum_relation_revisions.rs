@@ -31,7 +31,7 @@ impl MigrationTrait for Migration {
 
 async fn ensure_no_quote_content_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let backend = manager.get_database_backend();
-    let row = manager.get_connection().query_one(Statement::from_string(
+    let row = manager.get_connection().query_one_raw(Statement::from_string(
         backend,
         "SELECT COUNT(*) AS snapshot_count FROM forum_quote_content_snapshots",
     )).await?;

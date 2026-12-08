@@ -9,8 +9,7 @@ infrastructure, shell composition and route-level admission.
 On **App Connections**, the host-only signing panel shows the observed access
 signer and lets an operator check one verification key. The server must
 confirm readiness for the same generation and key before the panel displays
-arguments for the local Auth activation command. The admin does not publish a
-key, accept host credentials, or infer success from a passing preflight. It
+arguments for the local Auth activation command. Only on an explicitly enabled isolated dev host can a host manager request activation. It never accepts host credentials or infers success from preflight. It
 uses the signed dashboard session's existing GraphQL gateway and the operator
 authority supplied by trusted ingress.
 

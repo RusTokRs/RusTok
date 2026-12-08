@@ -617,6 +617,35 @@ python3 scripts/dev/activate-jwt-access-key.py observe \
 This does not activate a production cluster, expose private material to the
 browser, or create a tenant mutator.
 
+### Optional activation button on the isolated development host
+
+The CLI remains the publication boundary. With no opt-in, both admin clients
+keep the read-only review and show the CLI arguments. To enable the button on
+a non-production Unix development host, set `RUSTOK_DEV_JWT_ACTIVATION_DIR`
+to a trusted, absolute deployment directory containing:
+
+- the repository's `activate-jwt-access-key.py`;
+- `jwt-next.json`, the prepared, separate next-generation document;
+- `host-read-token`, a private file registering a distinct read-only operator
+  credential on the same host for the CLI's direct loopback observation.
+
+The same server must be reachable on its configured port at IPv4 loopback.
+It must have Python 3.9+ and owner write access to the private active
+keyring's directory. The regular read-only container mount is intentionally
+not a writable deployment. The runtime binding and its environment must
+match the same server binary used for validation. Do not mount an executable
+script or directory controlled by an admin UI user. Production mode refuses
+this opt-in, including a release build enforcing the production security policy.
+
+Only host-manage authority can submit the same-origin operation. UIs send the
+expected generation and key ID, never paths, credentials, algorithms or file
+contents. The host checks the same single-replica preflight and invokes the
+existing CLI without a shell. Only a successful child exit followed by the
+exact leased signer observation receives a local success result. A cancelled
+or unconfirmed operation has no safe automatic retry; reload the observed
+generation before another explicit attempt. No production cluster activation
+is provided.
+
 ### Durable generation admission
 
 The Auth-owned fence migration inventory is shared by application schema

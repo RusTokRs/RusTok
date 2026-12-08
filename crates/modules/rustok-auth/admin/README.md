@@ -42,8 +42,7 @@ the signing generation and choose a verification key to check. Native calls
 use the host request authority and the Auth owner handles; headless calls use
 the same operator GraphQL observations. A tenant admin role alone does not
 grant access. A positive preflight shows only the exact generation and key
-arguments for the isolated development CLI. It does not publish a key or claim
-activation; refresh reads the serving replica again. No UI accepts or returns
+arguments for the isolated development CLI. Only on an explicitly enabled isolated dev host can a host manager request activation. Refresh reads the serving replica again. No UI accepts or returns
 PEM, deployment paths or host credentials.
 
 ## Interactions
