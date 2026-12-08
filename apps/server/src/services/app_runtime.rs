@@ -18,7 +18,7 @@ use crate::modules::{DeploymentSurfaceContract, ManifestManager};
 use crate::services::app_lifecycle::WorkflowCronSchedulerRequirement;
 use crate::services::cache_runtime::ensure_cache_service;
 use crate::services::event_bus::transactional_event_bus_from_context;
-use crate::services::event_transport_factory::build_event_runtime;
+use crate::services::event_transport_factory::{build_event_runtime, registry_event_transport};
 use crate::services::graphql_schema::init_graphql_schema;
 use crate::services::host_runtime::{
     initialize_host_runtime_context, initialize_serving_runtime_services,
@@ -192,8 +192,14 @@ pub(super) async fn bootstrap_app_runtime_inner(
             settings.runtime.host_mode,
         );
     if settings.runtime.is_registry_only() {
-        let transport = rustok_events_module::database_transport(runtime_ctx.db()).await?;
-        runtime_ctx.shared_insert(transport);
+        let Some(transport) =
+            await_worker_startup_or_stop(&stop, registry_event_transport(&runtime_ctx)).await
+        else {
+            return Err(Error::Message(
+                "server shutdown started while resolving the registry Events writer".to_string(),
+            ));
+        };
+        runtime_ctx.shared_insert(transport?);
     } else {
         let Some(storage_result) =
             await_worker_startup_or_stop(&stop, init_storage(&runtime_ctx)).await
@@ -1749,6 +1755,59 @@ mod tests {
         }
         assert!(registry.close_and_take_tasks().is_empty());
         assert!(init_rate_limit_layers(&ctx, ctx.settings(), &cache, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn registry_events_refuse_outbox_when_iggy_is_selected() {
+        use crate::common::settings::EventDeliveryProfile;
+        use rustok_core::events::ReliabilityLevel;
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let db = setup_test_db_with_migrations::<rustok_migrations::SqliteTestMigrator>().await;
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        settings.events.delivery_profile = EventDeliveryProfile::Iggy;
+        let ctx = super::ServerRuntimeContext::new(db.clone(), settings.clone());
+        assert!(
+            super::registry_event_transport(&ctx)
+                .await
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("bind its broker")
+        );
+
+        settings.events.delivery_profile = EventDeliveryProfile::Outbox;
+        let ctx = super::ServerRuntimeContext::new(db, settings);
+        assert_eq!(
+            super::registry_event_transport(&ctx)
+                .await
+                .unwrap()
+                .reliability_level(),
+            ReliabilityLevel::Outbox
+        );
+
+        // Model a persisted switch made by a worker host. This registry cannot
+        // admit it without a bound journal, regardless of its bootstrap default.
+        let now = chrono::Utc::now().fixed_offset();
+        crate::models::_entities::event_delivery_settings::ActiveModel {
+            id: Set(1),
+            profile: Set("iggy".to_string()),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(ctx.db())
+        .await
+        .unwrap();
+        assert!(
+            super::registry_event_transport(&ctx)
+                .await
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("bind its broker")
+        );
     }
 
     #[tokio::test]

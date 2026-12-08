@@ -243,8 +243,11 @@ readiness result is not proof that every recovery queue is draining.
 
 In `settings.rustok.runtime.host_mode = "registry_only"` readiness aligns with actually started surface:
 
-- only `database`, `cache_backend`, `marketplace_providers`, and marker-check
-  `host_mode` remain;
+- `database_schema` checks the admitted writer: Outbox requires `sys_events`;
+  Iggy requires its journal checkpoint and publication ledger, not Outbox
+  or the Iggy consumer completion table;
+- database connectivity, cache, marketplace provider, shutdown, and
+  host-level lease checks still apply;
 - `tenant_cache_invalidation`, `event_transport`, `search_backend`, rate-limit runtime and module runtime are not checked;
 - GraphQL schema and its Flex field-definition cache tasks are not composed;
   the shared worker inventory marks the Flex reconciler disabled for this

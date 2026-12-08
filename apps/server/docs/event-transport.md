@@ -130,6 +130,13 @@ the journal worker host before API-only hosts, and use external Iggy for split
 deployments. Resume traffic after the replicas using the new profile are ready.
 PostgreSQL permits one active publisher per journal slot.
 
+A registry-only host starts neither a publisher nor a consumer. It follows
+the writer admitted by the shared database, including a bound Iggy journal
+when the registry host's local default is Outbox. If the saved or bootstrap
+profile selects Iggy and no journal route has been admitted, registry startup
+fails rather than selecting Outbox. Start the Iggy worker first, then restart
+the registry host with the other writers.
+
 ### Return to Outbox
 
 Provision the Outbox schema before returning. Pause deployment-wide business

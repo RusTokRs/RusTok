@@ -750,7 +750,20 @@ async fn check_required_database_schema(
     settings: &RustokSettings,
 ) -> std::result::Result<(), String> {
     let backend = ctx.db().get_database_backend();
-    let profile = EventDeliverySettingsService::active_profile(ctx);
+    let profile = if settings.runtime.is_registry_only() {
+        use rustok_core::events::{EventTransport, ReliabilityLevel};
+
+        match ctx
+            .shared_get::<Arc<dyn EventTransport>>()
+            .map(|writer| writer.reliability_level())
+        {
+            Some(ReliabilityLevel::Outbox) => EventDeliveryProfile::Outbox,
+            Some(ReliabilityLevel::Streaming) => EventDeliveryProfile::Iggy,
+            _ => return Err("registry Events writer is not initialized".to_string()),
+        }
+    } else {
+        EventDeliverySettingsService::active_profile(ctx)
+    };
     for table in required_database_schema_tables(settings, profile) {
         let stmt = Statement::from_string(backend, format!("SELECT 1 FROM {table} LIMIT 1"));
         if ctx.db().execute_raw(stmt).await.is_err() {
@@ -771,11 +784,12 @@ fn required_database_schema_tables(
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
             required_tables.push("sys_events");
         }
-        EventDeliveryProfile::Iggy => required_tables.extend([
-            "iggy_journal_checkpoint",
-            "iggy_event_publications",
-            "iggy_module_completions",
-        ]),
+        EventDeliveryProfile::Iggy => {
+            required_tables.extend(["iggy_journal_checkpoint", "iggy_event_publications"]);
+            if !settings.runtime.is_registry_only() {
+                required_tables.push("iggy_module_completions");
+            }
+        }
     }
 
     if settings.features.search_indexing {
@@ -2643,6 +2657,22 @@ mod tests {
                 "iggy_event_publications",
                 "iggy_module_completions",
                 "search_documents",
+            ]
+        );
+    }
+
+    #[test]
+    fn registry_iggy_schema_does_not_require_outbox_or_consumer_tables() {
+        let mut settings = RustokSettings::default();
+        settings.runtime.host_mode = crate::common::settings::RuntimeHostMode::RegistryOnly;
+        settings.features.search_indexing = false;
+        assert_eq!(
+            required_database_schema_tables(&settings, EventDeliveryProfile::Iggy),
+            vec![
+                "tenants",
+                "users",
+                "iggy_journal_checkpoint",
+                "iggy_event_publications"
             ]
         );
     }

@@ -317,6 +317,26 @@ pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
     }
 }
 
+/// A registry-only host shares the database writer but starts no delivery
+/// workers. A bound journal remains authoritative across processes even when
+/// this process still has the default Outbox bootstrap settings.
+pub(crate) async fn registry_event_transport(
+    ctx: &ServerRuntimeContext,
+) -> Result<Arc<dyn EventTransport>> {
+    let desired = EventDeliverySettingsService::desired_profile(ctx)
+        .await
+        .map_err(|error| Error::BadRequest(error.to_string()))?;
+    let transport = rustok_events_module::database_transport(ctx.db()).await?;
+    if desired == EventDeliveryProfile::Iggy
+        && transport.reliability_level() != ReliabilityLevel::Streaming
+    {
+        return Err(iggy_start_error(
+            "start the Iggy journal worker and bind its broker before starting the registry host",
+        ));
+    }
+    Ok(transport)
+}
+
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
     let stop = StopHandle::ensure(ctx);
     let initialization = EventRuntimeInitializationLock::ensure(ctx);
