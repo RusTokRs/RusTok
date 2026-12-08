@@ -78,6 +78,15 @@ mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
 
+Reply approval now checks the locked parent lifecycle before changing the reply:
+a re-pending topic must be approved first, while hide/reject remain available.
+This prevents consuming the first-publication journal/outbox event or quote
+publication proof for an answer whose parent is still held. The existing typed
+`FORUM_TOPIC_AWAITING_MODERATION` failure is reused in all moderation transports.
+A full-schema SQLite regression covers Pending and Hidden replies, unchanged
+counters/proof, then first approval and repeated reapproval. Runtime verification
+remains pending.
+
 Transport review: Native quote reads enforce tenant-module enablement, and
 GraphQL/Native preserve the grant-aware security principal as REST does.
 GraphQL locale validation preserves the typed Forum error. REST OpenAPI

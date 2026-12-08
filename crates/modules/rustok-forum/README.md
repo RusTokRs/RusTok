@@ -518,6 +518,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   also publish the existing status-changed root event atomically with the edit and its derived effects.
   The editor is the envelope actor, not a moderator; the payload moderator ID is absent.
   No-op saves and edits to already-pending content emit no additional status-change event.
+  A reply awaiting approval under a topic that has re-entered Pending cannot be approved
+  until the topic is reopened. Hide/reject are still available; a denied approval writes
+  no status, publication proof, counters, subscription or first-publication event.
   Dedicated approve/reject transports remain unimplemented. See
   [`DECISIONS/2026-10-09-forum-topic-pre-moderation.md`](../../../DECISIONS/2026-10-09-forum-topic-pre-moderation.md) and
   [`DECISIONS/2026-10-09-forum-reply-pre-moderation-setting.md`](../../../DECISIONS/2026-10-09-forum-reply-pre-moderation-setting.md).

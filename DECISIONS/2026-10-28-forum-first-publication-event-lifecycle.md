@@ -27,6 +27,10 @@ The Forum-owned append-only `forum_domain_events` journal is the durable histori
 
 ### Forbidden states
 - Emitting publication events for Pending creation or duplicate publication on repeated restore.
+- Approving a reply while its parent topic is Pending, including when a previously
+  open topic re-enters moderation after editing. The parent must be approved
+  first; hiding or rejecting the reply remains available. The rejected approval
+  cannot consume the reply's first-publication event or snapshot proof.
 
 ## Non-goals
 

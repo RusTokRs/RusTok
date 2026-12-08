@@ -867,7 +867,13 @@ impl ModerationService {
             // views.
             return Err(ForumError::TopicArchived);
         }
-        let reply = ReplyService::find_reply_in_tx(&txn, tenant_id, reply_id).await?;
+        // A topic may re-enter pre-moderation after replies were submitted.
+        // Do not admit a reply (or its first-publication event) while its
+        // parent is still held. Reject/hide remain valid moderation actions.
+        if topic.status == TopicStatus::Pending && target == ReplyStatus::Approved {
+            return Err(ForumError::TopicAwaitingModeration);
+        }
+        let reply = ReplyService::find_reply_for_update_in_tx(&txn, tenant_id, reply_id).await?;
         if reply.topic_id != topic_id {
             return Err(ForumError::Validation(
                 "Reply belongs to another topic".to_string(),

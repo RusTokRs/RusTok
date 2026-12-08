@@ -11,7 +11,8 @@ use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumModule,
     ForumContentTarget, ForumQuoteContentReadService, ForumSettingsProviders,
     ForumTopicReadOperation, ForumTopicReadTransport, ModerationService, ReplyService,
-    RevisionService, TopicService, UpdateReplyInput, topic_read_audience_port_context,
+    RevisionService, TopicService, UpdateReplyInput, UpdateTopicInput, ForumError,
+    topic_read_audience_port_context,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -404,6 +405,89 @@ async fn rejected_pending_topic_publishes_once_after_first_archive_restore() -> 
     assert_eq!(created_events(&db).await?, 1);
     Ok(())
 }
+#[tokio::test]
+async fn reply_approval_waits_for_repending_parent_without_consuming_first_publication() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let replier_id = Uuid::new_v4();
+    let replier = security(UserRole::Customer, replier_id);
+    let category_id = category(&db, tenant, admin.clone(), true).await?;
+    let topic_id = topic(&db, &events, tenant, admin.clone(), category_id, false).await?;
+    let replies = ReplyService::new(db.clone(), events.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let reply = replies.create(
+        tenant, replier, topic_id,
+        CreateReplyInput {
+            locale: "en".into(),
+            content: rustok_api::RichTextDocument::single_paragraph("Moderated answer"),
+            parent_reply_id: None,
+        },
+    ).await?;
+    assert_eq!(reply.status, "pending");
+    let target = ForumContentTarget::reply(reply.id);
+    let revision = RevisionService::new(db.clone())
+        .current_quote_revision(tenant, target, "en").await?
+        .ok_or("missing quote revision")?;
+    let topics = TopicService::new(db.clone(), events.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers_with(
+            serde_json::json!({ "pre_moderation_enabled": true }),
+        ));
+    let updated = topics.update(
+        tenant, topic_id, admin.clone(),
+        UpdateTopicInput {
+            locale: "en".into(),
+            body: Some(rustok_api::RichTextDocument::single_paragraph("Requires new approval")),
+            ..Default::default()
+        },
+    ).await?;
+    assert_eq!(updated.status, "pending");
+    let moderation = ModerationService::new(db.clone(), events);
+    let id = hex::encode(reply.id.as_bytes());
+    let tenant_hex = hex::encode(tenant.as_bytes());
+    let approvals = format!(
+        "SELECT COUNT(*) AS value FROM forum_domain_events
+         WHERE tenant_id = X'{tenant_hex}' AND aggregate_id = X'{id}'
+           AND aggregate_type = 'reply'
+           AND event_type = 'forum.reply.status_changed'
+           AND json_extract(payload, '$.new_status') = 'approved'"
+    );
+    let proof = format!(
+        "SELECT COUNT(*) AS value FROM forum_quote_revision_content mapping
+         JOIN forum_quote_content_publications publication
+           ON publication.tenant_id = mapping.tenant_id AND publication.snapshot_id = mapping.snapshot_id
+         WHERE mapping.tenant_id = X'{tenant_hex}' AND mapping.relation_revision_id = {revision}"
+    );
+    for hide_first in [false, true] {
+        if hide_first {
+            moderation.hide_reply(tenant, reply.id, topic_id, admin.clone()).await?;
+        }
+        let expected = if hide_first { "hidden" } else { "pending" };
+        let error = moderation.approve_reply(tenant, reply.id, topic_id, admin.clone())
+            .await.expect_err("reply approval must wait for the pending parent");
+        assert!(matches!(error, ForumError::TopicAwaitingModeration));
+        assert_eq!(scalar(&db, format!(
+            "SELECT COUNT(*) AS value FROM forum_replies WHERE tenant_id = X'{tenant_hex}'
+             AND id = X'{id}' AND status = '{expected}'"
+        )).await?, 1);
+        assert_eq!(replied_events(&db).await?, 0);
+        assert_eq!(scalar(&db, approvals.clone()).await?, 0);
+        assert_eq!(scalar(&db, proof.clone()).await?, 0);
+        assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 0);
+    }
+    moderation.reopen_topic(tenant, topic_id, admin.clone()).await?;
+    moderation.approve_reply(tenant, reply.id, topic_id, admin.clone()).await?;
+    assert_eq!(replied_events(&db).await?, 1);
+    assert_eq!(scalar(&db, approvals).await?, 1);
+    assert_eq!(scalar(&db, proof).await?, 1);
+    assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 1);
+    assert_eq!(user_stat(&db, tenant, replier_id, "reply_count").await?, 1);
+    moderation.hide_reply(tenant, reply.id, topic_id, admin.clone()).await?;
+    moderation.approve_reply(tenant, reply.id, topic_id, admin).await?;
+    assert_eq!(replied_events(&db).await?, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn reapproved_reply_does_not_emit_another_first_publication() -> TestResult<()> {
     let (db, events) = setup().await?;
