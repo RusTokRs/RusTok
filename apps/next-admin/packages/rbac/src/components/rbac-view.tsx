@@ -40,9 +40,9 @@ interface RbacViewProps {
   initialError?: string | null;
   initialPermissionsError?: string | null;
   token?: string | null;
-  tenantSlug?: string | null;
-  tenantId?: string | null;
-  expectedSessionId?: string | null;
+  tenantSlug: string;
+  tenantId: string;
+  expectedSessionId: string;
 }
 
 export function RbacView({
@@ -234,7 +234,7 @@ export function RbacView({
             <Button
               size='sm'
               variant='outline'
-              disabled={Boolean(rolesError)}
+              disabled={Boolean(rolesError) || roles.length === 0}
               onClick={() => handleOpenAssign()}
               className='flex items-center gap-1.5'
             >
@@ -312,7 +312,7 @@ export function RbacView({
       <AssignRoleDialog
         open={assignDialogOpen}
         onOpenChange={setAssignDialogOpen}
-        roles={roles}
+        roles={rolesError ? [] : roles}
         defaultRoleSlug={assignRoleSlug}
         token={token}
         tenantSlug={tenantSlug}

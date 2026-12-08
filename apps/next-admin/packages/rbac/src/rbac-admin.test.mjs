@@ -303,6 +303,24 @@ test('assignUserRole validates user UUID format and role slug', async () => {
     /Role slug is required/
   );
 
+  await assert.rejects(
+    () => api.assignUserRole({
+      userId: '00000000-0000-0000-0000-000000000000',
+      roleSlug: 'manager'
+    }),
+    /User ID must be a valid UUID/
+  );
+  for (const roleSlug of ['a', 'role:manager', 'x'.repeat(65)]) {
+    await assert.rejects(
+      () => api.assignUserRole({
+        userId: '123e4567-e89b-12d3-a456-426614174000',
+        roleSlug
+      }),
+      /Role slug must be/
+    );
+  }
+  assert.equal(capturedVars, null);
+
   const validUuid = '123e4567-e89b-12d3-a456-426614174000';
   const res = await api.assignUserRole({
     userId: `  ${validUuid}  `,
@@ -316,6 +334,25 @@ test('assignUserRole validates user UUID format and role slug', async () => {
       roleSlug: 'manager'
     }
   });
+});
+
+test('assignUserRole requires exact positive owner acknowledgement', async () => {
+  const userId = '123e4567-e89b-12d3-a456-426614174000';
+  const roleSlug = 'custom-editor';
+  const receipt = { success: true, userId, role: roleSlug };
+  for (const assignUserRole of [
+    null, {}, { ...receipt, success: false }, { ...receipt, userId: undefined },
+    { ...receipt, userId: '11111111-1111-4111-8111-111111111111' },
+    { ...receipt, role: 'another-role' }
+  ]) {
+    const api = createApiModule(async () => ({ assignUserRole }));
+    await assert.rejects(
+      () => api.assignUserRole({ userId, roleSlug }),
+      /Role assignment was not confirmed/
+    );
+  }
+  const api = createApiModule(async () => ({ assignUserRole: receipt }));
+  assert.deepEqual(await api.assignUserRole({ userId: userId.toUpperCase(), roleSlug }), receipt);
 });
 
 // Exercise the transport-independent selection helpers without rendering React.
@@ -403,7 +440,9 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     return {
       roles: [], platformPermissions: [],
       createRole: { success: true }, updateRole: { success: true },
-      deleteRole: { success: true }, assignUserRole: { success: true }
+      deleteRole: { success: true }, assignUserRole: {
+        success: true, userId: '11111111-1111-4111-8111-111111111111', role: 'editor'
+      }
     };
   });
   const opts = { tenantSlug: 'tenant', tenantId: 'tenant-id', expectedSessionId: 'session-id' };

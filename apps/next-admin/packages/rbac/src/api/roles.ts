@@ -312,12 +312,18 @@ export async function assignUserRole(
   }
   const uuidRegex =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidRegex.test(cleanUserId)) {
+  if (
+    !uuidRegex.test(cleanUserId) ||
+    cleanUserId === '00000000-0000-0000-0000-000000000000'
+  ) {
     throw new Error('User ID must be a valid UUID');
   }
   const cleanRoleSlug = input.roleSlug?.trim().toLowerCase();
   if (!cleanRoleSlug) {
     throw new Error('Role slug is required');
+  }
+  if (!/^[a-z0-9_-]{2,64}$/.test(cleanRoleSlug)) {
+    throw new Error('Role slug must be 2–64 letters, digits, underscores or hyphens');
   }
   const payload = {
     userId: cleanUserId,
@@ -328,5 +334,14 @@ export async function assignUserRole(
     AssignUserRoleResponse
   >(ASSIGN_USER_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  return data.assignUserRole;
+  const result = data.assignUserRole;
+  if (
+    result?.success !== true ||
+    typeof result.userId !== 'string' ||
+    result.userId.toLowerCase() !== cleanUserId.toLowerCase() ||
+    result.role !== cleanRoleSlug
+  ) {
+    throw new Error('Role assignment was not confirmed');
+  }
+  return result;
 }

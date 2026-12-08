@@ -19,3 +19,8 @@ an exact success acknowledgement, not the mailbox, role or cookies. A rejected
 link or unknown outcome closes the form and removes the matching token from the
 browser URL where possible. An input or rate-limit refusal can be corrected
 manually. Invitation acceptance does not sign in or change the current session.
+
+User role editors delegate assignment to RBAC. They display the persisted
+tenant role catalog without built-in fallbacks; profile metadata can still be
+edited when the catalog is unavailable. The table action fixes the target
+user and carries the dashboard tenant and session into the assignment.

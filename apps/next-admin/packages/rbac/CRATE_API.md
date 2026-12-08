@@ -40,7 +40,7 @@
 - `createRole(input, opts)`: Validates name, slug (min 2 chars, non-reserved), and executes creation mutation.
 - `updateRole(input, opts)`: Validates slug and executes role update.
 - `deleteRole(slug, opts)`: Validates slug, protects `super_admin`, and executes deletion.
-- `assignUserRole(input, opts)`: Validates user ID format (UUID v4) and assigns role.
+- `assignUserRole(input, opts)`: Validates a non-nil UUID and canonical role slug, then requires a successful owner response for the same user and role.
 
 ## 3. Dependencies & Architecture Boundaries
 

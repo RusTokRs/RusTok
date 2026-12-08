@@ -37,18 +37,6 @@ mutation UpdateUser($id: UUID!, $input: UpdateUserInput!) {
   }
 }`;
 
-const FALLBACK_ROLES: RoleInfo[] = [
-  {
-    slug: 'super_admin',
-    displayName: 'Super Admin',
-    permissions: [],
-    isSystem: true
-  },
-  { slug: 'admin', displayName: 'Admin', permissions: [], isSystem: true },
-  { slug: 'manager', displayName: 'Manager', permissions: [], isSystem: true },
-  { slug: 'customer', displayName: 'Customer', permissions: [], isSystem: true }
-];
-
 export default function UserDetailView({ userId }: { userId: string }) {
   const t = useTranslations('users');
   const { scope, loading } = useDashboardSessionScope();
@@ -66,7 +54,7 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   );
 
   const [user, setUser] = useState<UserDetail | null>(null);
-  const [roles, setRoles] = useState<RoleInfo[]>(FALLBACK_ROLES);
+  const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -94,14 +82,15 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         }
         const userData = userResult.value;
         setUser(userData.user);
-        if (rolesResult.status === 'fulfilled' && rolesResult.value.length > 0) {
+        if (rolesResult.status === 'fulfilled') {
           setRoles(rolesResult.value);
-        } else if (rolesResult.status === 'rejected') {
+        } else {
+          setRoles([]);
           toast.error(t('toast.load.error'));
         }
         if (userData.user) {
           setEditName(userData.user.name ?? '');
-          setEditRole(userData.user.role?.toLowerCase() ?? 'customer');
+          setEditRole(userData.user.role);
         }
       } catch {
         if (active) toast.error(t('toast.detail.load.error'));
@@ -113,13 +102,15 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   }, [userId, tenantSlug, opts, t]);
 
   const handleSave = async () => {
-    if (!user) return;
+    if (!user || isSaving) return;
     setIsSaving(true);
     try {
       const trimmedName = editName.trim() || null;
       const currentName = user.name?.trim() || null;
-      const currentRole = user.role?.toLowerCase() ?? 'customer';
-      const roleChanged = Boolean(editRole && editRole !== currentRole);
+      const roleChanged = editRole !== user.role;
+      if (roleChanged && !roles.some((role) => role.slug === editRole)) {
+        throw new Error(t('toast.detail.update.error'));
+      }
       let updatedUser = user;
 
       if (trimmedName !== currentName) {
@@ -139,22 +130,13 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
       }
 
       if (roleChanged) {
-        await assignUserRole(
-          { userId, roleSlug: editRole },
-          opts
-        );
-        const refreshed = await graphqlRequest<
-          { id: string },
-          { user: UserDetail | null }
-        >(USER_QUERY, { id: userId }, undefined, tenantSlug, opts);
-        if (refreshed.user) {
-          updatedUser = refreshed.user;
-        }
+        const result = await assignUserRole({ userId, roleSlug: editRole }, opts);
+        updatedUser = { ...updatedUser, role: result.role };
       }
 
       setUser(updatedUser);
       setEditName(updatedUser.name ?? '');
-      setEditRole(updatedUser.role?.toLowerCase() ?? 'customer');
+      setEditRole(updatedUser.role);
       setIsEditing(false);
       toast.success(t('toast.detail.update.success'));
     } catch (err) {
@@ -220,9 +202,10 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
             <Button
               size='sm'
               variant='outline'
+              disabled={isSaving}
               onClick={() => {
                 setEditName(user.name ?? '');
-                setEditRole(user.role?.toLowerCase() ?? 'customer');
+                setEditRole(user.role);
                 setIsEditing(false);
               }}
             >
@@ -244,6 +227,7 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
                 <Input
                   id='edit-name'
                   value={editName}
+                  disabled={isSaving}
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder={t('detail.name.placeholder')}
                 />
@@ -253,6 +237,7 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
                 <select
                   id='edit-role'
                   value={editRole}
+                  disabled={isSaving || roles.length === 0}
                   onChange={(e) => setEditRole(e.target.value)}
                   className='border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex h-10 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
                 >

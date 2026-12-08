@@ -21,7 +21,6 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import { toast } from 'sonner';
-import { useSession } from 'next-auth/react';
 import { assignUserRole, type RoleInfo } from '../api/roles';
 
 interface AssignRoleDialogProps {
@@ -31,16 +30,25 @@ interface AssignRoleDialogProps {
   defaultRoleSlug?: string;
   defaultUserId?: string;
   token?: string | null;
-  tenantSlug?: string | null;
-  tenantId?: string | null;
-  expectedSessionId?: string | null;
+  tenantSlug: string;
+  tenantId: string;
+  expectedSessionId: string;
   onSuccess?: () => void;
 }
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function AssignRoleDialog({
+export function AssignRoleDialog(props: AssignRoleDialogProps) {
+  if (!props.open) return null;
+  const draftKey = JSON.stringify([
+    props.tenantSlug, props.tenantId, props.expectedSessionId,
+    props.defaultUserId, props.defaultRoleSlug
+  ]);
+  return <AssignRoleForm key={draftKey} {...props} />;
+}
+
+function AssignRoleForm({
   open,
   onOpenChange,
   roles,
@@ -53,32 +61,23 @@ export function AssignRoleDialog({
   onSuccess
 }: AssignRoleDialogProps) {
   const t = useTranslations('rbac');
-  const { data: session } = useSession();
-  const effectiveToken = token ?? null;
-  const effectiveTenantSlug = tenantSlug ?? session?.user?.tenantSlug ?? null;
-  const effectiveTenantId = tenantId ?? session?.user?.tenantId ?? null;
-  const effectiveSessionId = expectedSessionId ?? session?.user?.rustokSessionId ?? null;
-
   const [userId, setUserId] = React.useState(defaultUserId);
-  const [roleSlug, setRoleSlug] = React.useState(
-    defaultRoleSlug || roles[0]?.slug || 'customer'
-  );
+  const [draftRoleSlug, setRoleSlug] = React.useState<string>();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const submission = React.useRef(false);
+  const mounted = React.useRef(false);
 
   React.useEffect(() => {
-    if (defaultRoleSlug) {
-      setRoleSlug(defaultRoleSlug);
-    }
-  }, [defaultRoleSlug]);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  React.useEffect(() => {
-    if (defaultUserId) {
-      setUserId(defaultUserId);
-    }
-  }, [defaultUserId]);
+  const intendedSlug = draftRoleSlug ?? defaultRoleSlug;
+  const roleSlug = roles.find((role) => role.slug === intendedSlug)?.slug ?? '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submission.current) return;
     const trimmedId = userId.trim();
     if (!trimmedId) {
       toast.error(t('assign.err.user.id.required'));
@@ -93,31 +92,32 @@ export function AssignRoleDialog({
       return;
     }
 
+    submission.current = true;
     setIsSubmitting(true);
     try {
-      const result = await assignUserRole(
+      await assignUserRole(
         { userId: trimmedId, roleSlug },
-        { token: effectiveToken, tenantSlug: effectiveTenantSlug,
-          tenantId: effectiveTenantId, expectedSessionId: effectiveSessionId }
+        { token, tenantSlug, tenantId, expectedSessionId }
       );
-      if (result.success) {
-        toast.success(t('assign.toast.success'));
-        onOpenChange(false);
-        setUserId('');
-        onSuccess?.();
+      if (!mounted.current) return;
+      toast.success(t('assign.toast.success'));
+      onOpenChange(false);
+      onSuccess?.();
+    } catch (err: unknown) {
+      if (!mounted.current) return;
+      if (err instanceof Error) {
+        toast.error(t('assign.toast.error', { error: err.message }));
       } else {
         toast.error(t('assign.toast.fail'));
       }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(t('assign.toast.error', { error: message }));
     } finally {
-      setIsSubmitting(false);
+      submission.current = false;
+      if (mounted.current) setIsSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!submission.current) onOpenChange(next); }}>
       <DialogContent className='sm:max-w-[440px]'>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
@@ -133,6 +133,7 @@ export function AssignRoleDialog({
                 placeholder={t('assign.field.user.id.placeholder')}
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
+                readOnly={Boolean(defaultUserId)}
                 disabled={isSubmitting}
                 className='font-mono text-sm'
               />
@@ -143,7 +144,7 @@ export function AssignRoleDialog({
               <Select
                 value={roleSlug}
                 onValueChange={setRoleSlug}
-                disabled={isSubmitting}
+                disabled={isSubmitting || roles.length === 0}
               >
                 <SelectTrigger id='role-select'>
                   <SelectValue
@@ -173,7 +174,7 @@ export function AssignRoleDialog({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={isSubmitting}>
+            <Button type='submit' disabled={isSubmitting || !roleSlug}>
               {isSubmitting
                 ? t('assign.btn.submitting')
                 : t('assign.btn.submit')}
