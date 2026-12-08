@@ -29,9 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::middleware::locale::{TenantLocaleCacheStats, tenant_locale_cache_stats};
-use crate::middleware::rate_limit::{
-    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
-};
+use crate::middleware::rate_limit::RateLimitNamespace;
 use crate::middleware::tenant::{TenantCacheStats, tenant_cache_stats};
 use crate::services::auth_lifecycle::AuthLifecycleService;
 use crate::services::email::{EmailDeliveryMetricsSnapshot, email_delivery_metrics_snapshot};
@@ -129,37 +127,20 @@ async fn render_jwt_operational_metrics(ctx: &ServerRuntimeContext) -> String {
 }
 
 async fn sync_rate_limit_metrics(ctx: &ServerRuntimeContext) {
-    let limiters = [
-        (
-            "api",
-            ctx.shared_get::<SharedApiRateLimiter>()
-                .map(|shared| shared.0),
-        ),
-        (
-            "auth",
-            ctx.shared_get::<SharedAuthRateLimiter>()
-                .map(|shared| shared.0),
-        ),
-        (
-            "oauth",
-            ctx.shared_get::<SharedOAuthRateLimiter>()
-                .map(|shared| shared.0),
-        ),
-        (
-            "search",
-            ctx.shared_get::<SharedSearchRateLimiter>()
-                .map(|shared| shared.0),
-        ),
-    ];
     // A slow backend observation for one namespace must not prevent the
     // scrape from starting other independently configured observations.
-    futures_util::future::join_all(limiters.into_iter().map(|(namespace, limiter)| async move {
-        if let Some(limiter) = limiter
-            && limiter.sync_runtime_metrics().await.is_err()
-        {
-            warn!(namespace, "failed to sync rate-limit metrics");
-        }
-    }))
+    futures_util::future::join_all(RateLimitNamespace::ALL.into_iter().map(
+        |namespace| async move {
+            if let Some(limiter) = namespace.resolve(ctx)
+                && limiter.sync_runtime_metrics().await.is_err()
+            {
+                warn!(
+                    namespace = namespace.as_str(),
+                    "failed to sync rate-limit metrics"
+                );
+            }
+        },
+    ))
     .await;
 }
 

@@ -38,7 +38,8 @@ The current snapshot includes:
 - `observed_status` - raw severity before softening in `observe` mode;
 - `rollout` - `observe` or `enforce`;
 - `reasons` - human-readable reasons for degradation;
-- `rate_limits` - per-namespace limiter state (`api`, `auth`, `oauth`);
+- `rate_limits` - state for each registered limiter (`api`, `auth`, `oauth`, `search`). Search has its own counters and uses the API memory thresholds.
+  An enabled limiter missing from a non-registry runtime is a critical observation with a named reason; registry-only mode does not require the handles;
 - `event_bus` - backpressure budget snapshot;
 - `event_transport` - relay fallback state.
 - `remote_executor` - internal validation runner contract state (`enabled`, token/config, active/expired claims, lease policy).

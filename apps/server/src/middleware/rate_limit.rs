@@ -17,6 +17,61 @@ mod base;
 
 pub use base::*;
 
+/// The runtime slots shared by bootstrap, readiness, guardrails and metrics.
+#[derive(Clone, Copy)]
+pub(crate) enum RateLimitNamespace {
+    Api,
+    Auth,
+    Oauth,
+    Search,
+}
+
+impl RateLimitNamespace {
+    pub(crate) const ALL: [Self; 4] = [Self::Api, Self::Auth, Self::Oauth, Self::Search];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Auth => "auth",
+            Self::Oauth => "oauth",
+            Self::Search => "search",
+        }
+    }
+
+    pub(crate) fn resolve(
+        self,
+        ctx: &crate::services::server_runtime_context::ServerRuntimeContext,
+    ) -> Option<Arc<RateLimiter>> {
+        match self {
+            Self::Api => ctx
+                .shared_get::<SharedApiRateLimiter>()
+                .map(|shared| shared.0),
+            Self::Auth => ctx
+                .shared_get::<SharedAuthRateLimiter>()
+                .map(|shared| shared.0),
+            Self::Oauth => ctx
+                .shared_get::<SharedOAuthRateLimiter>()
+                .map(|shared| shared.0),
+            Self::Search => ctx
+                .shared_get::<SharedSearchRateLimiter>()
+                .map(|shared| shared.0),
+        }
+    }
+
+    pub(crate) fn publish(
+        self,
+        ctx: &crate::services::server_runtime_context::ServerRuntimeContext,
+        limiter: Arc<RateLimiter>,
+    ) {
+        match self {
+            Self::Api => ctx.shared_insert(SharedApiRateLimiter(limiter)),
+            Self::Auth => ctx.shared_insert(SharedAuthRateLimiter(limiter)),
+            Self::Oauth => ctx.shared_insert(SharedOAuthRateLimiter(limiter)),
+            Self::Search => ctx.shared_insert(SharedSearchRateLimiter(limiter)),
+        }
+    }
+}
+
 /// Runtime-owned handles for rate-limit maintenance loops. Keep the closed
 /// registry installed for the runtime lifetime: late initializers must not
 /// create a replacement registry after the shutdown snapshot.

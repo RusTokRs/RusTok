@@ -9,8 +9,7 @@ use crate::graphql::AppSchema;
 use crate::middleware;
 use crate::middleware::rate_limit::{
     PUBLIC_READINESS_RATE_LIMIT_PREFIXES, PathRateLimitMiddlewareState, PathRateLimitPolicy,
-    RateLimitCleanupTaskRegistry, RateLimitConfig, RateLimitPaths, RateLimiter,
-    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
+    RateLimitCleanupTaskRegistry, RateLimitConfig, RateLimitNamespace, RateLimitPaths, RateLimiter,
     cleanup_task,
 };
 use crate::modules;
@@ -717,37 +716,33 @@ fn init_rate_limit_layers(
         ctx,
         settings,
         cache_service,
-        "api",
         settings.rate_limit.requests_per_minute,
         settings.rate_limit.burst,
-        SharedLimiterNamespace::Api,
+        RateLimitNamespace::Api,
     )?;
     let auth_limiter = build_namespaced_rate_limiter(
         ctx,
         settings,
         cache_service,
-        "auth",
         settings.rate_limit.auth_requests_per_minute,
         settings.rate_limit.auth_burst,
-        SharedLimiterNamespace::Auth,
+        RateLimitNamespace::Auth,
     )?;
     let oauth_limiter = build_namespaced_rate_limiter(
         ctx,
         settings,
         cache_service,
-        "oauth",
         settings.rate_limit.oauth_requests_per_minute,
         settings.rate_limit.oauth_burst,
-        SharedLimiterNamespace::Oauth,
+        RateLimitNamespace::Oauth,
     )?;
     let _search_limiter = build_namespaced_rate_limiter(
         ctx,
         settings,
         cache_service,
-        "search",
         settings.rate_limit.requests_per_minute,
         settings.rate_limit.burst,
-        SharedLimiterNamespace::Search,
+        RateLimitNamespace::Search,
     )?;
 
     Ok(RateLimitLayers {
@@ -780,21 +775,13 @@ fn init_rate_limit_layers(
     })
 }
 
-enum SharedLimiterNamespace {
-    Api,
-    Auth,
-    Oauth,
-    Search,
-}
-
 fn build_namespaced_rate_limiter(
     ctx: &ServerRuntimeContext,
     settings: &RustokSettings,
     cache_service: &CacheService,
-    namespace: &'static str,
     requests_per_minute: u32,
     burst: u32,
-    shared_namespace: SharedLimiterNamespace,
+    namespace: RateLimitNamespace,
 ) -> Result<Arc<RateLimiter>> {
     let stop = crate::services::app_lifecycle::StopHandle::ensure(ctx);
     let registry = ctx.shared_get_or_insert_with(RateLimitCleanupTaskRegistry::default);
@@ -809,17 +796,7 @@ fn build_namespaced_rate_limiter(
         // Settings are immutable for one ServerRuntimeContext. Repeated or
         // concurrent bootstrap must reuse its existing limiter/counters and
         // the same Arc consumed by middleware, GraphQL and readiness.
-        let existing = match shared_namespace {
-            SharedLimiterNamespace::Api => ctx.shared_get::<SharedApiRateLimiter>().map(|v| v.0),
-            SharedLimiterNamespace::Auth => ctx.shared_get::<SharedAuthRateLimiter>().map(|v| v.0),
-            SharedLimiterNamespace::Oauth => {
-                ctx.shared_get::<SharedOAuthRateLimiter>().map(|v| v.0)
-            }
-            SharedLimiterNamespace::Search => {
-                ctx.shared_get::<SharedSearchRateLimiter>().map(|v| v.0)
-            }
-        };
-        if let Some(existing) = existing {
+        if let Some(existing) = namespace.resolve(ctx) {
             return Ok(existing);
         }
 
@@ -834,24 +811,13 @@ fn build_namespaced_rate_limiter(
                 config,
                 settings.rate_limit.backend,
                 &settings.rate_limit.redis_key_prefix,
-                namespace,
+                namespace.as_str(),
                 cache_service,
             )
             .map_err(Error::BadRequest)?,
         );
 
-        match shared_namespace {
-            SharedLimiterNamespace::Api => ctx.shared_insert(SharedApiRateLimiter(limiter.clone())),
-            SharedLimiterNamespace::Auth => {
-                ctx.shared_insert(SharedAuthRateLimiter(limiter.clone()))
-            }
-            SharedLimiterNamespace::Oauth => {
-                ctx.shared_insert(SharedOAuthRateLimiter(limiter.clone()))
-            }
-            SharedLimiterNamespace::Search => {
-                ctx.shared_insert(SharedSearchRateLimiter(limiter.clone()))
-            }
-        }
+        namespace.publish(ctx, limiter.clone());
 
         if settings.rate_limit.enabled && !limiter.is_distributed() {
             let limiter_for_cleanup = limiter.clone();
@@ -1746,7 +1712,9 @@ mod tests {
 
         let first = init_rate_limit_layers(&ctx, ctx.settings(), &cache, None)
             .expect("initial rate limiters");
-        let limiter = ctx.shared_get::<SharedApiRateLimiter>().unwrap().0;
+        let limiter = crate::middleware::rate_limit::RateLimitNamespace::Api
+            .resolve(&ctx)
+            .unwrap();
         assert!(limiter.check_rate_limit("client").await.is_ok());
 
         let second = init_rate_limit_layers(&ctx, ctx.settings(), &cache, None)
@@ -1761,7 +1729,9 @@ mod tests {
         }
         assert!(Arc::ptr_eq(
             &limiter,
-            &ctx.shared_get::<SharedApiRateLimiter>().unwrap().0,
+            &crate::middleware::rate_limit::RateLimitNamespace::Api
+                .resolve(&ctx)
+                .unwrap(),
         ));
         assert!(matches!(
             limiter.check_rate_limit("client").await,

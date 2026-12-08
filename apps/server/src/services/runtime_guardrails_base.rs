@@ -3,9 +3,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::common::settings::{GuardrailRolloutMode, RuntimeHostMode, RustokSettings};
-use crate::middleware::rate_limit::{
-    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter,
-};
+use crate::middleware::rate_limit::RateLimitNamespace;
 use crate::services::event_bus::SharedEventBus;
 use crate::services::event_transport_factory::EventRuntime;
 use crate::services::registry_governance::RegistryGovernanceService;
@@ -117,112 +115,62 @@ pub async fn collect_runtime_guardrail_snapshot(
     let mut reasons = Vec::new();
     let mut observed_status = RuntimeGuardrailStatus::Ok;
 
-    let mut rate_limits = Vec::new();
-    if let Some(shared) = ctx.shared_get::<SharedApiRateLimiter>() {
-        let snapshot = collect_rate_limit_snapshot("api", &shared.0, &policy).await;
+    // Probe each of the same namespaces used by readiness and metrics.
+    // Start independent observations together and retain stable report order.
+    let rate_limit_checks =
+        futures_util::future::join_all(RateLimitNamespace::ALL.into_iter().map(|namespace| {
+            let limiter = namespace.resolve(ctx);
+            let policy = &policy;
+            async move {
+                let snapshot = match limiter {
+                    Some(limiter) => {
+                        Some(collect_rate_limit_snapshot(namespace, &limiter, policy).await)
+                    }
+                    None => None,
+                };
+                (namespace, snapshot)
+            }
+        }))
+        .await;
+    let mut rate_limits = Vec::with_capacity(rate_limit_checks.len());
+    let rate_limits_required = settings.rate_limit.enabled && !settings.runtime.is_registry_only();
+    for (namespace, snapshot) in rate_limit_checks {
+        let name = namespace.as_str();
+        let Some(snapshot) = snapshot else {
+            if rate_limits_required {
+                escalate(
+                    &mut observed_status,
+                    RuntimeGuardrailStatus::Critical,
+                    &mut reasons,
+                    format!("{name} rate limiter is not initialized"),
+                );
+            }
+            continue;
+        };
         if !snapshot.healthy {
             escalate(
                 &mut observed_status,
                 RuntimeGuardrailStatus::Critical,
                 &mut reasons,
                 format!(
-                    "api rate-limit backend `{}` is unavailable",
+                    "{name} rate-limit backend `{}` is unavailable",
                     snapshot.backend
                 ),
             );
         }
-        if snapshot.state == RuntimeGuardrailStatus::Degraded {
+        let level = match snapshot.state {
+            RuntimeGuardrailStatus::Degraded => Some("warning"),
+            RuntimeGuardrailStatus::Critical => Some("critical"),
+            RuntimeGuardrailStatus::Ok => None,
+        };
+        if let Some(level) = level {
             escalate(
                 &mut observed_status,
-                RuntimeGuardrailStatus::Degraded,
+                snapshot.state,
                 &mut reasons,
                 format!(
-                    "{} rate-limit memory saturation warning: {} entries",
-                    snapshot.namespace, snapshot.total_entries
-                ),
-            );
-        } else if snapshot.state == RuntimeGuardrailStatus::Critical {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Critical,
-                &mut reasons,
-                format!(
-                    "{} rate-limit memory saturation critical: {} entries",
-                    snapshot.namespace, snapshot.total_entries
-                ),
-            );
-        }
-        rate_limits.push(snapshot);
-    }
-
-    if let Some(shared) = ctx.shared_get::<SharedAuthRateLimiter>() {
-        let snapshot = collect_rate_limit_snapshot("auth", &shared.0, &policy).await;
-        if !snapshot.healthy {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Critical,
-                &mut reasons,
-                format!(
-                    "auth rate-limit backend `{}` is unavailable",
-                    snapshot.backend
-                ),
-            );
-        }
-        if snapshot.state == RuntimeGuardrailStatus::Degraded {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Degraded,
-                &mut reasons,
-                format!(
-                    "{} rate-limit memory saturation warning: {} entries",
-                    snapshot.namespace, snapshot.total_entries
-                ),
-            );
-        } else if snapshot.state == RuntimeGuardrailStatus::Critical {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Critical,
-                &mut reasons,
-                format!(
-                    "{} rate-limit memory saturation critical: {} entries",
-                    snapshot.namespace, snapshot.total_entries
-                ),
-            );
-        }
-        rate_limits.push(snapshot);
-    }
-
-    if let Some(shared) = ctx.shared_get::<SharedOAuthRateLimiter>() {
-        let snapshot = collect_rate_limit_snapshot("oauth", &shared.0, &policy).await;
-        if !snapshot.healthy {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Critical,
-                &mut reasons,
-                format!(
-                    "oauth rate-limit backend `{}` is unavailable",
-                    snapshot.backend
-                ),
-            );
-        }
-        if snapshot.state == RuntimeGuardrailStatus::Degraded {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Degraded,
-                &mut reasons,
-                format!(
-                    "{} rate-limit memory saturation warning: {} entries",
-                    snapshot.namespace, snapshot.total_entries
-                ),
-            );
-        } else if snapshot.state == RuntimeGuardrailStatus::Critical {
-            escalate(
-                &mut observed_status,
-                RuntimeGuardrailStatus::Critical,
-                &mut reasons,
-                format!(
-                    "{} rate-limit memory saturation critical: {} entries",
-                    snapshot.namespace, snapshot.total_entries
+                    "{name} rate-limit memory saturation {level}: {} entries",
+                    snapshot.total_entries
                 ),
             );
         }
@@ -459,7 +407,7 @@ mod remote_executor_guardrail_tests {
 }
 
 async fn collect_rate_limit_snapshot(
-    namespace: &'static str,
+    namespace: RateLimitNamespace,
     limiter: &crate::middleware::rate_limit::RateLimiter,
     policy: &RuntimeGuardrailPolicy,
 ) -> RateLimitGuardrailSnapshot {
@@ -477,7 +425,7 @@ async fn collect_rate_limit_snapshot(
     };
 
     RateLimitGuardrailSnapshot {
-        namespace,
+        namespace: namespace.as_str(),
         backend: limiter.backend_kind(),
         distributed: stats.distributed,
         policy: RateLimitPolicySnapshot {
@@ -512,11 +460,12 @@ struct RateLimitNamespacePolicy {
 }
 
 impl RuntimeGuardrailPolicy {
-    fn namespace_policy(&self, namespace: &str) -> RateLimitNamespacePolicy {
+    fn namespace_policy(&self, namespace: RateLimitNamespace) -> RateLimitNamespacePolicy {
         match namespace {
-            "auth" => self.auth_policy,
-            "oauth" => self.oauth_policy,
-            _ => self.api_policy,
+            RateLimitNamespace::Auth => self.auth_policy,
+            RateLimitNamespace::Oauth => self.oauth_policy,
+            // Search has a separate limiter but uses the API quota and memory budgets.
+            RateLimitNamespace::Api | RateLimitNamespace::Search => self.api_policy,
         }
     }
 }
@@ -574,11 +523,13 @@ fn severity_rank(status: RuntimeGuardrailStatus) -> u8 {
 #[cfg(test)]
 mod host_mode_tests {
     use super::{
-        collect_rate_limit_snapshot, runtime_guardrail_policy_from_settings,
-        runtime_host_mode_label,
+        RuntimeGuardrailStatus, collect_rate_limit_snapshot, collect_runtime_guardrail_snapshot,
+        runtime_guardrail_policy_from_settings, runtime_host_mode_label,
     };
     use crate::common::settings::{RuntimeHostMode, RustokSettings};
-    use crate::middleware::rate_limit::{RateLimitConfig, RateLimiter};
+    use crate::middleware::rate_limit::{RateLimitConfig, RateLimitNamespace, RateLimiter};
+    use crate::services::server_runtime_context::ServerRuntimeContext;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn guardrails_report_effective_auth_dimension_policy() {
@@ -586,15 +537,92 @@ mod host_mode_tests {
         for configured in [false, true] {
             settings.rate_limit.trusted_auth_dimensions = configured;
             let policy = runtime_guardrail_policy_from_settings(&settings);
-            for (namespace, expected) in
-                [("auth", false), ("api", configured), ("oauth", configured)]
-            {
+            for namespace in RateLimitNamespace::ALL {
+                let expected = configured && !matches!(namespace, RateLimitNamespace::Auth);
                 let limiter =
-                    RateLimiter::new_with_namespace(RateLimitConfig::default(), namespace);
+                    RateLimiter::new_with_namespace(RateLimitConfig::default(), namespace.as_str());
                 let snapshot = collect_rate_limit_snapshot(namespace, &limiter, &policy).await;
                 assert_eq!(snapshot.policy.trusted_auth_dimensions, expected);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn guardrails_report_missing_then_saturated_search_limiter() {
+        let mut settings = RustokSettings::default();
+        settings.rate_limit.enabled = true;
+        settings
+            .runtime
+            .guardrails
+            .rate_limit_memory_thresholds
+            .api_warning_entries = 1;
+        settings
+            .runtime
+            .guardrails
+            .rate_limit_memory_thresholds
+            .api_critical_entries = 2;
+        settings.registry.remote_executor.enabled = false;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+
+        for namespace in [
+            RateLimitNamespace::Api,
+            RateLimitNamespace::Auth,
+            RateLimitNamespace::Oauth,
+        ] {
+            namespace.publish(
+                &ctx,
+                Arc::new(RateLimiter::new_with_namespace(
+                    RateLimitConfig::default(),
+                    namespace.as_str(),
+                )),
+            );
+        }
+        let snapshot = collect_runtime_guardrail_snapshot(&ctx).await;
+        assert_eq!(snapshot.observed_status, RuntimeGuardrailStatus::Critical);
+        assert!(
+            snapshot
+                .reasons
+                .iter()
+                .any(|reason| reason == "search rate limiter is not initialized")
+        );
+
+        let search = Arc::new(RateLimiter::new_with_namespace(
+            RateLimitConfig::default(),
+            "search",
+        ));
+        for client in ["one", "two"] {
+            search.check_rate_limit(client).await.unwrap();
+        }
+        RateLimitNamespace::Search.publish(&ctx, search);
+        let snapshot = collect_runtime_guardrail_snapshot(&ctx).await;
+        let namespaces: Vec<_> = snapshot
+            .rate_limits
+            .iter()
+            .map(|entry| entry.namespace)
+            .collect();
+        assert_eq!(namespaces, ["api", "auth", "oauth", "search"]);
+        assert_eq!(
+            snapshot.rate_limits[3].state,
+            RuntimeGuardrailStatus::Critical
+        );
+        assert!(
+            snapshot
+                .reasons
+                .iter()
+                .any(|reason| reason == "search rate-limit memory saturation critical: 2 entries")
+        );
+
+        let mut settings = RustokSettings::default();
+        settings.rate_limit.enabled = true;
+        settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
+        let registry = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+        let registry_snapshot = collect_runtime_guardrail_snapshot(&registry).await;
+        assert!(
+            !registry_snapshot
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("rate limiter is not initialized"))
+        );
     }
 
     #[test]

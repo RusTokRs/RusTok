@@ -25,9 +25,7 @@ use tokio::net::TcpStream;
 use utoipa::ToSchema;
 
 use crate::common::settings::{EmailProvider, EventDeliveryProfile, RustokSettings};
-use crate::middleware::rate_limit::{
-    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
-};
+use crate::middleware::rate_limit::RateLimitNamespace;
 use crate::middleware::tenant::{
     TenantInvalidationListenerStatus, tenant_invalidation_listener_snapshot,
 };
@@ -364,11 +362,11 @@ async fn collect_readiness(
             ));
         }
         if settings.rate_limit.enabled {
-            for &namespace in &["api", "auth", "oauth", "search"] {
+            for namespace in RateLimitNamespace::ALL {
                 let ctx = ctx.clone();
                 pending.push(PendingReadinessCheck::guarded(
                     &circuits,
-                    format!("rate_limit:{namespace}"),
+                    format!("rate_limit:{}", namespace.as_str()),
                     "dependency",
                     DependencyCriticality::Critical,
                     move || async move { check_rate_limit_backend(&ctx, namespace).await },
@@ -1203,39 +1201,16 @@ fn email_backend_check(settings: &RustokSettings) -> ReadinessCheck {
 
 async fn check_rate_limit_backend(
     ctx: &ServerRuntimeContext,
-    namespace: &'static str,
+    namespace: RateLimitNamespace,
 ) -> std::result::Result<(), String> {
-    match namespace {
-        "api" => ctx
-            .shared_get::<SharedApiRateLimiter>()
-            .ok_or_else(|| "API rate limiter not initialized in shared_store".to_string())?
-            .0
-            .check_backend_health()
-            .await
-            .map_err(|_| "api rate-limit backend check failed".to_string()),
-        "auth" => ctx
-            .shared_get::<SharedAuthRateLimiter>()
-            .ok_or_else(|| "auth rate limiter not initialized in shared_store".to_string())?
-            .0
-            .check_backend_health()
-            .await
-            .map_err(|_| "auth rate-limit backend check failed".to_string()),
-        "oauth" => ctx
-            .shared_get::<SharedOAuthRateLimiter>()
-            .ok_or_else(|| "oauth rate limiter not initialized in shared_store".to_string())?
-            .0
-            .check_backend_health()
-            .await
-            .map_err(|_| "oauth rate-limit backend check failed".to_string()),
-        "search" => ctx
-            .shared_get::<SharedSearchRateLimiter>()
-            .ok_or_else(|| "Search rate limiter not initialized in shared_store".to_string())?
-            .0
-            .check_backend_health()
-            .await
-            .map_err(|_| "search rate-limit backend check failed".to_string()),
-        _ => Err(format!("unknown rate-limit namespace: {namespace}")),
-    }
+    let name = namespace.as_str();
+    let limiter = namespace
+        .resolve(ctx)
+        .ok_or_else(|| format!("{name} rate limiter not initialized in shared_store"))?;
+    limiter
+        .check_backend_health()
+        .await
+        .map_err(|_| format!("{name} rate-limit backend check failed"))
 }
 
 async fn check_runtime_guardrails(ctx: &ServerRuntimeContext) -> ReadinessCheck {
@@ -1830,10 +1805,18 @@ mod tests {
         assert_eq!(search.criticality, DependencyCriticality::Critical);
         assert_eq!(search.status, ReadinessStatus::Unhealthy);
 
-        ctx.shared_insert(SharedSearchRateLimiter(Arc::new(
-            RateLimiter::new_with_namespace(RateLimitConfig::default(), "search"),
-        )));
-        assert!(check_rate_limit_backend(&ctx, "search").await.is_ok());
+        RateLimitNamespace::Search.publish(
+            &ctx,
+            Arc::new(RateLimiter::new_with_namespace(
+                RateLimitConfig::default(),
+                "search",
+            )),
+        );
+        assert!(
+            check_rate_limit_backend(&ctx, RateLimitNamespace::Search)
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
