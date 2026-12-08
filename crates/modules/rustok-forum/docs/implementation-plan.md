@@ -5,7 +5,7 @@ language: en
 status: active
 owners:
   - rustok-forum
-last_reviewed: 2026-11-26
+last_reviewed: 2026-12-08
 ---
 
 # `rustok-forum` canonical implementation plan
@@ -64,12 +64,14 @@ relation owner; no transport-specific guard or schema change is required.
 The accepted [Forum quote content history ADR](../../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
 defines immutable localized body snapshots, relation-revision mappings, and
 publication admission tied to the Forum-owned `forum_domain_events` journal.
-Implementation is in progress: persistence and the shared historical quote read
-owner are source-wired; GraphQL/REST/Native integration is still open. No
-current-body fallback, locale fallback, timestamp inference or fingerprint
-reconstruction is allowed. The pre-release project has no deployed databases:
-initial PostgreSQL and SQLite schema captures from the first write, with no
-historical backfill. Missing mappings fail closed.
+Implementation is in progress (source-ready, verification pending): the
+existing initial PostgreSQL and SQLite schema definitions capture content from
+the first write, with immutable revision mappings and publication evidence. The
+shared historical quote resolver, GraphQL query and REST routes are source-wired.
+The Native Rust API exposes the same `ForumQuoteContentReadService`; no adapter
+may reconstruct content or apply locale fallback. No project database has been
+deployed, so no forward data migration or historical backfill was added. Missing
+mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
 
@@ -89,10 +91,12 @@ publication, current target and parent Read/ownership, audience, storefront chan
 and anonymous settings in a consistent database snapshot. Archived/deleted targets
 fail closed; the authenticated owner path permits closed and authorized moderated
 content. External audience facts are not a distributed database snapshot. Quote
-writes reuse the immutable publication admission helper. SQLite owner regression
-covers historical text, pending denial, approval, wrong locale, foreign tenant and
-hidden reply. Compile/runtime verification, notification/relation preservation
-regressions and transport integration remain open.
+writes reuse the immutable publication admission helper. SQLite source regressions now cover exact snapshot admission, automatic
+content-revision copying of user/audience mentions and quote links, and unchanged
+mention-event counts. The GraphQL SDL test checks both quote-content fields.
+The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
+Native adapter authorization tests remain open. Compilation and tests were not
+run.
 
 ## Notification recipient Read authority — 2026-12-08
 

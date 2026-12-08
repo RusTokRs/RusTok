@@ -49,8 +49,11 @@ The host `sys_events` outbox is not a historical source of truth.
    append the exact locale-scoped content event, create the immutable snapshot, and
    append a relation revision when a body writer bypasses relation materialization.
    A relation-revision insert trigger maps the revision to the latest snapshot for
-   that exact tenant/target/locale. The canonical relation service's later
-   fingerprinted revision maps to the same snapshot.
+   that exact tenant/target/locale. Automatic `unmaterialized` revisions copy the
+   latest materialized user-mention, audience-mention and quote children without
+   generating added-target events. The canonical relation service diffs against
+   the latest materialized projection, so only genuinely new mentions emit
+   notifications. Its later fingerprinted revision maps to the same snapshot.
 6. Status-transition triggers append publication admission for the latest snapshot
    of every locale when a topic becomes `open` or a reply becomes `approved`.
    A body snapshot captured while already public is admitted against its own
@@ -174,6 +177,17 @@ The host `sys_events` outbox is not a historical source of truth.
 - Rollback is refused once snapshot rows exist; immutable history must not be
   silently discarded.
 
+## Transport contract
+
+- GraphQL storefront query: `forumQuoteContent`.
+- GraphQL owner query: `forumQuoteContentOwner`.
+- REST storefront read: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...`.
+- REST owner read: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner?locale=...`.
+- Native Rust callers use the public `ForumQuoteContentReadService` methods; no
+  separate native resolver is permitted.
+- Every surface returns the same exact snapshot and privacy-safe unavailable
+  result. Reply reads require both reply and parent-topic Read authority.
+
 ## Alternatives considered
 
 1. **Use the relation fingerprint to reconstruct text:** rejected; a digest does
@@ -190,18 +204,16 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Verification
 
-- SQLite and PostgreSQL migration tests prove tenant/target/locale mapping
-  integrity, first-write capture, append-only snapshots, event-backed
-  publication admission and rollback protection.
-- Owner tests cover exact locale, historical body after later edits, pending edits,
-  publication approval, unmapped revisions, no fallback, and revocation of
-  target/parent access.
-- Runtime tests prove UGC translation, import/fork/split and ordinary writes advance
-  snapshots and relation mappings atomically.
-- GraphQL, REST and Native contract tests prove all surfaces use the same resolver
-  and return identical privacy-safe unavailable behavior.
+- SQLite source tests prove exact snapshot mapping/publication admission and that
+  automatic content revisions preserve user mentions, audience mentions and quote
+  links without adding duplicate mention events.
+- The GraphQL SDL regression proves both quote-content query fields are registered.
+- Full current-audience resolver tests (including pending/approved/closed/archived,
+  wrong locale, foreign tenant and parent-read revocation), PostgreSQL runtime tests,
+  REST/OpenAPI contract tests and Native authorization tests remain required.
 - Run `cargo check -p rustok-forum` and the scoped SQLite/PostgreSQL quote-history
-  suites before marking implementation complete.
+  suites before marking implementation complete. These checks were not run in this
+  session.
 
 ## Consequences
 

@@ -22,6 +22,7 @@
 - Expose shared multilingual contract fields on forum read surfaces:
   `requested_locale`, `effective_locale`, and `available_locales`.
 - Own stable localized topic routes and locale-aware category route identity with immutable historical slug reservations while keeping route resolution separate from visibility authorization.
+- Own immutable localized quote-content snapshots, relation-revision mappings and publication evidence. All quote reads use the same current-audience-aware Forum resolver; no current-body or locale fallback is permitted.
 - Expose visibility-safe category route resolution through additive GraphQL and native storefront transports without mounting a public category URL.
 - Own forum GraphQL and REST transport adapters alongside the domain services.
 - Authorize Search and suggestion candidates with the exact resource `Read`
@@ -852,3 +853,22 @@ into README files, issues, or additional planning documents.
 - owner-defined
 - # FORUM-24D topic slug rename owner
 - Topic slug changed
+
+
+## Quote content resolution
+
+Forum quote references pin the exact localized body snapshot mapped to a relation
+revision. A quote is readable only when the snapshot has publication evidence and
+the current target, parent topic, channel and audience checks still allow access.
+
+- GraphQL storefront: `forumQuoteContent`.
+- GraphQL author/moderator: `forumQuoteContentOwner`.
+- REST storefront: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...`.
+- REST author/moderator: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner?locale=...`.
+- Native Rust API: `ForumQuoteContentReadService`, shared by the same DTO and
+  authorization owner.
+
+Reply quote reads require both reply Read and parent-topic Read. Automatic
+content-trigger revisions preserve prior mention and quote links; only genuinely
+new mentions generate notification events. This is initial-schema work: no
+deployed project database exists, and no historical data backfill is performed.
