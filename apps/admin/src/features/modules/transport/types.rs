@@ -14,6 +14,8 @@ pub const INSTALLED_MODULES_QUERY: &str = "query InstalledModules { installedMod
 pub const MODULE_COMPOSITION_SNAPSHOT_QUERY: &str =
     "query ModuleCompositionSnapshot { moduleCompositionSnapshot { revision } }";
 
+pub const MODULE_DEPENDENCY_PREVIEW_QUERY: &str = "query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, $version: String) { moduleDependencyPreview(slug: $slug, action: $action, version: $version) { revision missingDependencies blockingDependents retainedDependencies blockedReason } }";
+
 pub const TENANT_MODULES_QUERY: &str =
     "query TenantModules { tenantModules(limit: 100) { moduleSlug enabled settings revision } }";
 
@@ -112,6 +114,29 @@ pub struct InstalledModulesResponse {
 pub struct ModuleCompositionSnapshotResponse {
     #[serde(rename = "moduleCompositionSnapshot")]
     pub module_composition_snapshot: ModuleCompositionSnapshot,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ModuleDependencyAction {
+    Install,
+    Uninstall,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleDependencyPreview {
+    pub revision: i64,
+    pub missing_dependencies: Vec<String>,
+    pub blocking_dependents: Vec<String>,
+    pub retained_dependencies: Vec<String>,
+    pub blocked_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleDependencyPreviewResponse {
+    pub module_dependency_preview: ModuleDependencyPreview,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -31,6 +31,14 @@ import {
   CardHeader,
   CardTitle
 } from '@/shared/ui/shadcn/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/shared/ui/shadcn/dialog';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Progress } from '@/shared/ui/shadcn/progress';
 import {
@@ -58,6 +66,8 @@ import {
   getBuildHistory,
   getMarketplaceModule,
   getTransitionCheckpoint,
+  getModuleDependencyPreview,
+  type ModuleDependencyPreview,
   installModule,
   listActiveModuleTransitions,
   listInstalledModules,
@@ -210,6 +220,26 @@ function normalizeCatalogFilters(filters: CatalogFilters): {
   };
 }
 
+type CompositionChange =
+  | { action: 'INSTALL'; slug: string; version: string }
+  | { action: 'UNINSTALL'; slug: string };
+
+type PendingCompositionPreview = {
+  request: number;
+  change: CompositionChange;
+  scope: GqlOpts;
+  plan?: ModuleDependencyPreview;
+  error?: string;
+};
+
+function hasDependencyBlockers(plan: ModuleDependencyPreview): boolean {
+  return (
+    plan.missingDependencies.length > 0 ||
+    plan.blockingDependents.length > 0 ||
+    plan.blockedReason !== null
+  );
+}
+
 export function ModulesList({
   apiOpts,
   adminSurface,
@@ -298,6 +328,9 @@ export function ModulesList({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const t = useTranslations('modules');
+  const [compositionPreview, setCompositionPreview] =
+    useState<PendingCompositionPreview | null>(null);
+  const compositionPreviewRequest = useRef(0);
   const activeScope = useRef<GqlOpts | null>(null);
   useLayoutEffect(() => {
     activeScope.current = apiOpts;
@@ -309,6 +342,7 @@ export function ModulesList({
     return () => {
       settingsRequest.current += 1;
       orchestrationRequest.current += 1;
+      compositionPreviewRequest.current += 1;
     };
   }, [apiOpts]);
   const openSettings = useCallback(
@@ -749,37 +783,93 @@ export function ModulesList({
     }
   };
 
-  const handleInstall = async (slug: string, version: string) => {
-    setPlatformLoading(slug);
-    try {
-      const build = await installModule(slug, version, apiOpts);
-      setActiveBuild(build);
-      setBuildHistory((prev) => upsertBuildJob(prev, build));
-      toast.success(`Install queued for ${slug}`);
-      await refreshOrchestrationState();
-      router.refresh();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Failed to queue install'
-      );
-    } finally {
-      setPlatformLoading(null);
-    }
+  const openCompositionPreview = useCallback(
+    async (change: CompositionChange) => {
+      const request = ++compositionPreviewRequest.current;
+      const scope = apiOpts;
+      setCompositionPreview({ request, change, scope });
+      try {
+        const plan = await getModuleDependencyPreview(
+          change.slug,
+          change.action,
+          scope,
+          change.action === 'INSTALL' ? change.version : undefined
+        );
+        if (
+          request === compositionPreviewRequest.current &&
+          activeScope.current === scope
+        ) {
+          setCompositionPreview({ request, change, scope, plan });
+        }
+      } catch (error) {
+        if (
+          request === compositionPreviewRequest.current &&
+          activeScope.current === scope
+        ) {
+          setCompositionPreview({
+            request,
+            change,
+            scope,
+            error: error instanceof Error ? error.message : t('error.load')
+          });
+        }
+      }
+    },
+    [apiOpts, t]
+  );
+  const handleInstall = useCallback(
+    (slug: string, version: string) => {
+      void openCompositionPreview({ action: 'INSTALL', slug, version });
+    },
+    [openCompositionPreview]
+  );
+  const handleUninstall = useCallback(
+    (slug: string) => {
+      void openCompositionPreview({ action: 'UNINSTALL', slug });
+    },
+    [openCompositionPreview]
+  );
+  const closeCompositionPreview = () => {
+    compositionPreviewRequest.current++;
+    setCompositionPreview(null);
   };
-
-  const handleUninstall = async (slug: string) => {
-    setPlatformLoading(slug);
+  const visibleCompositionPreview =
+    compositionPreview?.scope === apiOpts ? compositionPreview : null;
+  const confirmCompositionPreview = async () => {
+    const preview = visibleCompositionPreview;
+    if (
+      !preview?.plan ||
+      preview.request !== compositionPreviewRequest.current ||
+      activeScope.current !== preview.scope ||
+      platformLoading ||
+      activeBuild ||
+      hasDependencyBlockers(preview.plan)
+    ) {
+      return;
+    }
+    const { change, plan, scope } = preview;
+    closeCompositionPreview();
+    setPlatformLoading(change.slug);
     try {
-      const build = await uninstallModule(slug, apiOpts);
+      const build =
+        change.action === 'INSTALL'
+          ? await installModule(
+              change.slug,
+              change.version,
+              scope,
+              plan.revision
+            )
+          : await uninstallModule(change.slug, scope, plan.revision);
+      if (activeScope.current !== scope) return;
       setActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
-      toast.success(`Uninstall queued for ${slug}`);
+      toast.success(t('dependency.queued'));
       await refreshOrchestrationState();
-      router.refresh();
+      if (activeScope.current === scope) router.refresh();
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : 'Failed to queue uninstall'
-      );
+      if (activeScope.current === scope) {
+        toast.error(err instanceof Error ? err.message : t('error.load'));
+      }
     } finally {
       setPlatformLoading(null);
     }
@@ -1429,6 +1519,86 @@ export function ModulesList({
         />
       )}
 
+      <Dialog
+        open={visibleCompositionPreview !== null}
+        onOpenChange={(open) => {
+          if (!open) closeCompositionPreview();
+        }}
+      >
+        <DialogContent className='max-h-[80vh] overflow-y-auto'>
+          <DialogHeader>
+            <DialogTitle>{t('dependency.preview')}</DialogTitle>
+            <DialogDescription>
+              {visibleCompositionPreview &&
+                `${t(visibleCompositionPreview.change.action === 'INSTALL' ? 'dependency.install' : 'dependency.uninstall')} · ${visibleCompositionPreview.change.slug}`}
+            </DialogDescription>
+          </DialogHeader>
+          {visibleCompositionPreview?.error ? (
+            <p role='alert' className='text-destructive'>
+              {visibleCompositionPreview.error}
+            </p>
+          ) : visibleCompositionPreview?.plan ? (
+            <div className='space-y-3 text-sm'>
+              {!hasDependencyBlockers(visibleCompositionPreview.plan) && (
+                <p>{t('dependency.no_blockers')}</p>
+              )}
+              {(
+                [
+                  [
+                    t('dependency.missing'),
+                    visibleCompositionPreview.plan.missingDependencies
+                  ],
+                  [
+                    t('dependency.dependents'),
+                    visibleCompositionPreview.plan.blockingDependents
+                  ],
+                  [
+                    t('dependency.retained'),
+                    visibleCompositionPreview.plan.retainedDependencies
+                  ]
+                ] as const
+              ).map(
+                ([label, slugs]) =>
+                  slugs.length > 0 && (
+                    <div key={label}>
+                      <p className='font-medium'>{label}</p>
+                      <ul className='list-disc ps-5'>
+                        {slugs.map((slug) => (
+                          <li key={slug}>{slug}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )
+              )}
+              {visibleCompositionPreview.plan.blockedReason && (
+                <p role='alert' className='text-destructive'>
+                  {visibleCompositionPreview.plan.blockedReason}
+                </p>
+              )}
+              <p className='text-muted-foreground'>
+                {t('dependency.no_cascade')}
+              </p>
+            </div>
+          ) : (
+            <p role='status'>{t('dependency.loading')}</p>
+          )}
+          <DialogFooter>
+            <Button variant='outline' onClick={closeCompositionPreview}>
+              {t('dependency.close')}
+            </Button>
+            <Button
+              disabled={
+                !visibleCompositionPreview?.plan ||
+                hasDependencyBlockers(visibleCompositionPreview.plan) ||
+                Boolean(platformLoading || activeBuild)
+              }
+              onClick={() => void confirmCompositionPreview()}
+            >
+              {t('dependency.confirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {settingsDialog.open && settingsDialog.scope === apiOpts && (
         <ModuleSettingsDialog
           key={settingsDialog.request}

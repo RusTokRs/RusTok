@@ -86,6 +86,64 @@ pub enum PlatformCompositionModuleChange {
     },
 }
 
+impl PlatformCompositionModuleChange {
+    fn is_candidate(&self) -> bool {
+        matches!(
+            self,
+            Self::Install { module_slug, .. } | Self::Uninstall { module_slug } if module_slug == "blog"
+        )
+    }
+
+    fn apply_to_manifest(
+        &self,
+        manifest: &mut ModulesManifest,
+    ) -> Result<(ManifestDiff, String), ManifestError> {
+        match self {
+            Self::Install {
+                module_slug,
+                version,
+            } => Ok((
+                ManifestManager::install_builtin_module(
+                    manifest,
+                    module_slug,
+                    Some(version.clone()),
+                )?,
+                format!("install module {module_slug}"),
+            )),
+            Self::Uninstall { module_slug } => Ok((
+                ManifestManager::uninstall_module(manifest, module_slug)?,
+                format!("uninstall module {module_slug}"),
+            )),
+            Self::Upgrade {
+                module_slug,
+                version,
+            } => Ok((
+                ManifestManager::upgrade_module(manifest, module_slug, version.clone())?,
+                format!("upgrade module {module_slug}"),
+            )),
+        }
+    }
+}
+
+pub(crate) struct PlatformCompositionDependencyPreview {
+    pub revision: i64,
+    pub impact: crate::modules::manifest::ModuleDependencyImpact,
+    pub blocked_error: Option<ManifestError>,
+}
+
+fn validate_build_manifest(
+    manifest: &ModulesManifest,
+    registry: &rustok_core::ModuleRegistry,
+    candidate: bool,
+) -> Result<(), ManifestError> {
+    ManifestManager::validate(manifest)?;
+    ManifestManager::validate_deployment_selection(manifest)?;
+    if !candidate {
+        ManifestManager::validate_with_registry(manifest, registry)?;
+    }
+    Ok(())
+}
+
 /// Context supplied by an authenticated host transport. It intentionally
 /// carries no manifest or digest: those are derived by the platform adapter
 /// and composition owner respectively.
@@ -242,6 +300,47 @@ impl PlatformCompositionService {
         Self::active_snapshot(db).await.map(Into::into)
     }
 
+    /// Compute the plan against one existing owner revision without bootstrapping,
+    /// enqueuing a build, or changing the installed set.
+    pub(crate) async fn dependency_preview(
+        db: &DatabaseConnection,
+        registry: &rustok_core::ModuleRegistry,
+        change: &PlatformCompositionModuleChange,
+    ) -> Result<PlatformCompositionDependencyPreview, PlatformCompositionError> {
+        let owner = ModuleControlPlane::new(db.clone()).composition();
+        let snapshot = Self::snapshot_from_owner(owner.active_snapshot().await?)?;
+        let mut target = snapshot.manifest;
+        let impact = match change {
+            PlatformCompositionModuleChange::Install { module_slug, .. } => {
+                ManifestManager::preview_install_dependencies(&target, module_slug)?
+            }
+            PlatformCompositionModuleChange::Uninstall { module_slug } => {
+                ManifestManager::preview_uninstall_dependencies(&target, module_slug)?
+            }
+            PlatformCompositionModuleChange::Upgrade { .. } => {
+                // Upgrades use their own lifecycle; this preview is only for membership changes.
+                return Err(ManifestError::InvalidBuildSurface(
+                    "Dependency preview expects an install or uninstall".to_owned(),
+                )
+                .into());
+            }
+        };
+        let blocked_error =
+            if impact.missing_dependencies.is_empty() && impact.blocking_dependents.is_empty() {
+                change
+                    .apply_to_manifest(&mut target)
+                    .and_then(|_| validate_build_manifest(&target, registry, change.is_candidate()))
+                    .err()
+            } else {
+                None
+            };
+        Ok(PlatformCompositionDependencyPreview {
+            revision: snapshot.revision,
+            impact,
+            blocked_error,
+        })
+    }
+
     /// Returns the installed platform-native module projection from the
     /// durable active composition. GraphQL and native transports must not
     /// inspect the manifest directly.
@@ -331,11 +430,7 @@ impl PlatformCompositionBuildService {
             ModuleCompositionBuildAdmission::Run(lease) => lease,
         };
 
-        let candidate = match &mutation.change {
-            PlatformCompositionModuleChange::Install { module_slug, .. }
-            | PlatformCompositionModuleChange::Uninstall { module_slug } => module_slug == "blog",
-            PlatformCompositionModuleChange::Upgrade { .. } => false,
-        };
+        let candidate = mutation.change.is_candidate();
         let (command, base_manifest_hash) = match Self::adapt_module_mutation(db, mutation).await {
             Ok(command) => command,
             Err(error) => return Self::fail_admitted_operation(&owner, lease, error).await,
@@ -401,29 +496,10 @@ impl PlatformCompositionBuildService {
         }
         let base_manifest_hash = snapshot.manifest_hash;
         let mut manifest = snapshot.manifest;
-        let (manifest_diff, reason) = match mutation.change {
-            PlatformCompositionModuleChange::Install {
-                module_slug,
-                version,
-            } => (
-                ManifestManager::install_builtin_module(&mut manifest, &module_slug, Some(version))
-                    .map_err(PlatformCompositionError::from)?,
-                format!("install module {module_slug}"),
-            ),
-            PlatformCompositionModuleChange::Uninstall { module_slug } => (
-                ManifestManager::uninstall_module(&mut manifest, &module_slug)
-                    .map_err(PlatformCompositionError::from)?,
-                format!("uninstall module {module_slug}"),
-            ),
-            PlatformCompositionModuleChange::Upgrade {
-                module_slug,
-                version,
-            } => (
-                ManifestManager::upgrade_module(&mut manifest, &module_slug, version)
-                    .map_err(PlatformCompositionError::from)?,
-                format!("upgrade module {module_slug}"),
-            ),
-        };
+        let (manifest_diff, reason) = mutation
+            .change
+            .apply_to_manifest(&mut manifest)
+            .map_err(PlatformCompositionError::from)?;
         Ok((
             PlatformCompositionBuildCommand {
                 context: mutation.context,
@@ -452,11 +528,7 @@ impl PlatformCompositionBuildService {
             reason,
         } = command;
         let prepared = (|| -> Result<serde_json::Value, PlatformCompositionError> {
-            ManifestManager::validate(&manifest)?;
-            ManifestManager::validate_deployment_selection(&manifest)?;
-            if candidate_base_hash.is_none() {
-                ManifestManager::validate_with_registry(&manifest, registry)?;
-            }
+            validate_build_manifest(&manifest, registry, candidate_base_hash.is_some())?;
             PlatformCompositionService::manifest_snapshot_json(&manifest)
         })();
         let manifest_json = match prepared {

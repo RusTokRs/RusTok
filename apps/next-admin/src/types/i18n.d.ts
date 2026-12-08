@@ -998,6 +998,30 @@ export type AppMessageKey =
   | 'modules.always_on'
   | 'modules-badge-core'
   | 'modules.badge.core'
+  | 'modules-dependency-close'
+  | 'modules.dependency.close'
+  | 'modules-dependency-confirm'
+  | 'modules.dependency.confirm'
+  | 'modules-dependency-dependents'
+  | 'modules.dependency.dependents'
+  | 'modules-dependency-install'
+  | 'modules.dependency.install'
+  | 'modules-dependency-loading'
+  | 'modules.dependency.loading'
+  | 'modules-dependency-missing'
+  | 'modules.dependency.missing'
+  | 'modules-dependency-no_blockers'
+  | 'modules.dependency.no_blockers'
+  | 'modules-dependency-no_cascade'
+  | 'modules.dependency.no_cascade'
+  | 'modules-dependency-preview'
+  | 'modules.dependency.preview'
+  | 'modules-dependency-queued'
+  | 'modules.dependency.queued'
+  | 'modules-dependency-retained'
+  | 'modules.dependency.retained'
+  | 'modules-dependency-uninstall'
+  | 'modules.dependency.uninstall'
   | 'modules-depends_on'
   | 'modules.depends_on'
   | 'modules-disabled'
@@ -3880,6 +3904,30 @@ export interface AppMessageArgs {
   'modules.always_on'?: Record<string, never>;
   'modules-badge-core'?: Record<string, never>;
   'modules.badge.core'?: Record<string, never>;
+  'modules-dependency-close'?: Record<string, never>;
+  'modules.dependency.close'?: Record<string, never>;
+  'modules-dependency-confirm'?: Record<string, never>;
+  'modules.dependency.confirm'?: Record<string, never>;
+  'modules-dependency-dependents'?: Record<string, never>;
+  'modules.dependency.dependents'?: Record<string, never>;
+  'modules-dependency-install'?: Record<string, never>;
+  'modules.dependency.install'?: Record<string, never>;
+  'modules-dependency-loading'?: Record<string, never>;
+  'modules.dependency.loading'?: Record<string, never>;
+  'modules-dependency-missing'?: Record<string, never>;
+  'modules.dependency.missing'?: Record<string, never>;
+  'modules-dependency-no_blockers'?: Record<string, never>;
+  'modules.dependency.no_blockers'?: Record<string, never>;
+  'modules-dependency-no_cascade'?: Record<string, never>;
+  'modules.dependency.no_cascade'?: Record<string, never>;
+  'modules-dependency-preview'?: Record<string, never>;
+  'modules.dependency.preview'?: Record<string, never>;
+  'modules-dependency-queued'?: Record<string, never>;
+  'modules.dependency.queued'?: Record<string, never>;
+  'modules-dependency-retained'?: Record<string, never>;
+  'modules.dependency.retained'?: Record<string, never>;
+  'modules-dependency-uninstall'?: Record<string, never>;
+  'modules.dependency.uninstall'?: Record<string, never>;
   'modules-depends_on'?: Record<string, never>;
   'modules.depends_on'?: Record<string, never>;
   'modules-disabled'?: Record<string, never>;
@@ -6763,6 +6811,30 @@ export interface AppMessages {
   'modules.always_on': Record<string, never>;
   'modules-badge-core': Record<string, never>;
   'modules.badge.core': Record<string, never>;
+  'modules-dependency-close': Record<string, never>;
+  'modules.dependency.close': Record<string, never>;
+  'modules-dependency-confirm': Record<string, never>;
+  'modules.dependency.confirm': Record<string, never>;
+  'modules-dependency-dependents': Record<string, never>;
+  'modules.dependency.dependents': Record<string, never>;
+  'modules-dependency-install': Record<string, never>;
+  'modules.dependency.install': Record<string, never>;
+  'modules-dependency-loading': Record<string, never>;
+  'modules.dependency.loading': Record<string, never>;
+  'modules-dependency-missing': Record<string, never>;
+  'modules.dependency.missing': Record<string, never>;
+  'modules-dependency-no_blockers': Record<string, never>;
+  'modules.dependency.no_blockers': Record<string, never>;
+  'modules-dependency-no_cascade': Record<string, never>;
+  'modules.dependency.no_cascade': Record<string, never>;
+  'modules-dependency-preview': Record<string, never>;
+  'modules.dependency.preview': Record<string, never>;
+  'modules-dependency-queued': Record<string, never>;
+  'modules.dependency.queued': Record<string, never>;
+  'modules-dependency-retained': Record<string, never>;
+  'modules.dependency.retained': Record<string, never>;
+  'modules-dependency-uninstall': Record<string, never>;
+  'modules.dependency.uninstall': Record<string, never>;
   'modules-depends_on': Record<string, never>;
   'modules.depends_on': Record<string, never>;
   'modules-disabled': Record<string, never>;

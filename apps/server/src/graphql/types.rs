@@ -581,6 +581,22 @@ impl From<ModuleCompositionSnapshotView> for ModuleCompositionSnapshot {
     }
 }
 
+#[derive(async_graphql::Enum, Copy, Clone, PartialEq, Eq)]
+pub enum ModuleDependencyAction {
+    Install,
+    Uninstall,
+}
+
+/// Dependency impact for one native composition revision. No cascade is requested.
+#[derive(SimpleObject)]
+pub struct ModuleDependencyPreview {
+    pub revision: i64,
+    pub missing_dependencies: Vec<String>,
+    pub blocking_dependents: Vec<String>,
+    pub retained_dependencies: Vec<String>,
+    pub blocked_reason: Option<String>,
+}
+
 /// A bounded batch of enabled identities from one tenant navigation snapshot.
 #[derive(async_graphql::SimpleObject)]
 pub struct ModuleNavigationPage {

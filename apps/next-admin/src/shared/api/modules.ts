@@ -1080,6 +1080,47 @@ export async function updateModuleSettings(
   return result;
 }
 
+export type ModuleDependencyAction = 'INSTALL' | 'UNINSTALL';
+
+export interface ModuleDependencyPreview {
+  revision: number;
+  missingDependencies: string[];
+  blockingDependents: string[];
+  retainedDependencies: string[];
+  blockedReason: string | null;
+}
+
+const MODULE_DEPENDENCY_PREVIEW_QUERY = `
+query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, $version: String) {
+  moduleDependencyPreview(slug: $slug, action: $action, version: $version) {
+    revision
+    missingDependencies
+    blockingDependents
+    retainedDependencies
+    blockedReason
+  }
+}
+`;
+
+export async function getModuleDependencyPreview(
+  slug: string,
+  action: ModuleDependencyAction,
+  opts: GqlOpts,
+  version?: string
+): Promise<ModuleDependencyPreview> {
+  const data = await graphqlRequest<
+    { slug: string; action: ModuleDependencyAction; version?: string },
+    { moduleDependencyPreview: ModuleDependencyPreview }
+  >(
+    MODULE_DEPENDENCY_PREVIEW_QUERY,
+    { slug, action, version },
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  return data.moduleDependencyPreview;
+}
+
 export async function installModule(
   slug: string,
   version: string,

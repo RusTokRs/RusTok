@@ -21,9 +21,10 @@ use crate::graphql::types::{
     ActivityItem, ActivityUser, ArtifactDataPurgePreview, ArtifactSettingsPurgePreview,
     ArtifactTenantLifecycle, ArtifactUiActionAudit, ArtifactUiContribution, BuildJob,
     DashboardStats, InstalledModule, MarketplaceModule, MarketplaceRegistryFreshness,
-    ModuleCompositionSnapshot, ModuleEffectivePolicyGql, ModuleNavigationPage,
-    ModuleOperationRecoveryPlan, ModuleRegistryItem, Tenant, TenantModule, User, UserConnection,
-    UserEdge, UserInvite, UsersFilter,
+    ModuleCompositionSnapshot, ModuleDependencyAction, ModuleDependencyPreview,
+    ModuleEffectivePolicyGql, ModuleNavigationPage, ModuleOperationRecoveryPlan,
+    ModuleRegistryItem, Tenant, TenantModule, User, UserConnection, UserEdge, UserInvite,
+    UsersFilter,
 };
 use crate::models::_entities::users::Column as UsersColumn;
 use crate::models::users;
@@ -787,6 +788,64 @@ impl RootQuery {
             .await
             .map_err(|error| graphql_internal_error("GraphQL query failed", error))?;
         Ok(ModuleCompositionSnapshot::from(snapshot))
+    }
+
+    async fn module_dependency_preview(
+        &self,
+        ctx: &Context<'_>,
+        slug: String,
+        action: ModuleDependencyAction,
+        version: Option<String>,
+    ) -> Result<ModuleDependencyPreview> {
+        use super::mutations::{
+            ensure_platform_composition_operator, map_platform_composition_error,
+        };
+        use crate::services::platform_composition::{
+            PlatformCompositionError, PlatformCompositionModuleChange,
+        };
+
+        ensure_platform_composition_operator(ctx).await?;
+        let module_slug = slug.trim().to_owned();
+        if module_slug.is_empty() || module_slug.len() > 48 {
+            return Err(<FieldError as GraphQLError>::bad_user_input(
+                "Invalid module slug",
+            ));
+        }
+        let change = match action {
+            ModuleDependencyAction::Install => {
+                let version = version
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        <FieldError as GraphQLError>::bad_user_input(
+                            "Module version must not be empty",
+                        )
+                    })?
+                    .to_owned();
+                PlatformCompositionModuleChange::Install {
+                    module_slug,
+                    version,
+                }
+            }
+            ModuleDependencyAction::Uninstall => {
+                PlatformCompositionModuleChange::Uninstall { module_slug }
+            }
+        };
+        let db = ctx.data::<DatabaseConnection>()?;
+        let registry = ctx.data::<ModuleRegistry>()?;
+        let preview = PlatformCompositionService::dependency_preview(db, registry, &change)
+            .await
+            .map_err(map_platform_composition_error)?;
+        Ok(ModuleDependencyPreview {
+            revision: preview.revision,
+            missing_dependencies: preview.impact.missing_dependencies,
+            blocking_dependents: preview.impact.blocking_dependents,
+            retained_dependencies: preview.impact.retained_dependencies,
+            blocked_reason: preview.blocked_error.map(|error| {
+                map_platform_composition_error(PlatformCompositionError::from(error)).message
+            }),
+        })
     }
 
     async fn marketplace(

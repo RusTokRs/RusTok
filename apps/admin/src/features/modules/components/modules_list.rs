@@ -1,3 +1,6 @@
+use super::composition_dependency_dialog::{
+    CompositionChange, CompositionDependencyDialog, PendingCompositionChange,
+};
 use super::detail::json_editor::parse_scalar_input_value;
 use super::module_card::ModuleCard;
 use super::module_detail_panel::{ModuleDetailPanel, ModuleDetailPanelInput};
@@ -1318,72 +1321,58 @@ pub fn ModulesList(
         });
     });
 
-    let on_install = Callback::new(move |(slug, version): (String, String)| {
-        let slug_clone = slug.clone();
-        set_platform_loading_slug.set(Some(slug.clone()));
-        set_form_state.set(FormState::idle());
-        set_success_message.set(None);
-        let Some(expected_revision) = composition_revision.get_untracked() else {
-            set_form_state.set(FormState::with_form_error(
-                "The platform composition revision is unavailable. Refresh and try again."
-                    .to_string(),
-            ));
-            set_platform_loading_slug.set(None);
-            return;
-        };
-        let idempotency_key = uuid::Uuid::new_v4().to_string();
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        let refresh_token = token_val.clone();
-        let refresh_tenant = tenant_val.clone();
-        spawn_local(async move {
-            set_form_state.set(FormState::submitting());
-            match transport::install_module(
-                slug_clone.clone(),
-                version,
-                expected_revision,
-                idempotency_key,
-                token_val,
-                tenant_val,
-            )
-            .await
-            {
-                Ok(build) => {
-                    let candidate = is_candidate_build(&build);
-                    if !candidate {
-                        set_composition_revision.set(Some(build.manifest_revision));
-                        set_selected_tab.set(ModulesTab::Installed);
-                    }
-                    push_build_job(build);
-                    set_success_message.set(Some(if candidate {
+    let commit_install = Callback::new(
+        move |(slug, version, expected_revision): (String, String, i64)| {
+            let slug_clone = slug.clone();
+            set_platform_loading_slug.set(Some(slug.clone()));
+            set_form_state.set(FormState::idle());
+            set_success_message.set(None);
+            let idempotency_key = uuid::Uuid::new_v4().to_string();
+            let token_val = token.get();
+            let tenant_val = tenant.get();
+            let refresh_token = token_val.clone();
+            let refresh_tenant = tenant_val.clone();
+            spawn_local(async move {
+                set_form_state.set(FormState::submitting());
+                match transport::install_module(
+                    slug_clone.clone(),
+                    version,
+                    expected_revision,
+                    idempotency_key,
+                    token_val,
+                    tenant_val,
+                )
+                .await
+                {
+                    Ok(build) => {
+                        let candidate = is_candidate_build(&build);
+                        if !candidate {
+                            set_composition_revision.set(Some(build.manifest_revision));
+                            set_selected_tab.set(ModulesTab::Installed);
+                        }
+                        push_build_job(build);
+                        set_success_message.set(Some(if candidate {
                         format!("Candidate install requested for {slug_clone}. The running platform is unchanged.")
                     } else {
                         format!("Install queued for {slug_clone}")
                     }));
-                    refresh_orchestration_state(
-                        refresh_token,
-                        refresh_tenant,
-                        applied_catalog_filters.get(),
-                    );
+                        refresh_orchestration_state(
+                            refresh_token,
+                            refresh_tenant,
+                            applied_catalog_filters.get(),
+                        );
+                    }
+                    Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
                 }
-                Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
-            }
-            set_platform_loading_slug.set(None);
-        });
-    });
-    let on_uninstall = Callback::new(move |slug: String| {
+                set_platform_loading_slug.set(None);
+            });
+        },
+    );
+    let commit_uninstall = Callback::new(move |(slug, expected_revision): (String, i64)| {
         let slug_clone = slug.clone();
         set_platform_loading_slug.set(Some(slug.clone()));
         set_form_state.set(FormState::idle());
         set_success_message.set(None);
-        let Some(expected_revision) = composition_revision.get_untracked() else {
-            set_form_state.set(FormState::with_form_error(
-                "The platform composition revision is unavailable. Refresh and try again."
-                    .to_string(),
-            ));
-            set_platform_loading_slug.set(None);
-            return;
-        };
         let idempotency_key = uuid::Uuid::new_v4().to_string();
         let token_val = token.get();
         let tenant_val = tenant.get();
@@ -1421,6 +1410,74 @@ pub fn ModulesList(
             }
             set_platform_loading_slug.set(None);
         });
+    });
+
+    let pending_composition_change = RwSignal::new(None::<PendingCompositionChange>);
+    let preview_auth_scope = RwSignal::new(None);
+    // Discard the preview when the operator's auth scope changes.
+    Effect::new(move |_| {
+        let _scope = (token.get(), tenant.get());
+        pending_composition_change.set(None);
+    });
+    let request_dependency_preview = Callback::new(move |change: CompositionChange| {
+        let id = uuid::Uuid::new_v4();
+        let slug = change.slug().to_owned();
+        let action = change.action();
+        let version = change.version();
+        let auth = token.get_untracked();
+        let tenant_slug = tenant.get_untracked();
+        preview_auth_scope.set(Some((auth.clone(), tenant_slug.clone())));
+        pending_composition_change.set(Some(PendingCompositionChange {
+            id,
+            change,
+            result: None,
+        }));
+        spawn_local(async move {
+            let result = transport::fetch_module_dependency_preview(
+                slug,
+                action,
+                version,
+                auth.clone(),
+                tenant_slug.clone(),
+            )
+            .await
+            .map_err(|error| error.to_string());
+            if token.get_untracked() == auth && tenant.get_untracked() == tenant_slug {
+                pending_composition_change.update(|current| {
+                    if let Some(current) = current.as_mut().filter(|current| current.id == id) {
+                        current.result = Some(result);
+                    }
+                });
+            }
+        });
+    });
+    let on_install = Callback::new(move |(slug, version): (String, String)| {
+        request_dependency_preview.run(CompositionChange::Install(slug, version));
+    });
+    let on_uninstall = Callback::new(move |slug: String| {
+        request_dependency_preview.run(CompositionChange::Uninstall(slug));
+    });
+    let confirm_dependency_preview = Callback::new(move |()| {
+        let scope = (token.get_untracked(), tenant.get_untracked());
+        if !preview_auth_scope.with_untracked(|current| current.as_ref() == Some(&scope))
+            || active_build_state.get_untracked().is_some()
+            || platform_loading_slug.get_untracked().is_some()
+        {
+            return;
+        }
+        let Some(preview) = pending_composition_change.get_untracked() else {
+            return;
+        };
+        let Some(revision) = preview.revision_to_confirm() else {
+            return;
+        };
+        pending_composition_change.set(None);
+        match preview.change {
+            CompositionChange::Install(slug, version) => {
+                commit_install.run((slug, version, revision))
+            }
+            CompositionChange::Uninstall(slug) => commit_uninstall.run((slug, revision)),
+        }
     });
 
     let on_upgrade = Callback::new(move |(slug, version): (String, String)| {
@@ -1995,6 +2052,11 @@ pub fn ModulesList(
 
     view! {
         <div class="space-y-8">
+            <CompositionDependencyDialog
+                pending=pending_composition_change
+                busy=Signal::derive(move || active_build_state.get().is_some() || platform_loading_slug.get().is_some())
+                on_confirm=confirm_dependency_preview
+            />
             <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
                 <div class="space-y-2">
                     <h3 class="text-sm font-medium text-card-foreground">"Admin surface policy"</h3>

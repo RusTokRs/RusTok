@@ -1,3 +1,4 @@
+mod composition_dependency_dialog;
 pub mod detail;
 pub mod module_card;
 pub mod module_detail_panel;

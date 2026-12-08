@@ -1567,3 +1567,30 @@ fn admin_transport_does_not_compute_manifest_hash() {
         "admin transport must consume the owner-provided manifest hash rather than recomputing it"
     );
 }
+
+#[test]
+fn native_membership_controls_preview_before_mutating_and_keep_the_preview_revision() {
+    let source = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/features/modules/components/modules_list.rs"),
+    )
+    .unwrap();
+    let transport = read_client_content();
+    let preview_transport =
+        extract_function_block(&transport, "pub async fn fetch_module_dependency_preview(")
+            .expect("preview helper");
+    assert!(preview_transport.contains("MODULE_DEPENDENCY_PREVIEW_QUERY"));
+    assert!(!preview_transport.contains("_MUTATION"));
+    let open = &source[source.find("let on_install =").unwrap()
+        ..source.find("let confirm_dependency_preview =").unwrap()];
+    assert!(open.contains("request_dependency_preview.run(CompositionChange::Install"));
+    assert!(open.contains("request_dependency_preview.run(CompositionChange::Uninstall"));
+    assert!(!open.contains("commit_install.run("));
+    assert!(!open.contains("commit_uninstall.run("));
+    let confirm = &source[source.find("let confirm_dependency_preview =").unwrap()
+        ..source.find("let on_upgrade =").unwrap()];
+    assert!(confirm.contains("preview.revision_to_confirm()"));
+    assert!(confirm.contains("commit_install.run((slug, version, revision))"));
+    assert!(confirm.contains("commit_uninstall.run((slug, revision))"));
+    assert!(!confirm.contains("composition_revision.get"));
+}

@@ -205,6 +205,20 @@ Declare exactly one of `factory` or `provider`. The selected distribution
 registry is generated from this metadata into `rustok-cli-registry`; it is not
 hand-maintained inside `rustok-cli`.
 
+### Native install and uninstall dependency preview
+
+In both admin clients, `moduleDependencyPreview` is read-only and requires
+the same operator privileges as the corresponding mutation. Install follows
+required dependencies transitively and names the missing modules before
+confirmation. Uninstall names the installed direct dependents checked by the
+mutation and the installed dependencies that stay in the composition. When
+ordinary dependencies do not block the request, preview also runs the exact
+write-side validation on a copy, including deployment co-requisites and
+compiled-registry constraints. Preview never promises that a crate will vanish
+from every compiled role: another role or crate can still use it. It also never
+cascades module removal or data purge. Confirmation uses the exact preview
+revision, and the write rechecks it.
+
 ## Mandatory Minimum for a Path Module
 
 Every path module from `modules.toml` must have:

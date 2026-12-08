@@ -483,6 +483,8 @@ pub enum ManifestError {
     RequiredMismatch(String),
     #[error("modules.toml depends_on conflict with ModuleRegistry dependencies: {0}")]
     DependencyMismatch(String),
+    #[error("Deployment co-requisite is not satisfied: {0}")]
+    DeploymentCoRequisite(String),
     #[error("Invalid build surface configuration: {0}")]
     InvalidBuildSurface(String),
     #[error("Failed to read module package manifest {path}: {error}")]

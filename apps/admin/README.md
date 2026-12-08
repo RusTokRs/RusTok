@@ -26,6 +26,13 @@ it. Blog Install/Uninstall queues a candidate from the target snapshot. Its
 progress does not change the Installed list or the serving menu. A successful
 build is not activation; the running platform keeps its previous selection.
 
+The platform Install/Uninstall controls request a dependency preview before
+confirmation. The read-only GraphQL query uses the same operator authorization
+as the write and calculates the impact from one saved composition revision.
+Missing requirements and installed dependents block confirmation. Dependencies
+already installed separately stay installed; nothing is cascaded or purged.
+Confirmation forwards the preview revision so a stale plan cannot apply.
+
 The module registry generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
 when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
 no longer contribute to the generated registry for that build. This does not

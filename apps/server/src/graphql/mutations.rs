@@ -283,6 +283,7 @@ fn map_manifest_error(err: ManifestError) -> FieldError {
         | ManifestError::UnknownDefaultEnabled(_)
         | ManifestError::VersionUnchanged(_, _)
         | ManifestError::InvalidVersion
+        | ManifestError::DeploymentCoRequisite(_)
         | ManifestError::InvalidBuildSurface(_)
         | ManifestError::MissingInRegistry(_)
         | ManifestError::UnexpectedInRegistry(_)
@@ -350,7 +351,7 @@ pub(crate) async fn ensure_modules_manage_permission(
 /// Platform-native composition changes have global effect. They are therefore
 /// available only to a direct SuperAdmin authenticated for the current tenant;
 /// ordinary tenant `modules:manage` permission is intentionally insufficient.
-async fn ensure_platform_composition_operator(ctx: &Context<'_>) -> Result<AuthContext> {
+pub(super) async fn ensure_platform_composition_operator(ctx: &Context<'_>) -> Result<AuthContext> {
     let auth = ctx
         .data::<AuthContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?
@@ -706,7 +707,7 @@ fn map_module_operation_recovery_error(error: ModuleOperationRecoveryError) -> F
     }
 }
 
-fn map_platform_composition_error(error: PlatformCompositionError) -> FieldError {
+pub(super) fn map_platform_composition_error(error: PlatformCompositionError) -> FieldError {
     match error {
         PlatformCompositionError::RevisionConflict { expected, current }
         | PlatformCompositionError::Owner(ModuleCompositionError::RevisionConflict {

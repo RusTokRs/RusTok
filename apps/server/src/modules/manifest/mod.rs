@@ -1,4 +1,6 @@
 mod corequisites;
+mod dependency_preview;
+pub(crate) use dependency_preview::ModuleDependencyImpact;
 pub mod plans;
 pub mod types;
 pub mod validation;
@@ -434,13 +436,8 @@ impl ManifestManager {
             return Err(ManifestError::RequiredModule(slug.to_string()));
         }
 
-        let dependents = manifest
-            .modules
-            .iter()
-            .filter(|(candidate_slug, _)| candidate_slug.as_str() != slug)
-            .filter(|(_, candidate_spec)| candidate_spec.depends_on.iter().any(|dep| dep == slug))
-            .map(|(candidate_slug, _)| candidate_slug.clone())
-            .collect::<Vec<_>>();
+        let dependents =
+            dependency_preview::installed_dependents(&resolve_module_specs(manifest)?, slug);
 
         if !dependents.is_empty() {
             return Err(ManifestError::HasDependents {

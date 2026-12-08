@@ -353,6 +353,14 @@ after logout, or failure during local cookie cleanup.
 - Compile-free documentation evidence is tracked from the Next storefront SEO fixture docs sync matrix; live sign-off still requires a running backend sample for semantic error mapping and repair/replay telemetry.
 - The required owner sign-off evidence is: REST/GraphQL error-code parity, bounded replay input validation, before/after index delivery counters and no duplicate idempotency transition.
 
+## Platform module dependency preview
+
+Native Install/Uninstall uses the same read-only GraphQL preflight as Leptos.
+The dialog shows missing prerequisites, removal blockers and dependencies that
+remain installed. The write uses the displayed composition revision; refreshing
+the revision behind the dialog would bypass its optimistic lock. The preview
+does not install, remove or purge any dependencies.
+
 ## Interactions
 
 - `apps/server` provides the API/runtime contract;

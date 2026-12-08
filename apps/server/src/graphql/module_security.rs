@@ -40,9 +40,12 @@ impl ModuleGraphqlField {
                 | "moduleOperationRecoveryPlan"
                 | "failedModuleOperationRecoveryPlans",
             ) => ModuleAuthority::Read,
-            (OperationType::Query, "marketplaceRegistryFreshness" | "moduleArtifactSecurity") => {
-                ModuleAuthority::Manage
-            }
+            (
+                OperationType::Query,
+                "marketplaceRegistryFreshness"
+                | "moduleArtifactSecurity"
+                | "moduleDependencyPreview",
+            ) => ModuleAuthority::Manage,
             (OperationType::Mutation, "executeArtifactUiAction") => ModuleAuthority::Read,
             (
                 OperationType::Mutation,
@@ -75,6 +78,7 @@ impl ModuleGraphqlField {
                 "artifactUiActionAudit" => "artifactUiActionAudit",
                 "installedModules" => "installedModules",
                 "moduleCompositionSnapshot" => "moduleCompositionSnapshot",
+                "moduleDependencyPreview" => "moduleDependencyPreview",
                 "marketplace" => "marketplace",
                 "marketplaceModule" => "marketplaceModule",
                 "marketplaceRegistryFreshness" => "marketplaceRegistryFreshness",

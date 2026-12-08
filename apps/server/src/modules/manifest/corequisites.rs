@@ -2,9 +2,7 @@ use semver::{Version, VersionReq};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::validation::{
-    default_manifest_path, module_package_manifest_path, resolve_module_specs,
-};
+use super::validation::{module_package_manifest_path, resolve_module_specs};
 use super::{ManifestError, ManifestManager, ManifestModuleSpec, ModulesManifest};
 
 type ModulePolicyCoRequisites = BTreeMap<String, BTreeMap<String, String>>;
@@ -98,10 +96,8 @@ pub(super) fn validate_default_corequisite_selection(
         }
     }
 
-    validate_corequisite_selection(&modules, &selected).map_err(|error| ManifestError::Parse {
-        path: default_manifest_path().display().to_string(),
-        error,
-    })
+    validate_corequisite_selection(&modules, &selected)
+        .map_err(ManifestError::DeploymentCoRequisite)
 }
 
 fn load_package_corequisites(

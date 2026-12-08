@@ -169,6 +169,23 @@ pub async fn fetch_module_composition_snapshot(
     Ok(response.module_composition_snapshot)
 }
 
+pub async fn fetch_module_dependency_preview(
+    slug: String,
+    action: ModuleDependencyAction,
+    version: Option<String>,
+    token: Option<String>,
+    tenant_slug: Option<String>,
+) -> Result<ModuleDependencyPreview, ApiError> {
+    let response: ModuleDependencyPreviewResponse = request(
+        MODULE_DEPENDENCY_PREVIEW_QUERY,
+        serde_json::json!({ "slug": slug, "action": action, "version": version }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.module_dependency_preview)
+}
+
 pub async fn fetch_tenant_modules(
     token: Option<String>,
     tenant_slug: Option<String>,
