@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
 use rustok_product::{
-    CatalogService, ProductTranslationTargetProvider, entities::product,
+    CatalogService, ProductImageTranslationTargetProvider, ProductTranslationTargetProvider,
+    ProductVariantTranslationTargetProvider, entities::product,
     index_channel_visibility::decode_product_visibility,
     services::catalog::helpers::product_channel_visibility_condition,
 };
@@ -116,6 +117,112 @@ async fn product_translation_cursor_reads_late_commits_and_replays_legacy_checkp
     })
     .await
     .expect("Product translation cursor must follow commit order");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn product_child_translation_cursors_preserve_late_commits_in_both_streams() {
+    with_product_postgres_database("rustok_product_child_translation_order", |db| async move {
+        let tenant_id = Uuid::new_v4();
+        let event_a = Uuid::new_v4();
+        let event_b = Uuid::new_v4();
+        let product_id = Uuid::new_v4();
+        let journal_insert = |variant: bool, event_id: Uuid, revision: &str| {
+            let sql = if variant {
+                "INSERT INTO product_variant_translation_change_journal
+                 (root_event_id, tenant_id, product_id, variant_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, $5, 'active')"
+            } else {
+                "INSERT INTO product_image_translation_change_journal
+                 (root_event_id, tenant_id, product_id, image_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, $5, 'active')"
+            };
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                sql,
+                [
+                    event_id.into(),
+                    tenant_id.into(),
+                    product_id.into(),
+                    Uuid::new_v4().into(),
+                    revision.to_string().into(),
+                ],
+            )
+        };
+        let slow = db.begin().await?;
+        slow.execute_raw(journal_insert(true, event_a, "late-commit"))
+            .await?;
+        slow.execute_raw(journal_insert(false, event_a, "late-commit"))
+            .await?;
+        let fast = db.begin().await?;
+        // Opposite stream order must not create nested allocator locks.
+        fast.execute_raw(journal_insert(false, event_b, "early-commit"))
+            .await?;
+        fast.execute_raw(journal_insert(true, event_b, "early-commit"))
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+        let service = Arc::new(CatalogService::new(
+            db.clone(),
+            rustok_test_utils::mock_transactional_event_bus(),
+        ));
+        let variant = ProductVariantTranslationTargetProvider::new(Arc::clone(&service));
+        let image = ProductImageTranslationTargetProvider::new(service);
+        let providers: [&dyn TranslationTargetProvider; 2] = [&variant, &image];
+        let context = || {
+            PortContext::new(
+                tenant_id.to_string(),
+                PortActor::system(),
+                "en",
+                "product-child-translation-commit-order",
+            )
+            .with_deadline(Duration::from_secs(5))
+        };
+        let mut checkpoints = Vec::new();
+        for provider in providers {
+            let page = provider
+                .read_changes(
+                    context(),
+                    TranslationTargetChangesRequest { after: None, limit: 1 },
+                )
+                .await?;
+            assert_eq!(page.changes.len(), 1);
+            assert_eq!(page.changes[0].resource_revision.as_str(), "early-commit");
+            assert!(page.next_cursor.is_some());
+            checkpoints.push(page.next_cursor);
+        }
+        slow.commit().await?;
+        for (provider, after) in providers.into_iter().zip(checkpoints) {
+            let page = provider
+                .read_changes(
+                    context(),
+                    TranslationTargetChangesRequest { after, limit: 1 },
+                )
+                .await?;
+            assert_eq!(page.changes.len(), 1);
+            assert_eq!(page.changes[0].resource_revision.as_str(), "late-commit");
+
+            let legacy = provider
+                .read_changes(
+                    context(),
+                    TranslationTargetChangesRequest {
+                        after: Some(OpaqueCursor::new("999:999")?),
+                        limit: 10,
+                    },
+                )
+                .await?;
+            let revisions: Vec<_> = legacy
+                .changes
+                .iter()
+                .map(|change| change.resource_revision.as_str())
+                .collect();
+            assert_eq!(revisions, ["early-commit", "late-commit"]);
+            assert_eq!(legacy.next_cursor, page.next_cursor);
+        }
+        Ok(())
+    })
+    .await
+    .expect("Product Variant and Image cursors must follow commit order");
 }
 
 #[tokio::test]

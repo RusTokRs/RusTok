@@ -292,8 +292,11 @@ fn translation_change_lifecycle(
     }
 }
 
+const COMMIT_CURSOR_PREFIX: &str = "product-variant-2:";
+
 fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
-    crate::translation_change_cursor::encode(
+    crate::translation_change_cursor::encode_versioned(
+        COMMIT_CURSOR_PREFIX,
         through,
         after,
         "product.variant_translation_change_cursor_invalid",
@@ -302,7 +305,8 @@ fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
 }
 
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
-    crate::translation_change_cursor::decode(
+    crate::translation_change_cursor::decode_versioned(
+        COMMIT_CURSOR_PREFIX,
         cursor,
         "product.variant_translation_change_cursor_invalid",
         "Product Variant translation change cursor is invalid",

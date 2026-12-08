@@ -15,17 +15,21 @@
 
 ## Product translation journal
 
-The `product/product` Translation provider exposes a tenant-scoped commit
-position, not the identity sequence allocated at insert time. PostgreSQL
-assigns positions in the committing transaction; progress and bounded change
-pages read the same positions. A valid old checkpoint restarts the retained
-journal so rows formerly hidden by out-of-order commits can be observed.
+The Product, Variant, and Image translation providers expose tenant-scoped
+commit positions instead of identity sequences allocated at insert time.
+PostgreSQL assigns positions using one shared tenant head at commit, so a
+transaction writing several journals does not acquire allocator locks in
+different orders. Each target reads its own journal and may have gaps in its
+positions. Progress and bounded change pages use the same positions. A valid
+old checkpoint restarts the retained journal so previously skipped changes
+can be observed.
 
-Apply `m20261208_000052_order_product_translation_change_commits` before
-starting the new reader. Drain older inventory readers before persisting
-`product-2:` checkpoints; they cannot parse the new form. This cutover covers
-the primary Product translation target, not Variant, Image, or other targets
-with separate journals.
+Apply migrations `m20261208_000052_order_product_translation_change_commits`
+and `m20261208_000053_order_product_child_translation_change_commits` in a
+maintenance window before enabling the new readers. Drain older inventory
+readers before persisting versioned Product, Variant, or Image checkpoints.
+Other Product translation targets with separate journals are not part of this
+cutover.
 
 ## Scope
 

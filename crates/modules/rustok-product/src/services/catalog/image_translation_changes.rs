@@ -61,7 +61,7 @@ impl CatalogService {
             .database()
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT MAX(change_seq) AS highwater FROM product_image_translation_change_journal WHERE tenant_id = $1",
+                "SELECT MAX(commit_position) AS highwater FROM product_image_translation_change_journal WHERE tenant_id = $1",
                 vec![tenant_id.into()],
             ))
             .await?
@@ -98,12 +98,12 @@ impl CatalogService {
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 r#"
-SELECT change_seq, product_id, image_id, resource_revision, lifecycle
+SELECT commit_position AS change_seq, product_id, image_id, resource_revision, lifecycle
 FROM product_image_translation_change_journal
 WHERE tenant_id = $1
-  AND change_seq > $2
-  AND change_seq <= $3
-ORDER BY change_seq ASC
+  AND commit_position > $2
+  AND commit_position <= $3
+ORDER BY commit_position ASC
 LIMIT $4
 "#,
                 vec![

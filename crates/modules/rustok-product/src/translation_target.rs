@@ -609,40 +609,23 @@ fn translation_change_lifecycle(
 const PRODUCT_COMMIT_CURSOR_PREFIX: &str = "product-2:";
 
 fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
-    let positions = crate::translation_change_cursor::encode(
+    crate::translation_change_cursor::encode_versioned(
+        PRODUCT_COMMIT_CURSOR_PREFIX,
         through,
         after,
         "product.translation_change_cursor_invalid",
         "Product translation change cursor bounds are invalid",
-    )?;
-    OpaqueCursor::new(format!("{PRODUCT_COMMIT_CURSOR_PREFIX}{}", positions.as_str()))
-        .map_err(|error| {
-            PortError::invariant_violation(
-                "product.translation_change_cursor_invalid",
-                error.to_string(),
-            )
-        })
+    )
 }
 
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
-    let invalid = || {
-        PortError::validation(
-            "product.translation_change_cursor_invalid",
-            "Product translation change cursor is invalid",
-        )
-    };
-    let versioned = cursor.as_str().strip_prefix(PRODUCT_COMMIT_CURSOR_PREFIX);
-    let bounds = OpaqueCursor::new(versioned.unwrap_or_else(|| cursor.as_str()))
-        .map_err(|_| invalid())?;
-    let parsed = crate::translation_change_cursor::decode(
-        &bounds,
+    crate::translation_change_cursor::decode_versioned(
+        PRODUCT_COMMIT_CURSOR_PREFIX,
+        cursor,
         "product.translation_change_cursor_invalid",
         "Product translation change cursor is invalid",
         "Product translation change cursor bounds are invalid",
-    )?;
-    // The old identity sequence could skip late commits. A valid legacy
-    // checkpoint must replay the retained journal rather than resume there.
-    Ok(if versioned.is_some() { parsed } else { (0, 0) })
+    )
 }
 
 fn translation_fields(

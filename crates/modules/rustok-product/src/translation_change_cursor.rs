@@ -42,6 +42,38 @@ pub(crate) fn decode(
     Ok((through, after))
 }
 
+/// Pair a commit-ordered journal's bounds with its target-specific version.
+pub(crate) fn encode_versioned(
+    prefix: &'static str,
+    through: u64,
+    after: u64,
+    error_code: &'static str,
+    bounds_message: &'static str,
+) -> Result<OpaqueCursor, PortError> {
+    let positions = encode(through, after, error_code, bounds_message)?;
+    OpaqueCursor::new(format!("{prefix}{}", positions.as_str()))
+        .map_err(|error| PortError::invariant_violation(error_code, error.to_string()))
+}
+
+/// A valid legacy sequence cursor can have skipped a late commit. Restart
+/// the retained journal rather than interpreting legacy bounds as positions.
+pub(crate) fn decode_versioned(
+    prefix: &'static str,
+    cursor: &OpaqueCursor,
+    error_code: &'static str,
+    invalid_message: &'static str,
+    bounds_message: &'static str,
+) -> Result<(u64, u64), PortError> {
+    match cursor.as_str().strip_prefix(prefix) {
+        Some(positions) => {
+            let positions = OpaqueCursor::new(positions)
+                .map_err(|_| PortError::validation(error_code, invalid_message))?;
+            decode(&positions, error_code, invalid_message, bounds_message)
+        }
+        None => decode(cursor, error_code, invalid_message, bounds_message).map(|_| (0, 0)),
+    }
+}
+
 fn parse_positive_u64(value: &str) -> Option<u64> {
     if value.is_empty()
         || value.starts_with('0')
