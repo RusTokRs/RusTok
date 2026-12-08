@@ -15,19 +15,83 @@ pub const ADMIN_SESSION_KEY: &str = "rustok-admin-session";
 /// is rejected and requires reauthentication.
 pub const ADMIN_REFRESH_COOKIE: &str = "rustok-admin-refresh-v1";
 
-/// 90 days: the server-side absolute refresh-lineage cap.
-const ADMIN_REFRESH_COOKIE_MAX_AGE_SECS: u64 = 90 * 24 * 60 * 60;
+/// The Auth owner has published this refresh deadline, not a new local TTL.
+#[cfg(feature = "ssr")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefreshCookieExpiry(chrono::DateTime<chrono::Utc>);
 
-/// Persist the BFF credential as one HttpOnly cookie, not a tearable pair.
-pub fn refresh_cookie_header(credential: &RefreshCredential, secure: bool) -> String {
+#[cfg(feature = "ssr")]
+impl RefreshCookieExpiry {
+    pub(crate) fn from_owner(unix_seconds: i64) -> Result<Self, RefreshCookieError> {
+        // HTTP cookie dates require a four-digit year; 9999-12-31 23:59:59 UTC is the limit.
+        const LAST_COOKIE_DATE: i64 = 253_402_300_799;
+        let deadline = chrono::DateTime::from_timestamp(unix_seconds, 0)
+            .filter(|_| (1..=LAST_COOKIE_DATE).contains(&unix_seconds))
+            .filter(|deadline| *deadline > chrono::Utc::now())
+            .ok_or(RefreshCookieError::InvalidExpiry)?;
+        Ok(Self(deadline))
+    }
+}
+
+/// Persist the BFF envelope only while the owner deadline is still live.
+#[cfg(feature = "ssr")]
+pub fn refresh_cookie_header(
+    credential: &RefreshCredential,
+    expiry: RefreshCookieExpiry,
+    secure: bool,
+) -> Result<String, RefreshCookieError> {
+    refresh_cookie_header_at(credential, expiry, secure, chrono::Utc::now())
+}
+
+#[cfg(feature = "ssr")]
+fn refresh_cookie_header_at(
+    credential: &RefreshCredential,
+    expiry: RefreshCookieExpiry,
+    secure: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<String, RefreshCookieError> {
+    if expiry.0 <= now {
+        return Err(RefreshCookieError::InvalidExpiry);
+    }
     let mut cookie = format!(
-        "{ADMIN_REFRESH_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={ADMIN_REFRESH_COOKIE_MAX_AGE_SECS}",
-        credential.cookie_value()
+        "{ADMIN_REFRESH_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax; Expires={}",
+        credential.cookie_value(),
+        expiry.0.format("%a, %d %b %Y %H:%M:%S GMT")
     );
     if secure {
         cookie.push_str("; Secure");
     }
-    cookie
+    Ok(cookie)
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod refresh_expiry_tests {
+    use super::*;
+
+    #[test]
+    fn refresh_cookie_never_restarts_owner_deadline_or_writes_at_expiry() {
+        let credential =
+            RefreshCredential::parse(&format!("shop.{}.{}", "a1".repeat(32), "b2".repeat(32)))
+                .unwrap();
+        let deadline = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let expiry = RefreshCookieExpiry(deadline);
+        let before = deadline - chrono::Duration::seconds(5);
+        let delayed = deadline - chrono::Duration::milliseconds(1);
+        assert_eq!(
+            refresh_cookie_header_at(&credential, expiry, false, before),
+            refresh_cookie_header_at(&credential, expiry, false, delayed),
+        );
+        assert_eq!(
+            refresh_cookie_header_at(&credential, expiry, false, deadline),
+            Err(RefreshCookieError::InvalidExpiry),
+        );
+        for invalid in [i64::MIN, 0, 253_402_300_800, i64::MAX] {
+            assert_eq!(
+                RefreshCookieExpiry::from_owner(invalid),
+                Err(RefreshCookieError::InvalidExpiry)
+            );
+        }
+    }
 }
 
 /// `Set-Cookie` header value clearing the BFF refresh cookie.

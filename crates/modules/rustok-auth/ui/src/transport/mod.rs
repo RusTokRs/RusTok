@@ -86,7 +86,7 @@ struct ForgotPasswordPayload {
 }
 
 #[cfg(feature = "ssr")]
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Deserialize)]
 struct RestAuthResponse {
     access_token: String,
     /// Server-side only: moved into the host's HttpOnly BFF cookie and
@@ -95,6 +95,7 @@ struct RestAuthResponse {
     #[allow(dead_code)]
     token_type: String,
     expires_in: u64,
+    refresh_expires_at: i64,
     user: RestUserInfo,
 }
 
@@ -399,16 +400,24 @@ pub(crate) async fn refresh_session_unlocked(
 }
 
 /// Server-side (SSR host) refresh-token exchange for building the
-/// request auth snapshot. Returns the rotated server-only credential so
-/// the host can re-issue its BFF envelope without exposing its seed.
+/// request auth snapshot. Returns the rotated server-only credential and its
+/// owner deadline so the host can re-issue its BFF envelope without exposing its seed.
 #[cfg(feature = "ssr")]
 pub async fn exchange_refresh_token_ssr(
     credential: crate::core::RefreshCredential,
     expected_tenant_id: Option<&str>,
-) -> Result<(AuthUser, AuthSession, crate::core::RefreshCredential), AuthError> {
-    let (payload, rotated) =
+) -> Result<
+    (
+        AuthUser,
+        AuthSession,
+        crate::core::RefreshCredential,
+        crate::core::RefreshCookieExpiry,
+    ),
+    AuthError,
+> {
+    let (payload, rotated, expiry) =
         native_server_adapter::exchange_refresh_token_ssr(credential, expected_tenant_id).await?;
-    Ok((payload.user, payload.session, rotated))
+    Ok((payload.user, payload.session, rotated, expiry))
 }
 
 /// Accept an admin-issued invite: creates the account with the

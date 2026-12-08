@@ -2030,7 +2030,15 @@ credentials in both directions; session endpoints retain their cookie
 behavior. Native Leptos REST relays preserve HTTP errors by status without
 forwarding response bodies. The Leptos refresh transports permit exactly one
 proof-bound retry after an ambiguous network or HTTP 408/5xx result, but not
-after HTTP 409 or 429. Leptos caps its local access deadline at the earlier of
+after HTTP 409 or 429. The explicit bearer REST login, registration and refresh
+receipts include `refresh_expires_at` in whole Unix seconds, derived from the
+revalidated persisted refresh deadline rather than a response-relative TTL.
+The Leptos SSR host uses this for cookie `Expires`, including for document
+snapshot rotation and recovery of a previously committed successor. It does
+not serialize the refresh deadline into browser session data. Cookie-session
+REST, GraphQL and OAuth response shapes are unchanged. Upgrade the Auth
+backend before separately deployed native Leptos SSR hosts.
+Leptos caps its local access deadline at the earlier of
 receipt TTL and JWT expiry, and restores a near-expiry access session through
 cookie refresh rather than a stale current-user query. The server remains
 authoritative for signature, lifetime and session policy. Regression sources

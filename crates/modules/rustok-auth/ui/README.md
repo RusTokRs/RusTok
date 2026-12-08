@@ -100,6 +100,11 @@ URL. The direct WASM Fetch path now rejects redirects before following them. The
 refresh/logout races. Admin SSR
 inspects every Cookie header and preserves the cookie on an unclassified exchange failure; it
 still renders an anonymous snapshot on failure, not proof of guest identity.
+Native login, registration and rotation (including document SSR) set the BFF
+cookie's absolute `Expires` from the Auth REST receipt's `refresh_expires_at`
+instead of applying a host TTL. A missing, invalid or elapsed deadline
+does not publish a new cookie. Deploy the Auth backend before separately
+deployed Leptos SSR hosts; older backends omit this required receipt field.
 
 `AuthContext` exposes its user, session, loading and error signals through read-only methods
 (`user()`, `session()`, `is_loading()`, and `error()`). The handles are private to prevent a

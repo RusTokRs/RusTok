@@ -103,6 +103,12 @@ pub struct AuthTokens {
 }
 
 impl AuthTokens {
+    /// Absolute deadline of this persisted refresh credential. Unlike a TTL,
+    /// it cannot be restarted by the downstream transport.
+    pub(crate) fn refresh_expires_at_unix_seconds(&self) -> i64 {
+        self.refresh_deadline.timestamp()
+    }
+
     /// Observe the committed direct-session authority immediately before a
     /// host publishes credentials. One joined statement gives a coherent
     /// tenant/user/session snapshot, without holding locks across response IO.

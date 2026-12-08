@@ -46,15 +46,19 @@ pub async fn verified_snapshot_from_headers(
         SnapshotTenant::CookieScoped => None,
         SnapshotTenant::RequestScoped { id, .. } => Some(id),
     };
-    let Ok((user, session, rotated)) =
+    let Ok((user, session, rotated, expiry)) =
         crate::transport::exchange_refresh_token_ssr(credential, tenant_id).await
     else {
         return (ServerAuthSnapshot::default(), None);
     };
-    let Ok(mut cookie) = HeaderValue::from_str(&crate::core::refresh_cookie_header(
+    let Ok(header) = crate::core::refresh_cookie_header(
         &rotated,
+        expiry,
         crate::transport::cookie_request_is_secure(headers),
-    )) else {
+    ) else {
+        return (ServerAuthSnapshot::default(), None);
+    };
+    let Ok(mut cookie) = HeaderValue::from_str(&header) else {
         return (ServerAuthSnapshot::default(), None);
     };
     cookie.set_sensitive(true);
