@@ -600,7 +600,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   Contextless owner commands cannot satisfy external-fact-only rules. Initial PostgreSQL/SQLite
   capture and publication guards are source-wired without a historical backfill. Evidence must
   identify the public status at capture or a later transition admitting the latest localized
-  snapshot. Runtime verification, quote-write error mapping and the historical resolver remain open.
+  snapshot. The shared historical quote read owner is source-wired with exact locale,
+  current target/parent Read and audience checks, storefront channel scope, and no
+  current-body fallback. Transport integration and runtime verification remain open.
 - Attachment relations have a service but no transport or UI.
 - Widget list previews (`forum.topic_list`) run under owner read semantics, which
   `DECISIONS/2026-10-09-forum-widget-preview-owner-audience.md` chose deliberately: the candidate

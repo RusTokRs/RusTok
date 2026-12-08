@@ -1,6 +1,6 @@
 use crate::entities::{
     forum_audience_mention, forum_domain_event, forum_quote,
-    forum_quote_content_publication, forum_quote_revision_content, forum_relation_revision,
+    forum_relation_revision,
     forum_reply, forum_reply_body, forum_topic, forum_topic_translation, forum_user_mention,
 };
 use crate::error::{ForumError, ForumResult};
@@ -910,44 +910,7 @@ async fn validate_quote_targets_in_tx(
     quotes: &[ForumQuoteReference],
 ) -> ForumResult<()> {
     for quote in quotes {
-        let target = quote.target();
-        let revision_exists = forum_relation_revision::Entity::find_by_id(quote.revision_id())
-            .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
-            .filter(
-                forum_relation_revision::Column::TargetKind.eq(target_kind_value(target.kind())),
-            )
-            .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
-            .one(txn)
-            .await?
-            .is_some();
-        if !revision_exists {
-            return Err(ForumError::quote_target_unavailable());
-        }
-
-        let mapping = forum_quote_revision_content::Entity::find()
-            .filter(forum_quote_revision_content::Column::TenantId.eq(tenant_id))
-            .filter(
-                forum_quote_revision_content::Column::RelationRevisionId.eq(quote.revision_id()),
-            )
-            .filter(
-                forum_quote_revision_content::Column::TargetKind.eq(target_kind_value(target.kind())),
-            )
-            .filter(forum_quote_revision_content::Column::TargetId.eq(target.id()))
-            .one(txn)
-            .await?
-            .ok_or_else(ForumError::quote_target_unavailable)?;
-
-        let publication_exists = forum_quote_content_publication::Entity::find()
-            .filter(forum_quote_content_publication::Column::TenantId.eq(tenant_id))
-            .filter(
-                forum_quote_content_publication::Column::SnapshotId.eq(mapping.snapshot_id),
-            )
-            .one(txn)
-            .await?
-            .is_some();
-        if !publication_exists {
-            return Err(ForumError::quote_target_unavailable());
-        }
+        super::quote_content_read::load_published_quote_snapshot(txn, tenant_id, quote).await?;
     }
     Ok(())
 }

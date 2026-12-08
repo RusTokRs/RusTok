@@ -64,8 +64,8 @@ relation owner; no transport-specific guard or schema change is required.
 The accepted [Forum quote content history ADR](../../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
 defines immutable localized body snapshots, relation-revision mappings, and
 publication admission tied to the Forum-owned `forum_domain_events` journal.
-Implementation is in progress: persistence capture and mapping precede the
-shared current-access-aware resolver and GraphQL/REST/Native integration. No
+Implementation is in progress: persistence and the shared historical quote read
+owner are source-wired; GraphQL/REST/Native integration is still open. No
 current-body fallback, locale fallback, timestamp inference or fingerprint
 reconstruction is allowed. The pre-release project has no deployed databases:
 initial PostgreSQL and SQLite schema captures from the first write, with no
@@ -84,9 +84,15 @@ checks first-publication event and counter semantics after reapproval. Run
 Not executed in this session. The initial snapshot schema and capture triggers
 are source-wired. Publication guards require capture-time public status or a
 later transition for which the snapshot was the latest localized body, on both
-database backends. Runtime verification, quote-write error mapping, notification
-and relation preservation regressions, and the historical resolver/transport
-integration remain open; historical quote text is not exposed.
+database backends. The shared quote read owner checks exact mapping and
+publication, current target and parent Read/ownership, audience, storefront channel
+and anonymous settings in a consistent database snapshot. Archived/deleted targets
+fail closed; the authenticated owner path permits closed and authorized moderated
+content. External audience facts are not a distributed database snapshot. Quote
+writes reuse the immutable publication admission helper. SQLite owner regression
+covers historical text, pending denial, approval, wrong locale, foreign tenant and
+hidden reply. Compile/runtime verification, notification/relation preservation
+regressions and transport integration remain open.
 
 ## Notification recipient Read authority — 2026-12-08
 
