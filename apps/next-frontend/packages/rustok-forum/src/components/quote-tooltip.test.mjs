@@ -85,10 +85,12 @@ function quoteBindings(opened) {
     tenantSlug: 'shop',
     locale: 'en',
     selectedText: 'selected text',
+    normalizeQuoteText: (value) => value.replace(/\s+/g, ' ').trim(),
     fetchStorefrontQuoteRevision: async () => {
       calls.push('lookup');
       return null;
     },
+    fetchStorefrontQuoteContent: async () => null,
     appendQuote: (...args) => calls.push(args),
     setIsQuoting: () => {},
     setTextOnlyNotice: () => {},
@@ -130,6 +132,83 @@ test('an acknowledged reply target still accepts the captured text-only quote', 
   )();
   assert.deepEqual(b.calls, ['lookup', [null, 'selected text', undefined]]);
   assert.equal(b.composerTarget.current.topicId, 'rendered-topic');
+});
+
+test('a pinned relation is emitted only after its exact published snapshot confirms the selection', async () => {
+  const b = quoteBindings(true);
+  b.fetchStorefrontQuoteRevision = async () => {
+    b.calls.push('lookup');
+    return 7;
+  };
+  b.fetchStorefrontQuoteContent = async (options) => {
+    b.calls.push(['snapshot', options]);
+    return {
+      targetKind: 'reply',
+      targetId: 'selected-reply',
+      revisionId: 7,
+      snapshotId: 11,
+      locale: 'en',
+      title: null,
+      content: '{}',
+      contentHtml: '<p>before selected text after</p>',
+      contentPlainText: 'before selected text after',
+    };
+  };
+  await (await quoteClick(b))();
+  assert.equal(b.calls[0], 'lookup');
+  assert.equal(b.calls[1][0], 'snapshot');
+  assert.deepEqual(b.calls[1][1], {
+    tenantId: 'tenant-id',
+    tenantSlug: 'shop',
+    token: 'signed',
+    targetKind: 'REPLY',
+    targetId: 'selected-reply',
+    locale: 'en',
+    revisionId: 7,
+  });
+  assert.deepEqual(b.calls[2], [
+    {
+      targetKind: 'REPLY',
+      targetId: 'selected-reply',
+      revisionId: 7,
+      authorHandle: undefined,
+      snippet: 'selected text',
+    },
+    'selected text',
+    undefined,
+  ]);
+});
+
+test('a stale or mismatched quote snapshot falls back to text-only', async () => {
+  const b = quoteBindings(true);
+  b.fetchStorefrontQuoteRevision = async () => {
+    b.calls.push('lookup');
+    return 7;
+  };
+  b.fetchStorefrontQuoteContent = async () => ({
+    targetKind: 'reply',
+    targetId: 'selected-reply',
+    revisionId: 7,
+    snapshotId: 11,
+    locale: 'en',
+    title: null,
+    content: '{}',
+    contentHtml: '<p>replacement text</p>',
+    contentPlainText: 'replacement text',
+  });
+  await (await quoteClick(b))();
+  assert.deepEqual(b.calls, ['lookup', [null, 'selected text', undefined]]);
+});
+
+test('an unavailable published quote snapshot falls back to text-only', async () => {
+  const b = quoteBindings(true);
+  b.fetchStorefrontQuoteRevision = async () => {
+    b.calls.push('lookup');
+    return 7;
+  };
+  b.fetchStorefrontQuoteContent = async () => null;
+  await (await quoteClick(b))();
+  assert.deepEqual(b.calls, ['lookup', [null, 'selected text', undefined]]);
 });
 
 test('a quote lookup finishing after tooltip unmount cannot append to a live composer', async () => {

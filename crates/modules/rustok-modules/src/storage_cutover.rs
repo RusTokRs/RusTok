@@ -1,6 +1,14 @@
 //! Owner-only authority for the first, database-side CAS cutover boundary.
 //! Neither this state nor a zero outstanding count proves external quiescence.
 mod principal_registry;
+mod credential_issuance;
+mod credential_broker;
+mod aws_sts;
+pub use aws_sts::{AwsStsGenerationPlan, AwsStsCli, AwsStsBootstrapCredentials, AwsStsGenerationCredential};
+pub use credential_broker::{StorageCredentialProvider, StorageCredentialProviderError,
+    StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome};
+pub use credential_issuance::{StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
+    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord};
 pub use principal_registry::{StoragePrincipalPurpose, StoragePrincipalRegistration,
     StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
     StoragePrincipalRecord};

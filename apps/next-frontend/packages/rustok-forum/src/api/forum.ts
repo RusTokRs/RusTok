@@ -94,6 +94,16 @@ export interface ForumQuoteReference {
   snippet?: string;
 }
 
+/** Exact published snapshot for a quote reference that is still readable now. */
+export interface ForumQuoteContentPreview {
+  targetKind: "topic" | "reply";
+  targetId: string;
+  revisionId: number;
+  locale: string;
+  title: string | null;
+  contentPlainText: string;
+}
+
 export interface CreateForumReplyWithQuotesInput {
   locale: string;
   content: RichTextDocument;
@@ -187,6 +197,14 @@ const STOREFRONT_TOPIC_QUOTE_REVISION_QUERY = `
 const STOREFRONT_REPLY_QUOTE_REVISION_QUERY = `
   query StorefrontForumReplyQuoteRevision($tenantId: UUID, $id: UUID!, $locale: String) {
     forumStorefrontReplyQuoteRevision(tenantId: $tenantId, id: $id, locale: $locale)
+  }
+`;
+
+const STOREFRONT_QUOTE_CONTENT_QUERY = `
+  query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) {
+    forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
+      targetKind targetId revisionId locale title contentPlainText
+    }
   }
 `;
 
@@ -451,6 +469,33 @@ export async function fetchStorefrontQuoteRevision(options: {
   if (!id || !/^[1-9]\d*$/.test(id)) return null;
   const revision = Number(id);
   return Number.isSafeInteger(revision) ? revision : null;
+}
+
+export async function fetchStorefrontQuoteContent(options: {
+  tenantId?: string;
+  tenantSlug?: string;
+  token?: string;
+  targetKind: "TOPIC" | "REPLY";
+  targetId: string;
+  revisionId: number;
+  locale: string;
+}): Promise<ForumQuoteContentPreview | null> {
+  const result = await storefrontGraphql<{
+    forumQuoteContent?: ForumQuoteContentPreview | null;
+  }>({
+    query: STOREFRONT_QUOTE_CONTENT_QUERY,
+    tenant: options.tenantSlug,
+    token: options.token,
+    variables: {
+      tenantId: options.tenantId,
+      targetKind: options.targetKind,
+      targetId: options.targetId,
+      revisionId: options.revisionId,
+      locale: options.locale,
+    },
+  });
+  assertGraphqlResult("forum quote content", result);
+  return result.data?.forumQuoteContent ?? null;
 }
 
 /** Authenticated member cards are supplementary. The owner accepts at most 100

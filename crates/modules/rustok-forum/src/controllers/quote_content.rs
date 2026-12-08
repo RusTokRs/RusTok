@@ -66,9 +66,9 @@ fn ensure_owner_permission(auth: &AuthContext, target: ForumContentTarget) -> Ht
 async fn ensure_public_channel_enabled(
     runtime: &crate::controllers::ForumHttpRuntime,
     tenant_id: Uuid,
-    request: Option<&RequestContext>,
+    request: &RequestContext,
 ) -> HttpResult<()> {
-    let Some(channel_id) = request.and_then(|request| request.channel_id) else {
+    let Some(channel_id) = request.channel_id else {
         return Ok(());
     };
     match rustok_channel::ChannelService::new(runtime.db_clone())
@@ -119,7 +119,7 @@ pub async fn get_public_quote_content(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
     auth: OptionalAuthContext,
-    request: Option<RequestContext>,
+    request: RequestContext,
     Path((target_kind, target_id, revision_id)): Path<(String, Uuid, i64)>,
     Query(query): Query<ForumQuoteContentQuery>,
 ) -> HttpResult<Json<ForumQuoteContentResponse>> {
@@ -133,7 +133,7 @@ pub async fn get_public_quote_content(
     let locale = normalize_locale_tag(&query.locale).ok_or_else(|| {
         HttpError::bad_request("invalid_locale", "Quote content locale is invalid")
     })?;
-    ensure_public_channel_enabled(&runtime, tenant.id, request.as_ref()).await?;
+    ensure_public_channel_enabled(&runtime, tenant.id, &request).await?;
     let service = runtime.quote_content_read_service();
     let response = if let Some(auth) = auth.0.as_ref() {
         let context = topic_read_audience_port_context(
@@ -141,7 +141,7 @@ pub async fn get_public_quote_content(
             ForumTopicReadOperation::QuoteTarget,
             tenant.id,
             auth,
-            request.as_ref(),
+            Some(&request),
             &locale,
         )
         .map_err(crate::controllers::map_forum_error)?;
@@ -162,7 +162,7 @@ pub async fn get_public_quote_content(
                 target,
                 revision_id,
                 &locale,
-                request.as_ref().and_then(|request| request.channel_slug.as_deref()),
+                request.channel_slug.as_deref(),
             )
             .await
     }
@@ -194,7 +194,7 @@ pub async fn get_owner_quote_content(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
-    request: Option<RequestContext>,
+    request: RequestContext,
     Path((target_kind, target_id, revision_id)): Path<(String, Uuid, i64)>,
     Query(query): Query<ForumQuoteContentQuery>,
 ) -> HttpResult<Json<ForumQuoteContentResponse>> {
@@ -214,7 +214,7 @@ pub async fn get_owner_quote_content(
         ForumTopicReadOperation::QuoteTarget,
         tenant.id,
         &auth,
-        request.as_ref(),
+        Some(&request),
         &locale,
     )
     .map_err(crate::controllers::map_forum_error)?;

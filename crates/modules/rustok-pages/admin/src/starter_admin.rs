@@ -78,6 +78,12 @@ pub(crate) fn StarterCatalogManager(
     let loading = text("pages.starter.loading", "Loading starters...");
     let unavailable = text("pages.starter.unavailable", "Starter catalog unavailable");
 
+    let visual_edit = StoredValue::new(text("pages.starter.visualEdit", "Edit in Fly"));
+    let workspace_path = StoredValue::new(
+        use_context::<rustok_ui_core::UiRouteContext>()
+            .unwrap_or_default()
+            .module_route_base("pages"),
+    );
     let selection = RwSignal::new(None::<Selection>);
     let copy_selection = RwSignal::new(None::<CopySelection>);
     let copy_key = RwSignal::new(String::new());
@@ -299,6 +305,9 @@ pub(crate) fn StarterCatalogManager(
                                 {items.into_iter().map(|item| {
                                     let display = format!("{} ({})", item.name, item.key);
                                     let revision = item.revision.clone();
+                                    let visual_href = revision.as_deref().map(|revision| {
+                                        crate::starter_editor::editor_href(&workspace_path.get_value(), &item.key, revision)
+                                    });
                                     let select_item = item.clone();
                                     let copy_item = item;
                                     let row_tenant = loaded_tenant.clone();
@@ -317,6 +326,9 @@ pub(crate) fn StarterCatalogManager(
                                                     selection.set(Some((item.key, revision.clone(), token.get_untracked(), tenant.get_untracked())));
                                                     copy_selection.set(None); confirming.set(false); feedback.set(None);
                                                 }>{edit}</button>
+                                            })}
+                                            {interactive.get().then_some(visual_href).flatten().map(|href| view! {
+                                                <a class="ml-2 text-xs underline" href=href target="_blank" rel="noopener noreferrer">{visual_edit.get_value()}</a>
                                             })}
                                             {interactive.get().then(|| view! {
                                                 <Button r#type="button" class="ml-2" size=Size::Xs variant=ButtonVariant::Outline

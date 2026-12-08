@@ -33,6 +33,8 @@ const COPY_PAGE_STARTER_MUTATION: &str = "mutation CopyPageStarter($input: CopyG
 const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetadata($input: UpdateGqlPageStarterMetadataInput!) { updatePageStarterMetadata(input: $input) }";
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
 const REPLACE_STARTER_FROM_PAGE_MUTATION: &str = "mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!) { replacePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
+const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: String!, $expectedRevision: UUID!, $locale: String!) { pageStarterEditorDocument(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
+const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description defaultTemplateKey revision } }";
 const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
@@ -517,6 +519,51 @@ where
         None,
     )
     .await
+}
+
+pub(crate) async fn starter_editor_document(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: &str,
+    expected_revision: &str,
+    locale: &str,
+) -> Result<String, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        page_starter_editor_document: String,
+    }
+    let response: Response = request(
+        STARTER_EDITOR_DOCUMENT_QUERY,
+        serde_json::json!({ "key": key, "expectedRevision": expected_revision, "locale": locale }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.page_starter_editor_document)
+}
+
+pub(crate) async fn save_starter_document(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: &str,
+    expected_revision: &str,
+    locale: &str,
+    content_json: String,
+) -> Result<String, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        save_page_starter_document: String,
+    }
+    let response: Response = request(
+        SAVE_STARTER_DOCUMENT_MUTATION,
+        serde_json::json!({ "input": {
+            "key": key, "expectedRevision": expected_revision, "locale": locale, "contentJson": content_json
+        } }),
+        token, tenant_slug
+    ).await?;
+    Ok(response.save_page_starter_document)
 }
 
 pub async fn fetch_page_starters(

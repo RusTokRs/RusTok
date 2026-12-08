@@ -3,9 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Quote } from 'lucide-react';
 import { getClientAuth } from '@/shared/lib/auth';
-import { fetchStorefrontQuoteRevision } from '../api/forum';
+import { fetchStorefrontQuoteContent, fetchStorefrontQuoteRevision } from '../api/forum';
 import { useComposer } from '../context/composer-context';
 import { useTranslations } from '@rustok/next-fluent';
+
+function normalizeQuoteText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
 
 interface QuoteTooltipProps {
   tenantId?: string;
@@ -137,23 +141,48 @@ export function QuoteTooltip({ tenantId, tenantSlug, locale, replyTopic }: Quote
     const snippet = selectedText;
     const selectionVersion = selectionVersionRef.current;
     try {
-      const revisionId = await fetchStorefrontQuoteRevision({
+      const quoteLookup = {
         tenantId,
         tenantSlug,
         token: !tenantSlug || auth.tenant === tenantSlug ? auth.token || undefined : undefined,
         targetKind,
         targetId,
         locale,
-      });
+      };
+      const revisionId = await fetchStorefrontQuoteRevision(quoteLookup);
+      let exactRevisionId: number | null = null;
+      if (revisionId !== null && stillEditingTarget()) {
+        // The selected DOM text may be stale. Only attach a relation when the
+        // exact published snapshot for this revision still contains that text.
+        const snapshot = await fetchStorefrontQuoteContent({
+          ...quoteLookup,
+          revisionId,
+        });
+        const selected = normalizeQuoteText(snippet);
+        const source = normalizeQuoteText(
+          [snapshot?.title, snapshot?.contentPlainText].filter(Boolean).join('\n'),
+        );
+        if (
+          snapshot &&
+          snapshot.targetKind === targetKind.toLowerCase() &&
+          snapshot.targetId === targetId &&
+          snapshot.revisionId === revisionId &&
+          snapshot.locale.toLowerCase() === locale.toLowerCase() &&
+          selected.length > 0 &&
+          source.includes(selected)
+        ) {
+          exactRevisionId = revisionId;
+        }
+      }
       if (stillEditingTarget()) {
         appendQuote(
-          revisionId === null
+          exactRevisionId === null
             ? null
-            : { targetKind, targetId, revisionId, authorHandle, snippet },
+            : { targetKind, targetId, revisionId: exactRevisionId, authorHandle, snippet },
           snippet,
           authorHandle,
         );
-        setTextOnlyNotice(revisionId === null);
+        setTextOnlyNotice(exactRevisionId === null);
       }
     } catch {
       // A quote can still be posted as text when an exact revision cannot be verified.

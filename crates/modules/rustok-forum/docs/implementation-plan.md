@@ -78,6 +78,14 @@ mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
 
+Capture now locks the PostgreSQL target owner row before reading capture status;
+localized deletion takes the same lock. Both databases restrict transition
+admission to a still-present locale and reject a manually inserted admission
+for a removed or superseded snapshot. Initial-schema SQLite relation fixtures
+install capture before body writes, include the journal composite uniqueness
+constraint, and no longer expect legacy backfill. Added SQLite removed-locale
+and PostgreSQL owner-lock regressions; neither was executed in this session.
+
 Reply edits that re-enter moderation now persist the Pending owner state before
 writing the changed localized body or its relation projection, matching the topic
 edit ordering. This prevents a statement-local history capture from admitting an
@@ -98,10 +106,12 @@ and authorized moderated content. External audience facts are not a distributed 
 writes reuse the immutable publication admission helper. SQLite source regressions now cover exact snapshot admission, automatic
 content-revision copying of user/audience mentions and quote links, and unchanged
 mention-event counts. The GraphQL SDL test checks both quote-content fields.
-The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
-Native adapter authorization tests remain open. The SQLite lifecycle regression now
-covers archived-topic owner access versus an ordinary reader. Compilation and tests
-were not run.
+The Next.js QuoteTooltip now consumes the public GraphQL resolver and falls back to
+text-only when the exact snapshot is unavailable or does not contain the captured
+selection. The Leptos storefront exposes the same resolver API but has no quote-selection
+UI yet. The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
+Native adapter authorization tests remain open. The SQLite lifecycle regression covers
+archived-topic owner access versus an ordinary reader. Compilation and tests were not run.
 
 ## Notification recipient Read authority — 2026-12-08
 

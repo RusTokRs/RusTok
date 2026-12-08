@@ -15,8 +15,8 @@ use rustok_api::{Action, Resource};
 use rustok_core::{PermissionScope, SecurityContext};
 
 use super::page::{
-    begin_page_read_snapshot, content_has_symbol_instances, normalize_locale, replace_symbol_block,
-    resolve_content_symbols,
+    begin_page_read_snapshot, content_has_symbol_instances, load_site_symbols_for_locale,
+    normalize_locale, replace_symbol_block, resolve_content_symbols,
 };
 use crate::entities::{page, page_body, page_body_draft, page_starter, site_symbol};
 use crate::error::{PagesError, PagesResult};
@@ -252,22 +252,9 @@ impl PageStarterService {
             .capture_page_working_copy(tenant_id, security, input.page_id, &input.locale)
             .await?;
         validate_starter_content(&captured.content)?;
-        let revision = Uuid::new_v4();
-        let write = page_starter::Entity::update_many()
-            .col_expr(
-                page_starter::Column::Content,
-                Expr::value(captured.content.clone()),
-            )
-            .col_expr(page_starter::Column::Revision, Expr::value(revision))
-            .col_expr(page_starter::Column::UpdatedAt, Expr::value(Utc::now()))
-            .filter(page_starter::Column::TenantId.eq(tenant_id))
-            .filter(page_starter::Column::StarterKey.eq(key))
-            .filter(page_starter::Column::Revision.eq(input.expected_revision))
-            .exec(&self.db)
+        let revision = self
+            .update_document_at_revision(tenant_id, key, input.expected_revision, &captured.content)
             .await?;
-        if write.rows_affected != 1 {
-            return Err(starter_conflict());
-        }
 
         starter.content = captured.content;
         starter.revision = Some(revision);
@@ -277,6 +264,106 @@ impl PageStarterService {
             source_state: captured.state.to_string(),
             source_revision: captured.revision,
         })
+    }
+
+    /// Open an observed tenant starter without allocating a Page or remapping its nodes.
+    pub async fn open_editor(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        expected_revision: Uuid,
+        locale: &str,
+    ) -> PagesResult<String> {
+        require_scope(security, Action::Manage)?;
+        let locale = normalize_locale(locale)?;
+        let starter = self
+            .get_selected(tenant_id, security, key, Some(expected_revision))
+            .await?;
+        let mut document = decode_starter_editor_document(&starter.content)?;
+        match document.document_kind() {
+            fly::DocumentKind::Page | fly::DocumentKind::StarterPreset => {
+                document.set_document_kind(fly::DocumentKind::StarterPreset);
+            }
+            _ => {
+                return Err(PagesError::validation(
+                    "Starter is not a Fly page blueprint",
+                ));
+            }
+        }
+        if fly::document_has_symbol_instances(&document) {
+            let symbols = load_site_symbols_for_locale(&self.db, tenant_id, &locale).await?;
+            fly::set_symbol_descriptors(&mut document, symbols);
+        }
+        // Missing dependencies are shown as preview errors, so the editor can
+        // still open the layer tree and repair references.
+        serde_json::to_string(&encode_starter_editor_document(&document)?)
+            .map_err(|error| PagesError::validation(format!("Cannot serialize starter: {error}")))
+    }
+
+    /// Save only the edited blueprint. Catalog metadata and site symbols have
+    /// separate commands; their contents are never written from this editor.
+    pub async fn save_editor_document(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        expected_revision: Uuid,
+        locale: &str,
+        mut content: serde_json::Value,
+    ) -> PagesResult<Uuid> {
+        require_scope(security, Action::Manage)?;
+        let locale = normalize_locale(locale)?;
+        let key = key.trim();
+        fly::validate_identifier(key)
+            .map_err(|err| PagesError::validation(format!("Invalid starter key: {err}")))?;
+        remove_embedded_symbol_catalog(&mut content)?;
+        let mut document = decode_starter_editor_document(&content)?;
+        if document.document_kind() != fly::DocumentKind::StarterPreset {
+            return Err(PagesError::validation("Expected a Fly starter blueprint"));
+        }
+        if fly::document_has_symbol_instances(&document) {
+            let symbols = load_site_symbols_for_locale(&self.db, tenant_id, &locale).await?;
+            fly::set_symbol_descriptors(&mut document, symbols);
+            fly::resolve_symbol_instances(&document).map_err(|error| {
+                PagesError::validation(format!("Invalid starter symbols: {error}"))
+            })?;
+        }
+        let report = fly::validate_project(
+            &document,
+            &fly::RegistrySet::with_builtins(),
+            fly::ValidationLimits::default(),
+        );
+        if let Some(error) = report.errors().next() {
+            return Err(PagesError::validation(error.message.clone()));
+        }
+        validate_starter_content(&content)?;
+        self.update_document_at_revision(tenant_id, key, expected_revision, &content)
+            .await
+    }
+
+    async fn update_document_at_revision(
+        &self,
+        tenant_id: Uuid,
+        key: &str,
+        expected_revision: Uuid,
+        content: &serde_json::Value,
+    ) -> PagesResult<Uuid> {
+        let revision = Uuid::new_v4();
+        let write = page_starter::Entity::update_many()
+            .col_expr(page_starter::Column::Content, Expr::value(content.clone()))
+            .col_expr(page_starter::Column::Revision, Expr::value(revision))
+            .col_expr(page_starter::Column::UpdatedAt, Expr::value(Utc::now()))
+            .filter(page_starter::Column::TenantId.eq(tenant_id))
+            .filter(page_starter::Column::StarterKey.eq(key))
+            .filter(page_starter::Column::Revision.eq(expected_revision))
+            .exec(&self.db)
+            .await?;
+        if write.rows_affected != 1 {
+            return Err(starter_conflict());
+        }
+
+        Ok(revision)
     }
 
     async fn capture_page_working_copy(
@@ -332,13 +419,7 @@ impl PageStarterService {
         }
         let mut content: serde_json::Value = serde_json::from_str(&content)
             .map_err(|error| PagesError::validation(format!("Invalid source document: {error}")))?;
-        let object = content
-            .as_object_mut()
-            .ok_or_else(|| PagesError::validation("Invalid source document"))?;
-        // Symbol definitions are shared authoring data, not part of the starter's authority.
-        // Keep references only; instantiation resolves against the target locale.
-        object.remove("flySymbols");
-        object.remove("flySymbolsRevision");
+        remove_embedded_symbol_catalog(&mut content)?;
         Ok(CapturedPageWorkingCopy {
             content,
             locale,
@@ -724,6 +805,37 @@ fn require_unused_builtin_key(key: &str) -> PagesResult<()> {
         ));
     }
     Ok(())
+}
+
+fn remove_embedded_symbol_catalog(content: &mut serde_json::Value) -> PagesResult<()> {
+    let object = content
+        .as_object_mut()
+        .ok_or_else(|| PagesError::validation("Invalid source document"))?;
+    // Only thin references belong in a saved starter.
+    object.remove("flySymbols");
+    object.remove("flySymbolsRevision");
+    Ok(())
+}
+
+fn decode_starter_editor_document(
+    content: &serde_json::Value,
+) -> PagesResult<fly::ProjectDocument> {
+    let mut document = fly::GrapesJsCodec::decode_ref(content).map_err(|error| {
+        PagesError::validation(format!("Invalid starter content document: {error}"))
+    })?;
+    document.project_mut().extensions.remove("flySymbols");
+    document
+        .project_mut()
+        .extensions
+        .remove("flySymbolsRevision");
+    Ok(document)
+}
+
+fn encode_starter_editor_document(
+    document: &fly::ProjectDocument,
+) -> PagesResult<serde_json::Value> {
+    fly::GrapesJsCodec::encode_value(document)
+        .map_err(|error| PagesError::validation(format!("Cannot encode starter: {error}")))
 }
 
 fn validate_starter_content(content: &serde_json::Value) -> PagesResult<()> {

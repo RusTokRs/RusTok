@@ -127,6 +127,12 @@ DECLARE
     content_changed boolean;
     topic_status text;
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM 1 FROM forum_topics
+        WHERE tenant_id = OLD.tenant_id AND id = OLD.topic_id
+        FOR NO KEY UPDATE;
+        RETURN OLD;
+    END IF;
     IF TG_OP = 'UPDATE' THEN
         IF ROW(OLD.title, OLD.slug, OLD.body) IS NOT DISTINCT FROM
            ROW(NEW.title, NEW.slug, NEW.body) THEN
@@ -137,8 +143,10 @@ BEGIN
         content_changed := TRUE;
     END IF;
 
-    SELECT status INTO topic_status FROM forum_topics
-    WHERE tenant_id = NEW.tenant_id AND id = NEW.topic_id;
+    -- Serialize capture against moderation, even for direct SQL body writers.
+    SELECT status INTO STRICT topic_status FROM forum_topics
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.topic_id
+    FOR NO KEY UPDATE;
 
     event_sequence_no := forum_append_domain_event(
         NEW.tenant_id, 'topic', NEW.topic_id, 'forum.topic.updated', NULL,
@@ -183,12 +191,19 @@ DECLARE
     event_sequence_no bigint;
     reply_status text;
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM 1 FROM forum_replies
+        WHERE tenant_id = OLD.tenant_id AND id = OLD.reply_id
+        FOR NO KEY UPDATE;
+        RETURN OLD;
+    END IF;
     IF TG_OP = 'UPDATE' AND OLD.body IS NOT DISTINCT FROM NEW.body THEN
         RETURN NEW;
     END IF;
 
-    SELECT status INTO reply_status FROM forum_replies
-    WHERE tenant_id = NEW.tenant_id AND id = NEW.reply_id;
+    SELECT status INTO STRICT reply_status FROM forum_replies
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.reply_id
+    FOR NO KEY UPDATE;
 
     event_sequence_no := forum_append_domain_event(
         NEW.tenant_id, 'reply', NEW.reply_id, 'forum.reply.updated', NULL,
@@ -227,12 +242,12 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS forum_80_topic_translation_events ON forum_topic_translations;
 CREATE TRIGGER forum_80_topic_translation_events
-AFTER INSERT OR UPDATE ON forum_topic_translations
+AFTER INSERT OR UPDATE OR DELETE ON forum_topic_translations
 FOR EACH ROW EXECUTE FUNCTION forum_capture_topic_quote_content();
 
 DROP TRIGGER IF EXISTS forum_80_reply_body_events ON forum_reply_bodies;
 CREATE TRIGGER forum_80_reply_body_events
-AFTER INSERT OR UPDATE ON forum_reply_bodies
+AFTER INSERT OR UPDATE OR DELETE ON forum_reply_bodies
 FOR EACH ROW EXECUTE FUNCTION forum_capture_reply_quote_content();
 
 CREATE OR REPLACE FUNCTION forum_admit_latest_topic_quote_content()
@@ -254,8 +269,13 @@ BEGIN
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT DISTINCT ON (locale)
         tenant_id, snapshot_id, 'status_transition', event_sequence_no, 'open'
-    FROM forum_quote_content_snapshots
+    FROM forum_quote_content_snapshots snapshot
     WHERE tenant_id = NEW.tenant_id AND target_kind = 'topic' AND target_id = NEW.id
+      AND EXISTS (
+          SELECT 1 FROM forum_topic_translations live
+          WHERE live.tenant_id = snapshot.tenant_id
+            AND live.topic_id = snapshot.target_id AND live.locale = snapshot.locale
+      )
     ORDER BY locale, snapshot_id DESC
     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
     RETURN NEW;
@@ -287,8 +307,13 @@ BEGIN
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT DISTINCT ON (locale)
         tenant_id, snapshot_id, 'status_transition', event_sequence_no, 'approved'
-    FROM forum_quote_content_snapshots
+    FROM forum_quote_content_snapshots snapshot
     WHERE tenant_id = NEW.tenant_id AND target_kind = 'reply' AND target_id = NEW.id
+      AND EXISTS (
+          SELECT 1 FROM forum_reply_bodies live
+          WHERE live.tenant_id = snapshot.tenant_id
+            AND live.reply_id = snapshot.target_id AND live.locale = snapshot.locale
+      )
     ORDER BY locale, snapshot_id DESC
     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
     RETURN NEW;
@@ -563,6 +588,11 @@ BEGIN
     FROM forum_quote_content_snapshots snapshot
     WHERE NEW.status = 'open' AND snapshot.tenant_id = NEW.tenant_id
       AND snapshot.target_kind = 'topic' AND snapshot.target_id = NEW.id
+      AND EXISTS (
+          SELECT 1 FROM forum_topic_translations live
+          WHERE live.tenant_id = snapshot.tenant_id
+            AND live.topic_id = snapshot.target_id AND live.locale = snapshot.locale
+      )
       AND snapshot.snapshot_id = (
           SELECT MAX(latest.snapshot_id) FROM forum_quote_content_snapshots latest
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'topic'
@@ -594,6 +624,11 @@ BEGIN
     FROM forum_quote_content_snapshots snapshot
     WHERE NEW.status = 'approved' AND snapshot.tenant_id = NEW.tenant_id
       AND snapshot.target_kind = 'reply' AND snapshot.target_id = NEW.id
+      AND EXISTS (
+          SELECT 1 FROM forum_reply_bodies live
+          WHERE live.tenant_id = snapshot.tenant_id
+            AND live.reply_id = snapshot.target_id AND live.locale = snapshot.locale
+      )
       AND snapshot.snapshot_id = (
           SELECT MAX(latest.snapshot_id) FROM forum_quote_content_snapshots latest
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'reply'

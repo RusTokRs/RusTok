@@ -5,6 +5,7 @@ import { useRef, useState, useTransition } from 'react';
 
 import { copyPageStarter, deleteStarter, updateStarterMetadata } from '../api/pages';
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
+import { builderUrlForStarter } from '../api/urls';
 
 type CatalogContext = {
   expectedSessionId: string | null | undefined;
@@ -19,11 +20,13 @@ export function StarterCatalogManager({
   starters,
   error: catalogError,
   opts,
+  builderBaseUrl,
   onChanged
 }: {
   starters: PageStarterSummary[];
   error: string | null;
   opts: GqlOpts;
+  builderBaseUrl?: string | null;
   onChanged: () => void;
 }) {
   const t = useTranslations('pages');
@@ -116,6 +119,11 @@ export function StarterCatalogManager({
             <li key={item.key}>
               {item.name} ({item.key}) — {item.revision ? t('starter.tenant') : t('starter.builtin')}{' '}
               {item.revision ? <button type='button' disabled={pending} onClick={() => select(item)}>{t('starter.edit')}</button> : null}
+              {item.revision && builderBaseUrl ? (
+                <a className='ml-2 underline' href={builderUrlForStarter(builderBaseUrl, item.key, item.revision)} target='_blank' rel='noopener noreferrer'>
+                  {t('starter.visualEdit')}
+                </a>
+              ) : null}
               <button type='button' className='ml-2' disabled={pending} onClick={() => selectCopy(item)}>{t('starter.copy')}</button>
             </li>
           ))}

@@ -91,3 +91,13 @@
 - [CRATE_API.md](./CRATE_API.md): Public Rust API specification and invariants.
 - [Module docs](./docs/README.md)
 - [Platform docs index](../../../docs/index.md)
+
+
+### Effective module access in GraphQL
+
+Host-composed schemas supply `GraphqlRuntimeInputs` containing the
+`SharedModuleEffectivePolicyReader`. `require_module_enabled` uses that
+decision, including deployment defaults and dependency availability, and
+fails closed if the reader is missing. Detached domain schemas without host
+composition only check explicit tenant intent. The raw override query is
+not the effective-policy API for host-backed transports.

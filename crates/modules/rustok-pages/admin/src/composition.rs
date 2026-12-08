@@ -252,6 +252,7 @@ pub fn PagesAdmin() -> impl IntoView {
                 </div>
             </header>
 
+            <crate::starter_editor::StarterEditorRoute default_locale=default_locale.clone() starter_generation />
             {usage_lookup}
             <crate::layout_usage::LayoutDeletionLookup default_locale=layout_usage_locale.clone() />
             <crate::layout_usage::LayoutUsageLookup default_locale=layout_usage_locale />

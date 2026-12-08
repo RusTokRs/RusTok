@@ -47,6 +47,8 @@ pub struct ServerEffectiveModulePolicyReader {
 }
 
 impl ServerEffectiveModulePolicyReader {
+    /// Uncached authority read for request access gates. A missing serving
+    /// composition is an error, never a request to bootstrap from disk.
     pub fn shared(
         db: DatabaseConnection,
         registry: ModuleRegistry,
@@ -82,7 +84,14 @@ impl ModuleEffectivePolicyReader for ServerEffectiveModulePolicyReader {
                 .await
                 .map(Into::into)
         } else {
-            EffectiveModulePolicyService::resolve_view(&self.db, &self.registry, tenant_id).await
+            EffectiveModulePolicyService::resolve_authority_snapshot(
+                &self.db,
+                &self.registry,
+                tenant_id,
+                false,
+            )
+            .await
+            .map(|(_, snapshot)| snapshot.policy.into())
         };
         result.map_err(|error| {
             tracing::error!(

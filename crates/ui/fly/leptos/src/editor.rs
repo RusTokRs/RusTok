@@ -1901,6 +1901,8 @@ pub fn FlyEditorWorkspace(
         })
     });
     let section_symbol = document.document_kind() == DocumentKind::SectionSymbol;
+    let isolated_definition =
+        section_symbol || document.document_kind() == DocumentKind::StarterPreset;
     let messages = messages.unwrap_or_default();
     let workspace_title = messages.workspace_title.clone();
     let workspace_csp_nonce = csp_nonce.filter(|nonce| !nonce.trim().is_empty());
@@ -1915,7 +1917,7 @@ pub fn FlyEditorWorkspace(
     let summary_assembly = contribution_assembly.clone();
     let palette_access = PaletteBlockAccess::from_optional_assembly(contribution_assembly.as_ref());
     let mut blocks = palette_block_items_with_access(&registries, &palette_access);
-    if section_symbol {
+    if isolated_definition {
         blocks.retain(|block| block.id != "page_content_slot");
     }
     let intent_instance = instance_id.unwrap_or_else(|| "fly-workspace".to_string());
@@ -3088,9 +3090,11 @@ pub fn FlyEditorWorkspace(
                             messages=panel_messages.clone()
                         />
                         <div data-fly-ssr-only="true" hidden=move || !wasm_hydrated.get()>
-                            {if section_symbol {
+                            {if isolated_definition {
                                 let title = panel_messages.preview.clone();
-                                match render_section_preview(&document, workspace_csp_nonce.as_deref()) {
+                                match render_isolated_definition_preview(
+                                    &document, &PageSelection::Index(page_index), workspace_csp_nonce.as_deref()
+                                ) {
                                     Ok(srcdoc) => view! {
                                         <iframe class="block min-h-60 w-full rounded border"
                                             title=title sandbox="" referrerpolicy="no-referrer"
@@ -3196,16 +3200,27 @@ pub fn render_section_preview(
     document: &ProjectDocument,
     nonce: Option<&str>,
 ) -> fly::FlyResult<String> {
-    let html = render_section_preview_document(document)?;
+    render_isolated_definition_preview(document, &PageSelection::First, nonce)
+}
+
+fn render_isolated_definition_preview(
+    document: &ProjectDocument,
+    selection: &PageSelection,
+    nonce: Option<&str>,
+) -> fly::FlyResult<String> {
+    let html = render_isolated_definition_document(document, selection)?;
     let html = nonce
         .and_then(|nonce| fly::document_html_with_style_nonce(&html, nonce))
         .unwrap_or(html);
+    let images = if document.document_kind() == DocumentKind::StarterPreset {
+        "data:"
+    } else {
+        "data: https: http:"
+    };
     Ok(html.replacen(
         "<head>",
-        concat!(
-            "<head><meta http-equiv=\"Content-Security-Policy\" ",
-            "content=\"default-src 'none'; style-src 'unsafe-inline'; ",
-            "img-src data: https: http:; form-action 'none'; base-uri 'none'\">",
+        &format!(
+            "<head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src {images}; form-action 'none'; base-uri 'none'\">"
         ),
         1,
     ))
@@ -3214,12 +3229,19 @@ pub fn render_section_preview(
 /// Render the canonical section document for a host that supplies its own
 /// isolation and content security policy in the HTTP response.
 pub fn render_section_preview_document(document: &ProjectDocument) -> fly::FlyResult<String> {
+    render_isolated_definition_document(document, &PageSelection::First)
+}
+
+fn render_isolated_definition_document(
+    document: &ProjectDocument,
+    selection: &PageSelection,
+) -> fly::FlyResult<String> {
     let resolved = fly::resolve_symbol_instances(document)?;
     let policy = RenderPolicy {
         allow_relative_urls: false,
         ..RenderPolicy::default()
     };
-    let frame = render_page(&resolved, &PageSelection::First, &policy)?;
+    let frame = render_page(&resolved, selection, &policy)?;
     Ok(fly::compose_document_html(
         &fly::PageHead::default(),
         &frame.css,
@@ -3230,6 +3252,28 @@ pub fn render_section_preview_document(document: &ProjectDocument) -> fly::FlyRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starter_preview_isolates_the_active_page_without_remote_images() {
+        let doc = fly::GrapesJsCodec::decode_value(serde_json::json!({
+            "flyDocumentKind": "starter_preset",
+            "pages": [
+                {"id": "first", "component": {"id": "first-root", "type": "text", "content": "First starter part"}},
+                {"id": "second", "component": {"id": "second-root", "type": "text", "content": "Second starter part"}}
+            ]
+        })).unwrap();
+        let html = render_isolated_definition_preview(
+            &doc,
+            &PageSelection::Index(1),
+            Some("preview-nonce"),
+        )
+        .unwrap();
+        assert!(html.contains("Second starter part"));
+        assert!(!html.contains("First starter part"));
+        assert!(html.contains("img-src data:;"));
+        assert!(html.contains("form-action 'none'"));
+        assert!(!html.contains("<script"));
+    }
 
     #[test]
     fn section_preview_expands_content_in_a_restricted_document() {

@@ -301,7 +301,27 @@ BEGIN
                  AND newer.target_id = pinned.target_id
                  AND newer.locale = pinned.locale
                  AND newer.content_event_sequence_no > pinned.content_event_sequence_no
-                 AND newer.content_event_sequence_no < NEW.evidence_event_sequence_no
+           )
+           OR NOT EXISTS (
+               SELECT 1 FROM forum_quote_content_snapshots pinned
+               WHERE pinned.tenant_id = NEW.tenant_id AND pinned.snapshot_id = NEW.snapshot_id
+                 AND (
+                     (pinned.target_kind = 'topic' AND EXISTS (
+                         SELECT 1 FROM forum_topic_translations translation
+                         WHERE translation.tenant_id = pinned.tenant_id
+                           AND translation.topic_id = pinned.target_id
+                           AND translation.locale = pinned.locale
+                           AND translation.title = pinned.title
+                           AND translation.body = pinned.body
+                     ))
+                     OR (pinned.target_kind = 'reply' AND EXISTS (
+                         SELECT 1 FROM forum_reply_bodies body
+                         WHERE body.tenant_id = pinned.tenant_id
+                           AND body.reply_id = pinned.target_id
+                           AND body.locale = pinned.locale
+                           AND body.body = pinned.body
+                     ))
+                 )
            )
         THEN
             RAISE EXCEPTION 'forum quote content publication transition mismatch';
@@ -727,7 +747,23 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                              AND newer.target_id = snapshot.target_id
                              AND newer.locale = snapshot.locale
                              AND newer.content_event_sequence_no > snapshot.content_event_sequence_no
-                             AND newer.content_event_sequence_no < NEW.evidence_event_sequence_no
+                       )
+                       AND (
+                           (snapshot.target_kind = 'topic' AND EXISTS (
+                               SELECT 1 FROM forum_topic_translations translation
+                               WHERE translation.tenant_id = snapshot.tenant_id
+                                 AND translation.topic_id = snapshot.target_id
+                                 AND translation.locale = snapshot.locale
+                                 AND translation.title = snapshot.title
+                                 AND translation.body = snapshot.body
+                           ))
+                           OR (snapshot.target_kind = 'reply' AND EXISTS (
+                               SELECT 1 FROM forum_reply_bodies body
+                               WHERE body.tenant_id = snapshot.tenant_id
+                                 AND body.reply_id = snapshot.target_id
+                                 AND body.locale = snapshot.locale
+                                 AND body.body = snapshot.body
+                           ))
                        ))
                   )
             )

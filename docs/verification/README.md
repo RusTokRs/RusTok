@@ -257,6 +257,17 @@ native server and Leptos admin hydration against installation and removal
 snapshots. The package checks do not replace signed staging rollout, data
 retention, or rollback evidence.
 
+
+For catalog-wide diagnosis, run
+`python scripts/verify/verify-native-module-removal-matrix.py` with the
+repository-pinned Cargo. It compares normal and build-time Cargo edges in the
+native server and Leptos release profiles against temporary removal snapshots.
+The TSV distinguishes protected modules, fully or partially sliced packages,
+unchanged selections, and packages missing from the baseline. Removal fixtures
+include downstream modules when necessary; no uninstall cascade is executed.
+Use `--strict` to require full package slicing for every removable module.
+This is package-graph evidence, not a lifecycle, browser, or rollout test.
+
 ## Minimum Verification Path for Platform Modules
 
 For scoped platform modules, the canonical local path is:

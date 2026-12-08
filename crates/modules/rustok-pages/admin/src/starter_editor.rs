@@ -1,0 +1,254 @@
+//! An isolated, explicit-save Fly workspace for a tenant starter, never a Pages draft session.
+
+use fly::{GrapesJsCodec, ProjectDocument};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use leptos_ui_routing::use_route_query_value;
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_ui_core::{UiCspNonce, UiRouteContext, encode_ui_query_pairs};
+use rustok_ui_leptos::{Button, ButtonVariant, Input};
+
+use crate::{access::effective_permissions_grant, i18n::t, transport};
+
+const KEY: &str = "pages_starter_key";
+const REVISION: &str = "pages_starter_revision";
+
+pub(crate) fn editor_href(base: &str, key: &str, revision: &str) -> String {
+    format!(
+        "{base}?{}",
+        encode_ui_query_pairs(&[(KEY, key), (REVISION, revision)])
+    )
+}
+
+#[component]
+pub(crate) fn StarterEditorRoute(
+    default_locale: String,
+    starter_generation: RwSignal<u64>,
+) -> impl IntoView {
+    let key = use_route_query_value(KEY);
+    let revision = use_route_query_value(REVISION);
+    let user = use_current_user();
+    let tenant = use_tenant();
+    let owner = Memo::new(move |_| {
+        user.get()
+            .filter(|viewer| effective_permissions_grant(&viewer.permissions, "pages:manage"))
+            .map(|viewer| (viewer.id, tenant.get()))
+    });
+    let interactive = RwSignal::new(false);
+    Effect::new(move |_| interactive.set(true));
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let unsupported = StoredValue::new(t(
+        route_context.locale.as_deref(),
+        "pages.starter.visualRequiresClient",
+        "This workspace needs the interactive Fly client.",
+    ));
+    let invalid = StoredValue::new(t(
+        route_context.locale.as_deref(),
+        "pages.starter.selectionError",
+        "Starter selection changed. Open the catalog and try again.",
+    ));
+    let default_locale = StoredValue::new(default_locale);
+    move || {
+        let key = key.get();
+        let revision = revision.get();
+        if key.is_none() && revision.is_none() {
+            return ().into_any();
+        }
+        // A tenant or actor change invalidates this editor, not just its next save.
+        let (Some(key), Some(revision), Some(_)) = (key, revision, owner.get()) else {
+            return view! { <p role="alert">{invalid.get_value()}</p> }.into_any();
+        };
+        if interactive.get() {
+            view! { <StarterDocumentEditor starter_key=key initial_revision=revision
+            default_locale=default_locale.get_value() starter_generation /> }
+            .into_any()
+        } else {
+            view! { <p>{unsupported.get_value()}</p> }.into_any()
+        }
+    }
+}
+
+#[component]
+fn StarterDocumentEditor(
+    starter_key: String,
+    initial_revision: String,
+    default_locale: String,
+    starter_generation: RwSignal<u64>,
+) -> impl IntoView {
+    let token = use_token();
+    let tenant = use_tenant();
+    let user = use_current_user();
+    let scope = move || {
+        let viewer = user.get_untracked()?;
+        effective_permissions_grant(&viewer.permissions, "pages:manage")
+            .then(|| (viewer.id, tenant.get_untracked()))
+    };
+    let context = use_context::<UiRouteContext>().unwrap_or_default();
+    let message = |key, fallback| StoredValue::new(t(context.locale.as_deref(), key, fallback));
+    let heading = message("pages.starter.visualTitle", "Edit starter content");
+    let help = message(
+        "pages.starter.visualHelp",
+        "Edit the template itself. The preview uses shared sections for the selected language. Existing pages are not changed.",
+    );
+    let locale_label = message("pages.starter.visualLocale", "Language for shared sections");
+    let open_label = message("pages.starter.visualOpen", "Open editor");
+    let save_label = message("pages.starter.visualSave", "Save starter content");
+    let saved = message("pages.starter.visualSaved", "Starter content saved");
+    let failed = message(
+        "pages.starter.visualFailed",
+        "Save not confirmed. Your edits are still open. Check the catalog in another tab before reloading.",
+    );
+    let invalid_locale = message(
+        "pages.starter.visualInvalidLocale",
+        "Enter a valid language code.",
+    );
+    let nonce =
+        StoredValue::new(use_context::<UiCspNonce>().map(|nonce| nonce.as_str().to_owned()));
+    let messages = StoredValue::new(rustok_page_builder_admin::editor::adapter_editor_messages(
+        context.locale.as_deref(),
+    ));
+    let key = StoredValue::new(starter_key);
+    let revision = RwSignal::new(initial_revision);
+    let locale = RwSignal::new(default_locale);
+    let opened = RwSignal::new(None::<(String, ProjectDocument)>);
+    let draft = RwSignal::new(None::<ProjectDocument>);
+    let saved_document = RwSignal::new(None::<ProjectDocument>);
+    let busy = RwSignal::new(false);
+    let feedback = RwSignal::new(None::<(bool, String)>);
+    let open = move || {
+        if busy.get_untracked() || opened.with_untracked(Option::is_some) {
+            return;
+        }
+        let Some(owner) = scope() else { return };
+        let Some(locale) = rustok_ui_i18n::normalize_locale_tag(&locale.get_untracked()) else {
+            feedback.set(Some((false, invalid_locale.get_value())));
+            return;
+        };
+        let key = key.get_value();
+        let expected = revision.get_untracked();
+        let auth = token.get_untracked();
+        busy.set(true);
+        feedback.set(None);
+        spawn_local(async move {
+            let result =
+                transport::starter_editor_document(auth, owner.1.clone(), &key, &expected, &locale)
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|raw| {
+                        GrapesJsCodec::decode_str(&raw).map_err(|error| error.to_string())
+                    });
+            if opened.is_disposed() || scope() != Some(owner) {
+                return;
+            }
+            busy.set(false);
+            match result {
+                Ok(document) => {
+                    saved_document.set(Some(document.clone()));
+                    draft.set(Some(document.clone()));
+                    opened.set(Some((locale, document)));
+                }
+                Err(error) => feedback.set(Some((false, error))),
+            }
+        });
+    };
+    let on_change = Callback::new(move |document: ProjectDocument| {
+        if !busy.get_untracked() {
+            draft.set(Some(document));
+            feedback.set(None);
+        }
+    });
+    let on_error = Callback::new(move |error: String| feedback.set(Some((false, error))));
+    let save = move || {
+        if busy.get_untracked() || draft.get_untracked() == saved_document.get_untracked() {
+            return;
+        }
+        let Some(owner) = scope() else { return };
+        let Some(locale) =
+            opened.with_untracked(|session| session.as_ref().map(|(locale, _)| locale.clone()))
+        else {
+            return;
+        };
+        let Some(document) = draft.get_untracked() else {
+            return;
+        };
+        let content = match GrapesJsCodec::encode_value(&document)
+            .map_err(|error| error.to_string())
+            .and_then(|value| serde_json::to_string(&value).map_err(|error| error.to_string()))
+        {
+            Ok(content) => content,
+            Err(error) => {
+                feedback.set(Some((false, error)));
+                return;
+            }
+        };
+        let key = key.get_value();
+        let expected = revision.get_untracked();
+        let auth = token.get_untracked();
+        busy.set(true);
+        feedback.set(None);
+        spawn_local(async move {
+            let result = transport::save_starter_document(
+                auth,
+                owner.1.clone(),
+                &key,
+                &expected,
+                &locale,
+                content,
+            )
+            .await;
+            if opened.is_disposed() || scope() != Some(owner) {
+                return;
+            }
+            busy.set(false);
+            match result {
+                Ok(new_revision) => {
+                    revision.set(new_revision);
+                    saved_document.set(Some(document));
+                    starter_generation.update(|value| *value = value.wrapping_add(1));
+                    feedback.set(Some((true, saved.get_value())));
+                }
+                Err(error) => {
+                    feedback.set(Some((false, format!("{} {}", error, failed.get_value()))))
+                }
+            }
+        });
+    };
+    view! {
+        <section class="space-y-3 rounded-xl border border-border p-4">
+            <h2 class="font-semibold">{heading.get_value()}{": "}{key.get_value()}</h2>
+            <p class="text-sm">{help.get_value()}</p>
+            <Show when=move || opened.with(Option::is_none)>
+                <form class="flex flex-wrap items-end gap-2" on:submit=move |event| {
+                    event.prevent_default();
+                    open();
+                }>
+                    <label class="text-sm">{locale_label.get_value()}
+                        <Input value=locale.read_only() set_value=locale.write_only()
+                            disabled=move || busy.get() required=true />
+                    </label>
+                    <Button r#type="submit" loading=move || busy.get()>{open_label.get_value()}</Button>
+                </form>
+            </Show>
+            {move || feedback.get().map(|(ok, text)| view! {
+                <p role=if ok {"status"} else {"alert"}>{text}</p>
+            })}
+            {move || opened.get().map(|(locale, document)| view! {
+                <div class="space-y-3">
+                    <p class="text-sm">{locale_label.get_value()}{": "}{locale}</p>
+                    <Button variant=ButtonVariant::Default loading=move || busy.get()
+                        disabled=move || draft.get() == saved_document.get()
+                        on_click=Box::new(save)>{save_label.get_value()}</Button>
+                    <fieldset disabled=move || busy.get()>
+                        <fly_leptos::FlyEditorWorkspace document instance_id="pages-starter-editor".to_string()
+                            on_change on_error messages=messages.get_value()
+                            capabilities=fly_ui::CapabilityState {
+                                drag_drop: false, clipboard: false, publish: false,
+                                ..fly_ui::CapabilityState::full()
+                            }
+                            csp_nonce=nonce.get_value() />
+                    </fieldset>
+                </div>
+            })}
+        </section>
+    }
+}

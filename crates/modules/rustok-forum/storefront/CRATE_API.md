@@ -38,6 +38,7 @@
 ### Domain Invariants
 - Only channel-visible categories and topics are accessible to users.
 - Public quote reads enforce storefront channel/audience visibility; owner quote reads use the current author/moderator audience policy, including policy-admitted archived topics.
+- The Next.js storefront verifies selected quote text against the exact public snapshot before attaching the relation; the Leptos package exposes equivalent APIs but does not yet render a quote-selection action.
 - Anonymous users do not mutate read-state tracking rows.
 - Zero business logic inside UI view templates; route resolution and mapping live in `core`.
 

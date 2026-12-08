@@ -731,6 +731,79 @@ async fn dependency_validation_failure_does_not_create_journal_row() {
 }
 
 #[tokio::test]
+async fn blog_and_forum_toggle_independently_with_shared_taxonomy() {
+    use rustok_server::services::effective_module_policy::EffectiveModulePolicyService;
+
+    let db = setup_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    // Exercise the real lifecycle owner with isolated domain hooks. The
+    // package-removal matrix audits the current production manifest separately.
+    let registry = ModuleRegistry::new()
+        .register(TestModule::new("taxonomy"))
+        .register(DependentModule {
+            slug: "blog",
+            dependency: "taxonomy",
+        })
+        .register(DependentModule {
+            slug: "forum",
+            dependency: "taxonomy",
+        });
+
+    for slug in ["blog", "forum"] {
+        assert!(matches!(
+            toggle_with_fresh_command(&db, &registry, tenant_id, slug, true).await,
+            Err(ToggleModuleError::MissingDependencies(_))
+        ));
+    }
+    for slug in ["taxonomy", "blog", "forum"] {
+        toggle_with_fresh_command(&db, &registry, tenant_id, slug, true)
+            .await
+            .unwrap();
+    }
+
+    toggle_with_fresh_command(&db, &registry, tenant_id, "forum", false)
+        .await
+        .unwrap();
+    let enabled = EffectiveModulePolicyService::resolve_enabled(&db, &registry, tenant_id)
+        .await
+        .unwrap();
+    assert!(enabled.contains("blog") && enabled.contains("taxonomy"));
+    assert!(!enabled.contains("forum"));
+    assert!(matches!(
+        toggle_with_fresh_command(&db, &registry, tenant_id, "taxonomy", false).await,
+        Err(ToggleModuleError::HasDependents(_))
+    ));
+
+    toggle_with_fresh_command(&db, &registry, tenant_id, "forum", true)
+        .await
+        .unwrap();
+    toggle_with_fresh_command(&db, &registry, tenant_id, "blog", false)
+        .await
+        .unwrap();
+    let enabled = EffectiveModulePolicyService::resolve_enabled(&db, &registry, tenant_id)
+        .await
+        .unwrap();
+    assert!(enabled.contains("forum") && enabled.contains("taxonomy"));
+    assert!(!enabled.contains("blog"));
+
+    toggle_with_fresh_command(&db, &registry, tenant_id, "forum", false)
+        .await
+        .unwrap();
+    toggle_with_fresh_command(&db, &registry, tenant_id, "taxonomy", false)
+        .await
+        .unwrap();
+    let enabled = EffectiveModulePolicyService::resolve_enabled(&db, &registry, tenant_id)
+        .await
+        .unwrap();
+    assert!(
+        ["blog", "forum", "taxonomy"]
+            .iter()
+            .all(|slug| !enabled.contains(*slug))
+    );
+}
+
+#[tokio::test]
 async fn dependent_validation_failure_does_not_create_journal_row() {
     let db = setup_db().await;
     let tenant_id = uuid::Uuid::new_v4();

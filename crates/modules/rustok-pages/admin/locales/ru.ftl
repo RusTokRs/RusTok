@@ -109,6 +109,16 @@ pages-starter-replaceEmpty = Нет своих стартовых шаблоно
 pages-starter-replaceReload = Обновить список шаблонов
 pages-starter-replaced = Содержимое шаблона заменено из версии
 pages-starter-replaceCheck = Перед повтором обновите каталог и проверьте результат: ответ мог не подтвердить сохранение.
+pages-starter-visualEdit = Редактировать в Fly
+pages-starter-visualTitle = Редактирование стартового шаблона
+pages-starter-visualHelp = Изменения сохраняются в самом шаблоне. Предпросмотр использует общие секции выбранного языка и не загружает внешние медиа. Уже созданные страницы не изменятся.
+pages-starter-visualLocale = Язык общих секций
+pages-starter-visualOpen = Открыть редактор
+pages-starter-visualSave = Сохранить содержимое шаблона
+pages-starter-visualSaved = Содержимое шаблона сохранено
+pages-starter-visualFailed = Нет подтверждения сохранения. Правки остались в редакторе. Перед обновлением проверьте каталог в другой вкладке.
+pages-starter-visualInvalidLocale = Введите корректный код языка.
+pages-starter-visualRequiresClient = Для этого редактора нужен интерактивный клиент Fly.
 
 pages-starter-manageTitle = Управление каталогом шаблонов
 pages-starter-manageHint = Изменять можно только шаблоны организации. Документ и миниатюра сохраняются; рекомендуемый макет автоматически не применяется.

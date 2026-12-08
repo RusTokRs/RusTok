@@ -461,6 +461,85 @@ open. Existing 000242 attestations are not upgraded into registry facts.
 No serving path or FROZEN transition is enabled. SQLite regression source
 authored, not executed.
 
+Migration 000302 adds a non-serving, permanent credential issuance
+reservation and independent no-live-credential settlement journal.
+Reservations require the current database-drained phase, exact attested
+fence plan and a registered non-retired generation principal. Only one
+unsettled reservation per principal is allowed; an issuance UUID is never
+reissued, even after settlement. A lost response must be recovered by
+reading the exact record, not replaying the reservation. Retirement remains
+immediate and prevents all new reservations; existing unresolved
+reservations remain visible and may be settled after retirement.
+Settlement requires a distinct evidence commitment and an attestor identity
+different from the recorded issuer. It must attest that the original
+dispatcher can no longer issue and all credentials from the exact request
+are ineffective. UUID inequality does not authenticate independence.
+The cutover row serializes reservations, settlements and retirements;
+SQL guards forbid mutation/replacement of history, including SQLite
+implicit rowid replacement of principal registrations and retirements.
+No provider dispatcher, authenticated credential broker, automatic expiry
+settlement, production activation or FROZEN transition is implemented.
+A reservation receipt is not a transferable dispatch permit or authorization
+to call a provider. Actual dispatch fencing and crash reconciliation require
+a broker controlling every issuance/reissuance path and independent live
+evidence. SQLite regression source authored, not executed.
+
+Migration 000303 adds the owner maintenance broker dispatch boundary.
+The broker creates a fresh reservation, rechecks exact request and
+non-retired generation principal, commits an immutable one-shot dispatch
+marker and only then calls the deployment-selected provider port. A
+private non-clone permit cannot be reconstructed from a receipt. No
+database transaction spans external I/O. The adapter must independently
+verify the immutable identity and exact reviewed request commitment,
+perform one call without hidden retries or detached work, and return no
+secret-bearing errors. The local call is bounded to 30 seconds; timeout
+or cancellation is not proof of no provider effect.
+A second cutover-fenced transaction records the local return observation
+and admits a successful response only if the principal remains admitted
+and no settlement exists. If retirement wins before dispatch admission,
+no provider call starts; if it wins before response admission, the
+response is discarded. An already-admitted dispatch can still reach
+the provider after retirement; provider-side enforcement and independent
+settlement remain mandatory. No observation releases the unresolved
+issuance hold, including a successful response. Failure, cancellation,
+or an uncertain commit cannot authorize retry. The broker port is
+executable with a supplied trusted adapter, but no AWS/OS provider
+adapter, authenticated maintenance composition, serving activation or
+FROZEN transition is wired. SQLite regression sources authored, unrun.
+
+The AWS-only offline broker adapter now implements a concrete STS
+AssumeRole path without adding SDK dependencies. It accepts a
+deployment-pinned CLI v2 executable and an explicit temporary bootstrap
+session of a distinct same-account issuer role. No ambient profiles,
+IMDS or credential_process fallback is used. It checks GetCallerIdentity
+against the reviewed issuer RoleId, reads the exact target RoleId and
+trust policy immediately before AssumeRole, checks the returned
+AssumedRoleId and session ARN against the issuance UUID, and rereads the
+role before admitting the response. A recreated role, drift, timeout
+or mismatched response remains an unresolved effect, not retry authority.
+The immutable AWS principal commitment is SHA-256 of compact JSON
+[`"rustok.storage.principal.aws-role.v1"`, `"aws"`, account, RoleId].
+The separate request commitment binds operation IDs, both identities,
+exact role ARN, reviewed trust digest, bucket, region, fixed generation
+prefix, 900-second lifetime and canonical session policy. The policy
+allows only GetObject/PutObject/DeleteObject on that prefix and explicitly
+denies other actions and those actions on other resources or buckets
+outside the reviewed same-account owner (`s3:ResourceAccount`). AWS
+GetCallerIdentity is an exception to ordinary permission evaluation.
+The private adapter is reached through the owner broker; it makes a
+single AssumeRole call with AWS_MAX_ATTEMPTS=1, bounded output and
+redacted errors. No raw credentials are persisted or exposed in Debug.
+This intentionally does not implement listing, multipart-specific
+operations or automatic refresh. The trusted OS deployment must isolate
+the CLI installation, child environment and secret material. Binary hash
+readback is not an immutable executable handle.
+The request digest does not authenticate manifest membership or prove
+that role trust, bucket ownership, administration and effective
+permissions remain unchanged; a provider-side trust/enforcement
+boundary and independent verification are still mandatory. No IAM policy
+is changed, no storage client is activated, no FROZEN transition is
+introduced. Offline regression sources authored, not executed.
+
 The generation owner additionally exposes an explicit separated-client
 composition: legacy reads and staging use the first client, while
 generation publication, copy-target verification, reads and GC use the

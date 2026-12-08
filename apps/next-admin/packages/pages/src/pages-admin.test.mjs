@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
-import { builderUrlForPage, storefrontUrlForPage } from './api/urls.ts';
+import { builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
 import { createPageFromStarter, LayoutSelectionError, suggestedLayoutChoice } from './model/create-page.ts';
 
 // Load api/pages.ts by injecting mock graphqlRequest
@@ -83,6 +83,14 @@ compileFunction(`${cleanNavSource}\nnavModule.pagesNavItems = pagesNavItems;`, [
   'navModule'
 ])(navModule);
 const { pagesNavItems } = navModule;
+
+test('starter link opens the observed revision without selecting a Page', () => {
+  const url = new URL(builderUrlForStarter('http://localhost:5150/', 'my&starter', 'observed'));
+  assert.equal(url.pathname, '/modules/pages');
+  assert.equal(url.searchParams.get('pages_starter_key'), 'my&starter');
+  assert.equal(url.searchParams.get('pages_starter_revision'), 'observed');
+  assert.equal(url.searchParams.get('page_id'), null);
+});
 
 test('builderUrlForPage constructs deep link to Leptos admin editor', () => {
   const url = builderUrlForPage('http://localhost:5150', 'page-123');
