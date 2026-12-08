@@ -88,7 +88,7 @@ on a loopback bind. Authoring still goes through the existing platform Flex edit
 
 The runtime donor registry is a product contract, not an inventory of tables that happen to support JSON.
 
-- `user`, `product`, `order`, and `topic` remain registered attached donors through the existing registry path.
+- `user` is the required Auth donor. `product`, `order`, `topic`, and `taxonomy.category` are registered in the embedded host only when their respective Product, Order, Forum, or Taxonomy native feature is selected. Retained schema tables or cached definitions cannot register an absent owner. Embedded schema reads (including the versioned Product port) and policy reads use the same donor admission. The explicitly configured standalone Flex Product-schema provider remains separate. Deployment membership does not establish tenant activation or donor mutation authorization.
 - `forum.topic` is intentionally extensible through Flex. Optional tenant-defined fields may augment a topic, while status/lifecycle, category binding, content, routes, moderation, counters, accepted-solution semantics and access policy remain normalized Forum-owned state.
 - `taxonomy.category` is an active generic attached donor. Taxonomy owns built-in category identity/hierarchy/localized copy/presentation and aggregate lifecycle; Flex owns only administrator-defined extension fields and their attached Translation projection.
 - Future donors such as groups/profiles must opt in only with a demonstrated product surface and must reuse Flex rather than introduce a module-local custom-fields engine.

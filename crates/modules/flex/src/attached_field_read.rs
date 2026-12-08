@@ -35,6 +35,11 @@ impl FlexVersionedAttachedSchemaReadPort for FlexAttachedFieldReadService {
         context: PortContext,
         entity_type: &str,
     ) -> Result<FlexVersionedAttachedSchema, PortError> {
+        // The embedded provider shares the composition admission of its
+        // unversioned schema and policy ports. The standalone Product-schema
+        // service has its own explicitly configured provider boundary.
+        attached_read_tenant(&context)?;
+        self.registry.get(entity_type).map_err(schema_error)?;
         crate::product_schema_read::read_product_schema(&self.db, &context, entity_type).await
     }
 }
@@ -134,5 +139,31 @@ fn schema_error(error: FlexError) -> PortError {
             "flex.attached_schema_invalid",
             "Flex attached schema could not be read safely",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unregistered_product_schema_is_rejected_before_storage_access() {
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite memory db");
+        let service = FlexAttachedFieldReadService::new(db, FieldDefRegistry::new());
+        let context = PortContext::new(
+            Uuid::new_v4().to_string(),
+            rustok_api::PortActor::system(),
+            "en",
+            "test-versioned-schema",
+        )
+        .with_deadline(std::time::Duration::from_secs(5));
+
+        let error = service
+            .read_versioned_attached_schema(context, flex_ports::PRODUCT_ENTITY_TYPE)
+            .await
+            .expect_err("unregistered donor must fail before reading historical tables");
+        assert_eq!(error.code, "flex.attached_donor_unknown");
     }
 }

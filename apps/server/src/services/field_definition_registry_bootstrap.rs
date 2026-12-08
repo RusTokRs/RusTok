@@ -196,9 +196,18 @@ impl_field_definition_service_adapter!(TopicFieldDefinitionService, "topic", Top
 pub fn build_field_def_registry(events: &TransactionalEventBus) -> FieldDefRegistry {
     let mut registry = FieldDefRegistry::new();
     registry.register(Arc::new(UserFieldDefinitionService(events.clone())));
-    registry.register(Arc::new(OrderFieldDefinitionService(events.clone())));
-    registry.register(Arc::new(ProductFieldDefinitionService(events.clone())));
-    registry.register(Arc::new(TopicFieldDefinitionService(events.clone())));
+    // Historical definition tables are not proof that their owners are
+    // selected in this deployment. Keep Auth as the required donor and
+    // expose optional donors only with their native owner feature.
+    if cfg!(feature = "mod-order") {
+        registry.register(Arc::new(OrderFieldDefinitionService(events.clone())));
+    }
+    if cfg!(feature = "mod-product") {
+        registry.register(Arc::new(ProductFieldDefinitionService(events.clone())));
+    }
+    if cfg!(feature = "mod-forum") {
+        registry.register(Arc::new(TopicFieldDefinitionService(events.clone())));
+    }
     #[cfg(feature = "mod-taxonomy")]
     registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
@@ -222,12 +231,26 @@ mod tests {
     }
 
     #[test]
-    fn registry_bootstrap_registers_topic_entity_type() {
+    fn registry_bootstrap_matches_selected_donor_owners() {
         let registry = registry();
-        let topic_service = registry
-            .get("topic")
-            .expect("topic entity type should be registered");
-        assert_eq!(topic_service.entity_type(), "topic");
+        for (entity_type, selected) in [
+            ("user", true),
+            ("order", cfg!(feature = "mod-order")),
+            ("product", cfg!(feature = "mod-product")),
+            ("topic", cfg!(feature = "mod-forum")),
+            ("taxonomy.category", cfg!(feature = "mod-taxonomy")),
+        ] {
+            match registry.get(entity_type) {
+                Ok(service) => {
+                    assert!(selected, "unselected donor {entity_type} was registered");
+                    assert_eq!(service.entity_type(), entity_type);
+                }
+                Err(error) => {
+                    assert!(!selected, "selected donor {entity_type} was omitted");
+                    assert!(matches!(error, FlexError::UnknownEntityType(name) if name == entity_type));
+                }
+            }
+        }
     }
 
     #[cfg(feature = "mod-taxonomy")]

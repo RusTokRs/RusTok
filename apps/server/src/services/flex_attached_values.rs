@@ -1046,12 +1046,40 @@ async fn load_schema(
 ) -> Result<CustomFieldsSchema, FlexError> {
     match entity_type {
         USER_ENTITY_TYPE => UserFieldService::get_schema(db, tenant_id).await,
-        ORDER_ENTITY_TYPE => OrderFieldService::get_schema(db, tenant_id).await,
-        TOPIC_ENTITY_TYPE => TopicFieldService::get_schema(db, tenant_id).await,
+        ORDER_ENTITY_TYPE if cfg!(feature = "mod-order") => {
+            OrderFieldService::get_schema(db, tenant_id).await
+        }
+        TOPIC_ENTITY_TYPE if cfg!(feature = "mod-forum") => {
+            TopicFieldService::get_schema(db, tenant_id).await
+        }
         #[cfg(feature = "mod-taxonomy")]
         TAXONOMY_CATEGORY_ENTITY_TYPE => {
             load_generic_attached_schema(db, tenant_id, entity_type).await
         }
         other => Err(FlexError::UnknownEntityType(other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod selected_donor_schema_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unselected_donors_are_rejected_before_schema_storage_access() {
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite memory db");
+        for (entity_type, selected) in [
+            (ORDER_ENTITY_TYPE, cfg!(feature = "mod-order")),
+            (TOPIC_ENTITY_TYPE, cfg!(feature = "mod-forum")),
+            (TAXONOMY_CATEGORY_ENTITY_TYPE, cfg!(feature = "mod-taxonomy")),
+        ] {
+            if !selected {
+                assert!(matches!(
+                    load_schema(&db, Uuid::new_v4(), entity_type).await,
+                    Err(FlexError::UnknownEntityType(name)) if name == entity_type
+                ));
+            }
+        }
     }
 }

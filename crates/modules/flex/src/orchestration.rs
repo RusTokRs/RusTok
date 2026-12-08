@@ -54,12 +54,15 @@ pub async fn list_field_definitions_with_cache(
     tenant_id: Uuid,
     entity_type: &str,
 ) -> Result<Vec<FieldDefinitionView>, FlexError> {
+    // The registry is the admission authority. A retained cache entry must
+    // not make a donor available after its owner leaves the composition.
+    let service = registry.get(entity_type)?;
     if let Some(rows) = cache.get(tenant_id, entity_type).await {
         return Ok(rows);
     }
 
     let generation = cache.generation(tenant_id, entity_type).await;
-    let rows = list_field_definitions(registry, db, tenant_id, entity_type).await?;
+    let rows = service.list_all(db, tenant_id).await?;
     if let Some(token) = generation {
         cache
             .set_if_generation(tenant_id, entity_type, rows.clone(), token)
@@ -300,6 +303,21 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(second.len(), 1);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn cached_definitions_do_not_admit_an_unregistered_donor() {
+        let db = test_db().await;
+        let tenant_id = Uuid::new_v4();
+        let registry = FieldDefRegistry::new();
+        let cache = InMemoryCache::default();
+        cache.set(tenant_id, "product", vec![sample_view()]).await;
+
+        let error = list_field_definitions_with_cache(&registry, &db, &cache, tenant_id, "product")
+            .await
+            .expect_err("retained cache must not admit an unregistered donor");
+
+        assert!(matches!(error, FlexError::UnknownEntityType(name) if name == "product"));
     }
 
     #[tokio::test]
