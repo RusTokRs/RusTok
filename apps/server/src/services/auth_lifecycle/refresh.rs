@@ -15,6 +15,34 @@ use super::metrics::REFRESH_REUSE_GRACE_SECONDS;
 use super::recovery::recovery_persisted_timestamp;
 use super::types::{AuthLifecycleError, AuthTokens, PreparedSessionTokens};
 
+/// Report the failing stage without logging SQL, driver messages, or session data.
+pub(crate) fn report_refresh_storage_error(stage: &'static str, error: &AuthLifecycleError) {
+    use sea_orm::{DbErr, RuntimeErr};
+
+    let AuthLifecycleError::Internal(Error::Database(error)) = error else {
+        return;
+    };
+    let (kind, sqlstate) = match error {
+        DbErr::Conn(RuntimeErr::SqlxError(error))
+        | DbErr::Exec(RuntimeErr::SqlxError(error))
+        | DbErr::Query(RuntimeErr::SqlxError(error)) => match error.as_database_error() {
+            Some(error) => ("database_response", error.code()),
+            None => ("driver", None),
+        },
+        DbErr::ConnectionAcquire(_) => ("pool", None),
+        DbErr::Type(_) | DbErr::TryIntoErr { .. } => ("decode", None),
+        DbErr::RecordNotUpdated => ("no_update", None),
+        _ => ("storage", None),
+    };
+    tracing::error!(
+        stage,
+        kind,
+        sqlstate = sqlstate.as_deref().unwrap_or(""),
+        error_code = "auth_refresh_storage_failure",
+        "Session refresh storage operation failed"
+    );
+}
+
 impl AuthLifecycleService {
     pub async fn refresh_runtime(
         ctx: &ServerRuntimeContext,
@@ -246,15 +274,29 @@ impl AuthLifecycleService {
         retry_key: Option<&AuthRefreshRetryKey>,
         expected_session_id: Option<uuid::Uuid>,
     ) -> std::result::Result<(users::Model, AuthTokens), AuthLifecycleError> {
-        rustok_auth::application_clock::admit_now(db).await?;
-        Self::credential_now(db, config).await?;
+        rustok_auth::application_clock::admit_now(db)
+            .await
+            .map_err(AuthLifecycleError::from)
+            .inspect_err(|error| report_refresh_storage_error("database_clock_admission", error))?;
+        Self::credential_now(db, config)
+            .await
+            .inspect_err(|error| report_refresh_storage_error("preflight_clock", error))?;
         let token_hash = hash_refresh_token(refresh_token);
         let observed =
             Self::find_observed_refresh_session(db, tenant_id, &token_hash, expected_session_id)
-                .await?;
+                .await
+                .inspect_err(|error| report_refresh_storage_error("observe_session", error))?;
 
-        let txn = db.begin().await.map_err(AuthLifecycleError::from)?;
-        if !lock_active_auth_tenant(&txn, tenant_id).await? {
+        let txn = db
+            .begin()
+            .await
+            .map_err(AuthLifecycleError::from)
+            .inspect_err(|error| report_refresh_storage_error("begin", error))?;
+        if !lock_active_auth_tenant(&txn, tenant_id)
+            .await
+            .map_err(AuthLifecycleError::from)
+            .inspect_err(|error| report_refresh_storage_error("lock_tenant", error))?
+        {
             txn.rollback().await.map_err(AuthLifecycleError::from)?;
             Self::detect_refresh_reuse_after_tenant_deactivation(
                 db,
@@ -277,7 +319,8 @@ impl AuthLifecycleService {
                 expected_session_id,
                 require_email_verification,
             )
-            .await?;
+            .await
+            .inspect_err(|error| report_refresh_storage_error("lock_session", error))?;
 
         let absolute_deadline = session.absolute_deadline();
         let new_refresh_token = Self::derive_or_generate_refresh_token(
@@ -296,7 +339,8 @@ impl AuthLifecycleService {
             historical_rotation,
             retry_key,
         )
-        .await?;
+        .await
+        .inspect_err(|error| report_refresh_storage_error("observe_history", error))?;
 
         // History lookups can outlast the observed session or retry window.
         // Recheck at the transition, not at a timestamp taken before IO.
@@ -314,7 +358,8 @@ impl AuthLifecycleService {
             new_token_hash,
             recovery_rotation,
         )
-        .await?;
+        .await
+        .inspect_err(|error| report_refresh_storage_error("persist_rotation", error))?;
         let expires_at = expected_session.effective_expires_at();
 
         Self::finalize_refresh_transaction(
@@ -330,6 +375,7 @@ impl AuthLifecycleService {
             expected_history,
         )
         .await
+        .inspect_err(|error| report_refresh_storage_error("settle_rotation", error))
     }
 
     async fn find_observed_refresh_session(
