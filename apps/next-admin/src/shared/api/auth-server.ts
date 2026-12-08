@@ -45,7 +45,7 @@ export interface RustokSessionCredentials {
   tenantId: string;
   accessExpiresAtMs: number;
   refreshCredential: RustokRefreshCredential;
-  refreshMaxAge: number;
+  refreshExpiresAtMs: number;
   user: RustokSessionUser;
 }
 
@@ -140,7 +140,8 @@ function copyLocaleHeaders(source: Headers, target: Headers): void {
 
 function toCredentials(
   response: SessionResponse,
-  cookie: { credential: RustokRefreshCredential; maxAge: number }
+  cookie: { credential: RustokRefreshCredential; maxAge: number },
+  receivedAtMs: number
 ): RustokSessionCredentials {
   const claims = rustokDirectSessionClaims(response.access_token);
   if (!claims || claims.userId !== response.user.id) {
@@ -148,8 +149,16 @@ function toCredentials(
   }
   const nowMs = Date.now();
   const tokenExpiryMs = rustokAccessTokenExpiryMs(response.access_token);
-  const ttlDeadlineMs = nowMs + response.expires_in * 1000;
-  if (tokenExpiryMs === null || tokenExpiryMs <= nowMs || !Number.isSafeInteger(ttlDeadlineMs)) {
+  const ttlDeadlineMs = receivedAtMs + response.expires_in * 1000;
+  const refreshExpiresAtMs = receivedAtMs + cookie.maxAge * 1000;
+  if (
+    tokenExpiryMs === null ||
+    tokenExpiryMs <= nowMs ||
+    ttlDeadlineMs <= nowMs ||
+    !Number.isSafeInteger(ttlDeadlineMs) ||
+    refreshExpiresAtMs <= nowMs ||
+    !Number.isSafeInteger(refreshExpiresAtMs)
+  ) {
     throw new RustokSessionError(502, 'unknown', 'Invalid direct session lifetime');
   }
   return {
@@ -158,7 +167,7 @@ function toCredentials(
     tenantId: claims.tenantId,
     accessExpiresAtMs: Math.min(tokenExpiryMs, ttlDeadlineMs),
     refreshCredential: cookie.credential,
-    refreshMaxAge: cookie.maxAge,
+    refreshExpiresAtMs,
     user: response.user
   };
 }
@@ -169,6 +178,7 @@ async function requestSession(
 ): Promise<{
   response: Response;
   data: SessionResponse;
+  receivedAtMs: number;
 }> {
   let response: Response;
   try {
@@ -186,10 +196,15 @@ async function requestSession(
     );
   }
 
+  const receivedAtMs = Date.now();
   requireFinalSessionReply(response, 'Authentication request failed');
 
   try {
-    return { response, data: parseSessionResponse(await response.json()) };
+    return {
+      response,
+      data: parseSessionResponse(await response.json()),
+      receivedAtMs
+    };
   } catch {
     throw new RustokSessionError(
       502,
@@ -217,7 +232,7 @@ export async function createRustokSession(input: {
   const userAgent = input.request.headers.get('user-agent');
   if (userAgent) headers.set('user-agent', userAgent);
 
-  const { response, data } = await requestSession(
+  const { response, data, receivedAtMs } = await requestSession(
     '/api/auth/session/' + input.action,
     {
       method: 'POST',
@@ -241,7 +256,7 @@ export async function createRustokSession(input: {
     );
   }
 
-  return toCredentials(data, cookie);
+  return toCredentials(data, cookie, receivedAtMs);
 }
 
 async function refreshOnce(
@@ -263,7 +278,7 @@ async function refreshOnce(
   headers.set(RUSTOK_EXPECTED_SESSION_ID_HEADER, expectedSessionId);
   if (source) copyLocaleHeaders(source, headers);
 
-  const { response, data } = await requestSession(
+  const { response, data, receivedAtMs } = await requestSession(
     '/api/auth/session/refresh',
     { method: 'POST', headers }
   );
@@ -279,7 +294,7 @@ async function refreshOnce(
     );
   }
 
-  const refreshed = toCredentials(data, cookie);
+  const refreshed = toCredentials(data, cookie, receivedAtMs);
   if (refreshed.sessionId !== expectedSessionId || refreshed.tenantId !== tenantId) {
     throw new RustokSessionError(409, 'rejected', 'Session lineage mismatch');
   }
@@ -363,8 +378,11 @@ export async function persistRustokSessionCookies(
   const store = await cookies();
   const nowMs = Date.now();
   const earliestCookieExpiryMs = nowMs + 1000;
-  if (session.accessExpiresAtMs < earliestCookieExpiryMs) {
-    throw new RustokSessionError(502, 'unknown', 'Direct access expired before cookie publication');
+  if (
+    session.accessExpiresAtMs < earliestCookieExpiryMs ||
+    session.refreshExpiresAtMs < earliestCookieExpiryMs
+  ) {
+    throw new RustokSessionError(502, 'unknown', 'Session expired before cookie publication');
   }
   const expires = new Date(Math.max(
     earliestCookieExpiryMs,
@@ -373,7 +391,7 @@ export async function persistRustokSessionCookies(
   // Retain the exact Auth-issued envelope, not a second BFF proof protocol.
   store.set(RUSTOK_SESSION_COOKIE_NAME, encodeRustokRefreshCredential(session.refreshCredential), {
     ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH),
-    maxAge: session.refreshMaxAge
+    expires: new Date(session.refreshExpiresAtMs)
   });
   // Use an absolute deadline so a delayed host response cannot restart the TTL.
   store.set(RUSTOK_ACCESS_COOKIE_NAME, session.accessToken, {

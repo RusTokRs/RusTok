@@ -112,7 +112,7 @@ test('a provisional logout receipt cannot start browser cookie cleanup', async (
 
 const subject = 'a3333333-3333-4333-8333-333333333333';
 
-function sessionReceipt(exp, expiresIn) {
+function sessionReceipt(exp, expiresIn, refreshMaxAge = 3600) {
   const base64 = Buffer.from(JSON.stringify({
     grant_type: 'direct',
     session_id: scope[1],
@@ -135,7 +135,7 @@ function sessionReceipt(exp, expiresIn) {
     headers: {
       'set-cookie': 'rustok-session=' +
         session.encodeRustokRefreshCredential(credential) +
-        '; Path=/api/auth/session; HttpOnly; Max-Age=3600'
+        '; Path=/api/auth/session; HttpOnly; Max-Age=' + refreshMaxAge
     }
   });
 }
@@ -150,10 +150,18 @@ function issueSession(owner) {
   });
 }
 
-test('access cookie uses an absolute deadline that survives delayed publication', async () => {
+test('session cookies keep their receipt deadlines through decoding and publication delays', async () => {
   let nowMs = 100_000;
   const writes = [];
-  const owner = upstream(async () => sessionReceipt(220, 900), {
+  const owner = upstream(async () => {
+    const response = sessionReceipt(220, 900);
+    const decode = response.json.bind(response);
+    response.json = async () => {
+      nowMs = 105_000;
+      return decode();
+    };
+    return response;
+  }, {
     Date: class extends Date {
       static now() { return nowMs; }
     },
@@ -164,9 +172,12 @@ test('access cookie uses an absolute deadline that survives delayed publication'
   });
   const issued = await issueSession(owner);
   assert.equal(issued.accessExpiresAtMs, 220_000);
+  assert.equal(issued.refreshExpiresAtMs, 3_700_000);
   await owner.persistRustokSessionCookies(issued);
   assert.equal(writes.length, 2);
-  assert.equal(writes[0][2].maxAge, 3600);
+  assert.equal(writes[0][0], session.RUSTOK_SESSION_COOKIE_NAME);
+  assert.equal(writes[0][2].expires.getTime(), 3_700_000);
+  assert.equal(writes[0][2].maxAge, undefined);
   assert.equal(writes[1][0], session.RUSTOK_ACCESS_COOKIE_NAME);
   assert.equal(writes[1][2].expires.getTime(), 160_000);
   assert.equal(writes[1][2].maxAge, undefined);
@@ -195,6 +206,28 @@ test('invalid access expiry or expiry during publication cannot write cookies', 
   const owner = upstream(async () => sessionReceipt(220, 30), platform);
   const issued = await issueSession(owner);
   assert.equal(issued.accessExpiresAtMs, 130_000);
+  await assert.rejects(owner.persistRustokSessionCookies(issued), {
+    status: 502,
+    outcome: 'unknown'
+  });
+  assert.deepEqual(writes, []);
+});
+
+test('expired refresh lifetime cannot publish an otherwise usable access cookie', async () => {
+  let nowMs = 100_000;
+  const writes = [];
+  const owner = upstream(async () => sessionReceipt(220, 900, 30), {
+    Date: class extends Date {
+      static now() { return nowMs; }
+    },
+    async cookies() {
+      nowMs = 130_000;
+      return { set: (...write) => writes.push(write) };
+    }
+  });
+  const issued = await issueSession(owner);
+  assert.equal(issued.accessExpiresAtMs, 220_000);
+  assert.equal(issued.refreshExpiresAtMs, 130_000);
   await assert.rejects(owner.persistRustokSessionCookies(issued), {
     status: 502,
     outcome: 'unknown'
