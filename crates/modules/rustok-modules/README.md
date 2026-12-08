@@ -204,17 +204,20 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   external in-flight writer fencing remain pending.
 - Published CAS staging uses create-only writes, validates the exact canonical
   staging identity before publish/discard, and rechecks the bytes buffered by
-  file staging. Inventory rejects noncanonical digest paths. Permanent
-  physical-key non-reuse and generation-bound recovery of interrupted GC
-  remain pending for published CAS and private data objects. The digest
-  revision ledger is not physical storage authority; no automatic recovery
-  of stalled published-CAS delete claims is enabled. Migration 000233 seals
-  digest revision history and prepares the unique active-generation ledger;
-  the existing digest-path adapter and node-agent materialization remain
-  unchanged until the coordinated verified-byte cutover. The explicit
-  owner generation store now reserves a one-shot stage identity, verifies
-  stored bytes, and publishes/reads through the active mapping; it rejects
-  digest-only deletion and inventory. Legacy GC cannot claim active generations.
+  file staging. Legacy inventory rejects noncanonical digest paths. Migration
+  000233 seals digest revision history and establishes the permanent unique
+  active-generation ledger. The explicit owner generation store reserves a
+  one-shot stage identity, verifies bytes and publishes/reads through the
+  active mapping. Migration 000235 binds its GC marks and claims to exact
+  generation UUIDs; the explicit generation reconciliation path retires a
+  published key in the claim transaction and retries only that retired key.
+  Digest-only deletion and inventory remain rejected in generation mode.
+  Legacy GC cannot claim active generations or complete generation claims;
+  its stalled digest-path claims still require offline reconciliation.
+  Ordinary publication and the production worker remain on the legacy CAS
+  composition. Verified-byte cutover, drain of old effects, migration of
+  existing bytes, reserved-orphan reconciliation and provider/concurrency
+  verification remain pending. Migration and regression sources are unrun.
 
 Migration preflight now shares `rustok-core::MigrationSafetyAssessment` with
 schema tooling. Automatic admission checks that fact, settings protection and

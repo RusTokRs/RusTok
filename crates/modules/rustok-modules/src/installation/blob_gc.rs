@@ -17,9 +17,9 @@ use super::traits::{
 /// before their admission transaction commits.
 pub const ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS: i64 = 24 * 60 * 60;
 
-/// Age at which an unfinished blob-collection claim needs operator attention.
-/// Unconditional storage deletes cannot be fenced by time, so this is not
-/// authority for a second worker to reclaim an external effect.
+/// Age at which an unfinished legacy digest-path claim needs operator attention.
+/// A timeout cannot fence an unconditional delete of a reusable key. Exact
+/// retired-generation claims instead permit safe idempotent retry.
 pub const ARTIFACT_BLOB_GC_CLAIM_LEASE_SECONDS: i64 = 300;
 
 /// Lease for one staged blob's pre-publish admission reservation. The
@@ -211,7 +211,7 @@ impl ArtifactBlobGcReport {
         self.newly_marked > 0 || self.revoked > 0 || self.deleted > 0
     }
 
-    fn increment(counter: &mut usize) -> Result<(), ModuleInstallationError> {
+    pub(crate) fn increment(counter: &mut usize) -> Result<(), ModuleInstallationError> {
         *counter = counter.checked_add(1).ok_or_else(|| {
             ModuleInstallationError::Store("artifact blob GC report counter overflow".into())
         })?;

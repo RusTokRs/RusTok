@@ -4420,3 +4420,24 @@ if let Some(binding) = binding {
 
 Detect with `rg 'generation_snapshot|storefront_pages_cache_key' crates/modules/rustok-pages/{src/controllers,src/graphql,storefront/src}`.
 Category: visibility and caching. Dimensions: preconditions and operation ordering.
+
+## P-CAS-PHYSICAL-DELETE-ABA — A durable claim revision cannot revoke an already dispatched object-store delete
+
+A digest is content identity, not physical allocation identity. The legacy Modules
+CAS correctly quarantines a stalled deleting candidate because an expired
+lease cannot stop an unconditional delete of a reusable digest key. Releasing
+the claim on timeout could allow a new publisher to put bytes at that key
+before an old request arrives.
+
+Use the owner ledger's immutable generation UUID/key, bind the GC mark to
+that generation, and commit its exact claim revision and irreversible retirement
+before dispatching the external delete. A retry may delete only the same retired
+key; NotFound settles that generation, never a later one. Completion compares
+generation and claim revision under the digest fence. Legacy unbound claims
+remain quarantined, and reserved orphan collection needs writer quiescence.
+
+Detect: `rg -n 'claim_unreferenced_blob_gc|retired_claim_revision|generation_gc_targets|reconcile_generation_blobs' crates/modules/rustok-modules/src`.
+Category: destructive storage effects. Dimensions: identity, concurrency, retries.
+Owner implementation: [CAS adapter](../../crates/modules/rustok-modules/src/artifact_cas.rs),
+[GC authority](../../crates/modules/rustok-modules/src/installation/store/blob_gc.rs).
+Generation-mode regression sources are authored, not executed.

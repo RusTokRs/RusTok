@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, Statement};
+use uuid::Uuid;
 
 use crate::backend::SupportedBackend;
 
@@ -12,13 +13,130 @@ use super::super::error::ModuleInstallationError;
 use super::super::traits::ArtifactBlobGcCandidateStore;
 use super::super::types::StagedArtifactBlob;
 use super::SeaOrmArtifactInstallationStore;
-use super::blob_generation::active_generation_on;
+use super::blob_generation::{BlobGeneration, active_generation_on};
 
 #[async_trait]
 impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
     async fn mark_unreferenced_blob(
         &self,
         digest: &str,
+        first_seen_unreferenced_at: DateTime<Utc>,
+        grace_ends_at: DateTime<Utc>,
+    ) -> Result<ArtifactBlobGcMarkOutcome, ModuleInstallationError> {
+        self.mark_blob_gc_for_generation(digest, None, first_seen_unreferenced_at, grace_ends_at).await
+    }
+
+    async fn claim_unreferenced_blob_gc(
+        &self,
+        digest: &str,
+        now: DateTime<Utc>,
+    ) -> Result<ArtifactBlobGcClaimOutcome, ModuleInstallationError> {
+        self.claim_blob_gc_for_generation(digest, None, now).await
+    }
+
+    async fn revoke_marked_blob_gc_candidate(
+        &self,
+        digest: &str,
+    ) -> Result<bool, ModuleInstallationError> {
+        validate_blob_gc_digest(digest)?;
+        let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        lock_blob_gc_revision(&transaction, backend, digest).await?;
+        let Some(candidate) = load_blob_gc_candidate(&transaction, backend, digest, true).await?
+        else {
+            transaction
+                .commit()
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            return Ok(false);
+        };
+        if candidate_generation_id(&transaction, backend, digest).await?.is_some()
+            || candidate.state == ArtifactBlobGcCandidateState::Deleting
+            || (!referenced_blob_exists(&transaction, backend, digest).await?
+                && active_generation_on(&transaction, backend, digest).await?.is_none())
+        {
+            transaction
+                .commit()
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            return Ok(false);
+        }
+        let revoked = delete_marked_blob_gc_candidate(&transaction, backend, &candidate).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        Ok(revoked)
+    }
+
+    async fn blob_gc_candidates(
+        &self,
+    ) -> Result<Vec<ArtifactBlobGcCandidate>, ModuleInstallationError> {
+        let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        let rows = transaction
+            .query_all_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT digest, first_seen_unreferenced_at, grace_ends_at, state, revision, \
+                        delete_started_at, \
+                        (SELECT last_revision FROM module_artifact_blob_gc_revisions authority \
+                         WHERE authority.digest = module_artifact_blob_gc_candidates.digest) \
+                        AS authority_revision \
+                 FROM module_artifact_blob_gc_candidates WHERE generation_id IS NULL ORDER BY digest ASC"
+                    .to_string(),
+            ))
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        let candidates = rows
+            .into_iter()
+            .map(|row| blob_gc_candidate_from_row(&row, backend))
+            .collect::<Result<Vec<_>, _>>()?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+        Ok(candidates)
+    }
+
+    async fn complete_blob_gc(
+        &self,
+        digest: &str,
+        claimed_revision: u64,
+    ) -> Result<bool, ModuleInstallationError> {
+        self.complete_blob_gc_for_generation(digest, None, claimed_revision).await
+    }
+}
+
+impl SeaOrmArtifactInstallationStore {
+    /// Inventory comes from owner evidence, never a storage listing. Reserved
+    /// orphan bytes have no delete authority. Retired entries are retried only
+    /// while their exact durable claim is still outstanding.
+    pub(crate) async fn generation_gc_targets(&self) -> Result<Vec<(String, BlobGeneration)>, ModuleInstallationError> {
+        let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        let rows = transaction.query_all_raw(Statement::from_string(
+            backend.db_backend(),
+            "SELECT generation.digest, generation.generation_id, generation.storage_key
+             FROM module_artifact_blob_generations generation
+             WHERE generation.state='published' OR EXISTS (
+                 SELECT 1 FROM module_artifact_blob_gc_candidates candidate
+                 WHERE candidate.generation_id=generation.generation_id)
+             ORDER BY generation.digest, generation.generation_id",
+        )).await.map_err(gc_store_error)?;
+        let targets = rows.iter().map(|row| {
+            Ok((
+                row.try_get("", "digest").map_err(gc_store_error)?,
+                BlobGeneration {
+                    id: backend.uuid_from_row(row, "generation_id").map_err(gc_store_error)?,
+                    storage_key: row.try_get("", "storage_key").map_err(gc_store_error)?,
+                },
+            ))
+        }).collect::<Result<Vec<_>, ModuleInstallationError>>()?;
+        transaction.commit().await.map_err(gc_store_error)?;
+        Ok(targets)
+    }
+
+    pub(crate) async fn mark_blob_gc_for_generation(
+        &self,
+        digest: &str,
+        generation_id: Option<Uuid>,
         first_seen_unreferenced_at: DateTime<Utc>,
         grace_ends_at: DateTime<Utc>,
     ) -> Result<ArtifactBlobGcMarkOutcome, ModuleInstallationError> {
@@ -39,7 +157,8 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             first_seen_unreferenced_at,
         )
         .await?;
-        if active_generation_on(&transaction, backend, digest).await?.is_some()
+        let active = active_generation_on(&transaction, backend, digest).await?;
+        if active.as_ref().map(|generation| generation.id) != generation_id
             || referenced_blob_exists(&transaction, backend, digest).await?
             || retained_blob_exists(&transaction, backend, digest).await?
             || live_blob_publication_reservation_exists(
@@ -57,14 +176,27 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             return Ok(ArtifactBlobGcMarkOutcome::Referenced);
         }
         if let Some(candidate) = existing_candidate {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-            return Ok(match candidate.state {
-                ArtifactBlobGcCandidateState::Marked => ArtifactBlobGcMarkOutcome::AlreadyMarked(candidate),
-                ArtifactBlobGcCandidateState::Deleting => ArtifactBlobGcMarkOutcome::AlreadyDeleting(candidate),
-            });
+            let binding = candidate_generation_id(&transaction, backend, digest).await?;
+            if binding == generation_id {
+                transaction.commit().await.map_err(gc_store_error)?;
+                return Ok(match candidate.state {
+                    ArtifactBlobGcCandidateState::Marked => ArtifactBlobGcMarkOutcome::AlreadyMarked(candidate),
+                    ArtifactBlobGcCandidateState::Deleting => ArtifactBlobGcMarkOutcome::AlreadyDeleting(candidate),
+                });
+            }
+            // A legacy mark cannot supply the grace period for a new physical
+            // generation. Discard only the non-destructive intent; never
+            // reinterpret a legacy delete claim.
+            if generation_id.is_some() && binding.is_none()
+                && candidate.state == ArtifactBlobGcCandidateState::Marked
+            {
+                if !delete_marked_blob_gc_candidate(&transaction, backend, &candidate).await? {
+                    return Err(gc_store_error("legacy CAS mark changed under digest fence"));
+                }
+            } else {
+                transaction.commit().await.map_err(gc_store_error)?;
+                return Ok(ArtifactBlobGcMarkOutcome::Referenced);
+            }
         }
         let revision = advance_blob_gc_revision(&transaction, backend, digest).await?;
         let inserted = transaction
@@ -73,14 +205,15 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                 format!(
                     "INSERT INTO module_artifact_blob_gc_candidates \
                      (digest, first_seen_unreferenced_at, grace_ends_at, state, revision, \
-                      delete_started_at, created_at, updated_at) \
-                     VALUES ({}, {}, {}, 'marked', {}, NULL, {}, {})",
+                      delete_started_at, created_at, updated_at, generation_id) \
+                     VALUES ({}, {}, {}, 'marked', {}, NULL, {}, {}, {})",
                     backend.placeholder(1),
                     backend.placeholder(2),
                     backend.placeholder(3),
                     backend.placeholder(4),
                     backend.placeholder(5),
                     backend.placeholder(6),
+                    backend.placeholder(7),
                 ),
                 vec![
                     digest.into(),
@@ -89,6 +222,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                     revision.into(),
                     backend.datetime_value(first_seen_unreferenced_at),
                     backend.datetime_value(first_seen_unreferenced_at),
+                    backend.optional_uuid_value(generation_id),
                 ],
             ))
             .await
@@ -113,9 +247,10 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         Ok(outcome)
     }
 
-    async fn claim_unreferenced_blob_gc(
+    pub(crate) async fn claim_blob_gc_for_generation(
         &self,
         digest: &str,
+        generation_id: Option<Uuid>,
         now: DateTime<Utc>,
     ) -> Result<ArtifactBlobGcClaimOutcome, ModuleInstallationError> {
         validate_blob_gc_digest(digest)?;
@@ -130,6 +265,27 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             return Ok(ArtifactBlobGcClaimOutcome::Missing);
         };
 
+        let binding = candidate_generation_id(&transaction, backend, digest).await?;
+        if binding != generation_id {
+            transaction.commit().await.map_err(gc_store_error)?;
+            return Ok(match candidate.state {
+                ArtifactBlobGcCandidateState::Deleting => ArtifactBlobGcClaimOutcome::ClaimInProgress(candidate),
+                ArtifactBlobGcCandidateState::Marked if generation_id.is_some() => ArtifactBlobGcClaimOutcome::Missing,
+                ArtifactBlobGcCandidateState::Marked => ArtifactBlobGcClaimOutcome::Referenced { revoked: false },
+            });
+        }
+        let active = active_generation_on(&transaction, backend, digest).await?;
+        if let Some(id) = generation_id {
+            let valid = match candidate.state {
+                ArtifactBlobGcCandidateState::Marked => active.as_ref().map(|generation| generation.id) == Some(id),
+                ArtifactBlobGcCandidateState::Deleting => active.is_none()
+                    && retired_generation_matches(&transaction, backend, digest, id, candidate.revision).await?,
+            };
+            if !valid {
+                return Err(gc_store_error("CAS GC candidate has no matching physical generation authority"));
+            }
+        }
+
         delete_expired_blob_publication_reservations(&transaction, backend, digest, now).await?;
         if live_blob_publication_reservation_exists(&transaction, backend, digest, now).await? {
             transaction
@@ -139,7 +295,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             return Ok(ArtifactBlobGcClaimOutcome::Referenced { revoked: false });
         }
 
-        if active_generation_on(&transaction, backend, digest).await?.is_some()
+        if (generation_id.is_none() && active.is_some())
             || referenced_blob_exists(&transaction, backend, digest).await?
             || retained_blob_exists(&transaction, backend, digest).await?
         {
@@ -165,6 +321,13 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                 return Ok(ArtifactBlobGcClaimOutcome::GraceNotElapsed(candidate));
             }
             ArtifactBlobGcCandidateState::Deleting => {
+                if generation_id.is_some() {
+                    // Retirement is already committed and the physical key can
+                    // never be reused. Duplicate deletes of that exact key are
+                    // safe without a timeout, lease takeover, or new revision.
+                    transaction.commit().await.map_err(gc_store_error)?;
+                    return Ok(ArtifactBlobGcClaimOutcome::Claimed(candidate));
+                }
                 let delete_started_at = candidate.delete_started_at.ok_or_else(|| {
                     ModuleInstallationError::Store(
                         "deleting artifact blob GC candidate has no claim start timestamp".into(),
@@ -241,6 +404,21 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
                 "artifact blob GC candidate changed while its collection claim was recorded".into(),
             ));
         }
+        if let Some(id) = generation_id {
+            let retired = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_artifact_blob_generations
+                     SET state='retired', retired_claim_revision={}
+                     WHERE generation_id={} AND digest={} AND state='published'",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                ),
+                vec![claimed_revision_value.into(), backend.uuid_value(id), digest.into()],
+            )).await.map_err(gc_store_error)?;
+            if retired.rows_affected() != 1 {
+                return Err(gc_store_error("CAS physical retirement did not affect exactly one generation"));
+            }
+        }
         let claimed = ArtifactBlobGcCandidate {
             state: ArtifactBlobGcCandidateState::Deleting,
             revision: claimed_revision,
@@ -254,70 +432,10 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         Ok(ArtifactBlobGcClaimOutcome::Claimed(claimed))
     }
 
-    async fn revoke_marked_blob_gc_candidate(
+    pub(crate) async fn complete_blob_gc_for_generation(
         &self,
         digest: &str,
-    ) -> Result<bool, ModuleInstallationError> {
-        validate_blob_gc_digest(digest)?;
-        let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
-        lock_blob_gc_revision(&transaction, backend, digest).await?;
-        let Some(candidate) = load_blob_gc_candidate(&transaction, backend, digest, true).await?
-        else {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-            return Ok(false);
-        };
-        if candidate.state == ArtifactBlobGcCandidateState::Deleting
-            || (!referenced_blob_exists(&transaction, backend, digest).await?
-                && active_generation_on(&transaction, backend, digest).await?.is_none())
-        {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-            return Ok(false);
-        }
-        let revoked = delete_marked_blob_gc_candidate(&transaction, backend, &candidate).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        Ok(revoked)
-    }
-
-    async fn blob_gc_candidates(
-        &self,
-    ) -> Result<Vec<ArtifactBlobGcCandidate>, ModuleInstallationError> {
-        let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
-        let rows = transaction
-            .query_all_raw(Statement::from_string(
-                backend.db_backend(),
-                "SELECT digest, first_seen_unreferenced_at, grace_ends_at, state, revision, \
-                        delete_started_at, \
-                        (SELECT last_revision FROM module_artifact_blob_gc_revisions authority \
-                         WHERE authority.digest = module_artifact_blob_gc_candidates.digest) \
-                        AS authority_revision \
-                 FROM module_artifact_blob_gc_candidates ORDER BY digest ASC"
-                    .to_string(),
-            ))
-            .await
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        let candidates = rows
-            .into_iter()
-            .map(|row| blob_gc_candidate_from_row(&row, backend))
-            .collect::<Result<Vec<_>, _>>()?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        Ok(candidates)
-    }
-
-    async fn complete_blob_gc(
-        &self,
-        digest: &str,
+        generation_id: Option<Uuid>,
         claimed_revision: u64,
     ) -> Result<bool, ModuleInstallationError> {
         validate_blob_gc_digest(digest)?;
@@ -338,15 +456,25 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         };
         if candidate.state != ArtifactBlobGcCandidateState::Deleting
             || candidate.revision != claimed_revision
-            || active_generation_on(&transaction, backend, digest).await?.is_some()
+            || candidate_generation_id(&transaction, backend, digest).await? != generation_id
+        {
+            transaction.commit().await.map_err(gc_store_error)?;
+            return Ok(false);
+        }
+        if let Some(id) = generation_id
+            && !retired_generation_matches(&transaction, backend, digest, id, claimed_revision).await?
+        {
+            return Err(gc_store_error("CAS completion lacks exact retired generation authority"));
+        }
+        if active_generation_on(&transaction, backend, digest).await?.is_some()
             || referenced_blob_exists(&transaction, backend, digest).await?
             || retained_blob_exists(&transaction, backend, digest).await?
             || blob_publication_reservation_exists(&transaction, backend, digest).await?
         {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            if generation_id.is_some() {
+                return Err(gc_store_error("CAS generation completion conflicts with a live reference or reservation"));
+            }
+            transaction.commit().await.map_err(gc_store_error)?;
             return Ok(false);
         }
         let claimed_revision_value = i64::try_from(claimed_revision).map_err(|_| {
@@ -373,6 +501,37 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         Ok(completed)
     }
 }
+
+fn gc_store_error(error: impl std::fmt::Display) -> ModuleInstallationError {
+    ModuleInstallationError::Store(error.to_string())
+}
+
+async fn candidate_generation_id<C: ConnectionTrait>(
+    db: &C, backend: SupportedBackend, digest: &str,
+) -> Result<Option<Uuid>, ModuleInstallationError> {
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT generation_id FROM module_artifact_blob_gc_candidates WHERE digest={}", backend.placeholder(1)),
+        vec![digest.into()],
+    )).await.map_err(gc_store_error)?.ok_or_else(|| gc_store_error("CAS GC candidate disappeared under digest fence"))?;
+    backend.optional_uuid_from_row(&row, "generation_id").map_err(gc_store_error)
+}
+
+async fn retired_generation_matches<C: ConnectionTrait>(
+    db: &C, backend: SupportedBackend, digest: &str, id: Uuid, revision: u64,
+) -> Result<bool, ModuleInstallationError> {
+    let revision = i64::try_from(revision).map_err(gc_store_error)?;
+    Ok(db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT 1 FROM module_artifact_blob_generations
+             WHERE digest={} AND generation_id={} AND state='retired' AND retired_claim_revision={}",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+        ),
+        vec![digest.into(), backend.uuid_value(id), revision.into()],
+    )).await.map_err(gc_store_error)?.is_some())
+}
+
 
 /// Permanent per-digest authority also fences the absent-candidate case.
 /// Acquire before reading candidate or inserting a publication reservation.

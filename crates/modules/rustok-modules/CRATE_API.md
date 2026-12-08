@@ -55,6 +55,14 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `ArtifactDataPurgeAuthorizer` with a transaction-held `LockedAuthority`;
   it admits the operator before receipt lookup or installation locks, validates
   the exact owner for new effects, and rechecks authority before every commit.
+- `ModuleControlPlane::artifact_blob_generation_store` returns the explicit
+  generation-bound CAS composition. Its `reconcile_generation_blobs` operation
+  requires a retention policy, scans owner ledger identities, commits the
+  bound claim and irreversible retirement before external deletion, and
+  completes only the same generation and revision. This maintenance path
+  does not activate the production digest-path worker or publication cutover;
+  drain old effects, reconcile legacy claims, migrate verified bytes, and
+  verify both backends and storage providers before switching the fleet.
 - `ModuleControlPlane::artifact_data_object_gc` returns the owner GC service.
   Its `tenants_with_candidates_after(after, limit)` method returns a bounded
   ascending UUID keyset page using an exclusive cursor; callers should wrap

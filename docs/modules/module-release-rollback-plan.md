@@ -1895,6 +1895,16 @@ backend preflight.
   The named tests verify coordinator/adapter logic against in-memory sets
   only. Production GC still requires a durable tombstone/receipt store and
   adapters backed by the real owner stores.
+  Admitted-payload CAS has a separate owner implementation. Migration 000235
+  binds new GC candidates to immutable physical generations; the explicit
+  generation store claims and retires the exact UUID atomically and resumes
+  only that retired key. Legacy claims remain non-recoverable by timeout.
+  This is source-level generation recovery, not production cutover: ordinary
+  publication and the scheduled worker still use digest paths. Drain old
+  effects, reconcile legacy claims, migrate verified bytes, switch readers,
+  controllers, agents and workers coherently, and verify PostgreSQL/provider
+  races and interruption scenarios before enabling it. Reserved orphan
+  reconciliation remains a separate writer-quiescence gate.
 - [x] Replace first-install per-role activation with one base-bundle install
   operation that consumes an admitted bundle, pre-stages candidate-only roles,
   verifies the pre-install recovery boundary, then applies schema/seed/admin and

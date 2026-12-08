@@ -93,8 +93,18 @@ its generation ID is the one-shot stage ID, its allocation commits before PUT,
 and publication rechecks the exact lease timestamps under the digest fence.
 Already active generations are verified rather than rewritten; concurrent
 loser allocations remain reserved. Legacy GC protects active generations,
-and the generation adapter rejects digest-only deletion and inventory until
-exact-generation collection is wired. Do not mix the two live compositions.
+and the generation adapter rejects digest-only deletion and inventory.
+Migration 000235 binds the existing durable candidate to an optional immutable
+generation UUID. Legacy candidates remain null; an old marked intent cannot
+supply grace for a new physical generation, and a legacy deleting claim is
+never reinterpreted. The explicit generation reconciliation path enumerates
+owner ledger entries, commits an exact-generation claim and irreversible
+retirement in one transaction, then deletes only the canonical generation
+key. Recovery requires the same candidate UUID binding and retirement
+revision; repeated delete including NotFound is safe without lease takeover.
+Completion checks the binding and revision under the digest fence; a delayed
+worker cannot clear another claim. Reserved orphan collection is excluded.
+Do not mix the two live compositions.
 Migration 000234 permanently binds node claim UUIDs to the exact assignment
 and optional generation UUID. An old claim cannot resolve a new generation
 on replay; replay, heartbeat and report require the original binding to
@@ -138,8 +148,9 @@ New private object, chunk, snapshot, restore and migration keys use disjoint suf
 `object`, `part`, `snapshot`, `restore`, and `migration`. The remaining
 published-CAS writers require a coordinated cutover with actual byte
 verification, a drain of old effects, and retained generation evidence. The
-target generation layout is defined above; migration of actual bytes and
-reader/writer cutover remain pending. There is no automatic legacy recovery
+target generation layout is defined above; exact-generation GC is implemented
+in the explicit owner path, while migration of actual bytes and the coordinated
+reader/writer/worker cutover remain pending. There is no automatic legacy recovery
 based on a missing candidate or expired lease alone.
 
 ## Alternatives and consequences

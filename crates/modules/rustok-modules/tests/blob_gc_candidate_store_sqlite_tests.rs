@@ -468,26 +468,70 @@ async fn cas_generation_identity_survives_retirement_and_excludes_duplicate_acti
         store.claim_unreferenced_blob_gc(&digest, now).await.expect("legacy GC blocked"),
         ArtifactBlobGcClaimOutcome::Referenced { revoked: true },
     );
-    // Schema-only fixture for the future generation-bound collector. The
-    // legacy collector must never grant a digest-only claim for these bytes.
+    // Simulate a crash after a generation-bound claim/retirement commits,
+    // with the physical bytes already absent. A legacy completion must
+    // not clear the claim, even with its exact revision.
+    let now_text = now.format("%Y-%m-%dT%H:%M:%S%.3f+00:00").to_string();
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "UPDATE module_artifact_blob_gc_revisions SET last_revision=last_revision+1 WHERE digest=?1",
         vec![digest.clone().into()],
-    )).await.expect("fixture future claim revision");
+    )).await.expect("fixture mark revision");
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "INSERT INTO module_artifact_blob_gc_candidates
+         (digest,first_seen_unreferenced_at,grace_ends_at,state,revision,delete_started_at,created_at,updated_at,generation_id)
+         VALUES (?1,?2,?2,'marked',2,NULL,?2,?2,?3)",
+        vec![digest.clone().into(), now_text.clone().into(), first.clone().into()],
+    )).await.expect("fixture generation mark");
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_gc_candidates SET generation_id=NULL WHERE digest=?1",
+        vec![digest.clone().into()],
+    )).await.is_err(), "physical binding cannot be reset");
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT OR REPLACE INTO module_artifact_blob_gc_candidates
          (digest,first_seen_unreferenced_at,grace_ends_at,state,revision,delete_started_at,created_at,updated_at)
-         VALUES (?1,?2,?2,'deleting',2,?2,?2,?2)",
-        vec![digest.clone().into(), now.into()],
-    )).await.expect("fixture future claim");
+         VALUES (?1,?2,?2,'marked',2,NULL,?2,?2)",
+        vec![digest.clone().into(), now_text.clone().into()],
+    )).await.is_err(), "physical binding cannot be replaced by a legacy mark");
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=2 WHERE generation_id=?1",
+        "UPDATE module_artifact_blob_gc_revisions SET last_revision=last_revision+1 WHERE digest=?1",
+        vec![digest.clone().into()],
+    )).await.expect("fixture claim revision");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_gc_candidates
+         SET state='deleting',revision=3,delete_started_at=?2,updated_at=?2 WHERE digest=?1",
+        vec![digest.clone().into(), now_text.into()],
+    )).await.expect("fixture generation claim");
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(), publish, vec![second.clone().into()],
+    )).await.is_err(), "publication must remain blocked while collection is outstanding");
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "DELETE FROM module_artifact_blob_gc_candidates WHERE digest=?1",
+        vec![digest.clone().into()],
+    )).await.is_err(), "cannot clear a generation claim before retirement");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=3 WHERE generation_id=?1",
         vec![first.clone().into()],
     )).await.expect("retire physical identity");
-    assert!(store.complete_blob_gc(&digest, 2).await.expect("complete schema fixture"));
+    assert!(!store.complete_blob_gc(&digest, 3).await.expect("legacy completion blocked"));
+    assert!(matches!(
+        store.claim_unreferenced_blob_gc(&digest, now+Duration::days(1)).await.unwrap(),
+        ArtifactBlobGcClaimOutcome::ClaimInProgress(_)
+    ));
+    let owner = ModuleControlPlane::new(db.clone());
+    let blobs = owner.artifact_blob_generation_store(StorageRuntime::in_memory());
+    let report = blobs.reconcile_generation_blobs(&rustok_modules::SeaOrmArtifactBlobRetentionPolicy::default())
+        .await.expect("recover missing retired bytes");
+    assert_eq!(report.deleted, 1);
+    assert_eq!(blobs.reconcile_generation_blobs(&rustok_modules::SeaOrmArtifactBlobRetentionPolicy::default())
+        .await.unwrap().scanned, 0);
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(), publish, vec![second.clone().into()],
     )).await.expect("publish fresh generation");
@@ -590,4 +634,71 @@ async fn generation_collision_is_permanent_and_expired_reservation_cannot_publis
     assert!(blobs.publish(&staged).await.is_err(), "allocated key cannot be retried");
     assert!(storage.objects.head(&key).await.is_err());
     assert!(blobs.get_verified(&digest).await.is_err());
+}
+
+#[tokio::test]
+async fn generation_gc_collects_exact_key_and_never_touches_a_republished_digest() {
+    use rustok_modules::{ControlPlaneClock, ControlPlaneIdGenerator, ControlPlaneInfrastructure,
+        SeaOrmArtifactBlobRetentionPolicy};
+    use std::sync::{Arc, Mutex};
+
+    struct Clock(Mutex<DateTime<Utc>>);
+    impl ControlPlaneClock for Clock {
+        fn now(&self) -> DateTime<Utc> {
+            *self.0.lock().unwrap()
+        }
+    }
+    struct Ids;
+    impl ControlPlaneIdGenerator for Ids {
+        fn new_id(&self) -> Uuid { Uuid::new_v4() }
+    }
+
+    let db = setup_test_db().await;
+    let clock = Arc::new(Clock(Mutex::new(fixed_time())));
+    let owner = ModuleControlPlane::with_infrastructure(
+        db.clone(), ControlPlaneInfrastructure::new(clock.clone(), Arc::new(Ids)),
+    );
+    let storage = StorageRuntime::in_memory();
+    let blobs = owner.artifact_blob_generation_store(storage.clone());
+    let legacy = StorageArtifactBlobStore::new(storage.clone());
+    let store = owner.installation();
+    let policy = SeaOrmArtifactBlobRetentionPolicy::default();
+    let payload = b"immutable generation GC fixture";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    legacy.put_verified(&digest, payload).await.unwrap();
+    let first = blobs.stage(&digest, "application/octet-stream", payload).await.unwrap();
+    store.reserve_blob_publication(&first, clock.now()).await.unwrap();
+    blobs.publish(&first).await.unwrap();
+    store.release_blob_publication_reservation(&first).await.unwrap();
+    let old_key = Path::from(format!("module-artifact/objects/platform/generations/{}", first.stage_id));
+
+    let marked = blobs.reconcile_generation_blobs(&policy).await.unwrap();
+    assert_eq!(marked.newly_marked, 1);
+    assert_eq!(blobs.reconcile_generation_blobs(&policy).await.unwrap().pending_grace, 1);
+    assert!(matches!(store.claim_unreferenced_blob_gc(&digest, clock.now()).await.unwrap(),
+        ArtifactBlobGcClaimOutcome::Referenced { revoked: false }));
+    assert!(storage.objects.head(&old_key).await.is_ok());
+    *clock.0.lock().unwrap() = fixed_time() + Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS);
+    let collected = blobs.reconcile_generation_blobs(&policy).await.unwrap();
+    assert_eq!(collected.deleted, 1);
+    assert!(matches!(storage.objects.head(&old_key).await, Err(object_store::Error::NotFound { .. })));
+    assert!(blobs.get_verified(&digest).await.is_err());
+    assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
+
+    let second = blobs.stage(&digest, "application/octet-stream", payload).await.unwrap();
+    store.reserve_blob_publication(&second, clock.now()).await.unwrap();
+    blobs.publish(&second).await.unwrap();
+    store.release_blob_publication_reservation(&second).await.unwrap();
+    assert_ne!(first.stage_id, second.stage_id);
+    // A worker which already dispatched the retired key can arrive after
+    // republication. It never targets the current active generation.
+    match storage.objects.delete(&old_key).await {
+        Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+        Err(error) => panic!("unexpected storage error: {error}"),
+    }
+    assert!(!store.complete_blob_gc(&digest, 2).await.unwrap());
+    assert_eq!(blobs.get_verified(&digest).await.unwrap(), payload);
+    assert_eq!(blobs.reconcile_generation_blobs(&policy).await.unwrap().newly_marked, 1);
+    assert_eq!(blobs.reconcile_generation_blobs(&policy).await.unwrap().pending_grace, 1);
+    assert_eq!(blobs.get_verified(&digest).await.unwrap(), payload);
 }

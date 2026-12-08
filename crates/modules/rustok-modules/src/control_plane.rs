@@ -508,7 +508,8 @@ impl ModuleControlPlane {
     }
 
     /// Explicit generation CAS composition for coordinated maintenance cutover
-    /// and verification. Not the live admission or GC composition.
+    /// and verification, including exact-generation GC recovery. Not the live
+    /// admission or digest-path worker composition.
     pub fn artifact_blob_generation_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {
         StorageArtifactBlobStore::with_generation_authority(
             storage, self.infrastructure.clone(), self.installation(),

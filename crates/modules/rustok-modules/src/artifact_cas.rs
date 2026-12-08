@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     ArtifactBlobStore, ControlPlaneInfrastructure, DurableArtifactBlobStore,
+    ArtifactBlobGcClaimOutcome, ArtifactBlobGcMarkOutcome, ArtifactBlobGcReport,
+    ArtifactBlobRetentionPolicy, ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS,
     ModuleArtifactNodeAssignmentWorkItem, ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
     installation::{BlobGeneration, sha256_digest, valid_digest},
 };
@@ -165,6 +167,70 @@ impl StorageArtifactBlobStore {
             return Err(ModuleInstallationError::Blob("CAS active generation changed".into()));
         }
         Ok(())
+    }
+
+    /// Explicit generation-mode GC. Only the owner-composed generation store
+    /// may invoke this path. The ordinary digest-path worker is unchanged.
+    pub async fn reconcile_generation_blobs(
+        &self,
+        retention: &dyn ArtifactBlobRetentionPolicy,
+    ) -> Result<ArtifactBlobGcReport, ModuleInstallationError> {
+        let authority = self.generation_authority.as_ref().ok_or_else(|| {
+            ModuleInstallationError::Blob("generation GC requires owner generation composition".into())
+        })?;
+        let now = self.infrastructure.now();
+        let grace_ends = now
+            .checked_add_signed(chrono::Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS))
+            .ok_or_else(|| ModuleInstallationError::Store("CAS GC grace timestamp overflow".into()))?;
+        let targets = authority.generation_gc_targets().await?;
+        let mut report = ArtifactBlobGcReport {
+            scanned: targets.len(),
+            ..Default::default()
+        };
+        for (digest, generation) in targets {
+            if !valid_digest(&digest) || self.generation_path(generation.id)? != generation.storage_key {
+                return Err(ModuleInstallationError::Blob("noncanonical CAS GC generation locator".into()));
+            }
+            if !retention.may_delete(&digest).await? {
+                ArtifactBlobGcReport::increment(&mut report.retained_by_policy)?;
+                continue;
+            }
+            let generation_id = Some(generation.id);
+            match authority.claim_blob_gc_for_generation(&digest, generation_id, now).await? {
+                ArtifactBlobGcClaimOutcome::Missing => {
+                    match authority.mark_blob_gc_for_generation(&digest, generation_id, now, grace_ends).await? {
+                        ArtifactBlobGcMarkOutcome::Marked(_) => ArtifactBlobGcReport::increment(&mut report.newly_marked)?,
+                        ArtifactBlobGcMarkOutcome::AlreadyMarked(_) => ArtifactBlobGcReport::increment(&mut report.pending_grace)?,
+                        ArtifactBlobGcMarkOutcome::AlreadyDeleting(_) => ArtifactBlobGcReport::increment(&mut report.claim_in_progress)?,
+                        ArtifactBlobGcMarkOutcome::Referenced => ArtifactBlobGcReport::increment(&mut report.referenced)?,
+                    }
+                }
+                ArtifactBlobGcClaimOutcome::Claimed(claim) => {
+                    // The claim and irreversible retirement committed together.
+                    // A delayed worker can only address this never-reused key.
+                    match self.storage.objects.delete(&Path::from(generation.storage_key.as_str())).await {
+                        Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+                        Err(error) => return Err(Self::storage_error(error)),
+                    }
+                    if authority.complete_blob_gc_for_generation(&digest, generation_id, claim.revision).await? {
+                        ArtifactBlobGcReport::increment(&mut report.deleted)?;
+                    } else {
+                        // Another worker completed the same claim (or a newer
+                        // claim now exists). Never complete by digest alone.
+                        ArtifactBlobGcReport::increment(&mut report.raced_candidates)?;
+                    }
+                }
+                ArtifactBlobGcClaimOutcome::Referenced { revoked } => {
+                    ArtifactBlobGcReport::increment(&mut report.referenced)?;
+                    if revoked {
+                        ArtifactBlobGcReport::increment(&mut report.revoked)?;
+                    }
+                }
+                ArtifactBlobGcClaimOutcome::GraceNotElapsed(_) => ArtifactBlobGcReport::increment(&mut report.pending_grace)?,
+                ArtifactBlobGcClaimOutcome::ClaimInProgress(_) => ArtifactBlobGcReport::increment(&mut report.claim_in_progress)?,
+            }
+        }
+        Ok(report)
     }
 
     fn stage_path(

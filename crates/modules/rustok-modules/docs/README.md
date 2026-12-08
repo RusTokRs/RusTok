@@ -210,19 +210,30 @@ verifies bytes and echoes the UUID in its report and health evidence. The
 local cache remains digest-addressed. The ordinary publication composition
 is not switched yet. Regression sources are authored but not executed.
 
-Unconditional digest deletion cannot revoke an in-flight storage request
-by expiring its lease. A stalled deleting candidate therefore remains
-claimed and blocks republishing; the former 300-second lease is now a
-warning threshold, not automatic takeover authority. This deliberately
-sacrifices automatic crash recovery until generation-conditioned physical
-delete is supported. Operators must drain/fence old workers and reconcile
-the physical object and durable claim offline before clearing a stalled
-claim. No new automatic claim-recovery API is introduced. Drain all old
-writers and collectors before migration: deleted legacy candidate revisions
-are not reconstructible. Other storage writers bypassing the publication
-reservation protocol and separate data-object GC are not fenced by this
-change. Regression tests are authored but not executed; PostgreSQL
-concurrency remains unverified.
+Unconditional legacy digest deletion cannot revoke an in-flight request by
+expiring its lease. A stalled legacy candidate remains claimed and blocks
+republishing; the 300-second lease is only an operator warning threshold.
+Drain/fence old workers and reconcile its physical object and durable claim
+offline before clearing it. Deleted legacy candidate revisions are not
+reconstructible.
+
+Migration 000235 adds the immutable optional generation UUID to the existing
+candidate ledger. Null is legacy, never inferred from revision history.
+The explicit owner-composed generation store exposes
+`reconcile_generation_blobs`: inventory comes from published generations and
+outstanding bound candidates, not object-store listings. A legacy marked
+candidate cannot transfer its grace period to a new generation. Under the
+same digest fence the collector rechecks admission references, persisted
+holds, publication reservations and grace, advances the claim revision, and
+retires the exact generation in the claim transaction before any external
+delete. A resumed worker must match the bound UUID and retired revision.
+Repeated deletes of that immutable key, including NotFound, are safe; only
+the exact binding/revision may complete. Old digest-only APIs cannot claim
+or complete a generation-bound candidate. No reserved orphan is authorized
+by this path. Production composition remains unchanged: drain old workers,
+migrate verified legacy bytes and coordinate publication/read/worker cutover.
+Provider and PostgreSQL concurrency verification, migration execution and
+regression execution remain pending.
 
 ### Durable CAS retention/collection admission
 
