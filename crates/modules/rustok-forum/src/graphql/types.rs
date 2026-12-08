@@ -29,6 +29,7 @@ pub struct GqlForumCategory {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumTopic {
     pub id: Uuid,
+    pub quote_revision_id: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -85,6 +86,7 @@ pub struct GqlForumTopicListItem {
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlForumReply {
     pub id: Uuid,
+    pub quote_revision_id: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,

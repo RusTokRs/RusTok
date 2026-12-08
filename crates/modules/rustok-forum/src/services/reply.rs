@@ -100,7 +100,12 @@ impl ReplyService {
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         let reply = self.find_reply(tenant_id, reply_id).await?;
         ensure_reply_readable(&reply, &security)?;
-        let bodies = self.load_bodies(tenant_id, reply_id).await?;
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let bodies = self.load_bodies(&txn, tenant_id, reply_id).await?;
+        let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
+            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &[reply_id],
+        ).await?;
+        txn.commit().await?;
         let solution_reply_id = self
             .load_solution_reply_id_for_topic(tenant_id, reply.topic_id)
             .await?;
@@ -111,6 +116,7 @@ impl ReplyService {
         to_reply_response(
             reply,
             bodies,
+            &quote_revision_ids,
             vote_summary,
             solution_reply_id,
             &locale,
@@ -220,7 +226,12 @@ impl ReplyService {
             .load_solution_reply_id_for_topic(tenant_id, topic_id)
             .await?;
         let reply_ids: Vec<Uuid> = replies.iter().map(|reply| reply.id).collect();
-        let bodies_map = self.load_bodies_map(tenant_id, &reply_ids).await?;
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let bodies_map = Self::load_bodies_map_in(&txn, tenant_id, &reply_ids).await?;
+        let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
+            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &reply_ids,
+        ).await?;
+        txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
             .reply_vote_summaries(tenant_id, &reply_ids, security.user_id)
@@ -233,6 +244,7 @@ impl ReplyService {
                 to_reply_response(
                     reply,
                     bodies_map.get(&reply_id).cloned().unwrap_or_default(),
+                    &quote_revision_ids,
                     vote_summaries.get(&reply_id).copied().unwrap_or_default(),
                     solution_reply_id,
                     &locale,
@@ -309,13 +321,14 @@ impl ReplyService {
 
     async fn load_bodies(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         reply_id: Uuid,
     ) -> ForumResult<Vec<forum_reply_body::Model>> {
         Ok(forum_reply_body::Entity::find()
             .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
             .filter(forum_reply_body::Column::ReplyId.eq(reply_id))
-            .all(&self.db)
+            .all(txn)
             .await?)
     }
 
@@ -410,13 +423,21 @@ impl ReplyService {
         tenant_id: Uuid,
         reply_ids: &[Uuid],
     ) -> ForumResult<HashMap<Uuid, Vec<forum_reply_body::Model>>> {
+        Self::load_bodies_map_in(&self.db, tenant_id, reply_ids).await
+    }
+
+    async fn load_bodies_map_in(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        reply_ids: &[Uuid],
+    ) -> ForumResult<HashMap<Uuid, Vec<forum_reply_body::Model>>> {
         if reply_ids.is_empty() {
             return Ok(HashMap::new());
         }
         let rows = forum_reply_body::Entity::find()
             .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
             .filter(forum_reply_body::Column::ReplyId.is_in(reply_ids.to_vec()))
-            .all(&self.db)
+            .all(conn)
             .await?;
         let mut map: HashMap<Uuid, Vec<forum_reply_body::Model>> = HashMap::new();
         for row in rows {
@@ -470,6 +491,7 @@ impl ReplyService {
 fn to_reply_response(
     reply: forum_reply::Model,
     bodies: Vec<forum_reply_body::Model>,
+    quote_revision_ids: &super::revision::LocalizedQuoteRevisionIds,
     vote_summary: VoteSummary,
     solution_reply_id: Option<Uuid>,
     locale: &str,
@@ -481,9 +503,13 @@ fn to_reply_response(
     let body = resolved
         .item
         .ok_or_else(|| ForumError::Validation("Forum reply body is unavailable".to_string()))?;
+    let quote_revision_id = quote_revision_ids
+        .get(&(reply.id, body.locale.clone()))
+        .map(ToString::to_string);
     let content = project_stored_discussion(&body.body)?;
 
     Ok(ReplyResponse {
+        quote_revision_id,
         id: reply.id,
         requested_locale: locale.to_string(),
         locale: locale.to_string(),

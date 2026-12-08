@@ -881,8 +881,14 @@ phrase alone is insufficient. Next restricts selection to the post body and
 cancels work on thread/locale replacement or source removal. Leptos cancels
 work when the reply view is disposed and deduplicates pinned links by exact
 revision, not just target ID. Text-only fallback does not reserve a relation.
-These checks compare content, not an atomic revision ID from the initial post
-read; a later revision with identical content can still be selected.
+The owner detail reads now return `quote_revision_id` as a decimal string
+from the same PostgreSQL repeatable-read or SQLite snapshot as the localized
+document. Reply pages load all current localized revision IDs in one scoped
+query. REST and GraphQL detail responses expose this field; the standalone
+storefront revision reads also use the captured owner response rather than a
+second database lookup. The storefront adapters/composers still require the
+atomic-field cutover before identical-body recapture is fully addressed.
+Publication and current-access verification remain separate and mandatory.
 
 SQLite rejects conflicting inserts into immutable quote history and the event
 journal even when recursive triggers are disabled. Mapping and admission

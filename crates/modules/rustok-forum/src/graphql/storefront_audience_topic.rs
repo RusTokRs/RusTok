@@ -7,7 +7,7 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::{
-    ForumContentTarget, ForumTopicReadOperation, ForumTopicReadTransport, RevisionService,
+    ForumTopicReadOperation, ForumTopicReadTransport, RevisionService,
     TopicResponse, topic_read_audience_port_context,
 };
 
@@ -67,19 +67,9 @@ impl ForumStorefrontAudienceTopicQuery {
         tenant_id: Option<Uuid>,
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (tenant_id, topic) =
+        let (_, topic) =
             load_storefront_audience_topic(ctx, id, tenant_id, locale.as_deref()).await?;
-        let Some(topic) = topic else {
-            return Ok(None);
-        };
-        let revision = RevisionService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .current_quote_revision(
-                tenant_id,
-                ForumContentTarget::topic(topic.id),
-                &topic.effective_locale,
-            )
-            .await?;
-        Ok(revision.map(|id| id.to_string()))
+        Ok(topic.and_then(|topic| topic.quote_revision_id))
     }
 }
 
@@ -145,6 +135,7 @@ fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {
 fn map_topic_response(topic: TopicResponse) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
+        quote_revision_id: topic.quote_revision_id,
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,

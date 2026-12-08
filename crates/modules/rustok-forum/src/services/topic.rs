@@ -280,6 +280,7 @@ struct TopicResponseParts {
     is_subscribed: bool,
     solution_reply_id: Option<Uuid>,
     is_deleted: bool,
+    quote_revision_ids: super::revision::LocalizedQuoteRevisionIds,
 }
 
 use chrono::Utc;
@@ -426,7 +427,12 @@ impl TopicService {
         let is_deleted = Self::is_topic_deleted(&self.db, tenant_id, topic_id)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))?;
-        let translations = self.load_translations(tenant_id, topic_id).await?;
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let translations = self.load_translations(&txn, tenant_id, topic_id).await?;
+        let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
+            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Topic, &[topic_id],
+        ).await?;
+        txn.commit().await?;
         let channel_slugs = self.load_channel_slugs(tenant_id, topic_id).await?;
         let metadata = self
             .resolve_topic_metadata(
@@ -462,6 +468,7 @@ impl TopicService {
                 is_subscribed,
                 solution_reply_id,
                 is_deleted,
+                quote_revision_ids,
             },
             &locale,
             fallback_locale.as_deref(),
@@ -754,13 +761,14 @@ impl TopicService {
 
     async fn load_translations(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         topic_id: Uuid,
     ) -> ForumResult<Vec<forum_topic_translation::Model>> {
         Ok(forum_topic_translation::Entity::find()
             .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
             .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
-            .all(&self.db)
+            .all(txn)
             .await?)
     }
 
@@ -1347,9 +1355,13 @@ fn to_topic_response(
     let body = resolved
         .item
         .ok_or_else(|| ForumError::Validation("Forum topic body is unavailable".to_string()))?;
+    let quote_revision_id = parts.quote_revision_ids
+        .get(&(topic.id, body.locale.clone()))
+        .map(ToString::to_string);
     let body = project_stored_discussion(&body.body)?;
 
     Ok(TopicResponse {
+        quote_revision_id,
         id: topic.id,
         requested_locale: locale.to_string(),
         locale: locale.to_string(),

@@ -85,7 +85,7 @@ for (const gate of [
   "forum_channel_enabled(",
   ".with_taxonomy_port(forum_taxonomy_port(",
   "security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions)",
-  ".current_quote_revision(",
+  "reply.quote_revision_id",
   "&reply.effective_locale",
 ]) {
   requireContains(nativeQuote, gate, `Native quote revision must preserve ${gate}`);

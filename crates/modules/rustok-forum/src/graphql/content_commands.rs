@@ -308,6 +308,7 @@ async fn load_author_profile(
 fn map_topic(topic: TopicResponse, author_profile: Option<GqlProfileSummary>) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
+        quote_revision_id: topic.quote_revision_id,
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,
@@ -339,6 +340,7 @@ fn map_topic(topic: TopicResponse, author_profile: Option<GqlProfileSummary>) ->
 fn map_reply(reply: ReplyResponse, author_profile: Option<GqlProfileSummary>) -> GqlForumReply {
     GqlForumReply {
         id: reply.id,
+        quote_revision_id: reply.quote_revision_id,
         requested_locale: reply.requested_locale,
         locale: reply.locale,
         effective_locale: reply.effective_locale,

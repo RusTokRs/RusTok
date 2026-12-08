@@ -759,6 +759,7 @@ impl ForumContentMutation {
 
         Ok(GqlForumReply {
             id: reply.id,
+            quote_revision_id: reply.quote_revision_id,
             requested_locale: reply.requested_locale,
             locale: reply.locale,
             effective_locale: reply.effective_locale,
@@ -1334,6 +1335,7 @@ fn map_topic(
 ) -> GqlForumTopic {
     GqlForumTopic {
         id: topic.id,
+        quote_revision_id: topic.quote_revision_id,
         requested_locale: topic.requested_locale,
         locale: topic.locale,
         effective_locale: topic.effective_locale,

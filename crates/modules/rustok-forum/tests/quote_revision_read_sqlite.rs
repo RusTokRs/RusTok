@@ -11,6 +11,12 @@ use uuid::Uuid;
 fn quote_revision_fields_are_distinct_from_content_version_fields() {
     let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription).finish();
     let sdl = schema.sdl();
+    assert!(sdl.contains("type GqlForumTopic {"));
+    assert!(sdl.contains("type GqlForumReply {"));
+    for kind in ["type GqlForumTopic {", "type GqlForumReply {"] {
+        let fields = sdl.split(kind).nth(1).unwrap().split('}').next().unwrap();
+        assert!(fields.contains("quoteRevisionId: String"), "{kind} must expose an exact decimal revision");
+    }
     for field in [
         "forumStorefrontTopicQuoteRevision(",
         "forumStorefrontReplyQuoteRevision(",

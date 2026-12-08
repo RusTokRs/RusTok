@@ -163,6 +163,10 @@ fn default_per_page() -> u64 {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ReplyResponse {
     pub id: Uuid,
+    /// Exact relation revision from the same database snapshot as the localized body.
+    /// Decimal string preserves the full identifier on JavaScript transports.
+    /// This is not publication proof or an authorization grant.
+    pub quote_revision_id: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -210,6 +214,7 @@ mod tests {
         let document = RichTextDocument::single_paragraph(content);
         ReplyResponse {
             id: Uuid::new_v4(),
+            quote_revision_id: None,
             requested_locale: "en".into(),
             locale: "en".into(),
             effective_locale: "en".into(),

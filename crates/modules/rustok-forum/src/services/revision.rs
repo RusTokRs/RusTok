@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -15,6 +18,57 @@ use crate::mentions::{ForumContentTarget, ForumContentTargetKind};
 use crate::services::rbac::enforce_history_scope;
 
 const MAX_REVISION_PAGE_SIZE: u64 = 100;
+
+pub(super) type LocalizedQuoteRevisionIds = HashMap<(Uuid, String), i64>;
+
+/// Read localized content and its relation revision within one database snapshot.
+/// Do not extend this transaction to host ports or unrelated projections.
+pub(super) async fn begin_localized_quote_read(
+    db: &DatabaseConnection,
+) -> ForumResult<DatabaseTransaction> {
+    match db.get_database_backend() {
+        DatabaseBackend::Postgres => Ok(db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+            .await?),
+        DatabaseBackend::Sqlite => Ok(db.begin().await?),
+        backend => Err(ForumError::Validation(format!(
+            "Forum localized quote reads do not support database backend {backend:?}"
+        ))),
+    }
+}
+
+/// One bounded query per detail/page, not one query per post. Content-capture
+/// and relation materialization commit together under the same owner scope.
+/// The ID identifies the displayed relation revision; it is not publication
+/// proof or an authorization grant. The exact quote resolver checks both.
+pub(super) async fn localized_quote_revision_ids_in(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    kind: ForumContentTargetKind,
+    target_ids: &[Uuid],
+) -> ForumResult<LocalizedQuoteRevisionIds> {
+    if target_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let kind = match kind {
+        ForumContentTargetKind::Topic => "topic",
+        ForumContentTargetKind::Reply => "reply",
+    };
+    let rows = forum_relation_revision::Entity::find()
+        .select_only()
+        .column(forum_relation_revision::Column::TargetId)
+        .column(forum_relation_revision::Column::Locale)
+        .column_as(forum_relation_revision::Column::RevisionId.max(), "quote_revision_id")
+        .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
+        .filter(forum_relation_revision::Column::TargetKind.eq(kind))
+        .filter(forum_relation_revision::Column::TargetId.is_in(target_ids.to_vec()))
+        .group_by(forum_relation_revision::Column::TargetId)
+        .group_by(forum_relation_revision::Column::Locale)
+        .into_tuple::<(Uuid, String, i64)>()
+        .all(txn)
+        .await?;
+    Ok(rows.into_iter().map(|(id, locale, revision)| ((id, locale), revision)).collect())
+}
 
 pub struct RevisionService {
     db: DatabaseConnection,

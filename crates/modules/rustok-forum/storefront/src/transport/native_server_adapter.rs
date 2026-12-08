@@ -1765,8 +1765,8 @@ async fn storefront_reply_quote_revision_native(
         use rustok_core::security_context_from_access_token;
         use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
-            ForumContentTarget, ForumReplyAudienceReadService, ForumReplyReadOperation,
-            ForumReplyReadTransport, ReplyStatus, RevisionService, SharedForumAudienceFactsPort,
+            ForumReplyAudienceReadService, ForumReplyReadOperation,
+            ForumReplyReadTransport, ReplyStatus, SharedForumAudienceFactsPort,
             reply_read_audience_port_context,
         };
 
@@ -1854,18 +1854,7 @@ async fn storefront_reply_quote_revision_native(
                 .await
                 .map_err(server_error)?
         };
-        let Some(reply) = reply else {
-            return Ok(None);
-        };
-        let revision = RevisionService::new(db)
-            .current_quote_revision(
-                tenant.id,
-                ForumContentTarget::reply(reply.id),
-                &reply.effective_locale,
-            )
-            .await
-            .map_err(server_error)?;
-        Ok(revision.map(|id| id.to_string()))
+        Ok(reply.and_then(|reply| reply.quote_revision_id))
     }
     #[cfg(not(feature = "ssr"))]
     {

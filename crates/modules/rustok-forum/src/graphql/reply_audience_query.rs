@@ -11,7 +11,7 @@ use std::time::Instant;
 use uuid::Uuid;
 
 use crate::{
-    ForumContentTarget, ForumReplyReadOperation, ForumReplyReadTransport, ReplyResponse,
+    ForumReplyReadOperation, ForumReplyReadTransport, ReplyResponse,
     ReplyStatus, RevisionService, reply_read_audience_port_context,
 };
 
@@ -224,19 +224,9 @@ impl ForumReplyAudienceQuery {
         tenant_id: Option<Uuid>,
         locale: Option<String>,
     ) -> Result<Option<String>> {
-        let (tenant_id, reply) =
+        let (_, reply) =
             load_visible_storefront_reply(ctx, id, tenant_id, locale.as_deref()).await?;
-        let Some(reply) = reply else {
-            return Ok(None);
-        };
-        let revision = RevisionService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .current_quote_revision(
-                tenant_id,
-                ForumContentTarget::reply(reply.id),
-                &reply.effective_locale,
-            )
-            .await?;
-        Ok(revision.map(|id| id.to_string()))
+        Ok(reply.and_then(|reply| reply.quote_revision_id))
     }
 }
 
@@ -306,6 +296,7 @@ fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {
 fn map_reply_response(reply: ReplyResponse) -> GqlForumReply {
     GqlForumReply {
         id: reply.id,
+        quote_revision_id: reply.quote_revision_id,
         requested_locale: reply.requested_locale,
         locale: reply.locale,
         effective_locale: reply.effective_locale,
