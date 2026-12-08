@@ -55,6 +55,7 @@ const MENU_NAME_FIELD_KEY: &str = "menu_name";
 const ITEM_TITLE_FIELD_PREFIX: &str = "item:";
 const ITEM_TITLE_FIELD_SUFFIX: &str = ":title";
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
+const JOURNAL_CURSOR_PREFIX: &str = "navigation-1:";
 
 fn owner_slug_or_invariant() -> Result<OwnerSlug, PortError> {
     OwnerSlug::new(TRANSLATION_OWNER_SLUG).map_err(|error| {
@@ -242,18 +243,13 @@ impl NavigationMenuTranslationTargetProvider {
         TranslationChangeEntity::find()
             .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
             .filter(TranslationChangeColumn::ResourceKind.eq(TRANSLATION_RESOURCE_KIND))
-            .order_by_desc(TranslationChangeColumn::Id)
+            .filter(TranslationChangeColumn::Position.is_not_null())
+            .order_by_desc(TranslationChangeColumn::Position)
             .one(self.service.database())
             .await
             .map_err(navigation_database_error_to_port_error)?
-            .map(|change| {
-                OpaqueCursor::new(change.id.to_string()).map_err(|error| {
-                    PortError::invariant_violation(
-                        "navigation.translation_change_cursor_invalid",
-                        error.to_string(),
-                    )
-                })
-            })
+            .as_ref()
+            .map(change_cursor)
             .transpose()
     }
 
@@ -623,32 +619,19 @@ impl TranslationTargetProvider for NavigationMenuTranslationTargetProvider {
         let after = request
             .after
             .as_ref()
-            .map(|cursor| {
-                Uuid::parse_str(cursor.as_str()).map_err(|_| {
-                    PortError::validation(
-                        "navigation.translation_change_cursor_invalid",
-                        "Navigation translation change cursor must be a change UUID",
-                    )
-                })
-            })
-            .transpose()?;
-        let mut query = TranslationChangeEntity::find()
+            .map(parse_change_cursor)
+            .transpose()?
+            .unwrap_or(0);
+        let rows = TranslationChangeEntity::find()
             .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
             .filter(TranslationChangeColumn::ResourceKind.eq(TRANSLATION_RESOURCE_KIND))
-            .order_by_asc(TranslationChangeColumn::Id);
-        if let Some(after) = after {
-            query = query.filter(TranslationChangeColumn::Id.gt(after));
-        }
-        let rows = query
+            .filter(TranslationChangeColumn::Position.gt(after))
+            .order_by_asc(TranslationChangeColumn::Position)
             .limit(u64::from(request.limit))
             .all(self.service.database())
             .await
             .map_err(navigation_database_error_to_port_error)?;
-        let next_cursor = rows.last().map(|change| {
-            // INVARIANT: UUID string representation is non-empty printable ASCII and satisfies the opaque cursor contract.
-            OpaqueCursor::new(change.id.to_string())
-                .expect("Navigation change UUID must satisfy the opaque cursor contract")
-        });
+        let next_cursor = rows.last().map(change_cursor).transpose()?;
         let changes = rows
             .into_iter()
             .map(change_from_model)
@@ -1007,6 +990,36 @@ fn parse_menu_item_title_field_key(key: &str) -> Result<Uuid, PortError> {
         ));
     }
     Ok(id)
+}
+
+fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<i64, PortError> {
+    let value = cursor.as_str();
+    // A legacy UUID checkpoint could have skipped a later commit.
+    if Uuid::parse_str(value).is_ok() {
+        return Ok(0);
+    }
+    value
+        .strip_prefix(JOURNAL_CURSOR_PREFIX)
+        .and_then(|position| position.parse::<i64>().ok())
+        .filter(|&position| position > 0)
+        .ok_or_else(|| {
+            PortError::validation(
+                "navigation.translation_change_cursor_invalid",
+                "invalid Navigation translation journal position",
+            )
+        })
+}
+
+fn change_cursor(change: &TranslationChangeModel) -> Result<OpaqueCursor, PortError> {
+    let position = change.position.ok_or_else(|| {
+        PortError::invariant_violation(
+            "navigation.translation_change_position_missing",
+            "committed Navigation change has no journal position",
+        )
+    })?;
+    OpaqueCursor::new(format!("{JOURNAL_CURSOR_PREFIX}{position}")).map_err(|error| {
+        PortError::invariant_violation("navigation.translation_change_cursor_invalid", error.to_string())
+    })
 }
 
 fn change_from_model(change: TranslationChangeModel) -> Result<TranslationTargetChange, PortError> {

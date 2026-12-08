@@ -3,6 +3,15 @@
 `rustok-pages` is the domain module for Pages metadata, current Fly documents,
 channel visibility and deterministic published artifacts.
 
+## Translation change ordering
+
+The Pages translation journal uses tenant-local commit positions for both
+inventory and coverage. PostgreSQL assigns them at commit and SQLite
+serializes writers. The migration backfills retained history. A legacy UUID
+checkpoint replays that history instead of resuming from a potentially
+skipped commit. Apply `m20261208_000239_order_pages_translation_changes` and
+drain old inventory readers before persisting versioned checkpoints.
+
 ## Purpose
 
 - publish the canonical Pages runtime contract;

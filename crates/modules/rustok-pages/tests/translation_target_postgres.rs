@@ -8,10 +8,13 @@ use rustok_pages::{
     PagesModule,
 };
 use rustok_translation_targets::{
-    ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
+    OpaqueCursor, ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
 };
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
 
@@ -74,6 +77,81 @@ async fn pages_translation_target_concurrent_metadata_and_cursor_recovery_postgr
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_PAGES_TRANSLATION_TEST_POSTGRES_URL"]
+async fn pages_translation_cursor_follows_commit_order() -> TestResult<()> {
+    let database = TestDatabase::setup().await?;
+    let result = run_commit_order_contract(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let early_resource = Uuid::new_v4();
+    let late_resource = Uuid::new_v4();
+    let insert = |id: Uuid, resource_id: Uuid| {
+        Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO pages_translation_changes
+             (id, tenant_id, resource_kind, resource_id, resource_revision, operation, lifecycle)
+             VALUES ($1, $2, 'page_metadata', $3, 1, 'upsert', 'active')",
+            [id.into(), tenant_id.into(), resource_id.into()],
+        )
+    };
+    let slow_connection = database.connection().await?;
+    let fast_connection = database.connection().await?;
+    let observer = database.connection().await?;
+    let provider = provider(observer.clone());
+    let slow = slow_connection.begin().await?;
+    slow.execute_raw(insert(Uuid::from_u128(1), late_resource)).await?;
+    let fast = fast_connection.begin().await?;
+    let old_checkpoint = Uuid::from_u128(u128::MAX - 1);
+    fast.execute_raw(insert(old_checkpoint, early_resource)).await?;
+    tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+    let first = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-first"),
+            TranslationTargetChangesRequest { after: None, limit: 1 },
+        )
+        .await?;
+    assert_eq!(first.changes.len(), 1);
+    assert_eq!(
+        first.changes[0].identity.resource_id.as_str(),
+        early_resource.to_string().as_str()
+    );
+    assert!(first.next_cursor.is_some());
+    slow.commit().await?;
+    let second = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-second"),
+            TranslationTargetChangesRequest { after: first.next_cursor, limit: 1 },
+        )
+        .await?;
+    assert_eq!(second.changes.len(), 1);
+    assert_eq!(
+        second.changes[0].identity.resource_id.as_str(),
+        late_resource.to_string().as_str()
+    );
+    let legacy = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-legacy-replay"),
+            TranslationTargetChangesRequest {
+                after: Some(OpaqueCursor::new(old_checkpoint.to_string())?),
+                limit: 10,
+            },
+        )
+        .await?;
+    assert_eq!(legacy.changes.len(), 2);
+    assert_eq!(legacy.next_cursor, second.next_cursor);
+    observer.close().await?;
+    slow_connection.close().await?;
+    fast_connection.close().await?;
+    Ok(())
 }
 
 async fn run_contract(database: &TestDatabase) -> TestResult<()> {

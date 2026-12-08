@@ -49,6 +49,7 @@ const OPERATION_APPLY_PATCH: &str = "translation_target_apply_patch";
 const REQUIRED_FIELD_COUNT: u64 = 2;
 const OPTIONAL_FIELD_COUNT: u64 = 2;
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
+const JOURNAL_CURSOR_PREFIX: &str = "pages-1:";
 
 fn owner_slug_or_invariant() -> Result<OwnerSlug, PortError> {
     OwnerSlug::new(TRANSLATION_OWNER_SLUG).map_err(|error| {
@@ -181,18 +182,13 @@ impl PagesMetadataTranslationTargetProvider {
         TranslationChangeEntity::find()
             .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
             .filter(TranslationChangeColumn::ResourceKind.eq(TRANSLATION_RESOURCE_KIND))
-            .order_by_desc(TranslationChangeColumn::Id)
+            .filter(TranslationChangeColumn::Position.is_not_null())
+            .order_by_desc(TranslationChangeColumn::Position)
             .one(self.service.database())
             .await
             .map_err(pages_database_error_to_port_error)?
-            .map(|change| {
-                OpaqueCursor::new(change.id.to_string()).map_err(|error| {
-                    PortError::invariant_violation(
-                        "pages.translation_change_cursor_invalid",
-                        error.to_string(),
-                    )
-                })
-            })
+            .as_ref()
+            .map(change_cursor)
             .transpose()
     }
 
@@ -561,30 +557,19 @@ impl TranslationTargetProvider for PagesMetadataTranslationTargetProvider {
         let after = request
             .after
             .as_ref()
-            .map(|cursor| {
-                Uuid::parse_str(cursor.as_str()).map_err(|_| {
-                    PortError::validation(
-                        "pages.translation_change_cursor_invalid",
-                        "Page metadata translation cursor must be a change UUID",
-                    )
-                })
-            })
-            .transpose()?;
-        let mut query = TranslationChangeEntity::find()
+            .map(parse_change_cursor)
+            .transpose()?
+            .unwrap_or(0);
+        let rows = TranslationChangeEntity::find()
             .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
             .filter(TranslationChangeColumn::ResourceKind.eq(TRANSLATION_RESOURCE_KIND))
-            .order_by_asc(TranslationChangeColumn::Id);
-        if let Some(after) = after {
-            query = query.filter(TranslationChangeColumn::Id.gt(after));
-        }
-        let rows = query
+            .filter(TranslationChangeColumn::Position.gt(after))
+            .order_by_asc(TranslationChangeColumn::Position)
             .limit(u64::from(request.limit))
             .all(self.service.database())
             .await
             .map_err(pages_database_error_to_port_error)?;
-        let next_cursor = rows
-            .last()
-            .and_then(|change| OpaqueCursor::new(change.id.to_string()).ok());
+        let next_cursor = rows.last().map(change_cursor).transpose()?;
         let changes = rows
             .into_iter()
             .map(change_from_model)
@@ -821,6 +806,36 @@ fn merged_target(
         slug,
         meta_title,
         meta_description,
+    })
+}
+
+fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<i64, PortError> {
+    let value = cursor.as_str();
+    // A legacy UUID checkpoint could have skipped a later commit.
+    if Uuid::parse_str(value).is_ok() {
+        return Ok(0);
+    }
+    value
+        .strip_prefix(JOURNAL_CURSOR_PREFIX)
+        .and_then(|position| position.parse::<i64>().ok())
+        .filter(|&position| position > 0)
+        .ok_or_else(|| {
+            PortError::validation(
+                "pages.translation_change_cursor_invalid",
+                "invalid Pages translation journal position",
+            )
+        })
+}
+
+fn change_cursor(change: &TranslationChangeModel) -> Result<OpaqueCursor, PortError> {
+    let position = change.position.ok_or_else(|| {
+        PortError::invariant_violation(
+            "pages.translation_change_position_missing",
+            "committed Pages change has no journal position",
+        )
+    })?;
+    OpaqueCursor::new(format!("{JOURNAL_CURSOR_PREFIX}{position}")).map_err(|error| {
+        PortError::invariant_violation("pages.translation_change_cursor_invalid", error.to_string())
     })
 }
 

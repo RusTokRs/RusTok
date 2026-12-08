@@ -56,9 +56,16 @@ async fn translation_target_schema_supports_up_down_up() {
     install_receipt_schema(&manager).await;
     assert!(!manager.has_table("sys_events").await.unwrap());
     let mut migrations = NavigationModule.migrations();
-    let translation_target_migration = migrations
-        .pop()
+    let ordering_index = migrations
+        .iter()
+        .position(|migration| migration.name() == "m20261208_000001_order_navigation_translation_changes")
+        .expect("Navigation translation journal ordering migration should be registered");
+    let ordering_migration = migrations.remove(ordering_index);
+    let translation_target_index = migrations
+        .iter()
+        .position(|migration| migration.name() == "m20260803_000017_add_translation_target_support")
         .expect("Navigation translation target migration should be registered");
+    let translation_target_migration = migrations.remove(translation_target_index);
     for migration in migrations {
         migration
             .up(&manager)
@@ -77,6 +84,18 @@ async fn translation_target_schema_supports_up_down_up() {
         .up(&manager)
         .await
         .expect("Navigation translation target migration should reapply");
+    ordering_migration
+        .up(&manager)
+        .await
+        .expect("Navigation translation journal ordering migration should apply");
+    ordering_migration
+        .down(&manager)
+        .await
+        .expect("Navigation translation journal ordering migration should roll back");
+    ordering_migration
+        .up(&manager)
+        .await
+        .expect("Navigation translation journal ordering migration should reapply");
 
     let service = MenuService::new(database);
     service

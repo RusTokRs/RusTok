@@ -1,6 +1,6 @@
 use chrono::Utc;
 use rustok_core::generate_id;
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, Set};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, NotSet, Set};
 use uuid::Uuid;
 
 use crate::{
@@ -31,6 +31,7 @@ pub(crate) async fn record_translation_change_in_tx(
         operation: Set(evidence.operation.to_string()),
         lifecycle: Set(evidence.lifecycle.to_string()),
         created_at: Set(Utc::now().fixed_offset()),
+        position: NotSet,
     }
     .insert(transaction)
     .await?;

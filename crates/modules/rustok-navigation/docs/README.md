@@ -1,5 +1,14 @@
 # Navigation Module
 
+## Translation change ordering
+
+The Navigation translation journal uses tenant-local commit positions for both
+inventory and coverage. PostgreSQL assigns them at commit and SQLite
+serializes writers. The migration backfills retained history. A legacy UUID
+checkpoint replays that history instead of resuming from a potentially
+skipped commit. Apply `m20261208_000001_order_navigation_translation_changes` and
+drain old inventory readers before persisting versioned checkpoints.
+
 ## Purpose
 
 Provide one owner for storefront navigation independent of page and commerce content owners.

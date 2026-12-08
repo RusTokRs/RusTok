@@ -47,6 +47,11 @@ async fn translation_target_schema_supports_up_down_up() {
         .await
         .expect("outbox migration should apply");
     let mut migrations = PagesModule.migrations();
+    let ordering_index = migrations
+        .iter()
+        .position(|migration| migration.name() == "m20261208_000239_order_pages_translation_changes")
+        .expect("Pages translation journal ordering migration should be registered");
+    let ordering_migration = migrations.remove(ordering_index);
     let translation_target_index = migrations
         .iter()
         .position(|migration| migration.name() == TRANSLATION_TARGET_MIGRATION)
@@ -76,6 +81,18 @@ async fn translation_target_schema_supports_up_down_up() {
         .up(&manager)
         .await
         .expect("Pages translation target migration should reapply");
+    ordering_migration
+        .up(&manager)
+        .await
+        .expect("Pages translation journal ordering migration should apply");
+    ordering_migration
+        .down(&manager)
+        .await
+        .expect("Pages translation journal ordering migration should roll back");
+    ordering_migration
+        .up(&manager)
+        .await
+        .expect("Pages translation journal ordering migration should reapply");
 
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.clone())));
     let service = PageService::new(database, event_bus);
