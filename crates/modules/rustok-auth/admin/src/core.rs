@@ -421,6 +421,28 @@ pub(crate) fn prepare_password_reset_link(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CredentialFormFailure {
+    Rejected,
+    RateLimited,
+    Unconfirmed,
+}
+
+pub(crate) fn credential_form_failure(
+    error: rustok_auth_ui::model::AuthError,
+) -> CredentialFormFailure {
+    use rustok_auth_ui::model::AuthError;
+
+    match error {
+        AuthError::Http(429) => CredentialFormFailure::RateLimited,
+        AuthError::Network | AuthError::Http(408 | 499) => CredentialFormFailure::Unconfirmed,
+        AuthError::InvalidCredentials | AuthError::Unauthorized | AuthError::Http(400..=499) => {
+            CredentialFormFailure::Rejected
+        }
+        _ => CredentialFormFailure::Unconfirmed,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConfirmationFailure {
     UnusableToken,
     RejectedInput,
@@ -1364,6 +1386,27 @@ mod tests {
         let res = filter_oauth_apps(&list, &filters, None);
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].app.name, "Third Party ERP");
+    }
+
+    #[test]
+    fn credential_form_failure_preserves_quota_denial_and_unknown_outcomes() {
+        use super::{CredentialFormFailure, credential_form_failure};
+        use rustok_auth_ui::model::AuthError;
+
+        for (error, outcome) in [
+            (
+                AuthError::InvalidCredentials,
+                CredentialFormFailure::Rejected,
+            ),
+            (AuthError::Http(422), CredentialFormFailure::Rejected),
+            (AuthError::Http(429), CredentialFormFailure::RateLimited),
+            (AuthError::Http(408), CredentialFormFailure::Unconfirmed),
+            (AuthError::Http(499), CredentialFormFailure::Unconfirmed),
+            (AuthError::Http(503), CredentialFormFailure::Unconfirmed),
+            (AuthError::Network, CredentialFormFailure::Unconfirmed),
+        ] {
+            assert_eq!(credential_form_failure(error), outcome);
+        }
     }
 
     #[test]

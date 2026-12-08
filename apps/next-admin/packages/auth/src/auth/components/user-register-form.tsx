@@ -40,10 +40,14 @@ export default function UserRegisterForm() {
       );
       return;
     }
+    setPassword('');
     submitting.current = false;
     setIsLoading(false);
     toast.error(
-      t(outcome.kind === 'rejected' ? 'errorFailed' : 'sessionUnavailable')
+      t(
+        outcome.kind === 'rejected' ? 'errorFailed' :
+        outcome.kind === 'rate-limited' ? 'credentialRateLimited' : 'sessionUnavailable'
+      )
     );
   };
 

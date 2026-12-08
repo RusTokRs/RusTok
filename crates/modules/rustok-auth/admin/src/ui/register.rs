@@ -5,7 +5,9 @@ use rustok_auth_ui::ui::leptos::hooks::use_auth;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
-use crate::core::{AuthFormInputError, prepare_register_request};
+use crate::core::{
+    AuthFormInputError, CredentialFormFailure, credential_form_failure, prepare_register_request,
+};
 use crate::i18n::t;
 use crate::ui::components::{Button, Input};
 
@@ -36,6 +38,12 @@ where
     ));
 
     let on_submit = Callback::new(move |_| {
+        if form_state
+            .try_get_untracked()
+            .is_none_or(|state| state.is_submitting)
+        {
+            return;
+        }
         let request =
             match prepare_register_request(tenant.get(), email.get(), password.get(), name.get()) {
                 Ok(request) => request,
@@ -50,35 +58,53 @@ where
         set_form_state.set(FormState::submitting());
 
         spawn_local(async move {
-            let verification_email = request.email.clone();
-            let verification_tenant = request.tenant.clone();
-            match auth
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            let result = auth
                 .sign_up(
                     request.email,
                     request.password,
                     request.name,
                     request.tenant,
                 )
-                .await
-            {
+                .await;
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            set_password.set(String::new());
+            match result {
                 Ok(()) => {
-                    set_form_state.set(FormState::idle());
                     let verification_required = auth
                         .user()
                         .get_untracked()
                         .is_some_and(|user| user.email_verification_required);
-                    if verification_required {
-                        let mut query_values = std::collections::BTreeMap::new();
-                        query_values.insert("tenant", verification_tenant);
-                        query_values.insert("email", verification_email);
-                        let query = serde_urlencoded::to_string(query_values).unwrap_or_default();
-                        navigate(&format!("/verify-email?{query}"), Default::default());
+                    set_form_state.set(FormState::idle());
+                    // The verification page reads the confirmed provider projection.
+                    // Do not put the submitted mailbox in a browser URL.
+                    let destination = if verification_required {
+                        "/verify-email"
                     } else {
-                        navigate("/dashboard", Default::default());
-                    }
+                        "/dashboard"
+                    };
+                    navigate(destination, Default::default());
                 }
-                Err(e) => {
-                    set_form_state.set(FormState::with_form_error(format!("{}", e)));
+                Err(error) => {
+                    let (key, fallback) = match credential_form_failure(error) {
+                        CredentialFormFailure::Rejected => (
+                            "register.errorFailed",
+                            "Registration could not be completed. If you already have an account, sign in; otherwise try again.",
+                        ),
+                        CredentialFormFailure::RateLimited => (
+                            "register.credentialRateLimited",
+                            "Too many attempts. Wait before trying again.",
+                        ),
+                        CredentialFormFailure::Unconfirmed => (
+                            "register.sessionUnavailable",
+                            "Registration could not be confirmed. Try signing in before registering again.",
+                        ),
+                    };
+                    set_form_state.set(FormState::with_form_error(t_local(key, fallback)));
                 }
             }
         });
@@ -116,41 +142,43 @@ where
                         {language_toggle()}
                     </div>
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
-                    <Input
-                        value=tenant
-                        set_value=set_tenant
-                        placeholder="demo"
-                        label=t_local("register.tenantLabel", "Tenant Slug")
-                    />
-                    <Input
-                        value=email
-                        set_value=set_email
-                        placeholder="admin@rustok.io"
-                        label=t_local("register.emailLabel", "Work email")
-                    />
-                    <Input
-                        value=name
-                        set_value=set_name
-                        placeholder="Alex Morgan"
-                        label=t_local("register.nameLabel", "Full name")
-                    />
-                    <Input
-                        value=password
-                        set_value=set_password
-                        placeholder="••••••••"
-                        type_="password"
-                        label=t_local("register.passwordLabel", "Password")
-                    />
-                    <p class="text-sm text-muted-foreground">
-                        {t_local("register.passwordHint", "Use 10+ characters with upper/lowercase, numbers, and symbols.")}
-                    </p>
-                    <Button on_click=on_submit class="w-full">
-                        {t_local("register.submit", "Create account")}
-                    </Button>
+                    <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
+                        <Input
+                            value=tenant
+                            set_value=set_tenant
+                            placeholder="demo"
+                            label=t_local("register.tenantLabel", "Tenant Slug")
+                        />
+                        <Input
+                            value=email
+                            set_value=set_email
+                            placeholder="admin@rustok.io"
+                            label=t_local("register.emailLabel", "Work email")
+                        />
+                        <Input
+                            value=name
+                            set_value=set_name
+                            placeholder="Alex Morgan"
+                            label=t_local("register.nameLabel", "Full name")
+                        />
+                        <Input
+                            value=password
+                            set_value=set_password
+                            placeholder="••••••••"
+                            type_="password"
+                            label=t_local("register.passwordLabel", "Password")
+                        />
+                        <p class="text-sm text-muted-foreground">
+                            {t_local("register.passwordHint", "Use 10+ characters with upper/lowercase, numbers, and symbols.")}
+                        </p>
+                        <Button on_click=on_submit disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
+                            {t_local("register.submit", "Create account")}
+                        </Button>
+                    </fieldset>
                     <div class="flex justify-between gap-3 text-sm">
                         <a class="text-primary hover:underline underline-offset-4" href="/login">
                             {t_local("register.loginLink", "Back to sign in")}

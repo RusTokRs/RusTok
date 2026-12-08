@@ -85,7 +85,13 @@ test('an older same-account session or incomplete projection does not confirm a 
 
 test('explicit auth errors and unconfirmed responses do not adopt an existing session', async () => {
   for (const [receipt, kind] of [
-    [{ ...ok, error: 'CredentialsSignin' }, 'rejected'],
+    [{ ...ok, error: 'CredentialsSignin', code: 'credentials' }, 'rejected'],
+    [{ ...ok, error: 'CredentialsSignin', code: 'rate_limited' }, 'rate-limited'],
+    [{ ...ok, error: 'CredentialsSignin', code: 'session_unconfirmed' }, 'unconfirmed'],
+    [{ ...ok, error: 'CredentialsSignin' }, 'unconfirmed'],
+    [{ ...ok, error: 'Configuration' }, 'unconfirmed'],
+    [{ ...ok, status: 503, error: 'CredentialsSignin', code: 'credentials' }, 'unconfirmed'],
+    [{ ...ok, code: 'session_unconfirmed' }, 'unconfirmed'],
     [{ ...ok, status: 202 }, 'unconfirmed'],
     [{ ...ok, url: null }, 'unconfirmed'],
     [undefined, 'unconfirmed']

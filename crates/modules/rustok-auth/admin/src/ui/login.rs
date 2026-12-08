@@ -6,7 +6,9 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Button, Input};
 
-use crate::core::{AuthFormInputError, prepare_login_request};
+use crate::core::{
+    AuthFormInputError, CredentialFormFailure, credential_form_failure, prepare_login_request,
+};
 use crate::i18n::t;
 
 #[component]
@@ -33,6 +35,12 @@ where
         StoredValue::new(t_local("auth.errorRequired", "Please fill in all fields"));
 
     let on_submit = Callback::new(move |_| {
+        if form_state
+            .try_get_untracked()
+            .is_none_or(|state| state.is_submitting)
+        {
+            return;
+        }
         let request = match prepare_login_request(tenant.get(), email.get(), password.get()) {
             Ok(request) => request,
             Err(AuthFormInputError::MissingRequiredFields) => {
@@ -46,16 +54,48 @@ where
         set_form_state.set(FormState::submitting());
 
         spawn_local(async move {
-            match auth
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            let result = auth
                 .sign_in(request.email, request.password, request.tenant)
-                .await
-            {
+                .await;
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            set_password.set(String::new());
+            match result {
                 Ok(()) => {
+                    let verification_required = auth
+                        .user()
+                        .get_untracked()
+                        .is_some_and(|user| user.email_verification_required);
                     set_form_state.set(FormState::idle());
-                    navigate("/dashboard", Default::default());
+                    // The verification page reads the confirmed provider projection.
+                    // Do not put the submitted mailbox in a browser URL.
+                    let destination = if verification_required {
+                        "/verify-email"
+                    } else {
+                        "/dashboard"
+                    };
+                    navigate(destination, Default::default());
                 }
-                Err(e) => {
-                    set_form_state.set(FormState::with_form_error(format!("{}", e)));
+                Err(error) => {
+                    let (key, fallback) = match credential_form_failure(error) {
+                        CredentialFormFailure::Rejected => (
+                            "auth.errorSignInFailed",
+                            "Sign-in failed. Check your email, password and workspace, or verify your email.",
+                        ),
+                        CredentialFormFailure::RateLimited => (
+                            "auth.credentialRateLimited",
+                            "Too many attempts. Wait before trying again.",
+                        ),
+                        CredentialFormFailure::Unconfirmed => (
+                            "auth.sessionUnavailable",
+                            "Sign-in could not be confirmed. Check whether you are signed in before trying again.",
+                        ),
+                    };
+                    set_form_state.set(FormState::with_form_error(t_local(key, fallback)));
                 }
             }
         });
@@ -115,31 +155,33 @@ where
                         on_submit.run(());
                     }>
                         <Show when=move || form_state.get().form_error.is_some()>
-                            <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                            <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                                 {move || form_state.get().form_error.unwrap_or_default()}
                             </div>
                         </Show>
-                        <label for="signin-tenant">{t_local("auth.tenantLabel", "Tenant Slug")}</label>
-                        <Input id="signin-tenant" name="tenant" required=true render_value=true
-                            value=tenant
-                            set_value=set_tenant
-                            placeholder="demo"
-                        />
-                        <label for="signin-email">{t_local("auth.emailLabel", "Email")}</label>
-                        <Input id="signin-email" name="email" required=true r#type="email"
-                            value=email
-                            set_value=set_email
-                            placeholder="admin@rustok.io"
-                        />
-                        <label for="signin-password">{t_local("auth.passwordLabel", "Password")}</label>
-                        <Input id="signin-password" name="password" required=true r#type="password"
-                            value=password
-                            set_value=set_password
-                            placeholder="********"
-                        />
-                        <Button r#type="submit" disabled=move || form_state.get().is_submitting class="w-full">
-                            {t_local("auth.submit", "Continue")}
-                        </Button>
+                        <fieldset disabled=move || form_state.get().is_submitting class="space-y-4">
+                            <label for="signin-tenant">{t_local("auth.tenantLabel", "Tenant Slug")}</label>
+                            <Input id="signin-tenant" name="tenant" required=true render_value=true
+                                value=tenant
+                                set_value=set_tenant
+                                placeholder="demo"
+                            />
+                            <label for="signin-email">{t_local("auth.emailLabel", "Email")}</label>
+                            <Input id="signin-email" name="email" required=true r#type="email"
+                                value=email
+                                set_value=set_email
+                                placeholder="admin@rustok.io"
+                            />
+                            <label for="signin-password">{t_local("auth.passwordLabel", "Password")}</label>
+                            <Input id="signin-password" name="password" required=true r#type="password"
+                                value=password
+                                set_value=set_password
+                                placeholder="********"
+                            />
+                            <Button r#type="submit" disabled=move || form_state.get().is_submitting class="w-full">
+                                {t_local("auth.submit", "Continue")}
+                            </Button>
+                        </fieldset>
                     </form>
 
                     <p class="px-8 text-center text-sm text-muted-foreground">

@@ -12,6 +12,9 @@ export type AdminGraphqlDispatch = 'not-forwarded' | 'not-executed' | 'unknown';
 // Rust HTTP authentication middleware sets this only before GraphQL executes.
 export const RUSTOK_AUTH_ADMISSION_HEADER = 'x-rustok-auth-admission';
 export const RUSTOK_DIRECT_SESSION_UNAVAILABLE = 'direct-session-unavailable';
+// Constants for Auth.js's public credential error code, not owner error text.
+export const ADMIN_CREDENTIAL_RATE_LIMITED = 'rate_limited';
+export const ADMIN_CREDENTIAL_UNCONFIRMED = 'session_unconfirmed';
 export const RUSTOK_ACCESS_REFRESH_SKEW_MS = 60_000;
 
 const adminSessionEvents = new EventTarget();

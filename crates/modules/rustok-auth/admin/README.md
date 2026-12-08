@@ -75,6 +75,11 @@ shell audience. Route and transport authorization are unchanged.
   Admin. It requires a positive Auth owner receipt, never signs in or changes
   the browser session, and keeps any verification step separate. Unusable
   links and unconfirmed writes retire the local token and password drafts.
+- The hydrated sign-in and registration forms admit one submission at a time,
+  ignore results after unmount, and clear the password draft after completion.
+  They distinguish denial, rate limit, and unconfirmed session establishment.
+  Verification after sign-in or registration uses the confirmed provider
+  projection, not the submitted email in the URL.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most

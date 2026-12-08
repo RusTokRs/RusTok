@@ -131,7 +131,10 @@ and surface read errors. Runtime and browser verification remain required.
   a session with the exact non-secret form attempt ID and workspace it just
   submitted. An earlier session, even for the same account, cannot confirm the
   new attempt. The attempt ID never authorizes a request and is not sent to
-  Rustok. Unknown outcomes are not automatically replayed.
+  Rustok. The forms distinguish an explicit credential refusal, a rate limit
+  and an unconfirmed outcome. An Auth.js framework error, interrupted reply
+  or failed session publication is not a credential refusal. Unknown outcomes
+  are not automatically replayed.
 - Auth.js contains an identity projection, tenant scope and the last credential
   attempt ID. Rustok access/refresh tokens
   are not exposed by the Auth.js session endpoint or client components.

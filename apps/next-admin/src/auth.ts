@@ -1,15 +1,29 @@
-import NextAuth from 'next-auth';
+import NextAuth, { CredentialsSignin } from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import { fetchCurrentTenant } from '@/shared/api/tenant-api';
-import { handleConfirmedLogout, isCanonicalSessionId } from '@/shared/api/auth-session';
+import {
+  ADMIN_CREDENTIAL_RATE_LIMITED,
+  ADMIN_CREDENTIAL_UNCONFIRMED,
+  handleConfirmedLogout,
+  isCanonicalSessionId
+} from '@/shared/api/auth-session';
 import { prepareAuthJsLogoutCookies } from '@/shared/api/auth-logout-cookies';
 import {
   createRustokSession,
   persistRustokSessionCookies,
   prepareRustokLogoutCookies,
   readRustokSessionCookies,
-  revokeRustokSession
+  revokeRustokSession,
+  RustokSessionError
 } from '@/shared/api/auth-server';
+
+class CredentialRateLimited extends CredentialsSignin {
+  code = ADMIN_CREDENTIAL_RATE_LIMITED;
+}
+
+class CredentialOutcomeUnconfirmed extends CredentialsSignin {
+  code = ADMIN_CREDENTIAL_UNCONFIRMED;
+}
 
 function asString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
@@ -87,7 +101,12 @@ const { handlers, signIn, auth } = NextAuth({
             rustokSessionId: issued.sessionId,
             credentialAttemptId
           };
-        } catch {
+        } catch (error) {
+          if (!issued && error instanceof RustokSessionError && error.outcome === 'rejected') {
+            if (error.status === 429) throw new CredentialRateLimited();
+            return null;
+          }
+
           if (issued) {
             try {
               await revokeRustokSession(issued.refreshCredential, tenantSlug, issued.sessionId, issued.tenantId);
@@ -98,9 +117,10 @@ const { handlers, signIn, auth } = NextAuth({
             }
           }
 
-          // A rejected login must not clear a pre-existing or concurrently
-          // established session. Only the newly issued lineage is compensable.
-          return null;
+          // A lost owner reply or failure while publishing the new session
+          // is not a password rejection. Do not clear any previous session or
+          // expose owner diagnostics through the Auth.js error redirect.
+          throw new CredentialOutcomeUnconfirmed();
         }
       }
     })

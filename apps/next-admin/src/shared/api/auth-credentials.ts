@@ -1,7 +1,7 @@
 import type { Session } from 'next-auth';
 import { getSession, signIn } from 'next-auth/react';
 import { v4 as newUuid } from 'uuid';
-import { isCanonicalSessionId } from './auth-session.ts';
+import { ADMIN_CREDENTIAL_RATE_LIMITED, isCanonicalSessionId } from './auth-session.ts';
 
 type CredentialInput = {
   action: 'login' | 'register';
@@ -15,6 +15,7 @@ type CredentialAcknowledgement = {
   ok?: boolean;
   status?: number;
   error?: string;
+  code?: string;
   url?: string | null;
 };
 
@@ -42,6 +43,7 @@ const browserCredentials: CredentialDependencies = {
 
 type CredentialOutcome =
   | { kind: 'rejected' }
+  | { kind: 'rate-limited' }
   | { kind: 'unconfirmed' }
   | { kind: 'confirmed'; emailVerificationRequired: boolean };
 
@@ -55,8 +57,19 @@ export async function submitAdminCredentials(
     if (!isCanonicalSessionId(credentialAttemptId))
       return { kind: 'unconfirmed' };
     const result = await dependencies.submit({ ...input, credentialAttemptId });
-    if (result?.error) return { kind: 'rejected' };
-    if (result?.status !== 200 || result.ok !== true || !result.url) {
+    if (result?.status !== 200 || result.ok !== true) {
+      return { kind: 'unconfirmed' };
+    }
+    // Auth.js presents a normal CredentialsSignin error with code "credentials".
+    // Other framework errors and incomplete acknowledgements are not denials.
+    if (result.error) {
+      if (result.error === 'CredentialsSignin') {
+        if (result.code === 'credentials') return { kind: 'rejected' };
+        if (result.code === ADMIN_CREDENTIAL_RATE_LIMITED) return { kind: 'rate-limited' };
+      }
+      return { kind: 'unconfirmed' };
+    }
+    if (!result.url || result.code) {
       return { kind: 'unconfirmed' };
     }
 

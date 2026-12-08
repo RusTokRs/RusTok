@@ -43,11 +43,13 @@ export default function UserAuthForm() {
       );
       return;
     }
+    setPassword('');
     submitting.current = false;
     setIsLoading(false);
     toast.error(
       t(
-        outcome.kind === 'rejected' ? 'errorSignInFailed' : 'sessionUnavailable'
+        outcome.kind === 'rejected' ? 'errorSignInFailed' :
+        outcome.kind === 'rate-limited' ? 'credentialRateLimited' : 'sessionUnavailable'
       )
     );
   };

@@ -67,7 +67,7 @@ function requireFinalSessionReply(response: Response, message: string): void {
 
   // A timeout does not prove the owner failed to commit. Nor does a
   // provisional success status establish a session or confirm a revocation.
-  const rejected = status >= 400 && status < 500 && status !== 408;
+  const rejected = status >= 400 && status < 500 && status !== 408 && status !== 499;
   throw new RustokSessionError(
     status >= 400 && status <= 599 ? status : 502,
     rejected ? 'rejected' : 'unknown',

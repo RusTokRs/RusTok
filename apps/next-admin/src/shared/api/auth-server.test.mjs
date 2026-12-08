@@ -57,9 +57,28 @@ test('login and registration do not consume provisional session receipts', async
   }
 });
 
+test('credential requests distinguish owner refusal from an interrupted receipt without replay', async () => {
+  for (const [status, outcome] of [[401, 'rejected'], [429, 'rejected'], [499, 'unknown']]) {
+    let calls = 0;
+    const owner = upstream(async () => {
+      calls++;
+      return new Response(null, { status });
+    });
+    await assert.rejects(owner.createRustokSession({
+      action: 'login',
+      email: 'person@example.test',
+      password: 'test-only',
+      tenantSlug: scope[0],
+      request: new Request('https://admin.example.test')
+    }), { status, outcome });
+    assert.equal(calls, 1);
+  }
+});
+
 test('ambiguous refresh repeats only the original proof and never retries a rejection', async () => {
   for (const [status, calls, outcome] of [
     [408, 2, 'unknown'],
+    [499, 2, 'unknown'],
     [429, 1, 'rejected']
   ]) {
     const attempts = [];

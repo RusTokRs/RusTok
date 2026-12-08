@@ -244,7 +244,7 @@ fn rest_payload_to_native(
 
 /// A timeout is not evidence that the owner failed to rotate the credential.
 fn ambiguous_refresh_status(status: u16) -> bool {
-    matches!(status, 408 | 500..=599)
+    matches!(status, 408 | 499 | 500..=599)
 }
 
 fn map_server_auth_error(error: impl std::fmt::Display, is_login: bool) -> AuthError {
@@ -255,21 +255,17 @@ fn map_server_auth_error(error: impl std::fmt::Display, is_login: bool) -> AuthE
     if let Some(status) = clean_message
         .strip_prefix("HTTP error: ")
         .or_else(|| clean_message.strip_prefix("Http error: "))
-        .and_then(|value| value.split_whitespace().next())
         .and_then(|value| value.parse::<u16>().ok())
     {
         return AuthError::from_status(status, is_login);
     }
-    let lower = clean_message.to_ascii_lowercase();
-
-    if is_login && (lower.contains("invalid") || lower.contains("credential")) {
-        AuthError::InvalidCredentials
-    } else if lower.contains("unauthorized") || lower.contains("unauthenticated") {
-        AuthError::Unauthorized
-    } else if lower.contains("network") {
-        AuthError::Network
-    } else {
-        AuthError::Http(500)
+    // Native receipt/cookie validation can fail after the owner has committed.
+    // Words like "invalid" are not evidence of a credential rejection.
+    match clean_message {
+        "Invalid credentials" if is_login => AuthError::InvalidCredentials,
+        "Unauthorized" => AuthError::Unauthorized,
+        "Network error" => AuthError::Network,
+        _ => AuthError::Http(500),
     }
 }
 
@@ -527,7 +523,7 @@ mod response_contract_tests {
 
     #[test]
     fn refresh_status_distinguishes_ambiguous_outcomes_from_rejections() {
-        for status in [408, 500, 503, 504] {
+        for status in [408, 499, 500, 503, 504] {
             assert!(ambiguous_refresh_status(status));
         }
         for status in [200, 202, 400, 401, 409, 429] {
@@ -549,6 +545,18 @@ mod response_contract_tests {
             map_server_auth_error("HTTP error: 429", true),
             AuthError::Http(429)
         );
+    }
+
+    #[test]
+    fn native_login_receipt_failure_is_not_an_invalid_password() {
+        for message in [
+            "Invalid authentication response",
+            "Invalid authentication cookie",
+            "error running server function: Invalid authentication response",
+            "HTTP error: 401 invalid receipt",
+        ] {
+            assert_eq!(map_server_auth_error(message, true), AuthError::Http(500));
+        }
     }
 
     #[test]

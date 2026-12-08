@@ -232,6 +232,8 @@ export type AppMessageKey =
   | 'app.time.minutesAgo'
   | 'auth-badge'
   | 'auth.badge'
+  | 'auth-credentialRateLimited'
+  | 'auth.credentialRateLimited'
   | 'auth-demoLink'
   | 'auth.demoLink'
   | 'auth-emailLabel'
@@ -1866,6 +1868,8 @@ export type AppMessageKey =
   | 'rbac.toast.update.success'
   | 'register-badge'
   | 'register.badge'
+  | 'register-credentialRateLimited'
+  | 'register.credentialRateLimited'
   | 'register-emailLabel'
   | 'register.emailLabel'
   | 'register-errorFailed'
@@ -3104,6 +3108,8 @@ export interface AppMessageArgs {
   'app.time.minutesAgo'?: Record<string, never>;
   'auth-badge'?: Record<string, never>;
   'auth.badge'?: Record<string, never>;
+  'auth-credentialRateLimited'?: Record<string, never>;
+  'auth.credentialRateLimited'?: Record<string, never>;
   'auth-demoLink'?: Record<string, never>;
   'auth.demoLink'?: Record<string, never>;
   'auth-emailLabel'?: Record<string, never>;
@@ -4738,6 +4744,8 @@ export interface AppMessageArgs {
   'rbac.toast.update.success'?: Record<string, never>;
   'register-badge'?: Record<string, never>;
   'register.badge'?: Record<string, never>;
+  'register-credentialRateLimited'?: Record<string, never>;
+  'register.credentialRateLimited'?: Record<string, never>;
   'register-emailLabel'?: Record<string, never>;
   'register.emailLabel'?: Record<string, never>;
   'register-errorFailed'?: Record<string, never>;
@@ -5977,6 +5985,8 @@ export interface AppMessages {
   'app.time.minutesAgo': Record<string, never>;
   'auth-badge': Record<string, never>;
   'auth.badge': Record<string, never>;
+  'auth-credentialRateLimited': Record<string, never>;
+  'auth.credentialRateLimited': Record<string, never>;
   'auth-demoLink': Record<string, never>;
   'auth.demoLink': Record<string, never>;
   'auth-emailLabel': Record<string, never>;
@@ -7611,6 +7621,8 @@ export interface AppMessages {
   'rbac.toast.update.success': Record<string, never>;
   'register-badge': Record<string, never>;
   'register.badge': Record<string, never>;
+  'register-credentialRateLimited': Record<string, never>;
+  'register.credentialRateLimited': Record<string, never>;
   'register-emailLabel': Record<string, never>;
   'register.emailLabel': Record<string, never>;
   'register-errorFailed': Record<string, never>;
