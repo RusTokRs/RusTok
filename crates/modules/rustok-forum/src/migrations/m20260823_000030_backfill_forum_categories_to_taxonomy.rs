@@ -5,7 +5,29 @@ use sea_orm::{
 use sea_orm_migration::prelude::*;
 use uuid::Uuid;
 
-use crate::entities::forum_category_translation;
+// Historical row projection: independent of the current Forum runtime schema model.
+mod forum_category_translation {
+    use sea_orm::entity::prelude::*;
+    use uuid::Uuid;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "forum_category_translations")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub category_id: Uuid,
+        pub tenant_id: Uuid,
+        pub locale: String,
+        pub name: String,
+        pub slug: String,
+        pub description: Option<String>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
 
 mod migration_taxonomy_term {
     use sea_orm::entity::prelude::*;
@@ -237,7 +259,7 @@ fn normalize_taxonomy_category_color(value: &str) -> Result<Option<String>, Stri
 }
 
 fn normalize_term_locale(value: &str) -> Option<String> {
-    rustok_content::normalize_locale_code(value)
+    rustok_api::locale::normalize_locale_code(value)
 }
 
 fn normalize_term_route_key(value: &str) -> Option<String> {

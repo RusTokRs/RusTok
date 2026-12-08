@@ -3,7 +3,29 @@ use std::collections::HashMap;
 use sea_orm::{ColumnTrait, DatabaseBackend, EntityTrait, QueryFilter};
 use sea_orm_migration::prelude::*;
 
-use crate::entities::forum_category;
+// Historical row projection: independent of the current Forum runtime schema model.
+mod forum_category {
+    use sea_orm::entity::prelude::*;
+    use uuid::Uuid;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "forum_categories")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub tenant_id: Uuid,
+        pub moderated: bool,
+        pub topic_count: i32,
+        pub reply_count: i32,
+        pub created_at: DateTimeWithTimeZone,
+        pub updated_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
 
 mod migration_taxonomy_term {
     use sea_orm::entity::prelude::*;

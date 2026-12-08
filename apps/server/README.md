@@ -294,12 +294,13 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
   navigation. Some Blog/Forum HTTP and native adapters, Search eligibility,
   and background consumers still check the stored tenant override directly.
   The shared GraphQL check does not verify or replace those separate guards.
-- Native package removal is not complete across the catalog. Blog and Forum
-  omit their Leptos packages, but shared migration and build edges still reach
-  their backend crates. Other modules are not yet snapshot-sliced. The
+- Native package removal is not complete across the catalog. Forum is the
+  reference build boundary: removing it excludes the runtime and both Leptos
+  UI packages, while preserving the installer migration journal contract.
+  Blog still has transitive runtime edges. The
   [removal matrix](../../scripts/verify/verify-native-module-removal-matrix.py)
-  reports these package edges without running a deployment.
-
+  reports these package edges without deploying; `--strict` fails while
+  removable modules remain linked.
 - Blog and Forum candidate snapshots are not yet wired to trusted signed-build
   admission and activation. Staging must prove uninstall, reinstall, preserved
   data and rollback before operators rely on the controls in production.

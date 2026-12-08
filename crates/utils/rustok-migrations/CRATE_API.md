@@ -28,6 +28,9 @@
   registration fields bind the slug/source pair without retaining a full module
   lifecycle/runtime-extension vtable. This narrows linking reachability, not the
   Cargo dependency graph; binary-size impact has not been measured.
+- `ModuleMigrationSource::from_source(slug, &dyn MigrationSource)`: registers
+  an owner-issued slug with a schema-only source, without linking its runtime.
+  Inventory composition still rejects invalid or duplicate owners.
 - `MigrationEntry`, `MigrationOwner`: platform/module ownership, declared
   dependency edges, optional `MigrationSafetyMetadata`, and exact optional
   transaction policy. Missing safety is unknown; declarations are not safety

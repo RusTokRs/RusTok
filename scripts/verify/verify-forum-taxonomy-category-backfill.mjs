@@ -18,7 +18,6 @@ const registry = 'crates/modules/rustok-forum/src/migrations/mod.rs';
 const contracts = 'docs/migrations/backfill-contracts.json';
 const entitiesRegistry = 'crates/modules/rustok-forum/src/entities/mod.rs';
 const legacyCategory = 'crates/modules/rustok-forum/src/entities/forum_category.rs';
-const legacyTranslation = 'crates/modules/rustok-forum/src/entities/forum_category_translation.rs';
 const forumServices = 'crates/modules/rustok-forum/src/services/mod.rs';
 
 for (const path of [
@@ -27,7 +26,6 @@ for (const path of [
   contracts,
   entitiesRegistry,
   legacyCategory,
-  legacyTranslation,
   forumServices,
 ]) {
   if (!fs.existsSync(path)) failures.push(`${path}: file is required`);
@@ -59,15 +57,10 @@ if (failures.length === 0) {
   requireMarker(contracts, '"migration": "m20260823_000030_backfill_forum_categories_to_taxonomy"', 'fixture migration registration');
   requireMarker(contracts, '"mode": "fixture"', 'runtime backfill fixture mode');
 
-  requireMarker(
-    entitiesRegistry,
-    'pub(crate) mod forum_category_translation;',
-    'migration-only legacy Category Translation entity visibility',
-  );
   rejectMarker(
     entitiesRegistry,
-    'pub mod forum_category_translation;',
-    'public legacy Category Translation entity export',
+    'mod forum_category_translation;',
+    'migration-only Category Translation entity in the runtime registry',
   );
   // Hierarchy columns left Forum for good when m20260916_000032_clean_forum_category_canonical_taxonomy
   // dropped them; the earlier pin demanded the dual-write compatibility projection stay declared,
@@ -86,9 +79,9 @@ if (failures.length === 0) {
     'retired Forum Category Translation runtime relation',
   );
   requireMarker(
-    legacyTranslation,
-    'forum_category_translations',
-    'historical backfill compatibility entity retained for the published migration',
+    migration,
+    '#[sea_orm(table_name = "forum_category_translations")]',
+    'historical row projection owned by the published migration',
   );
   rejectMarker(forumServices, 'ForumCategoryTranslationTargetProvider', 'retired duplicate Forum Translation provider');
 }

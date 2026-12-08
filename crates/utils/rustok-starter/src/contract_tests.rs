@@ -204,3 +204,25 @@ fn test_embedded_default_starter_invariants() {
         assert!(!menu.items.is_empty());
     }
 }
+
+#[cfg(not(feature = "mod-forum"))]
+#[tokio::test]
+async fn rejects_explicit_forum_seed_before_touching_other_modules() {
+    use rustok_core::{SecurityContext, events::TransactionalEventBus};
+
+    // The full seed contains other sections before Forum. A disconnected
+    // database proves no earlier section is allowed to perform a write.
+    let engine = crate::StarterEngine::new(
+        sea_orm::DatabaseConnection::default(),
+        TransactionalEventBus::read_only(),
+    );
+    let error = engine
+        .import_blueprint(
+            Uuid::new_v4(),
+            &SecurityContext::system(),
+            &crate::default_starter(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StarterError::ModuleNotInstalled("forum")));
+}

@@ -13,7 +13,7 @@ awk '/^forum = / { removed++; next } { print } END { if (removed != 1) exit 1 }'
 
 graph() {
   cargo tree --locked -p "$1" --no-default-features --features "$2" \
-    --edges normal --prefix none "${@:3}"
+    --edges normal,build --prefix none "${@:3}"
 }
 
 check_forum() {
@@ -44,12 +44,12 @@ for scenario in removed restored; do
   check_forum "$scenario" rustok-forum-admin "$scratch/browser"
   check_forum "$scenario" rustok-forum-admin "$scratch/admin-csr"
   check_forum "$scenario" rustok-forum-storefront "$scratch/storefront"
-  for crate in rustok-forum-admin rustok-forum-storefront; do
+  for crate in rustok-forum rustok-forum-admin rustok-forum-storefront; do
     check_forum "$scenario" "$crate" "$scratch/server"
   done
-  # The host-independent migration catalog deliberately keeps Forum's owner
-  # crate. Assert the effective distribution registry feature, including
-  # transitive activation, independently of that retained migration edge.
+  # Schema history must survive uninstall, but cannot pull back the runtime.
+  grep -q '^rustok-forum-migrations v' "$scratch/server"
+  # Check the registry independently of the dependency graph.
   cargo tree --locked -p rustok-server --no-default-features \
     --features "$server,pages-inline-edit-assets" --edges normal,features \
     -i rustok-distribution > "$scratch/registry"
@@ -58,7 +58,9 @@ for scenario in removed restored; do
   else
     [[ "$scenario" == removed ]]
   fi
-  grep -q '^rustok-taxonomy v' "$scratch/server"
+  for dependency in content events media taxonomy; do
+    grep -q "^rustok-$dependency v" "$scratch/server"
+  done
   grep -q '^rustok-blog-admin v' "$scratch/browser"
   grep -q '^rustok-blog-storefront v' "$scratch/server"
   echo "Forum $scenario: Leptos and server Cargo graphs agree; Blog and Taxonomy remain"

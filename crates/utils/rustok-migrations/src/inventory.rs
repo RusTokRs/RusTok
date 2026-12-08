@@ -50,10 +50,12 @@ pub struct ModuleMigrationSource<'a> {
 
 impl<'a> ModuleMigrationSource<'a> {
     pub fn new<M: RusToKModule>(module: &'a M) -> Self {
-        Self {
-            slug: module.slug(),
-            source: module,
-        }
+        Self::from_source(module.slug(), module)
+    }
+
+    /// Register a schema-only contribution without retaining its runtime crate.
+    pub fn from_source(slug: &'static str, source: &'a dyn rustok_core::MigrationSource) -> Self {
+        Self { slug, source }
     }
 
     pub fn slug(&self) -> &'static str {

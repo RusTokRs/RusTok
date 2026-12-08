@@ -24,7 +24,9 @@ ordering.
 - `rustok-installer-cli`, selected by `rustok-cli`, exposes `migrate up` and
   `migrate status` without importing `apps/server`.
 - Domain modules export their own `MigrationSource` implementations; this crate
-  aggregates them but does not own their tables or migration logic.
+  aggregates them but does not own their tables or migration logic. Forum
+  contributes through its schema-only package so its migration identities
+  remain present when the deployment omits the Forum runtime.
 - The wired persisted scaffold adds its owner to the same `composition` used
   by the server and CLI. The migration plan remains independent of per-tenant
   enablement. The scaffold matrix compares the exported executable inventories

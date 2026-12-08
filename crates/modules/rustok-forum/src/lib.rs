@@ -22,7 +22,7 @@ pub mod import_resolution;
 pub mod import_tombstone_preparation;
 pub mod import_write_preparation;
 pub mod mentions;
-pub mod migrations;
+pub use rustok_forum_migrations as migrations;
 pub mod moderation_report;
 mod moderation_subject;
 mod moderation_transport;

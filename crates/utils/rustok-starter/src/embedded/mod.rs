@@ -8,9 +8,46 @@ pub fn default_starter() -> StarterBlueprint {
     serde_json::from_str(DEFAULT_STARTER_JSON).unwrap_or_default()
 }
 
+/// Built-in seed content supported by this binary. User-authored blueprints are
+/// not rewritten; the importer rejects sections for unavailable drivers.
+pub fn default_starter_for_build() -> StarterBlueprint {
+    let blueprint = default_starter();
+    #[cfg(not(feature = "mod-forum"))]
+    let blueprint = {
+        let mut blueprint = blueprint;
+        blueprint.content.forum = None;
+        if let Some(navigation) = &mut blueprint.content.navigation {
+            for menu in &mut navigation.menus {
+                menu.items.retain(|item| item.url != "/modules/forum");
+            }
+        }
+        blueprint
+    };
+    blueprint
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_import_selection_matches_forum_driver() {
+        let blueprint = default_starter_for_build();
+        assert_eq!(
+            blueprint.content.forum.is_some(),
+            cfg!(feature = "mod-forum")
+        );
+        let has_forum_menu_link = blueprint
+            .content
+            .navigation
+            .unwrap()
+            .menus
+            .iter()
+            .flat_map(|menu| &menu.items)
+            .any(|item| item.url == "/modules/forum");
+        assert_eq!(has_forum_menu_link, cfg!(feature = "mod-forum"));
+        assert!(blueprint.content.blog.is_some());
+    }
 
     #[test]
     fn parses_embedded_default_starter() {

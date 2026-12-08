@@ -345,7 +345,10 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_comments::CommentsModule),
             super::ModuleMigrationSource::new(&rustok_pages::PagesModule),
             super::ModuleMigrationSource::new(&rustok_seo::SeoModule),
-            super::ModuleMigrationSource::new(&rustok_forum::ForumModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_forum_migrations::MODULE_SLUG,
+                &rustok_forum_migrations::ForumMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_index::IndexModule),
             super::ModuleMigrationSource::new(&rustok_search::SearchModule),
             super::ModuleMigrationSource::new(&rustok_taxonomy::TaxonomyModule),
@@ -787,6 +790,36 @@ mod composition {
                     .await
                     .unwrap(),
                 "dynamic module schema must remain after the owner-import boundary"
+            );
+        }
+
+        #[test]
+        fn forum_schema_only_source_keeps_journal_identity_and_safety() {
+            const MIGRATION: &str = "m20261203_000048_retire_forum_outbox_reply_guard";
+            let inventory =
+                super::Migrator::inventory().expect("valid platform migration inventory");
+            let latest = inventory
+                .entries()
+                .iter()
+                .find(|entry| entry.migration == MIGRATION)
+                .expect("Forum migration must remain in the installer inventory");
+            assert_eq!(
+                latest.owner,
+                crate::MigrationOwner::Module {
+                    slug: "forum".to_owned(),
+                },
+            );
+            assert_eq!(
+                latest.after,
+                ["m20261126_000047_allow_topic_solution_snapshot_replay"],
+            );
+            assert_eq!(
+                latest.safety,
+                Some(rustok_core::MigrationSafetyMetadata::new(
+                    MIGRATION,
+                    rustok_core::MigrationSafetyClass::MaintenanceOnly,
+                    rustok_core::MigrationPhaseConstraint::MaintenanceWindow,
+                )),
             );
         }
 

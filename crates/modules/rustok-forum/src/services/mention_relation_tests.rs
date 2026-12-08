@@ -206,7 +206,22 @@ async fn setup_db() -> DatabaseConnection {
 
 async fn apply_relation_migrations(db: &DatabaseConnection) {
     let manager = SchemaManager::new(db);
-    for migration in crate::migrations::relation_migrations() {
+    let names = [
+        "m20260722_000004_add_forum_mention_quote_relations",
+        "m20260722_000005_seed_forum_relation_revisions",
+    ];
+    let migrations: Vec<_> = crate::migrations::migrations()
+        .into_iter()
+        .filter(|migration| names.contains(&migration.name()))
+        .collect();
+    assert_eq!(
+        migrations
+            .iter()
+            .map(|migration| migration.name())
+            .collect::<Vec<_>>(),
+        names,
+    );
+    for migration in migrations {
         migration
             .up(&manager)
             .await
