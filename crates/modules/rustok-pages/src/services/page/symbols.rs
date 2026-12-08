@@ -30,6 +30,12 @@ const SYMBOL_USAGE_BATCH_SIZE: usize = 128;
 
 const FLY_SYMBOLS_REVISION_FIELD: &str = "flySymbolsRevision";
 
+/// Remove the editable site catalog and its CAS token, preserving instances.
+pub(crate) fn strip_site_symbol_projection(project: &mut serde_json::Map<String, Value>) {
+    project.remove(FLY_SYMBOLS_FIELD);
+    project.remove(FLY_SYMBOLS_REVISION_FIELD);
+}
+
 /// Extracts the document's `flySymbols` block in document order.
 pub(super) fn symbol_values_in_content(content: &str) -> PagesResult<Vec<Value>> {
     let value = parse_project_value(content)?;
@@ -196,8 +202,7 @@ pub(super) fn apply_site_symbols_to_content(
     // source. Only their expanded occurrences belong in the immutable artifact.
     let mut value = parse_project_value(&expanded)?;
     if let Some(project) = value.as_object_mut() {
-        project.remove(FLY_SYMBOLS_FIELD);
-        project.remove(FLY_SYMBOLS_REVISION_FIELD);
+        strip_site_symbol_projection(project);
     }
     serde_json::to_string(&value)
         .map_err(|error| PagesError::validation(format!("unable to encode resolved page: {error}")))

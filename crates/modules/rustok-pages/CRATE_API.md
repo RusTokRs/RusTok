@@ -157,6 +157,12 @@ only on explicit open.
 It cannot create or override a built-in. Suggested layout keys are checked for
 syntax, not availability. Deleting an override reveals the built-in.
 
+A starter body stores references to shared sections, not their definitions
+or catalog revision. Writes (including raw API saves and copies) discard
+embedded catalog projections. Catalog reads, including `contentJson`, omit
+both fields from older rows without rewriting them; the rest of the body and
+its starter revision remain unchanged.
+
 `instantiatePageStarter` also compares
 `expectedRevision`: null selects a built-in and a UUID selects that exact tenant
 revision. Instantiation requires the intended page locale. An unlinked starter's
@@ -192,8 +198,8 @@ of exact-locale shared-section resolution.
 `sourceKey` and `expectedSourceRevision` (null selects a built-in). It
 requires tenant-wide Pages management and catalog read access. The caller
 supplies a new key and name; category, description, thumbnail, suggested
-layout key, and the saved document are copied from the server-read source
-snapshot. Built-in destination keys are reserved, and an existing tenant
+layout key, and the starter body are copied from the server-read source
+snapshot, without embedded shared-section definitions. Built-in destination keys are reserved, and an existing tenant
 destination is never overwritten. The copy has a new identity and revision.
 This does not instantiate a page, alter a shared symbol, or write the source.
 

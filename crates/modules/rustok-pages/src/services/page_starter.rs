@@ -17,7 +17,7 @@ use rustok_core::{PermissionScope, SecurityContext};
 
 use super::page::{
     begin_page_read_snapshot, content_has_symbol_instances, load_site_symbols_for_locale,
-    normalize_locale, replace_symbol_block, resolve_content_symbols,
+    normalize_locale, replace_symbol_block, resolve_content_symbols, strip_site_symbol_projection,
 };
 use super::page_template::{PageTemplateService, supports_layout_assignment};
 use crate::entities::{page, page_body, page_body_draft, page_starter};
@@ -113,7 +113,10 @@ fn merge_catalog<Body>(
 impl TryFrom<page_starter::Model> for PageStarterRecord {
     type Error = PagesError;
 
-    fn try_from(row: page_starter::Model) -> PagesResult<Self> {
+    fn try_from(mut row: page_starter::Model) -> PagesResult<Self> {
+        // Older rows can contain a snapshot. Ignore it on read without changing
+        // the row or its revision; the catalog owns only the linked blueprint.
+        strip_embedded_symbol_catalog(&mut row.content);
         Ok(Self {
             id: row.id,
             key: row.starter_key,
@@ -390,7 +393,7 @@ impl PageStarterService {
         if expected_revision.is_some_and(|expected| expected != revision) {
             return Err(starter_conflict());
         }
-        let mut document = decode_starter_editor_document(&starter.content)?;
+        let mut document = decode_thin_starter_blueprint(&starter.content)?;
         document.set_document_kind(fly::DocumentKind::StarterPreset);
         if fly::document_has_symbol_instances(&document) {
             let symbols = load_site_symbols_for_locale(&self.db, tenant_id, &locale).await?;
@@ -474,8 +477,8 @@ impl PageStarterService {
         locale: &str,
         content: &mut serde_json::Value,
     ) -> PagesResult<()> {
-        remove_embedded_symbol_catalog(content)?;
-        let mut document = decode_starter_editor_document(content)?;
+        strip_embedded_symbol_catalog(content);
+        let mut document = decode_thin_starter_blueprint(content)?;
         if document.document_kind() != fly::DocumentKind::StarterPreset {
             return Err(PagesError::validation("Expected a Fly starter blueprint"));
         }
@@ -574,7 +577,7 @@ impl PageStarterService {
         }
         let mut content: serde_json::Value = serde_json::from_str(&content)
             .map_err(|error| PagesError::validation(format!("Invalid source document: {error}")))?;
-        remove_embedded_symbol_catalog(&mut content)?;
+        strip_embedded_symbol_catalog(&mut content);
         Ok(CapturedPageWorkingCopy {
             content,
             locale,
@@ -632,7 +635,7 @@ impl PageStarterService {
         &self,
         tenant_id: Uuid,
         security: &SecurityContext,
-        input: SavePageStarterInput,
+        mut input: SavePageStarterInput,
     ) -> PagesResult<PageStarterRecord> {
         require_scope(security, Action::Manage)?;
         let key = input.key.trim();
@@ -648,6 +651,7 @@ impl PageStarterService {
             .trim();
         validate_metadata(category, name, default_template_key)?;
 
+        strip_embedded_symbol_catalog(&mut input.content);
         validate_starter_content(&input.content)?;
 
         let now = Utc::now();
@@ -837,19 +841,8 @@ impl PageStarterService {
         document: String,
     ) -> PagesResult<String> {
         if !content_has_symbol_instances(&document)? {
-            // A catalog embedded in a starter is not authority to modify site symbols.
-            let mut value: serde_json::Value =
-                serde_json::from_str(&document).map_err(|error| {
-                    PagesError::validation(format!("Invalid instantiated document: {error}"))
-                })?;
-            let object = value
-                .as_object_mut()
-                .ok_or_else(|| PagesError::validation("Invalid instantiated document"))?;
-            object.remove("flySymbols");
-            object.remove("flySymbolsRevision");
-            return serde_json::to_string(&value).map_err(|error| {
-                PagesError::validation(format!("Cannot serialize instantiated page: {error}"))
-            });
+            // The clone already contains only the starter body.
+            return Ok(document);
         }
         // The response contains the full site catalog, whose authoring API requires manage.
         // Do not disclose it through the starter read endpoint to read-only principals.
@@ -942,8 +935,8 @@ impl PageStarterService {
         Ok(starter)
     }
 
-    /// Raw identity-remapping helper. Use `instantiate_selected` before creating a page:
-    /// this helper does not reconcile embedded site symbols with the target locale.
+    /// Clone a thin blueprint with new identities, but without a site symbol catalog.
+    /// Use `instantiate_selected` before creating a page to bind the target locale's catalog.
     pub fn instantiate_starter(starter: &PageStarterRecord) -> PagesResult<String> {
         let page_doc = clone_starter_blueprint(&starter.content)?;
         let value = fly::GrapesJsCodec::encode_value(&page_doc).map_err(|error| {
@@ -991,25 +984,15 @@ fn require_unused_builtin_key(key: &str) -> PagesResult<()> {
     Ok(())
 }
 
-fn remove_embedded_symbol_catalog(content: &mut serde_json::Value) -> PagesResult<()> {
-    let object = content
-        .as_object_mut()
-        .ok_or_else(|| PagesError::validation("Invalid source document"))?;
-    // Only thin references belong in a saved starter.
-    object.remove("flySymbols");
-    object.remove("flySymbolsRevision");
-    Ok(())
+fn strip_embedded_symbol_catalog(content: &mut serde_json::Value) {
+    if let Some(project) = content.as_object_mut() {
+        strip_site_symbol_projection(project);
+    }
 }
 
-fn decode_starter_editor_document(
-    content: &serde_json::Value,
-) -> PagesResult<fly::ProjectDocument> {
+fn decode_thin_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::ProjectDocument> {
     let mut document = decode_starter_blueprint(content)?;
-    document.project_mut().extensions.remove("flySymbols");
-    document
-        .project_mut()
-        .extensions
-        .remove("flySymbolsRevision");
+    strip_site_symbol_projection(&mut document.project_mut().extensions);
     Ok(document)
 }
 
@@ -1042,7 +1025,7 @@ fn decode_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::Pro
 }
 
 fn clone_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::ProjectDocument> {
-    let document = decode_starter_blueprint(content)?;
+    let document = decode_thin_starter_blueprint(content)?;
     // Locale-independent structure is checked before cloning; exact-locale shared
     // references are validated by the owning operation when it has a locale.
     let report = fly::validate_page_structure(&document);

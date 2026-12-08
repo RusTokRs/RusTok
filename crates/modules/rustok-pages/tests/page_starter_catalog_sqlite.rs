@@ -1796,3 +1796,91 @@ async fn raw_starter_writes_cannot_replace_a_usable_blueprint_with_an_invalid_on
     assert_eq!(unchanged.revision, saved.revision);
     Ok(())
 }
+
+#[tokio::test]
+async fn raw_and_copied_starters_keep_references_not_catalog_snapshots() -> TestResult<()> {
+    use rustok_pages::entities::page_starter;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let service = PageStarterService::new(db.clone());
+    let actor = SecurityContext::system();
+    let body = json!({
+        "pages": [{"id": "p", "component": {"id": "root", "type": "wrapper", "components": [
+            {"id": "link", "type": "symbol", "symbolId": "brand"}
+        ]}}]
+    });
+    let mut legacy = body.clone();
+    legacy["flySymbols"] = json!([{"id": "brand", "components": []}]);
+    legacy["flySymbolsRevision"] = json!("old");
+    let input = |expected_revision| SavePageStarterInput {
+        key: "source".into(),
+        name: "Source".into(),
+        category: "custom".into(),
+        description: None,
+        thumbnail_url: None,
+        default_template_key: None,
+        expected_revision,
+        content: legacy.clone(),
+    };
+    let saved = service.save(tenant, &actor, input(None)).await?;
+    let updated = service.save(tenant, &actor, input(saved.revision)).await?;
+    let stored = page_starter::Entity::find_by_id(saved.id)
+        .one(&db)
+        .await?
+        .unwrap();
+    assert_eq!(saved.content, body);
+    assert_eq!(updated.content, body);
+    assert_eq!(stored.content, body);
+
+    // Recreate a historical row written before the catalog stopped storing projections.
+    let result = page_starter::Entity::update_many()
+        .col_expr(page_starter::Column::Content, Expr::value(legacy.clone()))
+        .filter(page_starter::Column::Id.eq(saved.id))
+        .exec(&db)
+        .await?;
+    assert_eq!(result.rows_affected, 1);
+    let read = service.get(tenant, &actor, "source").await?.unwrap();
+    assert_eq!(read.content, body);
+    assert_eq!(read.revision, updated.revision);
+    let copy = service
+        .copy(
+            tenant,
+            &actor,
+            CopyPageStarterInput {
+                source_key: "source".into(),
+                expected_source_revision: updated.revision,
+                key: "copy".into(),
+                name: "Copy".into(),
+            },
+        )
+        .await?;
+    assert_eq!(copy.content, body);
+    let copied = page_starter::Entity::find_by_id(copy.id)
+        .one(&db)
+        .await?
+        .unwrap();
+    assert_eq!(copied.content, body);
+    assert_eq!(
+        page_starter::Entity::find_by_id(saved.id)
+            .one(&db)
+            .await?
+            .unwrap()
+            .content,
+        legacy
+    );
+
+    // Raw clones of even a historical model cannot carry a second catalog.
+    let mut old_record = read;
+    old_record.content = legacy;
+    let doc: serde_json::Value =
+        serde_json::from_str(&PageStarterService::instantiate_starter(&old_record)?)?;
+    assert!(doc.get("flySymbols").is_none());
+    assert!(doc.get("flySymbolsRevision").is_none());
+    assert_eq!(
+        doc["pages"][0]["component"]["components"][0]["symbolId"],
+        "brand"
+    );
+    Ok(())
+}
