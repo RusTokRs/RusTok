@@ -67,6 +67,9 @@ shell audience. Route and transport authorization are unchanged.
   Current-session context repeats on every page. Refresh returns to the first
   page; it also recovers a cursor whose row has been purged. An inconsistent list
   does not enable revocation. Deploy the owner before the updated admin UI.
+- Session details show sign-in, the last recorded credential refresh, and expiry
+  as full UTC dates and times. The recorded client string is expandable and is
+  not a verified device name. The current-session badge is not a presence signal.
 - The security page matches Next Admin: bulk revocation ends other sessions and
   preserves the current one. The account menu is the separate action for signing
   out of the current session. A confirmed zero count means there were no other

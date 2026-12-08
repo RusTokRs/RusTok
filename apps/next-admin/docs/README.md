@@ -168,6 +168,9 @@ and surface read errors. Runtime and browser verification remain required.
   the next page. The current session repeats on every page. Refresh and
   confirmed revocations return to the first page. An incoherent list leaves
   actions unavailable. Deploy the Auth owner before the updated UI.
+  Session details show full UTC dates and times. “Last refresh” is the persisted
+  credential-rotation time, not evidence that the user is online. The client
+  string is shown as reported instead of guessing a browser or device from it.
   Session revocation requires a confirmed receipt; if the result is unknown,
   refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a

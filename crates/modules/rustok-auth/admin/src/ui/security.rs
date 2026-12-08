@@ -5,7 +5,7 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
 use crate::core::{ChangePasswordInputError, prepare_change_password_request};
-use crate::i18n::{auth_transport_error_message, t};
+use crate::i18n::{auth_transport_error_message, session_instant_utc, t};
 use crate::model::{AuthSessionItem, SessionRevocation};
 use crate::transport::change_password;
 use crate::ui::components::{Button, Input, PageHeader};
@@ -395,7 +395,7 @@ pub fn Security() -> impl IntoView {
                                 {t_local("security.sessionsTitle", "Active sessions")}
                             </h3>
                             <p class="text-sm text-muted-foreground">
-                                {t_local("security.sessionsSubtitle", "Review devices that are currently signed in.")}
+                                {t_local("security.sessionsSubtitle", "Review sessions currently authorized for this account.")}
                             </p>
                         </div>
                         <div class="flex flex-wrap items-center justify-end gap-2">
@@ -435,28 +435,42 @@ pub fn Security() -> impl IntoView {
                                         {snapshot.sessions.into_iter().map(|s| {
                                             let s_id = s.id.clone();
                                             let is_curr = s.current;
-                                            let ua = s.user_agent.unwrap_or_else(|| "Unknown device / agent".to_string());
-                                            let ip = s.ip_address.unwrap_or_else(|| "Unknown IP".to_string());
+                                            let ua = s.user_agent.filter(|value| !value.trim().is_empty());
+                                            let missing = t_local("security.sessionNotRecorded", "Not recorded");
+                                            let ip = s.ip_address.filter(|value| !value.trim().is_empty()).unwrap_or_else(|| missing.clone());
+                                            let (created, refreshed, expires) = locale_stored.with_value(|locale| {
+                                                let locale = locale.as_deref();
+                                                (
+                                                    session_instant_utc(locale, Some(&s.created_at)),
+                                                    session_instant_utc(locale, s.last_used_at.as_deref()),
+                                                    session_instant_utc(locale, Some(&s.expires_at)),
+                                                )
+                                            });
                                             view! {
                                                 <div class="flex items-center justify-between p-3 bg-background hover:bg-muted/30 transition-colors">
                                                     <div class="space-y-1 min-w-0 pr-3">
                                                         <div class="flex items-center gap-2">
-                                                            <span class="text-xs font-semibold truncate text-foreground">{ua}</span>
+                                                            <span class="text-xs font-semibold text-foreground">{t_local("security.sessionLabel", "Session")}</span>
                                                             {if is_curr {
                                                                 view! {
                                                                     <span class="rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-medium">
-                                                                        "Current"
+                                                                        {t_local("security.sessionCurrent", "Current session")}
                                                                     </span>
                                                                 }.into_any()
                                                             } else {
                                                                 ().into_any()
                                                             }}
                                                         </div>
-                                                        <div class="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
-                                                            <span>{ip}</span>
-                                                            <span>"•"</span>
-                                                            <span>{s.created_at}</span>
-                                                        </div>
+                                                        <dl class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                                                            <div><dt class="inline">{t_local("security.sessionIp", "IP")}{": "}</dt><dd class="inline">{ip}</dd></div>
+                                                            <div><dt class="inline">{t_local("security.sessionCreatedUtc", "Signed in (UTC)")}{": "}</dt><dd class="inline">{created}</dd></div>
+                                                            <div><dt class="inline">{t_local("security.sessionRefreshedUtc", "Last refresh (UTC)")}{": "}</dt><dd class="inline">{refreshed}</dd></div>
+                                                            <div><dt class="inline">{t_local("security.sessionExpiresUtc", "Expires (UTC)")}{": "}</dt><dd class="inline">{expires}</dd></div>
+                                                        </dl>
+                                                        <details class="text-[11px] text-muted-foreground">
+                                                            <summary class="cursor-pointer">{t_local("security.sessionReportedClient", "Reported client")}</summary>
+                                                            <p class="break-all">{ua.unwrap_or(missing)}</p>
+                                                        </details>
                                                     </div>
                                                     <div>
                                                         {if !is_curr {
@@ -468,13 +482,11 @@ pub fn Security() -> impl IntoView {
                                                                     on:click=move |_| on_revoke.run(SessionAction::One(id_clone.clone()))
                                                                     disabled=move || security_busy.get()
                                                                 >
-                                                                    "Revoke"
+                                                                    {t_local("security.sessionRevoke", "Sign out session")}
                                                                 </button>
                                                             }.into_any()
                                                         } else {
-                                                            view! {
-                                                                <span class="text-xs text-muted-foreground italic px-2">"Active"</span>
-                                                            }.into_any()
+                                                            ().into_any()
                                                         }}
                                                     </div>
                                                 </div>

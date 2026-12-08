@@ -12,10 +12,8 @@ import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { AdminGraphqlGatewayError } from '@/shared/api/graphql';
 import { isCanonicalSessionId } from '@/shared/api/auth-session';
-import { useTranslations } from '@rustok/next-fluent/client';
+import { useFormatter, useTranslations } from '@rustok/next-fluent/client';
 import {
-  IconDeviceLaptop,
-  IconDeviceMobile,
   IconRefresh,
   IconShieldLock,
   IconTrash
@@ -127,27 +125,8 @@ function observeSessions(
   };
 }
 
-function parseUserAgent(ua: string | null): {
-  device: string;
-  isMobile: boolean;
-} {
-  if (!ua) return { device: 'Unknown Device', isMobile: false };
-  const isMobile = /mobile|android|iphone|ipad/i.test(ua);
-  let browser = 'Browser';
-  if (/chrome|crios/i.test(ua)) browser = 'Chrome';
-  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
-  else if (/safari/i.test(ua)) browser = 'Safari';
-  else if (/edg/i.test(ua)) browser = 'Edge';
-
-  let os = 'Unknown OS';
-  if (/windows/i.test(ua)) os = 'Windows';
-  else if (/macintosh|mac os/i.test(ua)) os = 'macOS';
-  else if (/linux/i.test(ua)) os = 'Linux';
-  else if (/android/i.test(ua)) os = 'Android';
-  else if (/iphone|ipad/i.test(ua)) os = 'iOS';
-
-  return { device: `${browser} on ${os}`, isMobile };
-}
+const SESSION_INSTANT_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function SessionsCard({
   expectedSessionId,
@@ -162,6 +141,18 @@ export function SessionsCard({
 }) {
   const t = useTranslations('profile');
   const securityT = useTranslations('security');
+  const formatter = useFormatter();
+  function sessionTime(value: string | null): string {
+    if (value === null) return securityT('sessionNotRecorded');
+    const millis = SESSION_INSTANT_PATTERN.test(value) ? Date.parse(value) : NaN;
+    if (!Number.isFinite(millis)) return securityT('sessionTimeUnavailable');
+    return formatter.dateTime(millis, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'UTC'
+    });
+  }
+
   const [list, setList] = React.useState<SessionList>({ kind: 'loading' });
   const [revoking, setRevoking] = React.useState<{ id: string | null } | null>(
     null
@@ -298,11 +289,11 @@ export function SessionsCard({
         <div>
           <CardTitle className='flex items-center gap-2 text-base font-semibold'>
             <IconShieldLock className='text-primary h-4 w-4' />
-            Active Sessions
+            {securityT('sessionsTitle')}
             {list.kind === 'ready' && !list.after && !list.nextAfter ? ` (${sessions.length})` : ''}
           </CardTitle>
           <CardDescription>
-            Devices and locations currently authenticated with your account.
+            {securityT('sessionsSubtitle')}
           </CardDescription>
         </div>
         <div className='flex items-center gap-2'>
@@ -347,7 +338,6 @@ export function SessionsCard({
         ) : (
           <div className='bg-card divide-y overflow-hidden rounded-lg border'>
             {sessions.map((session) => {
-              const { device, isMobile } = parseUserAgent(session.userAgent);
               const isCurrent = session.current;
               const isRevoking = revoking?.id === session.id;
 
@@ -356,48 +346,46 @@ export function SessionsCard({
                   key={session.id}
                   className='hover:bg-muted/40 flex flex-col justify-between gap-3 p-3.5 transition-colors sm:flex-row sm:items-center'
                 >
-                  <div className='flex min-w-0 items-start gap-3'>
-                    <div className='bg-muted text-muted-foreground mt-0.5 flex-shrink-0 rounded-md p-2 sm:mt-0'>
-                      {isMobile ? (
-                        <IconDeviceMobile className='h-4 w-4' />
-                      ) : (
-                        <IconDeviceLaptop className='h-4 w-4' />
+                  <div className='min-w-0 space-y-1'>
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <span className='text-foreground text-sm font-semibold'>
+                        {securityT('sessionLabel')}
+                      </span>
+                      {isCurrent && (
+                        <Badge
+                          variant='outline'
+                          className='border-emerald-500/30 bg-emerald-50 py-0 text-[10px] text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        >
+                          {securityT('sessionCurrent')}
+                        </Badge>
                       )}
                     </div>
-                    <div className='min-w-0 space-y-1'>
-                      <div className='flex flex-wrap items-center gap-2'>
-                        <span className='text-foreground truncate text-sm font-semibold'>
-                          {device}
-                        </span>
-                        {isCurrent && (
-                          <Badge
-                            variant='outline'
-                            className='border-emerald-500/30 bg-emerald-50 py-0 text-[10px] text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                          >
-                            Current Session
-                          </Badge>
-                        )}
+                    <dl className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>
+                      <div>
+                        <dt className='inline'>{securityT('sessionIp')}: </dt>
+                        <dd className='inline'>{session.ipAddress?.trim() || securityT('sessionNotRecorded')}</dd>
                       </div>
-                      <div className='text-muted-foreground flex flex-wrap items-center gap-2 font-mono text-xs'>
-                        <span>IP: {session.ipAddress || 'Unknown IP'}</span>
-                        <span>•</span>
-                        <span>
-                          Signed in:{' '}
-                          {new Date(session.createdAt).toLocaleDateString()}
-                        </span>
-                        {session.lastUsedAt && (
-                          <>
-                            <span>•</span>
-                            <span>
-                              Last used:{' '}
-                              {new Date(
-                                session.lastUsedAt
-                              ).toLocaleTimeString()}
-                            </span>
-                          </>
-                        )}
+                      <div>
+                        <dt className='inline'>{securityT('sessionCreatedUtc')}: </dt>
+                        <dd className='inline'>{sessionTime(session.createdAt)}</dd>
                       </div>
-                    </div>
+                      <div>
+                        <dt className='inline'>{securityT('sessionRefreshedUtc')}: </dt>
+                        <dd className='inline'>{sessionTime(session.lastUsedAt)}</dd>
+                      </div>
+                      <div>
+                        <dt className='inline'>{securityT('sessionExpiresUtc')}: </dt>
+                        <dd className='inline'>{sessionTime(session.expiresAt)}</dd>
+                      </div>
+                    </dl>
+                    <details className='text-muted-foreground text-xs'>
+                      <summary className='cursor-pointer'>{securityT('sessionReportedClient')}</summary>
+                      <p className='break-all'>
+                        {session.userAgent?.trim()
+                          ? session.userAgent
+                          : securityT('sessionNotRecorded')}
+                      </p>
+                    </details>
                   </div>
 
                   <div>
@@ -409,13 +397,9 @@ export function SessionsCard({
                         disabled={actionsDisabled}
                         className='text-destructive hover:bg-destructive/10 h-8 px-2.5 text-xs'
                       >
-                        {isRevoking ? 'Revoking...' : 'Revoke Session'}
+                        {isRevoking ? securityT('sessionRevoking') : securityT('sessionRevoke')}
                       </Button>
-                    ) : (
-                      <span className='text-muted-foreground px-2 text-xs italic'>
-                        Active now
-                      </span>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );

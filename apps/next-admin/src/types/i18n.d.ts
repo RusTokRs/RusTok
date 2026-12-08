@@ -2064,8 +2064,26 @@ export type AppMessageKey =
   | 'security.session.lastActiveWeek'
   | 'security-session-lastActiveYesterday'
   | 'security.session.lastActiveYesterday'
+  | 'security-sessionCreatedUtc'
+  | 'security.sessionCreatedUtc'
+  | 'security-sessionCurrent'
+  | 'security.sessionCurrent'
+  | 'security-sessionExpiresUtc'
+  | 'security.sessionExpiresUtc'
   | 'security-sessionIp'
   | 'security.sessionIp'
+  | 'security-sessionLabel'
+  | 'security.sessionLabel'
+  | 'security-sessionNotRecorded'
+  | 'security.sessionNotRecorded'
+  | 'security-sessionRefreshedUtc'
+  | 'security.sessionRefreshedUtc'
+  | 'security-sessionReportedClient'
+  | 'security.sessionReportedClient'
+  | 'security-sessionRevoke'
+  | 'security.sessionRevoke'
+  | 'security-sessionRevoking'
+  | 'security.sessionRevoking'
   | 'security-sessionsFirst'
   | 'security.sessionsFirst'
   | 'security-sessionsNext'
@@ -2074,6 +2092,8 @@ export type AppMessageKey =
   | 'security.sessionsSubtitle'
   | 'security-sessionsTitle'
   | 'security.sessionsTitle'
+  | 'security-sessionTimeUnavailable'
+  | 'security.sessionTimeUnavailable'
   | 'security-signOutAll'
   | 'security.signOutAll'
   | 'security-subtitle'
@@ -4858,8 +4878,26 @@ export interface AppMessageArgs {
   'security.session.lastActiveWeek'?: Record<string, never>;
   'security-session-lastActiveYesterday'?: Record<string, never>;
   'security.session.lastActiveYesterday'?: Record<string, never>;
+  'security-sessionCreatedUtc'?: Record<string, never>;
+  'security.sessionCreatedUtc'?: Record<string, never>;
+  'security-sessionCurrent'?: Record<string, never>;
+  'security.sessionCurrent'?: Record<string, never>;
+  'security-sessionExpiresUtc'?: Record<string, never>;
+  'security.sessionExpiresUtc'?: Record<string, never>;
   'security-sessionIp'?: Record<string, never>;
   'security.sessionIp'?: Record<string, never>;
+  'security-sessionLabel'?: Record<string, never>;
+  'security.sessionLabel'?: Record<string, never>;
+  'security-sessionNotRecorded'?: Record<string, never>;
+  'security.sessionNotRecorded'?: Record<string, never>;
+  'security-sessionRefreshedUtc'?: Record<string, never>;
+  'security.sessionRefreshedUtc'?: Record<string, never>;
+  'security-sessionReportedClient'?: Record<string, never>;
+  'security.sessionReportedClient'?: Record<string, never>;
+  'security-sessionRevoke'?: Record<string, never>;
+  'security.sessionRevoke'?: Record<string, never>;
+  'security-sessionRevoking'?: Record<string, never>;
+  'security.sessionRevoking'?: Record<string, never>;
   'security-sessionsFirst'?: Record<string, never>;
   'security.sessionsFirst'?: Record<string, never>;
   'security-sessionsNext'?: Record<string, never>;
@@ -4868,6 +4906,8 @@ export interface AppMessageArgs {
   'security.sessionsSubtitle'?: Record<string, never>;
   'security-sessionsTitle'?: Record<string, never>;
   'security.sessionsTitle'?: Record<string, never>;
+  'security-sessionTimeUnavailable'?: Record<string, never>;
+  'security.sessionTimeUnavailable'?: Record<string, never>;
   'security-signOutAll'?: Record<string, never>;
   'security.signOutAll'?: Record<string, never>;
   'security-subtitle'?: Record<string, never>;
@@ -7653,8 +7693,26 @@ export interface AppMessages {
   'security.session.lastActiveWeek': Record<string, never>;
   'security-session-lastActiveYesterday': Record<string, never>;
   'security.session.lastActiveYesterday': Record<string, never>;
+  'security-sessionCreatedUtc': Record<string, never>;
+  'security.sessionCreatedUtc': Record<string, never>;
+  'security-sessionCurrent': Record<string, never>;
+  'security.sessionCurrent': Record<string, never>;
+  'security-sessionExpiresUtc': Record<string, never>;
+  'security.sessionExpiresUtc': Record<string, never>;
   'security-sessionIp': Record<string, never>;
   'security.sessionIp': Record<string, never>;
+  'security-sessionLabel': Record<string, never>;
+  'security.sessionLabel': Record<string, never>;
+  'security-sessionNotRecorded': Record<string, never>;
+  'security.sessionNotRecorded': Record<string, never>;
+  'security-sessionRefreshedUtc': Record<string, never>;
+  'security.sessionRefreshedUtc': Record<string, never>;
+  'security-sessionReportedClient': Record<string, never>;
+  'security.sessionReportedClient': Record<string, never>;
+  'security-sessionRevoke': Record<string, never>;
+  'security.sessionRevoke': Record<string, never>;
+  'security-sessionRevoking': Record<string, never>;
+  'security.sessionRevoking': Record<string, never>;
   'security-sessionsFirst': Record<string, never>;
   'security.sessionsFirst': Record<string, never>;
   'security-sessionsNext': Record<string, never>;
@@ -7663,6 +7721,8 @@ export interface AppMessages {
   'security.sessionsSubtitle': Record<string, never>;
   'security-sessionsTitle': Record<string, never>;
   'security.sessionsTitle': Record<string, never>;
+  'security-sessionTimeUnavailable': Record<string, never>;
+  'security.sessionTimeUnavailable': Record<string, never>;
   'security-signOutAll': Record<string, never>;
   'security.signOutAll': Record<string, never>;
   'security-subtitle': Record<string, never>;
