@@ -59,6 +59,20 @@ export class RustokSessionError extends Error {
   }
 }
 
+function requireFinalSessionReply(response: Response, message: string): void {
+  const { status } = response;
+  if (status === 200) return;
+
+  // A timeout does not prove the owner failed to commit. Nor does a
+  // provisional success status establish a session or confirm a revocation.
+  const rejected = status >= 400 && status < 500 && status !== 408;
+  throw new RustokSessionError(
+    status >= 400 && status <= 599 ? status : 502,
+    rejected ? 'rejected' : 'unknown',
+    message
+  );
+}
+
 interface SessionResponse {
   access_token: string;
   expires_in: number;
@@ -165,15 +179,7 @@ async function requestSession(
     );
   }
 
-  if (!response.ok) {
-    throw new RustokSessionError(
-      response.status,
-      response.status >= 400 && response.status < 500
-        ? 'rejected'
-        : 'unknown',
-      'Authentication request failed'
-    );
-  }
+  requireFinalSessionReply(response, 'Authentication request failed');
 
   try {
     return { response, data: parseSessionResponse(await response.json()) };
@@ -324,13 +330,7 @@ export async function revokeRustokSession(
     );
   }
 
-  if (!response.ok) {
-    throw new RustokSessionError(
-      response.status,
-      response.status < 500 ? 'rejected' : 'unknown',
-      'Rustok logout failed'
-    );
-  }
+  requireFinalSessionReply(response, 'Rustok logout was not confirmed');
   try {
     const body: unknown = await response.json();
     if (!body || typeof body !== 'object' || !('status' in body) || body.status !== 'ok') {

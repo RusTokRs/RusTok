@@ -411,6 +411,10 @@ existing and refreshed access projections must match tenant, subject and session
 before GraphQL dispatch. Backend JWT validation remains authoritative. A refresh
 409 is non-retryable without re-observation; failed refresh and missing Auth.js
 identity never clear Rustok cookies on the GraphQL path.
+The host accepts the owner's session receipt only on HTTP 200, then validates
+the identity and refresh envelope before persisting cookies. HTTP 408 is
+unconfirmed, not a definitive rejection. Only refresh can retry an unconfirmed
+request, once with the same original proof and lineage.
 
 ### Confirmed logout
 
@@ -420,6 +424,8 @@ and handles POST signout itself. Exact same-origin Origin and the frozen
 expected session ID are required. The authenticated identity, tenant UUID
 and refresh envelope must be present and match the owner precondition.
 An ambiguous or rejected revocation leaves both cookie sets untouched.
+The host requires HTTP 200 and the owner's `status: ok` receipt before
+staging cookie expirations. An HTTP 202 does not confirm revocation.
 After owner confirmation, the host stages the Auth.js session expirations
 through its CSRF-validated handler and stages Rustok cookie expirations without
 writing either set to the ambient cookie store. It emits both sets only on the
