@@ -1055,9 +1055,12 @@ mod tests {
             .expect("post read")
             .expect("post exists");
         let (comments_port, comments_state) = test_comments_port();
-        comments_state.set_count(tenant_id, first, 2);
-        comments_state.set_count(tenant_id, second, 3);
-        comments_state.set_count(other_tenant, foreign, 99);
+        {
+            let mut counts = comments_state.counts.lock().expect("comments test state");
+            counts.insert((tenant_id, first), 2);
+            counts.insert((tenant_id, second), 3);
+            counts.insert((other_tenant, foreign), 99);
+        }
         let before_reindex = outbox_event_count(&db, "index.reindex_requested").await;
         let handler =
             BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
