@@ -1093,12 +1093,15 @@ fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoVie
                 SavedQuoteState::Unavailable => view! {
                     <p role="status" class="mt-2 text-xs text-muted-foreground">{unavailable_label.clone()}</p>
                 }.into_any(),
-                SavedQuoteState::Ready { title, locale, view } => view! {
-                    <div class="mt-2 space-y-2" lang=locale.clone() dir="auto">
-                        {title.map(|title| view! { <p class="font-semibold">{title}</p> })}
-                        <RichTextHtml view content_locale=locale class="richtext text-sm leading-6 text-foreground" />
-                    </div>
-                }.into_any(),
+                SavedQuoteState::Ready { title, locale, view } => {
+                    let content_locale = locale.clone();
+                    view! {
+                        <div class="mt-2 space-y-2" lang=locale dir="auto">
+                            {title.map(|title| view! { <p class="font-semibold">{title}</p> })}
+                            <RichTextHtml view content_locale class="richtext text-sm leading-6 text-foreground" />
+                        </div>
+                    }.into_any()
+                },
             }}
         </div>
     }

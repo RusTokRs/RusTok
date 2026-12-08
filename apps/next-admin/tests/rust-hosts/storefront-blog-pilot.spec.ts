@@ -1,6 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test as base, type APIRequestContext, type Page } from '@playwright/test';
 import { blogArticles, blogCategories, pilotLocales } from './fixtures/blog-pilot';
+
+// The shopper browses anonymously while the operator keeps the language settings
+// open in a separate browser session, as they would during a storefront review.
+const test = base.extend<{ adminPage: Page }>({
+  adminPage: async ({ browser, baseURL }, use) => {
+    const adminPage = await browser.newPage({ baseURL });
+    try {
+      await use(adminPage);
+    } finally {
+      await adminPage.close();
+    }
+  },
+});
 
 type Category = { id: string; name: string; effectiveLocale: string };
 type Post = {
@@ -23,7 +36,7 @@ async function graphql<T>(request: APIRequestContext, query: string, variables =
   return payload.data!;
 }
 
-test('published Blog block shows the same articles and category names in EN, RU and FR', async ({ request, page, baseURL }) => {
+test('published Blog block shows the same articles and category names in EN, RU and FR', async ({ request, page, adminPage, baseURL }) => {
   test.skip(process.env.RUSTOK_BROWSER_MUTATIONS !== '1', 'Requires an explicitly opted-in, disposable browser database.');
   test.setTimeout(180_000);
   expect(baseURL && new URL(baseURL).hostname, 'Only mutate a loopback test host').toBe('127.0.0.1');
@@ -41,23 +54,19 @@ test('published Blog block shows the same articles and category names in EN, RU 
   const tenant = await readTenant();
   expect(tenant.name, 'Only mutate the workflow-owned fixture tenant').toBe('Browser Smoke');
 
-  const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Site languages', exact: true }) });
-  let signedIn = false;
-  const openLanguageSettings = async () => {
-    if (!signedIn) {
-      await page.goto('/admin/login');
-      await page.locator('#signin-tenant').fill('default');
-      await page.locator('#signin-email').fill(email);
-      await page.locator('#signin-password').fill(password);
-      await page.locator('form button[type=submit]').click();
-      await expect(page).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
-      signedIn = true;
-    }
-    await page.goto('/admin/modules/tenant');
-    await expect(panel).toBeVisible();
-  };
+  await adminPage.goto('/admin/login');
+  await adminPage.locator('#signin-tenant').fill('default');
+  await adminPage.locator('#signin-email').fill(email);
+  await adminPage.locator('#signin-password').fill(password);
+  await adminPage.locator('form button[type=submit]').click();
+  await expect(adminPage).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
+  await adminPage.goto('/admin/modules/tenant');
+  const panel = adminPage.locator('section').filter({
+    has: adminPage.getByRole('heading', { name: 'Site languages', exact: true }),
+  });
+  await expect(panel).toBeVisible();
+
   if (!tenant.siteLanguageSelection.enabledLanguages.some(({ locale }) => locale === 'fr')) {
-    await openLanguageSettings();
     const restore = panel.locator('[data-site-locale="fr"]').getByRole('button', { name: 'Enable', exact: true });
     if (await restore.isVisible()) {
       await restore.click();
@@ -155,7 +164,7 @@ test('published Blog block shows the same articles and category names in EN, RU 
     await expect(page.getByText(feature.copy.fr.body, { exact: true }).first()).toBeVisible();
   });
   await test.step('keep English only and verify the whole shared storefront header loses its language menu', async () => {
-    await openLanguageSettings();
+    await expect(panel).toBeVisible();
     for (const locale of ['ru', 'fr'] as const) {
       const row = panel.locator(`[data-site-locale="${locale}"]`);
       await row.getByRole('button', { name: 'Disable', exact: true }).click();
