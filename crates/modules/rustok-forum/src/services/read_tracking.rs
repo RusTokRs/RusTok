@@ -151,8 +151,6 @@ impl ForumTopicReadStateService {
         Ok(explicit_state(state))
     }
 
-    /// Marks the latest storefront-visible position in the same transaction
-    /// that checks the topic's open status and exact route-channel access.
     /// Marks the latest storefront-visible canonical topic position read in
     /// the same transaction that checks route and channel visibility.
     pub async fn mark_topic_read_current_storefront_visible(
@@ -854,12 +852,11 @@ impl ForumVisibilityScopedReadStateService {
             .await
     }
 
-    /// Marks one topic read after the same audience gate as
-    /// [`Self::get_topic_read_state_with_audience_context`]. The delegated
-    /// owner write still validates the high-water marks against the latest
-    /// approved reply position and topic revision.
-    /// Marks an owner-visible topic read after checking its complete audience
-    /// policy under the same category-tree and topic locks as the write.
+    /// Marks an owner-visible topic read after checking the same exact audience
+    /// gate as [`Self::get_topic_read_state_with_audience_context`], under the
+    /// same category-tree and topic locks as the write. The high-water marks are
+    /// validated against the latest approved reply position and topic revision
+    /// in that transaction.
     pub async fn mark_topic_read_with_audience_context(
         &self,
         tenant_id: Uuid,
