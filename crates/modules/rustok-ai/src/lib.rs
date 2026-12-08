@@ -26,8 +26,8 @@ pub mod graphql_runtime;
 pub mod mcp;
 #[cfg(feature = "server")]
 pub mod metrics;
-#[cfg(feature = "server")]
-pub use rustok_ai_migrations as migrations;
+#[cfg(feature = "migrations")]
+pub mod migrations;
 pub mod model;
 pub mod policy;
 pub mod ports;
@@ -91,7 +91,7 @@ pub use graphql_runtime::{AiGraphqlRuntimeData, AiGraphqlRuntimeError, attach_sc
 pub use mcp::{McpClientAdapter, ToolExecutionResult, ToolSourceLineage};
 #[cfg(feature = "server")]
 pub use metrics::{AiMetricBucket, AiRuntimeMetricsSnapshot};
-#[cfg(feature = "server")]
+#[cfg(feature = "migrations")]
 pub use migrations::AiMigrationSource;
 pub use model::{
     AgentPromptTemplateEvidence, AgentUsageEvidence, AiAlloyTaskInput, AiBlogDraftTaskInput,

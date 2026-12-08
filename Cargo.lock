@@ -178,7 +178,6 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 name = "alloy"
 version = "0.1.0"
 dependencies = [
- "alloy-migrations",
  "async-graphql",
  "async-trait",
  "axum",
@@ -206,17 +205,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "alloy-migrations"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-core",
- "sea-orm",
- "sea-orm-migration",
- "tokio",
 ]
 
 [[package]]
@@ -14351,7 +14339,6 @@ dependencies = [
  "rustok-ai-alloy",
  "rustok-ai-content",
  "rustok-ai-media",
- "rustok-ai-migrations",
  "rustok-ai-order",
  "rustok-ai-product",
  "rustok-api",
@@ -14451,17 +14438,6 @@ name = "rustok-ai-media"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rustok-ai-migrations"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-core",
- "sea-orm",
- "sea-orm-migration",
- "tokio",
 ]
 
 [[package]]
@@ -17112,14 +17088,14 @@ dependencies = [
 name = "rustok-migrations"
 version = "0.1.0"
 dependencies = [
- "alloy-migrations",
+ "alloy",
  "async-trait",
  "chrono",
  "flex",
  "hex",
  "percent-encoding",
  "rust_decimal",
- "rustok-ai-migrations",
+ "rustok-ai",
  "rustok-api",
  "rustok-auth",
  "rustok-blog-migrations",

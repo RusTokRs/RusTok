@@ -10,16 +10,7 @@ mod m20260825_000009_create_component_candidates;
 mod m20260913_000010_add_script_presentations;
 mod m20260914_000011_add_script_presentation_translation_change_plane;
 
-// The two initial migrations delegate to these same schema implementations.
-// Preserve the public runtime reexports and the historical helper file names.
-mod scripts {
-    pub mod migration;
-}
-mod execution_log {
-    pub mod migration;
-}
-pub use execution_log::migration::ScriptExecutionsMigration;
-pub use scripts::migration::ScriptsMigration;
+pub use crate::{ScriptExecutionsMigration, ScriptsMigration};
 
 use rustok_core::MigrationSource;
 use sea_orm_migration::MigrationTrait;

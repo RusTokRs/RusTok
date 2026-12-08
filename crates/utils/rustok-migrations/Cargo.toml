@@ -36,7 +36,7 @@ composition = [
     "dep:rustok-api",
     "dep:rustok-modules",
     "dep:rustok-tenant",
-    "dep:alloy-migrations",
+    "dep:alloy",
     "dep:flex",
     "dep:rustok-auth",
     "dep:rustok-rbac",
@@ -76,7 +76,7 @@ composition = [
     "dep:rustok-profiles",
     "dep:rustok-social-graph",
     "dep:rustok-translation",
-    "dep:rustok-ai-migrations",
+    "dep:rustok-ai",
     "dep:rustok-outbox",
     "dep:rustok-iggy-connector",
     "dep:rustok-iggy",
@@ -102,7 +102,7 @@ rustok-core.workspace = true
 rustok-modules = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 # Module crates — each owns its own migration files
-alloy-migrations = { workspace = true, optional = true }
+alloy = { workspace = true, optional = true }
 flex = { workspace = true, optional = true }
 rustok-auth = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
@@ -142,7 +142,7 @@ rustok-media = { workspace = true, optional = true }
 rustok-profiles = { workspace = true, optional = true, features = ["server"] }
 rustok-social-graph = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true }
-rustok-ai-migrations = { workspace = true, optional = true }
+rustok-ai = { workspace = true, optional = true, default-features = false, features = ["migrations"] }
 rustok-outbox = { workspace = true, optional = true }
 rustok-iggy-connector = { workspace = true, optional = true, features = ["migrations"] }
 rustok-iggy = { path = "../../modules/rustok-iggy", optional = true, default-features = false, features = ["migrations"] }

@@ -305,7 +305,7 @@ hasAll(revisionMigration, [
   'uidx_alloy_script_revisions_script_revision',
   'idx_alloy_script_revisions_tenant_script_revision'
 ], 'Alloy revision ledger migration');
-const scriptsMigration = read('crates/modules/alloy/src/migrations/scripts/migration.rs');
+const scriptsMigration = read('crates/modules/alloy/src/migration.rs');
 hasAll(scriptsMigration, [
   'alloy_script_tombstones',
   'idx_alloy_script_tombstones_deleted_at',

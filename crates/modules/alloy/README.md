@@ -3,9 +3,9 @@
 ## Purpose
 
 `alloy` owns the Alloy authoring and automation capability for RusToK.
-Its [schema-only contribution](src/migrations/README.md) is shared with the
-platform migrator. Schema composition no longer requires the Alloy runtime;
-all eleven historical migrations and existing runtime helper paths remain.
+Its eleven historical migrations and initial DDL helpers are compiled in
+this same package. The platform migrator uses `AlloyModule`; existing
+migration identities and public helper paths remain.
 
 ## Responsibilities
 

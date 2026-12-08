@@ -20,7 +20,7 @@ pub mod execution_log;
 pub mod graphql;
 pub mod integration;
 pub mod migration;
-pub use alloy_migrations as migrations;
+pub mod migrations;
 pub mod model;
 pub mod module;
 pub mod runner;

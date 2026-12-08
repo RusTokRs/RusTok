@@ -29,8 +29,6 @@ members = [
     "crates/modules/rustok-blog/src/migrations",
     "crates/modules/rustok-blog/admin",
     "crates/modules/rustok-ai/admin",
-    "crates/modules/rustok-ai/src/migrations",
-    "crates/modules/alloy/src/migrations",
     "crates/modules/rustok-mcp/admin",
     "crates/modules/rustok-comments/admin",
     "crates/modules/rustok-comments/storefront",
@@ -481,7 +479,6 @@ rustok-tenant = { path = "crates/modules/rustok-tenant" }
 rustok-rbac = { path = "crates/modules/rustok-rbac" }
 rustok-mcp = { path = "crates/modules/rustok-mcp" }
 rustok-ai = { path = "crates/modules/rustok-ai" }
-rustok-ai-migrations = { path = "crates/modules/rustok-ai/src/migrations" }
 rustok-ai-translation = { path = "crates/modules/rustok-ai-translation" }
 rustok-ai-content = { path = "crates/modules/rustok-ai-content" }
 rustok-ai-order = { path = "crates/modules/rustok-ai-order" }
@@ -507,7 +504,6 @@ rustok-rbac-cli = { path = "crates/modules/rustok-rbac/cli" }
 flex = { path = "crates/modules/flex" }
 flex-ports = { path = "crates/modules/flex/ports" }
 alloy = { path = "crates/modules/alloy" }
-alloy-migrations = { path = "crates/modules/alloy/src/migrations" }
 rustok-workflow = { path = "crates/modules/rustok-workflow" }
 schemars = "1.2"
 

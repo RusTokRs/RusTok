@@ -2,9 +2,9 @@
 
 ## Platform Capability Bindings
 - Implements `RusToKModule` via `AiModule`.
-- With `server`, reexports `rustok-ai-migrations` as `migrations` and
-  `AiMigrationSource`; the runtime and global migrator use the same schema
-  source and canonical slug. Schema composition no longer requires AI server.
+- With `migrations` (included by `server`), exposes its internal `migrations`
+  module and `AiMigrationSource`. The runtime and global migrator use the
+  same owner package, schema source and canonical slug.
 - Integrates with `rustok-core`, `rustok-mcp`, `rustok-runtime`, and `sea-orm`.
 - Provides Rig-based inference provider bindings (Gemini, Vertex AI, Bedrock, OpenAI-compatible).
 

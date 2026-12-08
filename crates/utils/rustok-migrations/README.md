@@ -25,14 +25,12 @@ ordering.
   `migrate status` without importing `apps/server`.
 - Domain modules export their own `MigrationSource` implementations; this crate
   aggregates them but does not own their tables or migration logic. Blog,
-  Forum, Forms, AI, and Alloy contribute through schema-only packages so migration
-  history remains available even when their runtimes are omitted. The AI
-  contribution retains all six owner migration identities and the same
-  executable objects; the three historical platform AI migrations are
-  unchanged. This removes the migrator's direct AI server dependency, not
-  the AI tables or other optional owner dependencies. Alloy likewise contributes
-  all eleven migrations through its schema-only package; its two initial
-  schema helpers and runtime reexports share the same implementation. Flex
+  Forum and Forms contribute through existing schema-only packages so migration
+  history remains available even when their runtimes are omitted. AI provides
+  its six historical owner migrations through the `migrations` feature of
+  `rustok-ai`, without enabling its server feature. Its three historical
+  platform migrations remain unchanged. Alloy contributes all eleven migrations
+  directly through `AlloyModule`, with its original DDL helpers. Flex
   contributes directly through `FlexModule` with all nine migrations, dependency
   and safety metadata. Its shared generation DDL remains in the Flex module
   and its historical foundation schema is still required by donor migrations.

@@ -16,7 +16,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
-alloy-migrations.workspace = true
 axum.workspace = true
 chrono.workspace = true
 serde.workspace = true

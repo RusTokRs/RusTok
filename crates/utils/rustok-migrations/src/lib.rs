@@ -543,10 +543,7 @@ mod composition {
         vec![
             super::ModuleMigrationSource::new(&rustok_modules::ModulesModule),
             super::ModuleMigrationSource::new(&rustok_tenant::TenantModule),
-            super::ModuleMigrationSource::from_source(
-                alloy_migrations::MODULE_SLUG,
-                &alloy_migrations::AlloyMigrationSource,
-            ),
+            super::ModuleMigrationSource::new(&alloy::AlloyModule),
             super::ModuleMigrationSource::new(&flex::FlexModule),
             super::ModuleMigrationSource::new(&rustok_auth::AuthModule),
             super::ModuleMigrationSource::new(&rustok_rbac::RbacModule),
@@ -597,8 +594,8 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_social_graph::SocialGraphModule),
             super::ModuleMigrationSource::new(&rustok_translation::TranslationModule),
             super::ModuleMigrationSource::from_source(
-                rustok_ai_migrations::MODULE_SLUG,
-                &rustok_ai_migrations::AiMigrationSource,
+                rustok_ai::migrations::MODULE_SLUG,
+                &rustok_ai::AiMigrationSource,
             ),
             super::ModuleMigrationSource::new(&rustok_iggy_connector::IggyConnectorModule),
             super::ModuleMigrationSource::new(&rustok_mcp::McpModule),
@@ -1175,9 +1172,9 @@ mod composition {
             use super::super::MigrationOwner;
 
             let inventory = Migrator::inventory().unwrap();
-            let expected = alloy_migrations::AlloyMigrationSource.migrations();
+            let expected = alloy::AlloyModule.migrations();
             let owner = MigrationOwner::Module {
-                slug: alloy_migrations::MODULE_SLUG.to_owned(),
+                slug: alloy::migrations::MODULE_SLUG.to_owned(),
             };
             let entries: Vec<_> = inventory.entries().iter()
                 .filter(|entry| entry.owner == owner)
@@ -1200,9 +1197,9 @@ mod composition {
             use super::super::MigrationOwner;
 
             let inventory = Migrator::inventory().unwrap();
-            let expected = rustok_ai_migrations::AiMigrationSource.migrations();
+            let expected = rustok_ai::AiMigrationSource.migrations();
             let ai_owner = MigrationOwner::Module {
-                slug: rustok_ai_migrations::MODULE_SLUG.to_owned(),
+                slug: rustok_ai::migrations::MODULE_SLUG.to_owned(),
             };
             let entries: Vec<_> = inventory.entries().iter()
                 .filter(|entry| entry.owner == ai_owner)

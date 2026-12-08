@@ -5,9 +5,9 @@
 ### Primary Public Types and Signatures
 
 - `pub struct AlloyModule`: Native RusToK module engine implementing `RusToKModule` and `MigrationSource`.
-- `migrations` reexports the owner schema-only `alloy-migrations` package.
-  `ScriptsMigration` and `ScriptExecutionsMigration` retain their existing
-  public runtime paths; they execute the same schema implementations.
+- `migrations` is an internal source module of the `alloy` package, exposed
+  through its public API. `ScriptsMigration` and `ScriptExecutionsMigration`
+  retain their public paths and original DDL implementations.
 - `pub fn create_default_engine() -> ScriptEngine`: Constructs default Rhai-backed scripting engine with standard libraries.
 - `pub fn create_engine_with_config(config: RhaiConfig) -> ScriptEngine`: Constructs Rhai engine with custom limits and settings.
 - `pub fn create_engine_for_phase(phase: ExecutionPhase) -> ScriptEngine`: Constructs Rhai engine tailored with phase-appropriate capability bridge.

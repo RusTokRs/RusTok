@@ -13,6 +13,7 @@ workspace = true
 
 [features]
 default = []
+migrations = ["dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 mod-blog = ["server", "dep:rustok-blog-owner"]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 fastembed = ["server", "dep:rig-fastembed"]
@@ -23,12 +24,11 @@ server = [
   "dep:jsonschema",
   "dep:once_cell",
   "dep:rhai",
-  "dep:rustok-ai-migrations",
+  "migrations",
   "dep:rustok-ai-content",
   "dep:rustok-ai-order",
   "dep:rustok-ai-product",
   "dep:rustok-ai-media",
-  "dep:rustok-core",
   "dep:rustok-media",
   "dep:rustok-mcp",
   "dep:rustok-order",
@@ -42,8 +42,6 @@ server = [
   "dep:rig-vertexai",
   "dep:schemars",
   "dep:secrecy",
-  "dep:sea-orm",
-  "dep:sea-orm-migration",
   "dep:tokio",
   "dep:tonic",
   "dep:url",
@@ -70,7 +68,6 @@ rig-bedrock = { workspace = true, optional = true }
 rig-fastembed = { workspace = true, optional = true, features = ["ort-download-binaries"] }
 rig-gemini-grpc = { workspace = true, optional = true }
 rig-vertexai = { workspace = true, optional = true }
-rustok-ai-migrations = { workspace = true, optional = true }
 rustok-ai-content = { workspace = true, optional = true }
 rustok-ai-order = { workspace = true, optional = true }
 rustok-ai-product = { workspace = true, optional = true }

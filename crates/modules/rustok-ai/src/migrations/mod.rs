@@ -39,7 +39,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ai_schema_only_source_preserves_exact_migration_identities() {
+    fn ai_owner_source_preserves_exact_migration_identities() {
         let expected = [
             "m20260710_000001_rig_provider_profiles",
             "m20260712_000001_provider_targets",
