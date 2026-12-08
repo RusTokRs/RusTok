@@ -1056,7 +1056,7 @@ mod tests {
                     RateLimitConfig::new(1, 60),
                     "test-csp-report",
                 )),
-                prefixes: Arc::new(vec!["/api/"]),
+                paths: crate::middleware::rate_limit::RateLimitPaths::Prefixes(vec!["/api/"]),
             }]),
             auth_config: None,
             trusted_auth_dimensions: false,

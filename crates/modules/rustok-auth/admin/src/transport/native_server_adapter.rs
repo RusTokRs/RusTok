@@ -767,6 +767,11 @@ fn auth_rest_client() -> Result<&'static reqwest::Client, ServerFnError> {
         .map_err(|_| server_error("Auth REST client is unavailable"))
 }
 
+/// Credential ingress is attached to the server function's generated route.
+#[cfg(feature = "ssr")]
+pub const CHANGE_PASSWORD_SERVER_FN_PATH: &str =
+    <ChangePasswordNative as leptos::server_fn::ServerFn>::PATH;
+
 #[server(prefix = "/api/fn", endpoint = "admin/change-password")]
 pub async fn change_password_native(
     token: String,

@@ -1176,28 +1176,47 @@ async fn disable_auth_response_caching(request: axum::extract::Request, next: Ne
     response
 }
 
+/// The same declarations mount Auth handlers and select their ingress budget.
+fn credential_routes()
+-> impl Iterator<Item = (&'static str, axum::routing::MethodRouter<ServerAuthRuntime>)> {
+    [
+        ("/api/auth/register", post(register)),
+        ("/api/auth/login", post(login)),
+        ("/api/auth/refresh", post(refresh)),
+        ("/api/auth/logout", post(logout)),
+        ("/api/auth/session/login", post(session_login)),
+        ("/api/auth/session/register", post(session_register)),
+        ("/api/auth/session/refresh", post(session_refresh)),
+        ("/api/auth/session/logout", post(session_logout)),
+        (INVITE_ACCEPT_PATH, post(accept_invite)),
+        ("/api/auth/reset/request", post(request_reset)),
+        ("/api/auth/reset/confirm", post(confirm_reset)),
+        ("/api/auth/verify/request", post(request_verification)),
+        ("/api/auth/verify/confirm", post(confirm_verification)),
+        ("/api/auth/sessions", get(list_sessions)),
+        ("/api/auth/sessions/revoke-all", post(revoke_all_sessions)),
+        ("/api/auth/sessions/{id}", delete(revoke_session)),
+        ("/api/auth/change-password", post(change_password)),
+    ]
+    .into_iter()
+}
+
+pub(crate) fn credential_route_paths() -> impl Iterator<Item = &'static str> {
+    credential_routes().map(|(path, _)| path)
+}
+
 pub fn router() -> crate::routes::ServerRouter {
-    axum::Router::new()
-        .route("/api/auth/register", post(register))
-        .route("/api/auth/login", post(login))
-        .route("/api/auth/refresh", post(refresh))
-        .route("/api/auth/logout", post(logout))
-        .route("/api/auth/session/login", post(session_login))
-        .route("/api/auth/session/register", post(session_register))
-        .route("/api/auth/session/refresh", post(session_refresh))
-        .route("/api/auth/session/logout", post(session_logout))
-        .route("/api/auth/me", get(me))
-        .route(INVITE_ACCEPT_PATH, post(accept_invite))
-        .route("/api/auth/reset/request", post(request_reset))
-        .route("/api/auth/reset/confirm", post(confirm_reset))
-        .route("/api/auth/verify/request", post(request_verification))
-        .route("/api/auth/verify/confirm", post(confirm_verification))
-        .route("/api/auth/sessions", get(list_sessions))
-        .route("/api/auth/sessions/revoke-all", post(revoke_all_sessions))
-        .route("/api/auth/sessions/{id}", delete(revoke_session))
-        .route("/api/auth/change-password", post(change_password))
-        .route("/api/auth/profile", post(update_profile))
-        .route("/api/auth/history", get(login_history))
+    // Keep the general API exceptions separate from credential registration.
+    let general_api_routes = [
+        ("/api/auth/me", get(me)),
+        ("/api/auth/profile", post(update_profile)),
+        ("/api/auth/history", get(login_history)),
+    ];
+    credential_routes()
+        .chain(general_api_routes)
+        .fold(axum::Router::new(), |router, (path, method)| {
+            router.route(path, method)
+        })
         .layer(axum::middleware::from_fn(disable_auth_response_caching))
 }
 

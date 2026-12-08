@@ -1299,7 +1299,7 @@ async fn resolve_ws_locale(
 }
 
 pub(crate) const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
-const GRAPHQL_WS_PATH: &str = "/api/graphql/ws";
+pub(crate) const GRAPHQL_WS_PATH: &str = "/api/graphql/ws";
 
 pub fn router() -> crate::routes::ServerRouter {
     axum::Router::new()
@@ -1308,7 +1308,7 @@ pub fn router() -> crate::routes::ServerRouter {
             get(graphql_playground).post(graphql_handler),
         )
         .route("/api/graphql/schema.graphql", get(graphql_schema_sdl))
-        .route("/api/graphql/ws", get(graphql_ws_handler))
+        .route(GRAPHQL_WS_PATH, get(graphql_ws_handler))
 }
 
 #[cfg(test)]

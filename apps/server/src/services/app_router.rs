@@ -2421,7 +2421,7 @@ mod tests {
             let rate_limit_state = PathRateLimitMiddlewareState {
                 policies: Arc::new(vec![PathRateLimitPolicy {
                     limiter: Arc::new(RateLimiter::new(RateLimitConfig::disabled())),
-                    prefixes: Arc::new(vec!["/api/"]),
+                    paths: crate::middleware::rate_limit::RateLimitPaths::Prefixes(vec!["/api/"]),
                 }]),
                 auth_config: Some(auth_config.clone()),
                 trusted_auth_dimensions: settings.rate_limit.trusted_auth_dimensions,

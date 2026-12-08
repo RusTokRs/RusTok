@@ -22,5 +22,8 @@ pub use app::providers::locale::{
     AdminLocaleContext, AdminLocaleProvider, Locale, use_admin_locale,
 };
 
+#[cfg(feature = "ssr")]
+pub use rustok_auth_admin::transport::native_server_adapter::CHANGE_PASSWORD_SERVER_FN_PATH;
+
 #[cfg(test)]
 mod contract_tests;

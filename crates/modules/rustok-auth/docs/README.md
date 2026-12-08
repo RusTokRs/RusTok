@@ -1487,13 +1487,19 @@ share an IP-only Auth namespace budget; authenticated password change, logout,
 names do not partition the budget. Backend-failure semantics remain unchanged.
 The session-revocation alias and fragment regression is authored, unrun.
 
-The host also charges the original request IP before Leptos native credential
-functions relay to REST. This includes password reset confirmation, email
-verification request and confirmation, and native admin password changes.
-Those routes share the direct REST Auth budget. The relay's own admission is
-independent; current-user reads and profile edits stay on the general API
-budget. The host rate-limit regression covers these routes and verifies that
-an unrelated or similarly named route retains the general budget.
+The host selects the Auth budget from mounted REST route declarations and the
+Leptos server-function registry, before dispatch and using the original trusted
+request IP. REST session revocation uses Axum's matched route template; an
+unregistered suffix does not inherit the Auth budget. The GraphQL WebSocket
+upgrade uses the same Auth budget, independently of its operation policy.
+
+New native credential functions belong under `/api/fn/auth/` and their
+registered POST paths are included automatically. The current-user read,
+general GraphQL relay and unrelated or unregistered API paths keep the
+general API budget. The existing `/api/fn/admin/change-password` path keeps its
+Auth budget when registered. Native relays and the upstream REST request keep
+independent admission; OAuth keeps its own namespace. Source regressions cover
+registered and unregistered routes and the shared client-IP bucket; unrun.
 
 ## Responsibility Zone
 
