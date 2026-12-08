@@ -48,15 +48,31 @@ pub fn RbacAdmin() {
     ${options.serverInUi ? "#[server] async fn bad() {}" : ""}
 }
 `);
+  const operations = [
+    ["bootstrap", "fetch_bootstrap", "SafeToRetry", true, "RBAC_ADMIN_BOOTSTRAP_QUERY"],
+    ["create_role", "create_role", "AtMostOnce", false, "CREATE_ROLE_MUTATION"],
+    ["update_role", "update_role", "AtMostOnce", Boolean(options.mutationFallback), "UPDATE_ROLE_MUTATION"],
+    ["delete_role", "delete_role", "AtMostOnce", false, "DELETE_ROLE_MUTATION"],
+  ];
   writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/mod.rs", `
 mod native_server_adapter;
-pub enum RbacAdminTransportError { NativeServer(String) }
-pub async fn fetch_bootstrap() {
-    native_server_adapter::fetch_bootstrap_native().await;
-}
+mod graphql_adapter;
+${operations.map(([operation, handler, safety, fallback]) => `
+pub async fn ${handler}() -> UiTransportResult<()> {
+    execute_transport_policy(
+        "rbac.${operation}", selected_transport_path(),
+        UiTransportRetrySafety::${safety}, ${fallback},
+        ${handler}_native,
+        || ${options.missingGraphql && operation === "delete_role" ? "missing()" : `graphql_adapter::${handler}()`},
+    ).await
+}`).join("\n")}
 ${options.graphqlInTransport ? "fn graphql_fallback() {}" : ""}
 ${options.serverInFacade ? "#[server] async fn bad() {}" : ""}
 `);
+  writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/graphql_adapter.rs",
+    operations.map(([, handler, , , doc]) => `pub async fn ${handler}() { execute_graphql(${doc}).await; }`).join("\n"));
+  writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/documents.rs",
+    operations.map(([, , , , doc]) => `pub const ${doc}: &str = "";`).join("\n"));
   writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/native_server_adapter.rs", `
 use leptos::prelude::*;
 use rustok_core::ModuleRegistry;
@@ -64,7 +80,7 @@ use rustok_api::infer_user_role_from_permissions;
 #[server]
 pub async fn fetch_bootstrap_native() -> Result<(), ServerFnError> { Ok(()) }
 `);
-  writeFixtureFile(root, "crates/modules/rustok-rbac/docs/implementation-plan.md", "native-only\nverify-rbac-admin-boundary.mjs\n");
+  writeFixtureFile(root, "crates/modules/rustok-rbac/docs/implementation-plan.md", "selected native/GraphQL\nverify-rbac-admin-boundary.mjs\n");
   writeFixtureFile(root, "docs/modules/registry.md", "verify-rbac-admin-boundary.mjs\n");
   if (options.legacyApiFile) {
     writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/api.rs", "pub async fn fetch_bootstrap() {}\n");
@@ -115,9 +131,17 @@ test("RBAC admin boundary verifier rejects raw transport calls from UI", () => {
 });
 
 test("RBAC admin boundary verifier rejects package-local GraphQL fallback", () => {
-  expectFailure({ graphqlInTransport: true }, /must not invent a package-local GraphQL fallback/);
+  expectFailure({ graphqlInTransport: true }, /fallback must be owned by the shared transport policy/);
 });
 
 test("RBAC admin boundary verifier rejects server functions outside native adapter", () => {
   expectFailure({ serverInFacade: true }, /server-function endpoint belongs in native_server_adapter.rs/);
+});
+
+test("RBAC admin boundary verifier rejects fallback for role mutations", () => {
+  expectFailure({ mutationFallback: true }, /update_role must use shared AtMostOnce policy with fallback=false/);
+});
+
+test("RBAC admin boundary verifier rejects a missing GraphQL mutation hook", () => {
+  expectFailure({ missingGraphql: true }, /delete_role must wire the GraphQL adapter/);
 });

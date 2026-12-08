@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // RusTok RBAC admin FFA boundary guardrails.
 // Fast source-level checks for the module-owned core/transport/ui split and
-// the documented native-only RBAC admin overview transport exception.
+// the shared transport policy for native and GraphQL adapters.
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -48,6 +48,8 @@ const corePath = "crates/modules/rustok-rbac/admin/src/core.rs";
 const uiPath = "crates/modules/rustok-rbac/admin/src/ui/leptos.rs";
 const transportModPath = "crates/modules/rustok-rbac/admin/src/transport/mod.rs";
 const nativeAdapterPath = "crates/modules/rustok-rbac/admin/src/transport/native_server_adapter.rs";
+const graphqlAdapterPath = "crates/modules/rustok-rbac/admin/src/transport/graphql_adapter.rs";
+const documentsPath = "crates/modules/rustok-rbac/admin/src/transport/documents.rs";
 const localPlanPath = "crates/modules/rustok-rbac/docs/implementation-plan.md";
 const registryPath = "docs/modules/registry.md";
 
@@ -57,6 +59,8 @@ for (const filePath of [
   uiPath,
   transportModPath,
   nativeAdapterPath,
+  graphqlAdapterPath,
+  documentsPath,
   localPlanPath,
   registryPath,
 ]) {
@@ -72,6 +76,8 @@ const core = readRepo(corePath);
 const ui = readRepo(uiPath);
 const transportMod = readRepo(transportModPath);
 const nativeAdapter = readRepo(nativeAdapterPath);
+const graphqlAdapter = readRepo(graphqlAdapterPath);
+const documents = readRepo(documentsPath);
 const localPlan = readRepo(localPlanPath);
 const registry = readRepo(registryPath);
 
@@ -101,17 +107,38 @@ for (const marker of ["mod api;", "crate::api", /(^|[^A-Za-z0-9_])api::/, "nativ
 }
 
 assertContains(transportMod, "mod native_server_adapter;", `${transportModPath}: transport facade must wire native adapter`);
-assertContains(transportMod, "RbacAdminTransportError", `${transportModPath}: transport facade must expose typed error envelope`);
-assertContains(transportMod, "fetch_bootstrap_native().await", `${transportModPath}: facade must call native bootstrap path`);
+assertContains(transportMod, "mod graphql_adapter;", `${transportModPath}: transport facade must wire GraphQL adapter`);
 assertNotContains(transportMod, "#[server", `${transportModPath}: server-function endpoint belongs in native_server_adapter.rs`);
-assertNotContains(transportMod, "graphql", `${transportModPath}: RBAC overview must not invent a package-local GraphQL fallback`);
+assertNotContains(transportMod, /\b(?:execute_with_fallback|graphql_fallback)\b/, `${transportModPath}: fallback must be owned by the shared transport policy`);
+
+for (const [operation, handler, safety, fallback, document] of [
+  ["bootstrap", "fetch_bootstrap", "SafeToRetry", true, "RBAC_ADMIN_BOOTSTRAP_QUERY"],
+  ["create_role", "create_role", "AtMostOnce", false, "CREATE_ROLE_MUTATION"],
+  ["update_role", "update_role", "AtMostOnce", false, "UPDATE_ROLE_MUTATION"],
+  ["delete_role", "delete_role", "AtMostOnce", false, "DELETE_ROLE_MUTATION"],
+]) {
+  const operationStart = transportMod.indexOf(`pub async fn ${handler}(`);
+  const nextOperation = transportMod.indexOf("pub async fn ", operationStart + 1);
+  const body = operationStart < 0 ? "" : transportMod.slice(operationStart, nextOperation < 0 ? undefined : nextOperation);
+  assertContains(body, "-> UiTransportResult<", `${transportModPath}: ${handler} must expose the shared typed result`);
+  assertContains(
+    body,
+    new RegExp(String.raw`execute_transport_policy\s*\(\s*"rbac[.]${operation}"\s*,\s*selected_transport_path\(\)\s*,\s*UiTransportRetrySafety::${safety}\s*,\s*${fallback}\s*,`),
+    `${transportModPath}: ${handler} must use shared ${safety} policy with fallback=${fallback}`,
+  );
+  assertContains(body, `${handler}_native`, `${transportModPath}: ${handler} must wire the native adapter`);
+  assertContains(body, `graphql_adapter::${handler}(`, `${transportModPath}: ${handler} must wire the GraphQL adapter`);
+  assertContains(graphqlAdapter, `pub async fn ${handler}(`, `${graphqlAdapterPath}: expected ${handler} endpoint`);
+  assertContains(graphqlAdapter, document, `${graphqlAdapterPath}: expected shared ${document}`);
+  assertContains(documents, `const ${document}:`, `${documentsPath}: expected shared ${document}`);
+}
 
 assertContains(nativeAdapter, "#[server", `${nativeAdapterPath}: native adapter must contain server-function endpoint`);
 assertContains(nativeAdapter, "fetch_bootstrap_native", `${nativeAdapterPath}: native adapter must own bootstrap server-function endpoint`);
 assertContains(nativeAdapter, "ModuleRegistry", `${nativeAdapterPath}: native adapter must build module permission catalog from host registry`);
 assertContains(nativeAdapter, "infer_user_role_from_permissions", `${nativeAdapterPath}: native adapter must derive role snapshot from auth permissions`);
 
-assertContains(localPlan, "native-only", `${localPlanPath}: local plan must document native-only admin transport exception`);
+assertContains(localPlan, "selected native/GraphQL", `${localPlanPath}: local plan must document selected native/GraphQL transport`);
 assertContains(localPlan, "verify-rbac-admin-boundary.mjs", `${localPlanPath}: local plan must record fast boundary guardrail evidence`);
 assertContains(registry, "verify-rbac-admin-boundary.mjs", `${registryPath}: central registry must record RBAC admin boundary guardrail`);
 

@@ -145,7 +145,10 @@ has not taken the higher UUID, in both former orders. Compilation is pending.
 - FFA status: `in_progress`
 - FBA status: `boundary_ready`
 - Structural shape: `core_transport_ui`
-- Transport profile: temporary native-only; native/GraphQL admin parity is in progress.
+- Admin transport profile: selected native/GraphQL. The read-only bootstrap
+  may retry through the other adapter via the shared UI transport policy.
+  Role create/update/delete are at-most-once, with no cross-transport retry.
+  Mounted runtime parity and degraded-path evidence are still pending.
 - Active contract-test profile: `in_process` only. Remote adapters and remote
   profile switching are deferred under the embedded-first platform plan.
 - The compatible provider-registry baseline is validated through
