@@ -15,14 +15,10 @@ use serde::Deserialize;
 
 use crate::error::ForumError;
 
-const PAGE_BACKED_FORUM_QUERY_FIELDS: [&str; 5] = [
-    "forumCategories",
-    "forumTopics",
-    "forumReplies",
-    "forumStorefrontCategories",
-    "forumStorefrontReplies",
-];
+const PAGE_BACKED_FORUM_QUERY_FIELDS: [&str; 2] =
+    ["forumCategories", "forumStorefrontCategories"];
 const PAGE_BOUNDARY_ERROR: &str = "Forum pagination window must start on a page boundary";
+const EMPTY_WINDOW_ERROR: &str = "Forum page-backed pagination window must not be empty";
 
 /// Adds the stable Forum domain error contract to GraphQL resolver failures and
 /// rejects pagination windows that cannot be represented by the current
@@ -35,8 +31,8 @@ const PAGE_BOUNDARY_ERROR: &str = "Forum pagination window must start on a page 
 /// covers older Forum resolvers that manually constructed
 /// `async_graphql::Error` from the already redacted `ForumError::Display` text.
 ///
-/// Forum list services currently accept `(page, per_page)`, while the GraphQL
-/// contract accepts arbitrary offsets and cursors. An offset that is not a
+/// Forum category list services currently accept `(page, per_page)`, while the
+/// GraphQL contract accepts arbitrary offsets and cursors. An offset that is not a
 /// multiple of the normalized limit would otherwise be rounded down by integer
 /// division and return rows from the wrong window. The request policy resolves
 /// literal, variable and defaulted pagination inputs, delegates normalization
@@ -124,9 +120,10 @@ fn validate_forum_pagination_request(request: &mut Request) -> ServerResult<()> 
 
     // Clone variables before borrowing the parsed document from Request.
     let variables = request.variables.clone();
+    let operation_name = request.operation_name.clone();
     let error = {
         let document = request.parsed_query()?;
-        forum_pagination_error(document, &variables)
+        forum_pagination_error(document, &variables, operation_name.as_deref())
     };
 
     match error {
@@ -138,26 +135,45 @@ fn validate_forum_pagination_request(request: &mut Request) -> ServerResult<()> 
 fn forum_pagination_error(
     document: &ExecutableDocument,
     variables: &Variables,
+    operation_name: Option<&str>,
 ) -> Option<ServerError> {
-    for (_, operation) in document.operations.iter() {
-        if operation.node.ty != OperationType::Query {
-            continue;
-        }
-
-        let defaults = operation_variable_defaults(&operation.node);
-        let mut visited_fragments = HashSet::new();
-        if let Some(error) = selection_set_pagination_error(
-            &operation.node.selection_set.node,
-            document,
-            variables,
-            &defaults,
-            &mut visited_fragments,
-        ) {
-            return Some(error);
-        }
+    let mut operations = document.operations.iter();
+    let operation = match operation_name {
+        Some(selected) => operations.find_map(|(name, operation)| {
+            name.is_some_and(|name| name.as_str() == selected)
+                .then_some(operation)
+        }),
+        None => match (operations.next(), operations.next()) {
+            (Some((_, only)), None) => Some(only),
+            _ => None,
+        },
+    }?;
+    if operation.node.ty != OperationType::Query {
+        return None;
     }
 
-    None
+    let defaults = operation_variable_defaults(&operation.node);
+    selection_set_pagination_error(
+        &operation.node.selection_set.node,
+        document,
+        variables,
+        &defaults,
+    )
+}
+
+/// Page-backed category services cannot represent an empty or unaligned window.
+/// Use the same validation in preflight and in the actual category resolvers.
+pub(super) fn normalize_page_backed_pagination(
+    pagination: &PaginationInput,
+) -> async_graphql::Result<(i64, i64)> {
+    let (offset, limit) = pagination.normalize()?;
+    if limit == 0 {
+        return Err(<FieldError as GraphQLError>::bad_user_input(EMPTY_WINDOW_ERROR));
+    }
+    if offset % limit != 0 {
+        return Err(<FieldError as GraphQLError>::bad_user_input(PAGE_BOUNDARY_ERROR));
+    }
+    Ok((offset, limit))
 }
 
 fn operation_variable_defaults(operation: &OperationDefinition) -> HashMap<Name, ConstValue> {
@@ -198,15 +214,9 @@ fn pagination_value_error(
         return None;
     };
     let pagination_input: PaginationInput = arguments.into();
-    let (offset, limit) = match pagination_input.normalize() {
-        Ok(window) => window,
-        Err(error) => return Some(error.into_server_error(position)),
-    };
-
-    (offset % limit != 0).then(|| {
-        <FieldError as GraphQLError>::bad_user_input(PAGE_BOUNDARY_ERROR)
-            .into_server_error(position)
-    })
+    normalize_page_backed_pagination(&pagination_input)
+        .err()
+        .map(|error| error.into_server_error(position))
 }
 
 fn selection_set_pagination_error(
@@ -214,9 +224,14 @@ fn selection_set_pagination_error(
     document: &ExecutableDocument,
     variables: &Variables,
     defaults: &HashMap<Name, ConstValue>,
-    visited_fragments: &mut HashSet<Name>,
 ) -> Option<ServerError> {
-    for selection in &selection_set.items {
+    let mut pending = vec![selection_set.items.iter()];
+    let mut visited_fragments = HashSet::new();
+    while let Some(mut selections) = pending.pop() {
+        let Some(selection) = selections.next() else {
+            continue;
+        };
+        pending.push(selections);
         match &selection.node {
             Selection::Field(field) => {
                 if !is_page_backed_forum_query(field.node.name.node.as_str()) {
@@ -243,27 +258,12 @@ fn selection_set_pagination_error(
                 let fragment_name = fragment.node.fragment_name.node.clone();
                 if visited_fragments.insert(fragment_name.clone())
                     && let Some(definition) = document.fragments.get(&fragment_name)
-                    && let Some(error) = selection_set_pagination_error(
-                        &definition.node.selection_set.node,
-                        document,
-                        variables,
-                        defaults,
-                        visited_fragments,
-                    )
                 {
-                    return Some(error);
+                    pending.push(definition.node.selection_set.node.items.iter());
                 }
             }
             Selection::InlineFragment(fragment) => {
-                if let Some(error) = selection_set_pagination_error(
-                    &fragment.node.selection_set.node,
-                    document,
-                    variables,
-                    defaults,
-                    visited_fragments,
-                ) {
-                    return Some(error);
-                }
+                pending.push(fragment.node.selection_set.node.items.iter());
             }
         }
     }
@@ -407,7 +407,10 @@ mod tests {
     use rustok_api::graphql::{PaginationInput, encode_cursor};
     use serde_json::json;
 
-    use super::{ForumGraphqlErrorExtension, PAGE_BOUNDARY_ERROR, annotate_forum_error};
+    use super::{
+        EMPTY_WINDOW_ERROR, ForumGraphqlErrorExtension, PAGE_BOUNDARY_ERROR,
+        annotate_forum_error, normalize_page_backed_pagination,
+    };
     use crate::error::ForumError;
 
     struct Query;
@@ -438,6 +441,70 @@ mod tests {
 
     fn forum_path(error: ServerError) -> ServerError {
         error.with_path(vec![PathSegment::Field("forumTopic".to_string())])
+    }
+
+    #[tokio::test]
+    async fn validates_only_the_selected_operation() {
+        let document = "query Good { otherItems } query Bad { forumCategories(pagination: { offset: 3, limit: 20 }) }";
+        let good = schema()
+            .execute(Request::new(document).operation_name("Good"))
+            .await;
+        assert!(good.errors.is_empty());
+
+        let bad = schema()
+            .execute(Request::new(document).operation_name("Bad"))
+            .await;
+        assert_eq!(bad.errors.len(), 1);
+        assert_eq!(bad.errors[0].message, PAGE_BOUNDARY_ERROR);
+
+        let ambiguous = schema().execute(document).await;
+        assert!(!ambiguous.errors.is_empty());
+        assert_ne!(ambiguous.errors[0].message, PAGE_BOUNDARY_ERROR);
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_cursor_window_without_panicking() {
+        let pagination = PaginationInput {
+            before: Some(encode_cursor(0)),
+            ..Default::default()
+        };
+        assert_eq!(
+            normalize_page_backed_pagination(&pagination).unwrap_err().message,
+            EMPTY_WINDOW_ERROR,
+        );
+        let response = schema()
+            .execute(Request::new(format!(
+                "{{ forumCategories(pagination: {{ before: \"{}\" }}) }}",
+                encode_cursor(0)
+            )))
+            .await;
+        assert_eq!(response.errors.len(), 1);
+        assert_eq!(response.errors[0].message, EMPTY_WINDOW_ERROR);
+        assert_eq!(
+            extension_value(&response.errors[0], "code"),
+            Some(&Value::from("BAD_USER_INPUT"))
+        );
+    }
+
+    #[test]
+    fn fragment_preflight_handles_cycles_and_deep_acyclic_chains() {
+        use async_graphql::parser::parse_query;
+
+        let mut source = "query Forum { ...F0 }".to_string();
+        for index in 0..4096 {
+            source.push_str(&format!(" fragment F{index} on Query {{ ...F{} }}", index + 1));
+        }
+        source.push_str(" fragment F4096 on Query { forumCategories(pagination: { offset: 3, limit: 20 }) }");
+        let document = parse_query(&source).expect("fragment chain should parse");
+        let error = super::forum_pagination_error(&document, &Variables::default(), Some("Forum"))
+            .expect("invalid window must be reached");
+        assert_eq!(error.message, PAGE_BOUNDARY_ERROR);
+
+        let cycle = parse_query("query Forum { ...A } fragment A on Query { ...B } fragment B on Query { ...A forumCategories(pagination: { offset: 3, limit: 20 }) }")
+            .expect("fragment cycle should parse before schema validation");
+        let error = super::forum_pagination_error(&cycle, &Variables::default(), Some("Forum"))
+            .expect("invalid window must be reached through cycle");
+        assert_eq!(error.message, PAGE_BOUNDARY_ERROR);
     }
 
     #[tokio::test]

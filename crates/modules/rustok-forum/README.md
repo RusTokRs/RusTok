@@ -260,6 +260,12 @@ See the canonical settings contract in
   are also authored, not executed. Existing privacy-safe `null` responses remain
   unchanged. The bounded source guard is
   `npm run verify:forum:graphql-error-provenance` (not runtime proof).
+  GraphQL category pagination validates only the selected operation, walks root
+  fragments iteratively, and rejects empty or non-page-aligned normalized windows
+  with `BAD_USER_INPUT`. Both category resolvers enforce the same guard directly;
+  cursor-backed topic/reply lists are unaffected. REST mention/quote targets that
+  cannot be admitted return a privacy-safe HTTP 400 with their stable Forum
+  error code, not an internal error. Regression tests are authored, not executed.
   **Taxonomy consumer wiring:** configured ports now reach category-route and
   category audience metadata/inherited-policy reads through GraphQL, REST, native,
   Search and SEO composition. SEO forwards a generic host capability snapshot;
