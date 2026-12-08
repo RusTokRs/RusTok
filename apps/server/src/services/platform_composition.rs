@@ -5,6 +5,7 @@ use thiserror::Error;
 
 use crate::modules::{
     InstalledManifestModule, ManifestDiff, ManifestError, ManifestManager, ModulesManifest,
+    NativePresetPreview, NativePresetPreviewError,
 };
 use rustok_api::{ModuleCompositionSnapshotView, PortError, StaticInstalledModuleView};
 use rustok_build::build::Model as Build;
@@ -14,7 +15,7 @@ use rustok_modules::{
     ModuleCompositionBuildEnqueueResult, ModuleCompositionBuildEnqueuer,
     ModuleCompositionBuildLease, ModuleCompositionError, ModuleCompositionOperation,
     ModuleCompositionSnapshot, ModuleCompositionUpdate, ModuleControlPlane, ModuleDefinitionError,
-    SeaOrmModuleCompositionService, SharedStaticInstalledModuleReader, StaticInstalledModuleReader,
+    ModulePresetSelection, SeaOrmModuleCompositionService, SharedStaticInstalledModuleReader, StaticInstalledModuleReader,
     StaticInstalledModuleReaderError,
 };
 use std::sync::Arc;
@@ -122,6 +123,44 @@ impl PlatformCompositionModuleChange {
                 format!("upgrade module {module_slug}"),
             )),
         }
+    }
+}
+
+/// Review of one verified durable composition, not a write permit.
+#[derive(Debug)]
+pub struct PlatformPresetPreview {
+    pub revision: i64,
+    pub manifest_hash: String,
+    pub preview: NativePresetPreview,
+}
+
+#[derive(Debug, Error)]
+pub enum PlatformPresetPreviewError {
+    #[error(transparent)]
+    Composition(#[from] PlatformCompositionError),
+    #[error(transparent)]
+    Preview(#[from] NativePresetPreviewError),
+}
+
+impl PlatformPresetPreview {
+    fn require_review(
+        &self,
+        expected_revision: i64,
+        expected_manifest_hash: &str,
+        expected_review_hash: &str,
+    ) -> Result<(), PlatformPresetPreviewError> {
+        if self.revision != expected_revision {
+            return Err(PlatformCompositionError::RevisionConflict {
+                expected: expected_revision,
+                current: self.revision,
+            }.into());
+        }
+        if self.manifest_hash != expected_manifest_hash
+            || self.preview.review_hash != expected_review_hash
+        {
+            return Err(NativePresetPreviewError::StaleReview.into());
+        }
+        Ok(())
     }
 }
 
@@ -300,6 +339,41 @@ impl PlatformCompositionService {
         db: &DatabaseConnection,
     ) -> Result<ModuleCompositionSnapshotView, PlatformCompositionError> {
         Self::active_snapshot(db).await.map(Into::into)
+    }
+
+    /// Read an existing verified owner snapshot without bootstrapping.
+    pub async fn preview_additive_presets(
+        db: &DatabaseConnection,
+        registry: &rustok_core::ModuleRegistry,
+        selection: &ModulePresetSelection,
+    ) -> Result<PlatformPresetPreview, PlatformPresetPreviewError> {
+        let owner = ModuleControlPlane::new(db.clone()).composition();
+        let snapshot = Self::snapshot_from_owner(
+            owner.active_snapshot().await.map_err(PlatformCompositionError::from)?,
+        )?;
+        ManifestManager::validate_with_registry(&snapshot.manifest, registry)
+            .map_err(PlatformCompositionError::from)?;
+        let preview = ManifestManager::preview_additive_presets(&snapshot.manifest, selection)?;
+        Ok(PlatformPresetPreview {
+            revision: snapshot.revision,
+            manifest_hash: snapshot.manifest_hash,
+            preview,
+        })
+    }
+
+    /// Read-only recheck. Eventual admission must consume these identities
+    /// under the existing owner fence.
+    pub async fn recheck_additive_preset_review(
+        db: &DatabaseConnection,
+        registry: &rustok_core::ModuleRegistry,
+        selection: &ModulePresetSelection,
+        expected_revision: i64,
+        expected_manifest_hash: &str,
+        expected_review_hash: &str,
+    ) -> Result<PlatformPresetPreview, PlatformPresetPreviewError> {
+        let current = Self::preview_additive_presets(db, registry, selection).await?;
+        current.require_review(expected_revision, expected_manifest_hash, expected_review_hash)?;
+        Ok(current)
     }
 
     /// Compute the plan against one existing owner revision without bootstrapping,
@@ -640,6 +714,38 @@ mod tests {
     use super::static_installed_module_view;
     use crate::modules::InstalledManifestModule;
     use rustok_api::manifest_hash::hash_manifest_snapshot;
+
+    #[test]
+    fn additive_review_rejects_revision_aba_and_changed_hashes() {
+        use super::{NativePresetPreview, NativePresetPreviewError, PlatformCompositionError,
+            PlatformPresetPreview, PlatformPresetPreviewError};
+        let reviewed = PlatformPresetPreview {
+            revision: 9,
+            manifest_hash: "base".into(),
+            preview: NativePresetPreview {
+                modules: Default::default(),
+                reasons: Default::default(),
+                versions: Default::default(),
+                retained_modules: Default::default(),
+                added_modules: Default::default(),
+                review_hash: "review".into(),
+                build_blocker: None,
+            },
+        };
+        assert!(reviewed.require_review(9, "base", "review").is_ok());
+        assert!(matches!(
+            reviewed.require_review(7, "base", "review"),
+            Err(PlatformPresetPreviewError::Composition(
+                PlatformCompositionError::RevisionConflict { expected: 7, current: 9 }
+            ))
+        ));
+        for (base, review) in [("changed", "review"), ("base", "changed")] {
+            assert!(matches!(
+                reviewed.require_review(9, base, review),
+                Err(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview))
+            ));
+        }
+    }
 
     #[test]
     fn manifest_snapshot_hash_is_sha256_hex() {

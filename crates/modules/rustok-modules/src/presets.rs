@@ -187,6 +187,7 @@ pub struct ModulePresetSelection {
 #[serde(rename_all = "snake_case")]
 pub enum ModulePresetReason {
     Required,
+    Retained,
     Preset(ModulePresetId),
     Explicit,
     Dependency(String),
@@ -207,6 +208,8 @@ pub enum ModulePresetSelectionError {
     ContradictorySelection(String),
     #[error("excluded module '{0}' is required by the selected composition")]
     ExcludedDependency(String),
+    #[error("installed module '{0}' cannot be excluded by an additive preset selection")]
+    RetainedExcluded(String),
     #[error("advanced infrastructure module '{0}' requires explicit opt-in")]
     AdvancedOptInRequired(String),
     #[error("version pin references unselected module '{0}'")]
@@ -302,6 +305,20 @@ impl ModulePresetCatalog {
             }
         }
         Ok(())
+    }
+
+    /// Retained advanced options require no new opt-in. Exclusions cannot
+    /// request removal of installed membership.
+    pub fn validate_additive_selection<'a>(
+        &self,
+        selection: &ModulePresetSelection,
+        retained: &BTreeSet<String>,
+        additions: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ModulePresetSelectionError> {
+        if let Some(slug) = selection.exclude.intersection(retained).next() {
+            return Err(ModulePresetSelectionError::RetainedExcluded(slug.clone()));
+        }
+        self.validate_resolved_selection(selection, additions)
     }
 
     /// Check exact pins against the actual selected versions, never by
@@ -587,6 +604,24 @@ mod tests {
             selection.include.insert(slug.to_owned());
             assert_eq!(catalog.validate_resolved_selection(&selection, [slug]), Ok(()));
         }
+    }
+
+    #[test]
+    fn additive_policy_distinguishes_retained_and_new_membership() {
+        let catalog = module_preset_catalog();
+        let mut selection = catalog.initial_selection();
+        selection.include.clear();
+        let retained = BTreeSet::from(["alloy".to_owned(), "media".to_owned()]);
+        assert_eq!(catalog.validate_additive_selection(&selection, &retained, ["blog"]), Ok(()));
+        assert_eq!(
+            catalog.validate_additive_selection(&selection, &retained, ["iggy_connector"]),
+            Err(ModulePresetSelectionError::AdvancedOptInRequired("iggy_connector".into()))
+        );
+        selection.exclude.insert("media".to_owned());
+        assert_eq!(
+            catalog.validate_additive_selection(&selection, &retained, ["blog"]),
+            Err(ModulePresetSelectionError::RetainedExcluded("media".into()))
+        );
     }
 
     #[test]

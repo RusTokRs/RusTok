@@ -6,6 +6,8 @@ The server exposes `mod-tax` and includes it in the default native commerce feat
 
 ## First-party catalog discovery
 
+Additive preview shares the initial resolver, retains active entries and defaults, and binds review to the existing owner revision and manifest hash. Read-only recheck is not candidate admission. Local package evidence and build coverage remain prerequisites.
+
 `modules::manifest::builtin_module_catalog` enumerates first-party selectable modules independently of installed membership. `ManifestManager::catalog_modules` overlays installed specs and materialized owner package metadata; dependency selection continues to require actual package contracts. This exposes previously missing preset roots to the existing catalog without adding a new catalog transport or claiming support for unverified native builds. Source regressions are pending execution. See the [module presets plan](../../../docs/modules/module-presets-plan.md).
 
 ## Auth admin transaction settlement and request lifetime

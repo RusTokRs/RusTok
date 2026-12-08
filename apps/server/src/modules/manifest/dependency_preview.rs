@@ -21,12 +21,15 @@ pub(crate) struct ModuleDependencyImpact {
     pub retained_dependencies: Vec<String>,
 }
 
-/// First-party initial composition preview. This contains local package
+/// First-party initial or additive composition preview. This contains local package
 /// facts, not an admitted release or permission to apply the selection.
 #[derive(Debug)]
 pub struct NativePresetPreview {
     pub modules: BTreeMap<String, ManifestModuleSpec>,
     pub reasons: BTreeMap<String, BTreeSet<ModulePresetReason>>,
+    pub versions: BTreeMap<String, semver::Version>,
+    pub retained_modules: BTreeSet<String>,
+    pub added_modules: BTreeSet<String>,
     /// Canonical digest of the reviewed local facts and explicit intent.
     /// Not a signed approval, catalog generation, or release receipt.
     pub review_hash: String,
@@ -47,6 +50,10 @@ pub enum NativePresetPreviewError {
     InvalidPackageVersion { slug: String, version: String },
     #[error("module '{0}' changed while resolving the preview; recalculate selection")]
     PackageChanged(String),
+    #[error("installed module '{slug}' is pinned to '{installed}', but the local package is '{available}'; use the explicit upgrade flow")]
+    RetainedVersionMismatch { slug: String, installed: String, available: String },
+    #[error("required module '{0}' is missing or not protected in the active composition")]
+    InvalidRequiredBase(String),
     #[error("could not hash the preset review: {0}")]
     ReviewHash(#[from] serde_json::Error),
     #[error("preset review no longer matches current selection and package facts; recalculate preview")]
@@ -61,6 +68,23 @@ impl ManifestManager {
         template: &ModulesManifest,
         selection: &ModulePresetSelection,
     ) -> Result<NativePresetPreview, NativePresetPreviewError> {
+        Self::preview_presets(template, selection, false)
+    }
+
+    /// Read-only extension of a serving composition; never an upgrade,
+    /// uninstall or tenant activation.
+    pub fn preview_additive_presets(
+        active: &ModulesManifest,
+        selection: &ModulePresetSelection,
+    ) -> Result<NativePresetPreview, NativePresetPreviewError> {
+        Self::preview_presets(active, selection, true)
+    }
+
+    fn preview_presets(
+        template: &ModulesManifest,
+        selection: &ModulePresetSelection,
+        retain_installed: bool,
+    ) -> Result<NativePresetPreview, NativePresetPreviewError> {
         let catalog = builtin_module_catalog();
         let policy = module_preset_catalog();
         let mut reasons = policy.select_roots(
@@ -68,34 +92,71 @@ impl ManifestManager {
             catalog.iter().map(|(&slug, spec)| (slug, spec.required)),
         )?;
         let mut candidate = template.clone();
-        candidate.modules.clear();
-        candidate.settings.default_enabled.clear();
+        let retained_modules = if retain_installed {
+            // Do not repair or weaken Core through a preset operation.
+            let required: BTreeSet<_> = catalog.iter()
+                .filter(|(_, spec)| spec.required).map(|(&slug, _)| slug).collect();
+            for slug in required {
+                if !template.modules.get(slug).is_some_and(|entry| entry.required) {
+                    return Err(NativePresetPreviewError::InvalidRequiredBase(slug.to_owned()));
+                }
+            }
+            Self::validate(template)?;
+            Self::validate_deployment_selection(template)?;
+            template.modules.keys().cloned().collect::<BTreeSet<_>>()
+        } else {
+            candidate.modules.clear();
+            candidate.settings.default_enabled.clear();
+            BTreeSet::new()
+        };
 
-        let modules = builtin_selection_specs(
+        policy.validate_additive_selection(selection, &retained_modules, std::iter::empty())?;
+        let additions = builtin_selection_specs(
             &candidate,
             &catalog,
             reasons.keys().cloned().collect(),
         )?;
-        policy.validate_resolved_selection(selection, modules.keys().map(String::as_str))?;
+        policy.validate_additive_selection(
+            selection, &retained_modules, additions.keys().map(String::as_str),
+        )?;
+        let added_modules = additions.keys().cloned().collect();
+        candidate.modules.extend(additions);
+        let modules: BTreeMap<_, _> = candidate.modules.iter()
+            .map(|(slug, spec)| (slug.clone(), spec.clone()))
+            .collect();
+        for slug in &retained_modules {
+            reasons.entry(slug.clone()).or_default().insert(ModulePresetReason::Retained);
+        }
 
         let mut versions = BTreeMap::new();
         let mut package_facts = BTreeMap::new();
         let mut corequisites = BTreeMap::new();
         for (slug, spec) in &modules {
             let resolved = apply_required_module_package_manifest(slug, spec)?;
-            if resolved.version != spec.version || resolved.depends_on != spec.depends_on {
+            let retained = retained_modules.contains(slug);
+            if !retained && (resolved.version != spec.version || resolved.depends_on != spec.depends_on) {
                 return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
             }
             let raw = resolved.version.as_deref().ok_or_else(|| {
                 NativePresetPreviewError::MissingPackageVersion(slug.clone())
             })?;
+            if retained {
+                if let Some(installed) = spec.version.as_deref().filter(|installed| *installed != raw) {
+                    return Err(NativePresetPreviewError::RetainedVersionMismatch {
+                        slug: slug.clone(), installed: installed.to_owned(), available: raw.to_owned(),
+                    });
+                }
+            }
             let version = semver::Version::parse(raw).map_err(|_| {
                 NativePresetPreviewError::InvalidPackageVersion {
                     slug: slug.clone(), version: raw.to_owned(),
                 }
             })?;
             versions.insert(slug.clone(), version);
-            for dependency in &spec.depends_on {
+            for dependency in &resolved.depends_on {
+                if !modules.contains_key(dependency) {
+                    return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
+                }
                 reasons.entry(dependency.clone()).or_default()
                     .insert(ModulePresetReason::Dependency(slug.clone()));
             }
@@ -111,15 +172,15 @@ impl ManifestManager {
             package_facts.insert(slug.clone(), resolved);
         }
         policy.validate_version_pins(selection, &versions)?;
-        candidate.modules.extend(modules.iter().map(|(slug, spec)| (slug.clone(), spec.clone())));
-        // Validate the full selected deployment set. This scratch list is
-        // not returned as a tenant activation policy or persisted.
-        candidate.settings.default_enabled = modules.iter()
+        // Check full deployment membership without changing real defaults.
+        Self::validate(&candidate)?;
+        Self::validate_deployment_selection(&candidate)?;
+        let mut deployment_check = candidate.clone();
+        deployment_check.settings.default_enabled = modules.iter()
             .filter(|(_, spec)| !spec.required)
             .map(|(slug, _)| slug.clone())
             .collect();
-        Self::validate(&candidate)?;
-        Self::validate_deployment_selection(&candidate)?;
+        Self::validate_deployment_selection(&deployment_check)?;
         let build_blocker = Self::validate_candidate_build_selection(&candidate).err();
         // Reuse the platform's recursively canonicalized JSON hashing.
         // Include policy/inventory, actual selected package metadata and
@@ -129,6 +190,8 @@ impl ManifestManager {
             policy,
             &catalog,
             selection,
+            retain_installed,
+            &retained_modules,
             &candidate,
             &package_facts,
             &corequisites,
@@ -137,7 +200,9 @@ impl ManifestManager {
             build_blocker.as_ref().map(ToString::to_string),
         ))?;
 
-        Ok(NativePresetPreview { modules, reasons, review_hash, build_blocker })
+        Ok(NativePresetPreview {
+            modules, reasons, versions, retained_modules, added_modules, review_hash, build_blocker,
+        })
     }
 
     /// Recompute rather than accepting a client-supplied graph. The matching
@@ -242,11 +307,18 @@ fn builtin_selection_specs(
     // check. Expand co-requisites separately: a co-requisite may legitimately
     // depend on its consumer (Product and Inventory, for example).
     while let Some(root_slug) = pending.pop_first() {
-        if installed.contains_key(&root_slug) || additions.contains_key(&root_slug) {
+        if checked_corequisites.contains(&root_slug) {
             continue;
         }
-        let root = select(&root_slug)?;
-        dependency_closure(&root_slug, &root, |dependency| {
+        let root = match installed.get(&root_slug).or_else(|| additions.get(&root_slug)) {
+            Some(spec) => spec.clone(),
+            None => {
+                let spec = select(&root_slug)?;
+                additions.insert(root_slug.clone(), spec.clone());
+                spec
+            }
+        };
+        let closure = dependency_closure(&root_slug, &root, |dependency| {
             if let Some(spec) = installed
                 .get(dependency)
                 .or_else(|| additions.get(dependency))
@@ -258,10 +330,10 @@ fn builtin_selection_specs(
             additions.insert(dependency.to_owned(), spec);
             Ok(dependencies)
         })?;
-        additions.insert(root_slug, root);
-
-        for (name, spec) in &additions {
+        for name in std::iter::once(root_slug).chain(closure) {
             if checked_corequisites.insert(name.clone()) {
+                let spec = installed.get(&name).or_else(|| additions.get(&name))
+                    .ok_or_else(|| ManifestError::UnknownModule(name.clone()))?;
                 pending.extend(load_package_corequisites(spec)?.into_keys());
             }
         }
@@ -421,6 +493,85 @@ mod tests {
                 ModulePresetSelectionError::VersionPinMismatch { .. }
             ))
         ));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn additive_preview_retains_exact_entries_and_rejects_removal_or_upgrade() {
+        use rustok_modules::ModulePresetId;
+
+        let mut active = ManifestManager::load().unwrap();
+        active.modules.retain(|slug, spec| spec.required || matches!(slug.as_str(), "media" | "alloy"));
+        active.settings.default_enabled = vec!["media".to_owned()];
+        active.modules.get_mut("media").unwrap().version = Some("0.1.0".to_owned());
+        let before = serde_json::to_value(&active).unwrap();
+        let mut selection = module_preset_catalog().initial_selection();
+        selection.presets = BTreeSet::from([ModulePresetId::Blog]);
+        selection.include.clear();
+        let preview = ManifestManager::preview_additive_presets(&active, &selection).unwrap();
+        assert_eq!(preview.retained_modules.len(), active.modules.len());
+        assert!(preview.added_modules.contains("blog"));
+        assert!(preview.added_modules.contains("comments"));
+        assert!(!preview.added_modules.contains("media"));
+        assert!(preview.reasons["media"].contains(&ModulePresetReason::Retained));
+        assert!(preview.reasons["media"].contains(&ModulePresetReason::Preset(ModulePresetId::Blog)));
+        assert!(preview.modules.contains_key("alloy"));
+        assert!(!preview.modules.contains_key("ai"));
+        for (slug, spec) in &active.modules {
+            assert_eq!(serde_json::to_value(&preview.modules[slug]).unwrap(), serde_json::to_value(spec).unwrap());
+        }
+        assert_eq!(serde_json::to_value(&active).unwrap(), before);
+
+        let mut changed_defaults = active.clone();
+        changed_defaults.settings.default_enabled.clear();
+        let changed = ManifestManager::preview_additive_presets(&changed_defaults, &selection).unwrap();
+        assert_ne!(changed.review_hash, preview.review_hash);
+        selection.exclude.insert("media".to_owned());
+        assert!(matches!(
+            ManifestManager::preview_additive_presets(&active, &selection),
+            Err(NativePresetPreviewError::Selection(ModulePresetSelectionError::RetainedExcluded(slug)))
+                if slug == "media"
+        ));
+        selection.exclude.clear();
+        selection.version_pins.insert("media".to_owned(), "9999.0.0".to_owned());
+        assert!(matches!(
+            ManifestManager::preview_additive_presets(&active, &selection),
+            Err(NativePresetPreviewError::Selection(ModulePresetSelectionError::VersionPinMismatch { .. }))
+        ));
+        selection.version_pins.clear();
+        let mut incompatible = active.clone();
+        incompatible.modules.get_mut("media").unwrap().version = Some("9999.0.0".to_owned());
+        assert!(matches!(
+            ManifestManager::preview_additive_presets(&incompatible, &selection),
+            Err(NativePresetPreviewError::RetainedVersionMismatch { slug, .. }) if slug == "media"
+        ));
+        let mut weakened = active.clone();
+        weakened.modules.get_mut("auth").unwrap().required = false;
+        assert!(matches!(
+            ManifestManager::preview_additive_presets(&weakened, &selection),
+            Err(NativePresetPreviewError::InvalidRequiredBase(slug)) if slug == "auth"
+        ));
+        selection.presets.clear();
+        let noop = ManifestManager::preview_additive_presets(&active, &selection).unwrap();
+        assert!(noop.added_modules.is_empty());
+        assert_eq!(noop.modules.len(), active.modules.len());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn additive_product_selection_completes_existing_product_corequisites() {
+        let mut active = ManifestManager::load().unwrap();
+        active.modules.retain(|slug, spec| spec.required || matches!(slug.as_str(), "product" | "taxonomy"));
+        active.settings.default_enabled.clear();
+        let mut selection = module_preset_catalog().initial_selection();
+        selection.presets.clear();
+        selection.include = BTreeSet::from(["product".to_owned()]);
+        let preview = ManifestManager::preview_additive_presets(&active, &selection).unwrap();
+        for slug in ["inventory", "pricing", "region"] {
+            assert!(preview.added_modules.contains(slug), "{slug}");
+        }
+        assert!(preview.retained_modules.contains("product"));
+        assert!(!preview.added_modules.contains("product"));
     }
 
     #[test]
