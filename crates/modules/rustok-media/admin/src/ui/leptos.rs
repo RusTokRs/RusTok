@@ -5,6 +5,7 @@ use leptos::task::spawn_local;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core::{
     MediaAdminBusyKey, MediaDetailLabels, MediaListCardLabels, MediaTranslationFormState,
@@ -392,24 +393,20 @@ pub fn MediaAdmin() -> impl IntoView {
                     <div class="mb-4 flex items-center justify-between gap-4">
                         <h2 class="text-lg font-semibold text-card-foreground">{assets_title.clone()}</h2>
                         <div class="flex items-center gap-2">
-                            <button
-                                type="button"
-                                class="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60"
+                            <Button variant=ButtonVariant::Outline size=Size::Sm
                                 disabled=move || page.get() <= 1
-                                on:click=move |_| set_page.update(|value| *value = (*value - 1).max(1))
+                                on_click=Box::new(move || set_page.update(|value| *value = (*value - 1).max(1)))
                             >
                                 {prev_label.clone()}
-                            </button>
+                            </Button>
                             <span class="text-sm text-muted-foreground">
                                 {move || page_count_label(&page_label_template, page.get())}
                             </span>
-                            <button
-                                type="button"
-                                class="rounded-lg border border-border px-3 py-2 text-sm"
-                                on:click=move |_| set_page.update(|value| *value += 1)
+                            <Button variant=ButtonVariant::Outline size=Size::Sm
+                                on_click=Box::new(move || set_page.update(|value| *value += 1))
                             >
                                 {next_label.clone()}
-                            </button>
+                            </Button>
                         </div>
                     </div>
                     <Suspense fallback=move || view! { <div class="h-64 animate-pulse rounded-xl bg-muted"></div> }>

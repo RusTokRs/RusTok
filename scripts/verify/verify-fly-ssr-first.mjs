@@ -58,12 +58,51 @@ const flattenKeys = (value, prefix = '') => Object.entries(value).flatMap(([key,
     : [path];
 }).sort();
 
-requireMarkers('appsAdmin', [
-  'default = ["ssr"]',
-  '"dep:axum"',
-  '"dep:tokio"',
+// A native composition may select module packages alongside SSR (e.g. ui-blog).
+// Inspect feature membership, not the spelling or order of the default array.
+const cargoFeatures = (manifest) => {
+  const lines = manifest.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^\s*\[features\]\s*(?:#.*)?$/.test(line));
+  if (start < 0) return new Map();
+  const end = lines.findIndex((line, index) => index > start && /^\s*\[/.test(line));
+  const table = lines.slice(start + 1, end === -1 ? lines.length : end)
+    .map((line) => line.replace(/#.*$/, ''))
+    .join('\n');
+  return new Map(
+    Array.from(table.matchAll(/^[ \t]*(?:"([^"]+)"|'([^']+)'|([\w+-]+))[ \t]*=[ \t]*\[([^\]]*)\]/gm), ([, basicKey, literalKey, bareKey, body]) => [
+      basicKey ?? literalKey ?? bareKey,
+      Array.from(body.matchAll(/(["'])([^"'\r\n]+)\1/g), ([, , item]) => item),
+    ]),
+  );
+};
+const appFeatures = cargoFeatures(source.appsAdmin);
+const enabledByDefault = new Set();
+const pending = ['default'];
+while (pending.length > 0) {
+  const feature = pending.pop();
+  if (enabledByDefault.has(feature)) continue;
+  enabledByDefault.add(feature);
+  pending.push(...(appFeatures.get(feature) ?? []));
+}
+for (const feature of [
+  'ssr',
+  'leptos/ssr',
+  'dep:axum',
+  'dep:tokio',
   'rustok-page-builder-admin/ssr',
   'rustok-pages-admin/ssr',
+]) {
+  if (!enabledByDefault.has(feature)) {
+    failures.push(`native admin defaults must activate SSR feature "${feature}"`);
+  }
+}
+for (const feature of enabledByDefault) {
+  if (/(?:^|\/)(?:csr|hydrate)$/.test(feature)) {
+    failures.push(`native admin defaults must not activate browser-only feature "${feature}"`);
+  }
+}
+
+requireMarkers('appsAdmin', [
   'wasm-bindgen = { version = "0.2", optional = true }',
   'web-sys = { version = "0.3", optional = true',
 ], 'native admin SSR profile');
@@ -377,10 +416,10 @@ const manifests = execFileSync('git', ['ls-files', '--', 'Cargo.toml', '*/Cargo.
 let ssrConsumers = 0;
 for (const manifest of manifests) {
   const content = await readFile(manifest, 'utf8');
-  for (const [, feature, body] of content.matchAll(/^([A-Za-z0-9_-]+)\s*=\s*\[([^\]]*)\]/gm)) {
-    if (!body.includes('"rustok-page-builder-admin/ssr"')) continue;
+  for (const [feature, dependencies] of cargoFeatures(content)) {
+    if (!dependencies.includes('rustok-page-builder-admin/ssr')) continue;
     ssrConsumers += 1;
-    if (!body.includes('"rustok-page-builder-admin/browser-js"')) {
+    if (!dependencies.includes('rustok-page-builder-admin/browser-js')) {
       failures.push(
         `${manifest}: feature "${feature}" enables rustok-page-builder-admin/ssr without ` +
           'rustok-page-builder-admin/browser-js; that host renders the editor without its adapter',

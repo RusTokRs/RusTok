@@ -3,7 +3,7 @@
   "totals": {
     "raw": 1322,
     "svg": 21,
-    "ds": 43
+    "ds": 44
   },
   "crates": {
     "apps/admin": {
@@ -75,6 +75,11 @@
       "raw": 4,
       "svg": 0,
       "ds": 0
+    },
+    "crates/modules/rustok-email/admin": {
+      "raw": 0,
+      "svg": 0,
+      "ds": 1
     },
     "crates/modules/rustok-events-module/admin": {
       "raw": 3,

@@ -38,6 +38,7 @@ rustok-graphql.workspace = true
 reqwest = { workspace = true, features = ["json", "multipart"] }
 rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
+rustok-ui-leptos.workspace = true
 leptos-ui-routing.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }

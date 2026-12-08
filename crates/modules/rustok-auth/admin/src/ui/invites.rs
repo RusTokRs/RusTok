@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Badge, BadgeVariant};
+use rustok_ui_leptos::{Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Size};
 
 use crate::i18n::{auth_transport_error_message, t};
 use crate::model::{IssueUserInviteInput, IssuedUserInvite};
@@ -214,13 +214,12 @@ pub fn UserInvites() -> impl IntoView {
                                                     ().into_any()
                                                 } else {
                                                     view! {
-                                                        <button
-                                                            type="button"
-                                                            class="text-xs text-destructive hover:underline font-medium px-2 py-1 rounded hover:bg-muted/50"
-                                                            on:click=move |_| revoke_action.run(invite_id.clone())
+                                                        <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
+                                                            class="text-destructive hover:underline"
+                                                            on_click=Box::new(move || revoke_action.run(invite_id.clone()))
                                                         >
                                                             {t_local("users.invites.revoke", "Revoke")}
-                                                        </button>
+                                                        </DesignButton>
                                                     }
                                                         .into_any()
                                                 }}

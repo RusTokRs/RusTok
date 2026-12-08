@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::{core::pickable_image, i18n::t, transport};
 
@@ -96,9 +97,9 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                 apply_search();
                             }
                         } />
-                    <button type="button" class="rounded-md border px-3 py-1 text-sm"
-                        disabled=move || disabled.get()
-                        on:click=move |_| apply_search()>{apply_label.get_value()}</button>
+                    <Button variant=ButtonVariant::Outline size=Size::Sm
+                        disabled
+                        on_click=Box::new(apply_search)>{apply_label.get_value()}</Button>
                 </div>
                 <Suspense fallback=move || view! { <p role="status">{loading_label.get_value()}</p> }>
                     {move || library.get().map(|result| {
@@ -114,11 +115,11 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                             Err(_) => return view! {
                                 <div>
                                     <p role="alert">{error_label.get_value()}</p>
-                                    <button type="button" class="underline text-sm"
-                                        disabled=move || disabled.get()
-                                        on:click=move |_| retry.update(|value| *value = value.saturating_add(1))>
+                                    <Button variant=ButtonVariant::Link size=Size::Sm
+                                        disabled
+                                        on_click=Box::new(move || retry.update(|value| *value = value.saturating_add(1)))>
                                         {retry_label.get_value()}
-                                    </button>
+                                    </Button>
                                 </div>
                             }.into_any(),
                         };
@@ -139,30 +140,31 @@ pub fn MediaImagePicker(on_pick: Callback<String>, disabled: Signal<bool>) -> im
                                         let loaded_query = loaded_query.clone();
                                         view! {
                                             <li class="min-w-0">
-                                                <button type="button" class="w-full rounded-md border p-2 text-sm text-left"
-                                                    disabled=move || disabled.get()
-                                                    on:click=move |_| {
+                                                <Button variant=ButtonVariant::Outline size=Size::Sm
+                                                    class="h-auto w-full flex-col items-stretch whitespace-normal p-2 text-left"
+                                                    disabled
+                                                    on_click=Box::new(move || {
                                                         if disabled.get_untracked() || !opened.get_untracked()
                                                             || loaded_query != query.get_untracked() { return; }
                                                         on_pick.run(image.id.clone());
                                                         opened.set(false);
-                                                    }>
+                                                    })>
                                                     <img src=image.public_url alt="" loading="lazy"
                                                         referrerpolicy="no-referrer" class="h-14 w-full object-contain" />
                                                     <span class="block break-words">{name}</span>
-                                                </button>
+                                                </Button>
                                             </li>
                                         }
                                     }).collect_view()}
                                 </ul>
                                 <div class="flex items-center gap-3 text-sm">
-                                    <button type="button" class="underline disabled:opacity-50"
+                                    <Button variant=ButtonVariant::Link size=Size::Sm
                                         disabled=move || disabled.get() || current <= 1
-                                        on:click=move |_| query.update(|query| query.0 = (current - 1).max(1))>{previous_label}</button>
+                                        on_click=Box::new(move || query.update(|query| query.0 = (current - 1).max(1)))>{previous_label}</Button>
                                     <span>{current}</span>
-                                    <button type="button" class="underline disabled:opacity-50"
+                                    <Button variant=ButtonVariant::Link size=Size::Sm
                                         disabled=move || disabled.get() || !has_next
-                                        on:click=move |_| if has_next { query.update(|query| query.0 = current + 1); }>{next_label}</button>
+                                        on_click=Box::new(move || if has_next { query.update(|query| query.0 = current + 1); })>{next_label}</Button>
                                 </div>
                             </div>
                         }.into_any()

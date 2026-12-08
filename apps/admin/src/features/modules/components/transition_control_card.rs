@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::features::modules::transport::{finalize_module_transition, rollback_module_transition};
 use rustok_api::{
@@ -27,6 +28,7 @@ pub fn TransitionControlCard(
     let (is_busy, set_is_busy) = signal(false);
     let (action_error, set_action_error) = signal(Option::<String>::None);
     let (show_holds, set_show_holds) = signal(false);
+    let retention_hold_count = retention_holds.len();
     let (show_rollback_prompt, set_show_rollback_prompt) = signal(false);
     let (rollback_reason, set_rollback_reason) =
         signal("Rollback to retained predecessor after observation".to_string());
@@ -251,14 +253,13 @@ pub fn TransitionControlCard(
 
             // Retention Holds Section
             {retention_holds_available.then(|| view! { <div class="border-t border-border pt-3">
-                <button
-                    type="button"
-                    class="text-xs font-medium text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5"
-                    on:click=move |_| set_show_holds.update(|v| *v = !*v)
+                <Button variant=ButtonVariant::Ghost size=Size::Xs
+                    class="text-muted-foreground hover:text-foreground"
+                    on_click=Box::new(move || set_show_holds.update(|v| *v = !*v))
                 >
-                    <span>{if show_holds.get() { "▼ Hide" } else { "▶ View" }}</span>
-                    <span>"Tenant Retention Holds (" {retention_holds.len()} ")"</span>
-                </button>
+                    <span>{move || if show_holds.get() { "▼ Hide" } else { "▶ View" }}</span>
+                    <span>"Tenant Retention Holds (" {retention_hold_count} ")"</span>
+                </Button>
 
                 {move || if show_holds.get() {
                     Some(view! {

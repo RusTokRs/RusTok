@@ -16913,6 +16913,7 @@ dependencies = [
  "rustok-storage",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
  "rustok-ui-transport",
  "sea-orm",
  "serde",
