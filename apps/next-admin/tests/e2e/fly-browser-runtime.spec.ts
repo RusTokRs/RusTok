@@ -20,6 +20,7 @@ type RuntimeEvent = {
 
 type RuntimeMountOptions = {
   maxGeometryComponents?: number;
+  snapshotOnRequestOnly?: boolean;
 };
 
 async function mountRuntime(
@@ -31,13 +32,19 @@ async function mountRuntime(
     readFile(adapterPath, 'utf8'),
     readFile(canvasRuntimePath, 'utf8')
   ]);
-  const runtimeSource = runtimeTemplate
+  let runtimeSource = runtimeTemplate
     .replaceAll('__FLY_PROTOCOL__', JSON.stringify('fly_iframe'))
     .replaceAll('__FLY_INSTANCE__', JSON.stringify('canvas-a'))
     .replaceAll(
       '__FLY_MAX_GEOMETRY_COMPONENTS__',
       String(options.maxGeometryComponents ?? 4096)
     );
+  if (options.snapshotOnRequestOnly) {
+    // Suppress only the unsolicited announcements, not the real snapshot handler.
+    const startup = /  announce\(\);\s+setTimeout\(announce, 0\);\s+setTimeout\(announce, 100\);\s*\}\)\(\);\s*$/;
+    if (!startup.test(runtimeSource)) throw new Error('Canvas bootstrap fixture has drifted');
+    runtimeSource = runtimeSource.replace(startup, '})();');
+  }
 
   await page.setContent(`
     <div
@@ -67,7 +74,7 @@ async function mountRuntime(
   `);
 
   await page.evaluate(
-    async ({ adapterSource, runtimeSource, canvasBody }) => {
+    async ({ adapterSource, runtimeSource, canvasBody, frameFirst }) => {
       const root = document.querySelector('#fly-root');
       const iframe = document.querySelector('#canvas-a-frame');
       if (!(root instanceof HTMLElement))
@@ -95,6 +102,16 @@ async function mountRuntime(
         }
       ).__flyRuntimeEvents = events;
 
+      const escapedRuntime = runtimeSource.replaceAll('</script', '<\\/script');
+      const srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}*{box-sizing:border-box}</style></head><body>${canvasBody}<script>${escapedRuntime}</script></body></html>`;
+      if (frameFirst) {
+        const loaded = new Promise<void>((resolve) => {
+          iframe.addEventListener('load', () => resolve(), { once: true });
+        });
+        iframe.srcdoc = srcdoc;
+        await loaded;
+      }
+
       const adapterUrl = URL.createObjectURL(
         new Blob([adapterSource], { type: 'text/javascript' })
       );
@@ -103,11 +120,9 @@ async function mountRuntime(
       } finally {
         URL.revokeObjectURL(adapterUrl);
       }
-
-      const escapedRuntime = runtimeSource.replaceAll('</script', '<\\/script');
-      iframe.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}*{box-sizing:border-box}</style></head><body>${canvasBody}<script>${escapedRuntime}</script></body></html>`;
+      if (!frameFirst) iframe.srcdoc = srcdoc;
     },
-    { adapterSource, runtimeSource, canvasBody }
+    { adapterSource, runtimeSource, canvasBody, frameFirst: options.snapshotOnRequestOnly ?? false }
   );
 
   await expect(page.locator('#fly-root')).toHaveAttribute(
@@ -146,6 +161,39 @@ async function geometrySnapshotCount(page: Page) {
       ).length ?? 0
   );
 }
+
+test('late mount, remount and iframe load request a canvas snapshot', async ({ page }) => {
+  await mountRuntime(page, '<div data-fly-component-id="late-target"></div>', {
+    snapshotOnRequestOnly: true
+  });
+  const firstCount = await geometrySnapshotCount(page);
+
+  await page.evaluate(() => {
+    const root = document.querySelector('#fly-root');
+    if (!root) throw new Error('Fly root unavailable');
+    const api = (globalThis as typeof globalThis & {
+      FlyBrowser?: { mount(root: Element): { stop(): void } }
+    }).FlyBrowser;
+    if (!api) throw new Error('Fly browser API unavailable');
+    api.mount(root).stop();
+    api.mount(root);
+  });
+  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-canvas-connected', 'true');
+  await expect.poll(() => geometrySnapshotCount(page)).toBeGreaterThan(firstCount);
+
+  const frame = page.locator('#canvas-a-frame');
+  const readyCount = () => page.evaluate(() => (
+    globalThis as typeof globalThis & { __flyRuntimeEvents?: RuntimeEvent[] }
+  ).__flyRuntimeEvents?.filter((event) => event.messageType === 'ready').length ?? 0);
+  const readyBeforeReload = await readyCount();
+  const beforeReload = await geometrySnapshotCount(page);
+  await frame.evaluate((element) => {
+    if (!(element instanceof HTMLIFrameElement)) throw new Error('Fly iframe unavailable');
+    element.srcdoc += '<!-- Force a fresh iframe document. -->';
+  });
+  await expect.poll(readyCount).toBeGreaterThan(readyBeforeReload);
+  await expect.poll(() => geometrySnapshotCount(page)).toBeGreaterThan(beforeReload);
+});
 
 async function installDeferredFetch(page: Page) {
   await page.evaluate(() => {

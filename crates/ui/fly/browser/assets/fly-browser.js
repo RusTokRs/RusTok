@@ -1,6 +1,8 @@
 const FLY_PROTOCOL = "fly_iframe";
 const ADAPTER_VERSION = "fly_browser";
 const ADAPTER_KEY = Symbol.for("fly.browser.adapter");
+// A replacement adapter can reuse the same iframe document and its inbound sequence fence.
+const canvasRequestSequences = new WeakMap();
 const ROOT_SELECTOR = "[data-fly-browser-root]";
 const IFRAME_SELECTOR = "iframe[data-fly-iframe-canvas]";
 const DRAFT_PREFIX = "fly:ssr-draft:";
@@ -1278,6 +1280,7 @@ export class FlyBrowserAdapter {
       { signal },
     );
     this.bindSsrControls(signal);
+    this.requestCanvasSnapshot();
     this.root.dataset.flyBrowserMounted = "true";
     if (this.pendingOperation) {
       showPendingOperationNotice(this, this.pendingOperation.invalid ? "invalid" : "unknown");
@@ -1371,6 +1374,23 @@ export class FlyBrowserAdapter {
     ) {
       void this.emitIntent("select", { component_id: next });
     }
+  }
+
+  requestCanvasSnapshot() {
+    const target = this.iframe.contentWindow;
+    if (!target || this.lifecycleState !== ADAPTER_LIFECYCLE.STARTED) return;
+    const sequence = (canvasRequestSequences.get(this.iframe) ?? 0) + 1;
+    if (!Number.isSafeInteger(sequence)) return;
+    // Opaque srcdoc origins cannot be addressed literally. This control message carries
+    // no draft, credential or document content; the frame checks source and instance.
+    const targetOrigin = this.expectedOrigin === "null" ? "*" : this.expectedOrigin;
+    target.postMessage(JSON.stringify({
+      protocol: FLY_PROTOCOL,
+      instance_id: this.instanceId,
+      sequence,
+      message: { type: "request_snapshot" },
+    }), targetOrigin);
+    canvasRequestSequences.set(this.iframe, sequence);
   }
 
   onMessage(event) {
@@ -1727,7 +1747,9 @@ export class FlyBrowserAdapter {
       () => {
         this.lastSequence = null;
         this.iframePointerInside = false;
+        this.root.dataset.flyCanvasConnected = "false";
         this.invalidateCanvasGeometry();
+        this.requestCanvasSnapshot();
       },
       { signal },
     );

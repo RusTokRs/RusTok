@@ -23,6 +23,9 @@ SSR-first browser adapter assets and protocol contracts for Fly editors.
   browsing context cannot complete the child runtime's drag.
   A rejected or empty geometry snapshot, or iframe reload, also cancels the gesture. After a
   rejection, fresh drag starts are blocked until geometry returns and clears the warning.
+- Request a fresh canvas snapshot after the message listener is installed and after iframe
+  loads. The request sequence survives adapter remounts on the same iframe, so a late mount or
+  reload does not rely on the child's one-time startup announcements.
 - Provide `FLY_ACTIONS_JS` for published actions. Target resolution and tab, accordion and slider
   group traversal are confined to the nearest landing body (or standalone document body), with
   renderer-owned hooks preferred to authored IDs. Tab panels may sit outside a nested tablist
