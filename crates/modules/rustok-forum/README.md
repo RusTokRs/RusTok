@@ -881,6 +881,10 @@ Status-transition admission considers only still-present localized bodies and
 validates that the exact latest snapshot matches the live locale/title/body.
 A removed pending locale cannot acquire publication proof on later approval.
 Previously admitted immutable snapshots and their quote references are retained.
+Localized topic translations and reply bodies cannot be rekeyed in place
+to another tenant, owner or locale. A new locale must be inserted as a new
+localized row so capture and mapping cannot be bypassed by an identity-only
+update. No-op identity assignments remain allowed on both database backends.
 
 Forum quote references pin the exact localized body snapshot mapped to a relation
 revision. A quote is readable only when the snapshot has publication evidence and

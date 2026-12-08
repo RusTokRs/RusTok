@@ -919,3 +919,48 @@ async fn quote_history_rejects_sqlite_replace_without_recursive_triggers() -> Te
     assert_eq!(before.content, after.content);
     Ok(())
 }
+
+#[tokio::test]
+async fn quote_history_rejects_localized_identity_changes_sqlite() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let category_id = category(&db, tenant, admin.clone(), false).await?;
+    let topic_id = topic(&db, &events, tenant, admin.clone(), category_id, false).await?;
+    let reply = ReplyService::new(db.clone(), events)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .create(
+            tenant,
+            admin,
+            topic_id,
+            CreateReplyInput {
+                locale: "en".into(),
+                content: rustok_api::RichTextDocument::single_paragraph("Pinned reply"),
+                parent_reply_id: None,
+            },
+        )
+        .await?;
+    let revisions = RevisionService::new(db.clone());
+    for (table, owner_column, target_id, target) in [
+        ("forum_topic_translations", "topic_id", topic_id, ForumContentTarget::topic(topic_id)),
+        ("forum_reply_bodies", "reply_id", reply.id, ForumContentTarget::reply(reply.id)),
+    ] {
+        let before = revisions.current_quote_revision(tenant, target, "en").await?
+            .ok_or("missing initial quote revision")?;
+        let error = db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            format!("UPDATE {table} SET locale = 'fr' WHERE tenant_id = ? AND {owner_column} = ? AND locale = 'en'"),
+            [tenant.into(), target_id.into()],
+        )).await.expect_err("an existing localized identity must not be rekeyed");
+        assert!(error.to_string().contains("forum localized content identity is immutable"), "{error}");
+
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            format!("UPDATE {table} SET locale = locale WHERE tenant_id = ? AND {owner_column} = ? AND locale = 'en'"),
+            [tenant.into(), target_id.into()],
+        )).await?;
+        assert_eq!(revisions.current_quote_revision(tenant, target, "en").await?, Some(before));
+        assert!(revisions.current_quote_revision(tenant, target, "fr").await?.is_none());
+    }
+    Ok(())
+}

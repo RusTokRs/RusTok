@@ -134,6 +134,10 @@ BEGIN
         RETURN OLD;
     END IF;
     IF TG_OP = 'UPDATE' THEN
+        IF ROW(OLD.tenant_id, OLD.topic_id, OLD.locale) IS DISTINCT FROM
+           ROW(NEW.tenant_id, NEW.topic_id, NEW.locale) THEN
+            RAISE EXCEPTION 'forum localized content identity is immutable';
+        END IF;
         IF ROW(OLD.title, OLD.slug, OLD.body) IS NOT DISTINCT FROM
            ROW(NEW.title, NEW.slug, NEW.body) THEN
             RETURN NEW;
@@ -197,8 +201,14 @@ BEGIN
         FOR NO KEY UPDATE;
         RETURN OLD;
     END IF;
-    IF TG_OP = 'UPDATE' AND OLD.body IS NOT DISTINCT FROM NEW.body THEN
-        RETURN NEW;
+    IF TG_OP = 'UPDATE' THEN
+        IF ROW(OLD.tenant_id, OLD.reply_id, OLD.locale) IS DISTINCT FROM
+           ROW(NEW.tenant_id, NEW.reply_id, NEW.locale) THEN
+            RAISE EXCEPTION 'forum localized content identity is immutable';
+        END IF;
+        IF OLD.body IS NOT DISTINCT FROM NEW.body THEN
+            RETURN NEW;
+        END IF;
     END IF;
 
     SELECT status INTO STRICT reply_status FROM forum_replies
@@ -347,6 +357,22 @@ DROP FUNCTION IF EXISTS forum_map_relation_revision_quote_content();
 "#;
 
 const SQLITE_UP: &[&str] = &[
+    r#"CREATE TRIGGER forum_topic_translation_identity_guard
+BEFORE UPDATE OF tenant_id, topic_id, locale ON forum_topic_translations
+FOR EACH ROW
+WHEN OLD.tenant_id IS NOT NEW.tenant_id OR OLD.topic_id IS NOT NEW.topic_id
+    OR OLD.locale IS NOT NEW.locale
+BEGIN
+    SELECT RAISE(ABORT, 'forum localized content identity is immutable');
+END"#,
+    r#"CREATE TRIGGER forum_reply_body_identity_guard
+BEFORE UPDATE OF tenant_id, reply_id, locale ON forum_reply_bodies
+FOR EACH ROW
+WHEN OLD.tenant_id IS NOT NEW.tenant_id OR OLD.reply_id IS NOT NEW.reply_id
+    OR OLD.locale IS NOT NEW.locale
+BEGIN
+    SELECT RAISE(ABORT, 'forum localized content identity is immutable');
+END"#,
     r#"CREATE TRIGGER forum_relation_revision_quote_content_map
 AFTER INSERT ON forum_relation_revisions
 FOR EACH ROW
@@ -649,6 +675,8 @@ END"#,
 ];
 
 const SQLITE_DOWN: &[&str] = &[
+    "DROP TRIGGER IF EXISTS forum_reply_body_identity_guard",
+    "DROP TRIGGER IF EXISTS forum_topic_translation_identity_guard",
     "DROP TRIGGER IF EXISTS forum_80_reply_status_event",
     "DROP TRIGGER IF EXISTS forum_80_topic_status_event",
     "DROP TRIGGER IF EXISTS forum_80_reply_body_update_event",

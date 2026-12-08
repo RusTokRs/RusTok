@@ -123,6 +123,9 @@ The host `sys_events` outbox is not a historical source of truth.
 - Database constraints bind tenant, target kind, target ID and locale to both the
   relation revision and content snapshot.
 - Snapshot, mapping and publication rows are append-only and deletion-restricted.
+- The tenant/target/locale identity of a localized source row is immutable.
+  A new localized identity is inserted and captured, never produced by rekeying
+  an existing source row in place.
 - Quote resolution is a read operation; it does not repair or mutate history.
 - Current access is re-evaluated for every resolution. A publication record is not
   an authorization grant.

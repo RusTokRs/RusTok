@@ -617,6 +617,17 @@ async fn quote_capture_serializes_with_postgres_owner_status_lock() -> TestResul
             ("reply", reply, "forum_replies", "forum_reply_bodies", "reply_id"),
         ] {
             let before = relation_revision_count(&context.db, tenant, kind, target).await?;
+            let rekey = format!(
+                "UPDATE {localized} SET locale = 'fr' WHERE tenant_id = '{tenant}' AND {fk} = '{target}' AND locale = '{LOCALE}'"
+            );
+            let error = context.db.execute_unprepared(&rekey).await
+                .expect_err("an existing localized identity must not be rekeyed");
+            assert!(error.to_string().contains("forum localized content identity is immutable"), "{error}");
+            let no_op = format!(
+                "UPDATE {localized} SET locale = locale WHERE tenant_id = '{tenant}' AND {fk} = '{target}' AND locale = '{LOCALE}'"
+            );
+            context.db.execute_unprepared(&no_op).await?;
+            assert_eq!(relation_revision_count(&context.db, tenant, kind, target).await?, before);
             let blocker_db = context.peer().await?;
             let blocker = blocker_db.begin().await?;
             blocker.query_one_raw(Statement::from_string(

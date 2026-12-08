@@ -111,6 +111,16 @@ install capture before body writes, include the journal composite uniqueness
 constraint, and no longer expect legacy backfill. Added SQLite removed-locale
 and PostgreSQL owner-lock regressions; neither was executed in this session.
 
+The initial capture schema now also rejects in-place changes to the localized
+tenant/owner/locale identity on PostgreSQL and SQLite, even when the body is
+unchanged. New localized rows still use the normal insert capture path; no-op
+identity assignments do not create a revision. SQLite full-schema and
+PostgreSQL owner-lock regressions cover locale rekey rejection and no-op
+assignments. These checks remain unrun. Fork history requires a separate
+review: copying old relation revisions after inserting only the current body
+can map historical revisions to the new current snapshot instead of their
+original bodies.
+
 Reply edits that re-enter moderation now persist the Pending owner state before
 writing the changed localized body or its relation projection, matching the topic
 edit ordering. This prevents a statement-local history capture from admitting an
