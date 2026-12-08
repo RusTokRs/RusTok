@@ -290,6 +290,16 @@ Basic rules:
 - module-owned migrations are exported through a local `migrations()` and the `MigrationSource` trait; if a migration creates FK or other strict ordering against another module crate's tables, there must be a `migration_dependencies()` with `MigrationDependencyDescriptor`, and the module `MigrationSource::migration_dependencies()` must return this exporter; `rustok-migrations` aggregates descriptors through `MigrationSource` for all module crates whose migrations are included in the platform migrator;
 - a descriptor must only reference real migration names and pass server migrator tests for missing dependency, duplicate descriptor and cycle.
 
+For a module managed by the native Install/Uninstall build selector, check
+reverse Cargo dependencies as well as direct host features. Forum is the
+reference: select the runtime, both Leptos UIs, and optional runtime consumers
+through the same server feature; register only the module-owned schema source
+in the shared installer inventory. Keep applied migration names, ordering, and
+safety metadata stable, and do not infer data deletion from package removal.
+Verify the absent and restored graphs with the
+[Forum package-selection gate](../../scripts/verify/verify-leptos-forum-package-selection.sh)
+and confirm that shared dependencies selected elsewhere remain linked.
+
 Canon:
 
 - DB contract: [database.md](../architecture/database.md)

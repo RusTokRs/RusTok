@@ -1946,8 +1946,22 @@ backend preflight.
   The fixed legacy published prefix must be denied at all real provider/OS
   targets, including direct/shared credentials, refresh paths and signed
   URLs; generation writers must be isolated. Evidence acquisition,
-  authentication, actual policy enforcement and live re-verification remain
-  open. The receipt is not a provider quiescence or FROZEN certificate.
+  authentication and live re-verification remain open. The
+  [AWS S3 operator tool](../../crates/utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
+  supports actual reviewed bucket policy application, conservative preconditions,
+  immutable generation-writer RoleId denial and trust-policy readback;
+  Migration 000301 adds permanent drain/plan-bound principal identity and local
+  retirement records. Migration 000302 adds one-shot generation issuance
+  reservations and independent no-live-credential settlement evidence.
+  Migration 000303 adds the owner maintenance broker port, committed one-shot
+  dispatch and retirement-fenced response admission. The concrete offline AWS
+  STS adapter binds issuer/target RoleId, exact request, session policy and
+  response; exclusive issuer enforcement, authenticated deployment and live
+  provider permission verification remain open. The AWS tool does not certify target coverage or privileged
+  administrator/role isolation. Generation maintenance has separate
+  legacy/staging and generation clients without fallback. Non-AWS providers
+  and production integration remain open. The receipt is not a provider
+  quiescence or FROZEN certificate.
   This is not a provider quiescence or fleet-shutdown certificate: rollout,
   complete worker shutdown/credential fences, reconciliation of unresolved effects, inventory
   and activation remain open. Staging/generation keys and unbound clients

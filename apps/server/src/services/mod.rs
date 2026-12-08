@@ -34,6 +34,7 @@ mod channel_cache_invalidation_runtime_tests;
 pub mod comments_provider_runtime;
 pub mod commerce_provider_runtime;
 pub mod dashboard_user_activity;
+pub(crate) mod dev_jwt_activation;
 pub mod effective_module_policy;
 pub mod email;
 mod email_admin_settings;

@@ -62,6 +62,12 @@ mod marketplace_content;
 mod mcp;
 mod migration_preflight;
 pub mod migrations;
+mod native_candidate_admission;
+pub use native_candidate_admission::{
+    NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
+    NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
+    SeaOrmNativeCandidateBuildAdmissionService,
+};
 #[cfg(feature = "oci-distribution")]
 mod oci;
 pub mod oci_admission;
@@ -272,7 +278,13 @@ pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverSer
     LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation, LegacyCasReconciliationDisposition,
     LegacyCasReconciliationReceipt, LegacyWorkerShutdownReceipt, LegacyWorkerShutdownAttestation, LegacyWorkerShutdownSource, UnacknowledgedLegacyWorker,
     LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt, LegacyCredentialFenceAttestation,
-    LegacyCredentialFenceReceipt};
+    LegacyCredentialFenceReceipt, StoragePrincipalPurpose, StoragePrincipalRegistration,
+    StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
+    StoragePrincipalRecord, StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
+    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord,
+    StorageCredentialProvider, StorageCredentialProviderError,
+    StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome,
+    AwsStsGenerationPlan, AwsStsCli, AwsStsBootstrapCredentials, AwsStsGenerationCredential};
 pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,

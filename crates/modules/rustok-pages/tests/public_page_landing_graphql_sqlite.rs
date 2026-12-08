@@ -608,6 +608,136 @@ async fn unsaved_layout_preview_renders_order_without_saving_or_crossing_locale(
 }
 
 #[tokio::test]
+async fn layout_usage_compares_live_composition_and_ignores_drafts_and_unused_symbols()
+-> TestResult<()> {
+    use rustok_pages::entities::page_body_draft;
+    use rustok_pages::{SaveSiteSymbolInput, SiteSymbolService};
+
+    const USAGE: &str = r#"query {
+      pageTemplatePublishedUsage(key: "site", locale: "en") {
+        items { id compositionState }
+      }
+    }"#;
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    enable_pages_module(&db, tenant).await?;
+    let system = SecurityContext::system();
+    let symbols = SiteSymbolService::new(db.clone());
+    let definition = |text| {
+        json!({"id":"header", "components": [
+            {"id":"copy", "type":"text", "content":text}
+        ]})
+    };
+    let header = symbols
+        .save(
+            tenant,
+            &system,
+            SaveSiteSymbolInput {
+                symbol_id: "header".into(),
+                locale: "en".into(),
+                name: None,
+                expected_revision: None,
+                content: definition("Original header"),
+            },
+        )
+        .await?;
+    let layouts = PageTemplateService::new(db.clone());
+    let layout = layouts
+        .save(
+            tenant,
+            &system,
+            "site",
+            "en",
+            vec!["header".into()],
+            vec![],
+            None,
+        )
+        .await?;
+    let fixture =
+        create_reviewed_published_page_with_layout(&db, event_bus(&db), tenant, "site").await?;
+    let manager = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(tenant, vec![Permission::PAGES_MANAGE])),
+    );
+    let state = || async {
+        let data = execute(&manager, USAGE, json!({})).await?;
+        let row = &data["pageTemplatePublishedUsage"]["items"][0];
+        assert_eq!(row["id"], json!(fixture.page_id.to_string()));
+        TestResult::Ok(row["compositionState"].clone())
+    };
+    assert_eq!(state().await?, "CURRENT");
+    symbols.save(tenant, &system, SaveSiteSymbolInput {
+        symbol_id: "unused".into(), locale: "en".into(), name: None, expected_revision: None,
+        content: json!({"id":"unused", "components":[{"id":"other-copy","type":"text","content":"Unrelated"}]}),
+    }).await?;
+    let now = Utc::now().into();
+    page_body_draft::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant),
+        page_id: Set(fixture.page_id),
+        locale: Set("en".into()),
+        format: Set(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
+        content: Set(
+            json!({"pages":[{"component":{"id":"root", "type":"wrapper", "components":[
+                {"id":"draft-only", "type":"text", "content":"Unpublished"}
+            ]}}]})
+            .to_string(),
+        ),
+        created_at: Set(now),
+        updated_at: Set(now),
+        created_by: Set(None),
+    }
+    .insert(&db)
+    .await?;
+    assert_eq!(state().await?, "CURRENT");
+    let changed = symbols
+        .save(
+            tenant,
+            &system,
+            SaveSiteSymbolInput {
+                symbol_id: "header".into(),
+                locale: "en".into(),
+                name: None,
+                expected_revision: Some(header.revision),
+                content: definition("Changed header"),
+            },
+        )
+        .await?;
+    assert_eq!(state().await?, "DIFFERENT");
+    symbols
+        .save(
+            tenant,
+            &system,
+            SaveSiteSymbolInput {
+                symbol_id: "header".into(),
+                locale: "en".into(),
+                name: None,
+                expected_revision: Some(changed.revision),
+                content: definition("Original header"),
+            },
+        )
+        .await?;
+    assert_eq!(state().await?, "CURRENT");
+    layouts
+        .save(
+            tenant,
+            &system,
+            "site",
+            "en",
+            vec![],
+            vec!["header".into()],
+            Some(layout.revision),
+        )
+        .await?;
+    assert_eq!(state().await?, "DIFFERENT");
+    persist_new_draft_body(&db, tenant, &fixture).await?;
+    assert_eq!(state().await?, "UNVERIFIED");
+    Ok(())
+}
+
+#[tokio::test]
 async fn layout_usage_is_manage_only_and_lists_exact_published_translations() -> TestResult<()> {
     const USAGE: &str = r#"query Usage($locale: String!, $after: UUID) {
       pageTemplatePublishedUsage(key: "site", locale: $locale, after: $after) {
@@ -618,6 +748,29 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
     let db = setup_db(tenant_id).await?;
     enable_pages_module(&db, tenant_id).await?;
     let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
+    let manager = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let default_usage = execute(
+        &manager,
+        &USAGE.replace("site", "default"),
+        json!({ "locale": "en" }),
+    )
+    .await?;
+    assert_eq!(
+        default_usage["pageTemplatePublishedUsage"]["items"][0]["id"],
+        json!(fixture.page_id.to_string())
+    );
+    assert_eq!(
+        default_usage["pageTemplatePublishedUsage"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let service = PageService::new(db.clone(), event_bus(&db));
     let system = SecurityContext::system();
     PageTemplateService::new(db.clone())
@@ -659,12 +812,6 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
         )
         .await?;
 
-    let manager = schema(
-        &db,
-        tenant_id,
-        Some("web"),
-        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
-    );
     let page = execute(&manager, USAGE, json!({ "locale": "en" })).await?;
     let report = &page["pageTemplatePublishedUsage"];
     assert_eq!(report["locale"], json!("en"));
@@ -1335,6 +1482,15 @@ async fn create_reviewed_published_page(
     event_bus: TransactionalEventBus,
     tenant_id: Uuid,
 ) -> TestResult<PublishedFixture> {
+    create_reviewed_published_page_with_layout(db, event_bus, tenant_id, "default").await
+}
+
+async fn create_reviewed_published_page_with_layout(
+    db: &DatabaseConnection,
+    event_bus: TransactionalEventBus,
+    tenant_id: Uuid,
+    template: &str,
+) -> TestResult<PublishedFixture> {
     let project = json!({
         "pages": [{
             "id": "home",
@@ -1370,7 +1526,7 @@ async fn create_reviewed_published_page(
                         "Selected immutable artifact owner regression".to_string(),
                     ),
                 }],
-                template: Some("default".to_string()),
+                template: Some(template.to_string()),
                 body: Some(PageBodyInput {
                     locale: "en".to_string(),
                     document: project.clone(),

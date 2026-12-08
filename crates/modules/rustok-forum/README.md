@@ -22,6 +22,7 @@
 - Expose shared multilingual contract fields on forum read surfaces:
   `requested_locale`, `effective_locale`, and `available_locales`.
 - Own stable localized topic routes and locale-aware category route identity with immutable historical slug reservations while keeping route resolution separate from visibility authorization.
+- Own immutable localized quote-content snapshots, relation-revision mappings and publication evidence. All quote reads use the same current-audience-aware Forum resolver; no current-body or locale fallback is permitted.
 - Expose visibility-safe category route resolution through additive GraphQL and native storefront transports without mounting a public category URL.
 - Own forum GraphQL and REST transport adapters alongside the domain services.
 - Authorize Search and suggestion candidates with the exact resource `Read`
@@ -597,7 +598,15 @@ wrappers. Each one has an owner decision or a follow-up task in
   quote references require target Read and parent topic Read (including reply targets), plus
   non-public target/parent admission, while exact existing references remain preservable. New targets use the canonical transactional parent-topic audience,
   including inherited category and topic-local restrictions, with host facts and the actual caller context.
-  Contextless owner commands cannot satisfy external-fact-only rules. Historical publication checks remain open.
+  Contextless owner commands cannot satisfy external-fact-only rules. Initial PostgreSQL/SQLite
+  capture and publication guards are source-wired without a historical backfill. Evidence must
+  identify the public status at capture or a later transition admitting the latest localized
+  snapshot. The shared historical quote read owner is source-wired with exact locale,
+  current target/parent Read and audience checks, storefront channel scope, and no
+  current-body fallback. GraphQL, REST and Leptos Native Server adapters are source-wired.
+  The Next.js QuoteTooltip now verifies selected text against the exact published snapshot;
+  the Leptos storefront still has no quote-selection surface. Mounted runtime verification
+  remains open.
 - Attachment relations have a service but no transport or UI.
 - Widget list previews (`forum.topic_list`) run under owner read semantics, which
   `DECISIONS/2026-10-09-forum-widget-preview-owner-audience.md` chose deliberately: the candidate
@@ -847,3 +856,36 @@ into README files, issues, or additional planning documents.
 - owner-defined
 - # FORUM-24D topic slug rename owner
 - Topic slug changed
+
+
+## Quote content resolution
+
+SQLite rejects conflicting inserts into immutable quote history and the event
+journal even when recursive triggers are disabled. Mapping and admission
+tables use only their declared composite primary keys, not hidden row IDs.
+Repeated approval skips existing admissions without rewriting evidence.
+
+PostgreSQL content capture and localized-content deletion serialize on the
+target owner row against moderation status changes; SQLite serializes writers.
+Status-transition admission considers only still-present localized bodies and
+validates that the exact latest snapshot matches the live locale/title/body.
+A removed pending locale cannot acquire publication proof on later approval.
+Previously admitted immutable snapshots and their quote references are retained.
+
+Forum quote references pin the exact localized body snapshot mapped to a relation
+revision. A quote is readable only when the snapshot has publication evidence and
+the current target, parent topic, channel and audience checks still allow access.
+
+- GraphQL storefront: `forumQuoteContent`.
+- GraphQL author/moderator: `forumQuoteContentOwner`.
+- REST storefront: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...`.
+- REST author/moderator: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner?locale=...`.
+- Native Leptos Server: `forum/storefront-quote-content` and
+  `forum/storefront-quote-content-owner`, exposed through
+  `fetch_storefront_quote_content` and `fetch_storefront_quote_content_owner`. Both call
+  `ForumQuoteContentReadService`; the selected transport never falls back after failure.
+
+Reply quote reads require both reply Read and parent-topic Read. Automatic
+content-trigger revisions preserve prior mention and quote links; only genuinely
+new mentions generate notification events. This is initial-schema work: no
+deployed project database exists, and no historical data backfill is performed.

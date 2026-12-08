@@ -95,6 +95,22 @@ pub async fn require_same_origin_form() -> Result<(), ServerFnError> {
         .ok_or_else(denied)
 }
 
+/// Fail closed for a state-changing native admin RPC outside the serving browser origin.
+pub async fn require_same_origin_rpc() -> Result<(), ServerFnError> {
+    let denied = || ServerFnError::new("A same-origin browser request is required");
+    let headers = leptos_axum::extract::<HeaderMap>()
+        .await
+        .map_err(|_| denied())?;
+    let mut origin = headers.get_all("sec-fetch-site").iter();
+    if origin.next().and_then(|value| value.to_str().ok()) == Some("same-origin")
+        && origin.next().is_none()
+    {
+        Ok(())
+    } else {
+        Err(denied())
+    }
+}
+
 /// Resolve the verified cookie session after admitting the browser form.
 pub async fn same_origin_form_session() -> Result<crate::model::AuthSession, ServerFnError> {
     require_same_origin_form().await?;

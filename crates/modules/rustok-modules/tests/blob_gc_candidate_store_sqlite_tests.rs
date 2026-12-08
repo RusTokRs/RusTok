@@ -574,19 +574,25 @@ async fn generation_publication_requires_live_reservation_and_reads_only_active_
     let db = setup_test_db().await;
     let owner = ModuleControlPlane::new(db.clone());
     let storage = StorageRuntime::in_memory();
-    let blobs = owner.artifact_blob_generation_store(storage.clone());
-    let legacy = StorageArtifactBlobStore::new(storage.clone());
+    let legacy_storage = StorageRuntime::in_memory();
+    let blobs = owner.artifact_blob_generation_store_with_separate_storage(legacy_storage.clone(), storage.clone()).unwrap();
+    let legacy = StorageArtifactBlobStore::new(legacy_storage.clone());
     let store = owner.installation();
     let payload = b"generation-bound payload";
     let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
     legacy.put_verified(&digest, payload).await.expect("legacy fixture");
     assert!(blobs.get_verified(&digest).await.is_err(), "no legacy fallback");
     let staged = blobs.stage(&digest, "application/octet-stream", payload).await.expect("stage");
+    let staging_key = Path::from(staged.staging_object_key.as_deref().unwrap());
+    assert!(legacy_storage.objects.head(&staging_key).await.is_ok());
+    assert!(storage.objects.head(&staging_key).await.is_err());
     assert!(blobs.publish(&staged).await.is_err(), "unreserved stage");
     store.reserve_blob_publication(&staged, Utc::now()).await.expect("reserve");
     blobs.publish(&staged).await.expect("publish generation");
+    assert!(legacy_storage.objects.head(&staging_key).await.is_err());
     assert_eq!(blobs.get_verified(&digest).await.expect("read"), payload);
     let key = format!("module-artifact/objects/platform/generations/{}", staged.stage_id);
+    assert!(legacy_storage.objects.head(&Path::from(key.as_str())).await.is_err());
     assert_eq!(
         storage.objects.get(&Path::from(key.as_str())).await.expect("physical bytes")
             .bytes().await.expect("body").as_ref(), payload,
@@ -659,8 +665,9 @@ async fn generation_gc_collects_exact_key_and_never_touches_a_republished_digest
         db.clone(), ControlPlaneInfrastructure::new(clock.clone(), Arc::new(Ids)),
     );
     let storage = StorageRuntime::in_memory();
-    let blobs = owner.artifact_blob_generation_store(storage.clone());
-    let legacy = StorageArtifactBlobStore::new(storage.clone());
+    let legacy_storage = StorageRuntime::in_memory();
+    let blobs = owner.artifact_blob_generation_store_with_separate_storage(legacy_storage.clone(), storage.clone()).unwrap();
+    let legacy = StorageArtifactBlobStore::new(legacy_storage.clone());
     let store = owner.installation();
     let policy = SeaOrmArtifactBlobRetentionPolicy::default();
     let payload = b"immutable generation GC fixture";
@@ -1102,4 +1109,37 @@ async fn duplicate_legacy_effect_identity_fails_before_storage_dispatch() {
     assert!(blobs.delete(&first_digest).await.is_err());
     assert_eq!(blobs.get_verified(&first_digest).await.unwrap(), first);
     assert_eq!(owner.artifact_storage_cutover().status().await.unwrap().unresolved_legacy_effects, 0);
+}
+
+
+#[tokio::test]
+async fn separate_generation_storage_never_falls_back_to_legacy_client() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let legacy_storage = StorageRuntime::in_memory();
+    let generation_storage = StorageRuntime::in_memory();
+    assert!(owner.artifact_blob_generation_store_with_separate_storage(
+        legacy_storage.clone(), legacy_storage.clone(),
+    ).is_err());
+    let legacy = owner.artifact_blob_store(legacy_storage.clone());
+    let generation = owner.artifact_blob_generation_store_with_separate_storage(
+        legacy_storage.clone(), generation_storage.clone(),
+    ).unwrap();
+    let payload = b"separate credential generation fixture";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    legacy.put_verified(&digest, payload).await.unwrap();
+    let receipt = generation.prepare_legacy_blob_generation(&digest).await.unwrap();
+    let generation_key = Path::from(format!("module-artifact/objects/platform/generations/{}", receipt.generation_id));
+    let legacy_key = Path::from(format!(
+        "module-artifact/objects/platform/sha256/{}/{}/{}",
+        &digest[7..9], &digest[9..11], &digest[7..],
+    ));
+    assert!(legacy_storage.objects.head(&generation_key).await.is_err());
+    assert!(generation_storage.objects.head(&legacy_key).await.is_err());
+    assert_eq!(generation_storage.objects.get(&generation_key).await.unwrap().bytes().await.unwrap().as_ref(), payload);
+    generation_storage.objects.delete(&generation_key).await.unwrap();
+    legacy_storage.objects.put(&generation_key, payload.to_vec().into()).await.unwrap();
+    assert!(generation.prepare_legacy_blob_generation(&digest).await.is_err());
+    assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
+    assert!(generation_storage.objects.head(&generation_key).await.is_err());
 }

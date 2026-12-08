@@ -5,18 +5,28 @@ the platform model (one GraphQL consumed by both admins; each module keeps its
 own UI), this package registers the Pages navigation and provides the pages
 management surface: list, create draft, unpublish, delete — all through the
 `rustok-pages` GraphQL API (`pages`, `pageStarters`, `instantiatePageStarter`,
-`savePageStarterFromPage`, `createPage`, `unpublishPage`, `archivePage`, `deletePage`). Create-page
+`savePageStarterFromPage`, `replacePageStarterFromPage`, `createPage`, `unpublishPage`, `archivePage`, `deletePage`). Create-page
 uses the selected starter's observed revision and fails visibly when the catalog or clone fails.
 Managers can create a starter from the exact-locale saved working copy; unsaved
 builder changes are not included. They can edit tenant starter metadata and confirm
 deletion at the observed revision. Built-ins remain read-only; metadata updates
-preserve document and thumbnail. Content editing is not provided here. The create
+preserve document and thumbnail. **Replace starter content** on the source
+page uses its exact-locale saved working body and updates only the selected
+tenant starter at its observed revision. No existing page or shared symbol is
+changed. **Edit in Fly** opens the selected tenant starter revision in
+the configured interactive Rust admin, in a new tab; Next does not
+implement a parallel editor. The create
 form offers exact-locale layout keys and shows whether the starter's suggested key
 is available, without applying it automatically. Catalog errors stop creation; a
 preflight rechecks the choice; the create mutation also requests server-side checked
 layout selection (PostgreSQL/SQLite; non-default selection fails closed on MySQL).
 It validates existence, not a layout revision. This integration has not yet
 been verified against a running server or in a browser.
+
+Managers can open **Check published layout** from a published row to view the
+canonical Pages report in the configured Rust admin. The report compares the
+live composition to the same released body and today's layout and shared
+sections in the displayed locale; the link neither saves nor republishes.
 
 The create-page flow can include an initial document through `createPage`.
 It sends a stable idempotency key; Next Admin persists the pending key in

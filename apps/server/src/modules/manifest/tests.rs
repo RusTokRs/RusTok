@@ -314,6 +314,43 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     );
 }
 
+// Use an intentionally invalid build surface to force late validation
+// failure after each proposed change. The caller must retain its exact
+// prior composition, including the default-enabled list and version pins.
+#[test]
+#[serial]
+fn rejected_forum_membership_and_version_changes_preserve_manifest() {
+    let manifest = ManifestManager::load().unwrap();
+    let mut without = manifest.clone();
+    ManifestManager::uninstall_module(&mut without, "forum").unwrap();
+
+    without.build.admin.stack = "unsupported-test-stack".to_string();
+    assert!(matches!(
+        ManifestManager::validate(&without),
+        Err(ManifestError::InvalidBuildSurface(_))
+    ));
+    let before = serde_json::to_value(&without).unwrap();
+    assert!(matches!(
+        ManifestManager::install_builtin_module(&mut without, "forum", Some("0.1.0".into())),
+        Err(ManifestError::InvalidBuildSurface(_))
+    ));
+    assert_eq!(serde_json::to_value(&without).unwrap(), before);
+    assert!(!without.modules.contains_key("forum"));
+
+    let mut with = manifest;
+    with.build.admin.stack = "unsupported-test-stack".to_string();
+    let before = serde_json::to_value(&with).unwrap();
+    assert!(matches!(
+        ManifestManager::uninstall_module(&mut with, "forum"),
+        Err(ManifestError::InvalidBuildSurface(_))
+    ));
+    assert_eq!(serde_json::to_value(&with).unwrap(), before);
+
+    // An invalid version or invalid build surface must not change the pin.
+    assert!(ManifestManager::upgrade_module(&mut with, "forum", "0.1.1".into()).is_err());
+    assert_eq!(serde_json::to_value(&with).unwrap(), before);
+}
+
 #[test]
 fn derives_single_role_build_plans_without_cross_role_surfaces() {
     let mut manifest = ModulesManifest {

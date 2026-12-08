@@ -30,9 +30,10 @@ reintroduce a release head, direct deployment, or rollback fallback here.
 The data-only candidate overlay now binds immutable manifest bytes, build
 request, serving base and target, and the supplied code-source identity.
 The release preparation CLI can publish and reopen it against the durable
-candidate. The next owner step is admission that pins both CAS digests and
-rechecks the active base before handing the work to the trusted signing
-worker. Worker role evidence and activation are not implemented by the overlay.
+candidate. The Modules owner now records native intake under the serving-base
+fence and binds both CAS digests. The next step is a trusted host adapter and
+worker claim which retains that exact identity during the signed role build.
+Worker role evidence and activation are not implemented by the overlay or intake.
 
 ## Execution and notification recovery
 

@@ -5,7 +5,7 @@ language: en
 status: active
 owners:
   - rustok-forum
-last_reviewed: 2026-11-26
+last_reviewed: 2026-12-08
 ---
 
 # `rustok-forum` canonical implementation plan
@@ -64,12 +64,34 @@ relation owner; no transport-specific guard or schema change is required.
 The accepted [Forum quote content history ADR](../../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
 defines immutable localized body snapshots, relation-revision mappings, and
 publication admission tied to the Forum-owned `forum_domain_events` journal.
-Implementation is in progress: persistence capture and mapping precede the
-shared current-access-aware resolver and GraphQL/REST/Native integration. No
-current-body fallback, locale fallback, timestamp inference or fingerprint
-reconstruction is allowed. Pre-cutover relation revisions remain unavailable.
+Implementation is in progress (source-ready, verification pending): the
+existing initial PostgreSQL and SQLite schema definitions capture content from
+the first write, with immutable revision mappings and publication evidence. The
+shared historical quote resolver, GraphQL query and REST routes are source-wired.
+Leptos Native Server functions now expose storefront and owner reads through the same
+`ForumQuoteContentReadService`; the storefront facade selects exactly one Native or
+GraphQL transport and never falls back after failure. The public REST path supports
+optional authenticated context and channel-module admission. No adapter may
+reconstruct content or apply locale fallback. No project database has been
+deployed, so no forward data migration or historical backfill was added. Missing
+mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
+
+SQLite insert guards now prevent REPLACE from rewriting snapshots, mappings,
+admission records or their journal evidence when recursive triggers are off.
+Repeated approval skips existing admission rows; their original proof remains
+unchanged. Full-schema SQLite regressions cover replacement rejection and the
+independent reply/parent Read grants in both authenticated resolver paths.
+Runtime checks remain pending.
+
+Capture now locks the PostgreSQL target owner row before reading capture status;
+localized deletion takes the same lock. Both databases restrict transition
+admission to a still-present locale and reject a manually inserted admission
+for a removed or superseded snapshot. Initial-schema SQLite relation fixtures
+install capture before body writes, include the journal composite uniqueness
+constraint, and no longer expect legacy backfill. Added SQLite removed-locale
+and PostgreSQL owner-lock regressions; neither was executed in this session.
 
 Reply edits that re-enter moderation now persist the Pending owner state before
 writing the changed localized body or its relation projection, matching the topic
@@ -79,8 +101,24 @@ and outbox writes remain in one transaction. The SQLite lifecycle regression
 observes the status at the body statement, verifies journal sequence ordering and
 checks first-publication event and counter semantics after reapproval. Run
 `cargo test -p rustok-forum --test topic_publication_lifecycle_sqlite`.
-Not executed in this session. Snapshot schema and historical resolver remain
-open; this prerequisite does not expose historical quote content.
+Not executed in this session. The initial snapshot schema and capture triggers
+are source-wired. Publication guards require capture-time public status or a
+later transition for which the snapshot was the latest localized body, on both
+database backends. The shared quote read owner checks exact mapping and
+publication, current target and parent Read/ownership, audience, storefront channel
+and anonymous settings in a consistent database snapshot. Deleted targets fail closed;
+public storefront reads require an open topic, while the authenticated owner path
+retains canonical author/moderator visibility for closed, pending and archived topics
+and authorized moderated content. External audience facts are not a distributed database snapshot. Quote
+writes reuse the immutable publication admission helper. SQLite source regressions now cover exact snapshot admission, automatic
+content-revision copying of user/audience mentions and quote links, and unchanged
+mention-event counts. The GraphQL SDL test checks both quote-content fields.
+The Next.js QuoteTooltip now consumes the public GraphQL resolver and falls back to
+text-only when the exact snapshot is unavailable or does not contain the captured
+selection. The Leptos storefront exposes the same resolver API but has no quote-selection
+UI yet. The full audience-resolver matrix, PostgreSQL runtime, REST/OpenAPI contract and
+Native adapter authorization tests remain open. The SQLite lifecycle regression covers
+archived-topic owner access versus an ordinary reader. Compilation and tests were not run.
 
 ## Notification recipient Read authority — 2026-12-08
 

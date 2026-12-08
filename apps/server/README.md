@@ -290,6 +290,17 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 ## Known Limitations / Pending Implementation
 
+- Host GraphQL availability uses the same effective tenant policy as module
+  navigation. Some Blog/Forum HTTP and native adapters, Search eligibility,
+  and background consumers still check the stored tenant override directly.
+  The shared GraphQL check does not verify or replace those separate guards.
+- Native package removal is not complete across the catalog. Forum is the
+  reference build boundary: removing it excludes the runtime and both Leptos
+  UI packages, while preserving the installer migration journal contract.
+  Blog still has transitive runtime edges. The
+  [removal matrix](../../scripts/verify/verify-native-module-removal-matrix.py)
+  reports these package edges without deploying; `--strict` fails while
+  removable modules remain linked.
 - Blog and Forum candidate snapshots are not yet wired to trusted signed-build
   admission and activation. Staging must prove uninstall, reinstall, preserved
   data and rollback before operators rely on the controls in production.

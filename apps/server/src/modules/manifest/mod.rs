@@ -399,27 +399,25 @@ impl ManifestManager {
             spec.version = Some(version.to_string());
         }
 
-        manifest.modules.insert(slug.to_string(), spec);
+        // Validate the complete candidate before publishing any change to the caller.
+        let mut candidate = manifest.clone();
+        let diff = ManifestDiff::added(slug, spec.version.as_deref());
+        candidate.modules.insert(slug.to_string(), spec);
 
         if builtin_default_enabled().contains(slug)
-            && !manifest
+            && !candidate
                 .settings
                 .default_enabled
                 .iter()
                 .any(|item| item == slug)
         {
-            manifest.settings.default_enabled.push(slug.to_string());
-            manifest.settings.default_enabled.sort();
+            candidate.settings.default_enabled.push(slug.to_string());
+            candidate.settings.default_enabled.sort();
         }
 
-        Self::validate(manifest)?;
-        Ok(ManifestDiff::added(
-            slug,
-            manifest
-                .modules
-                .get(slug)
-                .and_then(|spec| spec.version.as_deref()),
-        ))
+        Self::validate(&candidate)?;
+        *manifest = candidate;
+        Ok(diff)
     }
 
     pub fn uninstall_module(
@@ -446,12 +444,14 @@ impl ManifestManager {
             });
         }
 
-        manifest.modules.remove(slug);
-        manifest
+        let mut candidate = manifest.clone();
+        candidate.modules.remove(slug);
+        candidate
             .settings
             .default_enabled
             .retain(|item| item != slug);
-        Self::validate(manifest)?;
+        Self::validate(&candidate)?;
+        *manifest = candidate;
         Ok(ManifestDiff::removed(slug))
     }
 
@@ -465,7 +465,8 @@ impl ManifestManager {
             return Err(ManifestError::InvalidVersion);
         }
 
-        let spec = manifest
+        let mut candidate = manifest.clone();
+        let spec = candidate
             .modules
             .get_mut(slug)
             .ok_or_else(|| ManifestError::ModuleNotInstalled(slug.to_string()))?;
@@ -478,7 +479,8 @@ impl ManifestManager {
         }
 
         spec.version = Some(version.to_string());
-        Self::validate(manifest)?;
+        Self::validate(&candidate)?;
+        *manifest = candidate;
         Ok(ManifestDiff::upgraded(slug, version))
     }
 

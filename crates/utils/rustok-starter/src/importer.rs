@@ -7,10 +7,9 @@ use uuid::Uuid;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
-use crate::drivers::{
-    import_blog_categories, import_blog_posts, import_forum_categories, import_forum_topics,
-    import_navigation, import_pages,
-};
+use crate::drivers::{import_blog_categories, import_blog_posts, import_navigation, import_pages};
+#[cfg(feature = "mod-forum")]
+use crate::drivers::{import_forum_categories, import_forum_topics};
 use crate::error::StarterResult;
 use crate::model::{StarterBlueprint, StarterExecutionReport};
 
@@ -32,6 +31,11 @@ impl StarterEngine {
         security: &SecurityContext,
         blueprint: &StarterBlueprint,
     ) -> StarterResult<StarterExecutionReport> {
+        #[cfg(not(feature = "mod-forum"))]
+        if blueprint.content.forum.is_some() {
+            return Err(crate::error::StarterError::ModuleNotInstalled("forum"));
+        }
+
         let start_time = Instant::now();
         let locale = &blueprint.locale;
 
@@ -101,6 +105,7 @@ impl StarterEngine {
         }
 
         // 4. Forum Categories & Topics
+        #[cfg(feature = "mod-forum")]
         if let Some(forum) = &blueprint.content.forum {
             let (forum_cat_map, cat_created, cat_skipped) = import_forum_categories(
                 &self.db,

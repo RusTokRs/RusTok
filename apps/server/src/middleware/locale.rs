@@ -349,6 +349,20 @@ pub async fn resolve_locale(
         };
         resolved.effective_locale =
             constrain_locale_to_tenant(&resolved, locales.as_ref(), &tenant.default_locale);
+        let default_locale = locales
+            .iter()
+            .find(|row| row.is_default && row.is_enabled)
+            .map(|row| row.locale.clone())
+            .unwrap_or_else(|| resolved.effective_locale.clone());
+        parts
+            .extensions
+            .insert(rustok_api::SiteLocaleAdmission::new(
+                locales
+                    .iter()
+                    .filter(|row| row.is_enabled)
+                    .map(|row| row.locale.as_str()),
+                default_locale,
+            ));
     }
 
     let locale = Locale::parse(&resolved.effective_locale).unwrap_or_default();

@@ -39,6 +39,7 @@ uuid.workspace = true
 rustok-content.workspace = true
 rustok-core = { workspace = true, features = ["server"] }
 rustok-events.workspace = true
+rustok-forum-migrations.workspace = true
 rustok-moderation.workspace = true
 rustok-notifications.workspace = true
 rustok-outbox-storage.workspace = true

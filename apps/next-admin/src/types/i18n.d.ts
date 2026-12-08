@@ -1134,6 +1134,8 @@ export type AppMessageKey =
   | 'pages.layout.loading'
   | 'pages-layout-permissionsHint'
   | 'pages.layout.permissionsHint'
+  | 'pages-layout-publicationUsage'
+  | 'pages.layout.publicationUsage'
   | 'pages-layout-reload'
   | 'pages.layout.reload'
   | 'pages-layout-selectionError'
@@ -1144,6 +1146,8 @@ export type AppMessageKey =
   | 'pages.layout.suggestionMissing'
   | 'pages-layout-unavailable'
   | 'pages.layout.unavailable'
+  | 'pages-layout-useSuggestion'
+  | 'pages.layout.useSuggestion'
   | 'pages-list-empty'
   | 'pages.list.empty'
   | 'pages-list-emptyPage'
@@ -1170,6 +1174,12 @@ export type AppMessageKey =
   | 'pages.starter.confirmDelete'
   | 'pages-starter-contextError'
   | 'pages.starter.contextError'
+  | 'pages-starter-copied'
+  | 'pages.starter.copied'
+  | 'pages-starter-copy'
+  | 'pages.starter.copy'
+  | 'pages-starter-copyHelp'
+  | 'pages.starter.copyHelp'
   | 'pages-starter-delete'
   | 'pages.starter.delete'
   | 'pages-starter-deleted'
@@ -1198,8 +1208,32 @@ export type AppMessageKey =
   | 'pages.starter.notDeleted'
   | 'pages-starter-operationError'
   | 'pages.starter.operationError'
+  | 'pages-starter-preview'
+  | 'pages.starter.preview'
+  | 'pages-starter-previewClose'
+  | 'pages.starter.previewClose'
+  | 'pages-starter-previewError'
+  | 'pages.starter.previewError'
+  | 'pages-starter-previewHelp'
+  | 'pages.starter.previewHelp'
+  | 'pages-starter-previewLoading'
+  | 'pages.starter.previewLoading'
   | 'pages-starter-reload'
   | 'pages.starter.reload'
+  | 'pages-starter-replaceCheck'
+  | 'pages.starter.replaceCheck'
+  | 'pages-starter-replaced'
+  | 'pages.starter.replaced'
+  | 'pages-starter-replaceEmpty'
+  | 'pages.starter.replaceEmpty'
+  | 'pages-starter-replaceHint'
+  | 'pages.starter.replaceHint'
+  | 'pages-starter-replaceReload'
+  | 'pages.starter.replaceReload'
+  | 'pages-starter-replaceSelect'
+  | 'pages.starter.replaceSelect'
+  | 'pages-starter-replaceTitle'
+  | 'pages.starter.replaceTitle'
   | 'pages-starter-saveAction'
   | 'pages.starter.saveAction'
   | 'pages-starter-saveChanges'
@@ -1220,6 +1254,8 @@ export type AppMessageKey =
   | 'pages.starter.unavailable'
   | 'pages-starter-updated'
   | 'pages.starter.updated'
+  | 'pages-starter-visualEdit'
+  | 'pages.starter.visualEdit'
   | 'product-attributeLifecycle-active'
   | 'product.attributeLifecycle.active'
   | 'product-attributeLifecycle-archive'
@@ -2192,6 +2228,40 @@ export type AppMessageKey =
   | 'security.subtitle'
   | 'security-title'
   | 'security.title'
+  | 'signing-activate'
+  | 'signing.activate'
+  | 'signing-activated'
+  | 'signing.activated'
+  | 'signing-activating'
+  | 'signing.activating'
+  | 'signing-active'
+  | 'signing.active'
+  | 'signing-arguments'
+  | 'signing.arguments'
+  | 'signing-candidate'
+  | 'signing.candidate'
+  | 'signing-check'
+  | 'signing.check'
+  | 'signing-checking'
+  | 'signing.checking'
+  | 'signing-choose'
+  | 'signing.choose'
+  | 'signing-guide'
+  | 'signing.guide'
+  | 'signing-noKeys'
+  | 'signing.noKeys'
+  | 'signing-notReady'
+  | 'signing.notReady'
+  | 'signing-notStarted'
+  | 'signing.notStarted'
+  | 'signing-refresh'
+  | 'signing.refresh'
+  | 'signing-title'
+  | 'signing.title'
+  | 'signing-unavailable'
+  | 'signing.unavailable'
+  | 'signing-unknown'
+  | 'signing.unknown'
   | 'translation-action-activateGlossary'
   | 'translation.action.activateGlossary'
   | 'translation-action-addItem'
@@ -4040,6 +4110,8 @@ export interface AppMessageArgs {
   'pages.layout.loading'?: Record<string, never>;
   'pages-layout-permissionsHint'?: Record<string, never>;
   'pages.layout.permissionsHint'?: Record<string, never>;
+  'pages-layout-publicationUsage'?: Record<string, never>;
+  'pages.layout.publicationUsage'?: Record<string, never>;
   'pages-layout-reload'?: Record<string, never>;
   'pages.layout.reload'?: Record<string, never>;
   'pages-layout-selectionError'?: Record<string, never>;
@@ -4050,6 +4122,8 @@ export interface AppMessageArgs {
   'pages.layout.suggestionMissing'?: Record<string, never>;
   'pages-layout-unavailable'?: Record<string, never>;
   'pages.layout.unavailable'?: Record<string, never>;
+  'pages-layout-useSuggestion'?: Record<string, never>;
+  'pages.layout.useSuggestion'?: Record<string, never>;
   'pages-list-empty'?: Record<string, never>;
   'pages.list.empty'?: Record<string, never>;
   'pages-list-emptyPage'?: Record<string, never>;
@@ -4076,6 +4150,12 @@ export interface AppMessageArgs {
   'pages.starter.confirmDelete'?: Record<string, never>;
   'pages-starter-contextError'?: Record<string, never>;
   'pages.starter.contextError'?: Record<string, never>;
+  'pages-starter-copied'?: Record<string, never>;
+  'pages.starter.copied'?: Record<string, never>;
+  'pages-starter-copy'?: Record<string, never>;
+  'pages.starter.copy'?: Record<string, never>;
+  'pages-starter-copyHelp'?: Record<string, never>;
+  'pages.starter.copyHelp'?: Record<string, never>;
   'pages-starter-delete'?: Record<string, never>;
   'pages.starter.delete'?: Record<string, never>;
   'pages-starter-deleted'?: Record<string, never>;
@@ -4104,8 +4184,32 @@ export interface AppMessageArgs {
   'pages.starter.notDeleted'?: Record<string, never>;
   'pages-starter-operationError'?: Record<string, never>;
   'pages.starter.operationError'?: Record<string, never>;
+  'pages-starter-preview'?: Record<string, never>;
+  'pages.starter.preview'?: Record<string, never>;
+  'pages-starter-previewClose'?: Record<string, never>;
+  'pages.starter.previewClose'?: Record<string, never>;
+  'pages-starter-previewError'?: Record<string, never>;
+  'pages.starter.previewError'?: Record<string, never>;
+  'pages-starter-previewHelp'?: Record<string, never>;
+  'pages.starter.previewHelp'?: Record<string, never>;
+  'pages-starter-previewLoading'?: Record<string, never>;
+  'pages.starter.previewLoading'?: Record<string, never>;
   'pages-starter-reload'?: Record<string, never>;
   'pages.starter.reload'?: Record<string, never>;
+  'pages-starter-replaceCheck'?: Record<string, never>;
+  'pages.starter.replaceCheck'?: Record<string, never>;
+  'pages-starter-replaced'?: Record<string, never>;
+  'pages.starter.replaced'?: Record<string, never>;
+  'pages-starter-replaceEmpty'?: Record<string, never>;
+  'pages.starter.replaceEmpty'?: Record<string, never>;
+  'pages-starter-replaceHint'?: Record<string, never>;
+  'pages.starter.replaceHint'?: Record<string, never>;
+  'pages-starter-replaceReload'?: Record<string, never>;
+  'pages.starter.replaceReload'?: Record<string, never>;
+  'pages-starter-replaceSelect'?: Record<string, never>;
+  'pages.starter.replaceSelect'?: Record<string, never>;
+  'pages-starter-replaceTitle'?: Record<string, never>;
+  'pages.starter.replaceTitle'?: Record<string, never>;
   'pages-starter-saveAction'?: Record<string, never>;
   'pages.starter.saveAction'?: Record<string, never>;
   'pages-starter-saveChanges'?: Record<string, never>;
@@ -4126,6 +4230,8 @@ export interface AppMessageArgs {
   'pages.starter.unavailable'?: Record<string, never>;
   'pages-starter-updated'?: Record<string, never>;
   'pages.starter.updated'?: Record<string, never>;
+  'pages-starter-visualEdit'?: Record<string, never>;
+  'pages.starter.visualEdit'?: Record<string, never>;
   'product-attributeLifecycle-active'?: Record<string, never>;
   'product.attributeLifecycle.active'?: Record<string, never>;
   'product-attributeLifecycle-archive'?: Record<string, never>;
@@ -5098,6 +5204,40 @@ export interface AppMessageArgs {
   'security.subtitle'?: Record<string, never>;
   'security-title'?: Record<string, never>;
   'security.title'?: Record<string, never>;
+  'signing-activate'?: Record<string, never>;
+  'signing.activate'?: Record<string, never>;
+  'signing-activated'?: Record<string, never>;
+  'signing.activated'?: Record<string, never>;
+  'signing-activating'?: Record<string, never>;
+  'signing.activating'?: Record<string, never>;
+  'signing-active'?: Record<string, never>;
+  'signing.active'?: Record<string, never>;
+  'signing-arguments'?: Record<string, never>;
+  'signing.arguments'?: Record<string, never>;
+  'signing-candidate'?: Record<string, never>;
+  'signing.candidate'?: Record<string, never>;
+  'signing-check'?: Record<string, never>;
+  'signing.check'?: Record<string, never>;
+  'signing-checking'?: Record<string, never>;
+  'signing.checking'?: Record<string, never>;
+  'signing-choose'?: Record<string, never>;
+  'signing.choose'?: Record<string, never>;
+  'signing-guide'?: Record<string, never>;
+  'signing.guide'?: Record<string, never>;
+  'signing-noKeys'?: Record<string, never>;
+  'signing.noKeys'?: Record<string, never>;
+  'signing-notReady'?: Record<string, never>;
+  'signing.notReady'?: Record<string, never>;
+  'signing-notStarted'?: Record<string, never>;
+  'signing.notStarted'?: Record<string, never>;
+  'signing-refresh'?: Record<string, never>;
+  'signing.refresh'?: Record<string, never>;
+  'signing-title'?: Record<string, never>;
+  'signing.title'?: Record<string, never>;
+  'signing-unavailable'?: Record<string, never>;
+  'signing.unavailable'?: Record<string, never>;
+  'signing-unknown'?: Record<string, never>;
+  'signing.unknown'?: Record<string, never>;
   'translation-action-activateGlossary'?: Record<string, never>;
   'translation.action.activateGlossary'?: Record<string, never>;
   'translation-action-addItem'?: Record<string, never>;
@@ -6947,6 +7087,8 @@ export interface AppMessages {
   'pages.layout.loading': Record<string, never>;
   'pages-layout-permissionsHint': Record<string, never>;
   'pages.layout.permissionsHint': Record<string, never>;
+  'pages-layout-publicationUsage': Record<string, never>;
+  'pages.layout.publicationUsage': Record<string, never>;
   'pages-layout-reload': Record<string, never>;
   'pages.layout.reload': Record<string, never>;
   'pages-layout-selectionError': Record<string, never>;
@@ -6957,6 +7099,8 @@ export interface AppMessages {
   'pages.layout.suggestionMissing': Record<string, never>;
   'pages-layout-unavailable': Record<string, never>;
   'pages.layout.unavailable': Record<string, never>;
+  'pages-layout-useSuggestion': Record<string, never>;
+  'pages.layout.useSuggestion': Record<string, never>;
   'pages-list-empty': Record<string, never>;
   'pages.list.empty': Record<string, never>;
   'pages-list-emptyPage': Record<string, never>;
@@ -6983,6 +7127,12 @@ export interface AppMessages {
   'pages.starter.confirmDelete': Record<string, never>;
   'pages-starter-contextError': Record<string, never>;
   'pages.starter.contextError': Record<string, never>;
+  'pages-starter-copied': Record<string, never>;
+  'pages.starter.copied': Record<string, never>;
+  'pages-starter-copy': Record<string, never>;
+  'pages.starter.copy': Record<string, never>;
+  'pages-starter-copyHelp': Record<string, never>;
+  'pages.starter.copyHelp': Record<string, never>;
   'pages-starter-delete': Record<string, never>;
   'pages.starter.delete': Record<string, never>;
   'pages-starter-deleted': Record<string, never>;
@@ -7011,8 +7161,32 @@ export interface AppMessages {
   'pages.starter.notDeleted': Record<string, never>;
   'pages-starter-operationError': Record<string, never>;
   'pages.starter.operationError': Record<string, never>;
+  'pages-starter-preview': Record<string, never>;
+  'pages.starter.preview': Record<string, never>;
+  'pages-starter-previewClose': Record<string, never>;
+  'pages.starter.previewClose': Record<string, never>;
+  'pages-starter-previewError': Record<string, never>;
+  'pages.starter.previewError': Record<string, never>;
+  'pages-starter-previewHelp': Record<string, never>;
+  'pages.starter.previewHelp': Record<string, never>;
+  'pages-starter-previewLoading': Record<string, never>;
+  'pages.starter.previewLoading': Record<string, never>;
   'pages-starter-reload': Record<string, never>;
   'pages.starter.reload': Record<string, never>;
+  'pages-starter-replaceCheck': Record<string, never>;
+  'pages.starter.replaceCheck': Record<string, never>;
+  'pages-starter-replaced': Record<string, never>;
+  'pages.starter.replaced': Record<string, never>;
+  'pages-starter-replaceEmpty': Record<string, never>;
+  'pages.starter.replaceEmpty': Record<string, never>;
+  'pages-starter-replaceHint': Record<string, never>;
+  'pages.starter.replaceHint': Record<string, never>;
+  'pages-starter-replaceReload': Record<string, never>;
+  'pages.starter.replaceReload': Record<string, never>;
+  'pages-starter-replaceSelect': Record<string, never>;
+  'pages.starter.replaceSelect': Record<string, never>;
+  'pages-starter-replaceTitle': Record<string, never>;
+  'pages.starter.replaceTitle': Record<string, never>;
   'pages-starter-saveAction': Record<string, never>;
   'pages.starter.saveAction': Record<string, never>;
   'pages-starter-saveChanges': Record<string, never>;
@@ -7033,6 +7207,8 @@ export interface AppMessages {
   'pages.starter.unavailable': Record<string, never>;
   'pages-starter-updated': Record<string, never>;
   'pages.starter.updated': Record<string, never>;
+  'pages-starter-visualEdit': Record<string, never>;
+  'pages.starter.visualEdit': Record<string, never>;
   'product-attributeLifecycle-active': Record<string, never>;
   'product.attributeLifecycle.active': Record<string, never>;
   'product-attributeLifecycle-archive': Record<string, never>;
@@ -8005,6 +8181,40 @@ export interface AppMessages {
   'security.subtitle': Record<string, never>;
   'security-title': Record<string, never>;
   'security.title': Record<string, never>;
+  'signing-activate': Record<string, never>;
+  'signing.activate': Record<string, never>;
+  'signing-activated': Record<string, never>;
+  'signing.activated': Record<string, never>;
+  'signing-activating': Record<string, never>;
+  'signing.activating': Record<string, never>;
+  'signing-active': Record<string, never>;
+  'signing.active': Record<string, never>;
+  'signing-arguments': Record<string, never>;
+  'signing.arguments': Record<string, never>;
+  'signing-candidate': Record<string, never>;
+  'signing.candidate': Record<string, never>;
+  'signing-check': Record<string, never>;
+  'signing.check': Record<string, never>;
+  'signing-checking': Record<string, never>;
+  'signing.checking': Record<string, never>;
+  'signing-choose': Record<string, never>;
+  'signing.choose': Record<string, never>;
+  'signing-guide': Record<string, never>;
+  'signing.guide': Record<string, never>;
+  'signing-noKeys': Record<string, never>;
+  'signing.noKeys': Record<string, never>;
+  'signing-notReady': Record<string, never>;
+  'signing.notReady': Record<string, never>;
+  'signing-notStarted': Record<string, never>;
+  'signing.notStarted': Record<string, never>;
+  'signing-refresh': Record<string, never>;
+  'signing.refresh': Record<string, never>;
+  'signing-title': Record<string, never>;
+  'signing.title': Record<string, never>;
+  'signing-unavailable': Record<string, never>;
+  'signing.unavailable': Record<string, never>;
+  'signing-unknown': Record<string, never>;
+  'signing.unknown': Record<string, never>;
   'translation-action-activateGlossary': Record<string, never>;
   'translation.action.activateGlossary': Record<string, never>;
   'translation-action-addItem': Record<string, never>;

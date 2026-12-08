@@ -180,7 +180,7 @@ fn pagination_input_error(message: impl Into<String>) -> Error {
     Error::new(message.into()).extend_with(|_, ext| ext.set("code", "BAD_USER_INPUT"))
 }
 
-fn module_check_error(source: sea_orm::DbErr) -> Error {
+fn module_check_error(source: impl std::error::Error + Send + Sync + 'static) -> Error {
     let mut error = Error::new("Module availability check failed")
         .extend_with(|_, ext| ext.set("code", "INTERNAL_SERVER_ERROR"));
     error.source = Some(Arc::new(source));
@@ -188,11 +188,35 @@ fn module_check_error(source: sea_orm::DbErr) -> Error {
 }
 
 pub async fn require_module_enabled(ctx: &Context<'_>, slug: &str) -> Result<()> {
-    let db = ctx.data::<DatabaseConnection>()?;
+    use crate::graphql::GraphqlRuntimeInputs;
+    use crate::module_policy::{
+        ModuleEffectivePolicyReaderError, SharedModuleEffectivePolicyReader,
+    };
+
     let tenant = ctx.data::<TenantContext>()?;
-    let enabled = crate::is_tenant_module_enabled(db, tenant.id, slug)
-        .await
-        .map_err(module_check_error)?;
+    let enabled = if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        // A serving schema must never fall back to direct tenant override
+        // reads: those omit default selection and dependency/maintenance policy.
+        let reader = inputs
+            .shared_get::<SharedModuleEffectivePolicyReader>()
+            .ok_or_else(|| module_check_error(ModuleEffectivePolicyReaderError::Unavailable))?;
+        let policy = reader
+            .0
+            .resolve(tenant.id)
+            .await
+            .map_err(module_check_error)?;
+        policy
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == slug && decision.enabled)
+    } else {
+        // Detached domain schemas (without a host composition) can only check
+        // explicit tenant intent. They do not represent platform availability.
+        let db = ctx.data::<DatabaseConnection>()?;
+        crate::is_tenant_module_enabled(db, tenant.id, slug)
+            .await
+            .map_err(module_check_error)?
+    };
 
     if !enabled {
         return Err(async_graphql::Error::new(format!(
@@ -286,6 +310,134 @@ mod tests {
         ) -> async_graphql::Result<Uuid> {
             resolve_graphql_tenant_id(ctx, requested)
         }
+    }
+
+    struct ModuleQuery;
+
+    #[Object]
+    impl ModuleQuery {
+        async fn module_available(
+            &self,
+            ctx: &Context<'_>,
+            slug: String,
+        ) -> async_graphql::Result<bool> {
+            super::require_module_enabled(ctx, &slug).await?;
+            Ok(true)
+        }
+    }
+
+    struct EffectivePolicy(Uuid);
+
+    #[async_trait::async_trait]
+    impl crate::module_policy::ModuleEffectivePolicyReader for EffectivePolicy {
+        async fn resolve(
+            &self,
+            tenant_id: Uuid,
+        ) -> Result<
+            crate::ModuleEffectivePolicyView,
+            crate::module_policy::ModuleEffectivePolicyReaderError,
+        > {
+            use crate::{ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyDenialReasonView};
+            assert_eq!(tenant_id, self.0);
+            let revision = "test-policy";
+            Ok(crate::ModuleEffectivePolicyView {
+                policy_revision: revision.into(),
+                decisions: vec![
+                    ModuleEffectivePolicyDecisionView {
+                        module_slug: "pages".into(),
+                        enabled: true,
+                        policy_revision: revision.into(),
+                        denial_reasons: vec![],
+                    },
+                    ModuleEffectivePolicyDecisionView {
+                        module_slug: "forum".into(),
+                        enabled: false,
+                        policy_revision: revision.into(),
+                        denial_reasons: vec![
+                            ModuleEffectivePolicyDenialReasonView::DependencyUnavailable {
+                                module_slug: "taxonomy".into(),
+                            },
+                        ],
+                    },
+                ],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn host_graphql_uses_policy_not_the_explicit_override_row() {
+        use crate::graphql::GraphqlRuntimeInputs;
+        use crate::module_policy::SharedModuleEffectivePolicyReader;
+        use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
+
+        let tenant_id = Uuid::new_v4();
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenant_modules (tenant_id TEXT, module_slug TEXT, enabled INTEGER)",
+        )
+        .await
+        .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenant_modules VALUES (?1, 'forum', 1)",
+            [tenant_id.to_string().into()],
+        ))
+        .await
+        .unwrap();
+        assert!(
+            crate::is_tenant_module_enabled(&db, tenant_id, "forum")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !crate::is_tenant_module_enabled(&db, tenant_id, "pages")
+                .await
+                .unwrap()
+        );
+
+        let host = crate::HostRuntimeContext::new(db.clone()).with_shared_value(
+            SharedModuleEffectivePolicyReader(std::sync::Arc::new(EffectivePolicy(tenant_id))),
+        );
+        let schema = Schema::build(ModuleQuery, EmptyMutation, EmptySubscription)
+            .data(db.clone())
+            .data(tenant(tenant_id))
+            .data(GraphqlRuntimeInputs::new(host))
+            .finish();
+        let allowed = schema
+            .execute(r#"{ moduleAvailable(slug: "pages") }"#)
+            .await;
+        assert!(allowed.errors.is_empty(), "{:?}", allowed.errors);
+        assert_eq!(
+            allowed.data,
+            async_graphql::value!({"moduleAvailable": true})
+        );
+        let denied = schema
+            .execute(r#"{ moduleAvailable(slug: "forum") }"#)
+            .await;
+        assert_eq!(
+            denied.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|extensions| extensions.get("code")),
+            Some(&Value::from("MODULE_NOT_ENABLED")),
+        );
+
+        let missing = Schema::build(ModuleQuery, EmptyMutation, EmptySubscription)
+            .data(db.clone())
+            .data(tenant(tenant_id))
+            .data(GraphqlRuntimeInputs::new(crate::HostRuntimeContext::new(
+                db,
+            )))
+            .finish()
+            .execute(r#"{ moduleAvailable(slug: "forum") }"#)
+            .await;
+        assert_eq!(
+            missing.errors[0]
+                .extensions
+                .as_ref()
+                .and_then(|extensions| extensions.get("code")),
+            Some(&Value::from("INTERNAL_SERVER_ERROR")),
+        );
     }
 
     fn tenant(id: Uuid) -> crate::TenantContext {

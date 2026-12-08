@@ -25,7 +25,7 @@ rustok-installer.workspace = true
 rustok-installer-persistence.workspace = true
 rustok-events-module = { workspace = true, features = ["database-publisher"] }
 rustok-runtime.workspace = true
-rustok-starter.workspace = true
+rustok-starter = { workspace = true, features = ["mod-forum"] }
 rustok-tenant.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

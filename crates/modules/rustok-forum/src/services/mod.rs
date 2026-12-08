@@ -49,6 +49,7 @@ mod posting_rate;
 pub(crate) mod projection_invalidation;
 mod public_discovery;
 mod quote_command;
+mod quote_content_read;
 mod rbac;
 pub(crate) use rbac::{DeleteSnapshotReason, enforce_scope};
 mod read_model_owner;
@@ -198,6 +199,7 @@ pub use posting_policy_facts::{
 pub use posting_policy_reading_facts::ForumTopicReadPostingFactPort;
 pub use public_discovery::ForumPublicDiscoveryService;
 pub use quote_command::ForumQuoteCommandService;
+pub use quote_content_read::ForumQuoteContentReadService;
 pub use read_model::ForumReadModelService;
 pub use read_tracking::{
     ForumTopicReadState, ForumTopicReadStateService, ForumVisibilityScopedReadStateService,

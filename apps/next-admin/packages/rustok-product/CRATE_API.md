@@ -39,6 +39,7 @@
 - `PRODUCTS_QUERY`: Lists paginated products with filter and locale support.
 - `PRODUCT_QUERY` / `PRODUCT_DETAIL_QUERY`: Fetches complete product definition including variants, translations, axes, and media.
 - `PRODUCT_ATTRIBUTES_QUERY`: Queries filterable and sortable catalog search attributes.
+- `PRODUCT_DETAIL_QUERY`: Reads exact stored translations for every locale in one authenticated editor request; the interface locale does not hide existing translations. Other callers can keep the localized projection.
 - `CATALOG_CATEGORIES_QUERY`: Queries category taxonomy for search and assignment.
 - `CREATE_PRODUCT_MUTATION`: Creates a product with idempotency key.
 - `UPDATE_PRODUCT_MUTATION`: Updates a product with revision check and idempotency key.

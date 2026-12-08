@@ -9,7 +9,7 @@
  */
 
 import type { Metadata } from "next";
-import { getTranslations } from "@rustok/next-fluent/server";
+import { forLocale, getTranslations } from "@rustok/next-fluent/server";
 import { storefrontGraphql } from "@/shared/lib/graphql";
 import { getStorefrontTenantSlug } from "@/shared/api/modules";
 import { buildSeoMetadata } from "@/shared/seo/metadata";
@@ -35,7 +35,7 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>;
 }): Promise<Metadata> {
   const { locale } = await params;
-  const isRu = locale === "ru";
+  const catalogText = await forLocale(locale, "Catalog");
   const path = "/products";
   const seoResolution = await resolveSeoPageContextForRoute({
     locale,
@@ -44,10 +44,8 @@ export async function generateMetadata({
 
   return buildSeoMetadata({
     locale,
-    title: isRu ? "Каталог товаров | RusToK" : "Product Catalog | RusToK",
-    description: isRu
-      ? "Исследуйте наш каталог товаров, комплектов и вариантов с быстрой доставкой"
-      : "Explore our collection of products, variants, and curated bundles with fast delivery",
+    title: `${catalogText("title")} | RusToK`,
+    description: catalogText("subtitle"),
     path,
     context: seoResolution.context,
   });
@@ -59,7 +57,6 @@ export default async function ProductsCatalogPage({
 }: ProductsPageProps) {
   const { locale } = await params;
   const query = await searchParams;
-  const isRu = locale === "ru";
   const tenantSlug = getStorefrontTenantSlug();
 
   const search = typeof query.search === "string" ? query.search : undefined;
@@ -119,12 +116,10 @@ export default async function ProductsCatalogPage({
         {/* Page Header */}
         <div className="space-y-2 border-b border-border pb-6">
           <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-            {isRu ? "Каталог товаров" : "Product Catalog"}
+            {catalogText("title")}
           </h1>
           <p className="text-sm text-muted-foreground max-w-2xl">
-            {isRu
-              ? "Ознакомьтесь с актуальным ассортиментом, подберите нужные варианты и оформите заказ в несколько кликов."
-              : "Browse our current inventory, select tailored product options, and place your order in seconds."}
+            {catalogText("subtitle")}
           </p>
         </div>
 

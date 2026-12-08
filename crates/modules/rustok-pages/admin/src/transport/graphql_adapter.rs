@@ -29,10 +29,15 @@ const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBas
 const PAGE_DOCUMENT_SAVE_RECEIPT_QUERY: &str = "query PageDocumentSaveReceipt($id: UUID!, $idempotencyKey: String!) { pageDocumentSaveReceipt(id: $id, idempotencyKey: $idempotencyKey) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
 const PAGE_BODY_REVISIONS_QUERY: &str = "query PageBodyRevisions($id: UUID!, $locale: String!) { pageBodyRevisions(id: $id, locale: $locale) { id locale source bodyRevision createdAt createdBy } }";
 const CREATE_PAGE_MUTATION: &str = "mutation CreatePage($input: CreateGqlPageInput!) { createPage(input: $input) { id version status updatedAt translation { locale title slug } } }";
+const COPY_PAGE_STARTER_MUTATION: &str = "mutation CopyPageStarter($input: CopyGqlPageStarterInput!) { copyPageStarter(input: $input) { key name category description defaultTemplateKey revision } }";
 const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetadata($input: UpdateGqlPageStarterMetadataInput!) { updatePageStarterMetadata(input: $input) }";
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
+const REPLACE_STARTER_FROM_PAGE_MUTATION: &str = "mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!) { replacePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
+const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: String!, $expectedRevision: UUID!, $locale: String!) { pageStarterEditorDocument(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
+const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description defaultTemplateKey revision } }";
+const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
 const INSTANTIATE_PAGE_STARTER_MUTATION: &str = "mutation InstantiatePageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { instantiatePageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
 const PATCH_PAGE_METADATA_MUTATION: &str = "mutation PatchPageMetadata($id: UUID!, $input: PatchGqlPageMetadataInput!) { patchPageMetadata(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
 const SAVE_PAGE_DOCUMENT_MUTATION: &str = "mutation SavePageDocument($id: UUID!, $input: SaveGqlPageDocumentInput!) { savePageDocument(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
@@ -47,7 +52,7 @@ const UNPUBLISH_PAGE_MUTATION: &str = "mutation UnpublishPage($id: UUID!) { unpu
 const DELETE_PAGE_MUTATION: &str = "mutation DeletePage($id: UUID!) { deletePage(id: $id) }";
 const PAGE_TEMPLATE_KEYS_QUERY: &str =
     "query PageTemplateKeys($locale: String!) { pageTemplateKeys(locale: $locale) }";
-const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUsage($key: String!, $locale: String!, $after: UUID) { pageTemplatePublishedUsage(key: $key, locale: $locale, after: $after) { locale items { id title } nextAfter } }";
+const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUsage($key: String!, $locale: String!, $after: UUID) { pageTemplatePublishedUsage(key: $key, locale: $locale, after: $after) { locale items { id title compositionState } nextAfter } }";
 const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { pageTemplates(locale: $locale) { key locale headerSymbolIds footerSymbolIds revision } }";
 #[cfg(feature = "ssr")]
 const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayout($id: UUID!, $locale: String!, $document: String!) { previewAssignedPageLayout(id: $id, locale: $locale, document: $document) }";
@@ -72,6 +77,17 @@ struct PageStartersResponse {
     page_starters: Vec<crate::model::PageStarterSummary>,
 }
 
+#[derive(Debug, Serialize)]
+struct CopyPageStarterVariables {
+    input: crate::model::PageStarterCopy,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyPageStarterResponse {
+    copy_page_starter: crate::model::PageStarterSummary,
+}
+
 #[derive(Debug, Deserialize)]
 struct UpdateStarterMetadataResponse {
     #[serde(rename = "updatePageStarterMetadata")]
@@ -85,9 +101,21 @@ struct DeleteStarterResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceStarterFromPageResponse {
+    replace_page_starter_from_page: crate::model::SavedStarterSnapshot,
+}
+
+#[derive(Debug, Deserialize)]
 struct SaveStarterFromPageResponse {
     #[serde(rename = "savePageStarterFromPage")]
     snapshot: crate::model::SavedStarterSnapshot,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewPageStarterResponse {
+    preview_page_starter: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,7 +125,7 @@ struct InstantiatePageStarterResponse {
 }
 
 #[derive(Debug, Serialize)]
-struct InstantiatePageStarterVariables {
+struct StarterSelectionVariables {
     locale: String,
     key: String,
     #[serde(rename = "expectedRevision")]
@@ -493,6 +521,51 @@ where
     .await
 }
 
+pub(crate) async fn starter_editor_document(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: &str,
+    expected_revision: &str,
+    locale: &str,
+) -> Result<String, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        page_starter_editor_document: String,
+    }
+    let response: Response = request(
+        STARTER_EDITOR_DOCUMENT_QUERY,
+        serde_json::json!({ "key": key, "expectedRevision": expected_revision, "locale": locale }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.page_starter_editor_document)
+}
+
+pub(crate) async fn save_starter_document(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: &str,
+    expected_revision: &str,
+    locale: &str,
+    content_json: String,
+) -> Result<String, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        save_page_starter_document: String,
+    }
+    let response: Response = request(
+        SAVE_STARTER_DOCUMENT_MUTATION,
+        serde_json::json!({ "input": {
+            "key": key, "expectedRevision": expected_revision, "locale": locale, "contentJson": content_json
+        } }),
+        token, tenant_slug
+    ).await?;
+    Ok(response.save_page_starter_document)
+}
+
 pub async fn fetch_page_starters(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -505,6 +578,26 @@ pub async fn fetch_page_starters(
     )
     .await?;
     Ok(response.page_starters)
+}
+
+pub(super) async fn copy_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterCopy,
+) -> Result<crate::model::PageStarterSummary, ApiError> {
+    let response: CopyPageStarterResponse = request(
+        COPY_PAGE_STARTER_MUTATION,
+        CopyPageStarterVariables { input },
+        token,
+        tenant_slug,
+    )
+    .await?;
+    if response.copy_page_starter.revision.is_none() {
+        return Err(GraphqlHttpError::Graphql(
+            "Starter copy was not acknowledged".into(),
+        ));
+    }
+    Ok(response.copy_page_starter)
 }
 
 pub async fn update_starter_metadata(
@@ -538,6 +631,21 @@ pub async fn delete_starter(
     Ok(response.deleted)
 }
 
+pub(super) async fn replace_starter_from_page(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterReplacement,
+) -> Result<crate::model::SavedStarterSnapshot, ApiError> {
+    let response: ReplaceStarterFromPageResponse = request(
+        REPLACE_STARTER_FROM_PAGE_MUTATION,
+        serde_json::json!({ "input": input }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.replace_page_starter_from_page)
+}
+
 pub async fn save_starter_from_page(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -555,6 +663,27 @@ pub async fn save_starter_from_page(
     Ok(response.snapshot)
 }
 
+pub(super) async fn preview_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: String,
+    expected_revision: Option<String>,
+    locale: String,
+) -> Result<String, ApiError> {
+    let response: PreviewPageStarterResponse = request(
+        PREVIEW_PAGE_STARTER_QUERY,
+        StarterSelectionVariables {
+            key,
+            expected_revision,
+            locale,
+        },
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.preview_page_starter)
+}
+
 pub async fn instantiate_page_starter(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -564,7 +693,7 @@ pub async fn instantiate_page_starter(
 ) -> Result<Value, ApiError> {
     let response: InstantiatePageStarterResponse = request(
         INSTANTIATE_PAGE_STARTER_MUTATION,
-        InstantiatePageStarterVariables {
+        StarterSelectionVariables {
             key,
             expected_revision,
             locale,

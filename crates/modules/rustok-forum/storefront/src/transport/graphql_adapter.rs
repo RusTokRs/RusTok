@@ -7,7 +7,8 @@ use std::{
 
 use crate::model::{
     ForumCategoryConnection, ForumMemberCard, ForumReplyPage, ForumTopicDetail, ForumTopicPage,
-    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, StorefrontForumData, bounded_forum_read_limit,
+    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, StorefrontForumData,
+    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind, bounded_forum_read_limit,
 };
 
 use super::StorefrontForumBulkReadResult;
@@ -801,6 +802,74 @@ pub async fn resolve_storefront_topic_route_graphql(
     Ok(response.forum_storefront_topic_route_decision)
 }
 
+const STOREFRONT_FORUM_QUOTE_CONTENT_QUERY: &str = "query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) { forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
+const STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY: &str = "query StorefrontForumQuoteContentOwner($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) { forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
+
+#[derive(Debug, Serialize)]
+struct QuoteContentVariables {
+    #[serde(rename = "tenantId")]
+    tenant_id: Option<String>,
+    #[serde(rename = "targetKind")]
+    target_kind: StorefrontForumQuoteTargetKind,
+    #[serde(rename = "targetId")]
+    target_id: String,
+    #[serde(rename = "revisionId")]
+    revision_id: i64,
+    locale: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct QuoteContentResponse {
+    #[serde(rename = "forumQuoteContent")]
+    quote: Option<StorefrontForumQuoteContent>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OwnerQuoteContentResponse {
+    #[serde(rename = "forumQuoteContentOwner")]
+    quote: Option<StorefrontForumQuoteContent>,
+}
+
+pub async fn fetch_storefront_quote_content_graphql(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
+    let response: QuoteContentResponse = request(
+        STOREFRONT_FORUM_QUOTE_CONTENT_QUERY,
+        QuoteContentVariables {
+            tenant_id: None,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
+        },
+    )
+    .await?;
+    Ok(response.quote)
+}
+
+pub async fn fetch_storefront_quote_content_owner_graphql(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, ApiError> {
+    let response: OwnerQuoteContentResponse = request(
+        STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY,
+        QuoteContentVariables {
+            tenant_id: None,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
+        },
+    )
+    .await?;
+    Ok(response.quote)
+}
+
 const STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY: &str = "query StorefrontForumTopicCurrentRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontTopicCurrentRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
 const STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY: &str = "query StorefrontForumReplyCurrentRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontReplyCurrentRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
 const STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY: &str = "query StorefrontForumReplyQuoteRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontReplyQuoteRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
@@ -1138,6 +1207,44 @@ mod unread_admission_tests {
         .await;
         assert!(
             matches!(result, Err(ApiError::Graphql(ref message)) if message.contains("read state is unavailable"))
+        );
+    }
+}
+
+#[cfg(test)]
+mod quote_content_tests {
+    use super::{
+        STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY, STOREFRONT_FORUM_QUOTE_CONTENT_QUERY,
+    };
+    use crate::model::StorefrontForumQuoteTargetKind;
+
+    #[test]
+    fn quote_content_queries_pin_exact_target_revision_and_locale() {
+        for query in [
+            STOREFRONT_FORUM_QUOTE_CONTENT_QUERY,
+            STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY,
+        ] {
+            assert!(query.contains("$targetKind: GqlForumQuoteTargetKind!"));
+            assert!(query.contains("$revisionId: Int!"));
+            assert!(query.contains("targetKind: $targetKind"));
+            assert!(query.contains("targetId: $targetId"));
+            assert!(query.contains("revisionId: $revisionId"));
+            assert!(query.contains("locale: $locale"));
+            assert!(query.contains("contentPlainText"));
+            assert!(!query.to_lowercase().contains("currentbody"));
+            assert!(!query.to_lowercase().contains("fallbacklocale"));
+        }
+    }
+
+    #[test]
+    fn quote_target_kind_matches_graphql_enum_vocabulary() {
+        assert_eq!(
+            serde_json::to_value(StorefrontForumQuoteTargetKind::Topic).unwrap(),
+            serde_json::json!("TOPIC")
+        );
+        assert_eq!(
+            serde_json::to_value(StorefrontForumQuoteTargetKind::Reply).unwrap(),
+            serde_json::json!("REPLY")
         );
     }
 }

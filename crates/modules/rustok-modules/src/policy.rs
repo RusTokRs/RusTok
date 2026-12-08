@@ -1,9 +1,5 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use async_trait::async_trait;
 use rustok_api::{
     ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyDenialReasonView,
     ModuleEffectivePolicyView, is_valid_module_slug, manifest_hash::canonical_json_bytes,
@@ -1395,29 +1391,10 @@ impl From<ModuleEffectivePolicy> for ModuleEffectivePolicyView {
     }
 }
 
-/// Host-composed read boundary for the browser-safe effective-policy decision.
-///
-/// The module owner retains policy semantics and private facts. Hosts supply
-/// their active composition inputs through one implementation of this port;
-/// operator transports never rebuild effective availability from tenant rows.
-#[async_trait]
-pub trait ModuleEffectivePolicyReader: Send + Sync {
-    async fn resolve(
-        &self,
-        tenant_id: uuid::Uuid,
-    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError>;
-}
-
-/// Stable host-port failure for an unavailable effective-policy projection.
-#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
-pub enum ModuleEffectivePolicyReaderError {
-    #[error("effective module policy is unavailable")]
-    Unavailable,
-}
-
-/// A host-composed effective-policy reader shared with internal transports.
-#[derive(Clone)]
-pub struct SharedModuleEffectivePolicyReader(pub Arc<dyn ModuleEffectivePolicyReader>);
+pub use rustok_api::module_policy::{
+    ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+    SharedModuleEffectivePolicyReader,
+};
 
 #[derive(Serialize)]
 struct EffectivePolicyRevisionInput<'a> {

@@ -106,6 +106,7 @@ async fn graphql_handler(
     Extension(schema): Extension<Arc<AppSchema>>,
     tenant_ctx: TenantContext,
     request_context: RequestContext,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     admitted: Option<Extension<AdmittedHttpRbacScope>>,
     auth: Option<Extension<AuthContextExtension>>,
     principal: Option<Extension<AuthPrincipalContextExtension>>,
@@ -163,6 +164,9 @@ async fn graphql_handler(
         .data(headers)
         .data(registry)
         .data(locale);
+    if let Some(Extension(site_locales)) = site_locales {
+        request = request.data(site_locales);
+    }
     if let Some(channel) = channel {
         request = request.data(channel);
     }

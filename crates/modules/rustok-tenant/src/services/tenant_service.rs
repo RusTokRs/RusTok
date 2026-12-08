@@ -139,20 +139,29 @@ impl TenantService {
             }
         };
 
-        TenantLocaleActiveModel {
-            id: Set(generate_id()),
-            tenant_id: Set(id),
-            locale: Set("en".to_string()),
-            name: Set("English".to_string()),
-            native_name: Set("English".to_string()),
-            is_default: Set(true),
-            is_enabled: Set(true),
-            fallback_locale: Set(None),
-            policy_revision: Set(1),
-            created_at: Set(now),
-            updated_at: Set(now),
-        }
-        .insert(&txn)
+        tenant_locale::Entity::insert_many(
+            [
+                ("en", "English", "English", true),
+                ("ru", "Russian", "Русский", false),
+            ]
+            .into_iter()
+            .map(
+                |(locale, name, native_name, is_default)| TenantLocaleActiveModel {
+                    id: Set(generate_id()),
+                    tenant_id: Set(id),
+                    locale: Set(locale.to_owned()),
+                    name: Set(name.to_owned()),
+                    native_name: Set(native_name.to_owned()),
+                    is_default: Set(is_default),
+                    is_enabled: Set(true),
+                    fallback_locale: Set(None),
+                    policy_revision: Set(1),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                },
+            ),
+        )
+        .exec(&txn)
         .await?;
 
         self.publish_event_in_tx(&txn, id, DomainEvent::TenantCreated { tenant_id: id })

@@ -24,7 +24,11 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 - `StarterEngine::new(db, event_bus)`: Main entrypoint for importing blueprints.
 - `StarterBlueprint`: Typed blueprint definition.
 - `StarterExecutionReport`: Structured execution telemetry and counts.
-- `embedded::default_starter()`: Built-in production starter blueprint.
+- `embedded::default_starter()`: Full built-in starter blueprint for the operational CLI.
+- `embedded::default_starter_for_build()`: Built-in server blueprint with Forum
+  seed data only when the Forum driver is compiled.
+- The server's `mod-forum` selects the Forum driver. A user-supplied blueprint
+  with a Forum section is rejected before writes when that driver is absent.
 
 ## Interactions
 

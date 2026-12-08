@@ -2,7 +2,7 @@ use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{ForumMentionDriftKind, ForumMentionReconciliationService, ForumModule};
 use rustok_outbox::OutboxModule;
 use rustok_taxonomy::TaxonomyModule;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -367,4 +367,241 @@ async fn mention_reconciliation_pagination_sqlite() {
     assert_eq!(page2.inspected_relation_revisions, 1);
     assert!(!page2.has_more_relation_revisions);
     assert_eq!(page2.relation_cursor, Some(3));
+}
+
+
+#[tokio::test]
+async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplicate_events_sqlite() {
+    let db = setup_db().await;
+    let tenant_id = Uuid::new_v4();
+    let author_id = Uuid::new_v4();
+    let mentioned_user_id = Uuid::new_v4();
+    let category_id = Uuid::new_v4();
+    let source_topic_id = Uuid::new_v4();
+    let quoted_topic_id = Uuid::new_v4();
+
+    seed_category(&db, tenant_id, category_id).await;
+    seed_topic(
+        &db,
+        tenant_id,
+        category_id,
+        source_topic_id,
+        author_id,
+        "en",
+    )
+    .await;
+    seed_topic(
+        &db,
+        tenant_id,
+        category_id,
+        quoted_topic_id,
+        author_id,
+        "en",
+    )
+    .await;
+
+    let target_revision_row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT MAX(revision_id) AS revision_id \
+             FROM forum_relation_revisions \
+             WHERE tenant_id = ? AND target_kind = 'topic' AND target_id = ? AND locale = 'en'",
+            [tenant_id.into(), quoted_topic_id.into()],
+        ))
+        .await
+        .expect("target revision query should succeed")
+        .expect("target revision should exist");
+    let quoted_revision_id: i64 = target_revision_row
+        .try_get("", "revision_id")
+        .expect("target revision ID");
+
+    // A materialized relation revision is the stable source for the automatic
+    // trigger-created revision. Its children are immutable projections.
+    let materialized_revision_id = 10_000_i64;
+    let fingerprint = "a".repeat(64);
+    seed_relation_revision(
+        &db,
+        tenant_id,
+        materialized_revision_id,
+        "topic",
+        source_topic_id,
+        "en",
+        &fingerprint,
+    )
+    .await;
+    seed_user_mention(
+        &db,
+        tenant_id,
+        "topic",
+        source_topic_id,
+        "en",
+        materialized_revision_id,
+        mentioned_user_id,
+        "alice",
+    )
+    .await;
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO forum_audience_mentions \
+         (tenant_id, source_kind, source_id, source_locale, source_revision_id, audience, created_at) \
+         VALUES (?, 'topic', ?, 'en', ?, 'moderators', CURRENT_TIMESTAMP)",
+        [
+            tenant_id.into(),
+            source_topic_id.into(),
+            materialized_revision_id.into(),
+        ],
+    ))
+    .await
+    .expect("audience mention seed should succeed");
+
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO forum_quotes \
+         (tenant_id, source_kind, source_id, source_locale, source_revision_id, \
+          quoted_kind, quoted_id, quoted_revision_id, created_at) \
+         VALUES (?, 'topic', ?, 'en', ?, 'topic', ?, ?, CURRENT_TIMESTAMP)",
+        [
+            tenant_id.into(),
+            source_topic_id.into(),
+            materialized_revision_id.into(),
+            quoted_topic_id.into(),
+            quoted_revision_id.into(),
+        ],
+    ))
+    .await
+    .expect("quote relation seed should succeed");
+
+    // Model the two notification events emitted when the original relation was
+    // admitted. The database copy trigger must not emit them a second time.
+    db.execute_unprepared(&format!(
+        "INSERT INTO forum_domain_events \
+         (event_id, tenant_id, aggregate_type, aggregate_id, event_type, schema_version, actor_id, payload) \
+         VALUES \
+         (randomblob(16), {}, 'topic', {}, 'forum.mention.user_added', 1, {}, \
+          json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'mentioned_user_id', lower(hex({}))), \
+         (randomblob(16), {}, 'topic', {}, 'forum.mention.audience_added', 1, {}, \
+          json_object('source_kind', 'topic', 'source_id', lower(hex({})), 'source_revision_id', {}, 'audience', 'moderators'))",
+        sql_uuid(tenant_id),
+        sql_uuid(source_topic_id),
+        sql_uuid(author_id),
+        sql_uuid(source_topic_id),
+        materialized_revision_id,
+        sql_uuid(mentioned_user_id),
+        sql_uuid(tenant_id),
+        sql_uuid(source_topic_id),
+        sql_uuid(author_id),
+        sql_uuid(source_topic_id),
+        materialized_revision_id,
+    ))
+    .await
+    .expect("original mention events should be inserted");
+
+    let events_before = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS event_count FROM forum_domain_events \
+             WHERE tenant_id = ? AND aggregate_id = ? \
+               AND event_type IN ('forum.mention.user_added', 'forum.mention.audience_added')",
+            [tenant_id.into(), source_topic_id.into()],
+        ))
+        .await
+        .expect("mention event count query should succeed")
+        .expect("mention event count row");
+    let events_before: i64 = events_before
+        .try_get("", "event_count")
+        .expect("mention event count");
+
+    // This content write creates an unmaterialized relation revision in a DB
+    // trigger. It must copy existing relation children and leave notification
+    // history untouched.
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE forum_topic_translations SET body = ? \
+         WHERE tenant_id = ? AND topic_id = ? AND locale = 'en'",
+        [
+            "Edited source body".into(),
+            tenant_id.into(),
+            source_topic_id.into(),
+        ],
+    ))
+    .await
+    .expect("automatic content revision should succeed");
+
+    let automatic_revision_row = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT MAX(revision_id) AS revision_id \
+             FROM forum_relation_revisions \
+             WHERE tenant_id = ? AND target_kind = 'topic' AND target_id = ? AND locale = 'en'",
+            [tenant_id.into(), source_topic_id.into()],
+        ))
+        .await
+        .expect("automatic revision query should succeed")
+        .expect("automatic revision should exist");
+    let automatic_revision_id: i64 = automatic_revision_row
+        .try_get("", "revision_id")
+        .expect("automatic revision ID");
+    assert!(automatic_revision_id > materialized_revision_id);
+
+    let copied_user_count = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS row_count FROM forum_user_mentions \
+             WHERE tenant_id = ? AND source_revision_id = ?",
+            [tenant_id.into(), automatic_revision_id.into()],
+        ))
+        .await
+        .expect("copied user mention query should succeed")
+        .expect("copied user mention count row");
+    let copied_user_count: i64 = copied_user_count
+        .try_get("", "row_count")
+        .expect("copied user mention count");
+    assert_eq!(copied_user_count, 1);
+
+    let copied_audience_count = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS row_count FROM forum_audience_mentions \
+             WHERE tenant_id = ? AND source_revision_id = ?",
+            [tenant_id.into(), automatic_revision_id.into()],
+        ))
+        .await
+        .expect("copied audience mention query should succeed")
+        .expect("copied audience mention count row");
+    let copied_audience_count: i64 = copied_audience_count
+        .try_get("", "row_count")
+        .expect("copied audience mention count");
+    assert_eq!(copied_audience_count, 1);
+
+    let copied_quote = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT quoted_revision_id FROM forum_quotes \
+             WHERE tenant_id = ? AND source_revision_id = ?",
+            [tenant_id.into(), automatic_revision_id.into()],
+        ))
+        .await
+        .expect("copied quote query should succeed")
+        .expect("copied quote should exist");
+    let copied_quoted_revision_id: i64 = copied_quote
+        .try_get("", "quoted_revision_id")
+        .expect("copied quoted revision ID");
+    assert_eq!(copied_quoted_revision_id, quoted_revision_id);
+
+    let events_after = db
+        .query_one(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS event_count FROM forum_domain_events \
+             WHERE tenant_id = ? AND aggregate_id = ? \
+               AND event_type IN ('forum.mention.user_added', 'forum.mention.audience_added')",
+            [tenant_id.into(), source_topic_id.into()],
+        ))
+        .await
+        .expect("mention event count query should succeed")
+        .expect("mention event count row");
+    let events_after: i64 = events_after
+        .try_get("", "event_count")
+        .expect("mention event count");
+    assert_eq!(events_after, events_before);
 }

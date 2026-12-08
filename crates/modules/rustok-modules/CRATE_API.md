@@ -110,8 +110,14 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent
   composition. Unbound low-level constructors do not supply owner fencing
   and must not be used for production legacy mutation.
-- `ModuleControlPlane::artifact_blob_generation_store` returns the explicit
-  generation-bound CAS composition. Its `reconcile_generation_blobs` operation
+- `ModuleControlPlane::artifact_blob_generation_store` returns a same-client
+  generation-bound CAS composition for isolated verification and compatibility.
+  `artifact_blob_generation_store_with_separate_storage(legacy_and_staging, generation)`
+  is the explicit maintenance alternative: separate client handles of the
+  same backend kind, legacy reads/staging on the first, generation reads,
+  publication, copy targets and GC on the second, no fallback. It does not
+  independently verify IAM roles, physical placement or effective permissions.
+  Its `reconcile_generation_blobs` operation
   requires a retention policy, scans owner ledger identities, commits the
   bound claim and irreversible retirement before external deletion, and
   completes only the same generation and revision. This maintenance path
@@ -374,3 +380,14 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   immediately before both new-transition and exact-replay commits. Host
   adapters use it to recheck time-bounded credentials after owner lock waits;
   expiry rolls back the state, receipt and outbox writes.
+
+
+## Native composition intake
+
+- `ModuleControlPlane::native_candidate_build_admission` composes the owner
+  with a read-only source CAS and the host's required approval policy.
+- `NativeCandidateBuildAdmissionAuthorizer` must authorize the platform actor
+  and exact reviewed code digest while holding its authority until commit.
+- `admit` pins both verified digests against the current serving base and
+  locked build. A conflicting build ID or idempotency key cannot alter lineage.
+  It does not expose a worker claim, sign, publish, or activate a release.

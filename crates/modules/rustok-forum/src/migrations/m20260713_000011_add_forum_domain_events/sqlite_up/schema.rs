@@ -65,6 +65,18 @@ pub(super) async fn schema(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
    ON forum_domain_events (tenant_id, event_type, sequence_no)"##,
         r##"DROP TRIGGER IF EXISTS forum_domain_events_immutable_update"##,
         r##"DROP TRIGGER IF EXISTS forum_domain_events_immutable_delete"##,
+        r##"DROP TRIGGER IF EXISTS forum_domain_events_insert_once"##,
+        r##"CREATE TRIGGER forum_domain_events_insert_once
+   BEFORE INSERT ON forum_domain_events
+   FOR EACH ROW
+   WHEN EXISTS (
+       SELECT 1 FROM forum_domain_events existing
+       WHERE existing.sequence_no = NEW.sequence_no
+          OR existing.event_id = NEW.event_id
+   )
+   BEGIN
+       SELECT RAISE(ABORT, 'forum domain events are append-only');
+   END"##,
         r##"CREATE TRIGGER forum_domain_events_immutable_update
    BEFORE UPDATE ON forum_domain_events
    FOR EACH ROW

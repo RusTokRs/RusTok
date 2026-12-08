@@ -8,7 +8,7 @@ use crate::core;
 use crate::core::pages_admin_section_for_subpath;
 use crate::i18n::t;
 use crate::model::{PageBuilderScenarioReleaseStatus, PageDetail, PageList};
-use crate::starter_admin::StarterCatalogManager;
+use crate::starter_admin::{ReplaceStarterFromPage, StarterCatalogManager};
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
@@ -27,7 +27,8 @@ use rustok_page_builder_admin::{
     PageBuilderAdminProviderStatus, SsrDraftRenderBinding, SsrDraftSessionError,
     SsrDraftSessionSnapshot, SsrDraftSessionStore,
 };
-use rustok_ui_core::{AdminQueryKey, UiRouteContext};
+use rustok_ui_core::{AdminQueryKey, UiCspNonce, UiRouteContext};
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -251,6 +252,7 @@ pub fn PagesAdmin() -> impl IntoView {
                 </div>
             </header>
 
+            <crate::starter_editor::StarterEditorRoute default_locale=default_locale.clone() starter_generation />
             {usage_lookup}
             <crate::layout_usage::LayoutDeletionLookup default_locale=layout_usage_locale.clone() />
             <crate::layout_usage::LayoutUsageLookup default_locale=layout_usage_locale />
@@ -365,6 +367,16 @@ pub fn PagesAdmin() -> impl IntoView {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct StarterPreviewTarget {
+    token: Option<String>,
+    tenant: Option<String>,
+    generation: u64,
+    locale: String,
+    key: String,
+    revision: Option<String>,
+}
+
 #[component]
 fn CreatePageCard(
     refresh_generation: RwSignal<u64>,
@@ -373,6 +385,7 @@ fn CreatePageCard(
 ) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
+    let actor = use_current_user();
     let query_writer = use_route_query_writer();
     let starter_label = t(
         Some(&default_locale),
@@ -440,6 +453,11 @@ fn CreatePageCard(
         "pages.layout.suggestionAvailable",
         "Available to you for this locale",
     );
+    let use_suggested_layout = StoredValue::new(t(
+        Some(&default_locale),
+        "pages.layout.useSuggestion",
+        "Use suggested layout",
+    ));
     let layout_missing_label = t(
         Some(&default_locale),
         "pages.layout.suggestionMissing",
@@ -453,45 +471,152 @@ fn CreatePageCard(
     let title = RwSignal::new(String::new());
     let slug = RwSignal::new(String::new());
     let slug_touched = RwSignal::new(false);
+    let preview_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let locale = RwSignal::new(default_locale);
     let channel_slugs = RwSignal::new(String::new());
     let selected_starter_id = RwSignal::new("blank".to_string());
+    let preview_label = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.preview",
+        "Preview starter",
+    ));
+
     let selected_template = RwSignal::new("default".to_string());
     let layout_generation = RwSignal::new(0_u64);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    // This shortcut belongs to the interactive create form. Do not show
+    // an inert button in a native admin served without hydration.
+    let interactive = RwSignal::new(false);
+    Effect::new(move |_| interactive.set(true));
 
-    // Associate the result with its tenant without serializing the auth token
-    // into the SSR resource payload.
+    // Keep an actor/tenant/locale fence on carried results, without ever
+    // serializing the auth token in an SSR resource payload.
+    let catalog_owner = move || (actor.get().map(|user| user.id), tenant.get());
+    let starter_scope = move || (catalog_owner(), starter_generation.get());
+    let layout_scope = move || {
+        (
+            catalog_owner(),
+            core::ui_text_or_default(&locale.get()),
+            layout_generation.get(),
+        )
+    };
     let starter_catalog = Resource::new(
-        move || (token.get(), tenant.get(), starter_generation.get()),
-        move |(token, tenant, _generation)| async move {
-            let result = transport::fetch_page_starters(token, tenant.clone())
+        move || (token.get(), starter_scope()),
+        move |(token, scope)| async move {
+            let result = transport::fetch_page_starters(token, scope.0.1.clone())
                 .await
                 .map_err(|error| error.to_string());
-            (tenant, result)
+            (scope, result)
         },
     );
-
-    let template_token = token;
-    let template_tenant = tenant;
-    let template_locale = locale;
     let template_keys = Resource::new(
-        move || {
-            (
-                template_token.get(),
-                template_tenant.get(),
-                core::ui_text_or_default(&template_locale.get()),
-                layout_generation.get(),
-            )
-        },
-        move |(token, tenant, locale, generation)| async move {
-            let result = transport::fetch_template_keys(token, tenant.clone(), locale.clone())
+        move || (token.get(), layout_scope()),
+        move |(token, scope)| async move {
+            let result = transport::fetch_template_keys(token, scope.0.1.clone(), scope.1.clone())
                 .await
                 .map_err(|error| error.to_string());
-            (tenant, locale, generation, result)
+            (scope, result)
         },
     );
+    let preview_ticket = RwSignal::new(None::<StarterPreviewTarget>);
+    let preview_nonce =
+        StoredValue::new(use_context::<UiCspNonce>().map(|nonce| nonce.as_str().to_owned()));
+    let preview_help = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewHelp",
+        "Body only. Layout and externally hosted media are not shown.",
+    ));
+    let preview_close = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewClose",
+        "Close preview",
+    ));
+    let preview_loading = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewLoading",
+        "Loading preview…",
+    ));
+    let preview_error = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewError",
+        "Could not preview this starter",
+    ));
+    let preview_target = move || {
+        let (loaded, Ok(starters)) = starter_catalog.get()? else {
+            return None;
+        };
+        if loaded != starter_scope() {
+            return None;
+        }
+        let starter = core::selected_page_starter(&starters, &selected_starter_id.get())?;
+        Some(StarterPreviewTarget {
+            token: token.get(),
+            tenant: tenant.get(),
+            generation: starter_generation.get(),
+            locale: core::ui_text_or_default(&locale.get()),
+            key: starter.key,
+            revision: starter.revision,
+        })
+    };
+    let active_preview = move || {
+        preview_ticket
+            .get()
+            .filter(|selected| preview_target().as_ref() == Some(selected))
+    };
+    let preview_document = LocalResource::new(move || {
+        let target = active_preview();
+        async move {
+            let target = target?;
+            let result = transport::preview_page_starter(
+                target.token.clone(),
+                target.tenant.clone(),
+                target.key.clone(),
+                target.revision.clone(),
+                target.locale.clone(),
+            )
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|html| {
+                let nonce = preview_nonce.get_value();
+                match nonce.as_deref() {
+                    Some(nonce) => fly::document_html_with_style_nonce(&html, nonce),
+                    None => fly::document_html_stylesheet(&html)
+                        .is_some()
+                        .then_some(html),
+                }
+                .ok_or_else(|| preview_error.get_value())
+            });
+            Some((target, result))
+        }
+    });
+    let choose_suggestion = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        let Some((loaded_starters, Ok(starters))) = starter_catalog.get_untracked() else {
+            return;
+        };
+        let Some((loaded_layouts, Ok(keys))) = template_keys.get_untracked() else {
+            return;
+        };
+        if loaded_starters != untrack(starter_scope) || loaded_layouts != untrack(layout_scope) {
+            return;
+        }
+        let Some(starter) =
+            core::selected_page_starter(&starters, &selected_starter_id.get_untracked())
+        else {
+            return;
+        };
+        if let Some(key) = core::suggested_layout_choice(
+            &keys,
+            &starter.default_template_key,
+            &selected_template.get_untracked(),
+        ) {
+            selected_template.set(key.to_owned());
+            error.set(None);
+        }
+    };
 
     let submit_layout_selection_error = layout_selection_error.clone();
     let submit_layout_unavailable = layout_unavailable.clone();
@@ -524,7 +649,7 @@ fn CreatePageCard(
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         let selected = match starter_catalog.get_untracked() {
-            Some((loaded_tenant, Ok(starters))) if loaded_tenant == tenant => {
+            Some((scope, Ok(starters))) if scope == untrack(starter_scope) => {
                 core::selected_page_starter(&starters, &starter_id_value)
             }
             _ => None,
@@ -534,9 +659,8 @@ fn CreatePageCard(
             return;
         };
         let valid_layout = matches!(template_keys.get_untracked(),
-            Some((loaded_tenant, loaded_locale, generation, Ok(keys)))
-                if loaded_tenant == tenant && loaded_locale == locale_value
-                    && generation == layout_generation.get_untracked()
+            Some((scope, Ok(keys)))
+                if scope == untrack(layout_scope)
                     && core::selected_layout_available(&keys, &template_value));
         if !valid_layout {
             error.set(Some(submit_layout_selection_error.clone()));
@@ -688,7 +812,10 @@ fn CreatePageCard(
                         <input
                             class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
                             prop:value=move || locale.get()
-                            on:input=move |event| locale.set(event_target_value(&event))
+                            on:input=move |event| {
+                                preview_ticket.set(None);
+                                locale.set(event_target_value(&event));
+                            }
                             required
                     />
                     </label>
@@ -707,8 +834,8 @@ fn CreatePageCard(
                     <p class="text-xs text-muted-foreground">{layout_permissions_hint.clone()}</p>
                     <button type="button" class="text-xs underline" on:click=move |_| layout_generation.update(|generation| *generation = generation.wrapping_add(1))>{layout_refresh_label.clone()}</button>
                     <Suspense fallback=move || view! { <p class="text-xs text-muted-foreground">{layout_loading.clone()}</p> }>
-                        {move || template_keys.get().map(|(loaded_tenant, loaded_locale, generation, result)| {
-                            if loaded_tenant != tenant.get() || loaded_locale != core::ui_text_or_default(&locale.get()) || generation != layout_generation.get() {
+                        {move || template_keys.get().map(|(scope, result)| {
+                            if scope != layout_scope() {
                                 return view! { <p role="alert" class="text-xs text-destructive">{layout_unavailable.clone()}</p> }.into_any();
                             }
                             match result {
@@ -739,8 +866,8 @@ fn CreatePageCard(
                     <Suspense fallback=move || view! {
                         <p class="text-xs text-muted-foreground">{starter_loading.clone()}</p>
                     }>
-                        {move || starter_catalog.get().map(|(loaded_tenant, result)| {
-                            if loaded_tenant != tenant.get() {
+                        {move || starter_catalog.get().map(|(scope, result)| {
+                            if scope != starter_scope() {
                                 return view! { <p role="alert" class="text-xs text-destructive">{starter_unavailable.clone()}</p> }.into_any();
                             }
                             match result {
@@ -750,27 +877,32 @@ fn CreatePageCard(
                                 Ok(starters) => {
                                     let selected = core::selected_page_starter(&starters, &selected_starter_id.get());
                                     let description = selected.as_ref().and_then(|item| item.description.clone());
-                                    let layout_hint = selected.map(|item| {
-                                        let availability = match template_keys.get() {
-                                            Some((loaded_tenant, loaded_locale, generation, Ok(keys)))
-                                                if loaded_tenant == tenant.get()
-                                                    && loaded_locale == core::ui_text_or_default(&locale.get())
-                                                    && generation == layout_generation.get() => Some(if core::selected_layout_available(&keys, &item.default_template_key) {
-                                                        layout_available_label.clone()
-                                                    } else {
-                                                        layout_missing_label.clone()
-                                                    }),
-                                            _ => None,
-                                        };
+                                    let layout_hint = selected.as_ref().map(|item| {
+                                        let keys = template_keys.get().and_then(|(scope, result)| {
+                                            (scope == layout_scope()).then_some(result).and_then(Result::ok)
+                                        });
+                                        let availability = keys.as_ref().map(|keys| {
+                                            if core::selected_layout_available(keys, &item.default_template_key) {
+                                                &layout_available_label
+                                            } else {
+                                                &layout_missing_label
+                                            }
+                                        });
+                                        let can_choose = keys.as_ref().is_some_and(|keys| {
+                                            core::suggested_layout_choice(keys, &item.default_template_key, &selected_template.get()).is_some()
+                                        });
                                         let suffix = availability.map(|status| format!(" — {status}")).unwrap_or_default();
-                                        format!("{}: {}{}", starter_layout_hint, item.default_template_key, suffix)
+                                        (format!("{}: {}{}", starter_layout_hint, item.default_template_key, suffix), can_choose)
                                     });
                                     view! {
                                     <select
                                         id="pages-starter-select"
                                         class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
                                         prop:value=move || selected_starter_id.get()
-                                        on:change=move |event| selected_starter_id.set(event_target_value(&event))
+                                        on:change=move |event| {
+                                            preview_ticket.set(None);
+                                            selected_starter_id.set(event_target_value(&event));
+                                        }
                                         disabled=move || busy.get()
                                     >
                                         {starters.into_iter().map(|starter| {
@@ -780,7 +912,13 @@ fn CreatePageCard(
                                         }).collect_view()}
                                     </select>
                                     {description.map(|value| view! { <p class="text-xs text-muted-foreground">{value}</p> })}
-                                    {layout_hint.map(|value| view! { <p class="text-xs text-muted-foreground">{value}</p> })}
+                                    {layout_hint.map(|(hint, can_choose)| view! {
+                                        <p class="text-xs text-muted-foreground">{hint}</p>
+                                        {(can_choose && interactive.get()).then(|| view! {
+                                            <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                                                on_click=Box::new(choose_suggestion)>{use_suggested_layout.get_value()}</Button>
+                                        })}
+                                    })}
                                 }.into_any()
                                 },
                                 Err(problem) => view! {
@@ -790,6 +928,30 @@ fn CreatePageCard(
                         })}
                     </Suspense>
                 </div>
+                {move || (interactive.get() && preview_target().is_some()).then(|| view! {
+                    <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                        on_click=Box::new(move || preview_ticket.set(untrack(preview_target)))>{preview_label.get_value()}</Button>
+                })}
+                {move || active_preview().map(|_| view! {
+                    <div class="space-y-2 rounded border border-border p-2">
+                        <p class="text-xs text-muted-foreground">{preview_help.get_value()}</p>
+                        <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                            on_click=Box::new(move || preview_ticket.set(None))>{preview_close.get_value()}</Button>
+                        <Suspense fallback=move || view! { <p role="status">{preview_loading.get_value()}</p> }>
+                        {move || preview_document.get().flatten()
+                            .filter(|(target, _)| active_preview().as_ref() == Some(target))
+                            .map(|(_, result)| match result {
+                                Ok(html) => view! {
+                                    <iframe class="h-96 w-full rounded border border-border" title=preview_label.get_value()
+                                        sandbox="" referrerpolicy="no-referrer" srcdoc=html />
+                                }.into_any(),
+                                Err(error) => view! {
+                                    <p role="alert">{format!("{}: {error}", preview_error.get_value())}</p>
+                                }.into_any(),
+                            })}
+                        </Suspense>
+                    </div>
+                })}
                 {move || error.get().map(|message| view! {
                     <div class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
                         {message}
@@ -799,9 +961,8 @@ fn CreatePageCard(
                     type="submit"
                     class="w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
                     disabled=move || busy.get() || !matches!(template_keys.get(),
-                        Some((loaded_tenant, loaded_locale, generation, Ok(keys)))
-                            if loaded_tenant == tenant.get() && loaded_locale == core::ui_text_or_default(&locale.get())
-                                && generation == layout_generation.get()
+                        Some((scope, Ok(keys)))
+                            if scope == layout_scope()
                                 && core::selected_layout_available(&keys, &selected_template.get()))
                 >
                     {move || if busy.get() { "Creating..." } else { "Create and open" }}
@@ -1104,6 +1265,8 @@ fn PageWorkspace(
     let history_page_id = page.id.clone();
     let starter_page_id = page.id.clone();
     let starter_locale = locale.clone();
+    let replacement_source =
+        core::document_locale(&page).map(|locale| (page.id.clone(), locale.to_owned()));
     let history_locale = locale.clone();
     let history_revision = revision.clone();
     view! {
@@ -1173,6 +1336,9 @@ fn PageWorkspace(
 
 
             <SaveStarterFromPage page_id=starter_page_id locale=starter_locale token tenant starter_generation />
+            {replacement_source.filter(|_| document_readable).map(|(page_id, locale)| view! {
+                <ReplaceStarterFromPage page_id locale starter_generation />
+            })}
 
             {if is_published && document_readable {
                 view! {

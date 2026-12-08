@@ -1,4 +1,6 @@
-pub(crate) use graphql_adapter::fetch_layout_deletion_blockers;
+pub(crate) use graphql_adapter::{
+    fetch_layout_deletion_blockers, save_starter_document, starter_editor_document,
+};
 mod asset_provider_adapter;
 mod builder_rollout_adapter;
 mod graphql_adapter;
@@ -31,6 +33,14 @@ pub async fn fetch_page_starters(
     graphql_adapter::fetch_page_starters(token, tenant_slug).await
 }
 
+pub(crate) async fn copy_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterCopy,
+) -> Result<crate::model::PageStarterSummary, TransportError> {
+    graphql_adapter::copy_page_starter(token, tenant_slug, input).await
+}
+
 pub async fn update_starter_metadata(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -46,6 +56,14 @@ pub async fn delete_starter(
     expected_revision: String,
 ) -> Result<bool, TransportError> {
     graphql_adapter::delete_starter(token, tenant_slug, key, expected_revision).await
+}
+
+pub(crate) async fn replace_starter_from_page(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterReplacement,
+) -> Result<crate::model::SavedStarterSnapshot, TransportError> {
+    graphql_adapter::replace_starter_from_page(token, tenant_slug, input).await
 }
 
 pub async fn save_starter_from_page(
@@ -67,6 +85,16 @@ pub async fn save_starter_from_page(
         category,
     )
     .await
+}
+
+pub(crate) async fn preview_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: String,
+    expected_revision: Option<String>,
+    locale: String,
+) -> Result<String, TransportError> {
+    graphql_adapter::preview_page_starter(token, tenant_slug, key, expected_revision, locale).await
 }
 
 pub async fn instantiate_page_starter(

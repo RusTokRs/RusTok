@@ -210,7 +210,7 @@ CREATE TABLE forum_quote_content_publications (
 
 
 CREATE OR REPLACE FUNCTION forum_validate_quote_content_snapshot_event()
-RETURNS trigger AS $
+RETURNS trigger AS $$
 DECLARE
     event_aggregate_type text;
     event_aggregate_id uuid;
@@ -218,13 +218,13 @@ DECLARE
     event_locale text;
     event_snapshot text;
 BEGIN
-    SELECT aggregate_type, aggregate_id, event_type,
-           payload->>'locale', payload->>'quote_content_snapshot'
+    SELECT event.aggregate_type, event.aggregate_id, event.event_type,
+           event.payload->>'locale', event.payload->>'quote_content_snapshot'
       INTO event_aggregate_type, event_aggregate_id, event_type,
            event_locale, event_snapshot
-    FROM forum_domain_events
-    WHERE tenant_id = NEW.tenant_id
-      AND sequence_no = NEW.content_event_sequence_no;
+    FROM forum_domain_events event
+    WHERE event.tenant_id = NEW.tenant_id
+      AND event.sequence_no = NEW.content_event_sequence_no;
 
     IF event_aggregate_type IS DISTINCT FROM NEW.target_kind
        OR event_aggregate_id IS DISTINCT FROM NEW.target_id
@@ -237,10 +237,10 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION forum_validate_quote_content_publication()
-RETURNS trigger AS $
+RETURNS trigger AS $$
 DECLARE
     target_kind text;
     target_id uuid;
@@ -249,11 +249,13 @@ DECLARE
     event_aggregate_id uuid;
     event_type text;
     event_new_status text;
+    event_capture_status text;
 BEGIN
-    SELECT target_kind, target_id, content_event_sequence_no
+    SELECT snapshot.target_kind, snapshot.target_id,
+           snapshot.content_event_sequence_no
       INTO target_kind, target_id, content_event_sequence_no
-    FROM forum_quote_content_snapshots
-    WHERE tenant_id = NEW.tenant_id AND snapshot_id = NEW.snapshot_id;
+    FROM forum_quote_content_snapshots snapshot
+    WHERE snapshot.tenant_id = NEW.tenant_id AND snapshot.snapshot_id = NEW.snapshot_id;
 
     IF target_kind IS NULL
        OR (target_kind = 'topic' AND NEW.public_status <> 'open')
@@ -262,11 +264,13 @@ BEGIN
         RAISE EXCEPTION 'forum quote content publication status mismatch';
     END IF;
 
-    SELECT aggregate_type, aggregate_id, event_type, payload->>'new_status'
-      INTO event_aggregate_type, event_aggregate_id, event_type, event_new_status
-    FROM forum_domain_events
-    WHERE tenant_id = NEW.tenant_id
-      AND sequence_no = NEW.evidence_event_sequence_no;
+    SELECT event.aggregate_type, event.aggregate_id, event.event_type,
+           event.payload->>'new_status', event.payload->>'capture_status'
+      INTO event_aggregate_type, event_aggregate_id, event_type,
+           event_new_status, event_capture_status
+    FROM forum_domain_events event
+    WHERE event.tenant_id = NEW.tenant_id
+      AND event.sequence_no = NEW.evidence_event_sequence_no;
 
     IF event_aggregate_type IS DISTINCT FROM target_kind
        OR event_aggregate_id IS DISTINCT FROM target_id
@@ -277,15 +281,48 @@ BEGIN
     IF NEW.evidence_kind = 'content_capture' THEN
         IF NEW.evidence_event_sequence_no <> content_event_sequence_no
            OR event_new_status IS NOT NULL
+           OR event_capture_status IS DISTINCT FROM NEW.public_status
            OR (target_kind = 'topic' AND event_type <> 'forum.topic.updated')
            OR (target_kind = 'reply' AND event_type <> 'forum.reply.updated')
         THEN
             RAISE EXCEPTION 'forum quote content capture evidence mismatch';
         END IF;
     ELSIF NEW.evidence_kind = 'status_transition' THEN
-        IF event_type <> CASE WHEN target_kind = 'topic'
-            THEN 'forum.topic.status_changed' ELSE 'forum.reply.status_changed' END
+        IF event_type IS DISTINCT FROM (CASE WHEN target_kind = 'topic'
+            THEN 'forum.topic.status_changed' ELSE 'forum.reply.status_changed' END)
            OR event_new_status IS DISTINCT FROM NEW.public_status
+           OR NEW.evidence_event_sequence_no <= content_event_sequence_no
+           OR EXISTS (
+               SELECT 1 FROM forum_quote_content_snapshots newer
+               JOIN forum_quote_content_snapshots pinned
+                 ON pinned.tenant_id = NEW.tenant_id AND pinned.snapshot_id = NEW.snapshot_id
+               WHERE newer.tenant_id = pinned.tenant_id
+                 AND newer.target_kind = pinned.target_kind
+                 AND newer.target_id = pinned.target_id
+                 AND newer.locale = pinned.locale
+                 AND newer.content_event_sequence_no > pinned.content_event_sequence_no
+           )
+           OR NOT EXISTS (
+               SELECT 1 FROM forum_quote_content_snapshots pinned
+               WHERE pinned.tenant_id = NEW.tenant_id AND pinned.snapshot_id = NEW.snapshot_id
+                 AND (
+                     (pinned.target_kind = 'topic' AND EXISTS (
+                         SELECT 1 FROM forum_topic_translations translation
+                         WHERE translation.tenant_id = pinned.tenant_id
+                           AND translation.topic_id = pinned.target_id
+                           AND translation.locale = pinned.locale
+                           AND translation.title = pinned.title
+                           AND translation.body = pinned.body
+                     ))
+                     OR (pinned.target_kind = 'reply' AND EXISTS (
+                         SELECT 1 FROM forum_reply_bodies body
+                         WHERE body.tenant_id = pinned.tenant_id
+                           AND body.reply_id = pinned.target_id
+                           AND body.locale = pinned.locale
+                           AND body.body = pinned.body
+                     ))
+                 )
+           )
         THEN
             RAISE EXCEPTION 'forum quote content publication transition mismatch';
         END IF;
@@ -294,14 +331,14 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION forum_reject_quote_content_mutation()
-RETURNS trigger AS $
+RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION 'forum quote content history is immutable';
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE TRIGGER forum_quote_content_snapshot_event_guard
 BEFORE INSERT ON forum_quote_content_snapshots
@@ -619,7 +656,7 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 REFERENCES forum_quote_content_snapshots
                     (tenant_id, target_kind, target_id, locale, snapshot_id)
                 ON DELETE RESTRICT
-        )"#,
+        ) WITHOUT ROWID"#,
         r#"CREATE INDEX idx_forum_quote_revision_content_snapshot
             ON forum_quote_revision_content (tenant_id, snapshot_id)"#,
         r#"CREATE TABLE forum_quote_content_publications (
@@ -636,8 +673,38 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             FOREIGN KEY (tenant_id, evidence_event_sequence_no)
                 REFERENCES forum_domain_events (tenant_id, sequence_no)
                 ON DELETE RESTRICT
-        )"#,
+        ) WITHOUT ROWID"#,
 
+        // REPLACE may delete conflicting rows without firing DELETE triggers
+        // when SQLite recursive_triggers is disabled. Guard the insert itself.
+        r#"CREATE TRIGGER forum_quote_content_snapshot_insert_once
+            BEFORE INSERT ON forum_quote_content_snapshots
+            FOR EACH ROW
+            WHEN EXISTS (
+                SELECT 1 FROM forum_quote_content_snapshots existing
+                WHERE existing.snapshot_id = NEW.snapshot_id
+                   OR (existing.tenant_id = NEW.tenant_id
+                       AND existing.content_event_sequence_no = NEW.content_event_sequence_no)
+            )
+            BEGIN SELECT RAISE(ABORT, 'forum quote content history is immutable'); END"#,
+        r#"CREATE TRIGGER forum_quote_revision_content_insert_once
+            BEFORE INSERT ON forum_quote_revision_content
+            FOR EACH ROW
+            WHEN EXISTS (
+                SELECT 1 FROM forum_quote_revision_content existing
+                WHERE existing.tenant_id = NEW.tenant_id
+                   AND existing.relation_revision_id = NEW.relation_revision_id
+            )
+            BEGIN SELECT RAISE(ABORT, 'forum quote content history is immutable'); END"#,
+        r#"CREATE TRIGGER forum_quote_content_publication_insert_once
+            BEFORE INSERT ON forum_quote_content_publications
+            FOR EACH ROW
+            WHEN EXISTS (
+                SELECT 1 FROM forum_quote_content_publications existing
+                WHERE existing.tenant_id = NEW.tenant_id
+                   AND existing.snapshot_id = NEW.snapshot_id
+            )
+            BEGIN SELECT RAISE(ABORT, 'forum quote content history is immutable'); END"#,
         "DROP TRIGGER IF EXISTS forum_quote_content_snapshot_event_guard",
         r#"CREATE TRIGGER forum_quote_content_snapshot_event_guard
             BEFORE INSERT ON forum_quote_content_snapshots
@@ -693,13 +760,41 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                   AND (
                       (NEW.evidence_kind = 'content_capture'
                        AND NEW.evidence_event_sequence_no = snapshot.content_event_sequence_no
+                       AND json_extract(event.payload, '$.capture_status') = NEW.public_status
+                       AND json_extract(event.payload, '$.new_status') IS NULL
                        AND event.event_type = CASE WHEN snapshot.target_kind = 'topic'
                            THEN 'forum.topic.updated' ELSE 'forum.reply.updated' END)
                       OR
                       (NEW.evidence_kind = 'status_transition'
                        AND event.event_type = CASE WHEN snapshot.target_kind = 'topic'
                            THEN 'forum.topic.status_changed' ELSE 'forum.reply.status_changed' END
-                       AND json_extract(event.payload, '$.new_status') = NEW.public_status)
+                       AND json_extract(event.payload, '$.new_status') = NEW.public_status
+                       AND NEW.evidence_event_sequence_no > snapshot.content_event_sequence_no
+                       AND NOT EXISTS (
+                           SELECT 1 FROM forum_quote_content_snapshots newer
+                           WHERE newer.tenant_id = snapshot.tenant_id
+                             AND newer.target_kind = snapshot.target_kind
+                             AND newer.target_id = snapshot.target_id
+                             AND newer.locale = snapshot.locale
+                             AND newer.content_event_sequence_no > snapshot.content_event_sequence_no
+                       )
+                       AND (
+                           (snapshot.target_kind = 'topic' AND EXISTS (
+                               SELECT 1 FROM forum_topic_translations translation
+                               WHERE translation.tenant_id = snapshot.tenant_id
+                                 AND translation.topic_id = snapshot.target_id
+                                 AND translation.locale = snapshot.locale
+                                 AND translation.title = snapshot.title
+                                 AND translation.body = snapshot.body
+                           ))
+                           OR (snapshot.target_kind = 'reply' AND EXISTS (
+                               SELECT 1 FROM forum_reply_bodies body
+                               WHERE body.tenant_id = snapshot.tenant_id
+                                 AND body.reply_id = snapshot.target_id
+                                 AND body.locale = snapshot.locale
+                                 AND body.body = snapshot.body
+                           ))
+                       ))
                   )
             )
             BEGIN SELECT RAISE(ABORT, 'forum quote content publication evidence mismatch'); END"#,
@@ -839,6 +934,9 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn down_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     for statement in [
+        "DROP TRIGGER IF EXISTS forum_quote_content_snapshot_insert_once",
+        "DROP TRIGGER IF EXISTS forum_quote_revision_content_insert_once",
+        "DROP TRIGGER IF EXISTS forum_quote_content_publication_insert_once",
         "DROP TRIGGER IF EXISTS forum_quote_content_publications_immutable_delete_guard",
         "DROP TRIGGER IF EXISTS forum_quote_content_publications_immutable_update_guard",
         "DROP TRIGGER IF EXISTS forum_quote_content_publication_evidence_guard",

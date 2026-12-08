@@ -11,6 +11,7 @@
 "use client";
 
 import { useTransition } from "react";
+import { useTranslations } from "@rustok/next-fluent/client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -55,7 +56,7 @@ export function ProductFilters({
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
-  const isRu = locale === "ru";
+  const t = useTranslations("Catalog");
 
   // The panel is a pure view over the owner's counts and the current route state: every bucket is
   // a link that toggles one `code=value` selection, so deep links stay shareable and the component
@@ -112,9 +113,7 @@ export function ProductFilters({
           <input
             type="search"
             defaultValue={currentSearch}
-            placeholder={
-              isRu ? "Поиск по каталогу товаров..." : "Search products in catalog..."
-            }
+            placeholder={t("searchPlaceholder")}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 updateParam("search", (e.target as HTMLInputElement).value);
@@ -139,7 +138,7 @@ export function ProductFilters({
               className="h-10 w-full appearance-none rounded-xl border border-border bg-background px-3.5 pr-8 text-xs font-medium text-foreground outline-none transition focus:border-primary"
             >
               <option value="">
-                {isRu ? "Все категории" : "All Categories"}
+                {t("allCategories")}
               </option>
               {categoryOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -167,13 +166,13 @@ export function ProductFilters({
               className="h-10 w-full appearance-none rounded-xl border border-border bg-background px-3.5 pr-8 text-xs font-medium text-foreground outline-none transition focus:border-primary"
             >
               <option value="published_at:desc">
-                {isRu ? "Сначала новые" : "Newest First"}
+                {t("sortNewest")}
               </option>
               <option value="published_at:asc">
-                {isRu ? "Сначала старые" : "Oldest First"}
+                {t("sortOldest")}
               </option>
               <option value="created_at:desc">
-                {isRu ? "Недавно созданные" : "Recently Created"}
+                {t("sortCreated")}
               </option>
             </select>
             <SlidersHorizontal className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -186,11 +185,11 @@ export function ProductFilters({
               onClick={resetAll}
               disabled={isPending}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground transition disabled:opacity-50"
-              title={isRu ? "Сбросить фильтры" : "Reset filters"}
+              title={t("resetFilters")}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">
-                {isRu ? "Сброс" : "Reset"}
+                {t("resetFilters")}
               </span>
             </button>
           )}

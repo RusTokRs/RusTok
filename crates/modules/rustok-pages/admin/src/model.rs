@@ -14,12 +14,30 @@ pub struct PageStarterSummary {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct PageStarterCopy {
+    pub source_key: String,
+    pub expected_source_revision: Option<String>,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PageStarterMetadataUpdate {
     pub key: String,
     pub category: String,
     pub name: String,
     pub description: Option<String>,
     pub default_template_key: String,
+    pub expected_revision: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PageStarterReplacement {
+    pub page_id: String,
+    pub locale: String,
+    pub key: String,
     pub expected_revision: String,
 }
 
@@ -311,10 +329,23 @@ pub(crate) struct LayoutUsagePage {
     pub(crate) next_after: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum PublishedCompositionState {
+    Current,
+    Different,
+    Blocked,
+    #[default]
+    #[serde(other)]
+    Unverified,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct LayoutUsageEntry {
     pub(crate) id: String,
     pub(crate) title: String,
+    #[serde(rename = "compositionState", default)]
+    pub(crate) composition_state: PublishedCompositionState,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

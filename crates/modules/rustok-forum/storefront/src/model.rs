@@ -33,6 +33,39 @@ pub enum ForumTopicFeedOrder {
     Top,
 }
 
+
+/// Exact historical quote target kind accepted by the Forum owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StorefrontForumQuoteTargetKind {
+    Topic,
+    Reply,
+}
+
+impl StorefrontForumQuoteTargetKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Topic => "TOPIC",
+            Self::Reply => "REPLY",
+        }
+    }
+}
+
+/// Access-checked immutable quote content returned by either selected storefront transport.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontForumQuoteContent {
+    pub target_kind: String,
+    pub target_id: String,
+    pub revision_id: i64,
+    pub snapshot_id: i64,
+    pub locale: String,
+    pub title: Option<String>,
+    pub content: String,
+    pub content_html: String,
+    pub content_plain_text: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ForumTopicSelection {

@@ -39,6 +39,12 @@
 
 ---
 
+The optional [AWS S3 CAS credential fence operator tool](scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
+is a deployment command, not a Rust CRUD abstraction. It adds explicit
+prefix denies and bucket configuration guards to a reviewed existing policy;
+apply requires an exact plan digest and exclusive policy administration.
+Readback is an observation, not an authenticated provider fence certificate.
+
 ## 3. Error Contracts & Edge Case Guarantees
 
 - `KeyError`:

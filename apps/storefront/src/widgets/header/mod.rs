@@ -2,7 +2,9 @@ mod core;
 
 #[cfg(target_arch = "wasm32")]
 use self::core::build_search_target_url;
-use self::core::{SearchScope, build_header_links, resolve_default_scope};
+use self::core::{
+    SearchScope, build_language_links, resolve_default_scope, storefront_root_for_locale,
+};
 use crate::shared::ui::UiButton;
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
@@ -172,7 +174,35 @@ pub fn Header(
     navigation_views: Vec<AnyView>,
     #[prop(optional)] action_views: Vec<AnyView>,
 ) -> impl IntoView {
-    let links = build_header_links(locale.as_str());
+    let home_href = storefront_root_for_locale(&locale);
+    #[cfg(feature = "ssr")]
+    let policy = use_context::<axum::http::request::Parts>().and_then(|parts| {
+        parts
+            .extensions
+            .get::<rustok_api::SiteLocaleAdmission>()
+            .cloned()
+    });
+    // The host's existing locale policy is the sole source of links. No
+    // policy (e.g. rendering a standalone preview) means no language menu.
+    #[cfg(feature = "ssr")]
+    let language_links =
+        build_language_links(policy.iter().flat_map(|policy| policy.enabled_locales()));
+    #[cfg(not(feature = "ssr"))]
+    let language_links = build_language_links([]);
+    let language_links = language_links
+        .into_iter()
+        .map(|link| {
+            view! {
+                <li>
+                    <a class="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-popover-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
+                        href=link.href hreflang=link.locale.clone() lang=link.locale>
+                        {link.label}
+                    </a>
+                </li>
+            }
+        })
+        .collect_view();
+    let has_languages = !language_links.is_empty();
     let navigation = if navigation_views.is_empty() {
         view! {
             <nav class="hidden md:flex items-center gap-1" aria-label="Primary navigation">
@@ -194,7 +224,7 @@ pub fn Header(
         <header class="sticky top-0 z-50 w-full border-b border-border/70 bg-background/85 backdrop-blur-xl shadow-xs transition-all">
             <div class="container-app flex h-16 w-full items-center justify-between px-4 sm:px-6">
                 <div class="flex items-center gap-8">
-                    <a class="group flex items-center gap-2.5 transition-transform duration-200 hover:scale-[1.02]" href=links.home_href>
+                    <a class="group flex items-center gap-2.5 transition-transform duration-200 hover:scale-[1.02]" href=home_href>
                         <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-primary to-orange-500 text-white shadow-md shadow-primary/25 transition-all duration-300 group-hover:shadow-primary/40 group-hover:rotate-3">
                             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                                 <polygon points="12 2 2 7 12 12 22 7 12 2" />
@@ -221,7 +251,7 @@ pub fn Header(
                         {action_views}
                     </div>
 
-                    // Language Selector with Flags
+                    {has_languages.then(|| view! {
                     <div class="relative">
                         <details class="group">
                             <summary class="inline-flex items-center gap-1.5 rounded-xl border border-border/80 bg-secondary/60 px-3 py-1.5 text-xs font-semibold text-foreground cursor-pointer hover:bg-secondary hover:border-primary/40 transition-all list-none shadow-xs">
@@ -236,21 +266,11 @@ pub fn Header(
                                 </svg>
                             </summary>
                             <ul class="absolute right-0 mt-2 w-36 rounded-xl border border-border/80 bg-popover/95 p-1.5 shadow-xl backdrop-blur-xl z-50">
-                                <li>
-                                    <a class="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-popover-foreground hover:bg-accent hover:text-accent-foreground transition-colors" href=links.english_href.clone()>
-                                        <span>"🇺🇸"</span>
-                                        <span>"English"</span>
-                                    </a>
-                                </li>
-                                <li>
-                                    <a class="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-popover-foreground hover:bg-accent hover:text-accent-foreground transition-colors" href=links.russian_href.clone()>
-                                        <span>"🇷🇺"</span>
-                                        <span>"Русский"</span>
-                                    </a>
-                                </li>
+                                {language_links}
                             </ul>
                         </details>
                     </div>
+                    })}
 
                     // Primary Header Action
                     <a href="#catalog" class="inline-flex">

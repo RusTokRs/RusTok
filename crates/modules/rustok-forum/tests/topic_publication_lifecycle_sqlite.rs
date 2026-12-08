@@ -1,12 +1,17 @@
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
+#[path = "support/forum_public_settings.rs"]
+mod forum_public_settings;
 
 use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
+use rustok_api::{AuthContext, Permission};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumModule,
-    ModerationService, ReplyService, TopicService, UpdateReplyInput,
+    ForumContentTarget, ForumQuoteContentReadService, ForumSettingsProviders,
+    ForumTopicReadOperation, ForumTopicReadTransport, ModerationService, ReplyService,
+    RevisionService, TopicService, UpdateReplyInput, topic_read_audience_port_context,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -567,6 +572,63 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     let pending_sequence: i64 = row.try_get("", "pending_sequence")?;
     let body_sequence: i64 = row.try_get("", "body_sequence")?;
     assert!(pending_sequence < body_sequence);
+
+    let latest_snapshot = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "SELECT snapshot_id, content_event_sequence_no
+             FROM forum_quote_content_snapshots
+             WHERE tenant_id = ? AND target_kind = 'reply'
+               AND target_id = ? AND locale = 'en'
+             ORDER BY snapshot_id DESC LIMIT 1",
+            [tenant.into(), reply.id.into()],
+        ))
+        .await?
+        .ok_or("edited reply snapshot is unavailable")?;
+    let snapshot_id: i64 = latest_snapshot.try_get("", "snapshot_id")?;
+    let capture_sequence: i64 = latest_snapshot.try_get("", "content_event_sequence_no")?;
+    assert_eq!(capture_sequence, body_sequence);
+
+    // Neither the pending capture itself nor an approval of the old body
+    // may serve as evidence of publication of the edited body.
+    for (kind, evidence) in [
+        ("content_capture", capture_sequence),
+        ("status_transition", pending_sequence),
+    ] {
+        let forged = db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO forum_quote_content_publications
+                (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
+             VALUES (?, ?, ?, ?, 'approved')",
+            [tenant.into(), snapshot_id.into(), kind.into(), evidence.into()],
+        )).await;
+        assert!(forged.is_err(), "pending snapshot accepted {kind} evidence");
+    }
+    let old_approval = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "SELECT MAX(sequence_no) AS value FROM forum_domain_events
+         WHERE tenant_id = ? AND aggregate_type = 'reply' AND aggregate_id = ?
+           AND event_type = 'forum.reply.status_changed'
+           AND json_extract(payload, '$.new_status') = 'approved'",
+        [tenant.into(), reply.id.into()],
+    )).await?.ok_or("old approval is unavailable")?;
+    let old_approval: i64 = old_approval.try_get("", "value")?;
+    assert!(old_approval < capture_sequence);
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO forum_quote_content_publications
+            (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
+         VALUES (?, ?, 'status_transition', ?, 'approved')",
+        [tenant.into(), snapshot_id.into(), old_approval.into()],
+    )).await.is_err());
+    let pending_admission = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "SELECT snapshot_id FROM forum_quote_content_publications
+         WHERE tenant_id = ? AND snapshot_id = ?",
+        [tenant.into(), snapshot_id.into()],
+    )).await?;
+    assert!(pending_admission.is_none());
+
     assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 0);
     assert_eq!(user_stat(&db, tenant, author_id, "reply_count").await?, 0);
     assert_eq!(replied_events(&db).await?, 1);
@@ -574,7 +636,202 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     moderation
         .approve_reply(tenant, reply.id, topic_id, admin)
         .await?;
+    let admission = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "SELECT evidence_kind, evidence_event_sequence_no
+         FROM forum_quote_content_publications
+         WHERE tenant_id = ? AND snapshot_id = ?",
+        [tenant.into(), snapshot_id.into()],
+    )).await?.ok_or("approved snapshot has no publication evidence")?;
+    assert_eq!(admission.try_get::<String>("", "evidence_kind")?, "status_transition");
+    assert!(admission.try_get::<i64>("", "evidence_event_sequence_no")? > capture_sequence);
     assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 1);
     assert_eq!(replied_events(&db).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn historical_quote_read_pins_published_body_and_rechecks_current_access() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin_user = Uuid::new_v4();
+    let admin = security(UserRole::Admin, admin_user);
+    let author = security(UserRole::Customer, Uuid::new_v4());
+    let category_id = category(&db, tenant, admin.clone(), true).await?;
+    let topic_id = topic(&db, &events, tenant, admin.clone(), category_id, false).await?;
+    let replies = ReplyService::new(db.clone(), events.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let reply = replies.create(
+        tenant, author.clone(), topic_id,
+        CreateReplyInput {
+            locale: "en".into(),
+            content: rustok_api::RichTextDocument::single_paragraph("Pinned original"),
+            parent_reply_id: None,
+        },
+    ).await?;
+    let target = ForumContentTarget::reply(reply.id);
+    let revision = RevisionService::new(db.clone());
+    let original = revision.current_quote_revision(tenant, target, "en").await?
+        .ok_or("missing first quote revision")?;
+    let reader = ForumQuoteContentReadService::new(db.clone(), None)
+        .with_settings_providers(ForumSettingsProviders::default()
+            .with_static_reader(forum_public_settings::default_settings_reader()));
+    assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?.is_none());
+    let moderation = ModerationService::new(db.clone(), events);
+    moderation.approve_reply(tenant, reply.id, topic_id, admin.clone()).await?;
+    let first = reader.resolve_public_storefront_visible(tenant, target, original, "en", None)
+        .await?.ok_or("published quote is unavailable")?;
+    assert_eq!(first.locale, "en");
+    assert_eq!(first.content_plain_text, "Pinned original");
+    replies.update(tenant, reply.id, author, UpdateReplyInput {
+        locale: "en".into(),
+        content: Some(rustok_api::RichTextDocument::single_paragraph("New version")),
+    }).await?;
+    let edited = revision.current_quote_revision(tenant, target, "en").await?
+        .ok_or("missing edited quote revision")?;
+    assert_ne!(original, edited);
+    assert!(reader.resolve_public_storefront_visible(tenant, target, edited, "en", None).await?.is_none());
+    moderation.approve_reply(tenant, reply.id, topic_id, admin.clone()).await?;
+    assert_eq!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?
+        .ok_or("historical quote is unavailable")?.content, first.content);
+    assert_eq!(reader.resolve_public_storefront_visible(tenant, target, edited, "en", None).await?
+        .ok_or("edited quote is unavailable")?.content_plain_text, "New version");
+    assert!(reader.resolve_public_storefront_visible(tenant, target, original, "ru", None).await?.is_none());
+    assert!(reader.resolve_public_storefront_visible(Uuid::new_v4(), target, original, "en", None).await?.is_none());
+    // A reply grant cannot substitute for the parent topic grant (and vice versa).
+    for permissions in [
+        vec![Permission::FORUM_REPLIES_READ],
+        vec![Permission::FORUM_TOPICS_READ],
+        vec![Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
+    ] {
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions,
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+        };
+        let admitted = auth.permissions.len() == 2;
+        let context = topic_read_audience_port_context(
+            ForumTopicReadTransport::NativeServer,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant, &auth, None, "en",
+        )?;
+        let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
+        assert_eq!(reader.resolve_authenticated_storefront_visible(
+            tenant, security.clone(), context.clone(), target, original, "en",
+        ).await?.is_some(), admitted);
+        assert_eq!(reader.resolve_authenticated_owner_visible(
+            tenant, security, context, target, original, "en",
+        ).await?.is_some(), admitted);
+    }
+    moderation.hide_reply(tenant, reply.id, topic_id, admin.clone()).await?;
+    assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?.is_none());
+
+    // The owner audience policy admits an archived topic only to its author/moderators.
+    let archived_topic_target = ForumContentTarget::topic(topic_id);
+    let archived_topic_revision = revision.current_quote_revision(tenant, archived_topic_target, "en").await?
+        .ok_or("missing topic quote revision")?;
+    moderation.archive_topic(tenant, topic_id, admin).await?;
+    let owner_auth = AuthContext {
+        user_id: admin_user,
+        session_id: Uuid::new_v4(),
+        tenant_id: tenant,
+        permissions: vec![
+            Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_TOPICS_MODERATE,
+        ],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "direct".into(),
+    };
+    let owner_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::NativeServer,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant,
+        &owner_auth,
+        None,
+        "en",
+    )?;
+    let owner = reader.resolve_authenticated_owner_visible(
+        tenant,
+        SecurityContext::from_permission_snapshot(Some(admin_user), &owner_auth.permissions),
+        owner_context,
+        archived_topic_target,
+        archived_topic_revision,
+        "en",
+    ).await?;
+    assert!(owner.is_some(), "authorized moderator can read a quote from an archived topic");
+
+    let other_auth = AuthContext {
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        tenant_id: tenant,
+        permissions: vec![Permission::FORUM_TOPICS_READ],
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "direct".into(),
+    };
+    let other_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::NativeServer,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant,
+        &other_auth,
+        None,
+        "en",
+    )?;
+    let denied = reader.resolve_authenticated_owner_visible(
+        tenant,
+        SecurityContext::from_permission_snapshot(Some(other_auth.user_id), &other_auth.permissions),
+        other_context,
+        archived_topic_target,
+        archived_topic_revision,
+        "en",
+    ).await?;
+    assert!(denied.is_none(), "ordinary reader cannot see an archived topic");
+    Ok(())
+}
+
+#[tokio::test]
+async fn quote_history_rejects_sqlite_replace_without_recursive_triggers() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let category_id = category(&db, tenant, admin.clone(), false).await?;
+    let topic_id = topic(&db, &events, tenant, admin, category_id, false).await?;
+    let target = ForumContentTarget::topic(topic_id);
+    let revision = RevisionService::new(db.clone())
+        .current_quote_revision(tenant, target, "en").await?
+        .ok_or("missing quote revision")?;
+    let reader = ForumQuoteContentReadService::new(db.clone(), None)
+        .with_settings_providers(ForumSettingsProviders::default()
+            .with_static_reader(forum_public_settings::default_settings_reader()));
+    let before = reader.resolve_public_storefront_visible(tenant, target, revision, "en", None)
+        .await?.ok_or("missing published quote")?;
+
+    let txn = db.begin().await?;
+    txn.execute_unprepared("PRAGMA recursive_triggers = OFF").await?;
+    for (table, guard) in [
+        ("forum_quote_content_snapshots", "forum quote content history is immutable"),
+        ("forum_quote_revision_content", "forum quote content history is immutable"),
+        ("forum_quote_content_publications", "forum quote content history is immutable"),
+        ("forum_domain_events", "forum domain events are append-only"),
+    ] {
+        let error = txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            format!("INSERT OR REPLACE INTO {table}
+                     SELECT * FROM {table} WHERE tenant_id = ?"),
+            [tenant.into()],
+        )).await.expect_err("replacement of immutable history must fail");
+        assert!(error.to_string().contains(guard), "{table}: {error}");
+    }
+    txn.rollback().await?;
+
+    let after = reader.resolve_public_storefront_visible(tenant, target, revision, "en", None)
+        .await?.ok_or("published quote was lost")?;
+    assert_eq!(before.snapshot_id, after.snapshot_id);
+    assert_eq!(before.content, after.content);
     Ok(())
 }

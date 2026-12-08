@@ -1,3 +1,4 @@
+use super::access_signing::AccessSigningPanel;
 use crate::core::{
     CreateOAuthAppForm, OAuthAppListItemViewModel, filter_oauth_apps, oauth_app_grid_columns,
     oauth_app_list_item_view, oauth_app_type_defaults, prepare_create_oauth_app_input,
@@ -781,6 +782,8 @@ pub fn OAuthAppsPage() -> impl IntoView {
                     {move || error.get().unwrap_or_default()}
                 </div>
             </Show>
+
+            <AccessSigningPanel />
 
             <OAuthAppsList
                 apps=apps.get()

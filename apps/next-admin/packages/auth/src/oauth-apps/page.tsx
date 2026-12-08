@@ -12,6 +12,7 @@ import {
   RotateSecretDialog
 } from './index';
 import { listOAuthApps, type OAuthAppSession } from './api';
+import { AccessSigningPanel } from './access-signing-panel';
 import { OAuthAppsTable } from './table';
 import { Button } from '@/shared/ui/shadcn/button';
 
@@ -108,6 +109,8 @@ function OAuthAppsWorkspace({ session }: { session: OAuthAppSession }) {
           Create New App
         </Button>
       </div>
+
+      <AccessSigningPanel session={session} />
 
       <OAuthAppsTable
         apps={apps}

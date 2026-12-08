@@ -7,7 +7,10 @@ use rustok_api::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
-use crate::services::page_starter::{SavePageStarterFromPageInput, UpdatePageStarterMetadataInput};
+use crate::services::page_starter::{
+    CopyPageStarterInput, ReplacePageStarterFromPageInput, SavePageStarterFromPageInput,
+    SavedPageStarterSnapshot, UpdatePageStarterMetadataInput,
+};
 use crate::{PageStarterRecord, PageStarterService, PagesError, SavePageStarterInput};
 
 fn starter_error(error: PagesError) -> async_graphql::Error {
@@ -63,6 +66,14 @@ pub struct SaveGqlPageStarterInput {
 }
 
 #[derive(Clone, Debug, InputObject)]
+pub struct CopyGqlPageStarterInput {
+    pub source_key: String,
+    pub expected_source_revision: Option<Uuid>,
+    pub key: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, InputObject)]
 pub struct UpdateGqlPageStarterMetadataInput {
     pub key: String,
     pub category: String,
@@ -82,12 +93,39 @@ pub struct SavePageStarterFromPageGqlInput {
     pub description: Option<String>,
 }
 
+#[derive(Clone, Debug, InputObject)]
+pub struct SavePageStarterDocumentGqlInput {
+    pub key: String,
+    pub expected_revision: Uuid,
+    pub locale: String,
+    pub content_json: String,
+}
+
+#[derive(Clone, Debug, InputObject)]
+pub struct ReplacePageStarterFromPageGqlInput {
+    pub page_id: Uuid,
+    pub locale: String,
+    pub key: String,
+    pub expected_revision: Uuid,
+}
+
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlSavedPageStarterSnapshot {
     pub starter: GqlPageStarter,
     pub source_locale: String,
     pub source_state: String,
     pub source_revision: String,
+}
+
+impl From<SavedPageStarterSnapshot> for GqlSavedPageStarterSnapshot {
+    fn from(snapshot: SavedPageStarterSnapshot) -> Self {
+        Self {
+            starter: snapshot.starter.into(),
+            source_locale: snapshot.source_locale,
+            source_state: snapshot.source_state,
+            source_revision: snapshot.source_revision,
+        }
+    }
 }
 
 fn scope(
@@ -132,6 +170,40 @@ impl PageStarterQuery {
             .list(tenant_id, &security, category.as_deref())
             .await
             .map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(starter_error)
+    }
+
+    /// Read-only body preview. It uses the same revision, locale and linked-symbol
+    /// authorization as starter instantiation, but never persists a page.
+    async fn preview_page_starter(
+        &self,
+        ctx: &Context<'_>,
+        key: String,
+        expected_revision: Option<Uuid>,
+        locale: String,
+        tenant_id: Option<Uuid>,
+    ) -> Result<String> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_READ)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .preview_selected(tenant_id, &security, &key, expected_revision, &locale)
+            .await
+            .map_err(starter_error)
+    }
+
+    async fn page_starter_editor_document(
+        &self,
+        ctx: &Context<'_>,
+        key: String,
+        expected_revision: Uuid,
+        locale: String,
+        tenant_id: Option<Uuid>,
+    ) -> Result<String> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .open_editor(tenant_id, &security, &key, expected_revision, &locale)
+            .await
             .map_err(starter_error)
     }
 
@@ -180,12 +252,58 @@ impl PageStarterMutation {
             )
             .await
             .map_err(starter_error)?;
-        Ok(GqlSavedPageStarterSnapshot {
-            starter: snapshot.starter.into(),
-            source_locale: snapshot.source_locale,
-            source_state: snapshot.source_state,
-            source_revision: snapshot.source_revision,
-        })
+        Ok(snapshot.into())
+    }
+
+    /// Replaces only the observed tenant starter's body with saved exact-locale content.
+    async fn replace_page_starter_from_page(
+        &self,
+        ctx: &Context<'_>,
+        input: ReplacePageStarterFromPageGqlInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<GqlSavedPageStarterSnapshot> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        let snapshot = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .replace_from_page(
+                tenant_id,
+                &security,
+                ReplacePageStarterFromPageInput {
+                    page_id: input.page_id,
+                    locale: input.locale,
+                    key: input.key,
+                    expected_revision: input.expected_revision,
+                },
+            )
+            .await
+            .map_err(starter_error)?;
+        Ok(snapshot.into())
+    }
+
+    async fn save_page_starter_document(
+        &self,
+        ctx: &Context<'_>,
+        input: SavePageStarterDocumentGqlInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<Uuid> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        let content = serde_json::from_str(&input.content_json).map_err(|error| {
+            starter_error(PagesError::validation(format!(
+                "Invalid starter JSON: {error}"
+            )))
+        })?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .save_editor_document(
+                tenant_id,
+                &security,
+                &input.key,
+                input.expected_revision,
+                &input.locale,
+                content,
+            )
+            .await
+            .map_err(starter_error)
     }
 
     async fn save_page_starter(
@@ -212,6 +330,31 @@ impl PageStarterMutation {
                     default_template_key: input.default_template_key,
                     content,
                     expected_revision: input.expected_revision,
+                },
+            )
+            .await
+            .map(Into::into)
+            .map_err(starter_error)
+    }
+
+    /// Copy the observed source into a new tenant key. Null selects a built-in source.
+    async fn copy_page_starter(
+        &self,
+        ctx: &Context<'_>,
+        input: CopyGqlPageStarterInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<GqlPageStarter> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .copy(
+                tenant_id,
+                &security,
+                CopyPageStarterInput {
+                    source_key: input.source_key,
+                    expected_source_revision: input.expected_source_revision,
+                    key: input.key,
+                    name: input.name,
                 },
             )
             .await

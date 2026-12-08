@@ -596,3 +596,52 @@ async fn scalar_string(db: &DatabaseConnection, sql: impl Into<String>) -> TestR
         .ok_or_else(|| test_error("string query returned no row"))?;
     Ok(row.try_get("", "value")?)
 }
+
+#[tokio::test]
+async fn quote_capture_serializes_with_postgres_owner_status_lock() -> TestResult<()> {
+    let Some(context) = PostgresForumTestDb::setup("quote_capture_status_lock").await? else {
+        return Ok(());
+    };
+
+    let outcome = async {
+        let fixture = create_quote_fixture(&context).await?;
+        let tenant = fixture.tenant_id;
+        let reply = fixture.reply_id;
+        let row = context.db.query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("SELECT topic_id FROM forum_replies WHERE tenant_id = '{tenant}' AND id = '{reply}'"),
+        )).await?.ok_or_else(|| test_error("reply fixture is missing"))?;
+        let topic: Uuid = row.try_get("", "topic_id")?;
+        for (kind, target, owner, localized, fk) in [
+            ("topic", topic, "forum_topics", "forum_topic_translations", "topic_id"),
+            ("reply", reply, "forum_replies", "forum_reply_bodies", "reply_id"),
+        ] {
+            let before = relation_revision_count(&context.db, tenant, kind, target).await?;
+            let blocker_db = context.peer().await?;
+            let blocker = blocker_db.begin().await?;
+            blocker.query_one_raw(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("SELECT id FROM {owner} WHERE tenant_id = '{tenant}' AND id = '{target}' FOR NO KEY UPDATE"),
+            )).await?.ok_or_else(|| test_error("content owner is missing"))?;
+            let writer_db = context.peer().await?;
+            let writer = writer_db.begin().await?;
+            writer.execute_unprepared("SET LOCAL lock_timeout = '250ms'").await?;
+            let update = format!(
+                "UPDATE {localized} SET body = body || ' ' WHERE tenant_id = '{tenant}' AND {fk} = '{target}' AND locale = '{LOCALE}'"
+            );
+            let blocked = writer.execute_unprepared(&update).await;
+            writer.rollback().await?;
+            blocker.rollback().await?;
+            let error = blocked.expect_err("capture bypassed the owner status lock");
+            assert!(error.to_string().contains("lock timeout"), "{error}");
+            assert_eq!(relation_revision_count(&context.db, tenant, kind, target).await?, before);
+
+            context.db.execute_unprepared(&update).await?;
+            assert_eq!(relation_revision_count(&context.db, tenant, kind, target).await?, before + 1);
+        }
+        assert_eq!(latest_quote_count(&context.db, tenant, "reply", reply).await?, 1);
+        Ok(())
+    }.await;
+    context.cleanup().await?;
+    outcome
+}

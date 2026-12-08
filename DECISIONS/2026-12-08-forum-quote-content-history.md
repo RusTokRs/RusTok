@@ -49,17 +49,19 @@ The host `sys_events` outbox is not a historical source of truth.
    append the exact locale-scoped content event, create the immutable snapshot, and
    append a relation revision when a body writer bypasses relation materialization.
    A relation-revision insert trigger maps the revision to the latest snapshot for
-   that exact tenant/target/locale. The canonical relation service's later
-   fingerprinted revision maps to the same snapshot.
+   that exact tenant/target/locale. Automatic `unmaterialized` revisions copy the
+   latest materialized user-mention, audience-mention and quote children without
+   generating added-target events. The canonical relation service diffs against
+   the latest materialized projection, so only genuinely new mentions emit
+   notifications. Its later fingerprinted revision maps to the same snapshot.
 6. Status-transition triggers append publication admission for the latest snapshot
    of every locale when a topic becomes `open` or a reply becomes `approved`.
    A body snapshot captured while already public is admitted against its own
    content event. Already admitted snapshots are not re-admitted.
-7. At migration cutover, capture one new current-content snapshot for every
-   existing localized topic/reply body, append a new relation revision for each,
-   and admit only bodies whose current lifecycle status is public. This is a
-   current-state cutover, not a historical backfill: pre-cutover relation revision
-   IDs remain unmapped and unavailable.
+7. RusToK is pre-release with no deployed project databases. Install the capture,
+   mapping and publication guards in the initial Forum schema before any content
+   is written. Do not add a historical backfill, synthetic publication event or
+   compatibility cutover. Every persisted quote starts with a provable snapshot.
 8. New quote references require a matching snapshot mapping, publication admission,
    target Read authority, and current parent-topic Read/audience admission for
    reply targets.
@@ -96,7 +98,7 @@ The host `sys_events` outbox is not a historical source of truth.
 ### Forbidden states
 
 - Returning current text for an older pinned revision.
-- Resolving an unmapped legacy relation revision.
+- Resolving an unmapped relation revision.
 - Resolving a snapshot without publication proof.
 - Inferring publication from the target's current status.
 - Falling back to a different locale.
@@ -107,7 +109,7 @@ The host `sys_events` outbox is not a historical source of truth.
 
 - Replacing the existing topic/reply content-history model.
 - Granting access to historical content solely because it was once published.
-- Rewriting or fabricating legacy quote history.
+- Fabricating quote history or publication evidence.
 - Changing the Forum first-publication event lifecycle or using host outbox events
   as durable history.
 - Exposing the administrative revision-list API to ordinary readers.
@@ -147,8 +149,9 @@ The host `sys_events` outbox is not a historical source of truth.
 - Status transitions to `open` / `approved` use the existing
   `forum.topic.status_changed` / `forum.reply.status_changed` journal events
   as publication evidence.
-- The cutover emits explicit `change_scope=quote_content_snapshot` events; it
-  does not claim that old revisions were historically reconstructed.
+- Content-capture events record the exact locale and the owner status at capture.
+  Publication evidence must match that status, or a later public transition for
+  which the pinned snapshot was the latest version in its locale.
 - Snapshot and mapping tables are authoritative owner state, not caches.
 - Content updates that change a quoteable version advance the relation revision
   mapping in the same transaction.
@@ -165,17 +168,25 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Migration and cutover
 
-- Additive schema only; no rewrite of existing relation revisions.
-- Capture the exact current body at cutover as a new snapshot and a new relation
-  revision. Do not map the pre-cutover revision ID to that new snapshot.
-- Historical pre-cutover relation revisions remain unavailable unless an exact
-  mapping and publication proof already exists.
-- New content/relation writes begin producing mapped snapshots after the migration
-  and owner cutover.
+- Initial schema only: install capture before the first topic/reply write.
+- No existing-data migration or backfill is required or supported.
+- Reject missing mappings and missing publication evidence; never infer or
+  reconstruct a historical revision from current content.
 - GraphQL, REST and Native adapters must switch to the canonical resolver before
   historical quote text is considered delivered.
 - Rollback is refused once snapshot rows exist; immutable history must not be
   silently discarded.
+
+## Transport contract
+
+- GraphQL storefront query: `forumQuoteContent`.
+- GraphQL owner query: `forumQuoteContentOwner`.
+- REST storefront read: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}?locale=...`.
+- REST owner read: `GET /api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner?locale=...`.
+- Leptos Native Server functions and native Rust callers use the public
+  `ForumQuoteContentReadService` methods; no separate native resolver is permitted.
+- Every surface returns the same exact snapshot and privacy-safe unavailable
+  result. Reply reads require both reply and parent-topic Read authority.
 
 ## Alternatives considered
 
@@ -193,24 +204,22 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Verification
 
-- SQLite and PostgreSQL migration tests prove tenant/target/locale mapping
-  integrity, current-state cutover, append-only snapshots, event-backed
-  publication admission and rollback protection.
-- Owner tests cover exact locale, historical body after later edits, pending edits,
-  publication approval, legacy unmapped revisions, no fallback, and revocation of
-  target/parent access.
-- Runtime tests prove UGC translation, import/fork/split and ordinary writes advance
-  snapshots and relation mappings atomically.
-- GraphQL, REST and Native contract tests prove all surfaces use the same resolver
-  and return identical privacy-safe unavailable behavior.
+- SQLite source tests prove exact snapshot mapping/publication admission and that
+  automatic content revisions preserve user mentions, audience mentions and quote
+  links without adding duplicate mention events.
+- The GraphQL SDL regression proves both quote-content query fields are registered.
+- Full current-audience resolver tests (including pending/approved/closed/archived,
+  wrong locale, foreign tenant and parent-read revocation), PostgreSQL runtime tests,
+  REST/OpenAPI contract tests and Native authorization tests remain required.
 - Run `cargo check -p rustok-forum` and the scoped SQLite/PostgreSQL quote-history
-  suites before marking implementation complete.
+  suites before marking implementation complete. These checks were not run in this
+  session.
 
 ## Consequences
 
 - Historical quote text becomes a first-class, immutable Forum-owned read model.
-- Existing quotes pinned to pre-cutover revisions remain unavailable until their
-  source is explicitly updated to a new provable reference.
+- Every quote reference must identify a provably published snapshot from the
+  first write; an unmapped revision fails closed.
 - Every body writer is covered by database capture triggers, including UGC and
   import paths that do not materialize mention relations.
 - The public resolver must remain coupled to current target and parent audience

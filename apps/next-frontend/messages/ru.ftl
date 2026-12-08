@@ -21,7 +21,7 @@ Storefront-chips =
     .item4 = Tailwind
 
 Storefront-alertTitle = Многоязычность
-Storefront-alertDescription = Локализация включена через Project Fluent (ru/en).
+Storefront-alertDescription = Интерфейс использует Project Fluent и доступен на английском, русском и французском.
 Blog-latest-title = Latest from the Blog
 Blog-latest-subtitle = Recent posts and updates
 Blog-comments-title = Комментарии и обсуждение

@@ -92,7 +92,7 @@ impl StarterMutation {
         }
 
         let blueprint = match starter_name {
-            "default" => rustok_starter::default_starter(),
+            "default" => rustok_starter::default_starter_for_build(),
             _ => {
                 return Err(<FieldError as GraphQLError>::bad_user_input(
                     "Unknown starter blueprint",

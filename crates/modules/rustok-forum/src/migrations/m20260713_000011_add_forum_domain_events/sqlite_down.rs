@@ -37,6 +37,7 @@ pub(super) async fn down_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr
         r##"DROP TRIGGER IF EXISTS forum_80_category_deleted_event"##,
         r##"DROP TRIGGER IF EXISTS forum_80_category_updated_event"##,
         r##"DROP TRIGGER IF EXISTS forum_80_category_created_event"##,
+        r##"DROP TRIGGER IF EXISTS forum_domain_events_insert_once"##,
         r##"DROP TRIGGER IF EXISTS forum_domain_events_immutable_delete"##,
         r##"DROP TRIGGER IF EXISTS forum_domain_events_immutable_update"##,
         r##"DROP INDEX IF EXISTS idx_forum_domain_events_tenant_type"##,

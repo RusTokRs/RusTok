@@ -206,6 +206,16 @@ pub fn selected_layout_available(keys: &[String], selected: &str) -> bool {
     keys.iter().any(|key| key == selected)
 }
 
+/// An offered action changes only the explicit layout selection. It never
+/// substitutes an unavailable key or reselects an already active layout.
+pub(crate) fn suggested_layout_choice<'a>(
+    keys: &[String],
+    suggested: &'a str,
+    selected: &str,
+) -> Option<&'a str> {
+    (suggested != selected && selected_layout_available(keys, suggested)).then_some(suggested)
+}
+
 /// Resolve the selected key only from the loaded tenant catalog. A missing key
 /// is an error in the UI, never an implicit switch to another starter.
 pub fn selected_page_starter(

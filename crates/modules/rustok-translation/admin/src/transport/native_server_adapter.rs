@@ -2000,7 +2000,7 @@ mod tests {
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
     use rustok_tenant::{
-        ReplaceTenantLocalePolicyRequest, TenantLocalePolicyEntry, TenantLocalePolicyPort,
+        TenantLocalePolicyEntry, TenantLocalePolicyPort,
         TenantLocalePolicyProjection,
     };
     use rustok_translation::{
@@ -2264,14 +2264,6 @@ mod tests {
                     })
                     .collect(),
             })
-        }
-
-        async fn replace_locale_policy(
-            &self,
-            _context: PortContext,
-            _request: ReplaceTenantLocalePolicyRequest,
-        ) -> Result<TenantLocalePolicyProjection, PortError> {
-            Err(unavailable())
         }
     }
 

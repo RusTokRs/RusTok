@@ -12,6 +12,7 @@ import {
   listPageStarters,
   storefrontUrlForPage
 } from '../api/pages';
+import { builderUrlForLayoutUsage } from '../api/urls';
 import { PageActions } from '../components/page-actions';
 import { StarterCatalogManager } from '../components/starter-catalog-manager';
 
@@ -89,7 +90,7 @@ export default function PagesPage({
       {catalogResult.status === 'ready' ? (
         <PageActions opts={opts} onChanged={reload} locale={locale} starters={starters} starterError={starterError} layoutKeys={layoutKeys} layoutError={layoutError} />
       ) : null}
-      {canManageStarters ? <StarterCatalogManager opts={opts} onChanged={reload} starters={starters} error={starterError} /> : null}
+      {canManageStarters ? <StarterCatalogManager opts={opts} builderBaseUrl={builderBaseUrl} onChanged={reload} starters={starters} error={starterError} /> : null}
       <label className='my-3 flex items-center gap-2'>
         <input
           type='checkbox'
@@ -139,7 +140,14 @@ export default function PagesPage({
                     {page.status}
                   </span>
                 </td>
-                <td>{page.template}</td>
+                <td>
+                  {page.template}
+                  {canManageStarters && builderBaseUrl && page.status === 'published' && page.effectiveLocale ? (
+                    <div><a className='underline' href={builderUrlForLayoutUsage(builderBaseUrl, page.template || 'default', page.effectiveLocale)} target='_blank' rel='noopener noreferrer'>
+                      {t('layout.publicationUsage')}
+                    </a></div>
+                  ) : null}
+                </td>
                 <td>{page.updatedAt}</td>
                 <td>
                   {builderBaseUrl ? (
@@ -177,6 +185,9 @@ export default function PagesPage({
                     status={page.status}
                     locale={locale}
                     canManageStarters={canManageStarters}
+                    replacementLocale={page.effectiveLocale}
+                    starters={starters}
+                    starterError={starterError}
                   />
                 </td>
               </tr>

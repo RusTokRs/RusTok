@@ -4,17 +4,35 @@ Create-page reads the Pages GraphQL starter catalog and instantiates the selecte
 built-in or tenant starter at its observed revision. Catalog, clone and revision
 errors stop creation; no blank fallback is substituted. Page titles are metadata:
 example text in a preset is editable in the builder and is not rewritten. The
-starter's suggested layout is shown with exact-locale availability but is not applied
-automatically. Layout catalog errors block creation; the selected key is rechecked
+starter's suggested layout is shown with exact-locale availability. **Use suggested
+layout** sets the normal layout selector in the interactive create form only if
+the current catalog allows the exact key. Changing starters does not overwrite the
+operator's layout choice. **Preview starter** shows the selected
+saved body before creation in the interactive form. The preview has no effects
+on the draft, excludes layout chrome, and does not request external media. Layout catalog errors block creation; the selected key is rechecked
 before create; the create mutation also requests server-side checked layout selection
 (PostgreSQL/SQLite; non-default selection fails closed on MySQL). It validates
 existence, not a layout revision. The page workspace can
 create a new starter from a saved exact-locale working body and displays its revision;
 unsaved editor changes are not included. Managers can edit tenant starter metadata
 and confirm deletion at the observed revision; built-ins remain read-only, and the
-starter document and thumbnail are not changed by metadata edits. Content editing
-is not provided by this catalog UI. The integration has not yet been compiled or
-verified against a running server.
+starter document and thumbnail are not changed by metadata edits. **Copy starter**
+in the interactive catalog copies a built-in or tenant starter's observed
+snapshot to a new key and name. The original, its previously created pages and
+shared definitions are unchanged. In the interactive page workspace,
+**Replace starter content** copies the exact-locale saved body into the
+selected tenant starter at its observed revision. It never writes to the
+source or existing pages and preserves the starter's metadata, thumbnail
+and suggested layout. **Edit in Fly** opens a tenant starter at the
+observed revision in a separate workspace of the interactive (hydrate/CSR)
+admin. Editors can use Fly's layers, components and styles while viewing the
+active page of the blueprint in a sandboxed preview with no external media.
+The selected language is only used to read and validate shared sections;
+the starter itself is not locale-scoped. The preview does not load a layout.
+A document save changes neither catalog metadata, shared definitions, nor pages.
+Conflicting or uncertain saves keep the draft in the open workspace; there
+is no draft persistence after the tab closes. No-JavaScript admin builds do
+not provide this visual editor.
 
 > **For contributors and AI agents — choose the relevant guide before modifying this package:**
 > [Architecture](../../../../docs/UI/module-package-architecture.md) |
@@ -244,6 +262,13 @@ catalog and editor unchanged. The owner checks all page assignments, not just
 the pages listed in the published-usage report. When the saved revision has
 changed or the outcome is uncertain, the catalog reloads without retrying
 the deletion or clearing the current editor draft.
+
+**Find published pages** shows whether the retained published composition
+matches the same body with today's assigned layout and shared sections.
+Rows can match, require review and republication, be blocked by the current
+catalog, or lack verifiable source evidence. No draft is read and no page
+is automatically published. Next Admin opens the same report from a
+published row's layout, using its displayed translation locale.
 
 **Find pages blocking deletion** opens a read-only list in a separate tab
 from either layout editor. Unlike **Find published pages**, it includes

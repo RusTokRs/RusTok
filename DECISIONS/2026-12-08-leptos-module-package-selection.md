@@ -63,10 +63,14 @@ The current admin graph also reaches the Blog backend through the AI owner
 integration. The Blog UI boundary can be removed independently; it does not
 justify removing a backend crate still reached by a different selected module.
 
-Forum's Leptos admin and storefront packages disappear together when absent.
-The Forum owner crate is still reachable through the shared migration inventory;
-do not remove migration ownership or recorded history to force an empty Cargo
-edge. A composition with only Blog or only Forum still installs the shared route
+The Forum runtime and both Leptos UI packages follow the same build selection.
+The shared installer inventory keeps a Forum-owned, schema-only
+`rustok-forum-migrations` contribution with the same migration identities,
+ordering, and safety metadata. It must not import the runtime. In particular,
+uninstall never rolls back the migration journal or removes stored Forum data.
+The server selects the Starter Blueprint Forum driver with `mod-forum`;
+a custom blueprint targeting an absent Forum is rejected before any writes,
+and the built-in server blueprint omits the unavailable Forum seed section. A composition with only Blog or only Forum still installs the shared route
 resolver for the remaining owner. Redirects to an absent owner do not query
 that owner's tables.
 
@@ -141,6 +145,21 @@ durable build record and can stage an exact manifest without claiming the job.
 The overlay does not contain a Cargo workspace and is not accepted as a
 replacement for the trusted platform code archive. Admission must bind both
 CAS digests and validate the currently serving base under the owner fence.
+
+Before signing, the Modules owner now has a durable native candidate intake.
+A host authorizer must approve the platform principal and independently
+establish that the exact code digest was reviewed. Intake compares the
+overlay against the validated queued candidate, then re-reads both the
+serving revision/hash and the immutable build under the admission transaction.
+The write permanently binds the code and overlay digests to that build. An
+exact retry reuses the record only while the base is current; conflicting
+identity reuse is rejected. PostgreSQL and SQLite reject inserts against a
+stale serving base and forbid replacing admitted inputs.
+
+Native intake is deliberately separate from promoted-module work claims.
+There is not yet a production host adapter or a native signing worker claim;
+the old worker cannot consume these records. A future native claim and release
+activation must each recheck the base and verify exact role-bundle evidence.
 
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test

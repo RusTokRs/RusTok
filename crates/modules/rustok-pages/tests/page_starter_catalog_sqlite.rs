@@ -5,6 +5,8 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_pages::dto::{CreatePageInput, PageBodyInput, PageTranslationInput};
+use rustok_pages::error::PagesError;
+use rustok_pages::services::page_starter::{CopyPageStarterInput, UpdatePageStarterMetadataInput};
 use rustok_pages::{PageService, PageStarterService, PagesModule, SavePageStarterInput};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -139,6 +141,171 @@ async fn starter_catalog_returns_builtins_when_tenant_has_no_overrides() -> Test
     assert!(about.is_some());
     assert_eq!(about.unwrap().category, "about");
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_hash()
+-> TestResult<()> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let service = PageStarterService::new(db.clone());
+    let actor = SecurityContext::system();
+    let source = service
+        .copy(
+            tenant,
+            &actor,
+            CopyPageStarterInput {
+                source_key: "about-company".into(),
+                expected_source_revision: None,
+                key: "preview-source".into(),
+                name: "Preview source".into(),
+            },
+        )
+        .await?;
+    let html = service
+        .preview_selected(tenant, &actor, &source.key, source.revision, "fr-CA")
+        .await?;
+    let css = fly::document_html_stylesheet(&html).expect("canonical stylesheet");
+    let hash = STANDARD.encode(Sha256::digest(css.as_bytes()));
+    assert!(html.contains(&format!("default-src 'none'; style-src 'sha256-{hash}'")));
+    assert!(html.contains("img-src data:; form-action 'none'; base-uri 'none'"));
+    assert!(html.contains("</head><body><div inert>"));
+    assert!(html.ends_with("</div></body></html>"));
+    let (_, body) = html.split_once("</head><body>").expect("preview body");
+    assert!(body.contains("Our Mission"));
+    assert!(!body.contains("<script"));
+    assert!(fly::document_html_with_style_nonce(&html, "preview-nonce").is_some());
+    assert!(matches!(
+        service
+            .preview_selected(tenant, &actor, &source.key, None, "fr-CA")
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert_eq!(
+        service.get(tenant, &actor, &source.key).await?,
+        Some(source)
+    );
+    assert!(
+        db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DatabaseBackend::Sqlite,
+            "SELECT id FROM pages LIMIT 1"
+        ))
+        .await?
+        .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn copies_preserve_the_observed_source_and_never_replace_a_catalog_key() -> TestResult<()> {
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{other}')"))
+        .await?;
+    let service = PageStarterService::new(db);
+    let actor = SecurityContext::system();
+    let builtin = service.get(tenant, &actor, "about-company").await?.unwrap();
+    let from_builtin = CopyPageStarterInput {
+        source_key: builtin.key.clone(),
+        expected_source_revision: None,
+        key: "team-starter".into(),
+        name: "Team starter".into(),
+    };
+    let copy = service.copy(tenant, &actor, from_builtin.clone()).await?;
+    assert_eq!(copy.content, builtin.content);
+    assert_eq!(copy.category, builtin.category);
+    assert_eq!(copy.description, builtin.description);
+    assert_eq!(copy.thumbnail_url, builtin.thumbnail_url);
+    assert_eq!(copy.default_template_key, builtin.default_template_key);
+    assert!(copy.revision.is_some());
+    assert_eq!(
+        service.get(tenant, &actor, &builtin.key).await?,
+        Some(builtin)
+    );
+    assert!(
+        service
+            .copy(tenant, &actor, from_builtin.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        service
+            .copy(
+                tenant,
+                &actor,
+                CopyPageStarterInput {
+                    key: "blank".into(),
+                    ..from_builtin
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service.get(tenant, &actor, &copy.key).await?,
+        Some(copy.clone())
+    );
+
+    let from_custom = CopyPageStarterInput {
+        source_key: copy.key.clone(),
+        expected_source_revision: copy.revision,
+        key: "team-variant".into(),
+        name: "Team variant".into(),
+    };
+    let variant = service.copy(tenant, &actor, from_custom.clone()).await?;
+    assert_ne!(variant.id, copy.id);
+    assert_eq!(variant.content, copy.content);
+    assert_eq!(variant.name, "Team variant");
+    assert!(
+        service
+            .copy(other, &actor, from_custom.clone())
+            .await
+            .is_err()
+    );
+    assert!(service.get(other, &actor, &variant.key).await?.is_none());
+
+    service
+        .update_metadata(
+            tenant,
+            &actor,
+            UpdatePageStarterMetadataInput {
+                key: copy.key,
+                category: copy.category,
+                description: copy.description,
+                default_template_key: copy.default_template_key,
+                name: "Changed after selection".into(),
+                expected_revision: copy.revision.unwrap(),
+            },
+        )
+        .await?;
+    assert!(matches!(
+        service
+            .copy(
+                tenant,
+                &actor,
+                CopyPageStarterInput {
+                    key: "stale-variant".into(),
+                    ..from_custom
+                }
+            )
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(
+        service
+            .get(tenant, &actor, "stale-variant")
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        service.get(tenant, &actor, &variant.key).await?,
+        Some(variant)
+    );
     Ok(())
 }
 
@@ -615,6 +782,118 @@ async fn starter_symbols_use_current_exact_locale_without_disclosing_catalog_to_
 }
 
 #[tokio::test]
+async fn visual_starter_save_preserves_identity_and_metadata_and_checks_locale_and_revision()
+-> TestResult<()> {
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::{SaveSiteSymbolInput, SiteSymbolService};
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let actor = SecurityContext::system();
+    let service = PageStarterService::new(db.clone());
+    let symbols = SiteSymbolService::new(db.clone());
+    let definition = json!({"id": "brand", "components": [
+        {"id": "brand-copy", "type": "text", "content": "Current section"}
+    ]});
+    let symbol = symbols
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                expected_revision: None,
+                symbol_id: "brand".into(),
+                locale: "en".into(),
+                name: None,
+                content: definition.clone(),
+            },
+        )
+        .await?;
+    let starter = service.save(tenant, &actor, SavePageStarterInput {
+        key: "editable".into(), category: "company".into(), name: "Original".into(),
+        description: Some("Keep".into()), thumbnail_url: Some("https://example.com/card.png".into()),
+        default_template_key: Some("layout".into()), expected_revision: None,
+        content: json!({"pages": [{"id": "stable-page", "component": {"id": "root", "type": "wrapper", "components": [
+            {"id": "stable-text", "type": "text", "content": "Original"},
+            {"id": "linked", "type": "symbol", "symbolId": "brand"}
+        ]}}]}),
+    }).await?;
+    let observed = starter.revision.unwrap();
+    let read_only = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_READ],
+    );
+    assert!(matches!(
+        service
+            .open_editor(tenant, &read_only, "editable", observed, "en")
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    assert!(matches!(
+        service
+            .open_editor(tenant, &actor, "blank", observed, "en")
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    let opened = service
+        .open_editor(tenant, &actor, "editable", observed, "en")
+        .await?;
+    let mut edited: serde_json::Value = serde_json::from_str(&opened)?;
+    assert_eq!(edited["flyDocumentKind"], "starter_preset");
+    assert_eq!(edited["pages"][0]["id"], "stable-page");
+    assert_eq!(edited["flySymbols"][0], definition);
+    edited["pages"][0]["component"]["components"][0]["content"] = json!("Edited in Fly");
+    edited["flySymbols"][0]["components"][0]["content"] = json!("Do not install this");
+    let wrong_locale = service
+        .save_editor_document(tenant, &actor, "editable", observed, "ru", edited.clone())
+        .await;
+    assert!(matches!(wrong_locale, Err(PagesError::Validation(_))));
+    let mut layout = edited.clone();
+    layout["pages"][0]["component"]["components"][0]["type"] = json!("page_content_slot");
+    assert!(matches!(
+        service
+            .save_editor_document(tenant, &actor, "editable", observed, "en", layout)
+            .await,
+        Err(PagesError::Validation(_))
+    ));
+    let revision = service
+        .save_editor_document(tenant, &actor, "editable", observed, "en", edited.clone())
+        .await?;
+    assert_ne!(observed, revision);
+    assert!(matches!(
+        service
+            .save_editor_document(tenant, &actor, "editable", observed, "en", edited)
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    let saved = service.get(tenant, &actor, "editable").await?.unwrap();
+    assert_eq!(saved.name, starter.name);
+    assert_eq!(saved.category, starter.category);
+    assert_eq!(saved.description, starter.description);
+    assert_eq!(saved.thumbnail_url, starter.thumbnail_url);
+    assert_eq!(saved.default_template_key, starter.default_template_key);
+    assert_eq!(saved.id, starter.id);
+    assert_eq!(
+        saved.content["pages"][0]["component"]["components"][0]["id"],
+        "stable-text"
+    );
+    assert_eq!(
+        saved.content["pages"][0]["component"]["components"][0]["content"],
+        "Edited in Fly"
+    );
+    assert!(saved.content.get("flySymbols").is_none());
+    assert_eq!(
+        symbols
+            .get(tenant, &actor, "brand", "en")
+            .await?
+            .unwrap()
+            .revision,
+        symbol.revision
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn unlinked_starter_does_not_install_its_embedded_symbol_catalog() -> TestResult<()> {
     let tenant = Uuid::new_v4();
     let service = PageStarterService::new(setup_db(tenant).await?);
@@ -641,7 +920,9 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
 -> TestResult<()> {
     use rustok_api::Permission;
     use rustok_core::UserRole;
-    use rustok_pages::services::page_starter::SavePageStarterFromPageInput;
+    use rustok_pages::services::page_starter::{
+        ReplacePageStarterFromPageInput, SavePageStarterFromPageInput,
+    };
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
     let db = setup_db(tenant).await?;
@@ -728,6 +1009,97 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
     let draft = starters.save_from_page(tenant, &actor, draft_input).await?;
     assert_eq!(draft.source_state, "draft");
     assert!(draft.starter.content.to_string().contains("Draft"));
+    let replacement_target = starters
+        .save(
+            tenant,
+            &actor,
+            SavePageStarterInput {
+                key: "replacement-target".into(),
+                category: "original-category".into(),
+                name: "Original name".into(),
+                description: Some("Keep this description".into()),
+                thumbnail_url: Some("https://example.com/thumbnail.png".into()),
+                default_template_key: Some("different-layout".into()),
+                content: result.starter.content.clone(),
+                expected_revision: None,
+            },
+        )
+        .await?;
+    let replacement = ReplacePageStarterFromPageInput {
+        page_id: page.id,
+        locale: "en".into(),
+        key: replacement_target.key.clone(),
+        expected_revision: replacement_target.revision.unwrap(),
+    };
+    assert!(matches!(
+        starters
+            .replace_from_page(tenant, &reader, replacement.clone())
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    assert!(matches!(
+        starters
+            .replace_from_page(other, &actor, replacement.clone())
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(matches!(
+        starters
+            .replace_from_page(
+                tenant,
+                &actor,
+                ReplacePageStarterFromPageInput {
+                    key: "blank".into(),
+                    ..replacement.clone()
+                }
+            )
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(matches!(
+        starters
+            .replace_from_page(
+                tenant,
+                &actor,
+                ReplacePageStarterFromPageInput {
+                    locale: "ru".into(),
+                    ..replacement.clone()
+                }
+            )
+            .await,
+        Err(PagesError::Validation(_))
+    ));
+    let unchanged = starters
+        .get(tenant, &actor, &replacement_target.key)
+        .await?
+        .unwrap();
+    assert_eq!(unchanged, replacement_target);
+    let revised = starters
+        .replace_from_page(tenant, &actor, replacement.clone())
+        .await?;
+    assert_eq!(revised.source_locale, "en");
+    assert_eq!(revised.source_state, "draft");
+    assert_eq!(revised.source_revision, draft.source_revision);
+    assert_eq!(revised.starter.content, draft.starter.content);
+    assert_ne!(revised.starter.revision, replacement_target.revision);
+    assert_eq!(
+        revised.starter,
+        rustok_pages::PageStarterRecord {
+            content: draft.starter.content,
+            revision: revised.starter.revision,
+            ..replacement_target
+        }
+    );
+    assert!(matches!(
+        starters
+            .replace_from_page(tenant, &actor, replacement)
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert_eq!(
+        starters.get(tenant, &actor, &revised.starter.key).await?,
+        Some(revised.starter)
+    );
     Ok(())
 }
 
@@ -933,6 +1305,152 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn metadata_assignment_requires_the_layout_in_every_locale_and_does_not_replace_translations()
+-> TestResult<()> {
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::{PageTemplateService, PatchPageMetadataInput};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let pages = PageService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let layouts = PageTemplateService::new(db);
+    let system = SecurityContext::system();
+    let translation = |locale: &str, slug: &str| PageTranslationInput {
+        locale: locale.into(),
+        title: slug.into(),
+        slug: Some(slug.into()),
+        meta_title: None,
+        meta_description: None,
+    };
+    let page = pages
+        .create(
+            tenant,
+            system.clone(),
+            CreatePageInput {
+                translations: vec![translation("en", "en-page"), translation("fr", "fr-page")],
+                template: None,
+                channel_slugs: None,
+                publish: false,
+                body: None,
+            },
+        )
+        .await?;
+    let patch = |version, key: Option<&str>, translations| PatchPageMetadataInput {
+        expected_version: version,
+        translations,
+        template: key.map(str::to_owned),
+        channel_slugs: None,
+    };
+    let en = layouts
+        .save(tenant, &system, "site", "en", vec![], vec![], None)
+        .await?;
+    let assign = || {
+        patch(
+            page.version,
+            Some("site"),
+            Some(vec![translation("en", "new-en-page")]),
+        )
+    };
+    assert!(
+        matches!(pages.patch_metadata(tenant, system.clone(), page.id, assign()).await,
+        Err(PagesError::Validation(message)) if message.contains("locale `fr`"))
+    );
+    let original = pages.get(tenant, system.clone(), page.id).await?;
+    assert_eq!(original.version, page.version);
+    assert_eq!(original.template, "default");
+    assert_eq!(
+        original.translation.unwrap().slug.as_deref(),
+        Some("en-page")
+    );
+    let fr = layouts
+        .save(tenant, &system, "site", "fr", vec![], vec![], None)
+        .await?;
+    let editor = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_UPDATE],
+    );
+    assert!(matches!(
+        pages
+            .patch_metadata(tenant, editor, page.id, assign())
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    let assigned = pages
+        .patch_metadata(tenant, system.clone(), page.id, assign())
+        .await?;
+    assert_eq!(assigned.template, "site");
+    assert!(
+        assigned
+            .available_locales
+            .iter()
+            .any(|locale| locale == "fr")
+    );
+
+    let add_translation = || {
+        patch(
+            assigned.version,
+            None,
+            Some(vec![translation("de-DE", "de-page")]),
+        )
+    };
+    assert!(
+        matches!(pages.patch_metadata(tenant, system.clone(), page.id, add_translation()).await,
+        Err(PagesError::Validation(message)) if message.contains("de-DE"))
+    );
+    layouts
+        .save(tenant, &system, "site", "de", vec![], vec![], None)
+        .await?;
+    assert!(
+        pages
+            .patch_metadata(tenant, system.clone(), page.id, add_translation())
+            .await
+            .is_err()
+    );
+    layouts
+        .save(tenant, &system, "site", "de-DE", vec![], vec![], None)
+        .await?;
+    let translated = pages
+        .patch_metadata(tenant, system.clone(), page.id, add_translation())
+        .await?;
+    assert!(
+        translated
+            .available_locales
+            .iter()
+            .any(|locale| locale == "de-DE")
+    );
+    assert!(
+        layouts
+            .delete(tenant, &system, "site", "en", en.revision)
+            .await
+            .is_err()
+    );
+    assert!(
+        layouts
+            .delete(tenant, &system, "site", "fr", fr.revision)
+            .await
+            .is_err()
+    );
+    let reset = pages
+        .patch_metadata(
+            tenant,
+            system.clone(),
+            page.id,
+            patch(translated.version, Some("default"), None),
+        )
+        .await?;
+    assert_eq!(reset.template, "default");
+    layouts
+        .delete(tenant, &system, "site", "en", en.revision)
+        .await?;
     Ok(())
 }
 

@@ -7,7 +7,8 @@ mod native_server_adapter_pages;
 use crate::model::{
     CreateStorefrontForumReplyDraft, CreateStorefrontForumTopicDraft, ForumReplyPage,
     ForumTopicPage, StorefrontForumCategoryRouteResolution, StorefrontForumCreatedReply,
-    StorefrontForumCreatedTopic, StorefrontForumData, StorefrontForumTopicRouteResolution,
+    StorefrontForumCreatedTopic, StorefrontForumData, StorefrontForumQuoteContent,
+    StorefrontForumQuoteTargetKind, StorefrontForumTopicRouteResolution,
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,46 @@ pub struct StorefrontForumBulkReadResult {
 
 fn use_native_transport() -> bool {
     cfg!(any(feature = "ssr", feature = "hydrate"))
+}
+
+/// Resolves the exact published historical quote through the selected storefront transport.
+pub async fn fetch_storefront_quote_content(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, TransportError> {
+    if use_native_transport() {
+        native_server_adapter::fetch_storefront_quote_content_server(
+            target_kind, target_id, revision_id, locale,
+        )
+        .await
+    } else {
+        graphql_adapter::fetch_storefront_quote_content_graphql(
+            target_kind, target_id, revision_id, locale,
+        )
+        .await
+    }
+}
+
+/// Owner-visible historical quote read for authors and moderators.
+pub async fn fetch_storefront_quote_content_owner(
+    target_kind: StorefrontForumQuoteTargetKind,
+    target_id: String,
+    revision_id: i64,
+    locale: String,
+) -> Result<Option<StorefrontForumQuoteContent>, TransportError> {
+    if use_native_transport() {
+        native_server_adapter::fetch_storefront_quote_content_owner_server(
+            target_kind, target_id, revision_id, locale,
+        )
+        .await
+    } else {
+        graphql_adapter::fetch_storefront_quote_content_owner_graphql(
+            target_kind, target_id, revision_id, locale,
+        )
+        .await
+    }
 }
 
 pub async fn fetch_storefront_forum(

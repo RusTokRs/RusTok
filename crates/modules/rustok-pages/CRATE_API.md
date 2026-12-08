@@ -73,13 +73,36 @@ explicit selection immediately before creating a page, without silently substitu
 `default` on errors. Both admins also opt into GraphQL `checkedLayout`: the server
 accepts a single translation, requires `pages:manage` for non-default keys and checks
 the exact tenant/locale layout inside the creation transaction, serialized with
-same-locale catalog deletion on PostgreSQL and SQLite. PostgreSQL uses READ COMMITTED;
-SQLite may return a busy error under contention. Checked non-default creation fails
-closed on MySQL. Legacy create/metadata APIs still accept free-form labels and do not
-participate in this guarantee; cross-locale deletion checks and legacy writes are not
-serialized. This is not a revision pin: a changed or recreated layout under the same
-key may be selected. Concurrency and database behavior need integration verification. Reviewed publish resolves
-non-default keys for every published body locale and fails when a definition is missing.
+same-locale catalog deletion on PostgreSQL and SQLite. PostgreSQL selects
+READ COMMITTED before reading or reserving an idempotency receipt; SQLite
+may return a busy error under contention. Checked non-default writes fail
+closed on MySQL.
+
+A metadata patch assigning a **different non-default layout** requires
+`pages:manage` and validates every existing and newly added translation
+locale in the page transaction. Both metadata patches and approved
+translation applications check the current non-default layout before
+adding a locale. The checks hold the same exact-locale catalog locks as
+deletion. Editing an existing translation without changing its layout
+does not require repairing a legacy assignment; operators may explicitly
+switch to the virtual default. No successful metadata write publishes
+or replaces an existing landing artifact.
+
+Unchecked creation still accepts legacy layout labels and is outside this
+guarantee. Layout existence, not a catalog revision, is pinned through
+these writes. Reviewed publish still checks every published body locale.
+
+`pageTemplatePublishedUsage(key, locale, after)` reports live translations
+assigned to the exact layout, with UUID cursor pagination. Managers can
+inspect `compositionState` without writing anything. It compares the
+retained published source with the same released body composed using the
+current layout and exact-locale shared sections. Unpublished drafts are
+not read. `DIFFERENT` calls for review and republication, `CURRENT` means
+the compositions match, and `BLOCKED` means the current composition cannot
+pass the source-policy checks. Unavailable or incompatible publication
+proof, or a released body that no longer matches the recorded revision,
+reports `UNVERIFIED`. This does not claim that runtime output, draft edits or
+storefront caches are up to date.
 
 ## Starter catalog contract
 
@@ -112,15 +135,56 @@ is page metadata and does not rewrite the preset's example content. The additive
 migration backfills existing revisions from row IDs; stop old writers while
 migrating and deploying, since old binaries cannot honor the CAS contract.
 
+`previewPageStarter(key, expectedRevision, locale)` is read-only. It uses
+the same tenant/revision/locale and linked-symbol checks as instantiation,
+then renders only the body through the static Fly policy. It returns an
+inert document with a stylesheet-hash CSP, no network sources, and
+`form-action 'none'`; clients embed it only in an empty-sandbox iframe.
+The preview does not apply the suggested layout or create a working copy.
+
+`copyPageStarter` inserts a new tenant starter from the exact selected
+`sourceKey` and `expectedSourceRevision` (null selects a built-in). It
+requires tenant-wide Pages management and catalog read access. The caller
+supplies a new key and name; category, description, thumbnail, suggested
+layout key, and the saved document are copied from the server-read source
+snapshot. Built-in destination keys are reserved, and an existing tenant
+destination is never overwritten. The copy has a new identity and revision.
+This does not instantiate a page, alter a shared symbol, or write the source.
+
 `savePageStarterFromPage` creates a new tenant key from the persisted exact-locale
 working body (draft if present, otherwise current), requiring `pages:manage` and
 source access. It rejects built-in keys, existing keys, missing or non-builder
 bodies, and strips the site's embedded symbol definitions and revision while
 retaining references. It returns the captured locale, state and body revision;
-no unsaved editor state is included. Source reads and starter insertion are not
-revision-locked in one transaction, so the returned revision describes the captured
-body, not a guarantee that it remained the latest through insertion. The suggested
+no unsaved editor state is included. Source page and body are read in one
+snapshot; the returned revision identifies the captured body, which can
+change again before the starter is saved. The suggested
 layout is copied by key and is not checked for locale availability.
+
+`replacePageStarterFromPage(input, tenantId)` reads the same saved exact-locale
+body, but changes only an existing tenant starter's document, whether or not
+that row overrides a built-in. A built-in alone cannot be replaced. The
+required `expectedRevision` prevents overwriting a changed or recreated row;
+a successful replacement issues a fresh starter revision. The key, name,
+category, description, thumbnail and suggested layout remain unchanged.
+No page or shared symbol is written or republished. Both interactive admin
+surfaces offer this action on the source page, separately from creating a
+new starter and editing catalog metadata.
+
+`pageStarterEditorDocument(key, expectedRevision, locale[, tenantId])` opens the
+observed tenant body for a Pages manager. Existing page-shaped blueprints
+open as Fly `StarterPreset` without allocating a page or remapping its nodes.
+The editor replaces any embedded symbol definitions with the selected
+locale's current definitions for linked previews. Missing references can
+be removed using the layer tree even when preview cannot render.
+
+`savePageStarterDocument(input[, tenantId])` requires the same management
+scope and a non-null observed revision. It validates the editable Fly
+blueprint (including linked definitions in the chosen locale), discards
+embedded symbol definitions and writes only the starter body at that
+revision. It returns a fresh revision or a conflict; it never creates
+a starter, saves shared definitions, or changes an existing page. Neither
+operation grants arbitrary template access to a page editor.
 
 ## Current menu contract
 

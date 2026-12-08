@@ -20,6 +20,13 @@ use rustok_auth_admin::{
 };
 
 #[component]
+fn AdminLogin() -> impl IntoView {
+    let locale = crate::app::providers::locale::use_admin_locale();
+    let interface_locale = Signal::derive(move || locale.current().as_str().to_owned());
+    view! { <Login interface_locale=interface_locale language_toggle=|| view! { <LanguageToggle /> } /> }
+}
+
+#[component]
 fn AdminProtectedRoute() -> impl IntoView {
     let locale = crate::app::providers::locale::use_admin_locale();
     let auth = rustok_auth_ui::ui::leptos::hooks::use_auth();
@@ -106,7 +113,7 @@ pub fn App() -> impl IntoView {
             <AuthProvider>
                 <Router base=mount>
                     <Routes fallback=|| view! { <NotFound /> }>
-                        <Route path=path!("/login") view=|| view! { <Login language_toggle=|| view! { <LanguageToggle /> } /> } />
+                        <Route path=path!("/login") view=AdminLogin />
                         <Route path=path!("/register") view=|| view! { <Register language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/accept-invite") view=|| view! { <AcceptInvite language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/reset") view=|| view! { <ResetPassword language_toggle=|| view! { <LanguageToggle /> } /> } />

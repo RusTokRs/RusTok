@@ -4,8 +4,8 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { useRef, useState, useTransition } from 'react';
 
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
-import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, saveStarterFromPage, unpublishPage } from '../api/pages';
-import { createPageFromStarter } from '../model/create-page';
+import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, previewPageStarter, replaceStarterFromPage, saveStarterFromPage, unpublishPage } from '../api/pages';
+import { createPageFromStarter, suggestedLayoutChoice } from '../model/create-page';
 
 async function createFingerprint(parts: readonly unknown[]): Promise<string> {
   if (typeof crypto === 'undefined' || !crypto.subtle || typeof TextEncoder === 'undefined') {
@@ -58,6 +58,111 @@ function clearOperationKey(fingerprint: string, memory: Map<string, string>): vo
   }
 }
 
+function StarterBodyPreview({ starter, locale, opts }: {
+  starter: PageStarterSummary;
+  locale: string;
+  opts: GqlOpts;
+}) {
+  const t = useTranslations('pages');
+  const [preview, setPreview] = useState<{ html: string } | { error: string } | 'loading' | null>(null);
+  const requestId = useRef(0);
+
+  async function open() {
+    const id = ++requestId.current;
+    setPreview('loading');
+    try {
+      const html = await previewPageStarter(starter, locale, opts);
+      if (requestId.current === id) setPreview({ html });
+    } catch (error) {
+      if (requestId.current === id) {
+        setPreview({ error: error instanceof Error ? error.message : t('starter.previewError') });
+      }
+    }
+  }
+
+  return (
+    <div className='my-2 space-y-2'>
+      <button type='button' onClick={() => void open()} disabled={preview === 'loading'}>{t('starter.preview')}</button>
+      {preview ? (
+        <div className='space-y-2 rounded border p-2'>
+          <p>{t('starter.previewHelp')}</p>
+          <button type='button' onClick={() => {
+            ++requestId.current;
+            setPreview(null);
+          }}>{t('starter.previewClose')}</button>
+          {preview === 'loading' ? <p role='status'>{t('starter.previewLoading')}</p> : 'error' in preview
+            ? <p role='alert'>{t('starter.previewError')}: {preview.error}</p>
+            : <iframe className='h-96 w-full rounded border' title={t('starter.preview')} sandbox='' referrerPolicy='no-referrer' srcDoc={preview.html} />}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ReplaceStarterBody({ opts, pageId, locale, starters, starterError, onChanged }: {
+  opts: GqlOpts;
+  pageId: string;
+  locale: string;
+  starters: PageStarterSummary[];
+  starterError: string | null;
+  onChanged: () => void;
+}) {
+  const t = useTranslations('pages');
+  const [revision, setRevision] = useState('');
+  const [pending, setPending] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const inFlight = useRef(false);
+  const available = starters.flatMap((row) => row.revision ? [{ key: row.key, name: row.name, revision: row.revision }] : []);
+  const selected = available.find((row) => row.revision === revision);
+
+  return (
+    <details>
+      <summary>{t('starter.replaceTitle')}</summary>
+      <p>{t('starter.replaceHint')}</p>
+      <p>{t('starter.sourceLocale')}: {locale}</p>
+      {starterError ? (
+        <>
+          <p role='alert'>{t('starter.unavailable')}: {starterError}</p>
+          <button type='button' onClick={onChanged}>{t('starter.replaceReload')}</button>
+        </>
+      ) : available.length === 0 ? <p role='status'>{t('starter.replaceEmpty')}</p> : (
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          if (!selected || inFlight.current) return;
+          inFlight.current = true;
+          setPending(true);
+          setFeedback(null);
+          try {
+            const snapshot = await replaceStarterFromPage({
+              pageId, locale, key: selected.key, expectedRevision: selected.revision
+            }, opts);
+            setFeedback({ ok: true, message: `${t('starter.replaced')}: ${snapshot.sourceLocale} / ${snapshot.sourceState} / ${snapshot.sourceRevision}` });
+          } catch (error) {
+            const detail = error instanceof Error ? `${error.message} ` : '';
+            setFeedback({ ok: false, message: `${detail}${t('starter.replaceCheck')}` });
+          } finally {
+            // Neither a catalog refresh nor an ambiguous response may silently adopt a new revision.
+            setRevision('');
+            inFlight.current = false;
+            setPending(false);
+            onChanged();
+          }
+        }}>
+          <label>
+            {t('starter.replaceSelect')}{' '}
+            <select required disabled={pending} value={selected?.revision ?? ''} onChange={(event) => setRevision(event.target.value)}>
+              <option value='' disabled>{t('starter.replaceSelect')}</option>
+              {available.map((row) => <option key={row.revision} value={row.revision}>{row.name} ({row.key})</option>)}
+            </select>
+          </label>{' '}
+          <button type='submit' disabled={!selected || pending}>{t('starter.replaceTitle')}</button>
+        </form>
+      )}
+      {feedback ? <p role={feedback.ok ? 'status' : 'alert'}>{feedback.message}</p> : null}
+    </details>
+  );
+}
+
 interface PageActionsProps {
   opts: GqlOpts;
   pageId?: string;
@@ -70,6 +175,7 @@ interface PageActionsProps {
   layoutKeys?: string[];
   layoutError?: string | null;
   canManageStarters?: boolean;
+  replacementLocale?: string | null;
   onChanged: () => void;
 }
 
@@ -89,6 +195,7 @@ export function PageActions({
   layoutKeys = [],
   layoutError = null,
   canManageStarters = false,
+  replacementLocale,
   onChanged
 }: PageActionsProps) {
   const t = useTranslations('pages');
@@ -107,6 +214,9 @@ export function PageActions({
   const [saveCategory, setSaveCategory] = useState('custom');
   const [savedSource, setSavedSource] = useState<string | null>(null);
   const selectedStarter = starters.find((item) => item.key === starterKey);
+  const suggestedLayout = starterError || layoutError
+    ? undefined
+    : suggestedLayoutChoice(selectedStarter, layoutKeys, layoutKey);
 
   function run(action: () => Promise<unknown>) {
     if (inFlight.current) return;
@@ -223,6 +333,21 @@ export function PageActions({
         {!layoutError && !layoutKeys.includes(layoutKey) ? <p role='alert'>{t('layout.selectionError')}</p> : null}
         {selectedStarter?.description ? <p>{selectedStarter.description}</p> : null}
         {selectedStarter ? <p>{t('starter.layoutHint')}: {selectedStarter.defaultTemplateKey}{!layoutError ? ` — ${layoutKeys.includes(selectedStarter.defaultTemplateKey) ? t('layout.suggestionAvailable') : t('layout.suggestionMissing')}` : ''}</p> : null}
+        {suggestedLayout !== undefined ? (
+          <button type='button' onClick={() => {
+            if (inFlight.current) return;
+            setLayoutKey(suggestedLayout);
+            setError(null);
+          }}>
+            {t('layout.useSuggestion')}
+          </button>
+        ) : null}
+        {selectedStarter && !starterError ? (
+          <StarterBodyPreview
+            key={JSON.stringify([opts.expectedSessionId, opts.tenantId, opts.tenantSlug, locale, selectedStarter.key, selectedStarter.revision])}
+            starter={selectedStarter} locale={locale} opts={opts}
+          />
+        ) : null}
         {starterError ? <p role='alert'>{t('starter.unavailable')}: {starterError}</p> : null}
         {!starterError && starters.length === 0 ? <p role='alert'>{t('starter.unavailable')}</p> : null}
         <button type='submit' disabled={pending || !title.trim() || !!starterError || !!layoutError || !layoutKeys.includes(layoutKey) || !starters.some((item) => item.key === starterKey)}>
@@ -255,6 +380,13 @@ export function PageActions({
         </form>
         {savedSource ? <p role='status'>{savedSource}</p> : null}
       </details> : null}
+      {canManageStarters && replacementLocale ? (
+        <ReplaceStarterBody
+          key={JSON.stringify([opts.expectedSessionId, opts.tenantId, opts.tenantSlug, pageId, replacementLocale])}
+          opts={opts} pageId={pageId} locale={replacementLocale} starters={starters}
+          starterError={starterError} onChanged={onChanged}
+        />
+      ) : null}
       {status === 'published' ? (
         <button
           type='button'

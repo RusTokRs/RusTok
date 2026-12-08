@@ -185,7 +185,18 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   Alloy drafts, catalog DTOs, or mutable OCI references.
 - `apps/server` bootstraps this Core module without owning marketplace policy.
 
+## Native composition build intake
+
+The Modules owner admits an exact Blog or Forum composition candidate only
+after host authorization, verification of its overlay, and comparison with
+the locked serving revision and hash. An admitted input pins both CAS
+digests and cannot change the active composition or an existing intake record.
+
 ## Known Limitations / Pending Implementation
+
+- Native composition intake has no production host adapter or worker claim.
+  It is not a signed build or activation, and the promoted-module worker
+  does not read it.
 
 - Direct private object uploads, upload chunks, snapshot copies and restore
   copies now reserve never-reused physical keys before writing bytes. Snapshot
@@ -256,8 +267,21 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   manifest covers all legacy published-key mutation paths across all
   storage targets, shared principals, credential reissuance, presigned
   URLs and generation separation. A receipt is trusted offline evidence,
-  not a live provider/OS denial or proof of quiescence. No provider admin
-  or verifier is wired; actual enforcement remains a deployment gate.
+  not a live provider/OS denial or proof of quiescence. The
+  [AWS S3 operator tool](../../utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
+  supports reviewed explicit policy application, immutable IAM RoleId
+  generation-writer fencing and trust-policy readback for supported buckets. The generation owner can use a separate generation
+  client without fallback to legacy storage. Other targets, credential
+  reissuance, privileged policy changes and independent live verification
+  remain deployment gates; no serving activation is wired.
+  Migration 000301 adds permanent drain/plan-bound principal identity commitments
+  and irreversible local retirement; no credential issuance or provider revocation.
+  Migration 000302 adds one-shot generation credential reservations and
+  independent no-live-credential settlement facts. Migration 000303 adds an
+  owner-only one-shot provider dispatch/return journal and maintenance broker
+  port and a concrete offline AWS STS adapter with immutable RoleId/issuer
+  readback, same-account S3 owner-scoped 900-second sessions and no retry. No serving composition
+  or provider-side exclusive issuer enforcement is wired.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

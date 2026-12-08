@@ -169,6 +169,12 @@ for (const required of [
 }
 forbidText(source, "CatalogService::new", "Product GraphQL catalog module must not construct CatalogService");
 
+const localeScope = read("apps/server/src/middleware/locale.rs");
+const graphqlInlet = read("apps/server/src/controllers/graphql.rs");
+requireText(localeScope, "SiteLocaleAdmission::new(", "host locale middleware must supply site admission");
+requireText(graphqlInlet, "request = request.data(site_locales)", "HTTP GraphQL must carry site admission");
+requireText(source, "SiteLocaleAdmission::resolve(", "public Product catalog must enforce site admission");
+
 const legacySource = read("crates/modules/rustok-commerce/src/graphql/query.rs");
 const legacyDetail = resolverSlice(legacySource, "storefront_product", "storefront_products");
 const legacyList = resolverSlice(
@@ -180,7 +186,7 @@ const legacyList = resolverSlice(
 for (const required of [
   "super::require_storefront_channel_enabled(ctx)",
   "Storefront catalog reads must use the current tenant",
-  "resolve_commerce_graphql_locale(",
+  "storefront_catalog_locale(",
   "request_public_channel_slug(ctx)",
   "StorefrontProductProjectionSubject::ProductId",
   "StorefrontProductProjectionSubject::Handle",
@@ -219,7 +225,7 @@ for (const forbidden of [
 for (const required of [
   "super::require_storefront_channel_enabled(ctx)",
   "Storefront catalog reads must use the current tenant",
-  "resolve_commerce_graphql_locale(",
+  "storefront_catalog_locale(",
   "page must be at least 1 and per_page must be between 1 and 48",
   "request_public_channel_slug(ctx)",
   "PortActor::service(\"commerce-storefront-graphql\")",

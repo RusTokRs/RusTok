@@ -93,7 +93,7 @@ CREATE OR REPLACE FUNCTION forum_append_domain_event(
     p_actor_id uuid,
     p_payload jsonb
 )
-RETURNS bigint AS $
+RETURNS bigint AS $$
 DECLARE appended_sequence_no bigint;
 BEGIN
     INSERT INTO forum_domain_events (
@@ -107,7 +107,7 @@ BEGIN
     RETURNING sequence_no INTO appended_sequence_no;
     RETURN appended_sequence_no;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION forum_reject_domain_event_mutation()
 RETURNS trigger AS $$

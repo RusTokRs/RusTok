@@ -80,7 +80,10 @@ mod m20261126_000046_reconcile_reply_publication_counters;
 mod m20261126_000047_allow_topic_solution_snapshot_replay;
 mod m20261203_000048_retire_forum_outbox_reply_guard;
 
-use rustok_core::MigrationDependencyDescriptor;
+use rustok_core::migrations::{
+    MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
+};
+use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use sea_orm_migration::MigrationTrait;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -169,14 +172,6 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     ]
 }
 
-#[cfg(test)]
-pub(crate) fn relation_migrations() -> Vec<Box<dyn MigrationTrait>> {
-    vec![
-        Box::new(m20260722_000004_add_forum_mention_quote_relations::Migration),
-        Box::new(m20260722_000005_seed_forum_relation_revisions::Migration),
-    ]
-}
-
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
         MigrationDependencyDescriptor::new(
@@ -227,4 +222,28 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             vec!["m20260712_000004_enforce_forum_status_lifecycle"],
         ),
     ]
+}
+
+/// Canonical installed-module identity used by both the runtime and inventory.
+pub const MODULE_SLUG: &str = "forum";
+
+/// The Forum owner's schema contribution, without the runtime or UI.
+pub struct ForumMigrationSource;
+
+impl MigrationSource for ForumMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        migration_dependencies()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        vec![MigrationSafetyMetadata::new(
+            "m20261203_000048_retire_forum_outbox_reply_guard",
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        )]
+    }
 }

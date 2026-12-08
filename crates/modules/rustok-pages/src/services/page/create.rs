@@ -219,6 +219,12 @@ impl PageService {
         }
         let now = body_revision_timestamp(Utc::now());
         let txn = self.begin_page_write_transaction().await?;
+        // PostgreSQL isolation must be selected before receipt reads or writes,
+        // including creation requests that may turn out to be replays.
+        if checked_layout && template != "default" {
+            crate::services::page_template::prepare_checked_layout_transaction(&txn).await?;
+        }
+
         if let Some((key, request_hash)) = receipt_request.as_ref()
             && let Some(receipt) = page_create_operation_receipt::Entity::find()
                 .filter(page_create_operation_receipt::Column::TenantId.eq(tenant_id))
@@ -270,9 +276,6 @@ impl PageService {
             None
         };
         let page_id = Uuid::new_v4();
-        if checked_layout && template != "default" {
-            crate::services::page_template::prepare_checked_layout_transaction(&txn).await?;
-        }
 
         if body_uses_builder_capability(body.as_ref()) {
             Self::ensure_builder_enabled_in_tx(&txn, tenant_id).await?;

@@ -17,6 +17,7 @@
 //! Provides JWT signing/decoding, credential hashing (Argon2), password reset,
 //! user bootstrap/backfill, OAuth application authorization, and user administration.
 
+mod access_activation;
 pub mod admin_mutations;
 pub mod application_clock;
 pub mod backfill;
@@ -51,6 +52,10 @@ pub const SESSION_ABSOLUTE_LIFETIME_DAYS: i64 = 90;
 // Re-exports for convenience
 pub use module::AuthModule;
 
+pub use access_activation::{
+    AccessActivationOutcome, AccessActivationPort, AccessActivationSelection,
+    SharedAccessActivation,
+};
 pub use admin_mutations::{
     AdminCredentialRequest, AuthAdminCredentialResolver, AuthAdminCredentialResolverHandle,
     AuthAdminMutationContext, AuthAdminMutationError, AuthorizedOAuthAppRecord,

@@ -1,5 +1,21 @@
 # Implementation Plan for `rustok-modules`
 
+## Core lifecycle follow-up: native composition mutation atomicity (2026-12-08)
+
+Native install, uninstall and version-pin changes now validate a complete
+candidate manifest before replacing the caller's manifest. A rejected
+operation leaves module membership, version pins and default enablement
+unchanged. Forum regression source covers late validation failure for all
+three operations; compilation and tests are pending.
+
+Core work remaining: the dependency preview currently blocks native install
+when required dependencies are missing; it does not install a reviewed
+multi-module closure. Forum/Blog membership candidate activation, dependency
+handling, disabled-module API/routes/events/jobs, both admin/storefront UI
+hosts, uninstall build exclusion and update/rollback need end-to-end
+verification. This change does not add a new subsystem or change the
+existing dependency confirmation contract.
+
 ## Artifact HTTP SSRF and deadline hardening (2026-11-27)
 
 The `platform.http` broker now disables process/system proxies for shared and
@@ -168,6 +184,11 @@ existing shared runtime is not a per-worker credential issuer. Complete
 deployment target/principal inventory, actual provider/OS denial,
 credential reissuance control and independent live verification remain
 open; no production credential fencing is enabled.
+The AWS S3 offline policy tool now implements reviewed prefix denies and
+bucket configuration guards, preconditions, exact replay and readback.
+The generation owner supports separate clients without fallback. Complete
+deployment inventory, role assumption/reissuance prevention, non-AWS
+provider enforcement and independent verification remain open.
 The remaining cutover must establish complete worker shutdown evidence
 and provider/credential fencing, externally verify unresolved effects and settle outstanding
 claims without timeout takeover, freeze and

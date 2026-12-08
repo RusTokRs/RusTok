@@ -1,6 +1,7 @@
 use crate::entities::{
-    forum_audience_mention, forum_domain_event, forum_quote, forum_relation_revision, forum_reply,
-    forum_reply_body, forum_topic, forum_topic_translation, forum_user_mention,
+    forum_audience_mention, forum_domain_event, forum_quote,
+    forum_relation_revision,
+    forum_reply, forum_reply_body, forum_topic, forum_topic_translation, forum_user_mention,
 };
 use crate::error::{ForumError, ForumResult};
 use crate::mentions::{
@@ -424,8 +425,20 @@ impl MentionRelationService {
         let latest =
             latest_revision_in_tx(txn, prepared.tenant_id, prepared.target, &prepared.locale)
                 .await?;
-        let previous_snapshot = if let Some(latest) = latest.as_ref() {
-            load_snapshot_in_tx(txn, prepared.tenant_id, latest.revision_id).await?
+        // Database content triggers append an unmaterialized revision before
+        // this owner resolves semantic relations. Diff against the latest
+        // materialized projection so automatic revisions never make existing
+        // mentions or quotes appear newly added.
+        let previous_materialized =
+            latest_materialized_revision_in_tx(
+                txn,
+                prepared.tenant_id,
+                prepared.target,
+                &prepared.locale,
+            )
+            .await?;
+        let previous_snapshot = if let Some(previous) = previous_materialized.as_ref() {
+            load_snapshot_in_tx(txn, prepared.tenant_id, previous.revision_id).await?
         } else {
             ProjectionSnapshot::default()
         };
@@ -434,6 +447,7 @@ impl MentionRelationService {
         let current_snapshot = ProjectionSnapshot::from_prepared(&prepared);
 
         if let Some(latest) = latest.as_ref()
+            && latest.projection_fingerprint != UNMATERIALIZED_PROJECTION_FINGERPRINT
             && latest.projection_fingerprint == prepared.projection_fingerprint
         {
             if previous_snapshot != current_snapshot {
@@ -736,6 +750,8 @@ async fn ensure_prepared_matches_source_in_tx(
     Ok(())
 }
 
+const UNMATERIALIZED_PROJECTION_FINGERPRINT: &str = "unmaterialized";
+
 async fn latest_revision_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -747,6 +763,26 @@ async fn latest_revision_in_tx(
         .filter(forum_relation_revision::Column::TargetKind.eq(target_kind_value(target.kind())))
         .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
         .filter(forum_relation_revision::Column::Locale.eq(locale))
+        .order_by_desc(forum_relation_revision::Column::RevisionId)
+        .one(txn)
+        .await?)
+}
+
+async fn latest_materialized_revision_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    target: ForumContentTarget,
+    locale: &str,
+) -> ForumResult<Option<forum_relation_revision::Model>> {
+    Ok(forum_relation_revision::Entity::find()
+        .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
+        .filter(forum_relation_revision::Column::TargetKind.eq(target_kind_value(target.kind())))
+        .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
+        .filter(forum_relation_revision::Column::Locale.eq(locale))
+        .filter(
+            forum_relation_revision::Column::ProjectionFingerprint
+                .ne(UNMATERIALIZED_PROJECTION_FINGERPRINT),
+        )
         .order_by_desc(forum_relation_revision::Column::RevisionId)
         .one(txn)
         .await?)
@@ -874,19 +910,7 @@ async fn validate_quote_targets_in_tx(
     quotes: &[ForumQuoteReference],
 ) -> ForumResult<()> {
     for quote in quotes {
-        let target = quote.target();
-        let exists = forum_relation_revision::Entity::find_by_id(quote.revision_id())
-            .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
-            .filter(
-                forum_relation_revision::Column::TargetKind.eq(target_kind_value(target.kind())),
-            )
-            .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
-            .one(txn)
-            .await?
-            .is_some();
-        if !exists {
-            return Err(ForumError::quote_target_unavailable());
-        }
+        super::quote_content_read::load_published_quote_snapshot(txn, tenant_id, quote).await?;
     }
     Ok(())
 }

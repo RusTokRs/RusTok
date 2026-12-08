@@ -485,8 +485,9 @@ Synchronization with `modules.toml`: updated per manifest composition as of 2026
 
 Native Blog and Forum Install/Uninstall select runtime and Leptos packages from
 the candidate snapshot without changing the serving registry or removing
-independently selected dependencies. The installer migration inventory remains
-separate. See [the build-time selection decision](../../DECISIONS/2026-12-08-leptos-module-package-selection.md)
+independently selected dependencies. Forum's executable and Leptos
+packages follow the build selection; its schema-only installer contribution
+remains outside the runtime boundary. See [the build-time selection decision](../../DECISIONS/2026-12-08-leptos-module-package-selection.md)
 for release and staging limits.
 
 The dependency column above records current executable composition; it is not proof

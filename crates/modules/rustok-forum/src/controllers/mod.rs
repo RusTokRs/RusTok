@@ -26,6 +26,7 @@ pub mod category_tree;
 pub mod content_commands;
 pub mod moderation;
 pub mod quote_commands;
+pub mod quote_content;
 pub mod read_state;
 pub mod replies;
 pub mod subscriptions;
@@ -60,6 +61,12 @@ impl ForumHttpRuntime {
     pub(crate) fn category_service(&self) -> crate::CategoryService {
         crate::CategoryService::new(self.db_clone())
             .with_event_bus(self.event_bus())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+    }
+
+    fn quote_content_read_service(&self) -> crate::ForumQuoteContentReadService {
+        crate::ForumQuoteContentReadService::new(self.db_clone(), self.audience_facts.clone())
+            .with_settings_providers(self.settings_providers.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
     }
 
@@ -395,6 +402,14 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, crate::error:
         .route(
             "/api/forum/topics/{id}/restore",
             axum::routing::post(topics::restore_topic),
+        )
+        .route(
+            "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}",
+            get(quote_content::get_public_quote_content),
+        )
+        .route(
+            "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner",
+            get(quote_content::get_owner_quote_content),
         )
         .route(
             "/api/forum/topics/{id}/quotes",

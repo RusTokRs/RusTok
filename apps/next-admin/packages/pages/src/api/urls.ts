@@ -24,6 +24,20 @@ export function builderUrlForPage(
   return `${base}/modules/pages?${query.toString()}`;
 }
 
+/** Opens the one Fly editor owner in a separate tab, at an observed tenant revision. */
+export function builderUrlForStarter(builderBaseUrl: string, key: string, revision: string): string {
+  const base = builderBaseUrl.replace(/\/+$/, '');
+  const query = new URLSearchParams({ pages_starter_key: key, pages_starter_revision: revision });
+  return `${base}/modules/pages?${query.toString()}`;
+}
+
+/** Opens the owner admin's read-only publication comparison for an exact layout and locale. */
+export function builderUrlForLayoutUsage(builderBaseUrl: string, key: string, locale: string): string {
+  const base = builderBaseUrl.replace(/\/+$/, '');
+  const query = new URLSearchParams({ pages_layout_usage_key: key, pages_layout_usage_locale: locale });
+  return `${base}/modules/pages?${query.toString()}#layout-published-usage`;
+}
+
 /**
  * Storefront URL of a published page.
  *

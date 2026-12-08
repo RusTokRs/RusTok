@@ -50,6 +50,13 @@ export interface PageStarterSummary {
   revision: string | null;
 }
 
+export interface PageStarterCopy {
+  sourceKey: string;
+  expectedSourceRevision: string | null;
+  key: string;
+  name: string;
+}
+
 export interface PageStarterMetadataUpdate {
   key: string;
   name: string;
@@ -66,6 +73,13 @@ export interface SaveStarterFromPageInput {
   name: string;
   category: string;
   description?: string;
+}
+
+export interface ReplaceStarterFromPageInput {
+  pageId: string;
+  locale: string;
+  key: string;
+  expectedRevision: string;
 }
 
 export interface SavedStarterSnapshot {
@@ -122,6 +136,12 @@ export const PAGE_STARTERS_QUERY = `
   }
 `;
 
+export const COPY_PAGE_STARTER_MUTATION = `
+  mutation CopyPageStarter($input: CopyGqlPageStarterInput!, $tenantId: UUID) {
+    copyPageStarter(input: $input, tenantId: $tenantId) { key name category description defaultTemplateKey revision }
+  }
+`;
+
 export const UPDATE_STARTER_METADATA_MUTATION = `
   mutation UpdatePageStarterMetadata($input: UpdateGqlPageStarterMetadataInput!, $tenantId: UUID) {
     updatePageStarterMetadata(input: $input, tenantId: $tenantId)
@@ -134,9 +154,21 @@ export const DELETE_STARTER_MUTATION = `
   }
 `;
 
+export const REPLACE_STARTER_FROM_PAGE_MUTATION = `
+  mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!, $tenantId: UUID) {
+    replacePageStarterFromPage(input: $input, tenantId: $tenantId) { sourceLocale sourceState sourceRevision }
+  }
+`;
+
 export const SAVE_STARTER_FROM_PAGE_MUTATION = `
   mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!, $tenantId: UUID) {
     savePageStarterFromPage(input: $input, tenantId: $tenantId) { sourceLocale sourceState sourceRevision }
+  }
+`;
+
+export const PREVIEW_PAGE_STARTER_QUERY = `
+  query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $tenantId: UUID) {
+    previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, tenantId: $tenantId)
   }
 `;
 
@@ -238,6 +270,18 @@ export async function listPageStarters(opts: GqlOpts = {}): Promise<PageStarterS
   return data.pageStarters;
 }
 
+export async function copyPageStarter(
+  input: PageStarterCopy,
+  opts: GqlOpts = {}
+): Promise<PageStarterSummary> {
+  const data = await graphqlRequest<
+    { input: PageStarterCopy; tenantId?: string },
+    { copyPageStarter: PageStarterSummary }
+  >(COPY_PAGE_STARTER_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  if (!data.copyPageStarter?.revision) throw new Error('Starter copy was not acknowledged');
+  return data.copyPageStarter;
+}
+
 export async function updateStarterMetadata(
   input: PageStarterMetadataUpdate,
   opts: GqlOpts = {}
@@ -263,6 +307,17 @@ export async function deleteStarter(
   return data.deletePageStarter;
 }
 
+export async function replaceStarterFromPage(
+  input: ReplaceStarterFromPageInput,
+  opts: GqlOpts = {}
+): Promise<SavedStarterSnapshot> {
+  const data = await graphqlRequest<
+    { input: ReplaceStarterFromPageInput; tenantId?: string },
+    { replacePageStarterFromPage: SavedStarterSnapshot }
+  >(REPLACE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  return data.replacePageStarterFromPage;
+}
+
 export async function saveStarterFromPage(
   input: SaveStarterFromPageInput,
   opts: GqlOpts = {}
@@ -272,6 +327,23 @@ export async function saveStarterFromPage(
     { savePageStarterFromPage: SavedStarterSnapshot }
   >(SAVE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.savePageStarterFromPage;
+}
+
+export async function previewPageStarter(
+  starter: PageStarterSummary,
+  locale: string,
+  opts: GqlOpts = {}
+): Promise<string> {
+  const data = await graphqlRequest<
+    { key: string; expectedRevision: string | null; locale: string; tenantId?: string },
+    { previewPageStarter: unknown }
+  >(PREVIEW_PAGE_STARTER_QUERY, {
+    key: starter.key, expectedRevision: starter.revision, locale, tenantId: opts.tenantId ?? undefined
+  }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  if (typeof data.previewPageStarter !== 'string' || !data.previewPageStarter.startsWith('<!doctype html><html><head>')) {
+    throw new Error('Invalid starter preview response');
+  }
+  return data.previewPageStarter;
 }
 
 export async function instantiatePageStarter(

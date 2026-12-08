@@ -75,3 +75,10 @@ The S3 suites activate with `RUSTOK_TEST_S3_ENDPOINT`,
 1. Do not add CRUD forwarding methods or domain lifecycle metadata here.
 2. Evolve the single key policy through typed constructors and an ADR.
 3. Keep runtime configuration, host health behavior, and owner runbooks in sync.
+
+The AWS S3 CAS maintenance policy tool is implemented with explicit
+plan/apply/inspect phases, expected bucket ownership, preserved existing
+policy, conservative lifecycle/replication preconditions and exact readback.
+It remains opt-in; production IAM role isolation, admin fencing, complete
+target inventory, S3-compatible/local equivalents and live provider tests
+remain open. See [operator procedure](../scripts/README.md#aws-s3-cas-credential-fence-maintenance-only).

@@ -287,7 +287,7 @@ fn compile_exact_rebuild(
     })
 }
 
-fn verify_source(source: &page_publish_rebuild_source::Model) -> PagesResult<()> {
+pub(super) fn verify_source(source: &page_publish_rebuild_source::Model) -> PagesResult<()> {
     if source.id.is_nil()
         || source.operation_id.is_nil()
         || source.tenant_id.is_nil()

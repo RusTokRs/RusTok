@@ -13,8 +13,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
-import { builderUrlForPage, storefrontUrlForPage } from './api/urls.ts';
-import { createPageFromStarter, LayoutSelectionError } from './model/create-page.ts';
+import { builderUrlForLayoutUsage, builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
+import { createPageFromStarter, LayoutSelectionError, suggestedLayoutChoice } from './model/create-page.ts';
 
 // Load api/pages.ts by injecting mock graphqlRequest
 const apiSource = readFileSync(
@@ -38,9 +38,12 @@ const createApiModule = (mockGraphqlRequest) => {
       PAGE_LIST_FIELDS,
       PAGES_LIST_QUERY,
       PAGE_STARTERS_QUERY,
+      PREVIEW_PAGE_STARTER_QUERY,
       PAGE_LAYOUT_KEYS_QUERY,
       INSTANTIATE_PAGE_STARTER_MUTATION,
       SAVE_STARTER_FROM_PAGE_MUTATION,
+      REPLACE_STARTER_FROM_PAGE_MUTATION,
+      COPY_PAGE_STARTER_MUTATION,
       UPDATE_STARTER_METADATA_MUTATION,
       DELETE_STARTER_MUTATION,
       CREATE_PAGE_MUTATION,
@@ -52,8 +55,11 @@ const createApiModule = (mockGraphqlRequest) => {
       listPageLayoutKeys,
       canManagePageStarters,
       instantiatePageStarter,
+      previewPageStarter,
       saveStarterFromPage,
+      replaceStarterFromPage,
       updateStarterMetadata,
+      copyPageStarter,
       deleteStarter,
       createPage,
       unpublishPage,
@@ -77,6 +83,23 @@ compileFunction(`${cleanNavSource}\nnavModule.pagesNavItems = pagesNavItems;`, [
   'navModule'
 ])(navModule);
 const { pagesNavItems } = navModule;
+
+test('layout publication link preserves the exact key and locale', () => {
+  const url = new URL(builderUrlForLayoutUsage('https://builder.example/', 'Site Layout', 'fr-CA'));
+  assert.equal(url.pathname, '/modules/pages');
+  assert.equal(url.searchParams.get('pages_layout_usage_key'), 'Site Layout');
+  assert.equal(url.searchParams.get('pages_layout_usage_locale'), 'fr-CA');
+  assert.equal(url.searchParams.get('page_id'), null);
+  assert.equal(url.hash, '#layout-published-usage');
+});
+
+test('starter link opens the observed revision without selecting a Page', () => {
+  const url = new URL(builderUrlForStarter('http://localhost:5150/', 'my&starter', 'observed'));
+  assert.equal(url.pathname, '/modules/pages');
+  assert.equal(url.searchParams.get('pages_starter_key'), 'my&starter');
+  assert.equal(url.searchParams.get('pages_starter_revision'), 'observed');
+  assert.equal(url.searchParams.get('page_id'), null);
+});
 
 test('builderUrlForPage constructs deep link to Leptos admin editor', () => {
   const url = builderUrlForPage('http://localhost:5150', 'page-123');
@@ -368,6 +391,16 @@ test('save starter from page forwards exact source locale and tenant and returns
 });
 
 
+test('starter replacement sends the observed destination revision and exact saved source', async () => {
+  const calls = [];
+  const snapshot = { sourceLocale: 'fr-CA', sourceState: 'draft', sourceRevision: 'captured' };
+  const api = createApiModule(async (...args) => { calls.push(args); return { replacePageStarterFromPage: snapshot }; });
+  const input = { pageId: 'page', locale: 'fr-CA', key: 'team', expectedRevision: 'observed' };
+  assert.deepEqual(await api.replaceStarterFromPage(input, { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' }), snapshot);
+  assert.deepEqual(calls, [[api.REPLACE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]]);
+  assert.match(api.REPLACE_STARTER_FROM_PAGE_MUTATION, /ReplacePageStarterFromPageGqlInput!/);
+});
+
 test('starter metadata and delete send the observed tenant revision and do not send a document', async () => {
   const calls = [];
   const api = createApiModule(async (query, vars, token, slug, options) => {
@@ -392,6 +425,36 @@ test('starter metadata and delete send the observed tenant revision and do not s
 });
 
 
+test('starter preview reads the observed locale and revision without invoking create or instantiate', async () => {
+  const calls = [];
+  const preview = '<!doctype html><html><head></head><body>Preview</body></html>';
+  const api = createApiModule(async (...args) => { calls.push(args); return { previewPageStarter: preview }; });
+  const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
+  const starter = { key: 'team', revision: 'observed' };
+  assert.equal(await api.previewPageStarter(starter, 'fr-CA', opts), preview);
+  assert.deepEqual(calls, [[api.PREVIEW_PAGE_STARTER_QUERY, { key: 'team', expectedRevision: 'observed', locale: 'fr-CA', tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]]);
+  const invalid = createApiModule(async () => ({ previewPageStarter: null }));
+  await assert.rejects(() => invalid.previewPageStarter(starter, 'fr-CA', opts), /Invalid starter preview/);
+});
+
+test('starter copy passes the observed source revision and requires a tenant copy acknowledgement', async () => {
+  const calls = [];
+  const destination = { key: 'team-copy', revision: 'new-revision' };
+  const api = createApiModule(async (...args) => {
+    calls.push(args);
+    return { copyPageStarter: destination };
+  });
+  const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
+  const input = { sourceKey: 'team', expectedSourceRevision: 'old-revision', key: 'team-copy', name: 'Team copy' };
+  assert.deepEqual(await api.copyPageStarter(input, opts), destination);
+  assert.deepEqual(calls[0], [api.COPY_PAGE_STARTER_MUTATION, { input, tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]);
+  const builtin = { ...input, sourceKey: 'blank', expectedSourceRevision: null };
+  await api.copyPageStarter(builtin, opts);
+  assert.deepEqual(calls[1][1].input, builtin);
+  const unconfirmed = createApiModule(async () => ({ copyPageStarter: { key: 'team-copy', revision: null } }));
+  await assert.rejects(() => unconfirmed.copyPageStarter(input, opts), /not acknowledged/);
+});
+
 test('layout catalog request uses exact locale and tenant and rejects malformed results', async () => {
   const calls = [];
   const api = createApiModule(async (...args) => { calls.push(args); return { pageTemplateKeys: ['default', 'site'] }; });
@@ -405,6 +468,15 @@ test('layout catalog request uses exact locale and tenant and rejects malformed 
   const broken = createApiModule(async () => ({ pageTemplateKeys: ['default', null] }));
   await assert.rejects(() => broken.listPageLayoutKeys('ru', opts), /Invalid layout catalog/);
   await assert.rejects(() => api.listPageLayoutKeys(' ', opts), /locale/);
+});
+
+test('a starter suggestion is actionable only for an available exact key different from the current choice', () => {
+  const starter = { defaultTemplateKey: 'Site:Main' };
+  assert.equal(suggestedLayoutChoice(starter, ['default', 'Site:Main'], 'default'), 'Site:Main');
+  assert.equal(suggestedLayoutChoice(starter, ['default', 'site:main'], 'default'), undefined);
+  assert.equal(suggestedLayoutChoice(starter, [], 'default'), undefined);
+  assert.equal(suggestedLayoutChoice(starter, ['Site:Main'], 'Site:Main'), undefined);
+  assert.equal(suggestedLayoutChoice(undefined, ['Site:Main'], 'default'), undefined);
 });
 
 test('starter flow uses the explicit layout and checks the fresh catalog before create', async () => {

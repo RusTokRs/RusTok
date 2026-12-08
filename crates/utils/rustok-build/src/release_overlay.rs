@@ -74,7 +74,7 @@ impl BuildCandidateReleaseInput {
         source_cas: &Path,
         platform_source_digest: &str,
     ) -> Result<NativeCandidateOverlayReceipt> {
-        let binding = self.overlay_binding(platform_source_digest);
+        let binding = self.native_overlay_binding(platform_source_digest);
         let publisher = CasArchivePublisher::new(source_cas.to_path_buf())?;
         let files = overlay_files(&binding, self.manifest_bytes())?;
         let scratch = tempfile::tempdir()?;
@@ -105,11 +105,16 @@ impl BuildCandidateReleaseInput {
         load_native_candidate_overlay(
             &store,
             overlay_digest,
-            &self.overlay_binding(platform_source_digest),
+            &self.native_overlay_binding(platform_source_digest),
         )
     }
 
-    fn overlay_binding(&self, platform_source_digest: &str) -> NativeCandidateOverlayBinding {
+    /// Derive the exact expected evidence from verified candidate inputs.
+    /// The caller still owns platform source review and release admission.
+    pub fn native_overlay_binding(
+        &self,
+        platform_source_digest: &str,
+    ) -> NativeCandidateOverlayBinding {
         NativeCandidateOverlayBinding {
             build_id: self.handoff().build_id,
             candidate: self.handoff().binding.clone(),

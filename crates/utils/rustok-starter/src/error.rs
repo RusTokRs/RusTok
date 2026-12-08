@@ -16,8 +16,12 @@ pub enum StarterError {
     #[error("Blog domain error: {0}")]
     Blog(#[from] rustok_blog::BlogError),
 
+    #[cfg(feature = "mod-forum")]
     #[error("Forum domain error: {0:?}")]
     Forum(#[from] rustok_forum::error::ForumError),
+
+    #[error("Starter contains data for the uninstalled module '{0}'")]
+    ModuleNotInstalled(&'static str),
 
     #[error("Navigation domain error: {0}")]
     Navigation(#[from] rustok_navigation::error::NavigationError),

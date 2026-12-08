@@ -172,7 +172,8 @@ async fn setup_db() -> DatabaseConnection {
             schema_version INTEGER NOT NULL DEFAULT 1,
             actor_id TEXT,
             payload TEXT NOT NULL DEFAULT '{}',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (tenant_id, sequence_no)
         )"#,
     ] {
         db.execute_unprepared(statement)
@@ -199,12 +200,28 @@ async fn setup_db() -> DatabaseConnection {
     audience_table!(forum_topic_audience_channel);
     audience_table!(forum_topic_audience_group);
     audience_table!(forum_topic_audience_user);
+    apply_relation_migrations(&db).await;
     db
 }
 
 async fn apply_relation_migrations(db: &DatabaseConnection) {
     let manager = SchemaManager::new(db);
-    for migration in crate::migrations::relation_migrations() {
+    let names = [
+        "m20260722_000004_add_forum_mention_quote_relations",
+        "m20260722_000005_seed_forum_relation_revisions",
+    ];
+    let migrations: Vec<_> = crate::migrations::migrations()
+        .into_iter()
+        .filter(|migration| names.contains(&migration.name()))
+        .collect();
+    assert_eq!(
+        migrations
+            .iter()
+            .map(|migration| migration.name())
+            .collect::<Vec<_>>(),
+        names,
+    );
+    for migration in migrations {
         migration
             .up(&manager)
             .await
@@ -338,12 +355,11 @@ async fn relation_revision_replay_diff_quotes_and_guards_are_atomic() {
     insert_topic_source(&db, tenant_id, topic_id, "Hello @alice").await;
     insert_reply_source(&db, tenant_id, topic_id, reply_id, "Quoted reply").await;
     insert_topic_source(&db, other_tenant_id, other_topic_id, "Foreign quote").await;
-    apply_relation_migrations(&db).await;
 
     assert_eq!(
         relation_revision_count(&db, tenant_id).await,
         2,
-        "bodies written before the relation stream existed receive one baseline identity each"
+        "first body writes receive one captured relation identity each"
     );
 
     let alice_id = Uuid::new_v4();
@@ -511,7 +527,6 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
     let reply = Uuid::new_v4();
     insert_topic_source(&db, tenant, topic, "Quoted topic").await;
     insert_reply_source(&db, tenant, topic, reply, "Consumer").await;
-    apply_relation_migrations(&db).await;
     let revision = forum_relation_revision::Entity::find()
         .filter(forum_relation_revision::Column::TenantId.eq(tenant))
         .filter(forum_relation_revision::Column::TargetKind.eq("topic"))
@@ -600,7 +615,6 @@ async fn reply_quote_requires_both_reply_and_parent_topic_read() {
     insert_reply_source(&db, tenant, topic, quoted_reply, "Quoted reply").await;
     insert_topic_source(&db, tenant, consumer_topic, "Consumer topic").await;
     insert_reply_source(&db, tenant, consumer_topic, consumer, "Consumer").await;
-    apply_relation_migrations(&db).await;
 
     let revision = forum_relation_revision::Entity::find()
         .filter(forum_relation_revision::Column::TenantId.eq(tenant))
@@ -712,7 +726,6 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
     insert_reply_source(&db, tenant, topic, quoted_reply, "Quoted reply").await;
     insert_topic_source(&db, tenant, consumer_topic, "Consumer topic").await;
     insert_reply_source(&db, tenant, consumer_topic, consumer, "Consumer").await;
-    apply_relation_migrations(&db).await;
 
     let mut taxonomy = TestTaxonomy::new();
     taxonomy.tenant = tenant;
@@ -801,16 +814,14 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
 }
 
 #[tokio::test]
-async fn new_source_rows_must_receive_one_legacy_relation_identity_before_forum_12b2() {
+async fn new_source_rows_receive_one_unmaterialized_relation_identity() {
     let db = setup_db().await;
-    apply_relation_migrations(&db).await;
     let tenant_id = Uuid::new_v4();
     let topic_id = Uuid::new_v4();
     let reply_id = Uuid::new_v4();
 
-    // Both tables carry an AFTER INSERT seed, so a writer that knows nothing about relations - an
-    // import, a fork, a split, a translation apply - still leaves a readable revision behind.
-    // new source rows must receive one legacy relation identity before FORUM-12B2.
+    // Initial capture covers writers that do not materialize relations, including
+    // imports, forks, splits and exact translation application.
     insert_topic_source(&db, tenant_id, topic_id, "Imported topic").await;
     insert_reply_source(&db, tenant_id, topic_id, reply_id, "Imported reply").await;
 
@@ -828,7 +839,7 @@ async fn new_source_rows_must_receive_one_legacy_relation_identity_before_forum_
     );
     assert_eq!(topic_revisions[0].locale, "en");
     assert_eq!(
-        topic_revisions[0].projection_fingerprint, "legacy",
+        topic_revisions[0].projection_fingerprint, "unmaterialized",
         "a baseline revision must not claim a computed projection fingerprint"
     );
 
@@ -840,7 +851,7 @@ async fn new_source_rows_must_receive_one_legacy_relation_identity_before_forum_
         .await
         .expect("reply revision query should succeed");
     assert_eq!(reply_revisions.len(), 1);
-    assert_eq!(reply_revisions[0].projection_fingerprint, "legacy");
+    assert_eq!(reply_revisions[0].projection_fingerprint, "unmaterialized");
 
     // The baseline is the whole revision: nothing claims a mention that was never resolved.
     assert_eq!(
@@ -898,7 +909,6 @@ async fn quote_owner_replace_replay_clear_and_cross_tenant_rejection_are_atomic(
     insert_topic_source(&db, tenant_id, topic_id, "Quote source").await;
     insert_reply_source(&db, tenant_id, topic_id, reply_id, "Quote consumer").await;
     insert_topic_source(&db, other_tenant_id, other_topic_id, "Foreign source").await;
-    apply_relation_migrations(&db).await;
 
     let relation_service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
         records: HashMap::new(),
@@ -1062,7 +1072,6 @@ async fn insert_owned_aged_quote_sources(db: &DatabaseConnection) -> (Uuid, Uuid
     let author_id = Uuid::new_v4();
     insert_topic_source(db, tenant_id, topic_id, "Topic").await;
     insert_reply_source(db, tenant_id, topic_id, reply_id, "Reply").await;
-    apply_relation_migrations(db).await;
     let created_at = (Utc::now() - chrono::Duration::minutes(30)).fixed_offset();
     let mut topic = forum_topic::Entity::find_by_id(topic_id)
         .one(db)
@@ -1263,7 +1272,6 @@ async fn inline_quote_preserve_detects_concurrent_relation_replacement() {
     let reply_id = Uuid::new_v4();
     insert_topic_source(&db, tenant_id, topic_id, "Quoted source").await;
     insert_reply_source(&db, tenant_id, topic_id, reply_id, "Reply body").await;
-    apply_relation_migrations(&db).await;
 
     let security = SecurityContext::system();
     let relation_service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
@@ -1421,5 +1429,78 @@ async fn standalone_quote_commands_reject_read_only_settings_without_relation_wr
             before,
             "missing transactional settings must not admit a relation write"
         );
+    }
+}
+
+#[tokio::test]
+async fn removed_pending_locale_cannot_be_admitted_by_later_publication() {
+    use sea_orm::{DbBackend, Statement};
+
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let reply = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Topic").await;
+    insert_reply_source(&db, tenant, topic, reply, "Reply").await;
+
+    for (kind, target, owner, localized, fk, extra_columns, public_status) in [
+        ("topic", topic, "forum_topics", "forum_topic_translations", "topic_id",
+         ", title, slug", "open"),
+        ("reply", reply, "forum_replies", "forum_reply_bodies", "reply_id",
+         "", "approved"),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("UPDATE {owner} SET status = 'pending' WHERE tenant_id = ? AND id = ?"),
+            [tenant.into(), target.into()],
+        )).await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("INSERT INTO {localized} (id, tenant_id, {fk}, locale, body, created_at, updated_at{extra_columns})
+                     SELECT ?, tenant_id, {fk}, 'ru', body, created_at, updated_at{extra_columns}
+                     FROM {localized} WHERE tenant_id = ? AND {fk} = ? AND locale = 'en'"),
+            [Uuid::new_v4().into(), tenant.into(), target.into()],
+        )).await.unwrap();
+        let snapshot = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT snapshot_id FROM forum_quote_content_snapshots
+             WHERE tenant_id = ? AND target_kind = ? AND target_id = ? AND locale = 'ru'",
+            [tenant.into(), kind.into(), target.into()],
+        )).await.unwrap().unwrap();
+        let snapshot_id: i64 = snapshot.try_get("", "snapshot_id").unwrap();
+
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("DELETE FROM {localized} WHERE tenant_id = ? AND {fk} = ? AND locale = 'ru'"),
+            [tenant.into(), target.into()],
+        )).await.unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("UPDATE {owner} SET status = ? WHERE tenant_id = ? AND id = ?"),
+            [public_status.into(), tenant.into(), target.into()],
+        )).await.unwrap();
+
+        let admission = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "SELECT snapshot_id FROM forum_quote_content_publications
+             WHERE tenant_id = ? AND snapshot_id = ?",
+            [tenant.into(), snapshot_id.into()],
+        )).await.unwrap();
+        assert!(admission.is_none(), "removed {kind} locale received publication proof");
+
+        let forged = db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_quote_content_publications
+                (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
+             SELECT tenant_id, ?, 'status_transition', sequence_no, ?
+             FROM forum_domain_events
+             WHERE tenant_id = ? AND aggregate_type = ? AND aggregate_id = ?
+               AND event_type = ?
+               AND json_extract(payload, '$.new_status') = ?
+             ORDER BY sequence_no DESC LIMIT 1",
+            [snapshot_id.into(), public_status.into(), tenant.into(), kind.into(),
+             target.into(), format!("forum.{kind}.status_changed").into(), public_status.into()],
+        )).await;
+        assert!(forged.is_err(), "removed {kind} locale accepted manually inserted proof");
     }
 }

@@ -20,7 +20,7 @@ pub struct ForumModule;
 #[async_trait]
 impl RusToKModule for ForumModule {
     fn slug(&self) -> &'static str {
-        "forum"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -151,14 +151,7 @@ impl MigrationSource for ForumModule {
     }
 
     fn migration_safety_metadata(&self) -> Vec<rustok_core::migrations::MigrationSafetyMetadata> {
-        use rustok_core::migrations::{
-            MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
-        };
-        vec![MigrationSafetyMetadata::new(
-            "m20261203_000048_retire_forum_outbox_reply_guard",
-            MigrationSafetyClass::MaintenanceOnly,
-            MigrationPhaseConstraint::MaintenanceWindow,
-        )]
+        migrations::ForumMigrationSource.migration_safety_metadata()
     }
 }
 

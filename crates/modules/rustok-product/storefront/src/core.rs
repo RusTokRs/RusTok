@@ -209,21 +209,6 @@ pub(crate) fn validate_fetch_request(
     Ok(())
 }
 
-#[cfg(feature = "ssr")]
-pub fn resolve_requested_locale(
-    requested: Option<String>,
-    request_context_locale: Option<&str>,
-    tenant_default_locale: &str,
-) -> String {
-    normalize_optional_ui_text(requested)
-        .or_else(|| {
-            request_context_locale
-                .and_then(|value| normalize_optional_ui_text(Some(value.to_string())))
-        })
-        .or_else(|| normalize_optional_ui_text(Some(tenant_default_locale.to_string())))
-        .unwrap_or_default()
-}
-
 pub fn build_shell_view_model(locale: Option<&str>) -> ShellViewModel {
     ShellViewModel {
         badge: t(locale, "product.badge", "product"),

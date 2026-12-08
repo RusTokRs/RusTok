@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use tracing::{error, info, instrument};
 use uuid::Uuid;
@@ -205,6 +205,26 @@ impl BuildService {
     ) -> anyhow::Result<crate::BuildCandidateReleaseInput> {
         let build = self
             .get_build(build_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Build not found"))?;
+        crate::candidate::release_input(&build)
+    }
+
+    /// Re-read the immutable candidate in the caller's admission transaction.
+    /// PostgreSQL keeps the shared build row lock through commit. SQLite callers
+    /// must already hold their owner's write reservation before this read.
+    pub async fn read_candidate_release_input_in_transaction(
+        transaction: &DatabaseTransaction,
+        build_id: Uuid,
+    ) -> anyhow::Result<crate::BuildCandidateReleaseInput> {
+        let find = BuildEntity::find_by_id(build_id);
+        let find = match transaction.get_database_backend() {
+            DbBackend::Postgres => find.lock_shared(),
+            DbBackend::Sqlite => find,
+            _ => anyhow::bail!("unsupported candidate admission database backend"),
+        };
+        let build = find
+            .one(transaction)
             .await?
             .ok_or_else(|| anyhow::anyhow!("Build not found"))?;
         crate::candidate::release_input(&build)

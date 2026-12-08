@@ -25,6 +25,10 @@
   - `components_for_slot()`, `page_for_route_segment()`: Query methods filtering by enabled tenant modules.
 - `shared::context::canonical_route`: Canonical route resolution and redirect helpers (`ResolvedCanonicalRoute`, `build_module_route`, `build_redirect_location`).
 - `shared::local`: Framework-neutral storefront host catalogs (`locale_strings`, `featured_products`).
+  The EN/RU/FR host catalogs are bundled at build time, separately from tenant content.
+- The SSR header's language links use the enabled locales already admitted by the host, without
+  another owner lookup. Without tenant locale policy context, the header does not advertise
+  additional languages.
 
 ## Invariants & Guarantees
 

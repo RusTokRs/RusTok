@@ -112,6 +112,9 @@ export async function POST(request: Request): Promise<Response> {
   if (hostToken && admission.headers.has('authorization')) {
     admission.headers.set(HOST_AUTHORITY_TOKEN_HEADER, hostToken);
   }
+  // Constructed only after isSameOriginRequest approved the browser request.
+  // Never copy an inbound value for this server-to-server assertion.
+  admission.headers.set('x-rustok-admin-origin-verified', '1');
   let upstream: Response;
   try {
     upstream = await fetch(GRAPHQL_URL, {

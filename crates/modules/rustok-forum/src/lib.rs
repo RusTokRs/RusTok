@@ -22,7 +22,7 @@ pub mod import_resolution;
 pub mod import_tombstone_preparation;
 pub mod import_write_preparation;
 pub mod mentions;
-pub mod migrations;
+pub use rustok_forum_migrations as migrations;
 pub mod moderation_report;
 mod moderation_subject;
 mod moderation_transport;
@@ -76,7 +76,8 @@ pub use dto::{
     CreateReplyInput, CreateTopicCommandInput, CreateTopicInput, DEFAULT_FORUM_READ_LIMIT,
     ForumDomainEventQuery, ForumDomainEventResponse, ForumModuleSettings,
     ForumProjectionOwnerRevisionImpact, ForumProjectionOwnerRevisionResponse,
-    ForumProjectionOwnerTenantHeadResponse, ForumQuoteReferenceInput, ForumQuoteTargetKindInput,
+    ForumProjectionOwnerTenantHeadResponse, ForumQuoteContentQuery, ForumQuoteContentResponse,
+    ForumQuoteReferenceInput, ForumQuoteTargetKindInput,
     ForumRelationQuoteResponse, ForumRelationSnapshotQuery, ForumRelationSnapshotResponse,
     ForumReplyStreamWidgetPreview, ForumSettingsValidationError, ForumSubscriptionPolicyResponse,
     ForumSubscriptionResponse, ForumSubscriptionTargetType, ForumTopicDetailWidgetPreview,
@@ -231,6 +232,7 @@ pub use services::{
     ForumPostingPolicyOwnerFactResponse, ForumPostingPolicyOwnerFactValue, ForumPostingPolicyRules,
     ForumPostingPolicyUnavailableFact, ForumPostingTrustFactPort, ForumPostingWindowCount,
     ForumPostingWindowLimit, ForumPublicDiscoveryService, ForumQuoteCommandService,
+    ForumQuoteContentReadService,
     ForumReadModelService, ForumRelationReadService, ForumReplyAudienceReadService,
     ForumReplyCreateAudienceAuthorization, ForumReplyCreateAudienceAuthorizationService,
     ForumReplyCreatesWindowFactPort, ForumReplyRangeMoveResult, ForumReplyRangeMoveService,

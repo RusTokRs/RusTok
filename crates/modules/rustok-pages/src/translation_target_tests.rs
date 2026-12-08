@@ -143,6 +143,64 @@ fn field_patches(
 }
 
 #[tokio::test]
+async fn applying_a_new_metadata_locale_requires_its_exact_assigned_layout() {
+    use crate::error::PagesError;
+    use crate::services::page::ApplyExactPageMetadataTranslationInput;
+
+    let (database, service) = setup().await;
+    let tenant = Uuid::new_v4();
+    let system = SecurityContext::system();
+    let layouts = crate::PageTemplateService::new(database);
+    layouts
+        .save(tenant, &system, "site", "en", vec![], vec![], None)
+        .await
+        .unwrap();
+    let mut input = source_page_input();
+    input.template = Some("site".into());
+    let page = service
+        .create_with_catalog_layout(tenant, system.clone(), input)
+        .await
+        .unwrap();
+    let apply = || ApplyExactPageMetadataTranslationInput {
+        source_locale: TenantLocale::new("en").unwrap(),
+        target_locale: TenantLocale::new("fr").unwrap(),
+        title: "A propos".into(),
+        slug: "a-propos".into(),
+        meta_title: None,
+        meta_description: None,
+        expected_resource_revision: i64::from(page.version),
+        expected_source_revision: 1,
+        expected_target_revision: None,
+        actor_id: None,
+    };
+    let rejected = service.begin_page_write_transaction().await.unwrap();
+    assert!(matches!(
+        service.apply_exact_metadata_translation_in_tx(&rejected, tenant, page.id, apply()).await,
+        Err(PagesError::Validation(message)) if message.contains("locale `fr`")
+    ));
+    rejected.rollback().await.unwrap();
+
+    layouts
+        .save(tenant, &system, "site", "fr", vec![], vec![], None)
+        .await
+        .unwrap();
+    let accepted = service.begin_page_write_transaction().await.unwrap();
+    let applied = service
+        .apply_exact_metadata_translation_in_tx(&accepted, tenant, page.id, apply())
+        .await
+        .unwrap();
+    accepted.commit().await.unwrap();
+    assert_eq!(applied.target_revision, 1);
+    let translated = service.get(tenant, system, page.id).await.unwrap();
+    assert!(
+        translated
+            .available_locales
+            .iter()
+            .any(|locale| locale == "fr")
+    );
+}
+
+#[tokio::test]
 async fn metadata_update_advances_exact_source_locale_and_owner_cursor() {
     let (_database, service) = setup().await;
     let tenant_id = Uuid::new_v4();

@@ -175,10 +175,13 @@ automatic diagnostic or requires evidence from the owner.
   and current non-public target/parent admission; preserve already-stored exact references when editing. New references also require the canonical
   transaction-local topic audience, including inherited category layers, topic-local policy and
   owner-supplied facts. All mounted quote-writing transports must pass the authenticated context;
-  contextless owner commands cannot satisfy external-fact-only constraints. The historical
-  publication decision remains a separate open boundary.
+  contextless owner commands cannot satisfy external-fact-only constraints. Historical reads
+  require the exact immutable snapshot mapping and Forum-journal publication proof, followed by
+  current target/parent Read and audience rechecks in one database snapshot. GraphQL, REST and
+  Native Server are adapters over that owner; no current-body or locale fallback is allowed.
 - **Evidence:** [revision service](../../crates/modules/rustok-forum/src/services/revision.rs),
   [relation persistence](../../crates/modules/rustok-forum/src/services/mention_relation.rs),
+  [historical quote read owner](../../crates/modules/rustok-forum/src/services/quote_content_read.rs),
   [history regression](../../crates/modules/rustok-forum/tests/quote_revision_read_sqlite.rs).
   Regressions authored, not executed.
 
@@ -4554,3 +4557,74 @@ Detect: `rg -n 'legacy_credential_fence|module_artifact_legacy_cas_credential_fe
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000242](../../crates/modules/rustok-modules/src/migrations/m20261208_000242_legacy_cas_credential_fence.rs).
 SQLite and PostgreSQL regression sources authored, not executed.
+
+### P-LEGACY-CAS-PROVIDER-ENFORCEMENT — explicit deny and separate clients
+
+Category: storage cutover. Dimensions: authorization, identity, evidence.
+Provider-side denial is distinct from SQL fencing. For AWS S3, preserve
+the reviewed bucket policy, require exact predecessor and exclusive
+administration (no conditional policy update), and read back the installed
+policy. Lifecycle can bypass object denies; require no existing lifecycle
+or replication configuration and guard bucket-wide reconfiguration. A
+generation client must not fall back to legacy credentials for target reads,
+writes or GC. Separate handles alone do not prove role/target separation.
+Policy observations are not complete fence or quiescence receipts.
+Owner implementations: [AWS S3 operator tool](../../crates/utils/rustok-storage/scripts/aws-s3-cas-credential-fence.py),
+[CAS composition](../../crates/modules/rustok-modules/src/artifact_cas.rs).
+Offline regressions authored, unrun; no live provider evidence.
+
+
+### P-STORAGE-CREDENTIAL-ISSUANCE-REPLAY — unresolved reservation is not retry authority
+
+Category: maintenance cutover. Dimensions: identity, concurrency, external effects.
+A durable reservation is not a provider dispatch permit. Keep each issuance
+identity permanent, admit only a current non-retired generation principal
+after the attested database drain, and block new reservations while a prior
+one remains unresolved. Retirement must not erase uncertain effects.
+Independent settlement must cover the exact request, closed dispatch path
+and ineffective credentials. A lost response must not trigger reissuance.
+SQLite implicit rowid REPLACE must not erase principal history.
+Owner implementation: [issuance journal](../../crates/modules/rustok-modules/src/storage_cutover/credential_issuance.rs),
+[migration 000302](../../crates/modules/rustok-modules/src/migrations/m20261208_000302_storage_credential_issuance.rs).
+SQLite regression source authored, not executed; provider dispatch unimplemented.
+
+
+### P-STORAGE-CREDENTIAL-DISPATCH-RETURN — one-shot external call and separate local response admission
+
+Category: maintenance cutover. Dimensions: concurrency, external effects, recovery.
+A reservation alone cannot authorize a provider call. Commit a one-shot
+dispatch marker after rechecking exact request and principal, then call a
+trusted adapter outside SQL locks. Recheck retirement and settlement under
+the cutover fence before admitting a response. Persist only redacted return
+observations; discard a denied response and never turn a timeout, cancelled
+future or success into no-live-credential evidence. Already admitted requests
+require provider-side fencing even if the local response is discarded.
+Owner: [maintenance broker](../../crates/modules/rustok-modules/src/storage_cutover/credential_broker.rs),
+[migration 000303](../../crates/modules/rustok-modules/src/migrations/m20261208_000303_storage_credential_dispatch.rs).
+SQLite regression sources authored, unrun; concrete provider adapter pending.
+
+
+### P-STORAGE-STS-IMMUTABLE-SESSION — exact issuer and returned role identity
+
+Category: maintenance cutover. Dimensions: identity, external effects, authorization.
+The role ARN can be reused after deletion. Bind the immutable role ID and
+issuer ID, exact reviewed request and session policy including the S3 resource
+owner account (a bucket name alone is not sufficient); verify GetCallerIdentity,
+GetRole and the returned assumed-role ID/session ARN. Recheck role drift after
+the call, prohibit automatic retries and do not admit an unexpected or expired
+response. Treat failed readback as an unresolved issuance. Local readback does
+not enforce exclusive role assumption or prove effective permissions.
+Owner: [AWS STS adapter](../../crates/modules/rustok-modules/src/storage_cutover/aws_sts.rs).
+Offline regressions authored, unrun; no live AWS evidence.
+
+
+### P-NATIVE-MANIFEST-CANDIDATE-ATOMICITY — reject without mutating caller state
+
+Category: module lifecycle. Dimensions: dependency, composition, error handling.
+A native install, uninstall or version-pin operation must not mutate the caller's
+manifest before validating the complete candidate. Clone, apply, validate, and
+replace only on success; preserve membership, default-enabled intent and pins
+on every error. Owner-side build/deployment admission remains separate.
+Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
+[Forum regression](../../apps/server/src/modules/manifest/tests.rs).
+Regression source authored, not executed.

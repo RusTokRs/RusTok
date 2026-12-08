@@ -16130,6 +16130,7 @@ dependencies = [
  "rustok-content",
  "rustok-core",
  "rustok-events",
+ "rustok-forum-migrations",
  "rustok-media",
  "rustok-moderation",
  "rustok-notifications",
@@ -16182,6 +16183,22 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-forum-migrations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "flex",
+ "rustok-api",
+ "rustok-core",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde",
+ "tokio",
  "tracing",
  "uuid",
 ]
@@ -17065,7 +17082,7 @@ dependencies = [
  "rustok-content",
  "rustok-core",
  "rustok-customer",
- "rustok-forum",
+ "rustok-forum-migrations",
  "rustok-fulfillment",
  "rustok-iggy",
  "rustok-iggy-connector",
@@ -17229,6 +17246,7 @@ dependencies = [
  "pubgrub",
  "reqwest 0.13.5",
  "rustok-api",
+ "rustok-build",
  "rustok-build-source",
  "rustok-core",
  "rustok-events",
@@ -17247,6 +17265,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -19168,6 +19187,7 @@ dependencies = [
  "rustok-tenant",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
  "sea-orm",
  "serde",
  "serde_json",
