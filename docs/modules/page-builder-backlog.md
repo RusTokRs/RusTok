@@ -585,8 +585,11 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
    deletion checks are outside this guarantee; layout revisions are not pinned.
    Creators without `pages:manage` are offered only `default`, since non-default
    builder composition is manage-only; page-scoped composition authorization for
-   editors of existing non-default pages remains open. Content/thumbnail editing
-   and full layout reference integrity remain open. Source changes add CAS-protected starter save/delete
+   editors of existing non-default pages remains open. Direct starter content editing now opens the observed tenant starter in the
+   interactive Fly workspace, linked from both admin catalogs. It is an
+   explicit body-only save with revision checking, no temporary Page and
+   no changes to shared definitions. Native/no-JavaScript starter editing,
+   thumbnail editing and full layout reference integrity remain open. Source changes add CAS-protected starter save/delete
    and reject uncloneable saves. Instantiation uses the page locale and does not import
    embedded shared-symbol catalogs: linked starters require `pages:manage`, validate
    against current exact-locale symbols and carry their CAS token. The UI integration,

@@ -89,7 +89,7 @@ export default function PagesPage({
       {catalogResult.status === 'ready' ? (
         <PageActions opts={opts} onChanged={reload} locale={locale} starters={starters} starterError={starterError} layoutKeys={layoutKeys} layoutError={layoutError} />
       ) : null}
-      {canManageStarters ? <StarterCatalogManager opts={opts} onChanged={reload} starters={starters} error={starterError} /> : null}
+      {canManageStarters ? <StarterCatalogManager opts={opts} builderBaseUrl={builderBaseUrl} onChanged={reload} starters={starters} error={starterError} /> : null}
       <label className='my-3 flex items-center gap-2'>
         <input
           type='checkbox'

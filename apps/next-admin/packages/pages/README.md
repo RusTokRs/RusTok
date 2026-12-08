@@ -13,7 +13,9 @@ deletion at the observed revision. Built-ins remain read-only; metadata updates
 preserve document and thumbnail. **Replace starter content** on the source
 page uses its exact-locale saved working body and updates only the selected
 tenant starter at its observed revision. No existing page or shared symbol is
-changed; there is no dedicated visual starter editor here. The create
+changed. **Edit in Fly** opens the selected tenant starter revision in
+the configured interactive Rust admin, in a new tab; Next does not
+implement a parallel editor. The create
 form offers exact-locale layout keys and shows whether the starter's suggested key
 is available, without applying it automatically. Catalog errors stop creation; a
 preflight rechecks the choice; the create mutation also requests server-side checked

@@ -1483,6 +1483,7 @@ pages-starter-replaceEmpty = Нет своих стартовых шаблоно
 pages-starter-replaceReload = Обновить список шаблонов
 pages-starter-replaced = Содержимое шаблона заменено из версии
 pages-starter-replaceCheck = Перед повтором обновите каталог и проверьте результат: ответ мог не подтвердить сохранение.
+pages-starter-visualEdit = Редактировать в Fly
 
 pages-starter-manageTitle = Управление каталогом шаблонов
 pages-starter-manageHint = Изменять можно только шаблоны организации. Документ и миниатюра сохраняются; рекомендуемый макет автоматически не применяется.

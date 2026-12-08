@@ -23,8 +23,16 @@ shared definitions are unchanged. In the interactive page workspace,
 **Replace starter content** copies the exact-locale saved body into the
 selected tenant starter at its observed revision. It never writes to the
 source or existing pages and preserves the starter's metadata, thumbnail
-and suggested layout. The catalog does not have a dedicated visual
-starter editor.
+and suggested layout. **Edit in Fly** opens a tenant starter at the
+observed revision in a separate workspace of the interactive (hydrate/CSR)
+admin. Editors can use Fly's layers, components and styles while viewing the
+active page of the blueprint in a sandboxed preview with no external media.
+The selected language is only used to read and validate shared sections;
+the starter itself is not locale-scoped. The preview does not load a layout.
+A document save changes neither catalog metadata, shared definitions, nor pages.
+Conflicting or uncertain saves keep the draft in the open workspace; there
+is no draft persistence after the tab closes. No-JavaScript admin builds do
+not provide this visual editor.
 
 > **For contributors and AI agents — choose the relevant guide before modifying this package:**
 > [Architecture](../../../../docs/UI/module-package-architecture.md) |

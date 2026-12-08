@@ -148,6 +148,21 @@ No page or shared symbol is written or republished. Both interactive admin
 surfaces offer this action on the source page, separately from creating a
 new starter and editing catalog metadata.
 
+`pageStarterEditorDocument(key, expectedRevision, locale[, tenantId])` opens the
+observed tenant body for a Pages manager. Existing page-shaped blueprints
+open as Fly `StarterPreset` without allocating a page or remapping its nodes.
+The editor replaces any embedded symbol definitions with the selected
+locale's current definitions for linked previews. Missing references can
+be removed using the layer tree even when preview cannot render.
+
+`savePageStarterDocument(input[, tenantId])` requires the same management
+scope and a non-null observed revision. It validates the editable Fly
+blueprint (including linked definitions in the chosen locale), discards
+embedded symbol definitions and writes only the starter body at that
+revision. It returns a fresh revision or a conflict; it never creates
+a starter, saves shared definitions, or changes an existing page. Neither
+operation grants arbitrary template access to a page editor.
+
 ## Current menu contract
 
 - Base `menus` and `menu_items` rows contain only language-neutral identity,

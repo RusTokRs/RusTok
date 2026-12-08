@@ -1252,6 +1252,8 @@ export type AppMessageKey =
   | 'pages.starter.unavailable'
   | 'pages-starter-updated'
   | 'pages.starter.updated'
+  | 'pages-starter-visualEdit'
+  | 'pages.starter.visualEdit'
   | 'product-attributeLifecycle-active'
   | 'product.attributeLifecycle.active'
   | 'product-attributeLifecycle-archive'
@@ -4224,6 +4226,8 @@ export interface AppMessageArgs {
   'pages.starter.unavailable'?: Record<string, never>;
   'pages-starter-updated'?: Record<string, never>;
   'pages.starter.updated'?: Record<string, never>;
+  'pages-starter-visualEdit'?: Record<string, never>;
+  'pages.starter.visualEdit'?: Record<string, never>;
   'product-attributeLifecycle-active'?: Record<string, never>;
   'product.attributeLifecycle.active'?: Record<string, never>;
   'product-attributeLifecycle-archive'?: Record<string, never>;
@@ -7197,6 +7201,8 @@ export interface AppMessages {
   'pages.starter.unavailable': Record<string, never>;
   'pages-starter-updated': Record<string, never>;
   'pages.starter.updated': Record<string, never>;
+  'pages-starter-visualEdit': Record<string, never>;
+  'pages.starter.visualEdit': Record<string, never>;
   'product-attributeLifecycle-active': Record<string, never>;
   'product.attributeLifecycle.active': Record<string, never>;
   'product-attributeLifecycle-archive': Record<string, never>;

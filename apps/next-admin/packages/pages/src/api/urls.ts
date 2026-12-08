@@ -24,6 +24,13 @@ export function builderUrlForPage(
   return `${base}/modules/pages?${query.toString()}`;
 }
 
+/** Opens the one Fly editor owner in a separate tab, at an observed tenant revision. */
+export function builderUrlForStarter(builderBaseUrl: string, key: string, revision: string): string {
+  const base = builderBaseUrl.replace(/\/+$/, '');
+  const query = new URLSearchParams({ pages_starter_key: key, pages_starter_revision: revision });
+  return `${base}/modules/pages?${query.toString()}`;
+}
+
 /**
  * Storefront URL of a published page.
  *

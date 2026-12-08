@@ -1493,6 +1493,7 @@ pages-starter-replaceEmpty = No tenant starters to replace.
 pages-starter-replaceReload = Reload starters
 pages-starter-replaced = Starter content replaced from
 pages-starter-replaceCheck = Check the catalog before retrying. The response may not confirm whether the replacement was saved.
+pages-starter-visualEdit = Edit in Fly
 
 pages-starter-manageTitle = Manage starter catalog
 pages-starter-manageHint = Only tenant starters can be changed. The document and thumbnail are preserved; suggested layouts are not applied automatically.

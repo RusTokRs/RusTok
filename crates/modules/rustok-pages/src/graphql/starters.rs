@@ -94,6 +94,14 @@ pub struct SavePageStarterFromPageGqlInput {
 }
 
 #[derive(Clone, Debug, InputObject)]
+pub struct SavePageStarterDocumentGqlInput {
+    pub key: String,
+    pub expected_revision: Uuid,
+    pub locale: String,
+    pub content_json: String,
+}
+
+#[derive(Clone, Debug, InputObject)]
 pub struct ReplacePageStarterFromPageGqlInput {
     pub page_id: Uuid,
     pub locale: String,
@@ -183,6 +191,22 @@ impl PageStarterQuery {
             .map_err(starter_error)
     }
 
+    async fn page_starter_editor_document(
+        &self,
+        ctx: &Context<'_>,
+        key: String,
+        expected_revision: Uuid,
+        locale: String,
+        tenant_id: Option<Uuid>,
+    ) -> Result<String> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .open_editor(tenant_id, &security, &key, expected_revision, &locale)
+            .await
+            .map_err(starter_error)
+    }
+
     async fn page_starter(
         &self,
         ctx: &Context<'_>,
@@ -254,6 +278,32 @@ impl PageStarterMutation {
             .await
             .map_err(starter_error)?;
         Ok(snapshot.into())
+    }
+
+    async fn save_page_starter_document(
+        &self,
+        ctx: &Context<'_>,
+        input: SavePageStarterDocumentGqlInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<Uuid> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        let content = serde_json::from_str(&input.content_json).map_err(|error| {
+            starter_error(PagesError::validation(format!(
+                "Invalid starter JSON: {error}"
+            )))
+        })?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .save_editor_document(
+                tenant_id,
+                &security,
+                &input.key,
+                input.expected_revision,
+                &input.locale,
+                content,
+            )
+            .await
+            .map_err(starter_error)
     }
 
     async fn save_page_starter(

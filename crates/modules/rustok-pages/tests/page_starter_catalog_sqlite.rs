@@ -782,6 +782,118 @@ async fn starter_symbols_use_current_exact_locale_without_disclosing_catalog_to_
 }
 
 #[tokio::test]
+async fn visual_starter_save_preserves_identity_and_metadata_and_checks_locale_and_revision()
+-> TestResult<()> {
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::{SaveSiteSymbolInput, SiteSymbolService};
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let actor = SecurityContext::system();
+    let service = PageStarterService::new(db.clone());
+    let symbols = SiteSymbolService::new(db.clone());
+    let definition = json!({"id": "brand", "components": [
+        {"id": "brand-copy", "type": "text", "content": "Current section"}
+    ]});
+    let symbol = symbols
+        .save(
+            tenant,
+            &actor,
+            SaveSiteSymbolInput {
+                expected_revision: None,
+                symbol_id: "brand".into(),
+                locale: "en".into(),
+                name: None,
+                content: definition.clone(),
+            },
+        )
+        .await?;
+    let starter = service.save(tenant, &actor, SavePageStarterInput {
+        key: "editable".into(), category: "company".into(), name: "Original".into(),
+        description: Some("Keep".into()), thumbnail_url: Some("https://example.com/card.png".into()),
+        default_template_key: Some("layout".into()), expected_revision: None,
+        content: json!({"pages": [{"id": "stable-page", "component": {"id": "root", "type": "wrapper", "components": [
+            {"id": "stable-text", "type": "text", "content": "Original"},
+            {"id": "linked", "type": "symbol", "symbolId": "brand"}
+        ]}}]}),
+    }).await?;
+    let observed = starter.revision.unwrap();
+    let read_only = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_READ],
+    );
+    assert!(matches!(
+        service
+            .open_editor(tenant, &read_only, "editable", observed, "en")
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    assert!(matches!(
+        service
+            .open_editor(tenant, &actor, "blank", observed, "en")
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    let opened = service
+        .open_editor(tenant, &actor, "editable", observed, "en")
+        .await?;
+    let mut edited: serde_json::Value = serde_json::from_str(&opened)?;
+    assert_eq!(edited["flyDocumentKind"], "starter_preset");
+    assert_eq!(edited["pages"][0]["id"], "stable-page");
+    assert_eq!(edited["flySymbols"][0], definition);
+    edited["pages"][0]["component"]["components"][0]["content"] = json!("Edited in Fly");
+    edited["flySymbols"][0]["components"][0]["content"] = json!("Do not install this");
+    let wrong_locale = service
+        .save_editor_document(tenant, &actor, "editable", observed, "ru", edited.clone())
+        .await;
+    assert!(matches!(wrong_locale, Err(PagesError::Validation(_))));
+    let mut layout = edited.clone();
+    layout["pages"][0]["component"]["components"][0]["type"] = json!("page_content_slot");
+    assert!(matches!(
+        service
+            .save_editor_document(tenant, &actor, "editable", observed, "en", layout)
+            .await,
+        Err(PagesError::Validation(_))
+    ));
+    let revision = service
+        .save_editor_document(tenant, &actor, "editable", observed, "en", edited.clone())
+        .await?;
+    assert_ne!(observed, revision);
+    assert!(matches!(
+        service
+            .save_editor_document(tenant, &actor, "editable", observed, "en", edited)
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    let saved = service.get(tenant, &actor, "editable").await?.unwrap();
+    assert_eq!(saved.name, starter.name);
+    assert_eq!(saved.category, starter.category);
+    assert_eq!(saved.description, starter.description);
+    assert_eq!(saved.thumbnail_url, starter.thumbnail_url);
+    assert_eq!(saved.default_template_key, starter.default_template_key);
+    assert_eq!(saved.id, starter.id);
+    assert_eq!(
+        saved.content["pages"][0]["component"]["components"][0]["id"],
+        "stable-text"
+    );
+    assert_eq!(
+        saved.content["pages"][0]["component"]["components"][0]["content"],
+        "Edited in Fly"
+    );
+    assert!(saved.content.get("flySymbols").is_none());
+    assert_eq!(
+        symbols
+            .get(tenant, &actor, "brand", "en")
+            .await?
+            .unwrap()
+            .revision,
+        symbol.revision
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn unlinked_starter_does_not_install_its_embedded_symbol_catalog() -> TestResult<()> {
     let tenant = Uuid::new_v4();
     let service = PageStarterService::new(setup_db(tenant).await?);

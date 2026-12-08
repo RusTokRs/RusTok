@@ -113,6 +113,16 @@ pages-starter-replaceEmpty = No tenant starters to replace.
 pages-starter-replaceReload = Reload starters
 pages-starter-replaced = Starter content replaced from
 pages-starter-replaceCheck = Check the catalog before retrying. The response may not confirm whether the replacement was saved.
+pages-starter-visualEdit = Edit in Fly
+pages-starter-visualTitle = Edit starter content
+pages-starter-visualHelp = Edit the template itself. The preview uses shared sections for the selected language and does not load external media. Existing pages are not changed.
+pages-starter-visualLocale = Language for shared sections
+pages-starter-visualOpen = Open editor
+pages-starter-visualSave = Save starter content
+pages-starter-visualSaved = Starter content saved
+pages-starter-visualFailed = Save not confirmed. Your edits are still open. Check the catalog in another tab before reloading.
+pages-starter-visualInvalidLocale = Enter a valid language code.
+pages-starter-visualRequiresClient = This workspace needs the interactive Fly client.
 
 pages-starter-manageTitle = Manage starter catalog
 pages-starter-manageHint = Only tenant starters can be changed. The document and thumbnail are preserved; suggested layouts are not applied automatically.
