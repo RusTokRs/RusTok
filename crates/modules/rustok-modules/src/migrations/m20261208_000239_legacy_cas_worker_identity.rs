@@ -158,6 +158,8 @@ mod tests {
              VALUES ('{historical}','put','{digest}','{key}',0,'2026-12-08T00:00:00.000+00:00')",
         )).await.unwrap();
         Migration.up(&manager).await.unwrap();
+        crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration
+            .up(&manager).await.unwrap();
 
         let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
             "SELECT worker_instance_id,returned_at FROM module_artifact_legacy_cas_effects"))

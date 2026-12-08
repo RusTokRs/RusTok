@@ -1928,6 +1928,11 @@ backend preflight.
   Migration 000239 binds every new owner-composed published-key effect to a
   permanent worker-instance UUID and pinned admission epoch. Shared clones
   cannot renew an old epoch, and historical unattributed evidence is retained.
+  Migration 000240 adds separate permanent reconciliation receipts with
+  exact effect/drain identity, attestor UUID and unique external evidence
+  UUID/digest. Original terminal return and reconciliation are exclusive;
+  exact replay is durable. Trusted offline proof acquisition/verification
+  is not implemented by the receipt, and no production verifier is wired.
   This is not a provider quiescence or fleet-shutdown certificate: rollout,
   complete worker shutdown/credential fences, reconciliation of unresolved effects, inventory
   and activation remain open. Staging/generation keys and unbound clients

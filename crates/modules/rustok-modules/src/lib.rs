@@ -268,7 +268,9 @@ pub use artifact_capability_router::{
     lock_granted_artifact_capability_on, resolve_granted_artifact_capability,
 };
 pub use artifact_cas::StorageArtifactBlobStore;
-pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus};
+pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
+    LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation, LegacyCasReconciliationDisposition,
+    LegacyCasReconciliationReceipt};
 pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,

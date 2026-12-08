@@ -235,6 +235,12 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   pinned legacy epoch. Drain rejects fresh registrations and stale effects;
   only the original composition can settle its exact admitted permit. Older
   receipts remain unattributed and unresolved ones still block drain.
+  Migration 000240 adds immutable effect-specific maintenance reconciliation
+  receipts bound to the exact drain and worker/epoch identity, with unique
+  evidence UUID/digest and attestor UUID. Exact replay is supported; terminal
+  return and reconciliation are mutually exclusive. No fabricated provider
+  outcome is recorded. The trusted caller must independently verify and retain
+  external evidence; no production verifier or transport is wired.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

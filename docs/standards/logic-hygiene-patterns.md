@@ -4507,3 +4507,17 @@ Detect: `rg -n 'worker_instance_id|legacy_worker_identity|admit_legacy_effect' c
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000239](../../crates/modules/rustok-modules/src/migrations/m20261208_000239_legacy_cas_worker_identity.rs).
 SQLite and PostgreSQL regression sources authored, not executed.
+
+### P-LEGACY-CAS-RECONCILIATION — exclusive evidence paths
+
+Category: maintenance cutover. Dimensions: identity, concurrency, evidence.
+An unresolved dispatch must not be rewritten into an observed terminal
+response. A separate immutable receipt binds external maintenance evidence
+to the exact attempt and drain; serialize reconciliation and terminal return
+on the effect row with cutover-first lock order. Reject reused evidence,
+conflicting replay and fabricated historical attribution. A receipt records
+a trusted attestation, not automatic provider or process verification.
+Detect: `rg -n 'reconcile_legacy_effect|module_artifact_legacy_cas_reconciliations' crates/modules/rustok-modules`.
+Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
+[migration 000240](../../crates/modules/rustok-modules/src/migrations/m20261208_000240_legacy_cas_reconciliation.rs).
+SQLite and PostgreSQL regression sources authored, not executed.

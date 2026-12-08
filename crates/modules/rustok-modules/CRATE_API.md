@@ -73,6 +73,14 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   effects without a matching registered current epoch. The originating
   composition can settle its exact admitted permit during drain; a different
   composition cannot. Historical unattributed receipts remain evidence.
+  Trusted maintenance can inspect an exact identity with
+  `legacy_effect_identity`, enumerate unresolved effects using
+  `unresolved_legacy_effects_after` (exclusive UUID cursor, 1..=1000),
+  and record `reconcile_legacy_effect` with the exact identity, drain UUID,
+  attestor UUID and unique evidence UUID/SHA-256. The caller must prove
+  no future dispatch/provider effect is possible and retain the evidence
+  externally. Exact replay returns the original receipt; the API does not
+  authenticate external evidence or expose a production transport.
   Terminal responses settle exact attempt evidence; unresolved attempts
   block drain confirmation. Staging remains a separate namespace.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent

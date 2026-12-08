@@ -147,8 +147,14 @@ and pinned legacy revision; owner clones share the lazy registration, and
 new registrations/effects fail closed once the epoch advances. Historical
 unattributed effects remain intact. This is not full process registration or
 shutdown evidence; staging/generation and external clients remain outside.
+Migration 000240 implements the trusted offline reconciliation receipt and
+bounded unresolved-effect inventory. Exact effect and drain identity,
+unique evidence UUID/digest, exclusive settlement and immutable replay
+are enforced. External proof acquisition, authentication and retention
+remain the responsibility of the trusted maintenance authority; no
+production verifier/caller is wired.
 The remaining cutover must establish complete worker shutdown evidence
-and provider/credential fencing, reconcile unresolved effects and outstanding
+and provider/credential fencing, externally verify unresolved effects and settle outstanding
 claims without timeout takeover, freeze and
 re-verify complete retained/referenced bytes and copy evidence, switch
 production readers/writers/claims/GC under durable monotonic authority, and

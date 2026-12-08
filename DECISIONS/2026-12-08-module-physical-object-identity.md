@@ -208,6 +208,32 @@ receipts continue to block drain and cannot be relabeled. Registration is
 lazy and identifies owner compositions, not a complete process/fleet census
 or credential; worker shutdown and external quiescence remain separate gates.
 
+Migration 000240 introduces an immutable, per-effect reconciliation receipt
+during the exact drain. The trusted maintenance authority must independently
+establish that the original dispatch cannot start or produce any further
+external effects, including delayed provider retries. It attests either
+never dispatched or terminal with no further effects, retaining an external
+effect-specific evidence package identified by a unique UUID and SHA-256,
+and supplies its attestor UUID. The owner checks the exact immutable effect
+tuple (including nullable historical worker attribution and epoch), drain
+and evidence identity. It serializes with the original terminal return:
+cutover row first, then effect row; only one settlement path can win.
+Exact replay returns the original receipt, including after database-drained;
+changed evidence, reuse for another effect, and deletion are rejected.
+Reconciliation never fabricates a worker response or changes returned_at.
+The unresolved set excludes separately reconciled effects; ordinary SQL
+reservations and claims still need independent settlement. Inventory uses a
+bounded live UUID keyset query.
+
+This is an offline trusted-attestation contract, not an automated provider
+verifier, authenticated external attestation transport, or proof of fleet
+shutdown. The caller must retain and authenticate the package out of band;
+the UUID and digest alone do not prove quiescence. No TTL, HEAD, successful
+retry or arbitrary worker assertion is sufficient. Historical unattributed
+effects require proof covering all possible original dispatchers. No
+production caller, credential fencing or FROZEN transition is introduced.
+SQLite and PostgreSQL regression sources are authored, not executed.
+
 ## Context and projections
 
 Private allocations use tenant/owner/namespace context and PostgreSQL tenant

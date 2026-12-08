@@ -79,7 +79,7 @@ const DRAINED_PREDICATE: &str =
      AND NOT EXISTS (SELECT 1 FROM module_artifact_blob_gc_candidates WHERE state='deleting')
      AND NOT EXISTS (SELECT 1 FROM module_artifact_node_reconciliation_assignments
                      WHERE active_claim_id IS NOT NULL)
-     AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_effects WHERE returned_at IS NULL)";
+     AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_effects WHERE returned_at IS NULL AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_reconciliations r WHERE r.effect_id=module_artifact_legacy_cas_effects.effect_id))";
 
 async fn ensure_complete_visibility(
     db: &DatabaseTransaction,
@@ -94,6 +94,7 @@ async fn ensure_complete_visibility(
                  OR row_security_active('module_artifact_node_reconciliation_assignments'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_effects'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_workers'::regclass)
+                 OR row_security_active('module_artifact_legacy_cas_reconciliations'::regclass)
                  AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
@@ -115,7 +116,7 @@ async fn read_status(
           (SELECT COUNT(*) FROM module_artifact_node_reconciliation_assignments
            WHERE active_claim_id IS NOT NULL) AS active_node_claims,
           (SELECT COUNT(*) FROM module_artifact_legacy_cas_effects
-           WHERE returned_at IS NULL) AS unresolved_legacy_effects
+           WHERE returned_at IS NULL AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_reconciliations r WHERE r.effect_id=module_artifact_legacy_cas_effects.effect_id)) AS unresolved_legacy_effects
          FROM module_artifact_storage_cutover WHERE state_id='current'",
     )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
     let phase: String = row.try_get("", "phase").map_err(store_error)?;
@@ -255,8 +256,8 @@ impl ArtifactStorageCutoverService {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum LegacyCasEffectKind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyCasEffectKind {
     Put,
     Delete,
 }
@@ -396,5 +397,212 @@ impl ArtifactStorageCutoverService {
             return Err(store_error("legacy CAS effect settlement identity changed"));
         }
         transaction.commit().await.map_err(store_error)
+    }
+}
+
+
+/// Immutable identity of a registered published-key attempt. Historical
+/// attempts have no worker UUID; absence is evidence, not a wildcard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCasEffectIdentity {
+    pub effect_id: Uuid,
+    pub kind: LegacyCasEffectKind,
+    pub digest: String,
+    pub storage_key: String,
+    pub worker_instance_id: Option<Uuid>,
+    pub admission_revision: u64,
+    pub started_at: DateTime<Utc>,
+}
+
+/// A trusted maintenance authority's assertion about the exact attempt.
+/// Neither a timeout nor a HEAD/read/retry can establish these facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyCasReconciliationDisposition {
+    NeverDispatched,
+    TerminalNoFurtherEffects,
+}
+
+impl LegacyCasReconciliationDisposition {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::NeverDispatched => "never_dispatched",
+            Self::TerminalNoFurtherEffects => "terminal_no_further_effects",
+        }
+    }
+}
+
+/// The trusted offline authority must retain the evidence package, identified
+/// by its UUID and SHA-256, covering this exact attempt, drain, inability to
+/// dispatch in the future, and absence of pending provider-side effects.
+/// This command records an attestation; it does not authenticate the package,
+/// stop a worker, revoke credentials, or query the provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCasReconciliation {
+    pub effect: LegacyCasEffectIdentity,
+    pub drain_id: Uuid,
+    pub evidence_id: Uuid,
+    pub evidence_digest: String,
+    pub attestor_id: Uuid,
+    pub disposition: LegacyCasReconciliationDisposition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCasReconciliationReceipt {
+    pub attestation: LegacyCasReconciliation,
+    pub recorded_at: DateTime<Utc>,
+}
+
+async fn load_effect_identity(
+    db: &DatabaseTransaction,
+    backend: SupportedBackend,
+    effect_id: Uuid,
+    lock: bool,
+) -> Result<Option<(LegacyCasEffectIdentity, bool)>, ModuleInstallationError> {
+    let suffix = if lock && backend == SupportedBackend::Postgres { " FOR UPDATE NOWAIT" } else { "" };
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT effect_id,kind,digest,storage_key,worker_instance_id,admission_revision,started_at,
+                 returned_at IS NOT NULL AS returned FROM module_artifact_legacy_cas_effects
+                 WHERE effect_id={}{suffix}", backend.placeholder(1)),
+        vec![backend.uuid_value(effect_id)],
+    )).await.map_err(store_error)?;
+    row.map(|row| {
+        let returned = row.try_get("", "returned").map_err(store_error)?;
+        Ok((decode_effect_identity(backend, &row)?, returned))
+    }).transpose()
+}
+
+fn decode_effect_identity(
+    backend: SupportedBackend,
+    row: &sea_orm::QueryResult,
+) -> Result<LegacyCasEffectIdentity, ModuleInstallationError> {
+    let kind: String = row.try_get("", "kind").map_err(store_error)?;
+    let kind = match kind.as_str() {
+        "put" => LegacyCasEffectKind::Put,
+        "delete" => LegacyCasEffectKind::Delete,
+        _ => return Err(store_error("invalid legacy CAS effect kind")),
+    };
+    let revision: i64 = row.try_get("", "admission_revision").map_err(store_error)?;
+    Ok(LegacyCasEffectIdentity {
+        effect_id: backend.uuid_from_row(row, "effect_id").map_err(store_error)?,
+        kind,
+        digest: row.try_get("", "digest").map_err(store_error)?,
+        storage_key: row.try_get("", "storage_key").map_err(store_error)?,
+        worker_instance_id: backend.optional_uuid_from_row(row, "worker_instance_id").map_err(store_error)?,
+        admission_revision: u64::try_from(revision).map_err(store_error)?,
+        started_at: backend.datetime_from_row(row, "started_at").map_err(store_error)?,
+    })
+}
+
+impl ArtifactStorageCutoverService {
+    /// Trusted maintenance lookup; no tenant or browser transport.
+    pub async fn legacy_effect_identity(&self, effect_id: Uuid) -> Result<Option<LegacyCasEffectIdentity>, ModuleInstallationError> {
+        let (transaction, backend) = self.transaction().await?;
+        let identity = load_effect_identity(&transaction, backend, effect_id, false).await?.map(|(identity, _)| identity);
+        transaction.commit().await.map_err(store_error)?;
+        Ok(identity)
+    }
+
+    /// Bounded live keyset inventory for trusted maintenance; repeat from the
+    /// start if new legacy admissions are still possible. No status is changed.
+    pub async fn unresolved_legacy_effects_after(
+        &self,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<Vec<LegacyCasEffectIdentity>, ModuleInstallationError> {
+        if limit == 0 || limit > 1000 {
+            return Err(conflict("legacy CAS reconciliation page limit must be 1..=1000"));
+        }
+        let (transaction, backend) = self.transaction().await?;
+        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT effect_id,kind,digest,storage_key,worker_instance_id,admission_revision,started_at
+                     FROM module_artifact_legacy_cas_effects
+                     WHERE returned_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_reconciliations r
+                         WHERE r.effect_id=module_artifact_legacy_cas_effects.effect_id)
+                     AND effect_id>{} ORDER BY effect_id LIMIT {}",
+                     backend.placeholder(1), backend.placeholder(2)),
+            vec![backend.uuid_value(after.unwrap_or_else(Uuid::nil)), i64::from(limit).into()],
+        )).await.map_err(store_error)?;
+        let identities = rows.iter().map(|row| decode_effect_identity(backend, row))
+            .collect::<Result<Vec<_>, _>>()?;
+        transaction.commit().await.map_err(store_error)?;
+        Ok(identities)
+    }
+
+    /// Record one explicit, externally established reconciliation during the
+    /// exact drain. The caller is the trusted maintenance authority, NOT a
+    /// worker or arbitrary tenant. The authority must independently prove that
+    /// the original dispatch cannot start or produce any further effect.
+    /// A replay of the exact evidence returns the original receipt.
+    pub async fn reconcile_legacy_effect(
+        &self,
+        attestation: LegacyCasReconciliation,
+    ) -> Result<LegacyCasReconciliationReceipt, ModuleInstallationError> {
+        if attestation.effect.effect_id.is_nil() || attestation.drain_id.is_nil()
+            || attestation.evidence_id.is_nil() || attestation.attestor_id.is_nil()
+            || !crate::installation::valid_digest(&attestation.evidence_digest)
+        {
+            return Err(conflict("invalid legacy CAS reconciliation evidence identity"));
+        }
+        let (transaction, backend) = self.transaction().await?;
+        // Canonical lock order: cutover row, then the original effect row.
+        // On SQLite a stale snapshot cannot upgrade to a successful write.
+        let suffix = if backend == SupportedBackend::Postgres { " FOR SHARE NOWAIT" } else { "" };
+        let authority = transaction.query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover WHERE state_id='current'{suffix}"),
+        )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
+        let (identity, returned) = load_effect_identity(&transaction, backend, attestation.effect.effect_id, true)
+            .await?.ok_or_else(|| conflict("legacy CAS effect does not exist"))?;
+        if identity != attestation.effect || returned {
+            return Err(conflict("legacy CAS reconciliation requires the exact unreturned effect"));
+        }
+        let existing = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT drain_id,evidence_id,evidence_digest,attestor_id,disposition,recorded_at
+                     FROM module_artifact_legacy_cas_reconciliations WHERE effect_id={}", backend.placeholder(1)),
+            vec![backend.uuid_value(identity.effect_id)],
+        )).await.map_err(store_error)?;
+        let recorded_at = if let Some(row) = existing {
+            if backend.uuid_from_row(&row, "drain_id").map_err(store_error)? != attestation.drain_id
+                || backend.uuid_from_row(&row, "evidence_id").map_err(store_error)? != attestation.evidence_id
+                || row.try_get::<String>("", "evidence_digest").map_err(store_error)? != attestation.evidence_digest
+                || backend.uuid_from_row(&row, "attestor_id").map_err(store_error)? != attestation.attestor_id
+                || row.try_get::<String>("", "disposition").map_err(store_error)? != attestation.disposition.as_str()
+            {
+                return Err(conflict("legacy CAS reconciliation evidence conflicts with permanent receipt"));
+            }
+            backend.datetime_from_row(&row, "recorded_at").map_err(store_error)?
+        } else {
+            if authority.try_get::<String>("", "phase").map_err(store_error)? != "draining"
+                || authority.try_get::<i64>("", "revision").map_err(store_error)? != 1
+                || backend.optional_uuid_from_row(&authority, "drain_id").map_err(store_error)? != Some(attestation.drain_id)
+            {
+                return Err(conflict("legacy CAS reconciliation requires the current drain"));
+            }
+            let recorded_at = self.infrastructure.now();
+            let revision = i64::try_from(identity.admission_revision).map_err(store_error)?;
+            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("INSERT INTO module_artifact_legacy_cas_reconciliations
+                         (effect_id,worker_instance_id,admission_revision,drain_id,evidence_id,evidence_digest,attestor_id,disposition,recorded_at)
+                         VALUES ({},{},{},{},{},{},{},{},{})",
+                         backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                         backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
+                         backend.placeholder(7), backend.placeholder(8), backend.placeholder(9)),
+                vec![backend.uuid_value(identity.effect_id), backend.optional_uuid_value(identity.worker_instance_id),
+                     revision.into(), backend.uuid_value(attestation.drain_id), backend.uuid_value(attestation.evidence_id),
+                     attestation.evidence_digest.clone().into(), backend.uuid_value(attestation.attestor_id),
+                     attestation.disposition.as_str().into(), backend.datetime_value(recorded_at)],
+            )).await.map_err(store_error)?;
+            if inserted.rows_affected() != 1 {
+                return Err(store_error("legacy CAS reconciliation was not recorded"));
+            }
+            recorded_at
+        };
+        transaction.commit().await.map_err(store_error)?;
+        Ok(LegacyCasReconciliationReceipt { attestation, recorded_at })
     }
 }
