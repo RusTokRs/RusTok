@@ -229,3 +229,7 @@ pages-nativeLayout-saveUnconfirmed = Не удалось подтвердить 
 pages-nativeLayout-reopen = Открыть сохранённый макет
 pages-nativeLayout-save = Сохранить макет
 pages-nativeLayout-help = Добавляйте, удаляйте и перемещайте секции. До сохранения макет не меняется, а опубликованные страницы не обновляются автоматически.
+pages-nativeLayout-new = Новый макет
+pages-nativeLayout-create = Создать макет
+pages-nativeLayout-invalidKey = Используйте от 1 до 64 латинских букв, цифр, дефисов или подчёркиваний. Ключ сохраняется строчными буквами; default зарезервирован.
+pages-nativeLayout-keyTaken = Макет с таким ключом уже есть на выбранном языке. Укажите другой ключ: выбранные секции остались в черновике.

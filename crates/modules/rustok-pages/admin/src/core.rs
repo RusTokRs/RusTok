@@ -577,11 +577,14 @@ mod tests {
     }
 }
 
+pub(crate) const MAX_CREATE_TEMPLATE_KEY_LENGTH: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TemplateValidationError {
     EmptyKey,
     InvalidCharacters,
     KeyTooLong,
+    ReservedKey,
 }
 
 pub fn validate_template_key(key: &str) -> Result<String, TemplateValidationError> {
@@ -589,7 +592,7 @@ pub fn validate_template_key(key: &str) -> Result<String, TemplateValidationErro
     if trimmed.is_empty() {
         return Err(TemplateValidationError::EmptyKey);
     }
-    if trimmed.len() > 64 {
+    if trimmed.len() > MAX_CREATE_TEMPLATE_KEY_LENGTH {
         return Err(TemplateValidationError::KeyTooLong);
     }
     if !trimmed
@@ -597,6 +600,9 @@ pub fn validate_template_key(key: &str) -> Result<String, TemplateValidationErro
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
     {
         return Err(TemplateValidationError::InvalidCharacters);
+    }
+    if trimmed.eq_ignore_ascii_case("default") {
+        return Err(TemplateValidationError::ReservedKey);
     }
     Ok(trimmed.to_ascii_lowercase())
 }

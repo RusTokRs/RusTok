@@ -459,6 +459,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
             Err(error) => feedback.set(Some((true, error))),
         }
     };
+    let template_ui_locale = StoredValue::new(ui_locale.clone());
     let save_template_action = move |event: SubmitEvent| {
         event.prevent_default();
         let scope = template_scope();
@@ -485,6 +486,17 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                     true,
                     "Template key must contain only alphanumeric characters, dashes, and underscores".to_string(),
                 )));
+                    return;
+                }
+                Err(TemplateValidationError::ReservedKey) => {
+                    feedback.set(Some((
+                        true,
+                        t(
+                            template_ui_locale.get_value().as_deref(),
+                            "pages.nativeLayout.invalidKey",
+                            "The default layout key is reserved",
+                        ),
+                    )));
                     return;
                 }
                 Err(TemplateValidationError::KeyTooLong) => {

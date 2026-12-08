@@ -233,3 +233,7 @@ pages-nativeLayout-saveUnconfirmed = The save was not confirmed. Check the curre
 pages-nativeLayout-reopen = Open the saved layout
 pages-nativeLayout-save = Save layout
 pages-nativeLayout-help = Add, remove or move sections. Nothing is written until you save; published pages do not change automatically.
+pages-nativeLayout-new = New layout
+pages-nativeLayout-create = Create layout
+pages-nativeLayout-invalidKey = Use 1–64 letters A–Z, digits, hyphens or underscores. Keys are saved in lowercase; default is reserved.
+pages-nativeLayout-keyTaken = A layout with this key already exists in this locale. Choose another key; your sections are still here.

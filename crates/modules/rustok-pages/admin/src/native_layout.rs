@@ -1,4 +1,4 @@
-//! Native form adapter for arranging the slots of an existing Pages layout.
+//! Native form adapter for creating and arranging Pages layouts.
 
 use axum::{
     Extension, Form,
@@ -15,7 +15,8 @@ use std::collections::BTreeSet;
 
 use crate::{
     core::{
-        LAYOUT_EDITOR_SLOT_CAPACITY, LayoutMove, LayoutSlot, LayoutSlots, layout_draft_preview_href,
+        LAYOUT_EDITOR_SLOT_CAPACITY, LayoutMove, LayoutSlot, LayoutSlots,
+        MAX_CREATE_TEMPLATE_KEY_LENGTH, layout_draft_preview_href, validate_template_key,
     },
     effective_permissions_grant, i18n,
     model::PageTemplateSummary,
@@ -28,6 +29,7 @@ pub const NATIVE_LAYOUT_EDIT_PATH: &str = "/api/admin/pages/layout/edit";
 pub const NATIVE_LAYOUT_FORM_LIMIT: usize = 16 * 1024;
 const LOCALE_QUERY: &str = "pages_layout_edit_locale";
 const KEY_QUERY: &str = "pages_layout_edit_key";
+const NEW_QUERY: &str = "pages_layout_edit_new";
 const ANCHOR: &str = "site-layout-editor";
 
 #[derive(Clone, Copy)]
@@ -40,13 +42,56 @@ pub struct NativeLayoutForm {
     csrf: String,
     locale: String,
     key: String,
-    revision: i64,
+    revision: String,
     header: String,
     footer: String,
     ui_locale: Option<String>,
     pick_header: Option<String>,
     pick_footer: Option<String>,
     command: String,
+}
+
+/// A submitted existing layout never falls back to create mode when its
+/// revision is empty, invalid or no longer present in the catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayoutOrigin {
+    New,
+    Saved(i64),
+}
+
+impl LayoutOrigin {
+    fn parse(value: &str) -> Option<Self> {
+        if value == "new" {
+            return Some(Self::New);
+        }
+        let revision: i64 = value.parse().ok()?;
+        (revision > 0).then_some(Self::Saved(revision))
+    }
+
+    fn expected_revision(self) -> Option<i64> {
+        match self {
+            Self::New => None,
+            Self::Saved(revision) => Some(revision),
+        }
+    }
+
+    fn form_value(self) -> String {
+        self.expected_revision()
+            .map_or_else(|| "new".to_owned(), |revision| revision.to_string())
+    }
+
+    fn save_key(self, key: &str, layouts: &[PageTemplateSummary]) -> Result<String, LayoutProblem> {
+        match self {
+            Self::New => {
+                let key = validate_template_key(key).map_err(|_| LayoutProblem::InvalidKey)?;
+                if layouts.iter().any(|layout| layout.key == key) {
+                    return Err(LayoutProblem::KeyTaken);
+                }
+                Ok(key)
+            }
+            Self::Saved(_) => Ok(key.to_owned()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -99,8 +144,16 @@ fn layout_address(locale: &str, key: Option<&str>) -> String {
     if let Some(key) = key {
         pairs.push((KEY_QUERY, key));
     }
+    layout_query_address(&pairs)
+}
+
+fn new_layout_address(locale: &str) -> String {
+    layout_query_address(&[(LOCALE_QUERY, locale), (NEW_QUERY, "true")])
+}
+
+fn layout_query_address(pairs: &[(&str, &str)]) -> String {
     let base = UiRouteContext::default().admin_module_route_base("pages");
-    format!("{base}?{}#{ANCHOR}", encode_ui_query_pairs(&pairs))
+    format!("{base}?{}#{ANCHOR}", encode_ui_query_pairs(pairs))
 }
 
 fn locale_key(locale: &str) -> Option<String> {
@@ -146,6 +199,8 @@ fn saved_slots(layout: &PageTemplateSummary) -> LayoutSlots {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LayoutProblem {
     Invalid,
+    InvalidKey,
+    KeyTaken,
     Catalog,
     MissingLayout,
     Conflict,
@@ -156,8 +211,10 @@ enum LayoutProblem {
 impl LayoutProblem {
     fn status(self) -> StatusCode {
         match self {
-            Self::Invalid | Self::MissingSymbol => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::MissingLayout | Self::Conflict => StatusCode::CONFLICT,
+            Self::Invalid | Self::InvalidKey | Self::MissingSymbol => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            Self::MissingLayout | Self::Conflict | Self::KeyTaken => StatusCode::CONFLICT,
             Self::Catalog | Self::SaveUnconfirmed => StatusCode::BAD_GATEWAY,
         }
     }
@@ -167,6 +224,14 @@ impl LayoutProblem {
             Self::Invalid => (
                 "pages.nativeLayout.invalid",
                 "Choose an available symbol or a valid position.",
+            ),
+            Self::InvalidKey => (
+                "pages.nativeLayout.invalidKey",
+                "Use 1–64 letters A–Z, digits, hyphens or underscores. Keys are saved in lowercase; default is reserved.",
+            ),
+            Self::KeyTaken => (
+                "pages.nativeLayout.keyTaken",
+                "A layout with this key already exists in this locale. Choose another key; your sections are still here.",
             ),
             Self::Catalog => (
                 "pages.layoutEditor.catalogUnavailable",
@@ -267,34 +332,40 @@ pub async fn edit_native_layout(
             "Reopen the editor in the original workspace.",
         ));
     }
-    let (Some(locale), Some(mut draft)) = (
+    let (Some(locale), Some(mut draft), Some(origin)) = (
         locale_key(&input.locale),
         form_slots(&input.header, &input.footer),
+        LayoutOrigin::parse(&input.revision),
     ) else {
         return native_response((StatusCode::BAD_REQUEST, "Invalid native layout form."));
     };
-    if input.key == "default" || fly::validate_identifier(&input.key).is_err() || input.revision < 1
+    if matches!(origin, LayoutOrigin::Saved(_))
+        && (input.key == "default" || fly::validate_identifier(&input.key).is_err())
     {
         return native_response((StatusCode::BAD_REQUEST, "Invalid native layout form."));
     }
 
-    let (current, symbols, mut problem) = match load_editor_data(&session, &locale, true).await {
-        Ok(data) => {
-            let current = data
-                .layouts
-                .into_iter()
-                .find(|layout| layout.key == input.key);
-            let problem = match current.as_ref() {
+    let (layouts, symbols, mut problem) = match load_editor_data(&session, &locale, true).await {
+        Ok(data) => (data.layouts, data.symbols, None),
+        Err(problem) => (Vec::new(), Vec::new(), Some(problem)),
+    };
+    let current = if problem.is_none() {
+        if let LayoutOrigin::Saved(revision) = origin {
+            let item = layouts.iter().find(|layout| layout.key == input.key);
+            problem = match item {
                 None => Some(LayoutProblem::MissingLayout),
-                Some(layout) if layout.revision != input.revision => Some(LayoutProblem::Conflict),
+                Some(layout) if layout.revision != revision => Some(LayoutProblem::Conflict),
                 _ => None,
             };
-            (current, data.symbols, problem)
+            item
+        } else {
+            None
         }
-        Err(problem) => (None, Vec::new(), Some(problem)),
+    } else {
+        None
     };
     let mut blocked = problem.is_some();
-    if let Some(current) = current.filter(|_| !blocked) {
+    if !blocked {
         if input.command == "save" {
             let available = symbols
                 .iter()
@@ -303,27 +374,32 @@ pub async fn edit_native_layout(
             if !draft.all_symbols_present(&available) {
                 problem = Some(LayoutProblem::MissingSymbol);
             } else {
-                let address = layout_address(&locale, Some(&input.key));
-                if draft == saved_slots(&current) {
-                    return native_response(Redirect::to(&address));
+                match origin.save_key(&input.key, &layouts) {
+                    Err(error) => problem = Some(error),
+                    Ok(key) => {
+                        let address = layout_address(&locale, Some(&key));
+                        if current.is_some_and(|layout| draft == saved_slots(layout)) {
+                            return native_response(Redirect::to(&address));
+                        }
+                        let result = transport::save_page_template(
+                            Some(session.token),
+                            Some(session.tenant),
+                            key,
+                            locale.clone(),
+                            draft.header.clone(),
+                            draft.footer.clone(),
+                            origin.expected_revision(),
+                        )
+                        .await;
+                        if result.is_ok() {
+                            return native_response(Redirect::to(&address));
+                        }
+                        // A create-only race cannot overwrite the winning layout.
+                        // Without an acknowledgement, check the catalog before retrying.
+                        problem = Some(LayoutProblem::SaveUnconfirmed);
+                        blocked = true;
+                    }
                 }
-                let result = transport::save_page_template(
-                    Some(session.token),
-                    Some(session.tenant),
-                    input.key.clone(),
-                    locale.clone(),
-                    draft.header.clone(),
-                    draft.footer.clone(),
-                    Some(input.revision),
-                )
-                .await;
-                if result.is_ok() {
-                    return native_response(Redirect::to(&address));
-                }
-                // Do not guess whether the write reached the server or reuse
-                // the observed revision after a failed acknowledgement.
-                problem = Some(LayoutProblem::SaveUnconfirmed);
-                blocked = true;
             }
         } else if let Err(error) = apply_slot_command(&mut draft, &input, &symbols) {
             problem = Some(error);
@@ -334,7 +410,7 @@ pub async fn edit_native_layout(
     let controls = LayoutControls {
         locale,
         key: input.key,
-        revision: input.revision,
+        origin,
         csrf: input.csrf,
         tenant: input.tenant,
         ui_locale: input.ui_locale,
@@ -349,10 +425,20 @@ pub async fn edit_native_layout(
             || ("Arrange layout sections".to_owned(), "en".to_owned()),
             rustok_ui_i18n::ResolvedMessage::into_parts,
         );
-    let reopen = messages.t("pages.nativeLayout.reopen", "Open the saved layout");
-    let reopen_key =
-        (problem != Some(LayoutProblem::MissingLayout)).then_some(controls.key.as_str());
-    let address = layout_address(&controls.locale, reopen_key);
+    let reopen_key = match (controls.origin, problem) {
+        (LayoutOrigin::Saved(_), Some(LayoutProblem::MissingLayout)) => None,
+        (LayoutOrigin::Saved(_), _) => Some(controls.key.clone()),
+        (LayoutOrigin::New, Some(LayoutProblem::SaveUnconfirmed | LayoutProblem::KeyTaken)) => {
+            validate_template_key(&controls.key).ok()
+        }
+        (LayoutOrigin::New, _) => None,
+    };
+    let reopen = if reopen_key.is_some() {
+        messages.t("pages.nativeLayout.reopen", "Open the saved layout")
+    } else {
+        messages.t("pages.nativeLayout.browse", "Show layouts")
+    };
+    let address = layout_address(&controls.locale, reopen_key.as_deref());
     let html = Owner::new().with(move || {
         view! {
         <html lang=lang>
@@ -378,7 +464,7 @@ pub async fn edit_native_layout(
 struct LayoutControls {
     locale: String,
     key: String,
-    revision: i64,
+    origin: LayoutOrigin,
     csrf: String,
     tenant: String,
     ui_locale: Option<String>,
@@ -399,10 +485,29 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
     let notice = problem
         .or(missing.then_some(LayoutProblem::MissingSymbol))
         .map(|problem| problem.copy(controls.ui_locale.as_deref()));
-    let heading = format!("{} · {}", controls.key, controls.locale);
+    let creating = controls.origin == LayoutOrigin::New;
+    let heading = if creating {
+        format!(
+            "{} · {}",
+            label("pages.nativeLayout.new", "New layout"),
+            controls.locale
+        )
+    } else {
+        format!("{} · {}", controls.key, controls.locale)
+    };
     let content = label("pages.layoutEditor.content", "Page content (fixed)");
     let preview = label("pages.layoutEditor.previewDraft", "Preview unsaved layout");
-    let save = label("pages.nativeLayout.save", "Save layout");
+    let save = if creating {
+        label("pages.nativeLayout.create", "Create layout")
+    } else {
+        label("pages.nativeLayout.save", "Save layout")
+    };
+    let key_label = label("pages.layoutUsage.key", "Layout key");
+    let key_hint = LayoutProblem::InvalidKey.copy(controls.ui_locale.as_deref());
+    let key_invalid = matches!(
+        problem,
+        Some(LayoutProblem::InvalidKey | LayoutProblem::KeyTaken)
+    );
     let help = label(
         "pages.nativeLayout.help",
         "Add, remove or move sections. Nothing is written until you save; published pages do not change automatically.",
@@ -416,9 +521,21 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
         <p>{help}</p>
         {notice.map(|notice| view! { <p role="alert">{notice}</p> })}
         <form method="post" action=NATIVE_LAYOUT_EDIT_PATH class="space-y-3">
-            <Input r#type="hidden" name="key" default_value=controls.key render_value=true />
+            {if creating {
+                view! {
+                    <label class="flex flex-col gap-1">
+                        {key_label}
+                        <Input name="key" default_value=controls.key render_value=true
+                            invalid=key_invalid disabled=controls.blocked described_by="native-layout-key-hint"
+                            attr:maxlength=MAX_CREATE_TEMPLATE_KEY_LENGTH.to_string() />
+                    </label>
+                    <p id="native-layout-key-hint">{key_hint}</p>
+                }.into_any()
+            } else {
+                view! { <Input r#type="hidden" name="key" default_value=controls.key render_value=true /> }.into_any()
+            }}
             <Input r#type="hidden" name="locale" default_value=controls.locale render_value=true />
-            <Input r#type="hidden" name="revision" default_value=controls.revision.to_string() render_value=true />
+            <Input r#type="hidden" name="revision" default_value=controls.origin.form_value() render_value=true />
             <Input r#type="hidden" name="tenant" default_value=controls.tenant render_value=true />
             <Input r#type="hidden" name="csrf" default_value=controls.csrf render_value=true />
             <Input r#type="hidden" name="ui_locale" default_value=controls.ui_locale.unwrap_or_default() render_value=true />
@@ -530,6 +647,8 @@ pub(crate) fn NativeSiteLayoutEditor(default_locale: String) -> impl IntoView {
     let default_locale = StoredValue::new(default_locale);
     let locale = use_route_query_value(LOCALE_QUERY);
     let key = use_route_query_value(KEY_QUERY);
+    let new = use_route_query_value(NEW_QUERY);
+    let creating = move || new.get().as_deref() == Some("true") && key.get().is_none();
     let ui_locale = StoredValue::new(use_context::<UiRouteContext>().unwrap_or_default().locale);
     let title = i18n::t(
         ui_locale.get_value().as_deref(),
@@ -551,8 +670,13 @@ pub(crate) fn NativeSiteLayoutEditor(default_locale: String) -> impl IntoView {
         "pages.nativeLayout.empty",
         "No custom layouts in this locale.",
     ));
+    let new_label = StoredValue::new(i18n::t(
+        ui_locale.get_value().as_deref(),
+        "pages.nativeLayout.new",
+        "New layout",
+    ));
     let data = Resource::new(
-        move || (locale.get(), key.get().is_some()),
+        move || (locale.get(), key.get().is_some() || creating()),
         move |(requested, include_symbols)| async move {
             let Some(requested) = requested else {
                 return Ok(None);
@@ -589,11 +713,17 @@ pub(crate) fn NativeSiteLayoutEditor(default_locale: String) -> impl IntoView {
                         }).collect_view();
                         let problem = (selected_key.is_some() && selected.is_none())
                             .then(|| LayoutProblem::MissingLayout.copy(ui_locale.get_value().as_deref()));
-                        let editor = selected.map(|layout| {
+                        let creating = creating();
+                        let new_href = (!creating).then(|| new_layout_address(&locale));
+                        let origin = if creating {
+                            Some((String::new(), LayoutOrigin::New, LayoutSlots::default()))
+                        } else {
+                            selected.map(|layout| (layout.key.clone(), LayoutOrigin::Saved(layout.revision), saved_slots(layout)))
+                        };
+                        let editor = origin.map(|(key, origin, draft)| {
                             let controls = LayoutControls {
-                                locale, key: layout.key.clone(), revision: layout.revision,
-                                csrf: csrf.get_value(), tenant: tenant.get_value(), ui_locale: ui_locale.get_value(),
-                                draft: saved_slots(layout), symbols: data.symbols, blocked: false,
+                                locale, key, origin, csrf: csrf.get_value(), tenant: tenant.get_value(),
+                                ui_locale: ui_locale.get_value(), draft, symbols: data.symbols, blocked: false,
                             };
                             view! { <NativeLayoutControls controls problem=None /> }
                         });
@@ -601,6 +731,9 @@ pub(crate) fn NativeSiteLayoutEditor(default_locale: String) -> impl IntoView {
                             {problem.map(|problem| view! { <p role="alert">{problem}</p> })}
                             {data.layouts.is_empty().then(|| view! { <p>{empty.get_value()}</p> })}
                             <ul class="flex flex-wrap gap-3">{links}</ul>
+                            {new_href.map(|href| view! {
+                                <p><a class="text-primary underline" href=href rel="external">{new_label.get_value()}</a></p>
+                            })}
                             {editor}
                         }.into_any()
                     }
@@ -622,7 +755,7 @@ mod tests {
             csrf: String::new(),
             locale: "fr-CA".into(),
             key: "Article:Main".into(),
-            revision: 3,
+            revision: "3".into(),
             header: "Site:Header,nav".into(),
             footer: String::new(),
             ui_locale: Some("en".into()),
@@ -630,6 +763,86 @@ mod tests {
             pick_footer: Some("Legal:EU".into()),
             command: command.into(),
         }
+    }
+
+    #[test]
+    fn new_layout_submits_create_only_and_preserves_case_of_existing_keys() {
+        let saved = PageTemplateSummary {
+            key: "article".into(),
+            locale: "fr-CA".into(),
+            header_symbol_ids: vec!["Site:Header".into()],
+            footer_symbol_ids: vec![],
+            revision: 3,
+        };
+        let layouts = [saved];
+        let new = LayoutOrigin::parse("new").unwrap();
+        assert_eq!(new.expected_revision(), None);
+        assert_eq!(
+            new.save_key(" Spring_Landing ", &layouts),
+            Ok("spring_landing".into())
+        );
+        assert_eq!(
+            new.save_key("ARTICLE", &layouts),
+            Err(LayoutProblem::KeyTaken)
+        );
+        assert_eq!(
+            new.save_key("Default", &layouts),
+            Err(LayoutProblem::InvalidKey)
+        );
+        assert_eq!(
+            new.save_key("bad/key", &layouts),
+            Err(LayoutProblem::InvalidKey)
+        );
+        assert_eq!(new.save_key("", &layouts), Err(LayoutProblem::InvalidKey));
+
+        let edit = LayoutOrigin::parse("3").unwrap();
+        assert_eq!(edit.expected_revision(), Some(3));
+        assert_eq!(
+            edit.save_key("Article:Main", &layouts),
+            Ok("Article:Main".into())
+        );
+        assert!(LayoutOrigin::parse("").is_none());
+        assert!(LayoutOrigin::parse("0").is_none());
+        assert!(LayoutOrigin::parse("-1").is_none());
+    }
+
+    #[test]
+    fn create_form_keeps_the_key_editable_and_the_draft_after_a_collision() {
+        let input = form("save");
+        let html = Owner::new().with(|| {
+            let controls = LayoutControls {
+                draft: form_slots(&input.header, &input.footer).unwrap(),
+                locale: input.locale,
+                key: "article".into(),
+                origin: LayoutOrigin::New,
+                csrf: input.csrf,
+                tenant: input.tenant,
+                ui_locale: input.ui_locale,
+                symbols: ["Site:Header", "nav"]
+                    .into_iter()
+                    .map(|id| CatalogSymbol {
+                        id: id.into(),
+                        name: id.into(),
+                    })
+                    .collect(),
+                blocked: false,
+            };
+            view! { <NativeLayoutControls controls problem=Some(LayoutProblem::KeyTaken) /> }
+                .to_html()
+        });
+        let (key, _) = html.split_once("name=\"key\"").unwrap();
+        assert!(
+            key.rsplit_once(concat!("<", "input"))
+                .unwrap()
+                .1
+                .contains("type=\"text\"")
+        );
+        assert!(html.contains("value=\"article\""));
+        assert!(html.contains("value=\"new\""));
+        assert!(html.contains("value=\"remove:header:Site:Header\""));
+        assert!(html.contains("Create layout"));
+        assert!(html.contains("Choose another key"));
+        assert!(!html.contains(concat!("<", "fieldset disabled")));
     }
 
     #[test]
@@ -689,7 +902,7 @@ mod tests {
                 draft: form_slots(&input.header, &input.footer).unwrap(),
                 locale: input.locale,
                 key: input.key,
-                revision: input.revision,
+                origin: LayoutOrigin::parse(&input.revision).unwrap(),
                 csrf: input.csrf,
                 tenant: input.tenant,
                 ui_locale: input.ui_locale,
