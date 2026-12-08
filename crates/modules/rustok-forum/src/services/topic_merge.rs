@@ -646,14 +646,14 @@ fn plan_solution_merge(
     }
 }
 
-async fn lock_topic_merge_tenant_in_tx(
+pub(super) async fn lock_topic_merge_tenant_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
 ) -> ForumResult<()> {
     match txn.get_database_backend() {
         DatabaseBackend::Postgres => {
-            // Serialize receipt creation only. The command acquires the shared
-            // hierarchy scope explicitly after immutable receipt replay.
+            // Serialize merge receipt creation and standalone follow-up recovery.
+            // The hierarchy scope is acquired separately before mutable topic work.
             txn.execute_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT pg_advisory_xact_lock(hashtextextended($1, 21))",

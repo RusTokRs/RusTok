@@ -96,6 +96,10 @@ impl ForumTopicMergeAudienceReconciliationService {
         let reason = validate_input(tenant_id, merge_operation_id, actor_id, &input)?;
 
         let txn = self.db.begin().await?;
+        // Match the outer merge's lock order before taking the domain recovery
+        // lock. A legacy receipt may share its target with a concurrent merge.
+        super::topic_merge::lock_topic_merge_tenant_in_tx(&txn, tenant_id).await?;
+        super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         let operation = self
             .reconcile_in_tx(
                 &txn,
@@ -119,6 +123,8 @@ impl ForumTopicMergeAudienceReconciliationService {
     /// effect. Returns the persisted reconciliation row, or `None` when a
     /// reconciliation for this merge operation already ran — the caller treats
     /// `None` as an idempotent no-op.
+    /// The caller must hold the tenant merge lock before acquiring any topic
+    /// row or domain reconciliation lock. The category-tree lock is also required.
     #[instrument(skip_all)]
     pub(crate) async fn reconcile_in_tx(
         &self,

@@ -76,6 +76,10 @@
   mismatches, so they stay stranded on the tombstone until a later operator
   repair (reconciliation entries fail closed instead of rewriting membership
   semantics silently).
+  Standalone recovery acquires the existing tenant merge lock before any
+  domain-specific reconciliation lock or topic row. Audience recovery also
+  acquires the category-tree lock before changing policy; this preserves the
+  same lock order as live merges and avoids recovery/merge deadlocks.
 - `m20260803_000019_allow_cross_category_topic_merge_redirect_edges` permits the
   archived source tombstone to differ from the receipt target category while
   retaining all target-category, active-target and unique-source-edge guards.

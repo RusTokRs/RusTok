@@ -41,6 +41,20 @@ automatic diagnostic or requires evidence from the owner.
   [PostgreSQL revocation race](../../crates/modules/rustok-forum/tests/read_state_audience_concurrency_postgres.rs).
   Regression tests authored, not executed.
 
+### P-FORUM-MERGE-RECOVERY-LOCK-ORDER — Serialize standalone recovery with its composing merge
+
+- **Failure:** the merge held exclusive topic rows before taking each domain
+  reconciliation lock, while standalone legacy-receipt recovery held that
+  reconciliation lock before requesting shared topic rows. An overlapping
+  retained target could create a PostgreSQL wait cycle.
+- **Correction:** reuse the existing tenant merge lock at standalone entry
+  before domain locks or topic rows. The composed owner already holds it.
+  Audience recovery additionally takes the existing category-tree lock before
+  changing audience policy. Do not acquire the merge lock after topic locks.
+- **Evidence:** [merge owner](../../crates/modules/rustok-forum/src/services/topic_merge.rs),
+  [PostgreSQL regression](../../crates/modules/rustok-forum/tests/topic_merge_recovery_lock_postgres.rs).
+  Regression authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do
