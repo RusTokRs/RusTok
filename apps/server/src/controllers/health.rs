@@ -386,7 +386,7 @@ async fn collect_readiness(
             ));
         }
         if crate::services::event_delivery_settings_service::EventDeliverySettingsService::active_profile(&ctx)
-            != crate::common::settings::EventDeliveryProfile::Iggy
+            .uses_outbox()
         {
             let ctx = ctx.clone();
             pending.push(PendingReadinessCheck::new(

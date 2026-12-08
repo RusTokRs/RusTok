@@ -66,6 +66,14 @@ Track event processing, throughput, and queue health.
 | `rustok_event_bus_errors_total` | Counter | `event_type`, `error_type` | Event processing errors |
 | `rustok_event_bus_lag_seconds` | Histogram | `event_type` | Time between the envelope timestamp and dispatch |
 
+The `outbox` and `outbox_iggy` profiles publish durable Outbox metrics. On a
+successful backlog query, `rustok_event_bus_queue_depth{transport="outbox"}`
+and `rustok_outbox_backlog_size` use the same observation from that scrape.
+If the backlog cannot be read, its Outbox sample is `NaN` and the queue-depth
+alias is omitted rather than repeated from an earlier scrape. Standalone
+`iggy` does not query the Outbox table and omits the durable Outbox collection
+and its queue-depth alias.
+
 **Example Usage:**
 
 ```rust

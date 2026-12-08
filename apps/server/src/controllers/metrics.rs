@@ -10,6 +10,7 @@ use crate::error::Result;
 use crate::services::app_lifecycle::{
     RuntimeWorkerLifecycleState, StopHandle, runtime_worker_snapshots,
 };
+use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::event_transport_factory::{
     EventRuntime, OutboxRelaySupervisorMetricsSnapshot, outbox_relay_supervisor_metrics_snapshot,
 };
@@ -24,8 +25,8 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
     Statement,
 };
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::middleware::locale::{TenantLocaleCacheStats, tenant_locale_cache_stats};
@@ -40,9 +41,13 @@ use crate::services::runtime_guardrails::{
 };
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use rustok_cache::CacheService;
-use rustok_telemetry::metrics::update_queue_depth;
+use rustok_telemetry::{
+    MetricsHandle,
+    metrics::{EVENT_BUS_QUEUE_DEPTH, update_queue_depth},
+};
 use tracing::warn;
 
+static OUTBOX_QUEUE_DEPTH_SCRAPE: Mutex<()> = Mutex::new(());
 static RBAC_CONSISTENCY_QUERY_FAILURES_TOTAL: AtomicU64 = AtomicU64::new(0);
 static RBAC_CONSISTENCY_QUERY_LATENCY_MS_TOTAL: AtomicU64 = AtomicU64::new(0);
 static RBAC_CONSISTENCY_QUERY_LATENCY_SAMPLES: AtomicU64 = AtomicU64::new(0);
@@ -68,13 +73,14 @@ pub async fn metrics(
     match rustok_telemetry::metrics_handle() {
         Some(handle) => {
             sync_rate_limit_metrics(&ctx).await;
-            let mut payload = handle.render();
+            let outbox = collect_outbox_metrics(&ctx).await;
+            let mut payload = render_registry_with_outbox_depth(&handle, outbox.backlog_size);
             payload.push('\n');
             payload.push_str(&render_cache_service_metrics(&ctx).await);
             payload.push_str(&render_tenant_cache_metrics(&ctx).await);
             payload.push_str(&render_tenant_activity_metrics(&ctx).await);
             payload.push_str(&render_tenant_locale_cache_metrics(&ctx).await);
-            payload.push_str(&render_outbox_metrics(&ctx).await);
+            payload.push_str(&outbox.payload);
             payload.push_str(&render_runtime_worker_metrics(&ctx));
             payload.push_str(&render_email_backend_metrics(&ctx));
             payload.push_str(&render_auth_lifecycle_metrics());
@@ -346,7 +352,33 @@ rustok_runtime_guardrail_event_backpressure_critical_total {critical_count}\n",
     payload
 }
 
-async fn render_outbox_metrics(ctx: &ServerRuntimeContext) -> String {
+#[derive(Default)]
+struct OutboxMetricsScrape {
+    backlog_size: Option<u64>,
+    payload: String,
+}
+
+fn render_registry_with_outbox_depth(handle: &MetricsHandle, backlog_size: Option<u64>) -> String {
+    // The global gauge is an alias of this scrape's durable backlog, not a
+    // value from the previous scrape. Hold the lock only while publishing
+    // and rendering so concurrent scrapes cannot replace each other's value.
+    let _scrape = OUTBOX_QUEUE_DEPTH_SCRAPE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(backlog) = backlog_size {
+        update_queue_depth("outbox", i64::try_from(backlog).unwrap_or(i64::MAX));
+    } else {
+        // With a fixed, valid label, an absent series is already the desired state.
+        drop(EVENT_BUS_QUEUE_DEPTH.remove_label_values(&["outbox"]));
+    }
+    handle.render()
+}
+
+async fn collect_outbox_metrics(ctx: &ServerRuntimeContext) -> OutboxMetricsScrape {
+    if !EventDeliverySettingsService::active_profile(ctx).uses_outbox() {
+        return OutboxMetricsScrape::default();
+    }
+
     let backlog_size = SysEventsEntity::find()
         .filter(SysEventsColumn::Status.eq(SysEventStatus::Pending))
         .count(ctx.db())
@@ -388,14 +420,6 @@ async fn render_outbox_metrics(ctx: &ServerRuntimeContext) -> String {
         warn!("failed to collect one or more outbox metrics");
     }
 
-    // The queue depth of the durable bus, measured at scrape time like the rest
-    // of this block: the rendered `rustok_outbox_backlog_size` line and the
-    // exported `rustok_event_bus_queue_depth{transport="outbox"}` gauge are the
-    // same reading, so a dashboard can use either name without them diverging.
-    if let Some(backlog) = backlog_size {
-        update_queue_depth("outbox", i64::try_from(backlog).unwrap_or(i64::MAX));
-    }
-
     let mut payload =
         format_outbox_metrics_optional(backlog_size, dlq_total, retries_total, pending_lag_seconds);
     let relay_metrics = ctx
@@ -408,7 +432,10 @@ async fn render_outbox_metrics(ctx: &ServerRuntimeContext) -> String {
         })
         .unwrap_or_default();
     payload.push_str(&format_outbox_relay_runtime_metrics(relay_metrics));
-    payload
+    OutboxMetricsScrape {
+        backlog_size,
+        payload,
+    }
 }
 
 fn pending_event_lag_seconds(
@@ -890,6 +917,38 @@ mod tests {
         super::sync_rate_limit_metrics(&ctx).await;
 
         assert_eq!(health.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn standalone_iggy_omits_outbox_collection() {
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.events.delivery_profile = crate::common::settings::EventDeliveryProfile::Iggy;
+        let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
+
+        let scrape = super::collect_outbox_metrics(&ctx).await;
+        assert!(scrape.payload.is_empty());
+        assert_eq!(scrape.backlog_size, None);
+    }
+
+    #[test]
+    fn registry_outbox_alias_uses_current_backlog_and_omits_unknown_values() {
+        use rustok_telemetry::{MetricsHandle, metrics::EVENT_BUS_QUEUE_DEPTH};
+
+        let handle = MetricsHandle::new();
+        handle
+            .registry()
+            .register(Box::new(EVENT_BUS_QUEUE_DEPTH.clone()))
+            .unwrap();
+
+        for backlog in [4, 17] {
+            let payload = super::render_registry_with_outbox_depth(&handle, Some(backlog));
+            let expected =
+                format!("rustok_event_bus_queue_depth{{transport=\"outbox\"}} {backlog}");
+            assert!(payload.lines().any(|line| line == expected), "{payload}");
+        }
+
+        let payload = super::render_registry_with_outbox_depth(&handle, None);
+        assert!(!payload.contains("rustok_event_bus_queue_depth{transport=\"outbox\"}"));
     }
 
     fn assert_metric_line(payload: &str, metric_name: &str) {
