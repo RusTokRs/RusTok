@@ -21,6 +21,8 @@
 
 ## Integration
 
+Tax is registered as an Optional native module under `mod-tax`. Cart declares a required ordinary dependency on it; the default native commerce composition selects and enables Tax, while a non-commerce deployment need not select it. Installation/activation guards consume that edge; runtime and older-release adoption tests remain outstanding.
+
 - `rustok-cart` calls the canonical root `TaxCalculationPort` factory for recalculating cart tax lines;
 - the root in-process factory retains safe local outcome context while the legacy `ports` module path
   remains available for compatibility;

@@ -208,7 +208,7 @@ mod contract_tests {
         assert!(outbox.dependencies().is_empty());
 
         if let Some(cart) = registry.get("cart") {
-            assert!(cart.dependencies().is_empty());
+            assert_eq!(cart.dependencies(), &["tax", "region", "fulfillment"]);
         }
         if let Some(customer) = registry.get("customer") {
             assert!(customer.dependencies().is_empty());

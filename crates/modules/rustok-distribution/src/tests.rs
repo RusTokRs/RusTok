@@ -99,6 +99,24 @@ fn selected_composition_identity_is_stable_and_contains_modules() {
     assert!(first.modules.iter().any(|module| module.slug == "security"));
 }
 
+#[cfg(feature = "mod-cart")]
+#[test]
+fn cart_distribution_contains_its_native_dependencies() {
+    let registry = super::build_registry();
+    let cart = registry.get("cart").unwrap();
+    assert_eq!(cart.dependencies(), &["tax", "region", "fulfillment"]);
+    for slug in cart.dependencies() {
+        assert!(registry.contains(slug), "{slug}");
+        assert!(!registry.is_core(slug), "{slug}");
+    }
+}
+
+#[cfg(not(feature = "mod-tax"))]
+#[test]
+fn unselected_tax_is_not_registered() {
+    assert!(!super::build_registry().contains("tax"));
+}
+
 #[cfg(all(feature = "mod-taxonomy", not(feature = "mod-content")))]
 #[test]
 fn selected_taxonomy_composes_without_content() {

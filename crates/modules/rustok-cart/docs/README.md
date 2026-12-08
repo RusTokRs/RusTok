@@ -28,6 +28,8 @@
 
 ## Integration
 
+Native module selection requires `tax`, `region`, and `fulfillment`; the package and runtime metadata declare identical edges. Tax calculations use the existing owner port, Region reads use the caller transaction, and Fulfillment is also a migration prerequisite. Missing or disabled mandatory providers must not be bypassed by selecting Cart. The existing active-composition rollout must admit the added Tax membership before upgrading an older commerce deployment; full runtime and upgrade verification remains pending.
+
 - the module is part of the ecommerce family and must maintain its own storage/runtime boundary without returning responsibility to the umbrella `rustok-commerce`;
 - transport and GraphQL are still published via `rustok-commerce`, but the storefront cart read-side, seller-aware delivery-group snapshot and safe line-item write-side have already been extracted into a separate module-owned surface `rustok-cart/storefront`;
 - cart delivery grouping and shipping selection use only canonical `seller_id` plus shipping profile; `seller_scope` is not read as a grouping or selection fallback.

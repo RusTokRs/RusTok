@@ -34,6 +34,7 @@ default = [
     "mod-region",
     "mod-pricing",
     "mod-inventory",
+    "mod-tax",
     "mod-cart",
     "mod-customer",
     "mod-order",
@@ -95,7 +96,8 @@ pages-inline-edit = ["embed-storefront", "mod-pages", "rustok-storefront/pages-i
 pages-inline-edit-assets = ["pages-inline-edit", "rustok-pages/inline-edit-assets"]
 # Domain module feature flags — compile the module into the binary;
 # resolvers additionally check is_enabled(tenant_id) at runtime.
-mod-cart      = ["dep:rustok-cart", "rustok-distribution/mod-cart"]
+mod-tax       = ["dep:rustok-tax", "rustok-distribution/mod-tax"]
+mod-cart      = ["dep:rustok-cart", "mod-tax", "mod-region", "mod-fulfillment", "rustok-distribution/mod-cart"]
 mod-customer  = ["dep:rustok-customer", "rustok-distribution/mod-customer"]
 mod-product   = ["dep:rustok-product", "dep:rustok-product-ports", "mod-taxonomy", "rustok-distribution/mod-product"]
 mod-product_relations = ["dep:rustok-product-relations", "mod-product", "rustok-distribution/mod-product_relations"]
@@ -181,6 +183,7 @@ rustok-web.workspace = true
 flex.workspace = true
 rustok-admin = { path = "../admin", default-features = false, features = ["ssr"], optional = true }
 rustok-storefront = { path = "../storefront", default-features = false, features = ["ssr"], optional = true }
+rustok-tax       = { workspace = true, optional = true }
 rustok-cart      = { workspace = true, optional = true }
 rustok-customer  = { workspace = true, optional = true }
 rustok-product   = { workspace = true, optional = true }

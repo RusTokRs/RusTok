@@ -4,6 +4,8 @@
 
 `rustok-cart` is the default cart submodule of the `Ecommerce` family.
 
+The native Cart module declares Tax, Region and Fulfillment as ordinary required module dependencies. These remain optional platform modules, but the selected native Cart composition requires their owner contracts. The dependency is about native composition/lifecycle admission, not a requirement for every cart to contain physical goods, a shipping selection or a region. Tax is a stateless provider with no independent UI.
+
 ## Responsibilities
 
 - Own the cart write-side schema and line item lifecycle.

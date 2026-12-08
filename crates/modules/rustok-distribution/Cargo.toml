@@ -14,7 +14,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-mod-cart = ["dep:rustok-cart"]
+mod-tax = ["dep:rustok-tax"]
+mod-cart = ["dep:rustok-cart", "mod-tax", "mod-region", "mod-fulfillment"]
 mod-customer = ["dep:rustok-customer"]
 mod-product = ["dep:rustok-product", "mod-taxonomy", "dep:rustok-taxonomy-ports", "dep:hex", "dep:rust_decimal"]
 mod-product_relations = ["dep:rustok-product-relations", "mod-product"]
@@ -99,6 +100,7 @@ rustok-events-module.workspace = true
 rustok-rbac.workspace = true
 rustok-search.workspace = true
 rustok-tenant.workspace = true
+rustok-tax = { workspace = true, optional = true }
 rustok-cart = { workspace = true, optional = true }
 rustok-customer = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }

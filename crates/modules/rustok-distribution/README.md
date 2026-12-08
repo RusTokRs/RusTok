@@ -5,6 +5,8 @@
 `rustok-distribution` assembles the module registry selected by a RusToK
 distribution build.
 
+The native `mod-cart` feature includes `mod-tax`, `mod-region`, and `mod-fulfillment` and registers these owners before Cart. `mod-tax` can be selected independently and is not part of the unconditional kernel.
+
 ## Responsibilities
 
 - Own compile-time module selection and `ModuleRegistry` composition.

@@ -1115,12 +1115,23 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
             ),
         ),
         (
+            "tax",
+            first_party_module(
+                "rustok-tax",
+                "crates/modules/rustok-tax",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
             "cart",
             first_party_module(
                 "rustok-cart",
                 "crates/modules/rustok-cart",
                 false,
-                &[],
+                &["tax", "region", "fulfillment"],
                 &["leptos-admin"],
                 &[],
             ),
@@ -1742,6 +1753,8 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
 pub fn builtin_default_enabled() -> HashSet<&'static str> {
     HashSet::from([
         "content",
+        "tax",
+        "region",
         "cart",
         "customer",
         "product",

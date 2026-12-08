@@ -6,7 +6,7 @@
 
 ## Platform Capability Bindings
 
-- **Core Module Registration**: Exposes `CartModule` implementing `RusToKModule` (slug `"cart"`) and `MigrationSource`.
+- **Optional Module Registration**: Exposes `CartModule` implementing `RusToKModule` (slug `"cart"`) and `MigrationSource`, with native module dependencies `tax`, `region`, and `fulfillment`.
 - **Cart Management Services**:
   - `CartService`: Core shopping cart CRUD, adding/updating line items, shipping option selections, customer/guest assignment, and line item recalculation.
   - `CartMarketplaceSnapshotService`: Marketplace seller snapshots and multi-vendor delivery groupings.

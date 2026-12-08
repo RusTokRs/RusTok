@@ -8,6 +8,8 @@
 
 The selectable inventory is independent of installed composition. Built-in entries cover the shipped first-party modules, including AI, Iggy Connector and Alloy as optional deployment membership. Package manifests supply versions, dependencies and UI metadata; catalog presence does not assert native candidate support or runtime activation. The [module presets plan](../../docs/modules/module-presets-plan.md) tracks remaining composition and lifecycle work.
 
+The default native commerce composition now includes Tax, and Cart's package and distribution feature graph include Tax, Region and Fulfillment. Tax remains Optional outside the commerce composition. Existing deployment snapshots must be adopted through the reviewed release flow before running the new registry; this source change does not rewrite active snapshots.
+
 ## Responsibilities
 
 RBAC generation-watchdog pre-migration diagnostics distinguish the

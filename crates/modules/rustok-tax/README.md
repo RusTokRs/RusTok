@@ -6,6 +6,8 @@
 
 See [CRATE_API.md](CRATE_API.md) for the verified public crate API specification and platform capability bindings.
 
+Tax is Optional at platform level and selected through Cart's ordinary native dependency. The distribution registers `TaxModule` under `mod-tax`; native Cart selects that feature together with Region and Fulfillment. Tax has no independent UI or schema. Its default provider remains the existing owner-managed in-process port, not a new tax implementation. Existing commerce releases must adopt the updated composition explicitly.
+
 ## Responsibilities
 
 - Own the tax calculation contract and provider seam instead of leaving tax

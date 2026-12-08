@@ -79,7 +79,8 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | Slug | Crate | Depends on |
 |---|---|---|
 | `content` | `rustok-content` | — |
-| `cart` | `rustok-cart` | — |
+| `tax` | `rustok-tax` | — |
+| `cart` | `rustok-cart` | `tax`, `region`, `fulfillment` |
 | `customer` | `rustok-customer` | — |
 | `product` | `rustok-product` | `taxonomy` |
 | `product_relations` | `rustok-product-relations` | `product` |

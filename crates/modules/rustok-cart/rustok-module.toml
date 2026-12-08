@@ -6,6 +6,11 @@ description = "Default cart submodule in the ecommerce family"
 ownership = "first_party"
 trust_level = "verified"
 ui_classification = "storefront_only"
+[dependencies]
+tax = { version_req = ">=0.1.0" }
+region = { version_req = ">=0.1.0" }
+fulfillment = { version_req = ">=0.1.0" }
+
 [crate]
 entry_type = "CartModule"
 

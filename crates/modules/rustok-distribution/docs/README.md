@@ -1,5 +1,9 @@
 # rustok-distribution documentation
 
+## Native Cart dependency composition
+
+`mod-cart` selects Tax, Region and Fulfillment through their respective module features. Tax has an ordinary optional registry identity and no migrations; it is not registered when its feature is absent. The native package/registry graph is distinct from individual physical/digital checkout rules. Source regressions remain unrun.
+
 ## Scope
 
 This support crate is the selected-distribution module registry owner. It has

@@ -642,6 +642,7 @@ fn allows_registry_superset_when_optional_module_is_removed_from_manifest() {
         "outbox",
         "content",
         "taxonomy",
+        "tax",
         "cart",
         "customer",
         "product",
@@ -672,6 +673,7 @@ fn uninstall_removes_default_enabled_entry() {
         "outbox",
         "content",
         "taxonomy",
+        "tax",
         "cart",
         "customer",
         "product",
@@ -688,6 +690,7 @@ fn uninstall_removes_default_enabled_entry() {
     ]);
     manifest.settings.default_enabled = vec![
         "content".to_string(),
+        "tax".to_string(),
         "cart".to_string(),
         "customer".to_string(),
         "product".to_string(),

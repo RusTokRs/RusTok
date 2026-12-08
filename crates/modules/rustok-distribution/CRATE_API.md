@@ -24,7 +24,7 @@
 
 ## Platform Capability Bindings
 
-- Static compile-time composition root for RusToK host executables.
+- Static compile-time composition root for RusToK host executables. `mod-cart` includes Tax, Region and Fulfillment; `mod-tax` registers an optional stateless owner.
 - Bridges domain modules with index schemas and runtime extensions.
 
 ## Domain Collaborations

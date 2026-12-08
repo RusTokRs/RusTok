@@ -37,6 +37,10 @@ impl RusToKModule for CartModule {
         ModuleKind::Optional
     }
 
+    fn dependencies(&self) -> &[&'static str] {
+        &["tax", "region", "fulfillment"]
+    }
+
     async fn health(&self) -> HealthStatus {
         HealthStatus::Healthy
     }
@@ -66,6 +70,7 @@ mod tests {
             "Default cart submodule in the ecommerce family"
         );
         assert_eq!(module.kind(), ModuleKind::Optional);
+        assert_eq!(module.dependencies(), &["tax", "region", "fulfillment"]);
         assert_eq!(module.health().await, HealthStatus::Healthy);
         assert!(!module.migrations().is_empty());
         assert!(!module.migration_dependencies().is_empty());

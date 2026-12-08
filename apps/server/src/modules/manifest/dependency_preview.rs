@@ -160,6 +160,28 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn cart_selects_tax_region_and_fulfillment_and_protects_them_from_removal() {
+        let mut candidate = ManifestManager::load().unwrap();
+        candidate.modules.retain(|_, spec| spec.required);
+        candidate.settings.default_enabled.clear();
+        let preview = ManifestManager::preview_install_dependencies(&candidate, "cart").unwrap();
+        assert_eq!(preview.missing_dependencies, ["fulfillment", "region", "tax"]);
+        ManifestManager::install_builtin_module(&mut candidate, "cart", None).unwrap();
+        for slug in ["tax", "region", "fulfillment"] {
+            assert!(candidate.modules.contains_key(slug));
+            assert!(candidate.settings.default_enabled.iter().any(|selected| selected == slug));
+            let before = serde_json::to_value(&candidate).unwrap();
+            assert!(matches!(
+                ManifestManager::uninstall_module(&mut candidate, slug),
+                Err(ManifestError::HasDependents { dependents, .. }) if dependents == "cart"
+            ));
+            assert_eq!(serde_json::to_value(&candidate).unwrap(), before);
+        }
+        assert!(!candidate.modules["tax"].required);
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn commerce_and_marketplace_presets_cover_declared_package_closure() {
         use rustok_modules::ModulePresetId;
 
@@ -189,7 +211,7 @@ mod tests {
         let store = build_candidate(ModulePresetId::Commerce);
         let market = build_candidate(ModulePresetId::Marketplace);
         for slug in [
-            "commerce", "cart", "customer", "product", "region", "pricing",
+            "commerce", "cart", "tax", "customer", "product", "region", "pricing",
             "inventory", "order", "payment", "fulfillment", "taxonomy", "media",
             "brand", "product_relations", "product_bundles",
         ] {

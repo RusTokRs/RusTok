@@ -1,5 +1,9 @@
 # Documentation: `apps/server`
 
+## Native Cart dependency admission
+
+The server exposes `mod-tax` and includes it in the default native commerce feature list. Cart selects Tax, Region and Fulfillment and its declared owner dependencies feed the existing installation preview, manifest removal protection and lifecycle validation. Existing snapshots without Tax need a reviewed composition upgrade; no automatic snapshot mutation or completed runtime proof is claimed.
+
 ## First-party catalog discovery
 
 `modules::manifest::builtin_module_catalog` enumerates first-party selectable modules independently of installed membership. `ManifestManager::catalog_modules` overlays installed specs and materialized owner package metadata; dependency selection continues to require actual package contracts. This exposes previously missing preset roots to the existing catalog without adding a new catalog transport or claiming support for unverified native builds. Source regressions are pending execution. See the [module presets plan](../../../docs/modules/module-presets-plan.md).

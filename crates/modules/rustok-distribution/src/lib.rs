@@ -164,8 +164,8 @@ pub fn build_registry() -> ModuleRegistry {
         .register(rustok_translation::TranslationModule)
         .register(SocialGraphModule);
 
-    #[cfg(feature = "mod-cart")]
-    let registry = registry.register(rustok_cart::CartModule);
+    #[cfg(feature = "mod-tax")]
+    let registry = registry.register(rustok_tax::TaxModule);
     #[cfg(feature = "mod-customer")]
     let registry = registry.register(rustok_customer::CustomerModule);
     #[cfg(feature = "mod-product")]
@@ -192,6 +192,8 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(rustok_payment::PaymentModule);
     #[cfg(feature = "mod-fulfillment")]
     let registry = registry.register(rustok_fulfillment::FulfillmentModule);
+    #[cfg(feature = "mod-cart")]
+    let registry = registry.register(rustok_cart::CartModule);
     #[cfg(feature = "mod-commerce")]
     let registry = registry.register(rustok_commerce::CommerceModule);
     #[cfg(feature = "mod-marketplace_seller")]
