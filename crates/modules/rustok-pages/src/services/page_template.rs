@@ -134,7 +134,11 @@ impl PageTemplateService {
         after: Option<Uuid>,
     ) -> PagesResult<PageTemplateUsagePage> {
         require_all(security, Action::Manage)?;
-        let key = normalize_key(key)?;
+        let key = if key == "default" {
+            key.to_owned()
+        } else {
+            normalize_key(key)?
+        };
         let locale = normalize_locale(locale)?;
         let assigned = if key == "default" {
             page::Entity::find()
@@ -705,18 +709,29 @@ pub(crate) async fn lock_and_check_selected_layout(
     key: &str,
 ) -> PagesResult<()> {
     let key = normalize_key(key)?;
-    crate::services::page::lock_site_symbol_catalog_in_tx(tx, tenant_id, locale).await?;
-    if tx.get_database_backend() == DatabaseBackend::Sqlite {
-        lock_sqlite_template_writer(tx, tenant_id, locale, &key).await?;
-    }
-    let exists = page_template::Entity::find_by_id((tenant_id, locale.to_string(), key))
-        .one(tx)
-        .await?
-        .is_some();
+    let locale = normalize_locale(locale)?;
+    let query = page_template::Entity::find_by_id((tenant_id, locale.clone(), key.clone()));
+    let exists = match tx.get_database_backend() {
+        DatabaseBackend::Postgres => {
+            crate::services::page::lock_site_symbol_catalog_in_tx(tx, tenant_id, &locale).await?;
+            // With a stricter caller-supplied snapshot this locking read rejects a
+            // concurrently removed row rather than admitting a stale assignment.
+            query.lock_shared().one(tx).await?.is_some()
+        }
+        DatabaseBackend::Sqlite => {
+            lock_sqlite_template_writer(tx, tenant_id, &locale, &key).await?;
+            query.one(tx).await?.is_some()
+        }
+        _ => {
+            return Err(PagesError::validation(
+                "Checked non-default layouts are not supported on this database",
+            ));
+        }
+    };
     if !exists {
-        return Err(PagesError::validation(
-            "Selected layout is no longer available for this tenant and locale",
-        ));
+        return Err(PagesError::validation(format!(
+            "Layout `{key}` is not available for locale `{locale}`"
+        )));
     }
     Ok(())
 }

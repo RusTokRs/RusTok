@@ -73,13 +73,24 @@ explicit selection immediately before creating a page, without silently substitu
 `default` on errors. Both admins also opt into GraphQL `checkedLayout`: the server
 accepts a single translation, requires `pages:manage` for non-default keys and checks
 the exact tenant/locale layout inside the creation transaction, serialized with
-same-locale catalog deletion on PostgreSQL and SQLite. PostgreSQL uses READ COMMITTED;
-SQLite may return a busy error under contention. Checked non-default creation fails
-closed on MySQL. Legacy create/metadata APIs still accept free-form labels and do not
-participate in this guarantee; cross-locale deletion checks and legacy writes are not
-serialized. This is not a revision pin: a changed or recreated layout under the same
-key may be selected. Concurrency and database behavior need integration verification. Reviewed publish resolves
-non-default keys for every published body locale and fails when a definition is missing.
+same-locale catalog deletion on PostgreSQL and SQLite. PostgreSQL selects
+READ COMMITTED before reading or reserving an idempotency receipt; SQLite
+may return a busy error under contention. Checked non-default writes fail
+closed on MySQL.
+
+A metadata patch assigning a **different non-default layout** requires
+`pages:manage` and validates every existing and newly added translation
+locale in the page transaction. Both metadata patches and approved
+translation applications check the current non-default layout before
+adding a locale. The checks hold the same exact-locale catalog locks as
+deletion. Editing an existing translation without changing its layout
+does not require repairing a legacy assignment; operators may explicitly
+switch to the virtual default. No successful metadata write publishes
+or replaces an existing landing artifact.
+
+Unchecked creation still accepts legacy layout labels and is outside this
+guarantee. Layout existence, not a catalog revision, is pinned through
+these writes. Reviewed publish still checks every published body locale.
 
 `pageTemplatePublishedUsage(key, locale, after)` reports live translations
 assigned to the exact layout, with UUID cursor pagination. Managers can

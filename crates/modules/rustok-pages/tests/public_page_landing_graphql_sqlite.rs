@@ -748,6 +748,29 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
     let db = setup_db(tenant_id).await?;
     enable_pages_module(&db, tenant_id).await?;
     let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
+    let manager = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let default_usage = execute(
+        &manager,
+        &USAGE.replace("site", "default"),
+        json!({ "locale": "en" }),
+    )
+    .await?;
+    assert_eq!(
+        default_usage["pageTemplatePublishedUsage"]["items"][0]["id"],
+        json!(fixture.page_id.to_string())
+    );
+    assert_eq!(
+        default_usage["pageTemplatePublishedUsage"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let service = PageService::new(db.clone(), event_bus(&db));
     let system = SecurityContext::system();
     PageTemplateService::new(db.clone())
@@ -789,12 +812,6 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
         )
         .await?;
 
-    let manager = schema(
-        &db,
-        tenant_id,
-        Some("web"),
-        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
-    );
     let page = execute(&manager, USAGE, json!({ "locale": "en" })).await?;
     let report = &page["pageTemplatePublishedUsage"];
     assert_eq!(report["locale"], json!("en"));

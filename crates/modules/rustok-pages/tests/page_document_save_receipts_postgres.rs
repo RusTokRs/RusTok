@@ -9,8 +9,8 @@ use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_outbox::OutboxModule;
 use rustok_pages::entities::{page, page_body, page_body_revision, page_translation};
 use rustok_pages::{
-    CreatePageInput, PageBodyInput, PageService, PageTranslationInput, PagesModule,
-    RestorePageBodyRevisionInput, SavePageDocumentInput,
+    CreatePageInput, PageBodyInput, PageService, PageTemplateService, PageTranslationInput,
+    PagesModule, RestorePageBodyRevisionInput, SavePageDocumentInput,
 };
 use rustok_test_utils::mock_transactional_event_bus;
 use sea_orm::{
@@ -310,48 +310,49 @@ async fn postgres_concurrent_page_create_replays_across_independent_connections(
     let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let service = PageService::new(primary.clone(), mock_transactional_event_bus());
     let peer_service = PageService::new(secondary.clone(), mock_transactional_event_bus());
-    let input = CreatePageInput {
-        translations: vec![PageTranslationInput {
-            locale: "en".to_string(),
-            title: "Concurrent create".to_string(),
-            slug: Some("concurrent-create".to_string()),
-            meta_title: None,
-            meta_description: None,
-        }],
-        template: Some("default".to_string()),
-        body: None,
-        channel_slugs: None,
-        publish: false,
-    };
-
-    let (left, right) = tokio::join!(
-        service.create_with_receipt(
-            tenant_id,
-            security.clone(),
-            input.clone(),
-            true,
-            "pages-postgres-create-concurrent-1".to_string(),
-        ),
-        peer_service.create_with_receipt(
-            tenant_id,
-            security,
-            input,
-            true,
-            "pages-postgres-create-concurrent-1".to_string(),
-        ),
-    );
-    let first = left?;
-    let second = right?;
-    assert_eq!(first.id, second.id);
-    assert_eq!(
-        page::Entity::find()
-            .filter(page::Column::TenantId.eq(tenant_id))
-            .all(&primary)
-            .await?
-            .len(),
-        1,
-        "two PostgreSQL pools must commit one page for one create key"
-    );
+    PageTemplateService::new(primary.clone())
+        .save(tenant_id, &security, "site", "en", vec![], vec![], None)
+        .await?;
+    for (index, template) in ["default", "site"].into_iter().enumerate() {
+        let slug = format!("concurrent-create-{template}");
+        let input = CreatePageInput {
+            translations: vec![PageTranslationInput {
+                locale: "en".to_string(),
+                title: slug.clone(),
+                slug: Some(slug),
+                meta_title: None,
+                meta_description: None,
+            }],
+            template: Some(template.to_string()),
+            body: None,
+            channel_slugs: None,
+            publish: false,
+        };
+        let request_key = format!("pages-postgres-create-concurrent-{template}");
+        let (left, right) = tokio::join!(
+            service.create_with_receipt(
+                tenant_id,
+                security.clone(),
+                input.clone(),
+                true,
+                request_key.clone()
+            ),
+            peer_service.create_with_receipt(tenant_id, security.clone(), input, true, request_key),
+        );
+        let first = left?;
+        let second = right?;
+        assert_eq!(first.id, second.id);
+        assert_eq!(first.template, template);
+        assert_eq!(
+            page::Entity::find()
+                .filter(page::Column::TenantId.eq(tenant_id))
+                .all(&primary)
+                .await?
+                .len(),
+            index + 1,
+            "two PostgreSQL pools must commit one page per create key"
+        );
+    }
 
     db_scope.close().await?;
     Ok(())

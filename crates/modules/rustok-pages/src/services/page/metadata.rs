@@ -1,22 +1,27 @@
+use std::collections::BTreeSet;
+
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QuerySelect,
+};
 use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_content::entities::node::ContentStatus;
-use rustok_core::SecurityContext;
+use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
 
 use crate::dto::{PageResponse, PatchPageMetadataInput};
-use crate::entities::page;
+use crate::entities::{page, page_translation};
 use crate::error::{PagesError, PagesResult};
+use crate::services::page_template::lock_and_check_selected_layout;
 use crate::services::rbac::{enforce_owned_scope, enforce_scope};
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
 
 use super::helpers::{
     build_page_metadata, enforce_expected_version, next_page_version, normalize_channel_slugs,
-    normalize_slug, storage_to_status, validate_page_translations,
+    normalize_locale, normalize_slug, storage_to_status, validate_page_translations,
 };
 use super::route::record_published_slug_redirects_in_tx;
 use super::{PAGE_KIND, PageService};
@@ -71,6 +76,52 @@ impl PageService {
             enforce_scope(&security, Resource::Pages, Action::Publish)?;
         }
         let template = input.template.unwrap_or_else(|| locked.template.clone());
+        let changes_layout = template != locked.template;
+        if !template.is_empty()
+            && template != "default"
+            && (changes_layout || input.translations.is_some())
+        {
+            if changes_layout
+                && security.get_scope(Resource::Pages, Action::Manage) != PermissionScope::All
+            {
+                return Err(PagesError::forbidden(
+                    "Non-default layout assignment requires Pages management permission",
+                ));
+            }
+            let existing_locales: BTreeSet<String> = page_translation::Entity::find()
+                .select_only()
+                .column(page_translation::Column::Locale)
+                .filter(page_translation::Column::TenantId.eq(tenant_id))
+                .filter(page_translation::Column::PageId.eq(page_id))
+                .into_tuple::<String>()
+                .all(&txn)
+                .await?
+                .into_iter()
+                .collect();
+            let requested_locales: BTreeSet<String> = input
+                .translations
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(|translation| normalize_locale(&translation.locale))
+                .collect::<PagesResult<_>>()?;
+            let locales: BTreeSet<_> = if changes_layout {
+                existing_locales.union(&requested_locales).collect()
+            } else {
+                // A title/slug edit need not repair legacy assignments, but no
+                // new translation may extend an unresolved layout.
+                requested_locales.difference(&existing_locales).collect()
+            };
+            if changes_layout && locales.is_empty() {
+                return Err(PagesError::validation(
+                    "Cannot assign a layout to a page without translations",
+                ));
+            }
+            // Sorted locale locks prevent inversions between concurrent assignments.
+            for locale in locales {
+                lock_and_check_selected_layout(&txn, tenant_id, locale, &template).await?;
+            }
+        }
         let metadata = build_page_metadata(&template, Some(&locked.metadata));
 
         for translation in input.translations.as_deref().unwrap_or(&[]) {

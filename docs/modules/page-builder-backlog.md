@@ -581,8 +581,12 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
    Both create forms list exact-locale layout keys, show suggested-layout availability
    and recheck the explicit choice. Both request the new checked-layout create contract;
    same-locale creation/deletion serialization is implemented for PostgreSQL
-   production and SQLite integration tests. Legacy labels and cross-locale
-   deletion checks are outside this guarantee; layout revisions are not pinned.
+   production and SQLite integration tests. Checked creation selects its
+   PostgreSQL isolation before reading or reserving receipts. Switching a
+   page to a non-default layout checks all of its translation locales;
+   metadata edits and approved translation applies check the exact layout
+   when a locale is added. Unchecked creation and pre-existing free-form
+   labels remain outside this guarantee; layout revisions are not pinned.
    Creators without `pages:manage` are offered only `default`, since non-default
    builder composition is manage-only; page-scoped composition authorization for
    editors of existing non-default pages remains open. Direct starter content editing now opens the observed tenant starter in the

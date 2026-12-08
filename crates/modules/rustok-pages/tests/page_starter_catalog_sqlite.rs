@@ -1309,6 +1309,152 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
 }
 
 #[tokio::test]
+async fn metadata_assignment_requires_the_layout_in_every_locale_and_does_not_replace_translations()
+-> TestResult<()> {
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::{PageTemplateService, PatchPageMetadataInput};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let pages = PageService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let layouts = PageTemplateService::new(db);
+    let system = SecurityContext::system();
+    let translation = |locale: &str, slug: &str| PageTranslationInput {
+        locale: locale.into(),
+        title: slug.into(),
+        slug: Some(slug.into()),
+        meta_title: None,
+        meta_description: None,
+    };
+    let page = pages
+        .create(
+            tenant,
+            system.clone(),
+            CreatePageInput {
+                translations: vec![translation("en", "en-page"), translation("fr", "fr-page")],
+                template: None,
+                channel_slugs: None,
+                publish: false,
+                body: None,
+            },
+        )
+        .await?;
+    let patch = |version, key: Option<&str>, translations| PatchPageMetadataInput {
+        expected_version: version,
+        translations,
+        template: key.map(str::to_owned),
+        channel_slugs: None,
+    };
+    let en = layouts
+        .save(tenant, &system, "site", "en", vec![], vec![], None)
+        .await?;
+    let assign = || {
+        patch(
+            page.version,
+            Some("site"),
+            Some(vec![translation("en", "new-en-page")]),
+        )
+    };
+    assert!(
+        matches!(pages.patch_metadata(tenant, system.clone(), page.id, assign()).await,
+        Err(PagesError::Validation(message)) if message.contains("locale `fr`"))
+    );
+    let original = pages.get(tenant, system.clone(), page.id).await?;
+    assert_eq!(original.version, page.version);
+    assert_eq!(original.template, "default");
+    assert_eq!(
+        original.translation.unwrap().slug.as_deref(),
+        Some("en-page")
+    );
+    let fr = layouts
+        .save(tenant, &system, "site", "fr", vec![], vec![], None)
+        .await?;
+    let editor = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_UPDATE],
+    );
+    assert!(matches!(
+        pages
+            .patch_metadata(tenant, editor, page.id, assign())
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    let assigned = pages
+        .patch_metadata(tenant, system.clone(), page.id, assign())
+        .await?;
+    assert_eq!(assigned.template, "site");
+    assert!(
+        assigned
+            .available_locales
+            .iter()
+            .any(|locale| locale == "fr")
+    );
+
+    let add_translation = || {
+        patch(
+            assigned.version,
+            None,
+            Some(vec![translation("de-DE", "de-page")]),
+        )
+    };
+    assert!(
+        matches!(pages.patch_metadata(tenant, system.clone(), page.id, add_translation()).await,
+        Err(PagesError::Validation(message)) if message.contains("de-DE"))
+    );
+    layouts
+        .save(tenant, &system, "site", "de", vec![], vec![], None)
+        .await?;
+    assert!(
+        pages
+            .patch_metadata(tenant, system.clone(), page.id, add_translation())
+            .await
+            .is_err()
+    );
+    layouts
+        .save(tenant, &system, "site", "de-DE", vec![], vec![], None)
+        .await?;
+    let translated = pages
+        .patch_metadata(tenant, system.clone(), page.id, add_translation())
+        .await?;
+    assert!(
+        translated
+            .available_locales
+            .iter()
+            .any(|locale| locale == "de-DE")
+    );
+    assert!(
+        layouts
+            .delete(tenant, &system, "site", "en", en.revision)
+            .await
+            .is_err()
+    );
+    assert!(
+        layouts
+            .delete(tenant, &system, "site", "fr", fr.revision)
+            .await
+            .is_err()
+    );
+    let reset = pages
+        .patch_metadata(
+            tenant,
+            system.clone(),
+            page.id,
+            patch(translated.version, Some("default"), None),
+        )
+        .await?;
+    assert_eq!(reset.template, "default");
+    layouts
+        .delete(tenant, &system, "site", "en", en.revision)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn checked_layout_create_and_same_locale_delete_do_not_both_commit() -> TestResult<()> {
     use rustok_pages::PageTemplateService;
     use rustok_pages::entities::{page, page_template};

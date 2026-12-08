@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::{
     entities::{page, page_translation},
     error::{PagesError, PagesResult},
+    services::page_template::lock_and_check_selected_layout,
     translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx},
 };
 
@@ -141,6 +142,15 @@ impl PageService {
                     return Err(PagesError::translation_conflict(
                         "Translation proposal expected a target Page locale that does not exist",
                     ));
+                }
+                if !page.template.is_empty() && page.template != "default" {
+                    lock_and_check_selected_layout(
+                        txn,
+                        tenant_id,
+                        input.target_locale.as_str(),
+                        &page.template,
+                    )
+                    .await?;
                 }
                 let inserted = page_translation::ActiveModel {
                     id: Set(Uuid::new_v4()),
