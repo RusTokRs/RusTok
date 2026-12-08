@@ -341,6 +341,7 @@ impl TranslationProgressService {
                 tracing::debug!(error = %error, "translation progress busy_timeout PRAGMA best-effort failed");
             }
         }
+        crate::workflow::lock_job_aggregate(&transaction, tenant_id, job_id).await?;
         let progress = refresh_job_progress(&transaction, tenant_id, job_id).await?;
         transaction.commit().await?;
         Ok(progress)

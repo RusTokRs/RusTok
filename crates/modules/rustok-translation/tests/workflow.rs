@@ -80,6 +80,7 @@ struct ApplyProviderState {
     wrong_target_locale: AtomicBool,
     next_error: Mutex<Option<PortError>>,
     receipts: Mutex<BTreeMap<String, TranslationApplicationReceipt>>,
+    apply_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
 }
 
 struct SnapshotProvider {
@@ -238,6 +239,10 @@ impl TranslationTargetProvider for SnapshotProvider {
         };
         receipts.insert(idempotency_key.to_string(), receipt.clone());
         drop(receipts);
+        let barrier = self.apply_state.apply_barrier.lock().await.clone();
+        if let Some(barrier) = barrier {
+            barrier.wait().await;
+        }
         if self
             .apply_state
             .fail_after_commit
@@ -2650,6 +2655,96 @@ async fn workflow_events_are_content_free_and_replay_once() {
     assert!(!serialized.contains("Held"));
     assert!(!serialized.contains("source_snapshot"));
     assert!(!serialized.contains("values"));
+}
+
+#[tokio::test]
+async fn concurrent_final_applies_complete_shared_job_once_and_keep_exact_progress() {
+    let (database, service, tenant_id, state) = fixture_with_apply_state().await;
+    let (first_item, first_proposal) =
+        create_approved_item(&service, tenant_id, "concurrent-final").await;
+    let first = job_item::Entity::find_by_id(first_item)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    let second = service
+        .add_item(
+            write_context(tenant_id, "concurrent-final-second"),
+            AddItemInput {
+                job_id: first.job_id,
+                identity: identity("concurrent-final-second"),
+            },
+        )
+        .await
+        .unwrap();
+    let second_proposal = submit_item(
+        &service,
+        tenant_id,
+        Uuid::new_v4(),
+        second.id,
+        "concurrent-final-second",
+    )
+    .await;
+    service
+        .approve_proposal(
+            user_write_context(
+                tenant_id,
+                Uuid::new_v4(),
+                Action::Resolve,
+                "concurrent-final-approve-second",
+            ),
+            ApproveProposalInput {
+                item_id: second.id,
+                proposal_id: second_proposal,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Both owner calls finish only after both apply operations are registered.
+    *state.apply_barrier.lock().await = Some(Arc::new(tokio::sync::Barrier::new(2)));
+    let (a, b) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            service.apply_proposal(
+                write_context(tenant_id, "concurrent-final-apply-first"),
+                ApplyProposalInput {
+                    item_id: first_item,
+                    proposal_id: first_proposal,
+                },
+            ),
+            service.apply_proposal(
+                write_context(tenant_id, "concurrent-final-apply-second"),
+                ApplyProposalInput {
+                    item_id: second.id,
+                    proposal_id: second_proposal,
+                },
+            ),
+        )
+    })
+    .await
+    .expect("concurrent owner applies must finish without deadlock");
+    a.unwrap();
+    b.unwrap();
+    let persisted = job::Entity::find_by_id(first.job_id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.status, "completed");
+    let progress = TranslationProgressService::new(
+        database.clone(),
+        Arc::new(TranslationTargetRegistry::default()),
+        Arc::new(TestTenantLocalePolicies),
+    )
+    .read_job_progress(read_context(tenant_id), first.job_id)
+    .await
+    .unwrap();
+    assert_eq!(progress.total_items, 2);
+    assert_eq!(progress.applied_items, 2);
+    assert_eq!(progress.applying_items, 0);
+    assert_eq!(progress.applied_required_units, 2);
+    assert_eq!(event_count(&database, "translation.job.completed").await, 1);
+    assert_eq!(event_count(&database, "translation.apply.completed").await, 2);
 }
 
 #[tokio::test]

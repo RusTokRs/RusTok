@@ -63,6 +63,12 @@ The implemented persistence foundation owns:
   request digests bind actor kind and identity; previously stored actor-unbound
   digests cannot be safely replayed and fail closed. The audited internal machine
   recovery path retains its explicit cross-actor save recovery semantics;
+- job-aggregate mutation order: acquire the tenant-scoped job row before item,
+  proposal, assignment, cancellation, retry, apply settlement, or progress
+  writes. The lock preserves the public job revision; item CAS remains the
+  mutation precondition. Cancellation reads its item set under the job lock;
+  terminal detection and progress rebuilding share the same serialization
+  boundary. Provider calls remain outside the transaction;
 - owner-provider-backed immutable item snapshots
   with request hashes and job revision CAS. Admission rejects mismatched owner
   locale pairs; content-bearing reads verify the stored digest, full resource

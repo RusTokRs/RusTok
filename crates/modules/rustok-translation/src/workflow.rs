@@ -16,7 +16,7 @@ use rustok_translation_targets::{
     TranslationTargetCapability, TranslationTargetProvider, TranslationTargetRegistry,
 };
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Set,
+    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set,
     TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
@@ -446,6 +446,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, job_model.id).await?;
         let item_id = generate_id();
         job_item::Entity::insert(job_item::ActiveModel {
             id: Set(item_id),
@@ -596,6 +597,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         proposal::Entity::insert(proposal::ActiveModel {
             id: Set(proposal_id),
             tenant_id: Set(tenant_id),
@@ -729,6 +731,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         let proposal_update = proposal::Entity::update_many()
             .col_expr(proposal::Column::SubmittedAt, Expr::value(Some(now)))
             .col_expr(
@@ -853,6 +856,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         let proposal_update = proposal::Entity::update_many()
             .col_expr(
                 proposal::Column::ApprovedByActorKind,
@@ -1008,6 +1012,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         assignment::Entity::insert(assignment::ActiveModel {
             id: Set(operation_id),
             tenant_id: Set(tenant_id),
@@ -1117,20 +1122,6 @@ impl TranslationWorkflowService {
         if job_model.revision != input.expected_revision {
             return Err(TranslationError::WorkflowRevisionConflict);
         }
-        let items = job_item::Entity::find()
-            .filter(job_item::Column::TenantId.eq(tenant_id))
-            .filter(job_item::Column::JobId.eq(job_model.id))
-            .all(&self.database)
-            .await?;
-        if items.iter().any(|item| item.status == "applying") {
-            return Err(TranslationError::JobCancellationInProgress);
-        }
-        let cancellable = items
-            .iter()
-            .filter(|item| !matches!(item.status.as_str(), "applied" | "excluded" | "cancelled"))
-            .collect::<Vec<_>>();
-        let cancelled_item_count = u64::try_from(cancellable.len())
-            .map_err(|_| TranslationError::WorkflowRevisionConflict)?;
         let next_job_revision = next_revision(job_model.revision)?;
         let cancellation_id = generate_id();
         let now = Utc::now().fixed_offset();
@@ -1145,16 +1136,28 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
-        // Re-check for in-flight apply under transaction isolation to prevent TOCTOU.
-        let applying_inside_tx = job_item::Entity::find()
+        lock_job_aggregate(&transaction, tenant_id, job_model.id).await?;
+        if let Some(existing) =
+            find_cancellation_by_idempotency(&transaction, tenant_id, &idempotency_key).await?
+        {
+            transaction.rollback().await?;
+            return replay_cancellation(existing, &context, &request_hash);
+        }
+        let items = job_item::Entity::find()
             .filter(job_item::Column::TenantId.eq(tenant_id))
             .filter(job_item::Column::JobId.eq(job_model.id))
-            .filter(job_item::Column::Status.eq("applying"))
-            .one(&transaction)
+            .order_by_asc(job_item::Column::Id)
+            .all(&transaction)
             .await?;
-        if applying_inside_tx.is_some() {
+        if items.iter().any(|item| item.status == "applying") {
             return Err(TranslationError::JobCancellationInProgress);
         }
+        let cancellable = items
+            .iter()
+            .filter(|item| !matches!(item.status.as_str(), "applied" | "excluded" | "cancelled"))
+            .collect::<Vec<_>>();
+        let cancelled_item_count = u64::try_from(cancellable.len())
+            .map_err(|_| TranslationError::WorkflowRevisionConflict)?;
         let job_update = job::Entity::update_many()
             .col_expr(job::Column::Status, Expr::value("cancelled"))
             .col_expr(job::Column::Revision, Expr::value(next_job_revision))
@@ -1290,6 +1293,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         retry::Entity::insert(retry::ActiveModel {
             id: Set(retry_id),
             tenant_id: Set(tenant_id),
@@ -1412,6 +1416,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         apply_operation::Entity::insert(apply_operation::ActiveModel {
             id: Set(operation_id),
             tenant_id: Set(tenant_id),
@@ -1820,6 +1825,8 @@ impl TranslationWorkflowService {
         };
         let terminal_item_revision = next_revision(operation.applying_item_revision)?;
         let now = Utc::now().fixed_offset();
+        let aggregate_item =
+            find_item(&self.database, operation.tenant_id, operation.item_id).await?;
         let transaction = self.database.begin().await?;
         {
             use sea_orm::{ConnectionTrait as _, DbBackend};
@@ -1831,6 +1838,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, operation.tenant_id, aggregate_item.job_id).await?;
         let operation_update = apply_operation::Entity::update_many()
             .col_expr(
                 apply_operation::Column::Status,
@@ -1991,6 +1999,8 @@ impl TranslationWorkflowService {
         lease_token: Uuid,
         event_actor_id: Option<Uuid>,
     ) -> TranslationResult<ApplyRecord> {
+        let aggregate_item =
+            find_item(&self.database, operation.tenant_id, operation.item_id).await?;
         let transaction = self.database.begin().await?;
         {
             use sea_orm::{ConnectionTrait as _, DbBackend};
@@ -2002,6 +2012,7 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        lock_job_aggregate(&transaction, operation.tenant_id, aggregate_item.job_id).await?;
         if let Some(existing) = find_apply_receipt_by_idempotency(
             &transaction,
             operation.tenant_id,
@@ -2946,6 +2957,28 @@ pub(crate) fn validate_item_snapshot(
         return Err(TranslationError::WorkflowRevisionConflict);
     }
     Ok(snapshot)
+}
+
+/// Serialize all mutations of a job aggregate before touching child rows.
+/// PostgreSQL takes a non-key row write lock; SQLite acquires its writer lock.
+/// The self-assignment intentionally preserves the public revision and timestamp.
+/// This must be the first write in the transaction, before any child or progress
+/// row is locked, so terminal detection and projection reads see one predecessor.
+pub(crate) async fn lock_job_aggregate(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    job_id: Uuid,
+) -> TranslationResult<()> {
+    let locked = job::Entity::update_many()
+        .col_expr(job::Column::Revision, Expr::col(job::Column::Revision).into())
+        .filter(job::Column::Id.eq(job_id))
+        .filter(job::Column::TenantId.eq(tenant_id))
+        .exec(transaction)
+        .await?;
+    if locked.rows_affected != 1 {
+        return Err(TranslationError::JobNotFound);
+    }
+    Ok(())
 }
 
 async fn find_job<C>(database: &C, tenant_id: Uuid, job_id: Uuid) -> TranslationResult<job::Model>
