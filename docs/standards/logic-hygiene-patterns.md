@@ -4616,3 +4616,15 @@ response. Treat failed readback as an unresolved issuance. Local readback does
 not enforce exclusive role assumption or prove effective permissions.
 Owner: [AWS STS adapter](../../crates/modules/rustok-modules/src/storage_cutover/aws_sts.rs).
 Offline regressions authored, unrun; no live AWS evidence.
+
+
+### P-NATIVE-MANIFEST-CANDIDATE-ATOMICITY — reject without mutating caller state
+
+Category: module lifecycle. Dimensions: dependency, composition, error handling.
+A native install, uninstall or version-pin operation must not mutate the caller's
+manifest before validating the complete candidate. Clone, apply, validate, and
+replace only on success; preserve membership, default-enabled intent and pins
+on every error. Owner-side build/deployment admission remains separate.
+Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
+[Forum regression](../../apps/server/src/modules/manifest/tests.rs).
+Regression source authored, not executed.
