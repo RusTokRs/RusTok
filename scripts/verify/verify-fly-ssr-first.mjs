@@ -74,7 +74,7 @@ for (const forbidden of [
   rejectMarker('appsAdmin', forbidden, `apps/admin must not force ${forbidden}`);
 }
 requireMarkers('appsAdminMain', [
-  '#[tokio::main]',
+  '#[tokio::main(flavor = "local")]',
   'generate_route_list(App)',
   '/api/admin/pages/{page_id}/builder/intents',
   'rustok_auth_ui::transport::fetch_current_user(',
@@ -207,7 +207,7 @@ for (const forbidden of [
 requireMarkers('adminCargo', [
   'default = ["ssr", "browser-js"]',
   'browser-js = [\n  "dep:wasm-bindgen",\n  "dep:wasm-bindgen-futures",\n  "dep:js-sys",\n  "dep:web-sys",\n]',
-  'wasm-client = ["fly-leptos/wasm-client", "browser-js"]',
+  'wasm-client = ["fly-leptos/wasm-client", "fly-web/wasm-client", "browser-js"]',
   'fly-browser = { path = "../../../ui/fly/browser" }',
   'fly-leptos = { path = "../../../ui/fly/leptos", default-features = false }',
 ], 'Page Builder admin feature boundary');
@@ -415,6 +415,19 @@ requireMarkers('adminIsolatedCanvas', [
   'use_context::<UiCspNonce>()',
   'csp_nonce.as_ref()',
 ], 'Page Builder canvas nonce');
+requireMarkers('adminIsolatedCanvas', [
+  'node_ref=iframe_node',
+  'if iframe_node.get().is_some()',
+  'untrack(&bind_on_mount);',
+  'let on_iframe_load = move |_| bind_canvas();',
+  'Some((instance, port)) if instance == &expected_instance_id',
+  'fly_web::IframeBridgeMessage::RequestSnapshot',
+], 'Page Builder hydrated canvas snapshot handshake');
+const canvasBind = source.adminIsolatedCanvas.indexOf('bridge_subscription.set_value(Some(subscription));');
+const canvasRequest = source.adminIsolatedCanvas.indexOf('fly_web::IframeBridgeMessage::RequestSnapshot');
+if (canvasBind < 0 || canvasRequest <= canvasBind) {
+  failures.push('Page Builder must subscribe before requesting the iframe snapshot');
+}
 requireMarkers('adminCanvasDocument', [
   '<style{nonce_attribute}>',
   '<script{nonce_attribute}>',

@@ -77,13 +77,16 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
         }
     });
 
+    let iframe_node = NodeRef::<leptos::html::Iframe>::new();
     #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
     let bridge_subscription = StoredValue::new_local(None::<fly_leptos::IframeJsonSubscription>);
+    #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
+    let outbound = StoredValue::new_local(None::<(String, fly_web::IframeMessagePort)>);
 
-    let on_iframe_load = {
+    let bind_canvas = {
         let runtime = runtime.clone();
         let expected_instance_id = instance_id;
-        move |_| {
+        move || {
             let iframe_id = iframe_id.get_untracked();
             #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
             let identity_runtime = runtime.clone();
@@ -106,12 +109,12 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
                 let identity_runtime = identity_runtime.clone();
                 let decoder_instance = expected_instance_id.clone();
                 let message_runtime = runtime.clone();
+                // The sandboxed srcdoc has an opaque origin; both directions use the same
+                // configured bridge contract.
+                let origin = crate::ui::browser_adapter::PAGE_BUILDER_CANVAS_EXPECTED_ORIGIN;
                 match fly_leptos::IframeJsonSubscription::subscribe_by_element_id(
-                    iframe_id.clone(),
-                    // One contract with the adapter configuration and the `sandbox` attribute on
-                    // the iframe above: a srcdoc document without `allow-same-origin` reports the
-                    // opaque origin, so this side must accept exactly that value.
-                    crate::ui::browser_adapter::PAGE_BUILDER_CANVAS_EXPECTED_ORIGIN,
+                    &iframe_id,
+                    origin,
                     move |payload, last_sequence| {
                         let current_instance = identity_runtime.controller.with(|controller| {
                             canvas_instance_id(
@@ -138,7 +141,30 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
                         )
                     },
                 ) {
-                    Ok(subscription) => bridge_subscription.set_value(Some(subscription)),
+                    Ok(subscription) => {
+                        bridge_subscription.set_value(Some(subscription));
+                        // Mount and load can both bind the same document. Keep the outbound
+                        // sequence across those binds so the child accepts the newer request.
+                        let posted = outbound.try_update_value(|current| {
+                            let port = match current {
+                                Some((instance, port)) if instance == &expected_instance_id => port,
+                                _ => {
+                                    let port = fly_web::IframeMessagePort::new(
+                                        &expected_instance_id,
+                                        origin,
+                                    )?;
+                                    &mut current.insert((expected_instance_id, port)).1
+                                }
+                            };
+                            port.post_by_element_id(
+                                iframe_id,
+                                fly_web::IframeBridgeMessage::RequestSnapshot,
+                            )
+                        });
+                        if let Some(Err(error)) = posted {
+                            runtime.fail(error.to_string());
+                        }
+                    }
                     Err(error) => runtime.fail(error.to_string()),
                 }
             }
@@ -148,6 +174,19 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
             }
         }
     };
+
+    #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
+    {
+        let bind_on_mount = bind_canvas.clone();
+        Effect::new(move |_| {
+            // Hydration can miss the iframe's initial announcement. Track only attachment:
+            // a bridge message can write to the controller and must not trigger another bind.
+            if iframe_node.get().is_some() {
+                untrack(&bind_on_mount);
+            }
+        });
+    }
+    let on_iframe_load = move |_| bind_canvas();
 
     let viewport_runtime = runtime.clone();
     let viewport_geometry = Memo::new(move |_| {
@@ -196,6 +235,7 @@ pub fn IsolatedAuthoringCanvas(runtime: AdminEditorRuntime) -> impl IntoView {
                         <div class="h-full w-full overflow-hidden bg-white">
                             <iframe
                                 id=move || iframe_id.get()
+                                node_ref=iframe_node
                                 title="Fly page canvas"
                                 // `allow-scripts` without `allow-same-origin` gives the srcdoc
                                 // document an opaque origin, which is why the browser adapter is

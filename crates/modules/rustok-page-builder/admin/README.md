@@ -312,6 +312,9 @@ the supplied consumer facade. Save completion is attempt-aware; browser previews
 scenario/context and lifecycle flags in the same session. The Page Builder Dioxus host now mounts
 the isolated iframe canvas, forwards geometry/hover/focus/keyboard events, completes palette and
 selected-layer drag/drop, commits bounded resize patches and participates in peer-write fencing.
+The Leptos browser canvas subscribes and requests an authoritative snapshot at mount and after
+iframe loads. This recovers readiness and geometry even if hydration missed the frame's initial
+announcement. Rebinding the same canvas keeps the outbound request sequence monotonic.
 Both framework adapters use the same Page Builder resize policy for pointer and keyboard
 input: a 4px grid, 24px/20px minimum width/height and a 100,000px maximum on either axis.
 A canvas admits only one pointer resize at a time, even when different pointer types
