@@ -79,6 +79,17 @@ pub(crate) fn direct_access_matches(token: &str, tenant_id: &str, user_id: &str)
     })
 }
 
+/// Read the token's deadline only to cap the local session projection.
+/// This does not verify a signature or grant access.
+pub(crate) fn access_expiry_from_token(token: &str) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct ExpiryClaim {
+        exp: i64,
+    }
+    let claims: ExpiryClaim = decode_access_claims(token)?;
+    (claims.exp > 0).then_some(claims.exp)
+}
+
 fn decode_access_claims<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
     let mut parts = token.split('.');
     let header = parts.next()?;

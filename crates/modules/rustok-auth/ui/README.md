@@ -109,9 +109,13 @@ hosts supply verified state via `provide_server_auth_snapshot`. Reading or writi
 public fields requires a source migration. This does not make client state an authorization
 boundary or constrain unrelated scripts and tabs.
 
-Direct-cookie and native session responses require a nonempty access token
-and a positive lifetime representable as a local session deadline. Native
-sign-in and registration validate the response before persisting the BFF cookie.
+Direct-cookie and native session responses require a positive, representable
+lifetime and a usable access-token expiry. The local deadline is the earlier
+of the received TTL and the JWT `exp` claim; delayed responses cannot extend it.
+The parsed claim only bounds the UI projection and never authenticates a user.
+Native sign-in and registration validate the response before persisting the BFF
+cookie. On restore, a missing, expired or near-expiry access session goes
+through the existing cookie refresh path before attempting a current-user read.
 Both REST adapters require an explicit success acknowledgment for invitation
 acceptance and public recovery operations; GraphQL password-reset requests
 require the mutation's success flag. Malformed responses do not report success.

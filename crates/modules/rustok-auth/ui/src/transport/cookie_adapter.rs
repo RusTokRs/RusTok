@@ -45,10 +45,8 @@ fn to_user_session(
     payload: CookieSessionResponse,
     tenant: String,
 ) -> Result<(AuthUser, AuthSession), AuthError> {
-    if payload.access_token.is_empty() {
-        return Err(AuthError::Network);
-    }
-    let expires_at = access_session_deadline(now_unix_secs(), payload.expires_in)?;
+    let expires_at =
+        access_session_deadline(now_unix_secs(), payload.expires_in, &payload.access_token)?;
     let user = AuthUser {
         id: payload.user.id,
         email: payload.user.email,

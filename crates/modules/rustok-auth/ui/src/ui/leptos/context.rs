@@ -132,6 +132,10 @@ fn now_unix_secs() -> i64 {
     }
 }
 
+fn restore_needs_refresh(session: Option<&AuthSession>, now: i64) -> bool {
+    session.is_none_or(|session| session.is_expired(now))
+}
+
 #[derive(Clone)]
 pub struct AuthContext {
     // The handles stay private too: rebinding a public projection on one clone must not let
@@ -688,13 +692,16 @@ impl AuthContext {
     }
 
     /// Restore session state after a page load: revalidate the
-    /// in-memory/SSR-provided session when present, otherwise attempt
-    /// a silent cookie refresh for the persisted tenant.
+    /// in-memory/SSR-provided session when still usable, otherwise
+    /// attempt cookie refresh before sending a current-user request.
     pub async fn restore_session(&self) -> Result<(), AuthError> {
-        match self.session.try_get_untracked() {
-            Some(Some(_)) => self.fetch_current_user().await,
-            Some(None) => self.refresh_session().await,
-            None => Err(AuthError::Network),
+        let Some(session) = self.session.try_get_untracked() else {
+            return Err(AuthError::Network);
+        };
+        if restore_needs_refresh(session.as_ref(), now_unix_secs()) {
+            self.refresh_session().await
+        } else {
+            self.fetch_current_user().await
         }
     }
 
@@ -936,6 +943,18 @@ mod tests {
             expires_at: i64::MAX,
             tenant: "shop".into(),
         }
+    }
+
+    #[test]
+    fn restoring_session_refreshes_before_using_expiring_access() {
+        let session = AuthSession {
+            expires_at: 1_000,
+            ..session()
+        };
+        assert!(restore_needs_refresh(None, 939));
+        assert!(!restore_needs_refresh(Some(&session), 939));
+        assert!(restore_needs_refresh(Some(&session), 940));
+        assert!(restore_needs_refresh(Some(&session), 1_000));
     }
 
     fn user() -> AuthUser {

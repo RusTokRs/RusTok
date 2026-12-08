@@ -2030,7 +2030,11 @@ credentials in both directions; session endpoints retain their cookie
 behavior. Native Leptos REST relays preserve HTTP errors by status without
 forwarding response bodies. The Leptos refresh transports permit exactly one
 proof-bound retry after an ambiguous network or HTTP 408/5xx result, but not
-after HTTP 409 or 429. Regression sources are authored, unrun.
+after HTTP 409 or 429. Leptos caps its local access deadline at the earlier of
+receipt TTL and JWT expiry, and restores a near-expiry access session through
+cookie refresh rather than a stale current-user query. The server remains
+authoritative for signature, lifetime and session policy. Regression sources
+are authored, unrun.
 
 The Leptos verification screen refreshes an existing registration session after
 confirmation. If invite acceptance did not establish a session, or that refresh

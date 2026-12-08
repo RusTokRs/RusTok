@@ -758,8 +758,9 @@ mod tests {
         let successor = "c3".repeat(32);
         let credential = RefreshCredential::parse(&format!("shop.{bearer}.{seed}")).unwrap();
         let proof = credential.retry_key().unwrap();
+        let access_token = "header.eyJleHAiOjI1MzQwMjMwMDc5OX0.signature";
         let body = serde_json::json!({
-            "access_token": "access", "refresh_token": successor,
+            "access_token": access_token, "refresh_token": successor,
             "token_type": "Bearer", "expires_in": 900,
             "user": {"id":"user", "email":"user@example.test", "name":null, "role":"member", "status":"active"}
         }).to_string();
@@ -773,7 +774,7 @@ mod tests {
                 exchange_refresh_token_at(&url, credential.clone(), None, None)
                     .await
                     .unwrap();
-            assert_eq!(payload.session.token, "access");
+            assert_eq!(payload.session.token, access_token);
             assert_eq!(rotated.token(), successor);
             assert_ne!(rotated.retry_key().unwrap(), proof);
             let requests = requests.await.unwrap();
