@@ -86,6 +86,53 @@ fn iggy_connector_entrypoint_is_excluded_from_the_static_module_registry() {
 }
 
 #[test]
+fn required_kernel_cannot_be_removed_from_manifest() {
+    let manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
+    for slug in [
+        "modules", "auth", "cache", "channel", "email", "index", "search",
+        "outbox", "events", "tenant", "rbac", "translation",
+    ] {
+        let mut candidate = manifest.clone();
+        assert!(matches!(
+            ManifestManager::uninstall_module(&mut candidate, slug),
+            Err(ManifestError::RequiredModule(ref rejected)) if rejected == slug
+        ));
+        assert!(candidate.modules.contains_key(slug));
+    }
+    assert!(!manifest.modules["ai"].required);
+}
+
+#[test]
+fn deployment_build_omits_ai_and_bridge_without_ai_membership() {
+    let mut manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
+    let selected = ManifestManager::build_execution_plan(&manifest);
+    assert!(selected.cargo_features.iter().any(|f| f == "mod-ai"));
+    assert!(selected.cargo_features.iter().any(|f| f == "ai-translation"));
+    manifest.modules.remove("ai");
+    let without_ai = ManifestManager::build_execution_plan(&manifest);
+    assert!(!without_ai.cargo_features.iter().any(|f| f == "mod-ai" || f == "ai-translation"));
+    assert!(without_ai.cargo_features.iter().any(|f| f == "mod-translation"));
+}
+
+#[cfg(feature = "mod-ai")]
+#[test]
+#[serial]
+fn selected_optional_ai_extension_keeps_runtime_toggle_protection() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
+    let mut ai = manifest.modules.remove("ai").unwrap();
+    assert!(!ai.required);
+    ai.path = Some(workspace.join(ai.path.unwrap()).to_string_lossy().into_owned());
+    manifest.modules = HashMap::from([("ai".to_owned(), ai)]);
+    let registry = rustok_core::ModuleRegistry::new().register(rustok_ai::AiModule);
+    assert!(registry.is_core("ai"));
+    ManifestManager::validate_with_registry(&manifest, &registry).unwrap();
+}
+
+#[test]
 fn settings_schema_distinguishes_unknown_module_from_known_empty_schema() {
     let package_dir = tempdir().unwrap();
     write_module_manifest(

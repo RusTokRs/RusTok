@@ -87,9 +87,11 @@ fn build_optional_module_entry(
     slug: String,
     spec: ModuleSpec,
 ) -> Result<Option<OptionalModuleEntry>, Box<dyn std::error::Error>> {
-    // Core modules have explicit host wiring. Required runtime extensions still
-    // contribute their feature-gated surfaces through the package manifest.
-    if spec.required && spec.runtime != "extension" {
+    // The original Core modules have explicit host wiring. Translation is
+    // registered by the distribution as Core but still owns manifest-generated
+    // GraphQL surfaces; do not drop those surfaces when it becomes required.
+    // Runtime extensions likewise contribute feature-gated surfaces.
+    if spec.required && spec.runtime != "extension" && slug != "translation" {
         return Ok(None);
     }
 

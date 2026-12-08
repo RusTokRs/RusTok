@@ -2,7 +2,9 @@
 
 ## Purpose
 
-`rustok-ai` is RusToK's AI host/orchestrator capability crate.
+`rustok-ai` is RusToK's optional deployment-scoped AI host/orchestrator capability crate.
+It is not a required platform module. A deployment that selects it keeps its
+runtime handles and workers globally active; tenant toggles do not manage them.
 
 It sits above `rustok-mcp`, keeps model-provider orchestration out of `rustok-mcp`, and owns the
 typed runtime contracts for provider profiles, task profiles, hybrid direct/MCP execution,

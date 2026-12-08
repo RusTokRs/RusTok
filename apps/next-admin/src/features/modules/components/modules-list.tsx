@@ -386,13 +386,15 @@ export function ModulesList({
     [apiOpts]
   );
 
-  const coreModules = modules.filter((module) => module.kind === 'core');
-  const optionalModules = modules.filter(
-    (module) => module.kind === 'optional'
-  );
   const installedSet = new Set(installedModules.map((module) => module.slug));
   const installedMap = new Map(
     installedModules.map((module) => [module.slug, module])
+  );
+  const coreModules = modules.filter(
+    (module) => installedMap.get(module.moduleSlug)?.required ?? (module.kind === 'core')
+  );
+  const optionalModules = modules.filter(
+    (module) => !(installedMap.get(module.moduleSlug)?.required ?? (module.kind === 'core'))
   );
   const catalogMap = new Map(
     marketplaceCatalog.map((module) => [module.slug, module])
@@ -1063,14 +1065,15 @@ export function ModulesList({
         id: 'kind',
         header: 'Type',
         sortable: true,
-        cell: (module) => (
-          <Badge
-            variant={module.kind === 'core' ? 'secondary' : 'outline'}
-            className='text-xs whitespace-nowrap'
-          >
-            {module.kind === 'core' ? t('badge.core') : 'Optional'}
-          </Badge>
-        )
+        cell: (module) => {
+          const systemModule = installedMap.get(module.moduleSlug)?.required ?? (module.kind === 'core');
+          return (
+            <Badge variant={systemModule ? 'secondary' : 'outline'} className='gap-1 text-xs whitespace-nowrap'>
+              {systemModule && <IconShieldLock className='h-3 w-3' aria-hidden='true' />}
+              {systemModule ? t('badge.core') : module.kind === 'core' ? t('badge.extension') : 'Optional'}
+            </Badge>
+          );
+        }
       },
       {
         id: 'version',
@@ -1769,6 +1772,7 @@ export function ModulesList({
                     <ModuleCard
                       key={module.moduleSlug}
                       module={module}
+                      systemModule
                       catalogModule={catalogMap.get(module.moduleSlug) ?? null}
                       loading={loading === module.moduleSlug}
                       platformLoading={platformLoading === module.moduleSlug}
@@ -1801,6 +1805,7 @@ export function ModulesList({
                       <ModuleCard
                         key={module.moduleSlug}
                         module={module}
+                        systemModule={false}
                         catalogModule={
                           catalogMap.get(module.moduleSlug) ?? null
                         }

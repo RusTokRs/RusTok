@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use rustok_ui_leptos::{Icon, IconName};
 
 use crate::entities::module::{MarketplaceModule, ModuleInfo};
 use crate::{Locale, use_admin_locale};
@@ -33,6 +34,7 @@ fn ui_classification_label(classification: &str, locale: Locale) -> &'static str
 #[component]
 pub fn ModuleCard(
     module: ModuleInfo,
+    #[prop(optional)] system_module: bool,
     #[prop(default = None)] catalog_module: Option<MarketplaceModule>,
     #[prop(into)] tenant_loading: Signal<bool>,
     #[prop(into)] platform_loading: Signal<bool>,
@@ -116,8 +118,11 @@ pub fn ModuleCard(
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                         {is_core.then(|| view! {
-                            <span class="inline-flex items-center rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-foreground">
-                                {i18n.translate("modules.badge.core")}
+                            <span class="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-xs font-semibold text-primary-foreground">
+                                {system_module.then(|| view! {
+                                    <Icon name=IconName::Shield class="h-3 w-3" />
+                                })}
+                                {if system_module { i18n.translate("modules.badge.core") } else { i18n.translate("modules.badge.extension") }}
                             </span>
                         })}
                         {(!is_core).then(|| view! {
@@ -441,7 +446,7 @@ pub fn ModuleCard(
                                 {tr(locale, "Details", "Детали")}
                             </button>
                             <span class="text-xs text-muted-foreground">
-                                {tr(locale, "Built into the platform manifest", "Встроен в platform manifest")}
+                                {if system_module { tr(locale, "Built into the platform manifest", "Встроен в platform manifest").to_string() } else { i18n.translate("modules.badge.extension").to_string() }}
                             </span>
                         </div>
                     }

@@ -78,6 +78,11 @@ pub fn server_features(
     Ok(defaults
         .iter()
         .filter(|feature| {
+            // AI is a deployment extension, not a required baseline. Its
+            // translation bridge must not silently re-enable it.
+            if matches!(feature.as_str(), "mod-ai" | "ai-translation") && !installed("ai") {
+                return false;
+            }
             MANAGED_MODULES
                 .iter()
                 .find(|module| module.server_feature == feature.as_str())

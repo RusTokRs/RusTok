@@ -14,6 +14,6 @@ fn translation_module_matches_canonical_contract() {
     let module = crate::TranslationModule;
     assert_eq!(module.slug(), "translation");
     assert_eq!(module.name(), "Translation");
-    assert_eq!(module.kind(), ModuleKind::Optional);
+    assert_eq!(module.kind(), ModuleKind::Core);
     assert!(module.dependencies().is_empty());
 }

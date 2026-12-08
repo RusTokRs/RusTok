@@ -30,6 +30,9 @@ search = { crate = "rustok-search", source = "path", path = "crates/modules/rust
 outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rustok-outbox", required = true }
 tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
 rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
+translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
+modules = { crate = "rustok-modules", source = "path", path = "crates/modules/rustok-modules", required = true }
+events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
 
 [settings]
 default_enabled = []

@@ -46,7 +46,7 @@ impl RusToKModule for TranslationModule {
     }
 
     fn kind(&self) -> ModuleKind {
-        ModuleKind::Optional
+        ModuleKind::Core
     }
 
     fn dependencies(&self) -> &[&'static str] {
@@ -130,7 +130,7 @@ mod tests {
         let module = TranslationModule::new();
         assert_eq!(module.slug(), "translation");
         assert_eq!(module.name(), "Translation");
-        assert_eq!(module.kind(), ModuleKind::Optional);
+        assert_eq!(module.kind(), ModuleKind::Core);
         assert!(module.dependencies().is_empty());
         assert_eq!(module.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(module, TranslationModule);

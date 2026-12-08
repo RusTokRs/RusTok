@@ -2,7 +2,9 @@
 
 ## Purpose
 
-The Translation module is the tenant translation control plane. It coordinates
+Translation is a required Core module and the tenant translation control plane.
+It is always available to the tenant lifecycle; RBAC and owner locale policies
+still govern access. Manual workflows do not require AI. It coordinates
 work while each domain owner remains authoritative for localized business data.
 
 ## Responsibility Zone

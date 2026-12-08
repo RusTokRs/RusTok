@@ -14,12 +14,9 @@ use crate::module::{
 /// - `core_modules`     — `ModuleKind::Core`: always active, cannot be disabled.
 /// - `optional_modules` — `ModuleKind::Optional`: per-tenant toggle via `ModuleLifecycleService`.
 ///
-/// # Core modules (DO NOT REMOVE OR RECLASSIFY without an ADR)
-/// | slug     | crate            | reason                                        |
-/// |----------|------------------|-----------------------------------------------|
-/// | `index`  | rustok-index     | CQRS read-path, storefront depends on it      |
-/// | `tenant` | rustok-tenant    | tenant resolution, every request passes here  |
-/// | `rbac`   | rustok-rbac      | RBAC enforcement on all CRUD handlers         |
+/// The mandatory platform membership is defined by `modules.toml` and the
+/// Core/Optional ADR. A selected deployment extension can also be runtime-Core
+/// (globally active) without being mandatory in the distribution.
 #[derive(Clone, Default)]
 pub struct ModuleRegistry {
     core_modules: Arc<HashMap<String, Arc<dyn RusToKModule>>>,

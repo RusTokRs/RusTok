@@ -32,20 +32,27 @@ pub trait RusToKModule {
 
 Modules with `ModuleKind::Core` are registered in `ModuleRegistry` in a separate `core_modules` bucket. `ModuleLifecycleService::toggle_module()` returns `ToggleModuleError::CoreModuleCannotBeDisabled` when attempting to disable them.
 
-The following modules are marked as Core:
-- `IndexModule` (`rustok-index`) — CQRS read-path, critical for storefront
-- `TenantModule` (`rustok-tenant`) — tenant lifecycle hooks and health
-- `RbacModule` (`rustok-rbac`) — RBAC lifecycle hooks and health
+### Current platform membership (2026-12-08)
 
-The following components **do not receive `ModuleKind`** — they are not `RusToKModule`:
-- `rustok-outbox` — infrastructure component, initialized via `build_event_runtime()`, not through the registry; is Compile-time Infrastructure
-- `rustok-test-utils` — exclusively `[dev-dependencies]`, does not enter the production binary
-- `utoipa-swagger-ui-vendored` — vendored Swagger UI static assets, not a platform module
+The required platform modules are the twelve entries declared as required in
+`modules.toml`: modules, auth, cache, channel, email, index, search, outbox,
+events, tenant, rbac and translation. They cannot be removed from the platform
+composition or disabled for a tenant. Translation is a platform capability even
+for a single-locale tenant; manual workflows and locale handling never require AI.
+RBAC and owner policies still apply.
 
-The following modules remain Optional:
-- `ContentModule`, `CommerceModule`, `BlogModule`, `ForumModule`, `PagesModule`
+`required` governs deployment membership; `ModuleKind::Core` governs tenant
+lifecycle protection. For ordinary modules these agree. Deployment extensions
+(`runtime = "extension"`) are a distinct composition scope: AI and Iggy are
+optional at deployment scope, and runtime handles/workers are globally active
+when selected. They must not be disabled by a tenant toggle. AI is not part of
+the required platform kernel, and removing it from the deployment selection
+also removes the AI/Translation bridge. The regular tenant toggle and native
+membership workflows must not claim deployment-extension support they do not have.
 
-`BlogModule` and `ForumModule` additionally fill in `fn dependencies() -> &["content"]`.
+Other domain modules remain optional, subject to their dependency constraints.
+The canonical manifest and generated module topology document list current
+membership; support crates that are not `RusToKModule` are not tenant modules.
 
 ## Consequences
 
@@ -60,5 +67,5 @@ The following modules remain Optional:
 - Requires updating `ModuleRegistry` and `ModuleLifecycleService`.
 
 **Follow-up:**
-- Update the `modules.toml` schema, adding `required = true` for Core modules.
-- Update documentation in `docs/modules/overview.md`.
+- Keep the manifest, module topology, runtime registry and both operator clients synchronized.
+- Verify full kernel mutation rejection and deployment-extension removal across the production build and UI paths.

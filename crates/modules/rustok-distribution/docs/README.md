@@ -10,7 +10,9 @@ explicitly selected cross-module bridges. The `ai-translation` feature is a
 composition feature, not a module slug: it requires `mod-ai` and
 `mod-translation` and publishes a Translation-owned lazy factory without
 placing AI/Translation imports in the server host. The production server
-profile selects this bridge. Composition evidence verifies the fail-closed
+profile selects this bridge only when AI is present in the deployment manifest.
+Translation is registered unconditionally as Core; its existing feature enables
+runtime work support, independently of whether the optional AI bridge is selected. Composition evidence verifies the fail-closed
 deployment state: without the result keyring, the factory resolves to no
 machine provider and manual Translation workflows remain available.
 

@@ -161,6 +161,7 @@ pub fn build_registry() -> ModuleRegistry {
         .register(EventsModule)
         .register(TenantModule)
         .register(RbacModule)
+        .register(rustok_translation::TranslationModule)
         .register(SocialGraphModule);
 
     #[cfg(feature = "mod-cart")]
@@ -241,8 +242,6 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(flex::FlexModule);
     #[cfg(feature = "mod-media")]
     let registry = registry.register(rustok_media::MediaModule);
-    #[cfg(feature = "mod-translation")]
-    let registry = registry.register(rustok_translation::TranslationModule);
     #[cfg(feature = "mod-seo")]
     let registry = registry.register(rustok_seo::SeoModule);
     #[cfg(feature = "mod-workflow")]

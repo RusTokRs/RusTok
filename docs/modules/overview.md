@@ -68,6 +68,7 @@ It is important to distinguish:
 | `events` | `rustok-events-module` | — |
 | `tenant` | `rustok-tenant` | — |
 | `rbac` | `rustok-rbac` | — |
+| `translation` | `rustok-translation` | — |
 
 ### Optional
 
@@ -113,7 +114,6 @@ It is important to distinguish:
 | `media` | `rustok-media` | — |
 | `seo` | `rustok-seo` | `content` |
 | `workflow` | `rustok-workflow` | — |
-| `translation` | `rustok-translation` | — |
 | `alloy` | `alloy` | — |
 | `flex` | `flex` | — |
 | `docs` | `rustok-docs` | `flex` |
@@ -130,7 +130,7 @@ It is important to distinguish:
 
 | Slug | Crate | Runtime | Required |
 |---|---|---|---|
-| `ai` | `rustok-ai` | `extension` | true |
+| `ai` | `rustok-ai` | `extension` | false |
 | `iggy_connector` | `rustok-iggy-connector` | `extension` | false |
 <!-- @generated:module-topology-end -->
 
@@ -178,7 +178,8 @@ If a module provides UI, that UI must remain module-owned:
 `alloy` and `flex` are capability-oriented in product meaning, but both are declared
 in `modules.toml` and participate in `ModuleRegistry` as regular optional modules.
 
-`rustok-ai` is different: it is declared with `runtime = "extension"`. It may publish
+`rustok-ai` is an optional deployment extension: it is declared with `runtime = "extension"`
+and is not required in the platform composition. It may publish
 operator/admin UI surfaces and runtime workers, but it is composed as a deployment
 capability rather than as a tenant-toggled optional module.
 

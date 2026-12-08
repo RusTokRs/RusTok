@@ -63,7 +63,7 @@ mod-flex = []
 mod-docs = ["dep:rustok-docs", "mod-flex"]
 mod-messenger = ["dep:rustok-messenger", "rustok-messenger/graphql"]
 mod-media = ["dep:rustok-media"]
-mod-translation = ["dep:rustok-translation"]
+mod-translation = ["rustok-translation/runtime"]
 mod-seo = ["dep:rustok-seo", "mod-content"]
 mod-workflow = ["dep:rustok-workflow"]
 mod-security = ["dep:rustok-security"]
@@ -141,7 +141,7 @@ rustok-page-builder = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
 rustok-taxonomy-ports = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }
-rustok-translation = { workspace = true, optional = true }
+rustok-translation.workspace = true
 rustok-seo = { workspace = true, optional = true }
 rustok-workflow = { workspace = true, optional = true }
 rustok-security = { path = "../rustok-security", optional = true }

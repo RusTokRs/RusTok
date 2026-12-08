@@ -2,7 +2,8 @@
 
 `rustok-ai` is the RusToK capability crate for the AI host/orchestrator layer on top of `rustok-mcp`.
 
-This crate is deployment-scoped rather than tenant-toggled. When compiled, it is registered as a
+This crate is an optional deployment extension (`required = false`), rather
+than a tenant-toggled module or a required platform module. When compiled, it is registered as a
 globally active runtime capability so tenant module toggles cannot remove provider policies,
 secret handles, or durable agent workers. Its task is to hold the layer between model provider
 and MCP tool surface, without extending `rustok-mcp` to the role of model host.

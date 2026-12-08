@@ -1967,22 +1967,22 @@ pub fn ModulesList(
     });
 
     let core_modules = move || {
+        let installed = installed_module_list.get();
         module_list
             .get()
             .into_iter()
-            .filter(|module| module.is_core())
+            .filter(|module| {
+                installed.iter().find(|item| item.slug == module.module_slug)
+                    .map_or_else(|| module.is_core(), |item| item.required)
+            })
             .collect::<Vec<_>>()
     };
     let installed_optional_modules = move || {
-        let installed: HashSet<String> = installed_module_list
-            .get()
-            .into_iter()
-            .map(|module| module.slug)
-            .collect();
+        let installed = installed_module_list.get();
         module_list
             .get()
             .into_iter()
-            .filter(|module| !module.is_core() && installed.contains(&module.module_slug))
+            .filter(|module| installed.iter().any(|item| item.slug == module.module_slug && !item.required))
             .collect::<Vec<_>>()
     };
     let marketplace_modules = move || {
@@ -2486,7 +2486,7 @@ pub fn ModulesList(
                                     let platform_version = Signal::derive(move || installed_module_list.get().iter().find(|item| item.slug == slug_for_version).and_then(|item| item.version.clone()));
                                     let recommended_version = Signal::derive(move || Some(recommended.clone()));
                                     let catalog_module = catalog_for_slug(&slug_for_catalog);
-                                    view! { <ModuleCard module=module catalog_module=catalog_module tenant_loading=tenant_loading platform_loading=platform_loading platform_installed=Signal::derive(|| true) platform_busy=Signal::derive(move || active_build_state.get().is_some()) platform_version=platform_version recommended_version=recommended_version on_inspect=Some(on_inspect) /> }
+                                    view! { <ModuleCard module=module system_module=true catalog_module=catalog_module tenant_loading=tenant_loading platform_loading=platform_loading platform_installed=Signal::derive(|| true) platform_busy=Signal::derive(move || active_build_state.get().is_some()) platform_version=platform_version recommended_version=recommended_version on_inspect=Some(on_inspect) /> }
                                 }).collect_view()}
                             </div>
                         </div>

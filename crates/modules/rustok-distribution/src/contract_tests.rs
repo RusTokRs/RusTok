@@ -161,5 +161,15 @@ fn test_build_registry_contains_core_modules() {
     assert!(slugs.contains(&"events"));
     assert!(slugs.contains(&"tenant"));
     assert!(slugs.contains(&"rbac"));
+    assert!(slugs.contains(&"translation"));
+    for slug in [
+        "modules", "auth", "cache", "channel", "email", "index", "search",
+        "outbox", "events", "tenant", "rbac", "translation",
+    ] {
+        assert!(registry.is_core(slug), "{slug} must be Core");
+    }
     assert!(slugs.contains(&"social_graph"));
+    assert!(!registry.is_core("social_graph"));
+    #[cfg(not(feature = "mod-ai"))]
+    assert!(!registry.contains("ai"));
 }

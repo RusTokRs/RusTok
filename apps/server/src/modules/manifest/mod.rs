@@ -590,7 +590,11 @@ impl ManifestManager {
             let is_extension = resolved_spec.runtime.as_deref().map(str::trim) == Some("extension");
             manifest_contracts.push(ManifestModuleContract {
                 slug: slug.clone(),
-                required: manifest_spec.required,
+                // A selected deployment extension is globally active if it
+                // registers in this runtime, even when its build membership
+                // is optional. Do not equate tenant toggle protection with
+                // mandatory deployment membership for extensions.
+                required: manifest_spec.required || is_extension,
                 dependencies: resolved_spec.depends_on.iter().cloned().collect(),
                 // Extension entrypoints may be composed directly by the host.
                 has_runtime_entry: (manifest_spec.required || !is_extension)

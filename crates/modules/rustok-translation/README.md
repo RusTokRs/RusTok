@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`rustok-translation` is the optional RusToK control-plane module for
+`rustok-translation` is the required RusToK Core control-plane module for
 owner-safe translation inventory, workflow, review, memory, glossaries, and
 machine-translation orchestration.
 

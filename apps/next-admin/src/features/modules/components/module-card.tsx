@@ -2,6 +2,7 @@
 
 import {
   IconPackage,
+  IconShieldLock,
   IconPlugConnected,
   IconPlugConnectedX
 } from '@tabler/icons-react';
@@ -37,6 +38,7 @@ function shortChecksum(value?: string | null): string | null {
 
 interface ModuleCardProps {
   module: ModuleInfo;
+  systemModule?: boolean;
   catalogModule?: MarketplaceModule | null;
   loading: boolean;
   platformLoading: boolean;
@@ -53,6 +55,7 @@ interface ModuleCardProps {
 
 export function ModuleCard({
   module,
+  systemModule = module.kind === 'core',
   catalogModule,
   loading,
   platformLoading,
@@ -92,8 +95,11 @@ export function ModuleCard({
           </div>
           <div className='flex flex-wrap items-center justify-end gap-2'>
             {isCore && (
-              <Badge variant='default' className='text-xs'>
-                {t('badge.core')}
+              <Badge variant='default' className='gap-1 text-xs'>
+                {systemModule && (
+                  <IconShieldLock className='h-3 w-3' aria-hidden='true' />
+                )}
+                {t(systemModule ? 'badge.core' : 'badge.extension')}
               </Badge>
             )}
             {!isCore && !platformInstalled && (
@@ -198,7 +204,7 @@ export function ModuleCard({
           </div>
           {isCore ? (
             <span className='text-muted-foreground text-xs'>
-              Built into the platform manifest
+              {systemModule ? 'Built into the platform manifest' : t('badge.extension')}
             </span>
           ) : (
             <div className='flex items-center gap-2'>
