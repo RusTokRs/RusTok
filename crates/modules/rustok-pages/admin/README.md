@@ -45,6 +45,12 @@ are read-only compact JSON for manual copying, include all blueprint pages,
 and keep shared-section references without copying their definitions or
 catalog settings. Neither saves to the server or to browser storage. A save
 acknowledges only the submitted body; later edits still count as unsaved.
+While a draft differs from the acknowledged body, Fly requests the browser's
+leave confirmation on document reload or close. The JSON recovery form
+requests the same confirmation while it holds pasted content that has not
+been saved. The guard is removed once no unsaved changes remain, for example
+after an acknowledged save or undoing every edit. This is a browser prompt,
+not persistent recovery or an in-app route guard.
 No-JavaScript admin builds do not provide this visual editor.
 
 > **For contributors and AI agents — choose the relevant guide before modifying this package:**

@@ -9,7 +9,10 @@ use rustok_ui_core::{UiCspNonce, UiRouteContext, encode_ui_query_pairs};
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Textarea};
 
 use crate::{
-    access::effective_permissions_grant, core::starter_blueprint_json, i18n::t, transport,
+    access::effective_permissions_grant,
+    core::{starter_blueprint_json, starter_body_is_dirty},
+    i18n::t,
+    transport,
 };
 
 const KEY: &str = "pages_starter_key";
@@ -206,8 +209,12 @@ fn StarterDocumentEditor(
     let draft = RwSignal::new(None::<ProjectDocument>);
     let saved_document = RwSignal::new(None::<ProjectDocument>);
     let dirty = Memo::new(move |_| {
-        draft.with(|draft| saved_document.with(|saved| draft.is_some() && draft != saved))
+        draft.with(|draft| {
+            saved_document.with(|saved| starter_body_is_dirty(draft.as_ref(), saved.as_ref()))
+        })
     });
+    #[cfg(target_arch = "wasm32")]
+    crate::starter_leave_guard::warn_before_unload(dirty.into());
     let copy_source = RwSignal::new(None::<JsonCopySource>);
     let toggle_copy = move |source| {
         copy_source.update(|current| {

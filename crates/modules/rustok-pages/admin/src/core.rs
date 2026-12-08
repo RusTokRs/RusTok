@@ -3,6 +3,13 @@ use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_ui_core::{AdminQueryKey, normalize_ui_text, parse_ui_csv};
 use serde_json::{Value, json};
 
+pub(crate) fn starter_body_is_dirty(
+    draft: Option<&fly::ProjectDocument>,
+    saved: Option<&fly::ProjectDocument>,
+) -> bool {
+    draft.is_some() && draft != saved
+}
+
 /// Export a compact starter body, not the shared catalog projected into the editor.
 pub(crate) fn starter_blueprint_json(document: &fly::ProjectDocument) -> fly::FlyResult<String> {
     let mut body = document.clone();
@@ -867,6 +874,25 @@ pub fn compute_symbol_usage(
 #[cfg(test)]
 mod starter_draft_tests {
     use super::*;
+
+    #[test]
+    fn only_a_matching_saved_snapshot_clears_the_dirty_starter() {
+        let project = |content| {
+            fly::GrapesJsCodec::decode_value(json!({
+                "pages": [{"id": "p", "component": {"type": "text", "content": content}}]
+            }))
+            .unwrap()
+        };
+        let saved = project("saved");
+        let submitted = project("sent");
+        let draft = project("edited while saving");
+
+        assert!(!starter_body_is_dirty(None, None));
+        assert!(!starter_body_is_dirty(Some(&saved), Some(&saved)));
+        assert!(starter_body_is_dirty(Some(&submitted), Some(&saved)));
+        assert!(starter_body_is_dirty(Some(&draft), Some(&submitted)));
+        assert!(!starter_body_is_dirty(Some(&draft), Some(&draft)));
+    }
 
     #[test]
     fn recovery_keeps_the_whole_blueprint_without_copying_shared_definitions() {

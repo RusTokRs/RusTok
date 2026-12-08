@@ -51,6 +51,10 @@ pub(crate) fn StarterRecovery(
     let category = RwSignal::new("custom".to_string());
     let locale = RwSignal::new(default_locale);
     let json = RwSignal::new(String::new());
+    #[cfg(target_arch = "wasm32")]
+    crate::starter_leave_guard::warn_before_unload(Signal::derive(move || {
+        json.with(|value| !value.trim().is_empty())
+    }));
     let busy = RwSignal::new(false);
     let failure = RwSignal::new(None::<String>);
     let created = RwSignal::new(None::<String>);
