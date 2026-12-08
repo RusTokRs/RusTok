@@ -199,6 +199,18 @@ impl ForumGraphqlRuntimeData {
         }
     }
 
+    pub(crate) fn quote_content_read_service(
+        &self,
+        db: DatabaseConnection,
+    ) -> crate::ForumQuoteContentReadService {
+        let service = crate::ForumQuoteContentReadService::new(db, self.audience_facts.clone())
+            .with_settings_providers(self.settings_providers.clone());
+        match self.taxonomy_port.clone() {
+            Some(port) => service.with_taxonomy_port(port),
+            None => service,
+        }
+    }
+
     pub(crate) fn quote_command_service(
         &self,
         db: DatabaseConnection,
