@@ -1371,7 +1371,7 @@ pub async fn revoke_session(
     token: Option<String>,
     tenant: Option<String>,
     session_id: String,
-) -> Result<bool, ApiError> {
+) -> Result<crate::model::SessionRevocation, ApiError> {
     let response = request::<RevokeSessionVariables, crate::model::RevokeSessionResponse>(
         REVOKE_SESSION_MUTATION,
         RevokeSessionVariables { session_id },
@@ -1381,7 +1381,24 @@ pub async fn revoke_session(
     .await
     .map_err(|err| ApiError::Graphql(err.to_string()))?;
 
-    Ok(response.revoke_session.success)
+    confirmed_session_revocation(response.revoke_session)
+}
+
+fn confirmed_session_revocation(
+    payload: crate::model::RevokeSessionPayload,
+) -> Result<crate::model::SessionRevocation, ApiError> {
+    use crate::model::SessionRevocation;
+
+    if !payload.success {
+        return Err(ApiError::Graphql(
+            "Session revocation was not confirmed".to_string(),
+        ));
+    }
+    Ok(if payload.revoked {
+        SessionRevocation::Revoked
+    } else {
+        SessionRevocation::AlreadyEnded
+    })
 }
 
 pub async fn revoke_all_sessions(
@@ -1413,8 +1430,36 @@ fn confirmed_revoked_count(
 
 #[cfg(test)]
 mod session_revocation_tests {
-    use super::confirmed_revoked_count;
-    use crate::model::RevokeAllSessionsPayload;
+    use super::{confirmed_revoked_count, confirmed_session_revocation};
+    use crate::model::{RevokeAllSessionsPayload, RevokeSessionPayload, SessionRevocation};
+
+    #[test]
+    fn single_revocation_distinguishes_new_revocation_from_an_ended_session() {
+        for (revoked, expected) in [
+            (true, SessionRevocation::Revoked),
+            (false, SessionRevocation::AlreadyEnded),
+        ] {
+            assert_eq!(
+                confirmed_session_revocation(RevokeSessionPayload {
+                    success: true,
+                    revoked,
+                })
+                .unwrap(),
+                expected,
+            );
+            assert!(
+                confirmed_session_revocation(RevokeSessionPayload {
+                    success: false,
+                    revoked,
+                })
+                .is_err()
+            );
+        }
+        assert!(
+            serde_json::from_value::<RevokeSessionPayload>(serde_json::json!({ "success": true }))
+                .is_err()
+        );
+    }
 
     #[test]
     fn revoke_all_requires_a_successful_coherent_response() {

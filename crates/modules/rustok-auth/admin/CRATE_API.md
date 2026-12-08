@@ -55,3 +55,6 @@
 - `CreateUserInputError`: user creation validation failure (`MissingCredentials`).
 - `AuthFormInputError`: input validation failure (`MissingRequiredFields`).
 - `UiError`: presentation and RPC error states across authentication flows.
+- `transport::revoke_session` returns `SessionRevocation::Revoked` or
+  `AlreadyEnded` only after a positive owner receipt. Rejection, malformed
+  receipts and transport failures are errors, never confirmed revocations.

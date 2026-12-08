@@ -46,6 +46,10 @@ shell audience. Route and transport authorization are unchanged.
   profile and password requests use the tenant-slug header, require HTTP 200,
   and do not follow backend redirects.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
+- The security page distinguishes a newly revoked session, a session that already ended,
+  and an unconfirmed outcome. Confirmed single-session actions refresh the list; failures
+  are visible and do not claim success. Single and bulk actions share a local in-flight gate
+  and suppress results from a superseded auth scope.
 - The security page checks the confirmed revoke-other-sessions response and rechecks the captured
   auth scope before signing out the current session. Failures are displayed and remain retryable;
   other tabs and an already-sent request are not serialized by this client fence. Mounted UI and

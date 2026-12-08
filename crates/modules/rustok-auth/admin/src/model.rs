@@ -226,6 +226,13 @@ pub struct RevokeSessionPayload {
     pub revoked: bool,
 }
 
+/// The owner confirmed the request, with or without a new revocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionRevocation {
+    Revoked,
+    AlreadyEnded,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RevokeAllSessionsResponse {
     #[serde(rename = "revokeAllSessions")]

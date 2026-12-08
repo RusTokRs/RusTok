@@ -6,10 +6,11 @@ use rustok_ui_forms::FormState;
 
 use crate::core::{ChangePasswordInputError, prepare_change_password_request};
 use crate::i18n::{auth_transport_error_message, t};
+use crate::model::SessionRevocation;
 use crate::transport::change_password;
 use crate::ui::components::{Button, Input, PageHeader};
 
-/// Do not sign out a newer identity when the revoke-other-sessions request completes late.
+/// Do not apply a session action to a newer identity when a request completes late.
 struct SessionRevocationFence {
     scope: rustok_auth_ui::model::ClientAuthScope,
     token: String,
@@ -42,6 +43,17 @@ impl SessionRevocationFence {
     }
 }
 
+fn begin_session_action(busy: WriteSignal<bool>) -> bool {
+    busy.try_update(|busy| {
+        if *busy {
+            false
+        } else {
+            *busy = true;
+            true
+        }
+    }) == Some(true)
+}
+
 #[component]
 pub fn Security() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -59,6 +71,7 @@ pub fn Security() -> impl IntoView {
     let (form_state, set_form_state) = signal(FormState::idle());
     let (success_message, set_success_message) = signal(Option::<String>::None);
     let (session_action_error, set_session_action_error) = signal(Option::<String>::None);
+    let (session_action_notice, set_session_action_notice) = signal(Option::<String>::None);
     let (session_action_busy, set_session_action_busy) = signal(false);
     let auth_loading = auth.is_loading();
 
@@ -136,12 +149,60 @@ pub fn Security() -> impl IntoView {
         },
     );
 
+    let single_session_auth = auth.clone();
     let on_revoke_session = Callback::new(move |session_id: String| {
-        let tok = token.get();
-        let ten = tenant.get();
+        if auth_loading.try_get_untracked().unwrap_or(true)
+            || session_action_busy.try_get_untracked().unwrap_or(true)
+        {
+            return;
+        }
+        let failure = t_local(
+            "security.sessionRevocationUnconfirmed",
+            "Session revocation could not be confirmed. Refresh the list or retry.",
+        );
+        let Some(fence) = SessionRevocationFence::capture(&single_session_auth) else {
+            set_session_action_notice.set(None);
+            set_session_action_error.set(Some(failure));
+            return;
+        };
+        if !begin_session_action(set_session_action_busy) {
+            return;
+        }
+        set_session_action_error.set(None);
+        set_session_action_notice.set(None);
+        let auth = single_session_auth.clone();
+        let revoked = t_local("security.sessionRevoked", "Session ended.");
+        let already_ended = t_local("security.sessionAlreadyEnded", "Session had already ended.");
         spawn_local(async move {
-            if let Ok(true) = crate::transport::revoke_session(tok, ten, session_id).await {
-                set_refresh_trigger.update(|n| *n += 1);
+            let result = if fence.is_current(&auth) {
+                crate::transport::revoke_session(
+                    Some(fence.token.clone()),
+                    Some(fence.tenant.clone()),
+                    session_id,
+                )
+                .await
+                .map(Some)
+            } else {
+                Ok(None)
+            };
+            if set_session_action_busy
+                .try_update(|busy| *busy = false)
+                .is_none()
+                || !fence.is_current(&auth)
+            {
+                return;
+            }
+            match result {
+                Ok(Some(outcome)) => {
+                    let notice = match outcome {
+                        SessionRevocation::Revoked => revoked,
+                        SessionRevocation::AlreadyEnded => already_ended,
+                    };
+                    set_session_action_notice.set(Some(notice));
+                    set_refresh_trigger.update(|n| *n += 1);
+                }
+                Err(_) => set_session_action_error.set(Some(failure)),
+                Ok(None) => {}
             }
         });
     });
@@ -157,21 +218,15 @@ pub fn Security() -> impl IntoView {
             "Sign-out could not be confirmed. Check active sessions or retry from the account menu.",
         );
         let Some(fence) = SessionRevocationFence::capture(&auth) else {
+            set_session_action_notice.set(None);
             set_session_action_error.set(Some(failure));
             return;
         };
-        if set_session_action_busy.try_update(|busy| {
-            if *busy {
-                false
-            } else {
-                *busy = true;
-                true
-            }
-        }) != Some(true)
-        {
+        if !begin_session_action(set_session_action_busy) {
             return;
         }
         set_session_action_error.set(None);
+        set_session_action_notice.set(None);
         let auth = auth.clone();
         spawn_local(async move {
             // The scheduled task can start after a route or auth transition.
@@ -217,6 +272,11 @@ pub fn Security() -> impl IntoView {
             <Show when=move || session_action_error.get().is_some()>
                 <p role="alert" class="mb-4 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-2 text-sm text-destructive">
                     {move || session_action_error.get().unwrap_or_default()}
+                </p>
+            </Show>
+            <Show when=move || session_action_notice.get().is_some()>
+                <p role="status" class="mb-4 rounded-md border border-border bg-muted px-4 py-2 text-sm text-foreground">
+                    {move || session_action_notice.get().unwrap_or_default()}
                 </p>
             </Show>
 
@@ -272,7 +332,12 @@ pub fn Security() -> impl IntoView {
                         </div>
                         <button
                             type="button"
-                            on:click=move |_| set_refresh_trigger.update(|n| *n += 1)
+                            on:click=move |_| {
+                                set_session_action_error.set(None);
+                                set_session_action_notice.set(None);
+                                set_refresh_trigger.update(|n| *n += 1);
+                            }
+                            disabled=move || session_action_busy.get()
                             class="text-xs px-2.5 py-1 rounded border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
                         >
                             "Refresh"
@@ -325,6 +390,7 @@ pub fn Security() -> impl IntoView {
                                                                     type="button"
                                                                     class="text-xs text-destructive hover:underline cursor-pointer font-medium px-2 py-1"
                                                                     on:click=move |_| on_revoke.run(id_clone.clone())
+                                                                    disabled=move || session_action_busy.get() || auth_loading.get()
                                                                 >
                                                                     "Revoke"
                                                                 </button>
@@ -357,6 +423,18 @@ pub fn Security() -> impl IntoView {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod session_revocation_tests {
     use super::*;
+
+    #[test]
+    fn session_actions_share_one_disposable_in_flight_gate() {
+        let owner = Owner::new();
+        let busy = owner.with(|| signal(false).1);
+        assert!(begin_session_action(busy));
+        assert!(!begin_session_action(busy));
+        busy.set(false);
+        assert!(begin_session_action(busy));
+        owner.cleanup();
+        assert!(!begin_session_action(busy));
+    }
 
     #[test]
     fn revocation_fence_requires_a_live_current_owner_and_session() {
