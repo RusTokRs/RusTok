@@ -335,6 +335,7 @@ requireMarkers(".dockerignore", [
   "!scripts/build/build-embedded-admin.sh",
   "!scripts/build/build-pages-inline-edit-deployment.sh",
   "!scripts/build/build-pages-inline-edit-server.sh",
+  "!scripts/build/build-standalone-admin-ssr.sh",
   "!scripts/build/release-composition-input.sh",
 ]);
 requireMarkers("apps/server/Dockerfile", ["ARG RUSTOK_MODULES_MANIFEST=modules.toml"]);
