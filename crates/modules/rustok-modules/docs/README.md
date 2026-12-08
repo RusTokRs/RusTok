@@ -413,13 +413,43 @@ is not a provider credential identity; issuing fictitious per-worker
 revocation receipts would be unsafe. Real IAM/OS policy enforcement,
 credential rotation and prevention of reissuance, provider-specific
 verification, and complete target/principal inventory are still deployment
-responsibilities. No provider admin client, authenticated attestation
-transport, live policy verifier, or production command is wired. The
+responsibilities. No provider administration client, authenticated attestation
+transport or automatic verifier is wired into the serving runtime. The
 external quiescence verifier must independently check the exact package,
 actual current provider fence, generation separation and outstanding
 provider-side requests; a fence receipt alone is not FROZEN authority.
-No staging/generation write fence is claimed. Regression sources authored,
+No universal staging/generation write fence is claimed. Regression sources authored,
 not executed.
+
+The AWS S3 operator tool implements concrete provider-side policy
+application for conventional commercial AWS general-purpose buckets:
+an unconditional deny of legacy published-object non-read actions, a
+generation mutation deny except for exact dedicated same-account IAM role
+ARNs, and bucket-wide denial of lifecycle, replication and ownership-control
+reconfiguration. It grants no privileges. Existing lifecycle or replication
+configuration blocks application, and BucketOwnerEnforced is mandatory.
+The tool preserves existing statements, binds the plan to the drain and
+manifest digest, checks expected bucket owner and region, requires explicit
+exclusive policy administration and reviewed plan digest, then re-reads
+the resulting policy and preconditions. There is no atomic provider CAS for
+bucket policy writes. AWS root/policy administrators, role assumption and
+recreation, already accepted requests, scheduled work and other targets
+remain separate evidence requirements. The tool is never called by the
+serving host and emits a policy observation, not a complete fence receipt.
+
+The generation owner additionally exposes an explicit separated-client
+composition: legacy reads and staging use the first client, while
+generation publication, copy-target verification, reads and GC use the
+second with no legacy fallback. Same-handle or mixed-kind composition is
+rejected by that entrypoint. Different clients are not proof of distinct
+IAM credentials or correct physical placement; deployment must establish
+those facts. The same-client constructor remains for isolated verification
+and compatibility, not a credential-fenced cutover. No live serving switch
+or credential issuance is introduced. AWS tool and Rust regression sources
+are authored, not executed. Other S3-compatible providers and local
+filesystems still need provider-specific enforcement.
+
+See [AWS S3 operator procedure](../../../utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only).
 
 Database-drained confirmation and status now also account for the unresolved
 effect set. A previously admitted effect may return during drain, but a

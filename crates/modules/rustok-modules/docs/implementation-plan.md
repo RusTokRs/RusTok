@@ -168,6 +168,11 @@ existing shared runtime is not a per-worker credential issuer. Complete
 deployment target/principal inventory, actual provider/OS denial,
 credential reissuance control and independent live verification remain
 open; no production credential fencing is enabled.
+The AWS S3 offline policy tool now implements reviewed prefix denies and
+bucket configuration guards, preconditions, exact replay and readback.
+The generation owner supports separate clients without fallback. Complete
+deployment inventory, role assumption/reissuance prevention, non-AWS
+provider enforcement and independent verification remain open.
 The remaining cutover must establish complete worker shutdown evidence
 and provider/credential fencing, externally verify unresolved effects and settle outstanding
 claims without timeout takeover, freeze and

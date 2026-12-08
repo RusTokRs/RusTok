@@ -32,5 +32,9 @@ directory. The physical base path is never object identity.
 - `ObjectKey::chronological`
 - `DigestObjectKey::sha256`
 
+The [AWS S3 CAS fence operator tool](./scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
+implements reviewed policy application and exact readback for a supported
+AWS bucket; it is not part of the serving runtime or complete provider proof.
+
 See [module documentation](./docs/README.md) and the
 [implementation plan](./docs/implementation-plan.md).

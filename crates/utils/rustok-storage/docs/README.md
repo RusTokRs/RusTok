@@ -59,6 +59,17 @@ jobs may list only their controlled namespace prefix.
 The Local/S3 conformance suite is the pre-deployment backend gate. Run it
 against the exact provider endpoint and bucket used by the environment.
 
+### AWS S3 legacy CAS cutover
+
+The [maintenance policy tool](../scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
+implements read-only preflight, reviewed explicit policy application and
+readback for commercial AWS general-purpose buckets. Existing lifecycle or
+replication configuration prevents application; the policy also denies
+bucket-wide lifecycle, replication and ownership-control changes. Do not
+apply it to a shared serving bucket without coordinated maintenance.
+This is not generic S3-compatible or local filesystem enforcement and does
+not establish credential reissuance prevention or external quiescence.
+
 ## Related documents
 
 - [Implementation plan](./implementation-plan.md)

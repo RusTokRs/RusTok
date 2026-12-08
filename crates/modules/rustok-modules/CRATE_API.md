@@ -110,8 +110,14 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent
   composition. Unbound low-level constructors do not supply owner fencing
   and must not be used for production legacy mutation.
-- `ModuleControlPlane::artifact_blob_generation_store` returns the explicit
-  generation-bound CAS composition. Its `reconcile_generation_blobs` operation
+- `ModuleControlPlane::artifact_blob_generation_store` returns a same-client
+  generation-bound CAS composition for isolated verification and compatibility.
+  `artifact_blob_generation_store_with_separate_storage(legacy_and_staging, generation)`
+  is the explicit maintenance alternative: separate client handles of the
+  same backend kind, legacy reads/staging on the first, generation reads,
+  publication, copy targets and GC on the second, no fallback. It does not
+  independently verify IAM roles, physical placement or effective permissions.
+  Its `reconcile_generation_blobs` operation
   requires a retention policy, scans owner ledger identities, commits the
   bound claim and irreversible retirement before external deletion, and
   completes only the same generation and revision. This maintenance path

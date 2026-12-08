@@ -4554,3 +4554,18 @@ Detect: `rg -n 'legacy_credential_fence|module_artifact_legacy_cas_credential_fe
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000242](../../crates/modules/rustok-modules/src/migrations/m20261208_000242_legacy_cas_credential_fence.rs).
 SQLite and PostgreSQL regression sources authored, not executed.
+
+### P-LEGACY-CAS-PROVIDER-ENFORCEMENT — explicit deny and separate clients
+
+Category: storage cutover. Dimensions: authorization, identity, evidence.
+Provider-side denial is distinct from SQL fencing. For AWS S3, preserve
+the reviewed bucket policy, require exact predecessor and exclusive
+administration (no conditional policy update), and read back the installed
+policy. Lifecycle can bypass object denies; require no existing lifecycle
+or replication configuration and guard bucket-wide reconfiguration. A
+generation client must not fall back to legacy credentials for target reads,
+writes or GC. Separate handles alone do not prove role/target separation.
+Policy observations are not complete fence or quiescence receipts.
+Owner implementations: [AWS S3 operator tool](../../crates/utils/rustok-storage/scripts/aws-s3-cas-credential-fence.py),
+[CAS composition](../../crates/modules/rustok-modules/src/artifact_cas.rs).
+Offline regressions authored, unrun; no live provider evidence.

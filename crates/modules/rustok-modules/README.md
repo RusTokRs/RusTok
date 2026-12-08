@@ -267,8 +267,13 @@ digests and cannot change the active composition or an existing intake record.
   manifest covers all legacy published-key mutation paths across all
   storage targets, shared principals, credential reissuance, presigned
   URLs and generation separation. A receipt is trusted offline evidence,
-  not a live provider/OS denial or proof of quiescence. No provider admin
-  or verifier is wired; actual enforcement remains a deployment gate.
+  not a live provider/OS denial or proof of quiescence. The
+  [AWS S3 operator tool](../../utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only)
+  supports reviewed explicit policy application and exact readback for
+  supported buckets. The generation owner can use a separate generation
+  client without fallback to legacy storage. Other targets, credential
+  reissuance, privileged policy changes and independent live verification
+  remain deployment gates; no serving activation is wired.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

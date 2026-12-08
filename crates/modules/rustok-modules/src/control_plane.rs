@@ -541,13 +541,35 @@ impl ModuleControlPlane {
         )
     }
 
-    /// Explicit generation CAS composition for coordinated maintenance cutover
-    /// and verification, including exact-generation GC recovery. Not the live
-    /// admission or digest-path worker composition.
+    /// Same-client generation composition retained for isolated verification
+    /// and compatibility. It does NOT establish provider credential isolation
+    /// and must not serve as a credential-fenced cutover composition.
     pub fn artifact_blob_generation_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {
         StorageArtifactBlobStore::with_generation_authority(
-            storage, self.infrastructure.clone(), self.installation(),
+            storage.clone(), storage, self.infrastructure.clone(), self.installation(),
         )
+    }
+
+    /// Explicit maintenance composition: legacy reads and private staging use
+    /// one client, generation reads/writes/GC use another. The deployment
+    /// must establish the same logical storage placement and distinct
+    /// provider permissions; different handles alone do not prove IAM/ACL
+    /// separation. No automatic live cutover or credentials are provisioned.
+    pub fn artifact_blob_generation_store_with_separate_storage(
+        &self,
+        legacy_and_staging: StorageRuntime,
+        generation: StorageRuntime,
+    ) -> Result<StorageArtifactBlobStore, crate::ModuleInstallationError> {
+        if std::sync::Arc::ptr_eq(&legacy_and_staging.objects, &generation.objects)
+            || legacy_and_staging.kind != generation.kind
+        {
+            return Err(crate::ModuleInstallationError::Blob(
+                "separate generation CAS requires distinct storage clients of the same backend kind".into(),
+            ));
+        }
+        Ok(StorageArtifactBlobStore::with_generation_authority(
+            legacy_and_staging, generation, self.infrastructure.clone(), self.installation(),
+        ))
     }
 
     /// Returns the two-phase published-blob garbage collector over the

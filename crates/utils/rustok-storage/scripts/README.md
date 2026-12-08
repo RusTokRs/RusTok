@@ -6,3 +6,85 @@ Rules:
 - Keep module-specific verification, migration, generation, or maintenance scripts here.
 - Keep cross-platform orchestration scripts in the repository-level `scripts/` folder.
 - When script behavior changes public/runtime contracts, update local docs and central docs accordingly.
+
+## AWS S3 CAS credential fence (maintenance only)
+
+[aws-s3-cas-credential-fence.py](./aws-s3-cas-credential-fence.py) is an
+explicit deployment tool for conventional general-purpose buckets in the
+commercial AWS partition. It does not administer S3-compatible services or
+local filesystems, install a host worker, mutate Modules SQL, or certify
+quiescence. It uses AWS CLI v2 with the selected region, fixed AWS HTTPS
+endpoint and expected bucket owner on every S3 request.
+
+Run only after the owner has started the irreversible drain and committed
+the exact external manifest (drain UUID, manifest SHA-256, full storage target
+and principal inventory). Use an isolated trusted deployment-admin session.
+Review the manifest's generation-writer IAM roles: all must be dedicated
+same-account roles inaccessible to old workers, including via AssumeRole
+and credential refresh. This tool does not create, grant, rotate or delete
+credentials. Do not reuse a generation role ARN after deletion.
+
+The policy adds three explicit Deny statements, preserving other statements:
+
+- all principals: deny object actions except the enumerated read-only
+  actions under `module-artifact/objects/platform/sha256/*`;
+- all principals except the exact generation IAM role ARNs: deny object
+  actions except reads under `module-artifact/objects/platform/generations/*`;
+- all principals: deny lifecycle, replication and ownership-control changes
+  **at bucket scope**, not just for module artifacts. This intentionally
+  affects other workloads sharing the bucket. No new Allow is granted.
+
+The tool refuses buckets with existing lifecycle or replication configuration
+(including unrelated or disabled rules) and requires BucketOwnerEnforced.
+It never removes rules automatically. Coordinate scheduled lifecycle and
+replication work separately, including already accepted actions, inbound
+replication, batch jobs and access points. Consider a dedicated artifact
+bucket rather than disabling required shared-bucket lifecycle behavior.
+AWS documents that existing lifecycle rules are not stopped by bucket
+policy; a policy readback alone cannot establish quiescence. See
+[AWS bucket policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-policies.html)
+and [PutBucketPolicy](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketPolicy.html).
+
+Example (substitute values from the reviewed manifest; use a private
+directory outside the checkout for plans and observations):
+
+```sh
+umask 077
+python3 aws-s3-cas-credential-fence.py --profile deployment-admin plan \
+  --bucket "$BUCKET" --owner "$OWNER_ACCOUNT" --region "$REGION" \
+  --drain-id "$DRAIN_ID" --manifest-digest "$MANIFEST_DIGEST" \
+  --generation-writer-role "$GENERATION_ROLE_ARN" > "$PRIVATE_DIR/plan.json"
+
+# Review exact previous/desired policies and the SHA-256 printed on stderr.
+# Obtain exclusive policy administration across all operators/automation;
+# PutBucketPolicy does not offer a conditional compare-and-swap.
+python3 aws-s3-cas-credential-fence.py --profile deployment-admin apply \
+  --plan "$PRIVATE_DIR/plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" \
+  --exclusive-policy-admin > "$PRIVATE_DIR/observation.json"
+
+python3 aws-s3-cas-credential-fence.py --profile deployment-admin inspect \
+  --plan "$PRIVATE_DIR/plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST"
+```
+
+`plan` and `inspect` are read-only. `apply` refuses drift relative to the
+exact reviewed predecessor, conflicting reserved statement IDs and unsafe
+preconditions; exact desired-policy replay does not issue another write.
+It checks the resulting policy and preconditions again. An error after
+policy submission means the outcome is unconfirmed; inspect using the
+same plan rather than automatically rolling back or rebuilding it.
+AWS policy administrators (including the bucket owner's root) can still
+change the policy. Exclusive administration is an operator requirement,
+not a provider-side compare-and-swap or a durable administrator fence.
+
+Successful observations explicitly mark complete credential fencing and
+external quiescence as false. Retain the observation with the authenticated
+external evidence package. Before Modules' attestation, independently
+establish complete target coverage, actual effective denial, generation
+role isolation, prevention of old credential reissuance/role assumption,
+privileged policy-change controls and all other manifest requirements.
+No serving-path activation or FROZEN transition is enabled.
+
+Offline regression source: `python3 -m unittest discover -s . -p 'test_aws_s3_cas_credential_fence.py'`
+from this directory. Live AWS verification needs a dedicated non-production
+bucket, independent principal/credential matrix and deployment approval.
+Regression sources authored; no tests or provider commands were executed.
