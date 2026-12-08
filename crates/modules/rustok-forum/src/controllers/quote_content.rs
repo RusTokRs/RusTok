@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::topic_read_transport::{
     ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+    validate_quote_read_context,
 };
 use crate::{ForumContentTarget, ForumContentTargetKind, ForumQuoteContentQuery, ForumQuoteContentResponse};
 
@@ -135,6 +136,8 @@ pub async fn get_public_quote_content(
     let locale = normalize_locale_tag(&query.locale).ok_or_else(|| {
         HttpError::bad_request("invalid_locale", "Quote content locale is invalid")
     })?;
+    validate_quote_read_context(tenant.id, auth.0.as_ref(), Some(&request))
+        .map_err(crate::controllers::map_forum_error)?;
     ensure_public_channel_enabled(&runtime, tenant.id, &request).await?;
     let service = runtime.quote_content_read_service();
     let response = if let Some(auth) = auth.0.as_ref() {
@@ -208,6 +211,8 @@ pub async fn get_owner_quote_content(
         ));
     }
     let target = parse_target(&target_kind, target_id)?;
+    validate_quote_read_context(tenant.id, Some(&auth), Some(&request))
+        .map_err(crate::controllers::map_forum_error)?;
     ensure_owner_permission(&auth, target)?;
     let locale = normalize_locale_tag(&query.locale).ok_or_else(|| {
         HttpError::bad_request("invalid_locale", "Quote content locale is invalid")

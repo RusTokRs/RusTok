@@ -37,6 +37,22 @@ fn quote_content_openapi_exposes_both_exact_read_routes() {
     }
 }
 
+#[test]
+fn quote_transports_share_context_gate_and_native_transactional_settings() {
+    let rest = include_str!("../src/controllers/quote_content.rs");
+    let graphql = include_str!("../src/graphql/quote_query.rs");
+    let native = include_str!("../storefront/src/transport/native_server_adapter.rs");
+    let native_quote = native.split("async fn resolve_quote_content_native(")
+        .nth(1).expect("native quote resolver")
+        .split("#[server(").next().unwrap();
+    assert_eq!(rest.matches("validate_quote_read_context(").count(), 2);
+    assert_eq!(graphql.matches("validate_quote_read_context(").count(), 2);
+    assert!(native_quote.contains("validate_quote_read_context("));
+    assert!(native_quote.contains("SharedStaticModuleSettingsReader"));
+    assert!(native_quote.contains("SharedStaticModuleSettingsTransactionReader"));
+    assert!(native_quote.contains("ForumQuoteContentReadService::new("));
+}
+
 #[tokio::test]
 async fn quote_revision_uses_global_relation_primary_key_scoped_to_exact_target_and_locale() {
     let mut options = ConnectOptions::new(format!(

@@ -1933,6 +1933,7 @@ async fn resolve_quote_content_native(
         ForumContentTarget, ForumQuoteContentReadService, ForumTopicReadOperation,
         ForumTopicReadTransport, SharedForumAudienceFactsPort, topic_read_audience_port_context,
     };
+    use rustok_forum::topic_read_transport::validate_quote_read_context;
 
     let runtime = expect_context::<HostRuntimeContext>();
     let tenant = leptos_axum::extract::<TenantContext>()
@@ -1953,6 +1954,7 @@ async fn resolve_quote_content_native(
     let request = leptos_axum::extract::<RequestContext>()
         .await
         .map_err(ServerFnError::new)?;
+    validate_quote_read_context(tenant.id, auth.as_ref(), Some(&request)).map_err(server_error)?;
     if !owner_read && !forum_channel_enabled(&runtime, tenant.id, &request).await? {
         return Err(ServerFnError::new(
             "Forum module is not enabled for this channel",
@@ -1960,9 +1962,6 @@ async fn resolve_quote_content_native(
     }
     let target_id = uuid::Uuid::parse_str(target_id.trim())
         .map_err(|_| ServerFnError::new("target_id must be a valid UUID"))?;
-    if target_id.is_nil() || revision_id <= 0 {
-        return Ok(None);
-    }
     let target = match target_kind {
         StorefrontForumQuoteTargetKind::Topic => ForumContentTarget::topic(target_id),
         StorefrontForumQuoteTargetKind::Reply => ForumContentTarget::reply(target_id),
@@ -1974,7 +1973,10 @@ async fn resolve_quote_content_native(
         db,
         runtime.shared_get::<SharedForumAudienceFactsPort>(),
     )
-    .with_settings_providers(forum_settings_providers(&runtime))
+    .with_settings_providers(rustok_forum::ForumSettingsProviders::from_optional_readers(
+        runtime.shared_get::<rustok_api::SharedStaticModuleSettingsReader>(),
+        runtime.shared_get::<rustok_api::SharedStaticModuleSettingsTransactionReader>(),
+    ))
     .with_taxonomy_port(forum_taxonomy_port(&runtime));
 
     let response = if owner_read {

@@ -55,6 +55,33 @@ impl ForumTopicReadOperation {
     }
 }
 
+/// Validate the trusted transport envelope for an exact quote read, including
+/// anonymous requests. An absent HTTP context is supported for GraphQL, but a
+/// present context must not contradict authentication or carry half a channel
+/// identity. Channel enablement remains the Channel owner's separate check.
+pub fn validate_quote_read_context(
+    tenant_id: Uuid,
+    auth: Option<&AuthContext>,
+    request: Option<&RequestContext>,
+) -> ForumResult<()> {
+    if tenant_id.is_nil()
+        || auth.is_some_and(|auth| auth.tenant_id != tenant_id || auth.user_id.is_nil())
+    {
+        return Err(ForumError::forbidden("Invalid Forum quote identity"));
+    }
+    if let Some(request) = request {
+        if request.tenant_id != tenant_id || request.user_id != auth.map(|auth| auth.user_id) {
+            return Err(ForumError::forbidden("Forum quote request context mismatch"));
+        }
+        match (request.channel_id, request.channel_slug.as_deref()) {
+            (None, None) => {}
+            (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => {}
+            _ => return Err(ForumError::forbidden("Invalid Forum quote channel context")),
+        }
+    }
+    Ok(())
+}
+
 /// Build the exact read-only caller context used by richer topic audience reads.
 ///
 /// Tenant and user identity come only from authenticated transport extensions.
@@ -152,6 +179,38 @@ mod tests {
             locale: "ru-RU".to_string(),
             correlation_id: "test-correlation-id".to_string(),
         }
+    }
+
+    #[test]
+    fn quote_context_requires_consistent_principal_tenant_and_channel_pair() {
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let auth = auth(tenant, user);
+        let mut req = request(tenant, user);
+        assert!(validate_quote_read_context(tenant, Some(&auth), Some(&req)).is_ok());
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
+        assert!(validate_quote_read_context(Uuid::new_v4(), Some(&auth), None).is_err());
+        assert!(validate_quote_read_context(tenant, Some(&auth), None).is_ok());
+        req.user_id = None;
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_ok());
+        assert!(validate_quote_read_context(tenant, Some(&auth), Some(&req)).is_err());
+        req.channel_id = None;
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
+        req.channel_slug = None;
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_ok());
+        req.channel_id = Some(Uuid::new_v4());
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
+        req.channel_slug = Some(" ".into());
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
+        req.channel_id = Some(Uuid::nil());
+        req.channel_slug = Some("members".into());
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
+        req.channel_id = None;
+        req.channel_slug = None;
+        req.tenant_id = Uuid::new_v4();
+        assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
+        let nil_auth = AuthContext { user_id: Uuid::nil(), ..auth.clone() };
+        assert!(validate_quote_read_context(tenant, Some(&nil_auth), None).is_err());
     }
 
     #[test]

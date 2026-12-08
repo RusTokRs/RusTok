@@ -870,6 +870,9 @@ transactional settings capability and evaluate the tenant anonymous-reading
 policy inside the same database snapshot as content and audience admission.
 The PostgreSQL anonymous path permits the Modules owner's shared settings row
 lock; authenticated reads retain read-only snapshot transactions.
+All three quote transports validate trusted tenant, principal and paired channel
+context before dispatch. Native quote reads compose both host settings ports,
+including the transactional reader required for anonymous snapshot admission.
 All three transports preserve authenticated principal kind; Native quote reads
 also check tenant-module enablement before dispatch, like REST and GraphQL.
 The existing Leptos reply-quote button verifies the exact rendered content and

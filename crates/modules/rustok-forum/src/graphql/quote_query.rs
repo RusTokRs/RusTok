@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::topic_read_transport::{
     ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+    validate_quote_read_context,
 };
 use crate::{ForumContentTarget, ForumQuoteContentResponse};
 
@@ -62,7 +63,6 @@ impl ForumQuoteContentQuery {
         locale: String,
     ) -> Result<Option<GqlForumQuoteContent>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
-        super::require_public_forum_channel_enabled(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
@@ -72,8 +72,11 @@ impl ForumQuoteContentQuery {
         let runtime = super::forum_graphql_runtime(ctx);
         let service = runtime.quote_content_read_service(db.clone());
         let request = ctx.data_opt::<RequestContext>();
+        let auth = ctx.data_opt::<AuthContext>();
+        validate_quote_read_context(tenant_id, auth, request)?;
+        super::require_public_forum_channel_enabled(ctx).await?;
 
-        let response = if let Some(auth) = ctx.data_opt::<AuthContext>() {
+        let response = if let Some(auth) = auth {
             let context = topic_read_audience_port_context(
                 ForumTopicReadTransport::Graphql,
                 ForumTopicReadOperation::QuoteTarget,
@@ -145,6 +148,7 @@ impl ForumQuoteContentQuery {
         let locale = normalize_locale_tag(&locale)
             .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
         let request = ctx.data_opt::<RequestContext>();
+        validate_quote_read_context(tenant_id, Some(auth), request)?;
         let context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::QuoteTarget,
