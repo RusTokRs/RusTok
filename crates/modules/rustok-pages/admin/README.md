@@ -19,9 +19,12 @@ and confirm deletion at the observed revision; built-ins remain read-only, and t
 starter document and thumbnail are not changed by metadata edits. **Copy starter**
 in the interactive catalog copies a built-in or tenant starter's observed
 snapshot to a new key and name. The original, its previously created pages and
-shared definitions are unchanged. Content editing
-is not provided by this catalog UI. The integration has not yet been compiled or
-verified against a running server.
+shared definitions are unchanged. In the interactive page workspace,
+**Replace starter content** copies the exact-locale saved body into the
+selected tenant starter at its observed revision. It never writes to the
+source or existing pages and preserves the starter's metadata, thumbnail
+and suggested layout. The catalog does not have a dedicated visual
+starter editor.
 
 > **For contributors and AI agents — choose the relevant guide before modifying this package:**
 > [Architecture](../../../../docs/UI/module-package-architecture.md) |

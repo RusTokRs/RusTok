@@ -4,7 +4,7 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { useRef, useState, useTransition } from 'react';
 
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
-import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, previewPageStarter, saveStarterFromPage, unpublishPage } from '../api/pages';
+import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, previewPageStarter, replaceStarterFromPage, saveStarterFromPage, unpublishPage } from '../api/pages';
 import { createPageFromStarter, suggestedLayoutChoice } from '../model/create-page';
 
 async function createFingerprint(parts: readonly unknown[]): Promise<string> {
@@ -99,6 +99,70 @@ function StarterBodyPreview({ starter, locale, opts }: {
   );
 }
 
+function ReplaceStarterBody({ opts, pageId, locale, starters, starterError, onChanged }: {
+  opts: GqlOpts;
+  pageId: string;
+  locale: string;
+  starters: PageStarterSummary[];
+  starterError: string | null;
+  onChanged: () => void;
+}) {
+  const t = useTranslations('pages');
+  const [revision, setRevision] = useState('');
+  const [pending, setPending] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const inFlight = useRef(false);
+  const available = starters.flatMap((row) => row.revision ? [{ key: row.key, name: row.name, revision: row.revision }] : []);
+  const selected = available.find((row) => row.revision === revision);
+
+  return (
+    <details>
+      <summary>{t('starter.replaceTitle')}</summary>
+      <p>{t('starter.replaceHint')}</p>
+      <p>{t('starter.sourceLocale')}: {locale}</p>
+      {starterError ? (
+        <>
+          <p role='alert'>{t('starter.unavailable')}: {starterError}</p>
+          <button type='button' onClick={onChanged}>{t('starter.replaceReload')}</button>
+        </>
+      ) : available.length === 0 ? <p role='status'>{t('starter.replaceEmpty')}</p> : (
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          if (!selected || inFlight.current) return;
+          inFlight.current = true;
+          setPending(true);
+          setFeedback(null);
+          try {
+            const snapshot = await replaceStarterFromPage({
+              pageId, locale, key: selected.key, expectedRevision: selected.revision
+            }, opts);
+            setFeedback({ ok: true, message: `${t('starter.replaced')}: ${snapshot.sourceLocale} / ${snapshot.sourceState} / ${snapshot.sourceRevision}` });
+          } catch (error) {
+            const detail = error instanceof Error ? `${error.message} ` : '';
+            setFeedback({ ok: false, message: `${detail}${t('starter.replaceCheck')}` });
+          } finally {
+            // Neither a catalog refresh nor an ambiguous response may silently adopt a new revision.
+            setRevision('');
+            inFlight.current = false;
+            setPending(false);
+            onChanged();
+          }
+        }}>
+          <label>
+            {t('starter.replaceSelect')}{' '}
+            <select required disabled={pending} value={selected?.revision ?? ''} onChange={(event) => setRevision(event.target.value)}>
+              <option value='' disabled>{t('starter.replaceSelect')}</option>
+              {available.map((row) => <option key={row.revision} value={row.revision}>{row.name} ({row.key})</option>)}
+            </select>
+          </label>{' '}
+          <button type='submit' disabled={!selected || pending}>{t('starter.replaceTitle')}</button>
+        </form>
+      )}
+      {feedback ? <p role={feedback.ok ? 'status' : 'alert'}>{feedback.message}</p> : null}
+    </details>
+  );
+}
+
 interface PageActionsProps {
   opts: GqlOpts;
   pageId?: string;
@@ -111,6 +175,7 @@ interface PageActionsProps {
   layoutKeys?: string[];
   layoutError?: string | null;
   canManageStarters?: boolean;
+  replacementLocale?: string | null;
   onChanged: () => void;
 }
 
@@ -130,6 +195,7 @@ export function PageActions({
   layoutKeys = [],
   layoutError = null,
   canManageStarters = false,
+  replacementLocale,
   onChanged
 }: PageActionsProps) {
   const t = useTranslations('pages');
@@ -314,6 +380,13 @@ export function PageActions({
         </form>
         {savedSource ? <p role='status'>{savedSource}</p> : null}
       </details> : null}
+      {canManageStarters && replacementLocale ? (
+        <ReplaceStarterBody
+          key={JSON.stringify([opts.expectedSessionId, opts.tenantId, opts.tenantSlug, pageId, replacementLocale])}
+          opts={opts} pageId={pageId} locale={replacementLocale} starters={starters}
+          starterError={starterError} onChanged={onChanged}
+        />
+      ) : null}
       {status === 'published' ? (
         <button
           type='button'

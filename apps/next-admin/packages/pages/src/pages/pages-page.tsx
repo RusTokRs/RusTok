@@ -177,6 +177,9 @@ export default function PagesPage({
                     status={page.status}
                     locale={locale}
                     canManageStarters={canManageStarters}
+                    replacementLocale={page.effectiveLocale}
+                    starters={starters}
+                    starterError={starterError}
                   />
                 </td>
               </tr>

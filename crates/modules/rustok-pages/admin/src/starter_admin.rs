@@ -1,12 +1,14 @@
 use crate::access::effective_permissions_grant;
 use crate::i18n::t;
-use crate::model::{PageStarterCopy, PageStarterMetadataUpdate, PageStarterSummary};
+use crate::model::{
+    PageStarterCopy, PageStarterMetadataUpdate, PageStarterReplacement, PageStarterSummary,
+};
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
-use rustok_ui_leptos::{Button, ButtonVariant, Input, Size};
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Select, SelectOption, Size};
 
 // The selection keeps the observed revision and request context, not merely the key.
 type Selection = (String, String, Option<String>, Option<String>);
@@ -393,5 +395,201 @@ pub(crate) fn StarterCatalogManager(
             })}
             {move || feedback.get().map(|(ok, message)| view! { <p class="mt-2 text-xs" role=if ok { "status" } else { "alert" }>{message}</p> })}
         </section>
+    }
+}
+
+/// Replaces a selected tenant starter's body from this exact saved page translation.
+#[component]
+pub(crate) fn ReplaceStarterFromPage(
+    page_id: String,
+    locale: String,
+    starter_generation: RwSignal<u64>,
+) -> impl IntoView {
+    let token = use_token();
+    let tenant = use_tenant();
+    let user = use_current_user();
+    let allowed = Signal::derive(move || {
+        user.get()
+            .is_some_and(|user| effective_permissions_grant(&user.permissions, "pages:manage"))
+    });
+    let ui_locale = use_context::<rustok_ui_core::UiRouteContext>()
+        .unwrap_or_default()
+        .locale;
+    let text = |key, fallback| t(ui_locale.as_deref(), key, fallback);
+    let heading = StoredValue::new(text(
+        "pages.starter.replaceTitle",
+        "Replace starter content",
+    ));
+    let hint = StoredValue::new(text(
+        "pages.starter.replaceHint",
+        "Replaces the starter body from the saved copy in this locale, not unsaved edits. The starter metadata and existing pages do not change.",
+    ));
+    let prompt = StoredValue::new(text(
+        "pages.starter.replaceSelect",
+        "Select a tenant starter",
+    ));
+    let loading = StoredValue::new(text("pages.starter.loading", "Loading starters…"));
+    let empty = StoredValue::new(text(
+        "pages.starter.replaceEmpty",
+        "No tenant starters to replace.",
+    ));
+    let unavailable = StoredValue::new(text(
+        "pages.starter.unavailable",
+        "Starter catalog unavailable",
+    ));
+    let reload = StoredValue::new(text("pages.starter.replaceReload", "Reload starters"));
+    let saved = StoredValue::new(text(
+        "pages.starter.replaced",
+        "Starter content replaced from",
+    ));
+    let reload_note = StoredValue::new(text(
+        "pages.starter.replaceCheck",
+        "Check the catalog before retrying. The response may not confirm whether the replacement was saved.",
+    ));
+    let source = StoredValue::new(format!(
+        "{}: {locale}",
+        text("pages.starter.sourceLocale", "Source locale")
+    ));
+    let chosen_revision = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let feedback = RwSignal::new(None::<(bool, String)>);
+    let interactive = RwSignal::new(false);
+    Effect::new(move |_| interactive.set(true));
+    let open = RwSignal::new(false);
+    let identity = move || {
+        (
+            token.get(),
+            tenant.get(),
+            user.get().map(|viewer| viewer.id),
+        )
+    };
+    let scope = move || (identity(), starter_generation.get());
+    // Local resource: no token or stale tenant catalog is serialized into the SSR HTML.
+    let catalog = LocalResource::new(move || {
+        let captured = scope();
+        let enabled = open.get() && allowed.get();
+        async move {
+            if !enabled {
+                return None;
+            }
+            let (token, tenant, _) = &captured.0;
+            let response = transport::fetch_page_starters(token.clone(), tenant.clone())
+                .await
+                .map_err(|error| error.to_string());
+            Some((captured, response))
+        }
+    });
+    let current_catalog = move || match catalog.get().flatten() {
+        Some((captured, result)) if captured == scope() => Some(result),
+        _ => None,
+    };
+    let target_for_revision = move || {
+        let revision = chosen_revision.get();
+        current_catalog()?
+            .ok()?
+            .into_iter()
+            .find(|row| row.revision.as_deref() == Some(revision.as_str()))
+    };
+    let options = Signal::derive(move || {
+        current_catalog()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|row| {
+                let revision = row.revision?;
+                Some(SelectOption::new(
+                    revision,
+                    format!("{} ({})", row.name, row.key),
+                ))
+            })
+            .collect::<Vec<_>>()
+    });
+    let submit = Callback::new(move |event: SubmitEvent| {
+        event.prevent_default();
+        if busy.get_untracked() || !allowed.get_untracked() {
+            return;
+        }
+        let Some(row) = untrack(target_for_revision) else {
+            return;
+        };
+        let Some(expected_revision) = row.revision else {
+            return;
+        };
+        let captured = untrack(identity);
+        let input = PageStarterReplacement {
+            page_id: page_id.clone(),
+            locale: locale.clone(),
+            key: row.key,
+            expected_revision,
+        };
+        busy.set(true);
+        feedback.set(None);
+        spawn_local(async move {
+            let result =
+                transport::replace_starter_from_page(captured.0.clone(), captured.1.clone(), input)
+                    .await;
+            if feedback.is_disposed() {
+                return;
+            }
+            if untrack(identity) == captured && allowed.get_untracked() {
+                match result {
+                    Ok(snapshot) => feedback.set(Some((
+                        true,
+                        format!(
+                            "{}: {} / {} / {}",
+                            saved.get_value(),
+                            snapshot.source_locale,
+                            snapshot.source_state,
+                            snapshot.source_revision
+                        ),
+                    ))),
+                    Err(error) => feedback.set(Some((
+                        false,
+                        format!("{} {}", error, reload_note.get_value()),
+                    ))),
+                }
+                starter_generation.update(|generation| *generation = generation.wrapping_add(1));
+            }
+            chosen_revision.set(String::new());
+            busy.set(false);
+        });
+    });
+
+    view! {
+        <Show when=move || interactive.get() && allowed.get()>
+            <section class="space-y-2 rounded-2xl border border-border bg-card p-4">
+                <Button r#type="button" variant=ButtonVariant::Outline
+                    disabled=Signal::derive(move || busy.get())
+                    on_click=Box::new(move || {
+                        open.update(|value| *value = !*value);
+                        chosen_revision.set(String::new());
+                        feedback.set(None);
+                    })>{heading.get_value()}</Button>
+                <Show when=move || open.get()>
+                    <p class="text-sm">{hint.get_value()}</p>
+                    <p class="text-sm">{source.get_value()}</p>
+                    <form class="space-y-2" on:submit=move |event| submit.run(event)>
+                        <Select options placeholder=prompt.get_value() aria_label=prompt.get_value()
+                            value=chosen_revision.read_only() set_value=chosen_revision.write_only()
+                            disabled=Signal::derive(move || busy.get() || options.get().is_empty()) />
+                        <Button r#type="submit" variant=ButtonVariant::Destructive
+                            disabled=Signal::derive(move || busy.get() || target_for_revision().is_none())>{heading.get_value()}</Button>
+                    </form>
+                    {move || match current_catalog() {
+                        None => Some(view! { <p role="status">{loading.get_value()}</p> }.into_any()),
+                        Some(Err(error)) => Some(view! {
+                            <p role="alert">{unavailable.get_value()}{": "}{error}</p>
+                            <Button r#type="button" variant=ButtonVariant::Outline
+                                on_click=Box::new(move || starter_generation.update(|value| *value = value.wrapping_add(1)))>{reload.get_value()}</Button>
+                        }.into_any()),
+                        Some(Ok(_)) if options.get().is_empty() => Some(view! { <p role="status">{empty.get_value()}</p> }.into_any()),
+                        _ => None,
+                    }}
+                    {move || feedback.get().map(|(ok, message)| view! {
+                        <p role=if ok { "status" } else { "alert" }>{message}</p>
+                    })}
+                </Show>
+            </section>
+        </Show>
     }
 }

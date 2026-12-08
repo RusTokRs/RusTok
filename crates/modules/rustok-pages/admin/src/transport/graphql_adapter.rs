@@ -32,6 +32,7 @@ const CREATE_PAGE_MUTATION: &str = "mutation CreatePage($input: CreateGqlPageInp
 const COPY_PAGE_STARTER_MUTATION: &str = "mutation CopyPageStarter($input: CopyGqlPageStarterInput!) { copyPageStarter(input: $input) { key name category description defaultTemplateKey revision } }";
 const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetadata($input: UpdateGqlPageStarterMetadataInput!) { updatePageStarterMetadata(input: $input) }";
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
+const REPLACE_STARTER_FROM_PAGE_MUTATION: &str = "mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!) { replacePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description defaultTemplateKey revision } }";
 const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
@@ -95,6 +96,12 @@ struct UpdateStarterMetadataResponse {
 struct DeleteStarterResponse {
     #[serde(rename = "deletePageStarter")]
     deleted: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceStarterFromPageResponse {
+    replace_page_starter_from_page: crate::model::SavedStarterSnapshot,
 }
 
 #[derive(Debug, Deserialize)]
@@ -575,6 +582,21 @@ pub async fn delete_starter(
     )
     .await?;
     Ok(response.deleted)
+}
+
+pub(super) async fn replace_starter_from_page(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterReplacement,
+) -> Result<crate::model::SavedStarterSnapshot, ApiError> {
+    let response: ReplaceStarterFromPageResponse = request(
+        REPLACE_STARTER_FROM_PAGE_MUTATION,
+        serde_json::json!({ "input": input }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.replace_page_starter_from_page)
 }
 
 pub async fn save_starter_from_page(

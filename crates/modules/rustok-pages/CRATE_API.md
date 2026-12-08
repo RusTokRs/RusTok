@@ -133,10 +133,20 @@ working body (draft if present, otherwise current), requiring `pages:manage` and
 source access. It rejects built-in keys, existing keys, missing or non-builder
 bodies, and strips the site's embedded symbol definitions and revision while
 retaining references. It returns the captured locale, state and body revision;
-no unsaved editor state is included. Source reads and starter insertion are not
-revision-locked in one transaction, so the returned revision describes the captured
-body, not a guarantee that it remained the latest through insertion. The suggested
+no unsaved editor state is included. Source page and body are read in one
+snapshot; the returned revision identifies the captured body, which can
+change again before the starter is saved. The suggested
 layout is copied by key and is not checked for locale availability.
+
+`replacePageStarterFromPage(input, tenantId)` reads the same saved exact-locale
+body, but changes only an existing tenant starter's document, whether or not
+that row overrides a built-in. A built-in alone cannot be replaced. The
+required `expectedRevision` prevents overwriting a changed or recreated row;
+a successful replacement issues a fresh starter revision. The key, name,
+category, description, thumbnail and suggested layout remain unchanged.
+No page or shared symbol is written or republished. Both interactive admin
+surfaces offer this action on the source page, separately from creating a
+new starter and editing catalog metadata.
 
 ## Current menu contract
 

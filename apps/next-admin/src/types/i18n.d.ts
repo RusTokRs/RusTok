@@ -1218,6 +1218,20 @@ export type AppMessageKey =
   | 'pages.starter.previewLoading'
   | 'pages-starter-reload'
   | 'pages.starter.reload'
+  | 'pages-starter-replaceCheck'
+  | 'pages.starter.replaceCheck'
+  | 'pages-starter-replaced'
+  | 'pages.starter.replaced'
+  | 'pages-starter-replaceEmpty'
+  | 'pages.starter.replaceEmpty'
+  | 'pages-starter-replaceHint'
+  | 'pages.starter.replaceHint'
+  | 'pages-starter-replaceReload'
+  | 'pages.starter.replaceReload'
+  | 'pages-starter-replaceSelect'
+  | 'pages.starter.replaceSelect'
+  | 'pages-starter-replaceTitle'
+  | 'pages.starter.replaceTitle'
   | 'pages-starter-saveAction'
   | 'pages.starter.saveAction'
   | 'pages-starter-saveChanges'
@@ -4176,6 +4190,20 @@ export interface AppMessageArgs {
   'pages.starter.previewLoading'?: Record<string, never>;
   'pages-starter-reload'?: Record<string, never>;
   'pages.starter.reload'?: Record<string, never>;
+  'pages-starter-replaceCheck'?: Record<string, never>;
+  'pages.starter.replaceCheck'?: Record<string, never>;
+  'pages-starter-replaced'?: Record<string, never>;
+  'pages.starter.replaced'?: Record<string, never>;
+  'pages-starter-replaceEmpty'?: Record<string, never>;
+  'pages.starter.replaceEmpty'?: Record<string, never>;
+  'pages-starter-replaceHint'?: Record<string, never>;
+  'pages.starter.replaceHint'?: Record<string, never>;
+  'pages-starter-replaceReload'?: Record<string, never>;
+  'pages.starter.replaceReload'?: Record<string, never>;
+  'pages-starter-replaceSelect'?: Record<string, never>;
+  'pages.starter.replaceSelect'?: Record<string, never>;
+  'pages-starter-replaceTitle'?: Record<string, never>;
+  'pages.starter.replaceTitle'?: Record<string, never>;
   'pages-starter-saveAction'?: Record<string, never>;
   'pages.starter.saveAction'?: Record<string, never>;
   'pages-starter-saveChanges'?: Record<string, never>;
@@ -7135,6 +7163,20 @@ export interface AppMessages {
   'pages.starter.previewLoading': Record<string, never>;
   'pages-starter-reload': Record<string, never>;
   'pages.starter.reload': Record<string, never>;
+  'pages-starter-replaceCheck': Record<string, never>;
+  'pages.starter.replaceCheck': Record<string, never>;
+  'pages-starter-replaced': Record<string, never>;
+  'pages.starter.replaced': Record<string, never>;
+  'pages-starter-replaceEmpty': Record<string, never>;
+  'pages.starter.replaceEmpty': Record<string, never>;
+  'pages-starter-replaceHint': Record<string, never>;
+  'pages.starter.replaceHint': Record<string, never>;
+  'pages-starter-replaceReload': Record<string, never>;
+  'pages.starter.replaceReload': Record<string, never>;
+  'pages-starter-replaceSelect': Record<string, never>;
+  'pages.starter.replaceSelect': Record<string, never>;
+  'pages-starter-replaceTitle': Record<string, never>;
+  'pages.starter.replaceTitle': Record<string, never>;
   'pages-starter-saveAction': Record<string, never>;
   'pages.starter.saveAction': Record<string, never>;
   'pages-starter-saveChanges': Record<string, never>;

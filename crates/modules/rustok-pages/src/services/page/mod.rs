@@ -13,6 +13,7 @@ mod lifecycle;
 pub(crate) use layout::compose_layout_document;
 mod metadata;
 mod persistence;
+pub(super) use persistence::begin_page_read_snapshot;
 pub(crate) mod publish_manifest;
 mod read;
 pub(super) use layout::strip_layout_nodes;

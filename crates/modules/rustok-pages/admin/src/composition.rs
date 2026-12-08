@@ -8,7 +8,7 @@ use crate::core;
 use crate::core::pages_admin_section_for_subpath;
 use crate::i18n::t;
 use crate::model::{PageBuilderScenarioReleaseStatus, PageDetail, PageList};
-use crate::starter_admin::StarterCatalogManager;
+use crate::starter_admin::{ReplaceStarterFromPage, StarterCatalogManager};
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
@@ -1264,6 +1264,8 @@ fn PageWorkspace(
     let history_page_id = page.id.clone();
     let starter_page_id = page.id.clone();
     let starter_locale = locale.clone();
+    let replacement_source =
+        core::document_locale(&page).map(|locale| (page.id.clone(), locale.to_owned()));
     let history_locale = locale.clone();
     let history_revision = revision.clone();
     view! {
@@ -1333,6 +1335,9 @@ fn PageWorkspace(
 
 
             <SaveStarterFromPage page_id=starter_page_id locale=starter_locale token tenant starter_generation />
+            {replacement_source.filter(|_| document_readable).map(|(page_id, locale)| view! {
+                <ReplaceStarterFromPage page_id locale starter_generation />
+            })}
 
             {if is_published && document_readable {
                 view! {

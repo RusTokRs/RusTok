@@ -42,6 +42,7 @@ const createApiModule = (mockGraphqlRequest) => {
       PAGE_LAYOUT_KEYS_QUERY,
       INSTANTIATE_PAGE_STARTER_MUTATION,
       SAVE_STARTER_FROM_PAGE_MUTATION,
+      REPLACE_STARTER_FROM_PAGE_MUTATION,
       COPY_PAGE_STARTER_MUTATION,
       UPDATE_STARTER_METADATA_MUTATION,
       DELETE_STARTER_MUTATION,
@@ -56,6 +57,7 @@ const createApiModule = (mockGraphqlRequest) => {
       instantiatePageStarter,
       previewPageStarter,
       saveStarterFromPage,
+      replaceStarterFromPage,
       updateStarterMetadata,
       copyPageStarter,
       deleteStarter,
@@ -371,6 +373,16 @@ test('save starter from page forwards exact source locale and tenant and returns
   assert.equal(calls[0][3], 'demo');
 });
 
+
+test('starter replacement sends the observed destination revision and exact saved source', async () => {
+  const calls = [];
+  const snapshot = { sourceLocale: 'fr-CA', sourceState: 'draft', sourceRevision: 'captured' };
+  const api = createApiModule(async (...args) => { calls.push(args); return { replacePageStarterFromPage: snapshot }; });
+  const input = { pageId: 'page', locale: 'fr-CA', key: 'team', expectedRevision: 'observed' };
+  assert.deepEqual(await api.replaceStarterFromPage(input, { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' }), snapshot);
+  assert.deepEqual(calls, [[api.REPLACE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]]);
+  assert.match(api.REPLACE_STARTER_FROM_PAGE_MUTATION, /ReplacePageStarterFromPageGqlInput!/);
+});
 
 test('starter metadata and delete send the observed tenant revision and do not send a document', async () => {
   const calls = [];

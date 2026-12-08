@@ -56,6 +56,14 @@ pub async fn delete_starter(
     graphql_adapter::delete_starter(token, tenant_slug, key, expected_revision).await
 }
 
+pub(crate) async fn replace_starter_from_page(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    input: crate::model::PageStarterReplacement,
+) -> Result<crate::model::SavedStarterSnapshot, TransportError> {
+    graphql_adapter::replace_starter_from_page(token, tenant_slug, input).await
+}
+
 pub async fn save_starter_from_page(
     token: Option<String>,
     tenant_slug: Option<String>,

@@ -1486,6 +1486,13 @@ pages-starter-category = Category
 pages-starter-sourceLocale = Source locale
 pages-starter-saved = Saved from
 pages-starter-saveAction = Save starter
+pages-starter-replaceTitle = Replace starter content
+pages-starter-replaceHint = Replaces the starter body from the saved copy in this locale, not unsaved edits. The starter metadata and existing pages do not change.
+pages-starter-replaceSelect = Select a tenant starter
+pages-starter-replaceEmpty = No tenant starters to replace.
+pages-starter-replaceReload = Reload starters
+pages-starter-replaced = Starter content replaced from
+pages-starter-replaceCheck = Check the catalog before retrying. The response may not confirm whether the replacement was saved.
 
 pages-starter-manageTitle = Manage starter catalog
 pages-starter-manageHint = Only tenant starters can be changed. The document and thumbnail are preserved; suggested layouts are not applied automatically.
