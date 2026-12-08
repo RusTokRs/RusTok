@@ -73,7 +73,9 @@ The implemented persistence foundation owns:
   writes. The lock preserves the public job revision; item CAS remains the
   mutation precondition. Cancellation reads its item set under the job lock;
   terminal detection and progress rebuilding share the same serialization
-  boundary. Provider calls remain outside the transaction;
+  boundary. Machine admission also locks the job before inserting its operation
+  and pins, rechecking job state, item revision, source digest and assignment.
+  Provider calls remain outside the transaction;
 - owner-provider-backed immutable item snapshots
   with request hashes and job revision CAS. Admission rejects mismatched owner
   locale pairs; content-bearing reads verify the stored digest, full resource
@@ -156,7 +158,9 @@ The implemented persistence foundation owns:
   append-only audit history, and assignee enforcement on draft and submit;
 - job cancellation with a mandatory audited reason, expected job revision,
   per-item CAS, applied/excluded preservation, and a fail-closed guard while any
-  owner apply outcome remains unresolved;
+  owner apply outcome or registered/saving machine operation remains unresolved.
+  Operators must explicitly cancel a registered machine operation or settle a
+  saving operation through recovery before cancelling its job;
 - automatic successful job completion only after every item reaches
   `applied`, `excluded`, or `cancelled`, with `conflict`, `stale`, and
   `blocked` remaining visibly incomplete;

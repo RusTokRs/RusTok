@@ -26,7 +26,7 @@ use crate::{
 };
 
 use super::cancellation::machine_execution_status;
-use super::helpers::{actor_kind, find_operation, find_operation_by_idempotency, is_digest};
+use super::helpers::{actor_kind, find_item, find_job, find_operation, find_operation_by_idempotency, is_digest};
 use super::types::{
     GenerateMachineProposalInput, MEMORY_SUGGESTIONS_PER_UNIT, MachineDiagnosticEvidence,
     MachineOperationStatusRecord, MachineProposalOutcome, MachineProposalRecord,
@@ -295,6 +295,7 @@ pub(crate) async fn project_glossary(
 pub(crate) struct RegisterMachineOperation<'a> {
     pub(crate) tenant_id: Uuid,
     pub(crate) context: &'a PortContext,
+    pub(crate) item: &'a job_item::Model,
     pub(crate) input: &'a GenerateMachineProposalInput,
     pub(crate) command_hash: &'a str,
     pub(crate) machine_request_digest: &'a str,
@@ -321,6 +322,33 @@ pub(crate) async fn register_operation(
         {
             tracing::debug!(error = %error, "translation machine busy_timeout PRAGMA best-effort failed");
         }
+    }
+    crate::workflow::lock_job_aggregate(
+        &transaction, registration.tenant_id, registration.item.job_id,
+    ).await?;
+    // Replay the original admission, rather than imposing new admission
+    // requirements on a previously registered idempotency key.
+    if let Some(existing) = find_operation_by_idempotency(
+        &transaction, registration.tenant_id, &idempotency_key,
+    ).await? {
+        transaction.rollback().await?;
+        return Ok((existing, false));
+    }
+    let job = find_job(&transaction, registration.tenant_id, registration.item.job_id).await?;
+    if !matches!(job.status.as_str(), "open" | "in_progress") {
+        return Err(TranslationError::JobNotWritable(job.status));
+    }
+    let current = find_item(&transaction, registration.tenant_id, registration.input.item_id).await?;
+    if current.job_id != registration.item.job_id
+        || current.id != registration.item.id
+        || current.revision != registration.item.revision
+        || current.source_digest != registration.item.source_digest
+    {
+        return Err(TranslationError::WorkflowRevisionConflict);
+    }
+    enforce_machine_assignment(&current, registration.context)?;
+    if !matches!(current.status.as_str(), "missing" | "draft" | "stale" | "conflict") {
+        return Err(TranslationError::ItemNotWritable(current.status));
     }
     machine_operation::Entity::insert(machine_operation::ActiveModel {
         id: Set(id),

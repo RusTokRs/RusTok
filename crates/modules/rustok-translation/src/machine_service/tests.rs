@@ -742,6 +742,73 @@ async fn estimate_does_not_register_operation_proposal_or_memory_pin() {
 }
 
 #[tokio::test]
+async fn job_cancellation_requires_machine_settlement_before_releasing_job() {
+    let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
+    let service = recovery_service(database.clone(), Arc::new(InProgressMachinePort {
+        descriptor: descriptor(100),
+        translate_calls: AtomicUsize::new(0),
+    }));
+    let operation = find_operation(&database, tenant_id, operation_id).await.unwrap();
+    let item = find_item(&database, tenant_id, operation.item_id).await.unwrap();
+    let job = find_job(&database, tenant_id, item.job_id).await.unwrap();
+    let context = recovery_context(tenant_id, actor_id).with_idempotency_key("cancel-job-machine");
+    let input = crate::CancelJobInput {
+        job_id: job.id,
+        expected_revision: job.revision,
+        reason: "Stop translation job".to_string(),
+    };
+    for status in ["registered", "saving"] {
+        machine_operation::Entity::update_many()
+            .col_expr(machine_operation::Column::Status, Expr::value(status))
+            .filter(machine_operation::Column::Id.eq(operation_id))
+            .exec(&database).await.unwrap();
+        assert!(matches!(
+            service.workflow.cancel_job(context.clone(), input.clone()).await.unwrap_err(),
+            TranslationError::JobCancellationInProgress
+        ));
+        assert_eq!(find_job(&database, tenant_id, job.id).await.unwrap().revision, job.revision);
+        assert_eq!(find_item(&database, tenant_id, item.id).await.unwrap().status, item.status);
+        assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 1);
+    }
+}
+
+#[tokio::test]
+async fn stale_machine_admission_cannot_register_after_job_cancellation() {
+    let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
+    let port = Arc::new(InProgressMachinePort {
+        descriptor: descriptor(100),
+        translate_calls: AtomicUsize::new(0),
+    });
+    let service = recovery_service(database.clone(), port.clone());
+    let operation = find_operation(&database, tenant_id, operation_id).await.unwrap();
+    let item = find_item(&database, tenant_id, operation.item_id).await.unwrap();
+    let input = recovery_proposal(item.id);
+    let request = service.build_request(tenant_id, &item, &snapshot(), &input, Some(&operation))
+        .await.unwrap();
+    let context = recovery_context(tenant_id, actor_id).with_idempotency_key("late-generation");
+    let descriptor = port.descriptor();
+    job::Entity::update_many()
+        .col_expr(job::Column::Status, Expr::value("cancelled"))
+        .filter(job::Column::Id.eq(item.job_id))
+        .exec(&database).await.unwrap();
+    let result = register_operation(&database, RegisterMachineOperation {
+        tenant_id,
+        context: &context,
+        item: &item,
+        input: &input,
+        command_hash: &hash_manifest(&input).unwrap(),
+        machine_request_digest: &hash_manifest(&request).unwrap(),
+        request: &request,
+        adapter_slug: &descriptor.slug,
+        provider_policy_digest: &descriptor.policy_digest,
+    }).await;
+    assert!(matches!(result, Err(TranslationError::JobNotWritable(status)) if status == "cancelled"));
+    assert_eq!(machine_operation::Entity::find().count(&database).await.unwrap(), 1);
+    assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 1);
+    assert_eq!(port.translate_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn generation_returns_pollable_operation_when_machine_execution_is_in_progress() {
     let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
     let port = Arc::new(InProgressMachinePort {

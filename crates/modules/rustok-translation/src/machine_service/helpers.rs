@@ -1,5 +1,5 @@
 use rustok_api::{PortActorKind, PortContext, manifest_hash::hash_manifest};
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::{
@@ -130,8 +130,8 @@ where
         .await?)
 }
 
-pub(crate) async fn find_item(
-    database: &DatabaseConnection,
+pub(crate) async fn find_item<C: ConnectionTrait>(
+    database: &C,
     tenant_id: Uuid,
     item_id: Uuid,
 ) -> TranslationResult<job_item::Model> {
@@ -142,8 +142,8 @@ pub(crate) async fn find_item(
         .ok_or(TranslationError::ItemNotFound)
 }
 
-pub(crate) async fn find_job(
-    database: &DatabaseConnection,
+pub(crate) async fn find_job<C: ConnectionTrait>(
+    database: &C,
     tenant_id: Uuid,
     job_id: Uuid,
 ) -> TranslationResult<job::Model> {

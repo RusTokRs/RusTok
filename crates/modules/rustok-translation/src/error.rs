@@ -106,7 +106,7 @@ pub enum TranslationError {
     AssignmentUnchanged,
     #[error("translation job item is assigned to another actor")]
     ItemAssignedToAnotherActor,
-    #[error("translation job cannot be cancelled while an owner apply is in progress")]
+    #[error("translation job cannot be cancelled while an owner apply or machine operation is in progress")]
     JobCancellationInProgress,
     #[error("translation job does not accept cancellation in state `{0}`")]
     JobNotCancellable(String),

@@ -27,7 +27,7 @@ use crate::{
     TranslationError, TranslationResult,
     entities::{
         apply_operation, apply_receipt, apply_recovery, assignment, cancellation, job, job_item,
-        proposal, retry,
+        machine_operation, proposal, retry,
     },
     glossary::{GlossaryBinding, GlossaryRecord, read_bound_glossary, validate_glossary_binding},
     memory::{AppliedMemorySegment, ingest_applied_segments},
@@ -1177,6 +1177,23 @@ impl TranslationWorkflowService {
             .await?;
         if items.iter().any(|item| item.status == "applying") {
             return Err(TranslationError::JobCancellationInProgress);
+        }
+        // Machine admission takes this same job lock before inserting its
+        // operation. Reject cancellation while generation or proposal
+        // settlement is outstanding; otherwise pins and paid execution could
+        // outlive the cancelled aggregate. Explicit machine cancellation or
+        // saving recovery must settle the operation first.
+        for batch in items.chunks(500) {
+            if machine_operation::Entity::find()
+                .filter(machine_operation::Column::TenantId.eq(tenant_id))
+                .filter(machine_operation::Column::ItemId.is_in(batch.iter().map(|item| item.id)))
+                .filter(machine_operation::Column::Status.is_in(["registered", "saving"]))
+                .one(&transaction)
+                .await?
+                .is_some()
+            {
+                return Err(TranslationError::JobCancellationInProgress);
+            }
         }
         let cancellable = items
             .iter()

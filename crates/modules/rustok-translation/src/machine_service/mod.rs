@@ -173,6 +173,7 @@ impl TranslationMachineService {
             RegisterMachineOperation {
                 tenant_id,
                 context: &context,
+                item: &item,
                 input: &input,
                 command_hash: &command_hash,
                 machine_request_digest: &machine_request_digest,
