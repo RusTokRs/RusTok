@@ -998,6 +998,8 @@ export type AppMessageKey =
   | 'modules.always_on'
   | 'modules-badge-core'
   | 'modules.badge.core'
+  | 'modules-badge-extension'
+  | 'modules.badge.extension'
   | 'modules-dependency-close'
   | 'modules.dependency.close'
   | 'modules-dependency-confirm'
@@ -3976,6 +3978,8 @@ export interface AppMessageArgs {
   'modules.always_on'?: Record<string, never>;
   'modules-badge-core'?: Record<string, never>;
   'modules.badge.core'?: Record<string, never>;
+  'modules-badge-extension'?: Record<string, never>;
+  'modules.badge.extension'?: Record<string, never>;
   'modules-dependency-close'?: Record<string, never>;
   'modules.dependency.close'?: Record<string, never>;
   'modules-dependency-confirm'?: Record<string, never>;
@@ -6955,6 +6959,8 @@ export interface AppMessages {
   'modules.always_on': Record<string, never>;
   'modules-badge-core': Record<string, never>;
   'modules.badge.core': Record<string, never>;
+  'modules-badge-extension': Record<string, never>;
+  'modules.badge.extension': Record<string, never>;
   'modules-dependency-close': Record<string, never>;
   'modules.dependency.close': Record<string, never>;
   'modules-dependency-confirm': Record<string, never>;

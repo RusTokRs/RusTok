@@ -167,8 +167,8 @@ export const SAVE_STARTER_FROM_PAGE_MUTATION = `
 `;
 
 export const PREVIEW_PAGE_STARTER_QUERY = `
-  query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $tenantId: UUID) {
-    previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, tenantId: $tenantId)
+  query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $layoutKey: String!, $tenantId: UUID) {
+    previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey, tenantId: $tenantId)
   }
 `;
 
@@ -332,13 +332,14 @@ export async function saveStarterFromPage(
 export async function previewPageStarter(
   starter: PageStarterSummary,
   locale: string,
+  layoutKey: string,
   opts: GqlOpts = {}
 ): Promise<string> {
   const data = await graphqlRequest<
-    { key: string; expectedRevision: string | null; locale: string; tenantId?: string },
+    { key: string; expectedRevision: string | null; locale: string; layoutKey: string; tenantId?: string },
     { previewPageStarter: unknown }
   >(PREVIEW_PAGE_STARTER_QUERY, {
-    key: starter.key, expectedRevision: starter.revision, locale, tenantId: opts.tenantId ?? undefined
+    key: starter.key, expectedRevision: starter.revision, locale, layoutKey, tenantId: opts.tenantId ?? undefined
   }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   if (typeof data.previewPageStarter !== 'string' || !data.previewPageStarter.startsWith('<!doctype html><html><head>')) {
     throw new Error('Invalid starter preview response');

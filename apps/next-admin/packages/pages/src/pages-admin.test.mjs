@@ -431,16 +431,16 @@ test('starter metadata and delete send the observed tenant revision and do not s
 });
 
 
-test('starter preview reads the observed locale and revision without invoking create or instantiate', async () => {
+test('starter preview reads the observed locale and revision with the explicitly selected layout without invoking create or instantiate', async () => {
   const calls = [];
   const preview = '<!doctype html><html><head></head><body>Preview</body></html>';
   const api = createApiModule(async (...args) => { calls.push(args); return { previewPageStarter: preview }; });
   const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
   const starter = { key: 'team', revision: 'observed' };
-  assert.equal(await api.previewPageStarter(starter, 'fr-CA', opts), preview);
-  assert.deepEqual(calls, [[api.PREVIEW_PAGE_STARTER_QUERY, { key: 'team', expectedRevision: 'observed', locale: 'fr-CA', tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]]);
+  assert.equal(await api.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), preview);
+  assert.deepEqual(calls, [[api.PREVIEW_PAGE_STARTER_QUERY, { key: 'team', expectedRevision: 'observed', locale: 'fr-CA', layoutKey: 'chosen-layout', tenantId: 'tenant' }, undefined, 'demo', { expectedSessionId }]]);
   const invalid = createApiModule(async () => ({ previewPageStarter: null }));
-  await assert.rejects(() => invalid.previewPageStarter(starter, 'fr-CA', opts), /Invalid starter preview/);
+  await assert.rejects(() => invalid.previewPageStarter(starter, 'fr-CA', 'chosen-layout', opts), /Invalid starter preview/);
 });
 
 test('starter copy passes the observed source revision and requires a tenant copy acknowledgement', async () => {

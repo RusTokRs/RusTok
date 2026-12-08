@@ -173,20 +173,28 @@ impl PageStarterQuery {
             .map_err(starter_error)
     }
 
-    /// Read-only body preview. It uses the same revision, locale and linked-symbol
-    /// authorization as starter instantiation, but never persists a page.
+    /// Read-only preview of the observed starter and optional explicitly
+    /// selected layout, never the starter's suggested layout.
     async fn preview_page_starter(
         &self,
         ctx: &Context<'_>,
         key: String,
         expected_revision: Option<Uuid>,
         locale: String,
+        layout_key: Option<String>,
         tenant_id: Option<Uuid>,
     ) -> Result<String> {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_READ)?;
         PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .preview_selected(tenant_id, &security, &key, expected_revision, &locale)
+            .preview_selected(
+                tenant_id,
+                &security,
+                &key,
+                expected_revision,
+                &locale,
+                layout_key.as_deref(),
+            )
             .await
             .map_err(starter_error)
     }

@@ -372,7 +372,9 @@ struct StarterPreviewTarget {
     token: Option<String>,
     tenant: Option<String>,
     generation: u64,
+    layout_generation: u64,
     locale: String,
+    layout_key: String,
     key: String,
     revision: Option<String>,
 }
@@ -525,7 +527,7 @@ fn CreatePageCard(
     let preview_help = StoredValue::new(t(
         preview_locale.as_deref(),
         "pages.starter.previewHelp",
-        "Body only. Layout and externally hosted media are not shown.",
+        "Shows the starter with the layout selected above. External media are not shown.",
     ));
     let preview_close = StoredValue::new(t(
         preview_locale.as_deref(),
@@ -549,12 +551,22 @@ fn CreatePageCard(
         if loaded != starter_scope() {
             return None;
         }
+        let (loaded_layouts, Ok(keys)) = template_keys.get()? else {
+            return None;
+        };
+        let layout_key = selected_template.get();
+        if loaded_layouts != layout_scope() || !core::selected_layout_available(&keys, &layout_key)
+        {
+            return None;
+        }
         let starter = core::selected_page_starter(&starters, &selected_starter_id.get())?;
         Some(StarterPreviewTarget {
             token: token.get(),
             tenant: tenant.get(),
             generation: starter_generation.get(),
-            locale: core::ui_text_or_default(&locale.get()),
+            layout_generation: loaded_layouts.2,
+            locale: loaded_layouts.1,
+            layout_key,
             key: starter.key,
             revision: starter.revision,
         })
@@ -574,6 +586,7 @@ fn CreatePageCard(
                 target.key.clone(),
                 target.revision.clone(),
                 target.locale.clone(),
+                target.layout_key.clone(),
             )
             .await
             .map_err(|error| error.to_string())
@@ -613,6 +626,7 @@ fn CreatePageCard(
             &starter.default_template_key,
             &selected_template.get_untracked(),
         ) {
+            preview_ticket.set(None);
             selected_template.set(key.to_owned());
             error.set(None);
         }
@@ -844,7 +858,12 @@ fn CreatePageCard(
                                     let current = selected_template.get();
                                     let valid = core::selected_layout_available(&keys, &current);
                                     view! {
-                                        <select id="pages-layout-select" class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" prop:value=move || selected_template.get() on:change=move |event| selected_template.set(event_target_value(&event))>
+                                        <select id="pages-layout-select" class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
+                                            prop:value=move || selected_template.get()
+                                            on:change=move |event| {
+                                                preview_ticket.set(None);
+                                                selected_template.set(event_target_value(&event));
+                                            }>
                                             {(!valid).then(|| view! { <option value=current selected=true disabled=true>{layout_selection_error.clone()}</option> })}
                                             {keys.into_iter().map(|key| {
                                                 let selected_key = key.clone();

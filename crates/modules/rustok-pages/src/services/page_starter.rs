@@ -3,7 +3,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use sea_orm::{
     ActiveValue::Set,
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     sea_query::{Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,8 @@ use super::page::{
     begin_page_read_snapshot, content_has_symbol_instances, load_site_symbols_for_locale,
     normalize_locale, replace_symbol_block, resolve_content_symbols,
 };
-use crate::entities::{page, page_body, page_body_draft, page_starter, site_symbol};
+use super::page_template::{PageTemplateService, supports_layout_assignment};
+use crate::entities::{page, page_body, page_body_draft, page_starter};
 use crate::error::{PagesError, PagesResult};
 use crate::services::rbac::can_read_page_source;
 
@@ -173,12 +174,21 @@ impl PageStarterService {
         security: &SecurityContext,
         key: &str,
     ) -> PagesResult<Option<PageStarterRecord>> {
+        Self::get_on(&self.db, tenant_id, security, key).await
+    }
+
+    async fn get_on(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+    ) -> PagesResult<Option<PageStarterRecord>> {
         require_scope(security, Action::Read)?;
         let key = key.trim();
         let custom = page_starter::Entity::find()
             .filter(page_starter::Column::TenantId.eq(tenant_id))
             .filter(page_starter::Column::StarterKey.eq(key))
-            .one(&self.db)
+            .one(conn)
             .await?
             .map(TryInto::try_into)
             .transpose()?;
@@ -277,9 +287,9 @@ impl PageStarterService {
     ) -> PagesResult<String> {
         require_scope(security, Action::Manage)?;
         let locale = normalize_locale(locale)?;
-        let starter = self
-            .get_selected(tenant_id, security, key, Some(expected_revision))
-            .await?;
+        let starter =
+            Self::get_selected_on(&self.db, tenant_id, security, key, Some(expected_revision))
+                .await?;
         let mut document = decode_starter_editor_document(&starter.content)?;
         match document.document_kind() {
             fly::DocumentKind::Page | fly::DocumentKind::StarterPreset => {
@@ -440,14 +450,14 @@ impl PageStarterService {
     ) -> PagesResult<PageStarterRecord> {
         require_scope(security, Action::Manage)?;
         require_unused_builtin_key(&input.key)?;
-        let source = self
-            .get_selected(
-                tenant_id,
-                security,
-                &input.source_key,
-                input.expected_source_revision,
-            )
-            .await?;
+        let source = Self::get_selected_on(
+            &self.db,
+            tenant_id,
+            security,
+            &input.source_key,
+            input.expected_source_revision,
+        )
+        .await?;
         self.save(
             tenant_id,
             security,
@@ -665,10 +675,19 @@ impl PageStarterService {
         locale: &str,
     ) -> PagesResult<String> {
         let locale = normalize_locale(locale)?;
-        let starter = self
-            .get_selected(tenant_id, security, key, expected_revision)
-            .await?;
+        let starter =
+            Self::get_selected_on(&self.db, tenant_id, security, key, expected_revision).await?;
         let document = Self::instantiate_starter(&starter)?;
+        Self::bind_starter_symbols(&self.db, tenant_id, security, &locale, document).await
+    }
+
+    async fn bind_starter_symbols(
+        conn: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        locale: &str,
+        document: String,
+    ) -> PagesResult<String> {
         if !content_has_symbol_instances(&document)? {
             // A catalog embedded in a starter is not authority to modify site symbols.
             let mut value: serde_json::Value =
@@ -687,23 +706,16 @@ impl PageStarterService {
         // The response contains the full site catalog, whose authoring API requires manage.
         // Do not disclose it through the starter read endpoint to read-only principals.
         require_scope(security, Action::Manage)?;
-        let symbols = site_symbol::Entity::find()
-            .filter(site_symbol::Column::TenantId.eq(tenant_id))
-            .filter(site_symbol::Column::Locale.eq(locale))
-            .order_by_asc(site_symbol::Column::SymbolId)
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(|row| row.content)
-            .collect();
+        let symbols = load_site_symbols_for_locale(conn, tenant_id, locale).await?;
         let document = replace_symbol_block(&document, symbols)?;
         // Validate references without replacing linked instances in the authoring document.
         resolve_content_symbols(&document)?;
         Ok(document)
     }
 
-    /// Render the exact selected starter body without allocating a page or
-    /// looking up the optional suggested layout.
+    /// Render the observed starter with an explicitly chosen exact-locale layout.
+    /// The starter suggestion is metadata only; omission and virtual default
+    /// both show the body alone. No page or catalog entry is written.
     pub async fn preview_selected(
         &self,
         tenant_id: Uuid,
@@ -711,18 +723,46 @@ impl PageStarterService {
         key: &str,
         expected_revision: Option<Uuid>,
         locale: &str,
+        layout_key: Option<&str>,
     ) -> PagesResult<String> {
-        let document = self
-            .instantiate_selected(tenant_id, security, key, expected_revision, locale)
-            .await?;
-        let resolved = resolve_content_symbols(&document)?;
-        let project = serde_json::from_str(&resolved)
-            .map_err(|error| PagesError::validation(format!("Invalid starter preview: {error}")))?;
-        let sanitized = rustok_page_builder::sanitize_static_landing_project(&project)
-            .map_err(|error| PagesError::validation(format!("Unsafe starter preview: {error}")))?;
+        let locale = normalize_locale(locale)?;
+        let custom_layout = layout_key.filter(|key| *key != "default");
+        if custom_layout.is_some() {
+            require_scope(security, Action::Manage)?;
+            if !supports_layout_assignment(self.db.get_database_backend()) {
+                return Err(PagesError::validation(
+                    "Non-default layouts are not supported on this database",
+                ));
+            }
+        }
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
+        let starter =
+            Self::get_selected_on(&snapshot, tenant_id, security, key, expected_revision).await?;
+        let document = Self::instantiate_starter(&starter)?;
+        let project = if let Some(layout) = custom_layout {
+            PageTemplateService::compose_assigned_preview_document(
+                &snapshot, tenant_id, layout, &locale, &document,
+            )
+            .await?
+        } else {
+            let document =
+                Self::bind_starter_symbols(&snapshot, tenant_id, security, &locale, document)
+                    .await?;
+            let resolved = resolve_content_symbols(&document)?;
+            let project = serde_json::from_str(&resolved).map_err(|error| {
+                PagesError::validation(format!("Invalid starter preview: {error}"))
+            })?;
+            rustok_page_builder::sanitize_static_landing_project(&project)
+                .map_err(|error| {
+                    PagesError::validation(format!("Unsafe starter preview: {error}"))
+                })?
+                .project_data()
+                .clone()
+        };
+        snapshot.commit().await?;
         let html = rustok_page_builder::render::PageBuilderRenderer
             .render_document_html(
-                sanitized.project_data().clone(),
+                project,
                 fly::PageSelection::First,
                 rustok_page_builder::static_landing::static_publish_render_policy(),
             )
@@ -732,20 +772,22 @@ impl PageStarterService {
         isolate_starter_preview(html)
     }
 
-    async fn get_selected(
-        &self,
+    async fn get_selected_on(
+        conn: &impl ConnectionTrait,
         tenant_id: Uuid,
         security: &SecurityContext,
         key: &str,
         expected_revision: Option<Uuid>,
     ) -> PagesResult<PageStarterRecord> {
-        let starter = self.get(tenant_id, security, key).await?.ok_or_else(|| {
-            if expected_revision.is_some() {
-                starter_conflict()
-            } else {
-                PagesError::validation("Starter preset not found")
-            }
-        })?;
+        let starter = Self::get_on(conn, tenant_id, security, key)
+            .await?
+            .ok_or_else(|| {
+                if expected_revision.is_some() {
+                    starter_conflict()
+                } else {
+                    PagesError::validation("Starter preset not found")
+                }
+            })?;
         if starter.revision != expected_revision {
             return Err(starter_conflict());
         }

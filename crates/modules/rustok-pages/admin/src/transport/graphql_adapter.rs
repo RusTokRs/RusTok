@@ -37,7 +37,7 @@ const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: S
 const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name category description defaultTemplateKey revision } }";
-const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
+const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $layoutKey: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey) }";
 const INSTANTIATE_PAGE_STARTER_MUTATION: &str = "mutation InstantiatePageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { instantiatePageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
 const PATCH_PAGE_METADATA_MUTATION: &str = "mutation PatchPageMetadata($id: UUID!, $input: PatchGqlPageMetadataInput!) { patchPageMetadata(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
 const SAVE_PAGE_DOCUMENT_MUTATION: &str = "mutation SavePageDocument($id: UUID!, $input: SaveGqlPageDocumentInput!) { savePageDocument(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
@@ -737,14 +737,11 @@ pub(super) async fn preview_page_starter(
     key: String,
     expected_revision: Option<String>,
     locale: String,
+    layout_key: String,
 ) -> Result<String, ApiError> {
     let response: PreviewPageStarterResponse = request(
         PREVIEW_PAGE_STARTER_QUERY,
-        StarterSelectionVariables {
-            key,
-            expected_revision,
-            locale,
-        },
+        serde_json::json!({ "key": key, "expectedRevision": expected_revision, "locale": locale, "layoutKey": layout_key }),
         token,
         tenant_slug,
     )

@@ -340,7 +340,9 @@ impl PageTemplateService {
             ));
         }
         let locale = normalize_locale(locale)?;
-        if security.get_scope(Resource::Pages, Action::Manage) != PermissionScope::All {
+        if security.get_scope(Resource::Pages, Action::Manage) != PermissionScope::All
+            || !supports_layout_assignment(self.db.get_database_backend())
+        {
             return Ok(vec!["default".to_string()]);
         }
         let items = page_template::Entity::find()
@@ -700,6 +702,10 @@ async fn lock_sqlite_template_writer(
         .exec(tx)
         .await?;
     Ok(())
+}
+
+pub(super) fn supports_layout_assignment(backend: DatabaseBackend) -> bool {
+    matches!(backend, DatabaseBackend::Postgres | DatabaseBackend::Sqlite)
 }
 
 pub(crate) async fn lock_and_check_selected_layout(

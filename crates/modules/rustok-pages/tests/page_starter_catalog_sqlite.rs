@@ -167,7 +167,7 @@ async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_ha
         )
         .await?;
     let html = service
-        .preview_selected(tenant, &actor, &source.key, source.revision, "fr-CA")
+        .preview_selected(tenant, &actor, &source.key, source.revision, "fr-CA", None)
         .await?;
     let css = fly::document_html_stylesheet(&html).expect("canonical stylesheet");
     let hash = STANDARD.encode(Sha256::digest(css.as_bytes()));
@@ -181,13 +181,108 @@ async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_ha
     assert!(fly::document_html_with_style_nonce(&html, "preview-nonce").is_some());
     assert!(matches!(
         service
-            .preview_selected(tenant, &actor, &source.key, None, "fr-CA")
+            .preview_selected(tenant, &actor, &source.key, None, "fr-CA", None)
             .await,
         Err(PagesError::StarterRevisionConflict)
     ));
     assert_eq!(
         service.get(tenant, &actor, &source.key).await?,
         Some(source)
+    );
+    assert!(
+        db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DatabaseBackend::Sqlite,
+            "SELECT id FROM pages LIMIT 1"
+        ))
+        .await?
+        .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn starter_preview_composes_only_an_explicit_authorized_exact_locale_layout() -> TestResult<()>
+{
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::{PageTemplateService, SaveSiteSymbolInput, SiteSymbolService};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let manager = SecurityContext::system();
+    let service = PageStarterService::new(db.clone());
+    let symbols = SiteSymbolService::new(db.clone());
+    for (id, text) in [
+        ("starter-header", "Candidate Header"),
+        ("starter-footer", "Candidate Footer"),
+    ] {
+        symbols
+            .save(
+                tenant,
+                &manager,
+                SaveSiteSymbolInput {
+                    symbol_id: id.into(),
+                    locale: "fr-CA".into(),
+                    name: None,
+                    expected_revision: None,
+                    content: json!({"id": id, "components": [
+                        {"id": format!("{id}-copy"), "type": "text", "content": text}
+                    ]}),
+                },
+            )
+            .await?;
+    }
+    let layout = PageTemplateService::new(db.clone())
+        .save(
+            tenant,
+            &manager,
+            "candidate",
+            "fr-CA",
+            vec!["starter-header".into()],
+            vec!["starter-footer".into()],
+            None,
+        )
+        .await?;
+    let key = "about-company";
+    let rendered = service
+        .preview_selected(tenant, &manager, key, None, "fr-CA", Some("candidate"))
+        .await?;
+    let html = rendered
+        .split_once("</head><body>")
+        .expect("renderer envelope")
+        .1;
+    let header = html.find("Candidate Header").expect("candidate header");
+    let body = html.find("Our Mission").expect("starter body");
+    let footer = html.find("Candidate Footer").expect("candidate footer");
+    assert!(header < body && body < footer);
+    assert!(matches!(
+        service
+            .preview_selected(tenant, &manager, key, None, "fr", Some("candidate"))
+            .await,
+        Err(PagesError::Validation(_))
+    ));
+    let creator = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_READ, Permission::PAGES_CREATE],
+    );
+    assert!(matches!(
+        service
+            .preview_selected(tenant, &creator, key, None, "fr-CA", Some("candidate"))
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    let default_html = service
+        .preview_selected(tenant, &creator, key, None, "fr-CA", Some("default"))
+        .await?;
+    assert!(!default_html.contains("Candidate Header"));
+    assert!(default_html.contains("Our Mission"));
+    let after = PageTemplateService::new(db.clone())
+        .get(tenant, &manager, "candidate", "fr-CA")
+        .await?;
+    assert_eq!(
+        after.expect("layout is unchanged").revision,
+        layout.revision
     );
     assert!(
         db.query_one_raw(sea_orm::Statement::from_string(

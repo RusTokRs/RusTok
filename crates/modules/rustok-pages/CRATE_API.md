@@ -157,12 +157,15 @@ is page metadata and does not rewrite the preset's example content. The additive
 migration backfills existing revisions from row IDs; stop old writers while
 migrating and deploying, since old binaries cannot honor the CAS contract.
 
-`previewPageStarter(key, expectedRevision, locale)` is read-only. It uses
-the same tenant/revision/locale and linked-symbol checks as instantiation,
-then renders only the body through the static Fly policy. It returns an
-inert document with a stylesheet-hash CSP, no network sources, and
-`form-action 'none'`; clients embed it only in an empty-sandbox iframe.
-The preview does not apply the suggested layout or create a working copy.
+`previewPageStarter(key, expectedRevision, locale[, layoutKey])` is read-only.
+It resolves the exact observed starter and locale in one read snapshot. If
+`layoutKey` is omitted or `default`, it shows the body; otherwise it requires
+tenant-wide Pages management and the exact tenant/locale layout used for new
+pages on PostgreSQL or SQLite. Its sections and linked symbols are resolved
+from the same snapshot. The suggested layout is never applied implicitly.
+The response is a static inert document with a stylesheet-hash CSP, no network
+sources, and `form-action 'none'`; clients embed it only in an empty-sandbox
+iframe. It creates neither a page nor a working copy.
 
 `copyPageStarter` inserts a new tenant starter from the exact selected
 `sourceKey` and `expectedSourceRevision` (null selects a built-in). It

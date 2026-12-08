@@ -58,9 +58,10 @@ function clearOperationKey(fingerprint: string, memory: Map<string, string>): vo
   }
 }
 
-function StarterBodyPreview({ starter, locale, opts }: {
+function StarterPreview({ starter, locale, layoutKey, opts }: {
   starter: PageStarterSummary;
   locale: string;
+  layoutKey: string;
   opts: GqlOpts;
 }) {
   const t = useTranslations('pages');
@@ -71,7 +72,7 @@ function StarterBodyPreview({ starter, locale, opts }: {
     const id = ++requestId.current;
     setPreview('loading');
     try {
-      const html = await previewPageStarter(starter, locale, opts);
+      const html = await previewPageStarter(starter, locale, layoutKey, opts);
       if (requestId.current === id) setPreview({ html });
     } catch (error) {
       if (requestId.current === id) {
@@ -342,10 +343,10 @@ export function PageActions({
             {t('layout.useSuggestion')}
           </button>
         ) : null}
-        {selectedStarter && !starterError ? (
-          <StarterBodyPreview
-            key={JSON.stringify([opts.expectedSessionId, opts.tenantId, opts.tenantSlug, locale, selectedStarter.key, selectedStarter.revision])}
-            starter={selectedStarter} locale={locale} opts={opts}
+        {selectedStarter && !starterError && !layoutError && layoutKeys.includes(layoutKey) ? (
+          <StarterPreview
+            key={JSON.stringify([opts.expectedSessionId, opts.tenantId, opts.tenantSlug, locale, selectedStarter.key, selectedStarter.revision, layoutKey])}
+            starter={selectedStarter} locale={locale} layoutKey={layoutKey} opts={opts}
           />
         ) : null}
         {starterError ? <p role='alert'>{t('starter.unavailable')}: {starterError}</p> : null}

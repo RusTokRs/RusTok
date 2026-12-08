@@ -80,6 +80,11 @@ not provide this visual editor.
 
 - `PagesAdmin`
 
+During page creation, **Preview starter** renders the selected starter and
+explicitly selected layout for the exact page language. It does not create a
+page or apply the starter's suggested layout automatically. A changed
+selection hides the previous preview; external media are not loaded.
+
 ## Changing an existing page layout
 
 **Change page layout** opens a native form in a separate tab from the
