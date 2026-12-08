@@ -1,6 +1,9 @@
 //! Owner-only authority for the first, database-side CAS cutover boundary.
 //! Neither this state nor a zero outstanding count proves external quiescence.
 mod principal_registry;
+mod credential_issuance;
+pub use credential_issuance::{StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
+    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord};
 pub use principal_registry::{StoragePrincipalPurpose, StoragePrincipalRegistration,
     StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
     StoragePrincipalRecord};

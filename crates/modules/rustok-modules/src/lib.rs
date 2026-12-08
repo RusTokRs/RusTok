@@ -280,7 +280,8 @@ pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverSer
     LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt, LegacyCredentialFenceAttestation,
     LegacyCredentialFenceReceipt, StoragePrincipalPurpose, StoragePrincipalRegistration,
     StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
-    StoragePrincipalRecord};
+    StoragePrincipalRecord, StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
+    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord};
 pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,

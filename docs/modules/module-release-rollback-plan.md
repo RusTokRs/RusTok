@@ -1951,8 +1951,9 @@ backend preflight.
   supports actual reviewed bucket policy application, conservative preconditions,
   immutable generation-writer RoleId denial and trust-policy readback;
   Migration 000301 adds permanent drain/plan-bound principal identity and local
-  retirement records. These do not authenticate the manifest, issue credentials
-  or revoke provider access. The AWS tool does not certify target coverage or privileged
+  retirement records. Migration 000302 adds one-shot generation issuance
+  reservations and independent no-live-credential settlement evidence.
+  These do not authenticate the manifest, issue credentials or revoke provider access. The AWS tool does not certify target coverage or privileged
   administrator/role isolation. Generation maintenance has separate
   legacy/staging and generation clients without fallback. Non-AWS providers
   and production integration remain open. The receipt is not a provider

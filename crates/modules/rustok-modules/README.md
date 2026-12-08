@@ -276,6 +276,8 @@ digests and cannot change the active composition or an existing intake record.
   remain deployment gates; no serving activation is wired.
   Migration 000301 adds permanent drain/plan-bound principal identity commitments
   and irreversible local retirement; no credential issuance or provider revocation.
+  Migration 000302 adds one-shot generation credential reservations and
+  independent no-live-credential settlement facts; no provider dispatch permit.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

@@ -461,6 +461,29 @@ open. Existing 000242 attestations are not upgraded into registry facts.
 No serving path or FROZEN transition is enabled. SQLite regression source
 authored, not executed.
 
+Migration 000302 adds a non-serving, permanent credential issuance
+reservation and independent no-live-credential settlement journal.
+Reservations require the current database-drained phase, exact attested
+fence plan and a registered non-retired generation principal. Only one
+unsettled reservation per principal is allowed; an issuance UUID is never
+reissued, even after settlement. A lost response must be recovered by
+reading the exact record, not replaying the reservation. Retirement remains
+immediate and prevents all new reservations; existing unresolved
+reservations remain visible and may be settled after retirement.
+Settlement requires a distinct evidence commitment and an attestor identity
+different from the recorded issuer. It must attest that the original
+dispatcher can no longer issue and all credentials from the exact request
+are ineffective. UUID inequality does not authenticate independence.
+The cutover row serializes reservations, settlements and retirements;
+SQL guards forbid mutation/replacement of history, including SQLite
+implicit rowid replacement of principal registrations and retirements.
+No provider dispatcher, authenticated credential broker, automatic expiry
+settlement, production activation or FROZEN transition is implemented.
+A reservation receipt is not a transferable dispatch permit or authorization
+to call a provider. Actual dispatch fencing and crash reconciliation require
+a broker controlling every issuance/reissuance path and independent live
+evidence. SQLite regression source authored, not executed.
+
 The generation owner additionally exposes an explicit separated-client
 composition: legacy reads and staging use the first client, while
 generation publication, copy-target verification, reads and GC use the

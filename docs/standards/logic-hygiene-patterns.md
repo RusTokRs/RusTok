@@ -4572,3 +4572,18 @@ Policy observations are not complete fence or quiescence receipts.
 Owner implementations: [AWS S3 operator tool](../../crates/utils/rustok-storage/scripts/aws-s3-cas-credential-fence.py),
 [CAS composition](../../crates/modules/rustok-modules/src/artifact_cas.rs).
 Offline regressions authored, unrun; no live provider evidence.
+
+
+### P-STORAGE-CREDENTIAL-ISSUANCE-REPLAY — unresolved reservation is not retry authority
+
+Category: maintenance cutover. Dimensions: identity, concurrency, external effects.
+A durable reservation is not a provider dispatch permit. Keep each issuance
+identity permanent, admit only a current non-retired generation principal
+after the attested database drain, and block new reservations while a prior
+one remains unresolved. Retirement must not erase uncertain effects.
+Independent settlement must cover the exact request, closed dispatch path
+and ineffective credentials. A lost response must not trigger reissuance.
+SQLite implicit rowid REPLACE must not erase principal history.
+Owner implementation: [issuance journal](../../crates/modules/rustok-modules/src/storage_cutover/credential_issuance.rs),
+[migration 000302](../../crates/modules/rustok-modules/src/migrations/m20261208_000302_storage_credential_issuance.rs).
+SQLite regression source authored, not executed; provider dispatch unimplemented.
