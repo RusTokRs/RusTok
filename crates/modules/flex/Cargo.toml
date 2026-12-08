@@ -26,7 +26,6 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-flex-migrations.workspace = true
 flex-ports.workspace = true
 async-graphql.workspace = true
 rustok-api = { workspace = true, features = ["server"] }

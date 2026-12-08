@@ -6,7 +6,7 @@ use rustok_ui_core::{
 
 use crate::model::{
     CategoryDetail, CategoryDraft, CategoryListItem, ReplyDraft, ReplyListItem, TopicDetail,
-    TopicDraft, TopicListItem,
+    SavedQuoteReference, TopicDraft, TopicListItem,
 };
 
 const DEFAULT_CATEGORY_ACCENT_STYLE: &str =
@@ -855,6 +855,9 @@ impl CategoryFormSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TopicFormSnapshot {
     pub editing_id: Option<String>,
+    pub expected_source_revision_id: Option<String>,
+    pub saved_quotes: Vec<SavedQuoteReference>,
+    pub removed_quote_ids: Vec<String>,
     pub locale: String,
     pub category_id: String,
     pub title: String,
@@ -868,6 +871,9 @@ impl TopicFormSnapshot {
     pub fn blank(default_locale: impl Into<String>) -> Self {
         Self {
             editing_id: None,
+            expected_source_revision_id: None,
+            saved_quotes: Vec::new(),
+            removed_quote_ids: Vec::new(),
             locale: default_locale.into(),
             category_id: String::new(),
             title: String::new(),
@@ -880,6 +886,24 @@ impl TopicFormSnapshot {
     pub fn from_detail(topic: &TopicDetail) -> Self {
         Self {
             editing_id: Some(topic.id.clone()),
+            expected_source_revision_id: match (
+                rustok_api::normalize_locale_tag(&topic.requested_locale),
+                rustok_api::normalize_locale_tag(&topic.effective_locale),
+            ) {
+                (Some(requested), Some(effective)) if requested != effective => Some("0".into()),
+                (Some(_), Some(_)) => topic.quote_revision_id.clone().filter(|id| {
+                    id.parse::<i64>().is_ok_and(|value| value > 0 && value.to_string() == *id)
+                }),
+                _ => None,
+            },
+            saved_quotes: if rustok_api::normalize_locale_tag(&topic.requested_locale)
+                == rustok_api::normalize_locale_tag(&topic.effective_locale)
+            {
+                topic.saved_quotes.clone()
+            } else {
+                Vec::new()
+            },
+            removed_quote_ids: Vec::new(),
             locale: topic.locale.clone(),
             category_id: topic.category_id.clone(),
             title: topic.title.clone(),
@@ -892,6 +916,8 @@ impl TopicFormSnapshot {
     pub fn to_draft(&self) -> Result<TopicDraft, ForumAdminFormError> {
         let draft = TopicDraft {
             locale: self.locale.clone(),
+            expected_source_revision_id: self.expected_source_revision_id.clone(),
+            remove_quote_revision_ids: self.removed_quote_ids.clone(),
             category_id: self.category_id.trim().to_string(),
             title: self.title.trim().to_string(),
             slug: self.slug.trim().to_string(),
@@ -905,6 +931,24 @@ impl TopicFormSnapshot {
             return Err(ForumAdminFormError::TopicRequired);
         }
         Ok(draft)
+    }
+}
+
+/// Only loaded immutable reference identities may be selected for removal.
+pub fn toggle_topic_quote_removal(
+    saved: &[SavedQuoteReference],
+    removed: &mut Vec<String>,
+    revision_id: &str,
+) {
+    if !saved.iter().any(|quote| quote.revision_id == revision_id)
+        || !revision_id.parse::<i64>().is_ok_and(|id| id > 0 && id.to_string() == revision_id)
+    {
+        return;
+    }
+    if let Some(position) = removed.iter().position(|id| id == revision_id) {
+        removed.remove(position);
+    } else {
+        removed.push(revision_id.to_string());
     }
 }
 
@@ -1515,6 +1559,9 @@ mod tests {
     fn builds_topic_form_snapshot_and_trimmed_draft() {
         let snapshot = TopicFormSnapshot {
             editing_id: None,
+            expected_source_revision_id: None,
+            saved_quotes: Vec::new(),
+            removed_quote_ids: Vec::new(),
             locale: "en".to_string(),
             category_id: "  cat-1  ".to_string(),
             title: "  Welcome  ".to_string(),

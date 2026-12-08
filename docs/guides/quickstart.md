@@ -22,7 +22,8 @@ Start RusToK locally with the Leptos admin and storefront embedded in the server
 | `standalone:next-admin` | `apps/server` + `apps/next-admin` | `5150`, `3000` | Frontend admin owner | `apps/next-admin`, `docs/UI/admin-server-connection-quickstart.md` |
 | `standalone:leptos-admin` | `apps/server` + `apps/admin` | `5150`, `3001` | Frontend admin owner | `apps/admin/Trunk.toml`, `docs/UI/admin-server-connection-quickstart.md` |
 | `headless:next-frontend` | `apps/server` + `apps/next-frontend` | `5150`, `3100` | Frontend storefront owner | `apps/next-frontend`, `docs/UI/storefront.md` |
-| `standalone:leptos-storefront` | `apps/server` + `apps/storefront` | `5150`, `3101` | Frontend storefront owner | `apps/storefront`, `docs/UI/storefront.md` |
+| `ssr:leptos-storefront` | `apps/server` with `RUSTOK_RUNTIME_HOST_MODE=storefront_ssr` | Server HTTP port | Platform + storefront owner | [Server host modes](../../apps/server/docs/README.md) |
+| `standalone:leptos-storefront` | `apps/server` API + `apps/storefront` CSR via Trunk | `5150`, `3101` with `trunk serve --port 3101` | Frontend storefront owner | [Trunk configuration](../../apps/storefront/Trunk.toml) |
 
 Notes:
 - The source of truth for module composition remains `modules.toml`; launch profiles

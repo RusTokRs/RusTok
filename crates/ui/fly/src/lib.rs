@@ -133,6 +133,7 @@ pub use embed::{
 };
 pub use error::FlyError;
 pub use fragment::{ProjectFragment, ProviderRequirement, RichTextPayload};
+pub use id_reference::project_identity_ids;
 pub use ids::{IdGenerator, SequentialIdGenerator, UniqueIdGenerator};
 pub use interaction_capability::{
     InteractionCapabilityDefinition, InteractionCapabilityKind, InteractionCapabilityPolicy,

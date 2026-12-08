@@ -23,7 +23,7 @@ pub mod entity_type;
 pub mod errors;
 pub mod events;
 pub mod graphql;
-use flex_migrations as migrations;
+mod migrations;
 pub mod module;
 pub mod orchestration;
 pub mod parsing;

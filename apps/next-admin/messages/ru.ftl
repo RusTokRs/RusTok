@@ -1468,6 +1468,7 @@ pages-starter-previewHelp = Стартовый шаблон показан с в
 pages-starter-previewClose = Закрыть предпросмотр
 pages-starter-previewLoading = Загружается предпросмотр…
 pages-starter-previewError = Не удалось открыть предпросмотр шаблона
+pages-starter-previewMissingSections = Общие секции, которых нет для этого языка
 
 pages-starter-saveTitle = Сохранить сохранённую страницу как шаблон
 pages-starter-savedWarning = Используется сохранённая рабочая версия для выбранной локали, а не несохранённые изменения редактора. Существующие ключи шаблонов заменить нельзя. Требуется pages:manage.

@@ -97,6 +97,7 @@ pages-starter-previewHelp = Shows the starter with the layout selected above. Ex
 pages-starter-previewClose = Close preview
 pages-starter-previewLoading = Loading preview…
 pages-starter-previewError = Could not preview this starter
+pages-starter-previewMissingSections = Shared sections missing for this language
 
 pages-starter-saveTitle = Save saved page as starter
 pages-starter-savedWarning = Uses the saved working copy in the selected locale, not unsaved editor changes. Existing starter keys cannot be replaced here. Requires pages:manage.

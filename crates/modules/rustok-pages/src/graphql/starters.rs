@@ -10,6 +10,7 @@ use rustok_api::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use crate::services::StarterPreview;
 use crate::services::page_starter::{
     CopyPageStarterInput, RecoverPageStarterInput, ReplacePageStarterFromPageInput,
     SavePageStarterFromPageInput, SavedPageStarterSnapshot, UpdatePageStarterMetadataInput,
@@ -200,6 +201,12 @@ pub struct GqlPageStarterEditorSnapshot {
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+pub struct GqlStarterPreview {
+    pub html: Option<String>,
+    pub missing_section_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
 pub struct GqlStarterRecoveryPreview {
     pub html: String,
     pub page_index: u32,
@@ -248,10 +255,10 @@ impl PageStarterQuery {
         locale: String,
         layout_key: Option<String>,
         tenant_id: Option<Uuid>,
-    ) -> Result<String> {
+    ) -> Result<GqlStarterPreview> {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_READ)?;
-        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+        let preview = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
             .preview_selected(
                 tenant_id,
                 &security,
@@ -261,7 +268,17 @@ impl PageStarterQuery {
                 layout_key.as_deref(),
             )
             .await
-            .map_err(starter_error)
+            .map_err(starter_error)?;
+        Ok(match preview {
+            StarterPreview::Html(html) => GqlStarterPreview {
+                html: Some(html),
+                missing_section_keys: Vec::new(),
+            },
+            StarterPreview::MissingSections(keys) => GqlStarterPreview {
+                html: None,
+                missing_section_keys: keys,
+            },
+        })
     }
 
     /// Static preview of a recovery document. No catalog row or page is created.

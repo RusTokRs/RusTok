@@ -364,8 +364,8 @@ impl PageTemplateService {
     }
 
     /// Preview a selected layout against a supplied Fly document without saving
-    /// or modifying a published artifact. The canonical symbol catalog wins;
-    /// static publish sanitization is applied before returning the projection.
+    /// or modifying a published artifact. Read the selected layout and its
+    /// authoritative symbol catalog from the same exact-locale snapshot.
     pub async fn preview_document(
         &self,
         tenant_id: Uuid,
@@ -376,7 +376,11 @@ impl PageTemplateService {
     ) -> PagesResult<serde_json::Value> {
         require_all(security, Action::Manage)?;
         let locale = normalize_locale(locale)?;
-        Self::compose_preview_document(&self.db, tenant_id, key, &locale, document).await
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
+        let preview =
+            Self::compose_preview_document(&snapshot, tenant_id, key, &locale, document).await?;
+        snapshot.commit().await?;
+        Ok(preview)
     }
 
     /// Render a proposed catalog layout around a neutral sample body without
@@ -432,7 +436,7 @@ impl PageTemplateService {
     /// Re-compose a scoped editor preview even if its input is already
     /// decorated (for example a saved preview). Never keep old layout nodes.
     pub(super) async fn compose_assigned_preview_document(
-        conn: &impl ConnectionTrait,
+        snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         key: &str,
         locale: &str,
@@ -440,7 +444,7 @@ impl PageTemplateService {
     ) -> PagesResult<serde_json::Value> {
         Self::validate_preview_size(document)?;
         let document = crate::services::page::strip_layout_nodes(document)?;
-        Self::compose_preview_document(conn, tenant_id, key, locale, &document).await
+        Self::compose_preview_document(snapshot, tenant_id, key, locale, &document).await
     }
 
     fn validate_preview_size(document: &str) -> PagesResult<()> {
@@ -452,10 +456,10 @@ impl PageTemplateService {
         Ok(())
     }
 
-    // The arbitrary-document API above requires manage. The other caller has
-    // already checked the page source grant and uses only persisted inputs.
+    // The caller establishes the authorized read snapshot. Layout membership
+    // and section bodies cannot be read from separate committed catalogs.
     pub(super) async fn compose_preview_document(
-        conn: &impl ConnectionTrait,
+        snapshot: &DatabaseTransaction,
         tenant_id: Uuid,
         key: &str,
         locale: &str,
@@ -467,7 +471,7 @@ impl PageTemplateService {
         } else {
             let key = normalize_key(key)?;
             let row = page_template::Entity::find_by_id((tenant_id, locale.to_owned(), key))
-                .one(conn)
+                .one(snapshot)
                 .await?
                 .ok_or_else(|| {
                     PagesError::validation("Page template is not defined for this locale")
@@ -475,7 +479,8 @@ impl PageTemplateService {
             let record = PageTemplateRecord::try_from(row)?;
             (record.header_symbol_ids, record.footer_symbol_ids)
         };
-        Self::compose_preview_sections(conn, tenant_id, locale, document, &header, &footer).await
+        Self::compose_preview_sections(snapshot, tenant_id, locale, document, &header, &footer)
+            .await
     }
 
     async fn compose_preview_sections(
@@ -794,6 +799,111 @@ fn validate_slots(header: &[String], footer: &[String]) -> PagesResult<BTreeSet<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn layout_preview_keeps_the_old_membership_and_sections_across_a_catalog_change()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use crate::services::site_symbol::{SaveSiteSymbolInput, SiteSymbolService};
+        use sea_orm::{ConnectOptions, Database};
+        use sea_orm_migration::SchemaManager;
+        use serde_json::json;
+
+        let path = std::env::temp_dir().join(format!("layout_preview_{}.sqlite", Uuid::new_v4()));
+        let mut options = ConnectOptions::new(format!("sqlite:file:{}?mode=rwc", path.display()));
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let reader = Database::connect(options.clone()).await?;
+        reader
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await?;
+        let writer = Database::connect(options).await?;
+        let migrations = SchemaManager::new(&writer);
+        for migration in crate::migrations::migrations() {
+            migration.up(&migrations).await?;
+        }
+
+        let tenant = Uuid::new_v4();
+        let actor = SecurityContext::system();
+        let symbols = SiteSymbolService::new(writer.clone());
+        let layouts = PageTemplateService::new(writer.clone());
+        let save_symbol = |key: &str, text: &str| SaveSiteSymbolInput {
+            symbol_id: key.into(),
+            locale: "en".into(),
+            name: None,
+            expected_revision: None,
+            content: json!({"id": key, "components": [
+                {"id": "copy", "type": "text", "content": text}
+            ]}),
+        };
+        let old_symbol = symbols
+            .save(tenant, &actor, save_symbol("old-header", "Original header"))
+            .await?;
+        let old_layout = layouts
+            .save(
+                tenant,
+                &actor,
+                "site",
+                "en",
+                vec!["old-header".into()],
+                vec![],
+                None,
+            )
+            .await?;
+        let source = json!({"pages": [{"id": "p", "component": {
+            "id": "root", "type": "wrapper", "components": [
+                {"id": "body", "type": "text", "content": "Page body"}
+            ]
+        }}]})
+        .to_string();
+        let snapshot = begin_page_read_snapshot(&reader).await?;
+        // Pin the read view before the independent writer can change the catalog.
+        let visible =
+            page_template::Entity::find_by_id((tenant, "en".to_owned(), "site".to_owned()))
+                .one(&snapshot)
+                .await?
+                .expect("old layout in the snapshot");
+        assert_eq!(visible.revision, old_layout.revision);
+
+        symbols
+            .save(tenant, &actor, save_symbol("new-header", "New header"))
+            .await?;
+        layouts
+            .save(
+                tenant,
+                &actor,
+                "site",
+                "en",
+                vec!["new-header".into()],
+                vec![],
+                Some(old_layout.revision),
+            )
+            .await?;
+        symbols
+            .delete(tenant, &actor, "old-header", "en", &old_symbol.revision)
+            .await?;
+
+        let before =
+            PageTemplateService::compose_preview_document(&snapshot, tenant, "site", "en", &source)
+                .await?
+                .to_string();
+        snapshot.commit().await?;
+        assert!(before.contains("Original header"));
+        assert!(!before.contains("New header"));
+
+        let after = PageTemplateService::new(reader)
+            .preview_document(tenant, &actor, "site", "en", &source)
+            .await?
+            .to_string();
+        assert!(after.contains("New header"));
+        assert!(!after.contains("Original header"));
+        drop(layouts);
+        drop(symbols);
+        drop(writer);
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
 
     #[test]
     fn keys_and_sections_fail_closed() {

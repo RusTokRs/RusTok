@@ -8,8 +8,6 @@ mod m20260911_000006_add_standalone_field_policies;
 mod m20260911_000007_prune_standalone_field_policies;
 mod m20260911_000008_enforce_standalone_field_policy_integrity;
 
-pub mod cache_generation;
-
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
     MigrationSafetyMetadata, MigrationSource,

@@ -44,8 +44,17 @@ interface ForumCategoriesResponse {
   };
 }
 
+export interface ForumSavedQuoteReference {
+  targetKind: string;
+  targetId: string;
+  revisionId: string;
+  locale: string;
+}
+
 export interface ForumTopicDetail {
   id: string;
+  quoteRevisionId: string | null;
+  savedQuotes: ForumSavedQuoteReference[];
   requestedLocale: string;
   locale: string;
   effectiveLocale: string;
@@ -79,6 +88,8 @@ export interface CreateForumTopicInput {
 
 export interface UpdateForumTopicInput {
   locale: string;
+  expectedSourceRevisionId: string;
+  removeQuoteRevisionIds?: string[];
   title?: string;
   body?: RichTextDocument;
   metadata?: Record<string, unknown>;
@@ -94,6 +105,8 @@ export interface CreateForumReplyInput {
 
 const FORUM_TOPIC_FIELDS = `
   id
+  quoteRevisionId
+  savedQuotes { targetKind targetId revisionId locale }
   requestedLocale
   locale
   effectiveLocale

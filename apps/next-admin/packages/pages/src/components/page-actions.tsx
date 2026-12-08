@@ -4,7 +4,7 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { useRef, useState, useTransition } from 'react';
 
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
-import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, previewPageStarter, replaceStarterFromPage, saveStarterFromPage, unpublishPage } from '../api/pages';
+import { type StarterPreview as StarterPreviewResult, createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, previewPageStarter, replaceStarterFromPage, saveStarterFromPage, unpublishPage } from '../api/pages';
 import { createPageFromStarter, suggestedLayoutChoice } from '../model/create-page';
 
 async function createFingerprint(parts: readonly unknown[]): Promise<string> {
@@ -65,15 +65,15 @@ function StarterPreview({ starter, locale, layoutKey, opts }: {
   opts: GqlOpts;
 }) {
   const t = useTranslations('pages');
-  const [preview, setPreview] = useState<{ html: string } | { error: string } | 'loading' | null>(null);
+  const [preview, setPreview] = useState<StarterPreviewResult | { error: string } | 'loading' | null>(null);
   const requestId = useRef(0);
 
   async function open() {
     const id = ++requestId.current;
     setPreview('loading');
     try {
-      const html = await previewPageStarter(starter, locale, layoutKey, opts);
-      if (requestId.current === id) setPreview({ html });
+      const result = await previewPageStarter(starter, locale, layoutKey, opts);
+      if (requestId.current === id) setPreview(result);
     } catch (error) {
       if (requestId.current === id) {
         setPreview({ error: error instanceof Error ? error.message : t('starter.previewError') });
@@ -93,7 +93,9 @@ function StarterPreview({ starter, locale, layoutKey, opts }: {
           }}>{t('starter.previewClose')}</button>
           {preview === 'loading' ? <p role='status'>{t('starter.previewLoading')}</p> : 'error' in preview
             ? <p role='alert'>{t('starter.previewError')}: {preview.error}</p>
-            : <iframe className='h-96 w-full rounded border' title={t('starter.preview')} sandbox='' referrerPolicy='no-referrer' srcDoc={preview.html} />}
+            : 'missingSectionKeys' in preview
+              ? <p role='alert'>{t('starter.previewMissingSections')} ({locale}): {preview.missingSectionKeys.join(', ')}</p>
+              : <iframe className='h-96 w-full rounded border' title={t('starter.preview')} sandbox='' referrerPolicy='no-referrer' srcDoc={preview.html} />}
         </div>
       ) : null}
     </div>

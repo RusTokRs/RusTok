@@ -1,6 +1,6 @@
 import { canonicalizeLocale } from '@rustok/next-fluent/utils';
 import { emptyRichTextDocument, type RichTextDocument } from '@rustok/richtext';
-import type { ForumTopicDetail } from '../api/forum';
+import type { ForumSavedQuoteReference, ForumTopicDetail } from '../api/forum';
 
 export interface TopicEditorFields {
   locale: string;
@@ -11,18 +11,25 @@ export interface TopicEditorFields {
 }
 
 export interface TopicEditorSeed {
+  expectedSourceRevisionId: string | null;
+  savedQuotes: ForumSavedQuoteReference[];
   fields: TopicEditorFields;
   body: RichTextDocument;
 }
 
-export function topicContentLocale(value: string): string | undefined {
+export function topicContentLocale(value: string | undefined): string | undefined {
   if (
-    !value.trim() ||
+    !value?.trim() ||
     value.trim().startsWith('"') ||
     new TextEncoder().encode(value).byteLength > 64
   ) return undefined;
   const canonical = canonicalizeLocale(value);
   return canonical && canonical.length <= 64 ? canonical : undefined;
+}
+
+function validSourceRevision(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value) &&
+    (value.length < 19 || value <= '9223372036854775807');
 }
 
 export function topicEditorSeed(
@@ -38,6 +45,10 @@ export function topicEditorSeed(
     ? detail
     : null;
   return {
+    expectedSourceRevisionId: exact
+      ? (validSourceRevision(exact.quoteRevisionId) ? exact.quoteRevisionId : null)
+      : (detail ? '0' : null),
+    savedQuotes: exact?.savedQuotes ?? [],
     fields: {
       locale: active,
       categoryId: detail?.categoryId ?? categoryId,
@@ -53,9 +64,11 @@ export function topicEditorIsDirty(
   seed: TopicEditorSeed,
   fields: TopicEditorFields,
   body: RichTextDocument,
-  isEditing: boolean
+  isEditing: boolean,
+  removedQuoteIds: readonly string[] = []
 ): boolean {
   return (
+    removedQuoteIds.length > 0 ||
     (isEditing && fields.categoryId !== seed.fields.categoryId) ||
     fields.title !== seed.fields.title ||
     (fields.slug ?? '') !== (seed.fields.slug ?? '') ||
@@ -77,4 +90,20 @@ export function topicEditorTagsPatch(
     return undefined;
   }
   return tags;
+}
+
+/** A removal draft contains only identities from the loaded source snapshot. */
+export function toggleTopicQuoteRemoval(
+  seed: TopicEditorSeed,
+  removedIds: readonly string[],
+  revisionId: string
+): string[] {
+  if (!seed.expectedSourceRevisionId || seed.expectedSourceRevisionId === '0' ||
+      !validSourceRevision(revisionId) ||
+      !seed.savedQuotes.some((quote) => quote.revisionId === revisionId)) {
+    return [...removedIds];
+  }
+  return removedIds.includes(revisionId)
+    ? removedIds.filter((id) => id !== revisionId)
+    : [...removedIds, revisionId];
 }

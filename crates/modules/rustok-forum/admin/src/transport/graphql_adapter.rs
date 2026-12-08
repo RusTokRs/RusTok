@@ -27,9 +27,9 @@ const RESTORE_CATEGORY_SUBTREE_MUTATION: &str = "mutation ForumAdminRestoreCateg
 const DELETE_CATEGORY_MUTATION: &str =
     "mutation ForumAdminDeleteCategory($id: UUID!) { deleteForumCategory(id: $id) }";
 const TOPICS_QUERY: &str = "query ForumAdminTopics($categoryId: UUID, $locale: String, $perPage: Int) { forumTopics(categoryId: $categoryId, locale: $locale, perPage: $perPage) { items { id locale effective_locale: effectiveLocale category_id: categoryId author_id: authorId title slug status is_deleted: isDeleted is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt } } }";
-const TOPIC_QUERY: &str = "query ForumAdminTopic($id: UUID!, $locale: String) { forumTopic(id: $id, locale: $locale) { id requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
-const CREATE_TOPIC_MUTATION: &str = "mutation ForumAdminCreateTopic($input: CreateForumTopicInput!) { createForumTopic(input: $input) { id requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
-const UPDATE_TOPIC_MUTATION: &str = "mutation ForumAdminUpdateTopic($id: UUID!, $input: UpdateForumTopicInput!) { updateForumTopic(id: $id, input: $input) { id requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
+const TOPIC_QUERY: &str = "query ForumAdminTopic($id: UUID!, $locale: String) { forumTopic(id: $id, locale: $locale) { id quote_revision_id: quoteRevisionId saved_quotes: savedQuotes { target_kind: targetKind target_id: targetId revision_id: revisionId locale } requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
+const CREATE_TOPIC_MUTATION: &str = "mutation ForumAdminCreateTopic($input: CreateForumTopicInput!) { createForumTopic(input: $input) { id quote_revision_id: quoteRevisionId saved_quotes: savedQuotes { target_kind: targetKind target_id: targetId revision_id: revisionId locale } requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
+const UPDATE_TOPIC_MUTATION: &str = "mutation ForumAdminUpdateTopic($id: UUID!, $input: UpdateForumTopicInput!) { updateForumTopic(id: $id, input: $input) { id quote_revision_id: quoteRevisionId saved_quotes: savedQuotes { target_kind: targetKind target_id: targetId revision_id: revisionId locale } requested_locale: requestedLocale locale effective_locale: effectiveLocale available_locales: availableLocales category_id: categoryId author_id: authorId title slug body { document html } body_plain_text: bodyPlainText status is_deleted: isDeleted tags is_pinned: isPinned is_locked: isLocked reply_count: replyCount created_at: createdAt updated_at: updatedAt } }";
 const DELETE_TOPIC_MUTATION: &str =
     "mutation ForumAdminDeleteTopic($id: UUID!) { deleteForumTopic(id: $id) }";
 const RESTORE_TOPIC_MUTATION: &str =
@@ -344,6 +344,10 @@ struct CreateTopicInput {
 #[derive(Debug, Serialize)]
 struct UpdateTopicInput {
     locale: String,
+    #[serde(rename = "expectedSourceRevisionId")]
+    expected_source_revision_id: Option<String>,
+    #[serde(rename = "removeQuoteRevisionIds", skip_serializing_if = "Vec::is_empty")]
+    remove_quote_revision_ids: Vec<String>,
     title: Option<String>,
     body: Option<RichTextDocument>,
     metadata: Option<serde_json::Value>,
@@ -601,6 +605,9 @@ pub async fn update_topic(
     id: String,
     draft: TopicDraft,
 ) -> Result<TopicDetail, ApiError> {
+    if draft.expected_source_revision_id.is_none() {
+        return Err("Forum editor source revision is unavailable; reopen the topic before saving".into());
+    }
     let current = fetch_topic(
         token.clone(),
         tenant_slug.clone(),
@@ -897,6 +904,8 @@ fn create_topic_input(draft: TopicDraft) -> CreateTopicInput {
 fn update_topic_input(draft: TopicDraft, tags: Option<Vec<String>>) -> UpdateTopicInput {
     UpdateTopicInput {
         locale: draft.locale,
+        expected_source_revision_id: draft.expected_source_revision_id,
+        remove_quote_revision_ids: draft.remove_quote_revision_ids,
         title: Some(draft.title),
         body: Some(draft.body),
         metadata: None,

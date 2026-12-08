@@ -367,6 +367,12 @@ pub fn PagesAdmin() -> impl IntoView {
     }
 }
 
+#[derive(Clone)]
+enum StarterPreviewPanel {
+    Html(String),
+    MissingSections(Vec<String>),
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct StarterPreviewTarget {
     token: Option<String>,
@@ -544,6 +550,11 @@ fn CreatePageCard(
         "pages.starter.previewError",
         "Could not preview this starter",
     ));
+    let preview_missing = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewMissingSections",
+        "Shared sections missing for this language",
+    ));
     let preview_target = move || {
         let (loaded, Ok(starters)) = starter_catalog.get()? else {
             return None;
@@ -590,11 +601,20 @@ fn CreatePageCard(
             )
             .await
             .map_err(|error| error.to_string())
-            .and_then(|html| {
-                let nonce = preview_nonce.get_value();
-                core::starter_preview_for_console(html, nonce.as_deref())
-                    .ok_or_else(|| preview_error.get_value())
-            });
+            .and_then(
+                |preview| match (preview.html, preview.missing_section_keys) {
+                    (Some(html), keys) if keys.is_empty() => {
+                        let nonce = preview_nonce.get_value();
+                        core::starter_preview_for_console(html, nonce.as_deref())
+                            .map(StarterPreviewPanel::Html)
+                            .ok_or_else(|| preview_error.get_value())
+                    }
+                    (None, keys) if !keys.is_empty() => {
+                        Ok(StarterPreviewPanel::MissingSections(keys))
+                    }
+                    _ => Err(preview_error.get_value()),
+                },
+            );
             Some((target, result))
         }
     });
@@ -954,10 +974,18 @@ fn CreatePageCard(
                         <Suspense fallback=move || view! { <p role="status">{preview_loading.get_value()}</p> }>
                         {move || preview_document.get().flatten()
                             .filter(|(target, _)| active_preview().as_ref() == Some(target))
-                            .map(|(_, result)| match result {
-                                Ok(html) => view! {
+                            .map(|(target, result)| match result {
+                                Ok(StarterPreviewPanel::Html(html)) => view! {
                                     <iframe class="h-96 w-full rounded border border-border" title=preview_label.get_value()
                                         sandbox="" referrerpolicy="no-referrer" srcdoc=html />
+                                }.into_any(),
+                                Ok(StarterPreviewPanel::MissingSections(keys)) => view! {
+                                    <p role="alert">{format!(
+                                        "{} ({}): {}",
+                                        preview_missing.get_value(),
+                                        target.locale,
+                                        keys.join(", "),
+                                    )}</p>
                                 }.into_any(),
                                 Err(error) => view! {
                                     <p role="alert">{format!("{}: {error}", preview_error.get_value())}</p>

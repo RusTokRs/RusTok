@@ -41,6 +41,8 @@ Deliberate public modules and exports:
 - `SeoRedirectService`: Redirect pattern evaluation, loop prevention, and generation management.
 - `SeoSitemapService`: Sitemap generation, chunking, submission to external search engines, and robots.txt rendering.
 - `SeoRoutingService`: Canonical URL resolution, trailing slash enforcement, and hreflang clustering.
+  `from_runtime_extensions` composes that read surface without an Events
+  publisher; write services continue to require the host-selected writer.
 - `SeoBulkService`: Bulk SEO metadata import/export, patch operations, and repair jobs.
 
 ### Input DTOs/Commands

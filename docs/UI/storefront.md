@@ -29,6 +29,9 @@ All implementations must maintain a unified backend, routing, locale, and module
 ## Data-Layer Contract
 
 - For Leptos storefront, the default path in production runtime is: `UI -> local API -> #[server] -> service layer`.
+- The server mounts the SSR routes, in full or `storefront_ssr` mode. It
+  supplies tenant and service context. The storefront neither initializes the
+  database nor selects an event delivery transport.
 - The external GraphQL contract `/api/graphql` remains mandatory and is a supported parallel path.
 - The host selects native `#[server]` or GraphQL by build/runtime profile; it does not automatically switch from native execution to GraphQL after a native error.
 - New module-owned storefront UI should not be designed as GraphQL-only if it can work via `#[server]`.

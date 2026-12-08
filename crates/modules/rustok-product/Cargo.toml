@@ -45,6 +45,7 @@ rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy
 rustok-outbox-storage.workspace = true
 rustok-seo-targets = { workspace = true, features = ["server"] }
 rustok-translation-targets.workspace = true
+flex.workspace = true
 flex-ports.workspace = true
 rust_decimal.workspace = true
 serde.workspace = true
@@ -65,7 +66,6 @@ hex.workspace = true
 regex = "1.12"
 
 [dev-dependencies]
-flex.workspace = true
 flex-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 rustok-outbox.workspace = true
 rustok-test-utils.workspace = true

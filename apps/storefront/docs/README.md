@@ -220,9 +220,11 @@ handler owns that cookie. Rejection does not clear it.
 When embedded in apps/server, the final host response policy requires Secure
 for all Set-Cookie fields in production or with trusted HTTPS proxy evidence,
 including a rotated or cleared refresh cookie. It never removes an explicit
-Secure attribute. Standalone SSR does not inherit this host enforcement.
+Secure attribute.
 
-The standalone binary still lacks the complete owner runtime/tenant resolver
-and effective module-policy composition supplied by the server host. Missing
-trusted scope cannot perform the exchange. Standalone startup, island
-coordination, SSR/hydrate and late response ordering require verification.
+The SSR routes and native server functions are mounted by `apps/server`
+(either the full host or its `storefront_ssr` mode). This gives them the
+same tenant resolver, owner services, module policy, and transaction
+capabilities as the rest of the server. The storefront package does not
+open the database or resolve an Events publisher at startup. Its separate
+binary is for browser-only CSR development against the server's APIs.

@@ -46,6 +46,8 @@ pub struct CreateForumTopicWithQuotesInput {
 #[derive(InputObject)]
 pub struct UpdateForumTopicWithQuotesInput {
     pub locale: String,
+    pub expected_source_revision_id: Option<String>,
+    pub remove_quote_revision_ids: Option<Vec<String>>,
     pub title: Option<String>,
     pub body: Option<RichTextDocument>,
     pub metadata: Option<Value>,
@@ -168,6 +170,8 @@ impl ForumContentCommandMutation {
                     tags: input.tags,
                     channel_slugs: input.channel_slugs,
                     quotes: input.quotes.map(map_quotes),
+                    expected_source_revision_id: input.expected_source_revision_id,
+                    remove_quote_revision_ids: input.remove_quote_revision_ids,
                 },
             )
             .await?;

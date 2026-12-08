@@ -23,9 +23,9 @@
 - **Module Name**: `Flex`
 - **Permissions**: `FLEX_SCHEMAS_CREATE`, `FLEX_SCHEMAS_READ`, `FLEX_SCHEMAS_UPDATE`, `FLEX_SCHEMAS_DELETE`, `FLEX_SCHEMAS_LIST`, `FLEX_SCHEMAS_MANAGE`, `FLEX_ENTRIES_CREATE`, `FLEX_ENTRIES_READ`, `FLEX_ENTRIES_UPDATE`, `FLEX_ENTRIES_DELETE`, `FLEX_ENTRIES_LIST`, `FLEX_ENTRIES_MANAGE`
 - **MigrationSource**: Delegates migrations, explicit `MigrationDependencyDescriptor`
-  and `MigrationSafetyMetadata` to `flex-migrations::FlexMigrationSource` (Rust
-  import `flex_migrations`). The public `flex::cache_generation` helpers reexport
-  the same schema-owned DDL functions used by the migration source.
+  and `MigrationSafetyMetadata` to its internal migration source. The public
+  `flex::cache_generation` helpers are the single DDL implementation used by
+  Flex and historical donor migrations.
 
 ## Domain Collaborations
 

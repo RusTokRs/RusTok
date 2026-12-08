@@ -743,7 +743,7 @@ async fn test_product_locale_fallback_resolves_localized_flex_metadata_from_atta
             && row.value == serde_json::json!("Русский промо текст")
     }));
 
-    use flex::{
+    use flex_ports::{
         FieldDefinitionView, FlexAttachedSchema, FlexAttachedSchemaReadPort,
         FlexVersionedAttachedSchema,
     };
