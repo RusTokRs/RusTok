@@ -8,7 +8,9 @@ use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token}
 use rustok_ui_core::{UiCspNonce, UiRouteContext, encode_ui_query_pairs};
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Textarea};
 
-use crate::{access::effective_permissions_grant, core::starter_draft_json, i18n::t, transport};
+use crate::{
+    access::effective_permissions_grant, core::starter_blueprint_json, i18n::t, transport,
+};
 
 const KEY: &str = "pages_starter_key";
 const REVISION: &str = "pages_starter_revision";
@@ -117,6 +119,12 @@ pub(crate) fn StarterEditorRoute(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JsonCopySource {
+    Saved,
+    Draft,
+}
+
 #[component]
 fn StarterDocumentEditor(
     starter_key: String,
@@ -159,15 +167,28 @@ fn StarterDocumentEditor(
     let workspace_path = StoredValue::new(context.module_route_base("pages"));
     let unsaved = message("pages.starter.visualUnsaved", "Unsaved changes");
     let show_copy = message("pages.starter.visualShowCopy", "Show draft JSON");
+    let show_saved_copy = message(
+        "pages.starter.visualShowSavedCopy",
+        "Show saved starter JSON",
+    );
     let hide_copy = message("pages.starter.visualHideCopy", "Hide draft JSON");
+    let hide_saved_copy = message(
+        "pages.starter.visualHideSavedCopy",
+        "Hide saved starter JSON",
+    );
+    let saved_json_label = message("pages.starter.visualSavedJson", "Saved starter JSON");
     let draft_label = message("pages.starter.visualDraftJson", "Starter draft JSON");
     let copy_help = message(
         "pages.starter.visualCopyHelp",
         "Select all and copy this JSON somewhere safe before closing or reloading. It contains the starter body, not its catalog settings or the definitions of shared sections.",
     );
+    let saved_copy_help = message(
+        "pages.starter.visualSavedCopyHelp",
+        "This is the version last opened or saved in this tab, without any unsaved edits.",
+    );
     let copy_failed = message(
         "pages.starter.visualCopyFailed",
-        "Could not prepare draft JSON.",
+        "Could not prepare starter JSON.",
     );
     let invalid_locale = message(
         "pages.starter.visualInvalidLocale",
@@ -187,7 +208,21 @@ fn StarterDocumentEditor(
     let dirty = Memo::new(move |_| {
         draft.with(|draft| saved_document.with(|saved| draft.is_some() && draft != saved))
     });
-    let copy_open = RwSignal::new(false);
+    let copy_source = RwSignal::new(None::<JsonCopySource>);
+    let toggle_copy = move |source| {
+        copy_source.update(|current| {
+            *current = if *current == Some(source) {
+                None
+            } else {
+                Some(source)
+            };
+        });
+    };
+    let close_clean_draft_copy = move || {
+        if !dirty.get_untracked() && copy_source.get_untracked() == Some(JsonCopySource::Draft) {
+            copy_source.set(None);
+        }
+    };
     let busy = RwSignal::new(false);
     let feedback = RwSignal::new(None::<(bool, String)>);
     let open = move || {
@@ -239,6 +274,7 @@ fn StarterDocumentEditor(
         // The editor may finish a queued change while a save is in flight.
         // The acknowledgement updates only the snapshot sent with that request.
         draft.set(Some(document));
+        close_clean_draft_copy();
         if !busy.get_untracked() {
             feedback.set(None);
         }
@@ -289,9 +325,7 @@ fn StarterDocumentEditor(
                 Ok(new_revision) => {
                     revision.set(Some(new_revision));
                     saved_document.set(Some(document));
-                    if !dirty.get_untracked() {
-                        copy_open.set(false);
-                    }
+                    close_clean_draft_copy();
                     starter_generation.update(|value| *value = value.wrapping_add(1));
                     feedback.set(Some((true, saved.get_value())));
                 }
@@ -339,27 +373,40 @@ fn StarterDocumentEditor(
                         <Button variant=ButtonVariant::Default loading=move || busy.get()
                             disabled=move || !dirty.get()
                             on_click=Box::new(save)>{save_label.get_value()}</Button>
+                        <Button variant=ButtonVariant::Outline
+                            attr:aria-expanded=move || if copy_source.get() == Some(JsonCopySource::Saved) { "true" } else { "false" }
+                            on_click=Box::new(move || toggle_copy(JsonCopySource::Saved))>
+                            {move || if copy_source.get() == Some(JsonCopySource::Saved) { hide_saved_copy.get_value() } else { show_saved_copy.get_value() }}
+                        </Button>
                         <Show when=move || dirty.get()>
                             <span class="text-sm">{unsaved.get_value()}</span>
                             <Button variant=ButtonVariant::Outline
-                                attr:aria-expanded=move || if copy_open.get() { "true" } else { "false" }
-                                on_click=Box::new(move || copy_open.update(|open| *open = !*open))>
-                                {move || if copy_open.get() { hide_copy.get_value() } else { show_copy.get_value() }}
+                                attr:aria-expanded=move || if copy_source.get() == Some(JsonCopySource::Draft) { "true" } else { "false" }
+                                on_click=Box::new(move || toggle_copy(JsonCopySource::Draft))>
+                                {move || if copy_source.get() == Some(JsonCopySource::Draft) { hide_copy.get_value() } else { show_copy.get_value() }}
                             </Button>
                         </Show>
                     </div>
-                    <Show when=move || copy_open.get() && dirty.get()>
-                        {move || draft.with(|draft| draft.as_ref().map(starter_draft_json)).map(|result| match result {
+                    {move || {
+                        let (document, label) = match copy_source.get()? {
+                            JsonCopySource::Saved => (saved_document, saved_json_label),
+                            JsonCopySource::Draft if dirty.get() => (draft, draft_label),
+                            JsonCopySource::Draft => return None,
+                        };
+                        document.with(|document| document.as_ref().map(starter_blueprint_json)).map(|result| match result {
                             Ok(json) => view! {
                                 <div class="space-y-2">
+                                    {(copy_source.get_untracked() == Some(JsonCopySource::Saved)).then(|| view! {
+                                        <p class="text-sm">{saved_copy_help.get_value()}</p>
+                                    })}
                                     <p class="text-sm">{copy_help.get_value()}</p>
-                                    <Textarea aria_label=draft_label.get_value() default_value=json
+                                    <Textarea aria_label=label.get_value() default_value=json
                                         rows=8 class="font-mono text-xs" attr:readonly=true />
                                 </div>
                             }.into_any(),
                             Err(_) => view! { <p role="alert">{copy_failed.get_value()}</p> }.into_any(),
-                        })}
-                    </Show>
+                        })
+                    }}
                     <fieldset disabled=move || busy.get()>
                         <fly_leptos::FlyEditorWorkspace document instance_id="pages-starter-editor".to_string()
                             on_change on_error messages=messages.get_value()

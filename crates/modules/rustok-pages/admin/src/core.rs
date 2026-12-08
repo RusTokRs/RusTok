@@ -3,12 +3,13 @@ use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_ui_core::{AdminQueryKey, normalize_ui_text, parse_ui_csv};
 use serde_json::{Value, json};
 
-/// Export the draft body, not the shared catalog projected into the starter editor.
-pub(crate) fn starter_draft_json(document: &fly::ProjectDocument) -> fly::FlyResult<String> {
+/// Export a compact starter body, not the shared catalog projected into the editor.
+pub(crate) fn starter_blueprint_json(document: &fly::ProjectDocument) -> fly::FlyResult<String> {
     let mut body = document.clone();
     fly::set_symbol_descriptors(&mut body, Vec::new());
     body.project_mut().extensions.remove("flySymbolsRevision");
-    fly::GrapesJsCodec::encode_pretty(&body)
+    String::from_utf8(fly::GrapesJsCodec::encode_vec(&body)?)
+        .map_err(|error| fly::FlyError::Encode(error.to_string()))
 }
 
 /// Draft sessions belong to a page. A page change must clear the previous
@@ -885,8 +886,9 @@ mod starter_draft_tests {
         let mut document = fly::GrapesJsCodec::decode_ref(&draft).unwrap();
         document.set_document_kind(fly::DocumentKind::StarterPreset);
         let before = fly::GrapesJsCodec::encode_value(&document).unwrap();
-        let exported: Value =
-            serde_json::from_str(&starter_draft_json(&document).unwrap()).unwrap();
+        let portable_json = starter_blueprint_json(&document).unwrap();
+        assert!(!portable_json.contains('\n'));
+        let exported: Value = serde_json::from_str(&portable_json).unwrap();
 
         let mut expected = before.clone();
         let fields = expected.as_object_mut().unwrap();

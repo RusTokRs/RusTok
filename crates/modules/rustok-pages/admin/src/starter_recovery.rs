@@ -30,7 +30,7 @@ pub(crate) fn StarterRecovery(
     let title = message("pages.starter.recoveryTitle", "Recover starter from JSON");
     let help = message(
         "pages.starter.recoveryHelp",
-        "Paste a draft copied from Fly (up to 1 MiB). This creates a separate starter at an unused key. Catalog settings are not copied.",
+        "Paste JSON copied from Fly (up to 1 MiB). This creates a separate starter at an unused key. Catalog settings are not copied.",
     );
     let key_label = message("pages.starter.key", "New starter key");
     let name_label = message("pages.starter.name", "Starter name");
