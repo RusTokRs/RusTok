@@ -837,6 +837,134 @@ async fn layout_assignment_options_are_page_scoped_and_intersect_exact_locales()
 }
 
 #[tokio::test]
+async fn proposed_layout_previews_the_exact_saved_draft_without_changing_live_content()
+-> TestResult<()> {
+    use rustok_pages::entities::page_body_draft;
+
+    const PREVIEW: &str = r#"query AssignmentPreview($id: UUID!, $key: String!, $locale: String!, $version: Int!) {
+        previewPageLayoutAssignment(pageId: $id, key: $key, locale: $locale, expectedVersion: $version)
+    }"#;
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    enable_pages_module(&db, tenant).await?;
+    let system = SecurityContext::system();
+    let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant).await?;
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let before = service.get(tenant, system.clone(), fixture.page_id).await?;
+    SiteSymbolService::new(db.clone())
+        .save(
+            tenant,
+            &system,
+            SaveSiteSymbolInput {
+                symbol_id: "new-header".into(),
+                locale: "en".into(),
+                name: None,
+                expected_revision: None,
+                content: json!({"id":"new-header", "components":[
+                    {"id":"copy","type":"text","content":"Candidate header"}
+                ]}),
+            },
+        )
+        .await?;
+    PageTemplateService::new(db.clone())
+        .save(
+            tenant,
+            &system,
+            "candidate",
+            "en",
+            vec!["new-header".into()],
+            vec![],
+            None,
+        )
+        .await?;
+    let now = Utc::now().into();
+    let draft = page_body_draft::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant),
+        page_id: Set(fixture.page_id),
+        locale: Set("en".into()),
+        format: Set(rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT.into()),
+        content: Set(
+            json!({"pages":[{"component":{"id":"root", "type":"wrapper", "components":[
+                {"id":"working","type":"text","content":"Saved working body"}
+            ]}}]})
+            .to_string(),
+        ),
+        created_at: Set(now),
+        updated_at: Set(now),
+        created_by: Set(None),
+    }
+    .insert(&db)
+    .await?;
+    let manager = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(tenant, vec![Permission::PAGES_MANAGE])),
+    );
+    let public = schema(&db, tenant, Some("web"), None);
+    let live_before = page_by_slug(&public).await?;
+    let variables = |locale: &str, version| json!({"id": fixture.page_id, "key": "candidate", "locale": locale, "version": version});
+    let data = execute(&manager, PREVIEW, variables("en", before.version)).await?;
+    let html = data["previewPageLayoutAssignment"]
+        .as_str()
+        .expect("preview HTML");
+    let header = html.find("Candidate header").expect("candidate header");
+    let body = html.find("Saved working body").expect("saved draft body");
+    assert!(header < body);
+    assert!(!html.contains("Published immutable artifact"));
+
+    for vars in [
+        variables("en-GB", before.version),
+        variables("en", before.version + 1),
+    ] {
+        let response = manager
+            .execute(GraphqlRequest::new(PREVIEW).variables(Variables::from_json(vars)))
+            .await;
+        assert!(!response.errors.is_empty());
+    }
+    let writer = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(
+            tenant,
+            vec![
+                Permission::PAGES_READ,
+                Permission::PAGES_UPDATE,
+                Permission::new(rustok_api::Resource::Pages, rustok_api::Action::Publish),
+            ],
+        )),
+    );
+    let wrong_tenant = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(Uuid::new_v4(), vec![Permission::PAGES_MANAGE])),
+    );
+    for caller in [&writer, &wrong_tenant, &public] {
+        let rejected = caller
+            .execute(
+                GraphqlRequest::new(PREVIEW)
+                    .variables(Variables::from_json(variables("en", before.version))),
+            )
+            .await;
+        assert!(!rejected.errors.is_empty());
+    }
+    let after = service.get(tenant, system, fixture.page_id).await?;
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.template, "default");
+    assert_eq!(page_by_slug(&public).await?, live_before);
+    assert_eq!(
+        page_body_draft::Entity::find_by_id(draft.id)
+            .one(&db)
+            .await?,
+        Some(draft)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn layout_usage_is_manage_only_and_lists_exact_published_translations() -> TestResult<()> {
     const USAGE: &str = r#"query Usage($locale: String!, $after: UUID) {
       pageTemplatePublishedUsage(key: "site", locale: $locale, after: $after) {

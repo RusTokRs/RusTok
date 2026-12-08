@@ -266,6 +266,29 @@ pub fn pages_server_preview_response(html: &str) -> Result<axum::response::Respo
     ))
 }
 
+/// Detached, noninteractive comparison. Unlike the editor's runtime
+/// preview it makes no network requests and cannot follow links or forms.
+#[cfg(feature = "ssr")]
+pub(crate) fn isolated_layout_preview_response(
+    html: &str,
+) -> Result<axum::response::Response, PreviewError> {
+    let stylesheet = fly::document_html_stylesheet(html).ok_or(PreviewError::MissingEnvelope)?;
+    let policy = pages_server_preview_policy(stylesheet);
+    let html = html.replacen("</style></head><body>", "</style></head><body inert>", 1);
+    let mut response = pages_server_preview_response_with_policy(&html, &policy);
+    response.headers_mut().append(
+        axum::http::header::CONTENT_SECURITY_POLICY,
+        axum::http::HeaderValue::from_static(
+            "sandbox; form-action 'none'; frame-ancestors 'none'; img-src data:; media-src 'none'; font-src 'none'; connect-src 'none'",
+        ),
+    );
+    response.headers_mut().insert(
+        "x-dns-prefetch-control",
+        axum::http::HeaderValue::from_static("off"),
+    );
+    Ok(response)
+}
+
 #[cfg(feature = "ssr")]
 fn pages_server_preview_response_with_policy(html: &str, policy: &str) -> axum::response::Response {
     use axum::http::{StatusCode, header};
@@ -552,6 +575,45 @@ mod tests {
             super::pages_server_preview_response(foreign).unwrap_err(),
             super::PreviewError::MissingEnvelope
         );
+    }
+
+    #[tokio::test]
+    async fn detached_layout_comparison_has_inert_body_and_restrictive_csp() {
+        use axum::{body::to_bytes, http::header};
+        let stylesheet = "body{margin:0}";
+        let html =
+            fly::compose_document_html(&fly::PageHead::default(), stylesheet, "<p>Example</p>");
+        let response =
+            super::isolated_layout_preview_response(&html).expect("canonical renderer envelope");
+        let headers = response.headers();
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(headers["x-dns-prefetch-control"], "off");
+        let policies: Vec<_> = headers
+            .get_all(header::CONTENT_SECURITY_POLICY)
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        assert_eq!(policies[0], super::pages_server_preview_policy(stylesheet));
+        for rule in [
+            "sandbox",
+            "form-action 'none'",
+            "frame-ancestors 'none'",
+            "img-src data:",
+            "font-src 'none'",
+            "media-src 'none'",
+            "connect-src 'none'",
+        ] {
+            assert!(
+                policies[1]
+                    .split(';')
+                    .map(str::trim)
+                    .any(|directive| directive == rule)
+            );
+        }
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = std::str::from_utf8(&bytes).unwrap();
+        assert!(body.contains("</style></head><body inert><p>Example</p>"));
     }
 
     #[test]

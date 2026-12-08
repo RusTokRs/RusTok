@@ -582,6 +582,31 @@ pub(crate) async fn fetch_layout_assignment_options(
 }
 
 #[cfg(feature = "ssr")]
+pub(crate) async fn preview_page_layout_assignment(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    page_id: &str,
+    key: &str,
+    locale: &str,
+    expected_version: i32,
+) -> Result<Option<String>, GraphqlOperationError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        preview_page_layout_assignment: Option<String>,
+    }
+    let response: Response = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new("query PreviewPageLayoutAssignment($pageId: UUID!, $key: String!, $locale: String!, $expectedVersion: Int!) { previewPageLayoutAssignment(pageId: $pageId, key: $key, locale: $locale, expectedVersion: $expectedVersion) }",
+        Some(serde_json::json!({ "pageId": page_id, "key": key, "locale": locale, "expectedVersion": expected_version }))),
+        token,
+        tenant_slug,
+        None,
+    ).await?;
+    Ok(response.preview_page_layout_assignment)
+}
+
+#[cfg(feature = "ssr")]
 pub(crate) async fn save_page_layout_assignment(
     token: Option<String>,
     tenant_slug: Option<String>,

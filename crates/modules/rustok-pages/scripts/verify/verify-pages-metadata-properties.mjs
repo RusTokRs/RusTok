@@ -24,6 +24,7 @@ const pagesModuleManifest = read("crates/modules/rustok-pages/rustok-module.toml
 const pagesOwnerPort = read(contract.pages_consumer.owner_port_source);
 const pagesOwnerPortProduction = pagesOwnerPort.split("#[cfg(test)]")[0];
 const adminAuthSsr = read("apps/admin/src/app/auth_ssr.rs");
+const adminSecurity = read("apps/admin/src/app/security.rs");
 const pageLayoutAssignment = read("crates/modules/rustok-pages/admin/src/native_layout_assignment.rs");
 const pagesBoundary = read(contract.pages_consumer.composition_source);
 const pagesWorkspace = read(contract.pages_consumer.workspace_source);
@@ -277,6 +278,21 @@ for (const marker of [
   "!data.layout_keys.contains(&input.key)",
 ]) {
   requireMarker(pageLayoutAssignment, marker, "Pages assignment picker boundary");
+}
+requireOrderedMarkers(pageLayoutAssignment, [
+  'name="intent" attr:value="preview" attr:formtarget="_blank"',
+  'name="intent" attr:value="save"',
+  "verify_csrf_token(",
+  "input.intent == LayoutAssignmentIntent::Preview",
+  "return preview_layout_assignment(",
+  "transport::save_page_layout_assignment(",
+], "Pages assignment explicit preview before the save branch");
+for (const marker of [
+  "PAGE_LAYOUT_ASSIGNMENT_CSP",
+  "is_layout_assignment_surface(&path)",
+  "layout_assignment_allows_native_form_but_preserves_the_isolated_preview",
+]) {
+  requireMarker(adminSecurity, marker, "Pages assignment host CSP boundary");
 }
 for (const marker of [
   "module_manifest_contribution.rs",

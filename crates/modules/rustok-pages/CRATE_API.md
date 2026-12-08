@@ -106,6 +106,14 @@ published-page permission checks as the metadata write apply. Assignment
 uses `patchPageMetadata` with the observed page version and no translations
 or channels; the write still checks the exact catalog entries transactionally.
 
+`previewPageLayoutAssignment(pageId, key, locale, expectedVersion)`
+returns a static HTML comparison (or null when no Fly body is saved for the
+exact locale). It checks the same assignment authority plus Pages read
+access, rejects a stale page version or unavailable alternative, and reads
+the exact saved draft or current body and exact-locale layout/sections from
+the same read snapshot. It accepts no authored body or catalog definitions
+and does not save, lock for a later write, or publish anything.
+
 `pageTemplatePublishedUsage(key, locale, after)` reports live translations
 assigned to the exact layout, with UUID cursor pagination. Managers can
 inspect `compositionState` without writing anything. It compares the

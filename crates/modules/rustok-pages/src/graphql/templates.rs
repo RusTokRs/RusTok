@@ -280,6 +280,34 @@ impl PageTemplateQuery {
         })
     }
 
+    /// Preview an available assignment on a saved exact-locale Fly body.
+    async fn preview_page_layout_assignment(
+        &self,
+        ctx: &Context<'_>,
+        page_id: Uuid,
+        key: String,
+        locale: String,
+        expected_version: i32,
+    ) -> Result<Option<String>> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, None, Permission::PAGES_UPDATE)?;
+        PageService::new(
+            ctx.data::<DatabaseConnection>()?.clone(),
+            ctx.data::<rustok_core::events::TransactionalEventBus>()?
+                .clone(),
+        )
+        .preview_layout_assignment(
+            tenant_id,
+            &security,
+            page_id,
+            &key,
+            &locale,
+            expected_version,
+        )
+        .await
+        .map_err(super::map_pages_error)
+    }
+
     /// Exact-locale keys usable by the creator. Non-default keys and definitions require manage.
     async fn page_template_keys(
         &self,

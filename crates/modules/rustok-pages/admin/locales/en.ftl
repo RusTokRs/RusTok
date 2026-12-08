@@ -306,3 +306,10 @@ pages-layoutBlockers-draft = Draft
 pages-layoutBlockers-published = Published
 pages-layoutBlockers-archived = Archived
 pages-layoutBlockers-exhausted = No further assignments found.
+
+pages-assignLayout-previewLocale = Preview language
+pages-assignLayout-preview = Preview in a new tab
+pages-assignLayout-previewHelp = Preview uses the saved working copy. Unsaved editor changes and remote media are not shown.
+pages-assignLayout-previewLanguageMissing = Choose a language available on this page.
+pages-assignLayout-previewEmpty = This language has no saved Fly document to preview.
+pages-assignLayout-previewFailed = The layout preview could not be rendered. No changes were saved.

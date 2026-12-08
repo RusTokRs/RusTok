@@ -9,6 +9,8 @@ use rustok_web::CspNonce;
 
 const API_CSP: &str =
     "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const PAGE_LAYOUT_ASSIGNMENT_CSP: &str =
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const RICHTEXT_FRAME_CSP: &str = "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 const ADMIN_UI_CSP_TEMPLATE: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' {nonce}; script-src-attr 'none'; style-src 'self' {nonce}; style-src-attr 'none'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src {connect_sources}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 /// The document a Page Builder preview serves. The route inside `rustok-pages-admin` derives the
@@ -40,13 +42,16 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
         !is_production_environment(),
     );
     let headers = response.headers_mut();
+    let assignment = is_layout_assignment_surface(&path);
     // A preview route derives its policy from the stylesheet the document it is answering with
     // actually carries (`style-src 'sha256-…'`), which this layer cannot know. Overwriting it with
     // the fallback would serve the document under a policy that names no style source at all, so
     // the preview would render unstyled rather than wrong-but-visible. The fallback is installed
     // only when the handler did not produce one — a response that failed before rendering, for
     // which the fallback is the honest answer.
-    if !is_page_preview_surface(&path) || !headers.contains_key("content-security-policy") {
+    if !(is_page_preview_surface(&path) || assignment)
+        || !headers.contains_key("content-security-policy")
+    {
         headers.insert("content-security-policy", policy_header(policy.as_str()));
     }
     headers.insert(
@@ -67,7 +72,7 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
     headers.insert(
         "referrer-policy",
         HeaderValue::from_static(
-            if is_richtext_frame_surface(&path) || is_page_preview_surface(&path) {
+            if is_richtext_frame_surface(&path) || is_page_preview_surface(&path) || assignment {
                 "no-referrer"
             } else {
                 "strict-origin-when-cross-origin"
@@ -87,7 +92,7 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
             HeaderValue::from_static(richtext_cache_control(path.as_str())),
         );
     }
-    if is_page_preview_surface(&path) {
+    if is_page_preview_surface(&path) || assignment {
         // The body is the caller's working copy. A proxy must not hand it to another caller, and
         // the answer differs per caller, so it is derived from the request rather than the path.
         headers.insert("cache-control", HeaderValue::from_static("no-store"));
@@ -129,6 +134,14 @@ fn is_page_preview_surface(path: &str) -> bool {
     rest.ends_with("/preview")
 }
 
+fn is_layout_assignment_surface(path: &str) -> bool {
+    path.strip_prefix("/api/admin/pages/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(page_id, action)| {
+            action == "layout-assignment" && uuid::Uuid::parse_str(page_id).is_ok()
+        })
+}
+
 fn is_richtext_frame_surface(path: &str) -> bool {
     path == "/richtext/frame" || path.starts_with("/richtext/frame/")
 }
@@ -147,6 +160,8 @@ fn richtext_cache_control(path: &str) -> &'static str {
 fn select_csp(path: &str, csp_nonce: Option<&CspNonce>, allow_plaintext_websocket: bool) -> String {
     if is_page_preview_surface(path) {
         return PAGE_PREVIEW_CSP.to_string();
+    } else if is_layout_assignment_surface(path) {
+        return PAGE_LAYOUT_ASSIGNMENT_CSP.to_string();
     } else if is_richtext_frame_surface(path) {
         return RICHTEXT_FRAME_CSP.to_string();
     } else if is_api_surface(path) {
@@ -379,6 +394,60 @@ mod tests {
         assert_eq!(policies.next().unwrap(), DOCUMENT_POLICY);
         assert_eq!(policies.next().unwrap(), SANDBOX_POLICY);
         assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    }
+
+    #[tokio::test]
+    async fn layout_assignment_allows_native_form_but_preserves_the_isolated_preview() {
+        use axum::http::header;
+
+        const DOCUMENT_POLICY: &str = "default-src 'none'; style-src 'sha256-abc='";
+        const SANDBOX_POLICY: &str = "sandbox; form-action 'none'; frame-ancestors 'none'";
+        let matcher = rustok_pages_admin::PAGE_LAYOUT_ASSIGNMENT_PATH;
+        let path = matcher.replace("{page_id}", &uuid::Uuid::new_v4().to_string());
+        assert!(!super::is_layout_assignment_surface(
+            "/api/admin/pages/invalid/layout-assignment"
+        ));
+        assert!(!super::is_layout_assignment_surface(&format!(
+            "{path}/extra"
+        )));
+
+        let app = Router::new()
+            .route(
+                matcher,
+                get(|| async { StatusCode::OK }).post(|| async {
+                    let mut response = axum::response::Response::new(Body::empty());
+                    for policy in [DOCUMENT_POLICY, SANDBOX_POLICY] {
+                        response.headers_mut().append(
+                            header::CONTENT_SECURITY_POLICY,
+                            axum::http::HeaderValue::from_static(policy),
+                        );
+                    }
+                    response
+                }),
+            )
+            .layer(middleware::from_fn(admin_security_headers));
+        let form = app
+            .clone()
+            .oneshot(Request::get(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            form.headers()[header::CONTENT_SECURITY_POLICY],
+            super::PAGE_LAYOUT_ASSIGNMENT_CSP
+        );
+        let preview = app
+            .oneshot(Request::post(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let policies = preview.headers().get_all(header::CONTENT_SECURITY_POLICY);
+        let mut policies = policies.iter();
+        assert_eq!(policies.next().unwrap(), DOCUMENT_POLICY);
+        assert_eq!(policies.next().unwrap(), SANDBOX_POLICY);
+        for response in [form, preview] {
+            assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(response.headers()["x-frame-options"], "DENY");
+        }
     }
 
     #[tokio::test]

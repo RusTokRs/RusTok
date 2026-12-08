@@ -30,6 +30,15 @@ pub struct LayoutAssignmentForm {
     key: String,
     version: i32,
     ui_locale: String,
+    preview_locale: Option<String>,
+    intent: LayoutAssignmentIntent,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum LayoutAssignmentIntent {
+    Save,
+    Preview,
 }
 
 fn verified_editor(auth: ServerAuthSnapshot) -> Result<AuthSession, StatusCode> {
@@ -81,6 +90,10 @@ pub async fn edit_layout_assignment(
     Query(query): Query<LayoutAssignmentQuery>,
 ) -> Response {
     let locale = ui_locale(query.ui_locale.as_deref());
+    let can_preview = auth
+        .user
+        .as_ref()
+        .is_some_and(|user| effective_permissions_grant(&user.permissions, "pages:read"));
     let session = match verified_editor(auth) {
         Ok(session) => session,
         Err(status) => {
@@ -141,6 +154,10 @@ pub async fn edit_layout_assignment(
         .collect::<Vec<_>>();
     let choices_label = msg("pages.assignLayout.choice", "Choose another layout");
     let has_alternatives = !options.is_empty();
+    let preview_languages = data.locales.iter().map(|locale| SelectOption::new(locale, locale)).collect::<Vec<_>>();
+    let preview_locale = data.locales.iter().find(|code| **code == locale)
+        .or_else(|| data.locales.first()).cloned().unwrap_or_default();
+    let may_preview = !preview_languages.is_empty() && can_preview;
     let body = view! {
         <p>{msg("pages.assignLayout.current", "Current layout")}{": "}<strong>{current.to_string()}</strong></p>
         <p>{msg("pages.assignLayout.locales", "Page languages")}{": "}{data.locales.join(", ")}</p>
@@ -157,7 +174,18 @@ pub async fn edit_layout_assignment(
                     <Input r#type="hidden" name="ui_locale" default_value=locale.clone() render_value=true />
                     <label for="assign-layout-key">{choices_label.clone()}</label>
                     <Select id="assign-layout-key" name="key" options=options placeholder=choices_label required=true />
-                    <Button r#type="submit">{msg("pages.assignLayout.save", "Save layout assignment")}</Button>
+                    {may_preview.then(|| view! {
+                        <div>
+                            <label for="assign-layout-preview-locale">{msg("pages.assignLayout.previewLocale", "Preview language")}</label>
+                            <Select id="assign-layout-preview-locale" name="preview_locale" options=preview_languages default_value=preview_locale />
+                            <Button r#type="submit" variant=rustok_ui_leptos::ButtonVariant::Outline
+                                name="intent" attr:value="preview" attr:formtarget="_blank">
+                                {msg("pages.assignLayout.preview", "Preview in a new tab")}
+                            </Button>
+                            <p>{msg("pages.assignLayout.previewHelp", "Preview uses the saved working copy. Unsaved editor changes and remote media are not shown.")}</p>
+                        </div>
+                    })}
+                    <Button r#type="submit" name="intent" attr:value="save">{msg("pages.assignLayout.save", "Save layout assignment")}</Button>
                 </form>
             }.into_any()
         } else {
@@ -201,8 +229,22 @@ pub async fn save_layout_assignment(
             ),
         ));
     }
-    let status = match load_options(&session, &page_id).await {
-        Ok(data) if data.page_id == page_id => decision(&data, &input),
+    if input.intent == LayoutAssignmentIntent::Preview {
+        let Some(preview_locale) = input.preview_locale.as_deref() else {
+            return problem(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &page_id,
+                &locale,
+                "pages.assignLayout.previewLanguageMissing",
+                "Choose a language available on this page.",
+            );
+        };
+        return preview_layout_assignment(&session, &page_id, &locale, &input, preview_locale)
+            .await;
+    }
+
+    let data = match load_options(&session, &page_id).await {
+        Ok(data) if data.page_id == page_id => data,
         _ => {
             return problem(
                 StatusCode::BAD_REQUEST,
@@ -213,7 +255,7 @@ pub async fn save_layout_assignment(
             );
         }
     };
-    if let Err(status) = status {
+    if let Err(status) = decision(&data, &input) {
         return problem(
             status,
             &page_id,
@@ -244,6 +286,65 @@ pub async fn save_layout_assignment(
             "pages.assignLayout.unconfirmed",
             "The save was not confirmed. Open the current assignment before retrying.",
         )
+    }
+}
+
+async fn preview_layout_assignment(
+    session: &AuthSession,
+    page_id: &str,
+    ui_locale: &str,
+    input: &LayoutAssignmentForm,
+    preview_locale: &str,
+) -> Response {
+    match transport::preview_page_layout_assignment(
+        Some(session.token.clone()),
+        Some(session.tenant.clone()),
+        page_id,
+        &input.key,
+        preview_locale,
+        input.version,
+    )
+    .await
+    {
+        Ok(Some(html)) => match crate::preview::isolated_layout_preview_response(&html) {
+            Ok(response) => response,
+            Err(_) => problem(
+                StatusCode::BAD_GATEWAY,
+                page_id,
+                ui_locale,
+                "pages.assignLayout.previewFailed",
+                "The layout preview could not be rendered. No changes were saved.",
+            ),
+        },
+        Ok(None) => problem(
+            StatusCode::NOT_FOUND,
+            page_id,
+            ui_locale,
+            "pages.assignLayout.previewEmpty",
+            "This language has no saved Fly document to preview.",
+        ),
+        Err(error)
+            if error
+                .extensions
+                .as_ref()
+                .and_then(|value| value.code.as_deref())
+                == Some("PAGE_METADATA_VERSION_CONFLICT") =>
+        {
+            problem(
+                StatusCode::CONFLICT,
+                page_id,
+                ui_locale,
+                "pages.assignLayout.stale",
+                "The page or its available layouts changed. Reopen the form before trying again.",
+            )
+        }
+        Err(_) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            page_id,
+            ui_locale,
+            "pages.assignLayout.previewFailed",
+            "The layout preview could not be rendered. No changes were saved.",
+        ),
     }
 }
 
@@ -329,6 +430,8 @@ mod tests {
             key: "default".into(),
             version: 3,
             ui_locale: "en".into(),
+            preview_locale: None,
+            intent: LayoutAssignmentIntent::Save,
         };
         assert_eq!(decision(&options, &input), Ok(()));
         input.key = "not-available".into();

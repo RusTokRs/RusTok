@@ -92,6 +92,16 @@ route. The general metadata panel no longer accepts a free-form layout
 key. Reload the page workspace to see the new assignment; the open Fly
 editor is not closed or modified by the form.
 
+Before saving, choose a **Preview language** and use **Preview in a new tab**.
+The server renders the selected layout and its current shared sections around
+the saved body in that exact language (a saved draft takes precedence). It
+rechecks the assignment permission, page version, and available languages and
+layouts in one read snapshot. A missing Fly body is reported rather than
+falling back to another language. The preview is static and noninteractive;
+unsaved canvas edits, live runtime data, and remote media are not shown.
+It never saves the assignment or publishes; use **Save layout assignment**
+separately. The preview does not lock the page or catalog for a future save.
+
 ## Shared symbol review list
 
 The interactive symbol catalog shows affected saved pages after a successful save

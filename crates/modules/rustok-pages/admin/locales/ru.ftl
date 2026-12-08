@@ -302,3 +302,10 @@ pages-layoutBlockers-draft = Черновик
 pages-layoutBlockers-published = Опубликована
 pages-layoutBlockers-archived = В архиве
 pages-layoutBlockers-exhausted = Дальше привязок не найдено.
+
+pages-assignLayout-previewLocale = Язык предпросмотра
+pages-assignLayout-preview = Предпросмотр в новой вкладке
+pages-assignLayout-previewHelp = Показана сохранённая рабочая версия. Несохранённые правки и внешние медиа не отображаются.
+pages-assignLayout-previewLanguageMissing = Выберите один из языков этой страницы.
+pages-assignLayout-previewEmpty = На этом языке нет сохранённого документа Fly для предпросмотра.
+pages-assignLayout-previewFailed = Не удалось показать макет. Изменения не сохранены.
