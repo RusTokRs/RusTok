@@ -12,8 +12,10 @@ use super::{
 #[derive(Default)]
 pub struct OAuthMutation;
 
+// Pin the documented OAuth spellings; inferred camelCase uses Oauth.
 #[Object]
 impl OAuthMutation {
+    #[graphql(name = "createOAuthApp")]
     async fn create_oauth_app(
         &self,
         ctx: &Context<'_>,
@@ -44,6 +46,7 @@ impl OAuthMutation {
         })
     }
 
+    #[graphql(name = "updateOAuthApp")]
     async fn update_oauth_app(
         &self,
         ctx: &Context<'_>,
@@ -76,6 +79,7 @@ impl OAuthMutation {
             .map_err(map_error)
     }
 
+    #[graphql(name = "rotateOAuthAppSecret")]
     async fn rotate_oauth_app_secret(
         &self,
         ctx: &Context<'_>,
@@ -98,6 +102,7 @@ impl OAuthMutation {
         })
     }
 
+    #[graphql(name = "revokeOAuthApp")]
     async fn revoke_oauth_app(&self, ctx: &Context<'_>, id: Uuid) -> Result<OAuthAppGql> {
         if id.is_nil() {
             return Err(<FieldError as GraphQLError>::bad_user_input(
@@ -161,6 +166,28 @@ mod tests {
     impl TestQueryRoot {
         async fn health(&self) -> &str {
             "ok"
+        }
+    }
+
+    #[test]
+    fn oauth_admin_fields_preserve_the_documented_spelling() {
+        let schema = Schema::build(TestQueryRoot, OAuthMutation, EmptySubscription).finish();
+        let sdl = schema.sdl();
+        for (canonical, inferred) in [
+            ("createOAuthApp", "createOauthApp"),
+            ("updateOAuthApp", "updateOauthApp"),
+            ("rotateOAuthAppSecret", "rotateOauthAppSecret"),
+            ("revokeOAuthApp", "revokeOauthApp"),
+        ] {
+            let has_field = |name: &str| {
+                sdl.lines().any(|line| {
+                    line.trim_start()
+                        .strip_prefix(name)
+                        .is_some_and(|suffix| suffix.starts_with('('))
+                })
+            };
+            assert!(has_field(canonical), "missing documented field {canonical}");
+            assert!(!has_field(inferred), "unexpected alias {inferred}");
         }
     }
 
