@@ -24,9 +24,10 @@ use flex::rest::{
 };
 
 fn standalone_service(ctx: &ServerRuntimeContext) -> FlexStandaloneSeaOrmService {
-    FlexStandaloneSeaOrmService::new(
+    FlexStandaloneSeaOrmService::new_governed(
         ctx.db_clone(),
         std::sync::Arc::new(transactional_event_bus_from_context(ctx)),
+        ctx.shared_get::<rustok_core::ModuleRegistry>(),
     )
 }
 
@@ -545,7 +546,23 @@ mod tests {
             })),
         );
         ctx.shared_insert(SharedHostRuntimeContext(host));
+        ctx.shared_insert(rustok_core::ModuleRegistry::new().register(flex::FlexModule));
         ctx
+    }
+
+    async fn seed_flex_write_policy(db: &sea_orm::DatabaseConnection) {
+        let mut manifest: crate::modules::ModulesManifest =
+            toml::from_str(include_str!("../../../../modules.toml"))
+                .expect("parse fixture manifest");
+        manifest.modules.retain(|slug, _| slug == "flex");
+        manifest.settings.default_enabled = vec!["flex".into()];
+        let snapshot = crate::services::platform_composition::PlatformCompositionService::manifest_snapshot_json(&manifest)
+            .expect("encode fixture manifest");
+        rustok_modules::ModuleControlPlane::new(db.clone())
+            .composition()
+            .ensure_active_snapshot(&snapshot, "flex-rest-test")
+            .await
+            .expect("seed active composition");
     }
 
     async fn enable_flex_module(db: &sea_orm::DatabaseConnection, tenant_id: Uuid) {
@@ -700,6 +717,7 @@ mod tests {
         let user = current_user(tenant.id);
         // Inherited/default enablement is sufficient without an explicit row.
         let ctx = test_runtime_context(db.clone(), tenant.id, Some(true));
+        seed_flex_write_policy(&db).await;
 
         let Json(created_schema) = create_schema(
             State(ctx.clone()),
@@ -772,6 +790,44 @@ mod tests {
             created_entry.data,
             json!({"slug": "landing", "title": "Привет"})
         );
+
+        // Keep the request reader's positive snapshot, but close the live
+        // owner gate. A stale REST admission must not authorize a write.
+        use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
+        enable_flex_module(&db, tenant.id).await;
+        tenant_modules::Entity::update_many()
+            .col_expr(tenant_modules::Column::Enabled, Expr::value(false))
+            .filter(tenant_modules::Column::TenantId.eq(tenant.id))
+            .filter(tenant_modules::Column::ModuleSlug.eq("flex"))
+            .exec(&db)
+            .await
+            .expect("disable fixture tenant intent");
+        let denied = update_entry(
+            State(ctx.clone()),
+            CurrentTenant(tenant_ctx.clone()),
+            RequireFlexEntriesUpdate(current_user(tenant.id)),
+            Path((created_schema.id, created_entry.id)),
+            Json(UpdateFlexEntryRequest {
+                data: Some(json!({"slug": "landing", "title": "Must not persist"})),
+                status: Some("published".to_string()),
+            }),
+        )
+        .await;
+        assert!(matches!(denied, Err(crate::error::Error::InternalServerError)));
+        let retained = flex_entries::Entity::find_by_id(created_entry.id)
+            .one(&db)
+            .await
+            .expect("retained entry lookup")
+            .expect("disable must not remove entry");
+        assert_eq!(retained.status, "draft");
+
+        tenant_modules::Entity::update_many()
+            .col_expr(tenant_modules::Column::Enabled, Expr::value(true))
+            .filter(tenant_modules::Column::TenantId.eq(tenant.id))
+            .filter(tenant_modules::Column::ModuleSlug.eq("flex"))
+            .exec(&db)
+            .await
+            .expect("restore fixture tenant intent");
 
         let Json(updated_entry) = update_entry(
             State(ctx.clone()),

@@ -20,7 +20,8 @@ use rustok_core::events::TransactionalEventWriter;
 use rustok_core::field_schema::FlexError;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
+    QuerySelect, TransactionTrait,
 };
 use serde_json::Value as JsonValue;
 use std::sync::Arc;
@@ -34,6 +35,14 @@ use crate::services::flex_schema_translation_owner::resource_revision;
 pub struct FlexStandaloneSeaOrmService {
     db: DatabaseConnection,
     events: Arc<dyn TransactionalEventWriter>,
+    write_admission: StandaloneWriteAdmission,
+}
+
+enum StandaloneWriteAdmission {
+    // Explicit isolated persistence adapter for detached embedders and tests.
+    Detached,
+    // A serving adapter must never fall back to detached admission.
+    Serving(Option<rustok_core::ModuleRegistry>),
 }
 
 struct PreparedStandaloneEntryWrite {
@@ -43,8 +52,80 @@ struct PreparedStandaloneEntryWrite {
 }
 
 impl FlexStandaloneSeaOrmService {
+    /// Detached persistence adapter. Serving REST/GraphQL must use
+    /// `new_governed` to bind the host's static module authority.
     pub fn new(db: DatabaseConnection, events: Arc<dyn TransactionalEventWriter>) -> Self {
-        Self { db, events }
+        Self {
+            db,
+            events,
+            write_admission: StandaloneWriteAdmission::Detached,
+        }
+    }
+
+    pub(crate) fn new_governed(
+        db: DatabaseConnection,
+        events: Arc<dyn TransactionalEventWriter>,
+        registry: Option<rustok_core::ModuleRegistry>,
+    ) -> Self {
+        Self {
+            db,
+            events,
+            write_admission: StandaloneWriteAdmission::Serving(registry),
+        }
+    }
+
+    async fn begin_write(&self, tenant_id: Uuid) -> Result<DatabaseTransaction, FlexError> {
+        let registry = match &self.write_admission {
+            StandaloneWriteAdmission::Detached => {
+                return self.db.begin().await.map_err(|error| FlexError::Database(error.to_string()));
+            }
+            StandaloneWriteAdmission::Serving(Some(registry)) => registry,
+            StandaloneWriteAdmission::Serving(None) => {
+                return Err(FlexError::Database("Flex write authority is unavailable".into()));
+            }
+        };
+        // READ COMMITTED is essential: a waiter must observe the owner's
+        // committed disable after acquiring the lifecycle cursor, not a
+        // snapshot taken before the wait. SQLite reserves the writer through
+        // the tenant/composition owner lock helpers before reading policy.
+        let txn = match self.db.get_database_backend() {
+            DbBackend::Postgres => self.db.begin_with_config(Some(IsolationLevel::ReadCommitted), None).await,
+            DbBackend::Sqlite => self.db.begin().await,
+            _ => return Err(FlexError::Database("Unsupported Flex write backend".into())),
+        }
+        .map_err(|error| FlexError::Database(error.to_string()))?;
+        let admitted = async {
+            // Tenant parent -> composition -> lifecycle cursor -> Flex rows.
+            if !rustok_auth::lock_active_auth_tenant(&txn, tenant_id)
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?
+            {
+                return Err(FlexError::Database("Flex write tenant is unavailable".into()));
+            }
+            let (_, policy, _) =
+                super::effective_module_policy::lock_static_module_policy_in_transaction(
+                    &self.db, &txn, registry, tenant_id,
+                )
+                .await
+                .map_err(|error| {
+                    tracing::warn!(tenant_id = %tenant_id, error = %error, "Flex write policy unavailable");
+                    FlexError::Database("Flex write policy is unavailable".into())
+                })?;
+            if !policy.decision("flex").enabled {
+                return Err(FlexError::Database("Flex write denied by current module policy".into()));
+            }
+            Ok(())
+        }
+        .await;
+        match admitted {
+            Ok(()) => Ok(txn),
+            Err(error) => {
+                txn.rollback().await.map_err(|rollback| {
+                    FlexError::Database(format!("{error}; Flex admission rollback failed: {rollback}"))
+                })?;
+                Err(error)
+            }
+        }
     }
 
     async fn get_schema_or_not_found(
@@ -213,11 +294,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_optional_standalone_uuid(actor_id, "actor_id")?;
         validate_create_schema_command(&input)?;
 
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = self.begin_write(tenant_id).await?;
         let locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let schema_id = rustok_core::generate_id();
         let row = flex_schemas::ActiveModel {
@@ -278,11 +355,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_standalone_uuid(schema_id, "schema_id")?;
         validate_update_schema_command(&input)?;
 
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = self.begin_write(tenant_id).await?;
         let locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let row = flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
@@ -356,11 +429,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_optional_standalone_uuid(actor_id, "actor_id")?;
         validate_standalone_uuid(schema_id, "schema_id")?;
 
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = self.begin_write(tenant_id).await?;
         flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .lock_exclusive()
@@ -474,11 +543,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_optional_standalone_uuid(actor_id, "actor_id")?;
         validate_create_entry_command(&input)?;
 
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = self.begin_write(tenant_id).await?;
         let locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = flex_schemas::Entity::find_by_id(input.schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
@@ -547,11 +612,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_standalone_uuid(entry_id, "entry_id")?;
         validate_update_entry_command(&input)?;
 
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = self.begin_write(tenant_id).await?;
         let locale = tenant_default_locale_on(&txn, tenant_id).await?;
         let schema = flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
@@ -644,11 +705,7 @@ impl flex::FlexStandaloneService for FlexStandaloneSeaOrmService {
         validate_standalone_uuid(schema_id, "schema_id")?;
         validate_standalone_uuid(entry_id, "entry_id")?;
 
-        let txn = self
-            .db
-            .begin()
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let txn = self.begin_write(tenant_id).await?;
         flex_schemas::Entity::find_by_id(schema_id)
             .filter(flex_schemas::Column::TenantId.eq(tenant_id))
             .lock_exclusive()
@@ -1119,6 +1176,36 @@ mod tests {
         .insert(db)
         .await
         .expect("schema should insert");
+    }
+
+    #[tokio::test]
+    async fn governed_write_without_registry_cannot_use_detached_persistence() {
+        let db = setup_standalone_test_db().await;
+        let tenant_id = Uuid::new_v4();
+        let schema_id = Uuid::new_v4();
+        seed_test_schema(&db, tenant_id, schema_id).await;
+
+        let service = FlexStandaloneSeaOrmService::new_governed(
+            db.clone(),
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone())),
+            None,
+        );
+        let result = service
+            .create_entry(
+                tenant_id,
+                None,
+                flex::CreateFlexEntryCommand {
+                    schema_id,
+                    entity_type: None,
+                    entity_id: None,
+                    data: json!({"title": "Must not persist"}),
+                    status: Some("draft".into()),
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(rustok_core::field_schema::FlexError::Database(_))));
+        assert!(flex_entries::Entity::find().all(&db).await.unwrap().is_empty());
+        assert!(rustok_outbox::SysEvents::find().all(&db).await.unwrap().is_empty());
     }
 
     #[tokio::test]

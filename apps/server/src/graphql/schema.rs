@@ -239,9 +239,10 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
             }),
     );
     let flex_runtime = FlexGraphqlRuntime::new(
-        Arc::new(FlexStandaloneSeaOrmService::new(
+        Arc::new(FlexStandaloneSeaOrmService::new_governed(
             db.clone(),
             Arc::new(transactional_event_bus.clone()),
+            graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
         )),
         db.clone(),
         build_field_def_registry(&transactional_event_bus),
