@@ -19,12 +19,13 @@ use async_trait::async_trait;
 use chrono::{Duration as ChronoDuration, Utc};
 use rustok_api::{AuthContext, Permission, RequestContext, TenantContext};
 use rustok_channel::ChannelModule;
+use rustok_content::entities::node::ContentStatus;
 use rustok_core::{MigrationSource, Rbac, SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_page_builder::PageBuilderReviewedPublishRuntime;
 use rustok_pages::dto::{
-    CreatePageInput, PageBodyInput, PageBodyRevisionInput, PageTranslationInput, PublishPageInput,
-    ReviewedPagePublishRuntimeInput, SavePageDocumentInput,
+    CreatePageInput, ListPagesFilter, PageBodyInput, PageBodyRevisionInput, PageTranslationInput,
+    PublishPageInput, ReviewedPagePublishRuntimeInput, SavePageDocumentInput,
 };
 use rustok_pages::entities::{
     page, page_body, page_published_landing_artifact, page_static_landing_artifact,
@@ -87,6 +88,80 @@ struct PublishedFixture {
     body_id: Uuid,
     artifact_hash: String,
     document_html: String,
+}
+
+#[tokio::test]
+async fn page_lists_apply_the_same_bounds_to_authors_and_visitors() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let now = Utc::now().fixed_offset();
+    // List reads do not need a published landing. Seed equal timestamps to exercise the ID tie-break.
+    let rows = (1_u128..=102).map(|id| page::ActiveModel {
+        id: Set(Uuid::from_u128(id)),
+        tenant_id: Set(tenant_id),
+        author_id: Set(None),
+        status: Set(if id == 102 { "draft" } else { "published" }.to_string()),
+        template: Set("default".to_string()),
+        metadata: Set(json!({})),
+        created_at: Set(now),
+        updated_at: Set(now),
+        published_at: Set((id != 102).then_some(now)),
+        archived_at: Set(None),
+        version: Set(1),
+    });
+    page::Entity::insert_many(rows).exec(&db).await?;
+
+    let author = auth(tenant_id, role_permissions(&UserRole::Manager));
+    let query = r#"query Pages($page: Int!, $size: Int!) {
+      pages(filter: { page: $page, perPage: $size }) { total items { id } }
+    }"#;
+    for (actor, total) in [(Some(author), 102), (None, 101)] {
+        let schema = schema(&db, tenant_id, None, actor);
+        let first = execute(&schema, query, json!({"page": 1, "size": 500})).await?;
+        let second = execute(&schema, query, json!({"page": 2, "size": 500})).await?;
+        let zero = execute(&schema, query, json!({"page": 0, "size": 0})).await?;
+        let first_items = first["pages"]["items"].as_array().expect("first batch");
+        let second_items = second["pages"]["items"].as_array().expect("second batch");
+        assert_eq!(first["pages"]["total"], json!(total));
+        assert_eq!(second["pages"]["total"], json!(total));
+        assert_eq!(first_items.len(), 100);
+        assert_eq!(second_items.len(), total - 100);
+        assert_eq!(zero["pages"]["items"], json!([first_items[0].clone()]));
+        assert!(
+            second_items
+                .iter()
+                .all(|other| !first_items.contains(other))
+        );
+    }
+
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let filter = ListPagesFilter {
+        status: Some(ContentStatus::Draft),
+        page: 1,
+        per_page: u64::MAX,
+        ..Default::default()
+    };
+    let (items, total) = service
+        .list_public_visible(tenant_id, filter.clone(), None)
+        .await?;
+    assert!(items.is_empty());
+    assert_eq!(total, 0);
+
+    let (items, total) = service
+        .list_public_visible(
+            tenant_id,
+            ListPagesFilter {
+                status: None,
+                page: u64::MAX,
+                ..filter
+            },
+            None,
+        )
+        .await?;
+    assert!(items.is_empty());
+    assert_eq!(total, 101);
+    Ok(())
 }
 
 #[tokio::test]

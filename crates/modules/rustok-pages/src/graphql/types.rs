@@ -260,6 +260,7 @@ pub struct ListGqlPagesFilter {
     pub locale: Option<String>,
     pub template: Option<String>,
     pub page: Option<u64>,
+    /// Number of items per page (default 20, clamped to 1–100).
     pub per_page: Option<u64>,
 }
 

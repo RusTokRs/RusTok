@@ -30,6 +30,12 @@ use super::helpers::{
 };
 use super::{PageResponseParts, PageService, WorkingBody};
 
+const MAX_PAGE_LIST_SIZE: u64 = 100;
+
+pub(crate) fn normalize_page_list_size(requested: u64) -> u64 {
+    requested.clamp(1, MAX_PAGE_LIST_SIZE)
+}
+
 #[derive(Clone, Copy)]
 enum PublishedSlugVisibility<'a> {
     AnyChannel,
@@ -551,7 +557,11 @@ impl PageService {
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
         let locale = normalize_locale(&locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
-        if filter.has_unpublished_edits {
+        if filter.has_unpublished_edits
+            || filter
+                .status
+                .is_some_and(|status| status != ContentStatus::Published)
+        {
             return Ok((Vec::new(), 0));
         }
         let mut select = page::Entity::find()
@@ -581,7 +591,7 @@ impl PageService {
         page_number: u64,
         per_page: u64,
     ) -> PagesResult<(Vec<PageListItem>, u64)> {
-        let per_page = per_page.max(1);
+        let per_page = normalize_page_list_size(per_page);
         let paginator = select
             .order_by_desc(page::Column::UpdatedAt)
             .order_by_desc(page::Column::Id)
@@ -665,7 +675,7 @@ impl PageService {
         limit: u64,
         public_only: bool,
     ) -> PagesResult<(Vec<PageListItem>, Option<String>)> {
-        let limit = limit.max(1);
+        let limit = normalize_page_list_size(limit);
         let mut select = page::Entity::find()
             .filter(page::Column::TenantId.eq(tenant_id))
             .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));

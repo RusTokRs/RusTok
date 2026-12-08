@@ -56,6 +56,10 @@ channel visibility, deterministic published landing artifacts and page routes.
   unpublished page is read by id. On public routes, channel visibility is part
   of candidate selection: an exact-language page hidden from the request channel
   does not prevent resolution to an eligible fallback language.
+- Page lists apply the same page-size bounds (1–100) for authors and visitors; totals
+  count all matching pages, not just the current batch. A public list filters within
+  published pages: a requested non-published status or saved-draft filter has no matches.
+  Internal SEO page scans also bound their batches to 100.
 - Publish module-owned Leptos admin and storefront packages.
 - Enforce `pages:*` permissions in adapters and services.
 

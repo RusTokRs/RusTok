@@ -11,7 +11,7 @@ use sea_orm::DatabaseConnection;
 use std::time::Instant;
 use uuid::Uuid;
 
-use crate::services::page::is_page_visible_for_channel;
+use crate::services::page::{is_page_visible_for_channel, normalize_page_list_size};
 use crate::services::rbac::can_read_non_public_pages;
 use crate::{PageBuilderArtifactService, PageService};
 
@@ -250,7 +250,7 @@ impl PagesQuery {
             "graphql",
             "pages.pages",
             requested_limit,
-            filter.per_page.unwrap_or(20).min(100),
+            normalize_page_list_size(requested_limit.unwrap_or(20)),
             items.len(),
         );
 
@@ -488,8 +488,8 @@ async fn list_public_visible_pages(
                 status: Some(rustok_content::entities::node::ContentStatus::Published),
                 template: filter.template.clone(),
                 locale: Some(locale),
-                page: filter.page.unwrap_or(1).max(1),
-                per_page: filter.per_page.unwrap_or(20).clamp(1, 100),
+                page: filter.page.unwrap_or(1),
+                per_page: filter.per_page.unwrap_or(20),
             },
             Some(default_locale),
             public_channel_slug,
