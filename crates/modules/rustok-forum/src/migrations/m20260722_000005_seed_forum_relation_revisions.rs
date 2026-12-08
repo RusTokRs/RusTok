@@ -137,13 +137,17 @@ BEGIN
         content_changed := TRUE;
     END IF;
 
+    SELECT status INTO topic_status FROM forum_topics
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.topic_id;
+
     event_sequence_no := forum_append_domain_event(
         NEW.tenant_id, 'topic', NEW.topic_id, 'forum.topic.updated', NULL,
         jsonb_build_object(
             'topic_id', NEW.topic_id,
             'change_scope', 'translation',
             'locale', NEW.locale,
-            'quote_content_snapshot', content_changed
+            'quote_content_snapshot', content_changed,
+            'capture_status', topic_status
         )
     );
 
@@ -157,9 +161,6 @@ BEGIN
             (tenant_id, target_kind, target_id, locale, projection_fingerprint)
         VALUES
             (NEW.tenant_id, 'topic', NEW.topic_id, NEW.locale, 'unmaterialized');
-
-        SELECT status INTO topic_status FROM forum_topics
-        WHERE tenant_id = NEW.tenant_id AND id = NEW.topic_id;
 
         IF topic_status = 'open' THEN
             INSERT INTO forum_quote_content_publications
@@ -186,13 +187,17 @@ BEGIN
         RETURN NEW;
     END IF;
 
+    SELECT status INTO reply_status FROM forum_replies
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.reply_id;
+
     event_sequence_no := forum_append_domain_event(
         NEW.tenant_id, 'reply', NEW.reply_id, 'forum.reply.updated', NULL,
         jsonb_build_object(
             'reply_id', NEW.reply_id,
             'change_scope', 'body',
             'locale', NEW.locale,
-            'quote_content_snapshot', TRUE
+            'quote_content_snapshot', TRUE,
+            'capture_status', reply_status
         )
     );
 
@@ -205,9 +210,6 @@ BEGIN
         (tenant_id, target_kind, target_id, locale, projection_fingerprint)
     VALUES
         (NEW.tenant_id, 'reply', NEW.reply_id, NEW.locale, 'unmaterialized');
-
-    SELECT status INTO reply_status FROM forum_replies
-    WHERE tenant_id = NEW.tenant_id AND id = NEW.reply_id;
 
     IF reply_status = 'approved' THEN
         INSERT INTO forum_quote_content_publications
@@ -320,8 +322,6 @@ DROP FUNCTION IF EXISTS forum_map_relation_revision_quote_content();
 "#;
 
 const SQLITE_UP: &[&str] = &[
-    r#"CREATE UNIQUE INDEX IF NOT EXISTS uq_forum_domain_events_tenant_sequence
-       ON forum_domain_events (tenant_id, sequence_no)"#,
     r#"CREATE TRIGGER forum_relation_revision_quote_content_map
 AFTER INSERT ON forum_relation_revisions
 FOR EACH ROW
@@ -399,7 +399,9 @@ BEGIN
     VALUES (
         randomblob(16), NEW.tenant_id, 'topic', NEW.topic_id, 'forum.topic.updated', 1, NULL,
         json_object('topic_id', lower(hex(NEW.topic_id)), 'change_scope', 'translation',
-                    'locale', NEW.locale, 'quote_content_snapshot', 1)
+                    'locale', NEW.locale, 'quote_content_snapshot', 1,
+                    'capture_status', (SELECT status FROM forum_topics
+                        WHERE tenant_id = NEW.tenant_id AND id = NEW.topic_id))
     );
     INSERT INTO forum_quote_content_snapshots
         (tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
@@ -407,7 +409,7 @@ BEGIN
     INSERT INTO forum_relation_revisions
         (tenant_id, target_kind, target_id, locale, projection_fingerprint)
     VALUES (NEW.tenant_id, 'topic', NEW.topic_id, NEW.locale, 'unmaterialized');
-    INSERT OR IGNORE INTO forum_quote_content_publications
+    INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT snapshot.tenant_id, snapshot.snapshot_id, 'content_capture',
            snapshot.content_event_sequence_no, 'open'
@@ -420,7 +422,8 @@ BEGIN
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'topic'
             AND latest.target_id = NEW.topic_id AND latest.locale = NEW.locale
       )
-      AND topic.status = 'open';
+      AND topic.status = 'open'
+    ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_topic_translation_update_event",
     r#"CREATE TRIGGER forum_80_topic_translation_update_event
@@ -435,7 +438,9 @@ BEGIN
         json_object('topic_id', lower(hex(NEW.topic_id)), 'change_scope', 'translation',
                     'locale', NEW.locale,
                     'quote_content_snapshot',
-                    CASE WHEN OLD.title IS NOT NEW.title OR OLD.body IS NOT NEW.body THEN 1 ELSE 0 END)
+                    CASE WHEN OLD.title IS NOT NEW.title OR OLD.body IS NOT NEW.body THEN 1 ELSE 0 END,
+                    'capture_status', (SELECT status FROM forum_topics
+                        WHERE tenant_id = NEW.tenant_id AND id = NEW.topic_id))
     );
     INSERT INTO forum_quote_content_snapshots
         (tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
@@ -445,7 +450,7 @@ BEGIN
         (tenant_id, target_kind, target_id, locale, projection_fingerprint)
     SELECT NEW.tenant_id, 'topic', NEW.topic_id, NEW.locale, 'unmaterialized'
     WHERE OLD.title IS NOT NEW.title OR OLD.body IS NOT NEW.body;
-    INSERT OR IGNORE INTO forum_quote_content_publications
+    INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT snapshot.tenant_id, snapshot.snapshot_id, 'content_capture',
            snapshot.content_event_sequence_no, 'open'
@@ -459,7 +464,8 @@ BEGIN
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'topic'
             AND latest.target_id = NEW.topic_id AND latest.locale = NEW.locale
       )
-      AND topic.status = 'open';
+      AND topic.status = 'open'
+    ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_reply_body_insert_event",
     r#"CREATE TRIGGER forum_80_reply_body_insert_event
@@ -471,7 +477,9 @@ BEGIN
     VALUES (
         randomblob(16), NEW.tenant_id, 'reply', NEW.reply_id, 'forum.reply.updated', 1, NULL,
         json_object('reply_id', lower(hex(NEW.reply_id)), 'change_scope', 'body',
-                    'locale', NEW.locale, 'quote_content_snapshot', 1)
+                    'locale', NEW.locale, 'quote_content_snapshot', 1,
+                    'capture_status', (SELECT status FROM forum_replies
+                        WHERE tenant_id = NEW.tenant_id AND id = NEW.reply_id))
     );
     INSERT INTO forum_quote_content_snapshots
         (tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
@@ -479,7 +487,7 @@ BEGIN
     INSERT INTO forum_relation_revisions
         (tenant_id, target_kind, target_id, locale, projection_fingerprint)
     VALUES (NEW.tenant_id, 'reply', NEW.reply_id, NEW.locale, 'unmaterialized');
-    INSERT OR IGNORE INTO forum_quote_content_publications
+    INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT snapshot.tenant_id, snapshot.snapshot_id, 'content_capture',
            snapshot.content_event_sequence_no, 'approved'
@@ -492,7 +500,8 @@ BEGIN
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'reply'
             AND latest.target_id = NEW.reply_id AND latest.locale = NEW.locale
       )
-      AND reply.status = 'approved';
+      AND reply.status = 'approved'
+    ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_reply_body_update_event",
     r#"CREATE TRIGGER forum_80_reply_body_update_event
@@ -505,7 +514,9 @@ BEGIN
     VALUES (
         randomblob(16), NEW.tenant_id, 'reply', NEW.reply_id, 'forum.reply.updated', 1, NULL,
         json_object('reply_id', lower(hex(NEW.reply_id)), 'change_scope', 'body',
-                    'locale', NEW.locale, 'quote_content_snapshot', 1)
+                    'locale', NEW.locale, 'quote_content_snapshot', 1,
+                    'capture_status', (SELECT status FROM forum_replies
+                        WHERE tenant_id = NEW.tenant_id AND id = NEW.reply_id))
     );
     INSERT INTO forum_quote_content_snapshots
         (tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
@@ -513,7 +524,7 @@ BEGIN
     INSERT INTO forum_relation_revisions
         (tenant_id, target_kind, target_id, locale, projection_fingerprint)
     VALUES (NEW.tenant_id, 'reply', NEW.reply_id, NEW.locale, 'unmaterialized');
-    INSERT OR IGNORE INTO forum_quote_content_publications
+    INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT snapshot.tenant_id, snapshot.snapshot_id, 'content_capture',
            snapshot.content_event_sequence_no, 'approved'
@@ -526,7 +537,8 @@ BEGIN
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'reply'
             AND latest.target_id = NEW.reply_id AND latest.locale = NEW.locale
       )
-      AND reply.status = 'approved';
+      AND reply.status = 'approved'
+    ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_topic_status_event",
     r#"CREATE TRIGGER forum_80_topic_status_event
@@ -540,7 +552,7 @@ BEGIN
         randomblob(16), NEW.tenant_id, 'topic', NEW.id, 'forum.topic.status_changed', 1, NULL,
         json_object('topic_id', lower(hex(NEW.id)), 'old_status', OLD.status, 'new_status', NEW.status)
     );
-    INSERT OR IGNORE INTO forum_quote_content_publications
+    INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT snapshot.tenant_id, snapshot.snapshot_id, 'status_transition',
            (SELECT MAX(event.sequence_no) FROM forum_domain_events event
@@ -555,7 +567,8 @@ BEGIN
           SELECT MAX(latest.snapshot_id) FROM forum_quote_content_snapshots latest
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'topic'
             AND latest.target_id = NEW.id AND latest.locale = snapshot.locale
-      );
+      )
+    ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_reply_status_event",
     r#"CREATE TRIGGER forum_80_reply_status_event
@@ -570,7 +583,7 @@ BEGIN
         json_object('reply_id', lower(hex(NEW.id)), 'topic_id', lower(hex(NEW.topic_id)),
                     'old_status', OLD.status, 'new_status', NEW.status)
     );
-    INSERT OR IGNORE INTO forum_quote_content_publications
+    INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
     SELECT snapshot.tenant_id, snapshot.snapshot_id, 'status_transition',
            (SELECT MAX(event.sequence_no) FROM forum_domain_events event
@@ -585,7 +598,8 @@ BEGIN
           SELECT MAX(latest.snapshot_id) FROM forum_quote_content_snapshots latest
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'reply'
             AND latest.target_id = NEW.id AND latest.locale = snapshot.locale
-      );
+      )
+    ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
 ];
 

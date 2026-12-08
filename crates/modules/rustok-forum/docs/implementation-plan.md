@@ -67,7 +67,9 @@ publication admission tied to the Forum-owned `forum_domain_events` journal.
 Implementation is in progress: persistence capture and mapping precede the
 shared current-access-aware resolver and GraphQL/REST/Native integration. No
 current-body fallback, locale fallback, timestamp inference or fingerprint
-reconstruction is allowed. Pre-cutover relation revisions remain unavailable.
+reconstruction is allowed. The pre-release project has no deployed databases:
+initial PostgreSQL and SQLite schema captures from the first write, with no
+historical backfill. Missing mappings fail closed.
 
 ### Quote history publication ordering prerequisite
 
@@ -79,8 +81,12 @@ and outbox writes remain in one transaction. The SQLite lifecycle regression
 observes the status at the body statement, verifies journal sequence ordering and
 checks first-publication event and counter semantics after reapproval. Run
 `cargo test -p rustok-forum --test topic_publication_lifecycle_sqlite`.
-Not executed in this session. Snapshot schema and historical resolver remain
-open; this prerequisite does not expose historical quote content.
+Not executed in this session. The initial snapshot schema and capture triggers
+are source-wired. Publication guards require capture-time public status or a
+later transition for which the snapshot was the latest localized body, on both
+database backends. Runtime verification, quote-write error mapping, notification
+and relation preservation regressions, and the historical resolver/transport
+integration remain open; historical quote text is not exposed.
 
 ## Notification recipient Read authority — 2026-12-08
 

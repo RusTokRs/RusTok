@@ -567,6 +567,63 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     let pending_sequence: i64 = row.try_get("", "pending_sequence")?;
     let body_sequence: i64 = row.try_get("", "body_sequence")?;
     assert!(pending_sequence < body_sequence);
+
+    let latest_snapshot = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "SELECT snapshot_id, content_event_sequence_no
+             FROM forum_quote_content_snapshots
+             WHERE tenant_id = ? AND target_kind = 'reply'
+               AND target_id = ? AND locale = 'en'
+             ORDER BY snapshot_id DESC LIMIT 1",
+            [tenant.into(), reply.id.into()],
+        ))
+        .await?
+        .ok_or("edited reply snapshot is unavailable")?;
+    let snapshot_id: i64 = latest_snapshot.try_get("", "snapshot_id")?;
+    let capture_sequence: i64 = latest_snapshot.try_get("", "content_event_sequence_no")?;
+    assert_eq!(capture_sequence, body_sequence);
+
+    // Neither the pending capture itself nor an approval of the old body
+    // may serve as evidence of publication of the edited body.
+    for (kind, evidence) in [
+        ("content_capture", capture_sequence),
+        ("status_transition", pending_sequence),
+    ] {
+        let forged = db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO forum_quote_content_publications
+                (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
+             VALUES (?, ?, ?, ?, 'approved')",
+            [tenant.into(), snapshot_id.into(), kind.into(), evidence.into()],
+        )).await;
+        assert!(forged.is_err(), "pending snapshot accepted {kind} evidence");
+    }
+    let old_approval = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "SELECT MAX(sequence_no) AS value FROM forum_domain_events
+         WHERE tenant_id = ? AND aggregate_type = 'reply' AND aggregate_id = ?
+           AND event_type = 'forum.reply.status_changed'
+           AND json_extract(payload, '$.new_status') = 'approved'",
+        [tenant.into(), reply.id.into()],
+    )).await?.ok_or("old approval is unavailable")?;
+    let old_approval: i64 = old_approval.try_get("", "value")?;
+    assert!(old_approval < capture_sequence);
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO forum_quote_content_publications
+            (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
+         VALUES (?, ?, 'status_transition', ?, 'approved')",
+        [tenant.into(), snapshot_id.into(), old_approval.into()],
+    )).await.is_err());
+    let pending_admission = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "SELECT snapshot_id FROM forum_quote_content_publications
+         WHERE tenant_id = ? AND snapshot_id = ?",
+        [tenant.into(), snapshot_id.into()],
+    )).await?;
+    assert!(pending_admission.is_none());
+
     assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 0);
     assert_eq!(user_stat(&db, tenant, author_id, "reply_count").await?, 0);
     assert_eq!(replied_events(&db).await?, 1);
@@ -574,6 +631,15 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     moderation
         .approve_reply(tenant, reply.id, topic_id, admin)
         .await?;
+    let admission = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "SELECT evidence_kind, evidence_event_sequence_no
+         FROM forum_quote_content_publications
+         WHERE tenant_id = ? AND snapshot_id = ?",
+        [tenant.into(), snapshot_id.into()],
+    )).await?.ok_or("approved snapshot has no publication evidence")?;
+    assert_eq!(admission.try_get::<String>("", "evidence_kind")?, "status_transition");
+    assert!(admission.try_get::<i64>("", "evidence_event_sequence_no")? > capture_sequence);
     assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 1);
     assert_eq!(replied_events(&db).await?, 1);
     Ok(())
