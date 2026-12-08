@@ -1,6 +1,7 @@
 mod corequisites;
 mod dependency_preview;
 pub(crate) use dependency_preview::ModuleDependencyImpact;
+pub use dependency_preview::{NativePresetPreview, NativePresetPreviewError};
 pub mod plans;
 pub mod types;
 pub mod validation;

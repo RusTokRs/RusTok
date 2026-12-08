@@ -2,6 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use rustok_modules::{
+    ModulePresetReason, ModulePresetSelection, ModulePresetSelectionError, module_preset_catalog,
+};
+use thiserror::Error;
+
 use super::corequisites::load_package_corequisites;
 use super::{
     ManifestError, ManifestManager, ManifestModuleSpec, ModulesManifest,
@@ -15,7 +20,74 @@ pub(crate) struct ModuleDependencyImpact {
     pub retained_dependencies: Vec<String>,
 }
 
+/// First-party initial composition preview. This contains local package
+/// facts, not an admitted release or permission to apply the selection.
+#[derive(Debug)]
+pub struct NativePresetPreview {
+    pub modules: BTreeMap<String, ManifestModuleSpec>,
+    pub reasons: BTreeMap<String, BTreeSet<ModulePresetReason>>,
+    /// A successful feature preflight is not proof of a compiled or admitted
+    /// distribution. Keep installation unavailable until the owner flow binds it.
+    pub build_blocker: Option<ManifestError>,
+}
+
+#[derive(Debug, Error)]
+pub enum NativePresetPreviewError {
+    #[error(transparent)]
+    Selection(#[from] ModulePresetSelectionError),
+    #[error(transparent)]
+    Manifest(#[from] ManifestError),
+}
+
 impl ManifestManager {
+    /// Preview a new first-party composition using the supplied build topology.
+    /// No active manifest, installed state, tenant defaults or filesystem
+    /// contents are changed. This is not a post-install removal operation.
+    pub fn preview_initial_presets(
+        template: &ModulesManifest,
+        selection: &ModulePresetSelection,
+    ) -> Result<NativePresetPreview, NativePresetPreviewError> {
+        let catalog = builtin_module_catalog();
+        let policy = module_preset_catalog();
+        let mut reasons = policy.select_roots(
+            selection,
+            catalog.iter().map(|(&slug, spec)| (slug, spec.required)),
+        )?;
+        let mut candidate = template.clone();
+        candidate.modules.clear();
+        candidate.settings.default_enabled.clear();
+
+        let modules = builtin_selection_specs(
+            &candidate,
+            &catalog,
+            reasons.keys().cloned().collect(),
+        )?;
+        policy.validate_resolved_selection(selection, modules.keys().map(String::as_str))?;
+
+        for (slug, spec) in &modules {
+            for dependency in &spec.depends_on {
+                reasons.entry(dependency.clone()).or_default()
+                    .insert(ModulePresetReason::Dependency(slug.clone()));
+            }
+            for co_requisite in load_package_corequisites(spec)?.into_keys() {
+                reasons.entry(co_requisite).or_default()
+                    .insert(ModulePresetReason::CoRequisite(slug.clone()));
+            }
+        }
+        candidate.modules.extend(modules.iter().map(|(slug, spec)| (slug.clone(), spec.clone())));
+        // Validate the full selected deployment set. This scratch list is
+        // not returned as a tenant activation policy or persisted.
+        candidate.settings.default_enabled = modules.iter()
+            .filter(|(_, spec)| !spec.required)
+            .map(|(slug, _)| slug.clone())
+            .collect();
+        Self::validate(&candidate)?;
+        Self::validate_deployment_selection(&candidate)?;
+        let build_blocker = Self::validate_candidate_build_selection(&candidate).err();
+
+        Ok(NativePresetPreview { modules, reasons, build_blocker })
+    }
+
     pub(crate) fn preview_install_dependencies(
         manifest: &ModulesManifest,
         slug: &str,
@@ -71,7 +143,18 @@ pub(super) fn builtin_install_specs(
     if manifest.modules.contains_key(slug) {
         return Err(ManifestError::ModuleAlreadyInstalled(slug.to_owned()));
     }
-    let catalog = builtin_module_catalog();
+    builtin_selection_specs(
+        manifest,
+        &builtin_module_catalog(),
+        BTreeSet::from([slug.to_owned()]),
+    )
+}
+
+fn builtin_selection_specs(
+    manifest: &ModulesManifest,
+    catalog: &HashMap<&str, ManifestModuleSpec>,
+    roots: BTreeSet<String>,
+) -> Result<BTreeMap<String, ManifestModuleSpec>, ManifestError> {
     let select = |name: &str| {
         let spec = catalog
             .get(name)
@@ -84,7 +167,7 @@ pub(super) fn builtin_install_specs(
     };
     let installed = resolve_module_specs(manifest)?;
     let mut additions = BTreeMap::<String, ManifestModuleSpec>::new();
-    let mut pending = BTreeSet::from([slug.to_owned()]);
+    let mut pending = roots;
     let mut checked_corequisites = BTreeSet::new();
 
     // Walk the ordinary graph for each new root using the existing cycle
@@ -180,6 +263,48 @@ fn dependency_closure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn initial_preset_preview_resolves_combined_roots_and_dependencies() {
+        use rustok_modules::ModulePresetId;
+
+        let template = ManifestManager::load().unwrap();
+        let before = serde_json::to_value(&template).unwrap();
+        let mut selection = module_preset_catalog().initial_selection();
+        selection.presets.clear();
+        let ai_only = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+        assert_eq!(ai_only.modules.len(), 13);
+        assert!(ai_only.modules.contains_key("ai"));
+        selection.include.clear();
+        selection.exclude.insert("ai".to_owned());
+        let core = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+        assert_eq!(core.modules.len(), 12);
+        assert!(core.modules.values().all(|spec| spec.required));
+
+        selection.presets.extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
+        let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+        assert_eq!(preview.modules.len(), 36);
+        for preset in [ModulePresetId::Commerce, ModulePresetId::Marketplace] {
+            assert!(preview.reasons["media"].contains(&ModulePresetReason::Preset(preset)));
+        }
+        assert!(preview.reasons["inventory"].contains(&ModulePresetReason::CoRequisite("product".into())));
+        assert!(preview.reasons["pricing"].contains(&ModulePresetReason::CoRequisite("product".into())));
+        assert!(preview.modules.keys().eq(preview.reasons.keys()));
+        assert!(!preview.modules.contains_key("alloy"));
+        assert!(!preview.modules.contains_key("iggy_connector"));
+        assert!(preview.build_blocker.is_some());
+        assert_eq!(serde_json::to_value(&template).unwrap(), before);
+
+        selection.exclude.insert("inventory".to_owned());
+        assert!(matches!(
+            ManifestManager::preview_initial_presets(&template, &selection),
+            Err(NativePresetPreviewError::Selection(
+                ModulePresetSelectionError::ExcludedDependency(slug)
+            )) if slug == "inventory"
+        ));
+        assert_eq!(serde_json::to_value(&template).unwrap(), before);
+    }
 
     #[test]
     #[serial_test::serial]

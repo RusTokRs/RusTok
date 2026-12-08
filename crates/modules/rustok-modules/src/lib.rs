@@ -720,7 +720,7 @@ pub use settings::{
 };
 pub use presets::{
     ModulePreset, ModulePresetCatalog, ModulePresetCatalogError, ModulePresetId, ModulePresetOption,
-    module_preset_catalog,
+    ModulePresetReason, ModulePresetSelection, ModulePresetSelectionError, module_preset_catalog,
 };
 pub use static_package::{
     StaticModuleCatalogContract, StaticModuleCatalogValidationError,

@@ -6,6 +6,8 @@
 
 ## First-party module catalog
 
+`ManifestManager::preview_initial_presets` builds a read-only first-party selection from the Modules owner policy and the same ordinary/co-requisite traversal used by native installation. It includes all required roots, exact local package versions and direct selection reasons, rejects explicit exclusions that would break closure and unreviewed advanced infrastructure, and reports current native feature-preflight blockers. It uses the supplied build topology only; no tenant defaults, active manifest or install state are changed. This source API is not yet exposed by installer/CLI/HTTP/GraphQL or admin clients, does not support external artifact selection, and does not authorize any build or release. Verification is pending.
+
 The selectable inventory is independent of installed composition. Built-in entries cover the shipped first-party modules, including AI, Iggy Connector and Alloy as optional deployment membership. Package manifests supply versions, dependencies and UI metadata; catalog presence does not assert native candidate support or runtime activation. The [module presets plan](../../docs/modules/module-presets-plan.md) tracks remaining composition and lifecycle work.
 
 The default native commerce composition now includes Tax, and Cart's package and distribution feature graph include Tax, Region and Fulfillment. Tax remains Optional outside the commerce composition. Existing deployment snapshots must be adopted through the reviewed release flow before running the new registry; this source change does not rewrite active snapshots.

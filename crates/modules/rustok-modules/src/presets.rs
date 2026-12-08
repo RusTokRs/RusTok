@@ -165,7 +165,134 @@ pub enum ModulePresetCatalogError {
     RequiredModule(String),
 }
 
+/// Reviewed checkbox intent, not installed state. Use the catalog's initial
+/// selection for first-run defaults; resolving an explicit selection never
+/// reapplies defaults. Exclusions override preset roots, but not Core or
+/// dependencies required by the final graph.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModulePresetSelection {
+    pub presets: BTreeSet<ModulePresetId>,
+    pub include: BTreeSet<String>,
+    pub exclude: BTreeSet<String>,
+}
+
+/// Direct reasons for inclusion. Dependency and co-requisite reasons are
+/// supplied by the existing graph resolver, not inferred from preset labels.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModulePresetReason {
+    Required,
+    Preset(ModulePresetId),
+    Explicit,
+    Dependency(String),
+    CoRequisite(String),
+}
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum ModulePresetSelectionError {
+    #[error(transparent)]
+    Catalog(#[from] ModulePresetCatalogError),
+    #[error("unknown selected preset '{0:?}'")]
+    UnknownPreset(ModulePresetId),
+    #[error("unknown selected module '{0}'")]
+    UnknownModule(String),
+    #[error("required module '{0}' cannot be excluded")]
+    RequiredExcluded(String),
+    #[error("module '{0}' is both explicitly included and excluded")]
+    ContradictorySelection(String),
+    #[error("excluded module '{0}' is required by the selected composition")]
+    ExcludedDependency(String),
+    #[error("advanced infrastructure module '{0}' requires explicit opt-in")]
+    AdvancedOptInRequired(String),
+}
+
 impl ModulePresetCatalog {
+    /// Editable first-run defaults. Removing a checkbox here is intentional;
+    /// root resolution does not silently select it again.
+    pub fn initial_selection(&self) -> ModulePresetSelection {
+        ModulePresetSelection {
+            presets: self.presets.iter()
+                .filter(|preset| preset.default_selected)
+                .map(|preset| preset.id)
+                .collect(),
+            include: self.options.iter()
+                .filter(|option| option.default_selected)
+                .map(|option| option.slug.to_owned())
+                .collect(),
+            exclude: BTreeSet::new(),
+        }
+    }
+
+    /// Resolve the union of mandatory, preset and explicit roots against
+    /// trusted catalog membership. Only root intent is resolved here; actual
+    /// dependency closure and version validation belong to the manifest owner.
+    pub fn select_roots<'a>(
+        &self,
+        selection: &ModulePresetSelection,
+        modules: impl IntoIterator<Item = (&'a str, bool)>,
+    ) -> Result<BTreeMap<String, BTreeSet<ModulePresetReason>>, ModulePresetSelectionError> {
+        let facts: Vec<_> = modules.into_iter().collect();
+        self.validate_against(facts.iter().copied())?;
+        let known: BTreeMap<_, _> = facts.into_iter().collect();
+
+        for slug in selection.include.union(&selection.exclude) {
+            if !known.contains_key(slug.as_str()) {
+                return Err(ModulePresetSelectionError::UnknownModule(slug.clone()));
+            }
+        }
+        for slug in &selection.exclude {
+            if known.get(slug.as_str()) == Some(&true) {
+                return Err(ModulePresetSelectionError::RequiredExcluded(slug.clone()));
+            }
+            if selection.include.contains(slug) {
+                return Err(ModulePresetSelectionError::ContradictorySelection(slug.clone()));
+            }
+        }
+
+        let mut roots = BTreeMap::<String, BTreeSet<ModulePresetReason>>::new();
+        for (slug, required) in known {
+            if required {
+                roots.entry(slug.to_owned()).or_default().insert(ModulePresetReason::Required);
+            }
+        }
+        for id in &selection.presets {
+            let preset = self.presets.iter().find(|preset| preset.id == *id)
+                .ok_or(ModulePresetSelectionError::UnknownPreset(*id))?;
+            for &slug in preset.roots {
+                if !selection.exclude.contains(slug) {
+                    roots.entry(slug.to_owned()).or_default()
+                        .insert(ModulePresetReason::Preset(*id));
+                }
+            }
+        }
+        for slug in &selection.include {
+            roots.entry(slug.clone()).or_default().insert(ModulePresetReason::Explicit);
+        }
+        Ok(roots)
+    }
+
+    /// Apply selection policy to the actual resolved membership. The graph
+    /// resolver must still prove closure, version compatibility and build
+    /// eligibility. This check is not an installation or activation authority.
+    pub fn validate_resolved_selection<'a>(
+        &self,
+        selection: &ModulePresetSelection,
+        resolved: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ModulePresetSelectionError> {
+        for slug in resolved {
+            if selection.exclude.contains(slug) {
+                return Err(ModulePresetSelectionError::ExcludedDependency(slug.to_owned()));
+            }
+            if self.options.iter().any(|option| option.slug == slug && option.advanced)
+                && !selection.include.contains(slug)
+            {
+                return Err(ModulePresetSelectionError::AdvancedOptInRequired(slug.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
     /// Check preset roots and independent choices against the complete,
     /// trusted selectable module catalog. The bool is the canonical
     /// deployment membership requirement, not the current runtime kind.
@@ -349,6 +476,78 @@ mod tests {
                 .unwrap().roots,
             &["workflow", "flex", "media"]
         );
+    }
+
+    #[test]
+    fn explicit_selection_preserves_all_root_reasons_and_core() {
+        let modules = manifest_modules(include_str!("../../../../modules.toml"));
+        let facts = || modules.iter().map(|(slug, spec)| (slug.as_str(), required(spec)));
+        let catalog = module_preset_catalog();
+        let mut selection = catalog.initial_selection();
+        assert_eq!(selection.presets, BTreeSet::from([ModulePresetId::Website]));
+        assert_eq!(selection.include, BTreeSet::from(["ai".to_owned()]));
+        selection.presets.extend([ModulePresetId::Blog, ModulePresetId::Community]);
+        selection.include.insert("media".to_owned());
+        selection.exclude.insert("seo".to_owned());
+
+        let roots = catalog.select_roots(&selection, facts()).unwrap();
+        assert_eq!(
+            roots["media"],
+            BTreeSet::from([
+                ModulePresetReason::Preset(ModulePresetId::Website),
+                ModulePresetReason::Preset(ModulePresetId::Blog),
+                ModulePresetReason::Preset(ModulePresetId::Community),
+                ModulePresetReason::Explicit,
+            ])
+        );
+        assert_eq!(roots["auth"], BTreeSet::from([ModulePresetReason::Required]));
+        assert!(!roots.contains_key("seo"));
+        assert!(!roots.contains_key("alloy"));
+        assert!(!roots.contains_key("iggy_connector"));
+
+        selection.presets.clear();
+        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 14);
+        selection.include.clear();
+        selection.exclude.insert("ai".to_owned());
+        assert_eq!(catalog.select_roots(&selection, facts()).unwrap().len(), 12);
+    }
+
+    #[test]
+    fn selection_policy_rejects_exclusions_and_implicit_advanced_infrastructure() {
+        let modules = manifest_modules(include_str!("../../../../modules.toml"));
+        let facts = || modules.iter().map(|(slug, spec)| (slug.as_str(), required(spec)));
+        let catalog = module_preset_catalog();
+        let mut selection = catalog.initial_selection();
+        selection.exclude.insert("auth".to_owned());
+        assert_eq!(
+            catalog.select_roots(&selection, facts()),
+            Err(ModulePresetSelectionError::RequiredExcluded("auth".into()))
+        );
+        selection.exclude.clear();
+        selection.exclude.insert("unknown".to_owned());
+        assert_eq!(
+            catalog.select_roots(&selection, facts()),
+            Err(ModulePresetSelectionError::UnknownModule("unknown".into()))
+        );
+        selection.exclude.clear();
+        selection.exclude.insert("ai".to_owned());
+        assert_eq!(
+            catalog.select_roots(&selection, facts()),
+            Err(ModulePresetSelectionError::ContradictorySelection("ai".into()))
+        );
+        selection.include.clear();
+        assert_eq!(
+            catalog.validate_resolved_selection(&selection, ["ai"]),
+            Err(ModulePresetSelectionError::ExcludedDependency("ai".into()))
+        );
+        for slug in ["alloy", "iggy_connector"] {
+            assert_eq!(
+                catalog.validate_resolved_selection(&selection, [slug]),
+                Err(ModulePresetSelectionError::AdvancedOptInRequired(slug.into()))
+            );
+            selection.include.insert(slug.to_owned());
+            assert_eq!(catalog.validate_resolved_selection(&selection, [slug]), Ok(()));
+        }
     }
 
     const fn fixture(roots: &'static [&'static str]) -> ModulePreset {
