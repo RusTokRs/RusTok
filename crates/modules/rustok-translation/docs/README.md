@@ -119,7 +119,9 @@ The implemented persistence foundation owns:
   item IDs and field keys per item. A module-owned runtime worker deletes
   expired artifacts independently of later tenant requests, missing storage
   fails closed, and concurrent import retries fail retryably instead of
-  running twice;
+  running twice. A temporary owner failure does not complete the report:
+  retry with the same processing key to resume without duplicating proposals
+  already committed for earlier items;
 - revision-guarded memory retention, legal hold, tombstone, and purge with
   actor-bound durable idempotency receipts. Tombstoned entries are excluded
   from lookup, while purge preserves content-free operation evidence. Owner

@@ -75,6 +75,8 @@ use rustok_translation::{
 #[derive(Default)]
 struct ApplyProviderState {
     calls: AtomicUsize,
+    validation_calls: AtomicUsize,
+    fail_validation_at: AtomicUsize,
     fail_after_commit: AtomicBool,
     wrong_source_locale: AtomicBool,
     wrong_target_locale: AtomicBool,
@@ -192,6 +194,14 @@ impl TranslationTargetProvider for SnapshotProvider {
         _context: PortContext,
         request: TranslationPatchRequest,
     ) -> Result<TranslationPatchValidation, PortError> {
+        let call = self
+            .apply_state
+            .validation_calls
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        if call == self.apply_state.fail_validation_at.load(Ordering::SeqCst) {
+            return Err(unavailable());
+        }
         request
             .validate()
             .map_err(|error| PortError::validation("translation.test_patch", error.to_string()))?;
@@ -318,10 +328,11 @@ async fn exchange_fixture() -> (
     StorageRuntime,
     TempDir,
     Uuid,
+    Arc<ApplyProviderState>,
 ) {
     let (database, tenant_id) = test_database().await;
     let apply_state = Arc::new(ApplyProviderState::default());
-    let registry = snapshot_registry(apply_state);
+    let registry = snapshot_registry(Arc::clone(&apply_state));
     let storage_directory = tempfile::tempdir().unwrap();
     let storage = StorageRuntime::local(&LocalStorageConfig {
         base_dir: storage_directory.path().display().to_string(),
@@ -349,6 +360,7 @@ async fn exchange_fixture() -> (
         storage,
         storage_directory,
         tenant_id,
+        apply_state,
     )
 }
 
@@ -931,7 +943,7 @@ async fn bounded_interchange_exports_owner_snapshot_and_imports_through_canonica
 
 #[tokio::test]
 async fn export_artifact_replay_keeps_the_registered_snapshot_when_the_job_grows() {
-    let (database, workflow, exchange, storage, _storage_directory, tenant_id) =
+    let (database, workflow, exchange, storage, _storage_directory, tenant_id, _) =
         exchange_fixture().await;
     let job = workflow
         .create_job(
@@ -1039,8 +1051,115 @@ async fn export_artifact_replay_keeps_the_registered_snapshot_when_the_job_grows
 }
 
 #[tokio::test]
+async fn import_artifact_retries_temporary_owner_failures_without_duplicate_proposals() {
+    let (database, workflow, exchange, _, _storage_directory, tenant_id, state) =
+        exchange_fixture().await;
+    let job = workflow
+        .create_job(
+            write_context(tenant_id, "temporary-import-job"),
+            job_input("de"),
+        )
+        .await
+        .unwrap();
+    for key in ["temporary-import-item-a", "temporary-import-item-b"] {
+        workflow
+            .add_item(
+                write_context(tenant_id, key),
+                AddItemInput {
+                    job_id: job.id,
+                    identity: identity(key),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let exported = exchange
+        .create_export_artifact(
+            write_context(tenant_id, "temporary-import-export"),
+            CreateInterchangeExportArtifactInput {
+                job_id: job.id,
+                max_items: 2,
+                expires_in_seconds: 300,
+            },
+        )
+        .await
+        .unwrap();
+    let mut document = exchange
+        .read_artifact(
+            read_context(tenant_id),
+            ReadInterchangeArtifactInput {
+                artifact_id: exported.id,
+            },
+        )
+        .await
+        .unwrap()
+        .document;
+    for item in &mut document.items {
+        item.fields[0].proposed_value = Some("Titel".to_string());
+    }
+    let imported = exchange
+        .store_import_artifact(
+            write_context(tenant_id, "temporary-import-store"),
+            StoreInterchangeImportArtifactInput {
+                job_id: job.id,
+                document,
+                expires_in_seconds: 300,
+            },
+        )
+        .await
+        .unwrap();
+    let input = ProcessInterchangeImportArtifactInput {
+        artifact_id: imported.id,
+    };
+    let context = write_context(tenant_id, "temporary-import-process");
+    let fail_at = state.validation_calls.load(Ordering::SeqCst) + 2;
+    state.fail_validation_at.store(fail_at, Ordering::SeqCst);
+
+    let error = exchange
+        .process_import_artifact(context.clone(), input.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        TranslationError::Provider {
+            retryable: true,
+            ..
+        }
+    ));
+    let partial = exchange_job::Entity::find_by_id(imported.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        partial.status,
+        TranslationInterchangeArtifactStatus::Failed.as_str()
+    );
+    assert!(partial.processing_lease_token.is_none());
+    assert!(partial.report.is_null());
+    let proposals = || {
+        proposal::Entity::find().filter(proposal::Column::TenantId.eq(tenant_id))
+    };
+    assert_eq!(proposals().count(&database).await.unwrap(), 1);
+
+    let completed = exchange
+        .process_import_artifact(context, input)
+        .await
+        .unwrap();
+    assert_eq!(
+        completed.status,
+        TranslationInterchangeArtifactStatus::Completed
+    );
+    let report = completed.report.unwrap();
+    assert_eq!(report.accepted_items, 2);
+    assert_eq!(report.rejected_items, 0);
+    assert_eq!(state.validation_calls.load(Ordering::SeqCst), fail_at + 1);
+    assert_eq!(proposals().count(&database).await.unwrap(), 2);
+}
+
+#[tokio::test]
 async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts() {
-    let (database, workflow, exchange, storage, _storage_directory, tenant_id) =
+    let (database, workflow, exchange, storage, _storage_directory, tenant_id, _) =
         exchange_fixture().await;
     assert!(matches!(
         parse_artifact_document(

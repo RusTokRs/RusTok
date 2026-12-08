@@ -414,9 +414,25 @@ impl TranslationExchangeService {
                 .await?;
             return Err(error);
         }
-        let report = self
+        let report = match self
             .process_import_document(&context, claimed.id, document)
-            .await;
+            .await
+        {
+            Ok(report) => report,
+            Err(error) => {
+                if self
+                    .mark_import_failed(tenant_id, claimed.id, lease_token)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(
+                        artifact_id = %claimed.id,
+                        "failed to release translation artifact processing lease"
+                    );
+                }
+                return Err(error);
+            }
+        };
         let artifact = self
             .complete_import_processing(tenant_id, claimed.id, lease_token, report)
             .await?;
@@ -740,15 +756,14 @@ impl TranslationExchangeService {
         context: &PortContext,
         artifact_id: Uuid,
         document: TranslationInterchangeDocument,
-    ) -> TranslationInterchangeConflictReport {
+    ) -> TranslationResult<TranslationInterchangeConflictReport> {
+        let total_items = u16::try_from(document.items.len()).map_err(|_| {
+            TranslationError::InvalidRequest(
+                "translation interchange import exceeds the report item bound".to_string(),
+            )
+        })?;
         let mut report = TranslationInterchangeConflictReport {
-            total_items: u16::try_from(document.items.len()).unwrap_or_else(|_| {
-                tracing::warn!(
-                    document_len = document.items.len(),
-                    "translation interchange document exceeded u16 capacity; capping report"
-                );
-                u16::MAX
-            }),
+            total_items,
             accepted_items: 0,
             conflict_items: 0,
             rejected_items: 0,
@@ -774,17 +789,7 @@ impl TranslationExchangeService {
                 });
                 continue;
             }
-            let child_context = match child_context(context, artifact_id, item_id) {
-                Ok(context) => context,
-                Err(_) => {
-                    report.rejected_items += 1;
-                    report.outcomes.push(TranslationInterchangeItemOutcome {
-                        item_id,
-                        status: "import_rejected".to_string(),
-                    });
-                    continue;
-                }
-            };
+            let child_context = child_context(context, artifact_id, item_id)?;
             match self
                 .interchange
                 .import_item(
@@ -814,15 +819,12 @@ impl TranslationExchangeService {
                         status: "source_conflict".to_string(),
                     });
                 }
-                Err(TranslationError::Provider {
-                    retryable: true, ..
-                }) => {
-                    report.rejected_items += 1;
-                    report.outcomes.push(TranslationInterchangeItemOutcome {
-                        item_id,
-                        status: "temporarily_unavailable".to_string(),
-                    });
-                }
+                // An infrastructure failure is not an item rejection. The same
+                // artifact key can retry, replaying any committed child proposals.
+                Err(error @ TranslationError::Provider { retryable: true, .. })
+                | Err(error @ TranslationError::Database(_))
+                | Err(error @ TranslationError::Event(_))
+                | Err(error @ TranslationError::Serialization(_)) => return Err(error),
                 Err(_) => {
                     report.rejected_items += 1;
                     report.outcomes.push(TranslationInterchangeItemOutcome {
@@ -832,7 +834,7 @@ impl TranslationExchangeService {
                 }
             }
         }
-        report
+        Ok(report)
     }
 
     async fn load_active_artifact(
