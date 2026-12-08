@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_ui_leptos::{Button, Input};
 
 use crate::{
     i18n::t,
@@ -19,6 +20,8 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
     let code = RwSignal::new(String::new());
     let name = RwSignal::new(String::new());
     let native_name = RwSignal::new(String::new());
+    let busy = Signal::derive(move || action.pending().get());
+    let editing_names = Signal::derive(move || editing.get().is_some());
 
     Effect::new(move |_| {
         if let Some(result) = action.value().get() {
@@ -64,6 +67,7 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                         let form_languages = all.clone();
                         let form_add = add_language.clone();
                         let form_save = save_language.clone();
+                        let cancel_label = cancel_edit.clone();
                         let rows = all.iter().cloned().map(|language| {
                             let toggle_label = if language.is_enabled { disable.clone() } else { enable.clone() };
                             let default_source = all.clone();
@@ -77,33 +81,33 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                                     {language.is_default.then(|| primary.clone())}
                                     {(!language.is_enabled).then(|| disabled.clone())}
                                     {can_manage.then(|| view! {
-                                        <button type="button" class="rounded border px-3 py-1"
-                                            disabled=move || action.pending().get()
-                                            on:click=move |_| {
+                                        <Button
+                                            disabled=busy
+                                            on_click=Box::new(move || {
                                                 editing.set(Some(edit_entry.locale.clone()));
                                                 code.set(edit_entry.locale.clone());
                                                 name.set(edit_entry.name.clone());
                                                 native_name.set(edit_entry.native_name.clone());
-                                            }
-                                        >{edit_language.clone()}</button>
+                                            })
+                                        >{edit_language.clone()}</Button>
                                     })}
                                     {(can_manage && language.is_enabled && !language.is_default).then(|| view! {
-                                        <button type="button" class="rounded border px-3 py-1"
-                                            disabled=move || action.pending().get()
-                                            on:click=move |_| {
+                                        <Button
+                                            disabled=busy
+                                            on_click=Box::new(move || {
                                                 if action.pending().get_untracked() { return; }
                                                 let mut languages = default_source.as_ref().clone();
                                                 for entry in &mut languages {
                                                     entry.is_default = entry.locale == default_code;
                                                 }
                                                 action.dispatch(command(revision, languages));
-                                            }
-                                        >{make_default.clone()}</button>
+                                            })
+                                        >{make_default.clone()}</Button>
                                     })}
                                     {(can_manage && !language.is_default).then(|| view! {
-                                        <button type="button" class="rounded border px-3 py-1"
-                                            disabled=move || action.pending().get()
-                                            on:click=move |_| {
+                                        <Button
+                                            disabled=busy
+                                            on_click=Box::new(move || {
                                                 if action.pending().get_untracked() { return; }
                                                 let mut languages = toggle_source.as_ref().clone();
                                                 for entry in &mut languages {
@@ -117,8 +121,8 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                                                     }
                                                 }
                                                 action.dispatch(command(revision, languages));
-                                            }
-                                        >{toggle_label}</button>
+                                            })
+                                        >{toggle_label}</Button>
                                     })}
                                 </li>
                             }
@@ -154,28 +158,32 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                                     action.dispatch(command(revision, languages));
                                 }>
                                     <label class="grid gap-1">{language_code.clone()}
-                                        <input required maxlength="32" placeholder="fr" class="rounded border px-2 py-1"
-                                            readonly=move || editing.get().is_some() bind:value=code />
+                                        <Input required=true placeholder="fr" disabled=editing_names
+                                            value=code.read_only() set_value=code.write_only() />
                                     </label>
                                     <label class="grid gap-1">{language_name.clone()}
-                                        <input required maxlength="50" class="rounded border px-2 py-1" bind:value=name />
+                                        <Input required=true value=name.read_only() set_value=name.write_only() />
                                     </label>
                                     <label class="grid gap-1">{language_native_name.clone()}
-                                        <input required maxlength="50" class="rounded border px-2 py-1" bind:value=native_name />
+                                        <Input required=true value=native_name.read_only() set_value=native_name.write_only() />
                                     </label>
-                                    <button type="submit" class="rounded border px-3 py-1" disabled=move || action.pending().get()>
+                                    <Button r#type="submit" disabled=busy>
                                         {move || if editing.get().is_some() { form_save.clone() } else { form_add.clone() }}
-                                    </button>
-                                    <button type="button" class="rounded border px-3 py-1"
-                                        hidden=move || editing.get().is_none()
-                                        disabled=move || action.pending().get()
-                                        on:click=move |_| {
-                                            editing.set(None);
-                                            code.set(String::new());
-                                            name.set(String::new());
-                                            native_name.set(String::new());
+                                    </Button>
+                                    {move || editing.get().is_some().then({
+                                        let label = cancel_label.clone();
+                                        move || view! {
+                                            <Button
+                                                disabled=busy
+                                                on_click=Box::new(move || {
+                                                    editing.set(None);
+                                                    code.set(String::new());
+                                                    name.set(String::new());
+                                                    native_name.set(String::new());
+                                                })
+                                            >{label}</Button>
                                         }
-                                    >{cancel_edit.clone()}</button>
+                                    })}
                                 </form>
                             })}
                         }.into_any()
