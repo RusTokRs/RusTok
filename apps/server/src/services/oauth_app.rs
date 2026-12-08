@@ -559,17 +559,22 @@ impl OAuthAppService {
         // path syncs them into oauth_app_translations. The base model marks
         // immutable, lifecycle and runtime-owned columns NotSet so this
         // pre-read cannot undo a concurrent revoke, secret rotation or use.
-        let now = Utc::now();
-        let retirement = if oauth_app_policy_changed(
+        let (now, retirement) = if oauth_app_policy_changed(
             &app,
             &input.redirect_uris,
             &input.scopes,
             &input.grant_types,
             &granted_permissions,
         ) {
-            Some(revoke_oauth_app_credentials(tx, app_id, tenant_id, now).await?)
+            // A policy edit retires credentials but can also grant new
+            // authority. Corroborate the timestamp after taking the fences.
+            lock_oauth_app_credentials(tx, app_id, tenant_id).await?;
+            let now = rustok_auth::application_clock::verified_now(tx).await?;
+            let receipt = retire_locked_oauth_app_credentials(tx, app_id, tenant_id, now).await?;
+            (now, Some(receipt))
         } else {
-            None
+            // Display-only changes do not use this time for an Auth decision.
+            (Utc::now(), None)
         };
         let mut expected = app.clone();
         expected.icon_url = input.icon_url;
@@ -1970,6 +1975,15 @@ async fn revoke_oauth_app_credentials(
     tenant_id: Uuid,
     now: chrono::DateTime<Utc>,
 ) -> Result<OAuthAppRevocationSettlement> {
+    lock_oauth_app_credentials(db, app_id, tenant_id).await?;
+    retire_locked_oauth_app_credentials(db, app_id, tenant_id, now).await
+}
+
+async fn lock_oauth_app_credentials(
+    db: &DatabaseTransaction,
+    app_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<()> {
     crate::services::oauth_token_service::lock_bulk_oauth_credentials(
         db,
         tenant_id,
@@ -1979,8 +1993,16 @@ async fn revoke_oauth_app_credentials(
     .map_err(|error| {
         tracing::error!(%error, %tenant_id, %app_id, "Failed to prelock OAuth app credentials");
         Error::InternalServerError
-    })?;
+    })
+}
 
+/// The app and its credential scope must already be locked by the caller.
+async fn retire_locked_oauth_app_credentials(
+    db: &DatabaseTransaction,
+    app_id: Uuid,
+    tenant_id: Uuid,
+    now: chrono::DateTime<Utc>,
+) -> Result<OAuthAppRevocationSettlement> {
     let at = super::auth_lifecycle::recovery_persisted_timestamp(db, now)
         .map_err(|_| Error::InternalServerError)?;
     let mut tokens = OAuthTokens::find()
@@ -4832,29 +4854,101 @@ mod tests {
             granted_permissions: vec![],
         };
         for (scope, revoked) in [("openid", false), ("profile", true), ("openid", true)] {
-            oauth_apps::scope_runtime_copy_locale(
+            let updated = oauth_apps::scope_runtime_copy_locale(
                 "en".to_string(),
                 OAuthAppService::update_app(&db, tenant.id, app.id, edit(scope)),
             )
             .await
             .expect("update app");
-            let stored = OAuthTokens::find_by_id(token.id)
+            let stored_token = OAuthTokens::find_by_id(token.id)
                 .one(&db)
                 .await
                 .expect("read token")
                 .expect("retained token");
-            assert_eq!(stored.revoked_at.is_some(), revoked);
-            let stored = oauth_authorization_codes::Entity::find_by_id(code)
+            assert_eq!(stored_token.revoked_at.is_some(), revoked);
+            let stored_code = oauth_authorization_codes::Entity::find_by_id(code)
                 .one(&db)
                 .await
                 .expect("read code")
                 .expect("retained code");
-            assert_eq!(stored.used_at.is_some(), revoked);
+            assert_eq!(stored_code.used_at.is_some(), revoked);
+            if scope == "profile" {
+                assert_eq!(stored_token.revoked_at, Some(updated.updated_at));
+                assert_eq!(stored_token.updated_at, updated.updated_at);
+                assert_eq!(stored_code.used_at, Some(updated.updated_at));
+            }
             let consent = OAuthConsents::find_active_consent(&db, app.id, user.id, tenant.id)
                 .await
                 .expect("read consent");
             assert_eq!(consent.is_none(), revoked);
         }
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn missing_policy_clock_blocks_policy_edits_but_not_explicit_revocation() {
+        let (db, tenant) = test_db_with_manifest_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "app-policy-clock").await;
+        let token = insert_revocation_token(&db, &app, "policy-clock-token", None).await;
+
+        // Simulate unavailable clock storage without poisoning the process latch.
+        db.execute_unprepared(
+            "ALTER TABLE auth_application_clock RENAME TO unavailable_application_clock",
+        )
+        .await
+        .expect("isolate clock storage");
+
+        let edit = |scope: &str| UpdateOAuthAppInput {
+            name: "Edited copy".to_string(),
+            description: None,
+            icon_url: None,
+            redirect_uris: vec!["https://partner.example.com/callback".to_string()],
+            scopes: vec![scope.to_string()],
+            grant_types: vec![
+                "authorization_code".to_string(),
+                "refresh_token".to_string(),
+            ],
+            granted_permissions: vec![],
+        };
+        let copy = oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::update_app(&db, tenant.id, app.id, edit("openid")),
+        )
+        .await
+        .expect("display-only owner update needs no security timestamp");
+        assert_eq!(copy.name, "Edited copy");
+        let denied = oauth_apps::scope_runtime_copy_locale(
+            "en".to_string(),
+            OAuthAppService::update_app(&db, tenant.id, app.id, edit("profile")),
+        )
+        .await
+        .expect_err("owner policy edits need a corroborated timestamp");
+        assert!(matches!(denied, Error::Database(_)));
+        let retained = OAuthApps::find_by_id(app.id)
+            .one(&db)
+            .await
+            .expect("read app")
+            .expect("retain app");
+        assert_eq!(retained.scopes, copy.scopes);
+        assert_eq!(retained.updated_at, copy.updated_at);
+        let retained = OAuthTokens::find_by_id(token.id)
+            .one(&db)
+            .await
+            .expect("read token")
+            .expect("retain token");
+        assert!(retained.revoked_at.is_none());
+
+        let revoked = OAuthAppService::revoke_app(&db, tenant.id, app.id)
+            .await
+            .expect("explicit owner revocation does not need clock corroboration");
+        let retired = OAuthTokens::find_by_id(token.id)
+            .one(&db)
+            .await
+            .expect("read token")
+            .expect("retain retired token");
+        assert!(!revoked.is_active());
+        assert_eq!(revoked.revoked_at, retired.revoked_at);
+        assert!(retired.revoked_at.is_some());
     }
 
     #[tokio::test]
