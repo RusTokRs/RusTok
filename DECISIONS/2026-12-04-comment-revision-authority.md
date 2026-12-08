@@ -145,8 +145,11 @@ cutover.
 The existing Blog delivery ledger remains an exact-event receipt and
 per-post projection-generation witness. Historical delivery deltas and event
 IDs are not source-of-truth evidence. Reconcile persisted Blog counts from
-authoritative Comments state through a bounded/batch owner read before declaring
-the projection fully reconciled. The degraded snapshot decision is fail-closed:
+authoritative Comments state with the bounded, cursor-based
+`blog reconcile-comment-counts` operator command before declaring the
+projection fully reconciled. The command does not invent event receipt
+identities or advance the Comments delivery generation; it only repairs the
+Blog-owned absolute count and emits a targeted Search refresh when needed. The degraded snapshot decision is fail-closed:
 the existing cache writer/generation remains transition-only for post-cutover
 observation, and no cached items are returned during owner failure. Remove
 cache-specific machinery after reconciliation and external-consumer review,

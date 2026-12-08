@@ -356,10 +356,12 @@ absolute `comment_count` changes;
 identity. The bounded snapshot writer compares that revision before and after
 the live Comments read and skips the write if the projection changed.
 
-A one-time reconciliation of pre-existing persisted `comment_count` values from
-a bounded/batch authoritative Comments read remains a P0 prerequisite. The
-PostgreSQL concurrency, replay, retention and rollback harnesses are present but
-runtime execution evidence is still pending.
+Pre-existing persisted `comment_count` values are repaired by the bounded,
+tenant-scoped `blog reconcile-comment-counts` CLI command. The command uses the
+Comments owner port, a resumable post-ID cursor and the per-post projection
+revision fence; it does not create synthetic delivery receipts or mutate the
+post business revision. Run it for every tenant. PostgreSQL concurrency, replay,
+retention and rollback execution evidence remains pending.
 
 - public comment creation performs the public post/channel boundary twice: before
   the external Comments create and again after it; if publication, channel

@@ -508,7 +508,9 @@ The following limitations are tracked in the module backlog:
   reads the current approved/non-deleted total from CommentsThreadPort and writes
   an absolute count. ULIDs are exact-delivery identities only, and retention
   preserves the maximum per-post projection revision. Existing persisted counts
-  still require one-time reconciliation from authoritative Comments state.
+  are repaired by the bounded `blog reconcile-comment-counts` operator command;
+  running the command for every tenant and verifying the resulting counts
+  remains a deployment acceptance task.
   PostgreSQL execution evidence for the new concurrency/replay/retention behavior
   is also pending. A previous degraded snapshot fallback could expose stale comment
   bodies or moderation state during an owner outage. Blog now fails closed: degraded
