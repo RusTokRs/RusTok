@@ -21,6 +21,8 @@ channel visibility, deterministic published landing artifacts and page routes.
   rows per (page, locale), and restore journaled revisions under working-copy CAS.
 - Duplicate pages into new draft pages: current bodies and channel visibility are
   copied, titles/metadata are kept, and each locale gets a `-copy[-N]` slug suffix.
+  Long slugs are shortened on a Unicode character boundary to leave room for the suffix
+  within the 255-character limit. The source slug does not change.
 - Schedule reviewed publications: `page_publish_jobs` captures the exact reviewed
   publish command at scheduling time and a bounded sweep replays due commands
   through `publish_reviewed` as a system actor; claims take a reaper lease, so a

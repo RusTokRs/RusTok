@@ -25,9 +25,9 @@ use crate::services::rbac::{can_read_page_source, enforce_scope};
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
 
 use super::helpers::{
-    body_revision_timestamp, body_uses_builder_capability, build_page_metadata,
-    normalize_channel_slugs, normalize_locale, normalize_page_body_input, normalize_slug,
-    status_to_storage, validate_page_translations,
+    MAX_PAGE_SLUG_CHARS, body_revision_timestamp, body_uses_builder_capability,
+    build_page_metadata, normalize_channel_slugs, normalize_locale, normalize_page_body_input,
+    normalize_slug, status_to_storage, validate_page_translations,
 };
 use super::{PAGE_KIND, PageService, PreparedPageBody};
 
@@ -400,9 +400,9 @@ impl PageService {
     /// Copies one page into a new draft page.
     ///
     /// Translations keep their titles and metadata while slugs get a `-copy[-N]` suffix per
-    /// locale, channel visibility is copied as-is, and every current body is copied into the
-    /// new page with one `duplicate` body-revision journal row. Unpublished working copies of
-    /// a published source are not copied.
+    /// locale (shortening the base as needed). Channel visibility is copied as-is, and every
+    /// current body gets a `duplicate` journal row. Unpublished working copies of a published
+    /// source are not copied.
     #[instrument(skip(self, security))]
     pub async fn duplicate_page(
         &self,
@@ -563,11 +563,18 @@ impl PageService {
     ) -> PagesResult<String> {
         let base = normalize_slug(source_slug)?;
         for attempt in 1..=MAX_DUPLICATE_SLUG_ATTEMPTS {
-            let candidate = if attempt == 1 {
-                format!("{base}-copy")
+            let suffix = if attempt == 1 {
+                "-copy".to_string()
             } else {
-                format!("{base}-copy-{attempt}")
+                format!("-copy-{attempt}")
             };
+            // The limit counts Unicode characters; the ASCII suffix consumes one per byte.
+            // Dropping a trailing separator preserves the exact candidate through normalization.
+            let prefix_end = base
+                .char_indices()
+                .nth(MAX_PAGE_SLUG_CHARS - suffix.len())
+                .map_or(base.len(), |(index, _)| index);
+            let candidate = format!("{}{suffix}", base[..prefix_end].trim_end_matches('-'));
             match self
                 .ensure_slug_unique_in_tx(txn, tenant_id, locale, &candidate, None)
                 .await

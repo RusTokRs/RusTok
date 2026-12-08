@@ -1078,6 +1078,69 @@ async fn duplicate_copies_current_bodies_only_and_journals_each_copy() -> TestRe
 }
 
 #[tokio::test]
+async fn duplicate_reserves_suffix_space_in_a_maximum_length_unicode_slug() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let service = PageService::new(setup_db().await?, mock_transactional_event_bus());
+    let security = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let prefix = "界".repeat(249);
+    let source_slug = format!("{prefix}-слово");
+    assert_eq!(source_slug.chars().count(), 255);
+    let original = service
+        .create(
+            tenant_id,
+            security.clone(),
+            CreatePageInput {
+                translations: [("en", source_slug.as_str()), ("fr", "mot")]
+                    .map(|(locale, slug)| PageTranslationInput {
+                        locale: locale.to_string(),
+                        title: "Test page".to_string(),
+                        slug: Some(slug.to_string()),
+                        meta_title: None,
+                        meta_description: None,
+                    })
+                    .into(),
+                template: Some("default".to_string()),
+                body: None,
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+
+    let numbered_prefix = "界".repeat(248);
+    for (long, short) in [
+        (format!("{prefix}-copy"), "mot-copy"),
+        (format!("{numbered_prefix}-copy-2"), "mot-copy-2"),
+    ] {
+        let copy = service
+            .duplicate_page(tenant_id, security.clone(), original.id)
+            .await?;
+        let persisted = service.get(tenant_id, security.clone(), copy.id).await?;
+        for page in [copy, persisted] {
+            assert_eq!(page.translations.len(), 2);
+            for (locale, expected) in [("en", long.as_str()), ("fr", short)] {
+                assert_eq!(
+                    page.translations
+                        .iter()
+                        .find(|translation| translation.locale == locale)
+                        .and_then(|translation| translation.slug.as_deref()),
+                    Some(expected),
+                );
+            }
+        }
+    }
+
+    let source = service
+        .get_with_locale_fallback(tenant_id, security, original.id, "en", None)
+        .await?;
+    assert_eq!(
+        source.translation.and_then(|value| value.slug).as_deref(),
+        Some(source_slug.as_str())
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn history_retention_keeps_the_newest_window_per_locale() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;

@@ -75,6 +75,8 @@ pub(crate) fn normalize_locale(locale: &str) -> PagesResult<String> {
         .map_err(|_| PagesError::validation("Invalid locale"))
 }
 
+pub(super) const MAX_PAGE_SLUG_CHARS: usize = 255;
+
 pub(super) fn normalize_slug(value: &str) -> PagesResult<String> {
     let mut normalized = String::with_capacity(value.len());
     let mut previous_dash = false;
@@ -93,10 +95,10 @@ pub(super) fn normalize_slug(value: &str) -> PagesResult<String> {
             "Localized page slug cannot be empty after normalization",
         ));
     }
-    if normalized.chars().count() > 255 {
-        return Err(PagesError::validation(
-            "Localized page slug cannot exceed 255 characters",
-        ));
+    if normalized.chars().count() > MAX_PAGE_SLUG_CHARS {
+        return Err(PagesError::validation(format!(
+            "Localized page slug cannot exceed {MAX_PAGE_SLUG_CHARS} characters"
+        )));
     }
     Ok(normalized)
 }
