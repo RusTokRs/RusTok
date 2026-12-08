@@ -587,7 +587,7 @@ struct ConfirmEmailChangePayload {
 }
 
 pub async fn confirm_email_change(
-    token: Option<String>,
+    token: String,
     tenant: String,
     confirmation_token: String,
 ) -> Result<String, String> {
@@ -598,13 +598,15 @@ pub async fn confirm_email_change(
                 token: confirmation_token,
             },
         },
-        token,
+        Some(token),
         Some(tenant),
     )
     .await
     .map_err(|error| error.to_string())?;
 
-    if response.confirm_email_change.success {
+    if response.confirm_email_change.success
+        && !response.confirm_email_change.email.trim().is_empty()
+    {
         Ok(response.confirm_email_change.email)
     } else {
         Err("Email change confirmation was not accepted".to_string())

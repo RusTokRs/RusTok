@@ -218,12 +218,14 @@ profile-emailChangeHint = Подтвердите владение новым п�
 profile-newEmailLabel = Новый адрес электронной почты
 profile-currentPasswordLabel = Текущий пароль
 profile-emailChangeRequired = Укажите новый адрес электронной почты и текущий пароль.
-profile-emailChangeSent = Код подтверждения отправлен на новый адрес электронной почты.
+profile-emailChangeRequested = Запрошена отправка кода подтверждения. Проверьте новый почтовый ящик.
 profile-emailChangeTokenRequired = Введите код подтверждения из письма.
 profile-emailChangeTokenLabel = Код подтверждения
 profile-sendEmailChangeToken = Отправить код подтверждения
 profile-confirmEmailChange = Подтвердить новый адрес
 profile-emailChangeConfirmed = Адрес электронной почты обновлён. Остальные активные сеансы завершены.
+profile-emailChangeProfileUnconfirmed = Адрес электронной почты обновлён, но профиль не удалось обновить. Перезагрузите страницу и не используйте код повторно.
+profile-emailChangeUnconfirmed = Не удалось подтвердить смену адреса. Проверьте текущий адрес перед повторной попыткой.
 
 auth-verifyEmailLink = Подтвердить email
 acceptInvite-verifyEmail = Подтвердить email

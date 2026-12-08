@@ -218,12 +218,14 @@ profile-emailChangeHint = Confirm ownership of the new mailbox. Your current add
 profile-newEmailLabel = New email address
 profile-currentPasswordLabel = Current password
 profile-emailChangeRequired = Enter a new email address and your current password.
-profile-emailChangeSent = A confirmation token was sent to the new email address.
+profile-emailChangeRequested = Delivery of the confirmation token was requested. Check the new mailbox.
 profile-emailChangeTokenRequired = Enter the confirmation token from your email.
 profile-emailChangeTokenLabel = Confirmation token
 profile-sendEmailChangeToken = Send confirmation token
 profile-confirmEmailChange = Confirm new email
 profile-emailChangeConfirmed = Email address updated. Other active sessions were signed out.
+profile-emailChangeProfileUnconfirmed = Email address updated, but this profile could not be refreshed. Reload the page; do not reuse the token.
+profile-emailChangeUnconfirmed = Could not confirm the email change. Check the current email before trying again.
 
 auth-verifyEmailLink = Verify email
 acceptInvite-verifyEmail = Verify email

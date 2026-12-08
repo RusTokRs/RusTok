@@ -308,28 +308,63 @@ impl AuthContext {
         actor_id: &str,
         name: Option<String>,
     ) -> bool {
+        self.update_account_projection(expected_scope, actor_id, |user| user.name = name)
+    }
+
+    /// Re-read Auth's account after a confirmed mailbox change. Do not start a
+    /// cookie transition or transplant identity fields from a challenge receipt.
+    pub async fn reconcile_account_email(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+        confirmed_email: &str,
+    ) -> bool {
+        let Some((session, _, _)) = self.account_projection(expected_scope, actor_id) else {
+            return false;
+        };
+        if confirmed_email.trim().is_empty() || !storage::matches_request_tenant(&session.tenant) {
+            return false;
+        }
+        let Ok(Some(user)) = transport::fetch_current_user(session.token, session.tenant).await
+        else {
+            return false;
+        };
+        if !mailbox_observation_matches(&user, actor_id, confirmed_email) {
+            return false;
+        }
+        self.update_account_projection(expected_scope, actor_id, |current| {
+            current.email = user.email
+        })
+    }
+
+    fn account_projection(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+    ) -> Option<(AuthSession, AuthUser, browser_epoch::Epoch)> {
         if !expected_scope.is_ready() || self.client_scope_untracked() != expected_scope {
-            return false;
+            return None;
         }
-        let Some(session) = self.session.try_get_untracked().flatten() else {
+        let session = self.session.try_get_untracked().flatten()?;
+        let user = self.user.try_get_untracked().flatten()?;
+        let epoch = self.projection_epoch.try_get_untracked()?;
+        (!session.is_expired(now_unix_secs())
+            && !user.email_verification_required
+            && user.id == actor_id)
+            .then_some((session, user, epoch))
+    }
+
+    fn update_account_projection(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+        update: impl FnOnce(&mut AuthUser),
+    ) -> bool {
+        let Some((session, user, epoch)) = self.account_projection(expected_scope, actor_id) else {
             return false;
         };
-        let Some(user) = self.user.try_get_untracked().flatten() else {
-            return false;
-        };
-        let Some(epoch) = self.projection_epoch.try_get_untracked() else {
-            return false;
-        };
-        if session.is_expired(now_unix_secs())
-            || user.email_verification_required
-            || user.id != actor_id
-        {
-            return false;
-        }
-        let updated = AuthUser {
-            name,
-            ..user.clone()
-        };
+        let mut updated = user.clone();
+        update(&mut updated);
         if !storage::replace_projected_user(&session, &user, &updated, &epoch) {
             return false;
         }
@@ -828,6 +863,10 @@ impl AuthContext {
     }
 }
 
+fn mailbox_observation_matches(user: &AuthUser, actor_id: &str, confirmed_email: &str) -> bool {
+    !user.email_verification_required && user.id == actor_id && user.email == confirmed_email
+}
+
 /// A refresh may update role/permissions, but never silently replace the
 /// tenant, subject or session lineage already projected by this provider.
 fn refresh_matches_identity(
@@ -1004,6 +1043,32 @@ mod tests {
             email_verification_required: false,
             permissions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn mailbox_reconciliation_requires_the_current_actor_and_confirmed_address() {
+        let mut observed = user();
+        assert!(mailbox_observation_matches(
+            &observed,
+            &observed.id,
+            &observed.email
+        ));
+        assert!(!mailbox_observation_matches(
+            &observed,
+            "another-user",
+            &observed.email
+        ));
+        assert!(!mailbox_observation_matches(
+            &observed,
+            &observed.id,
+            "different@example.test"
+        ));
+        observed.email_verification_required = true;
+        assert!(!mailbox_observation_matches(
+            &observed,
+            &observed.id,
+            &observed.email
+        ));
     }
 
     #[test]

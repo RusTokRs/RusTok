@@ -1,5 +1,6 @@
 'use client';
 import {
+  DASHBOARD_PROFILE_QUERY,
   type DashboardProfile,
   useDashboardProfile
 } from '@/entities/user/dashboard-profile';
@@ -150,7 +151,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
   const handleRequestEmailChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEmail.trim() || !emailChangePassword) {
-      toast.error('Enter a new email address and your current password');
+      toast.error(t('emailChangeRequired'));
       return;
     }
     await submit('request-email', async () => {
@@ -167,14 +168,14 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       if (requestEmailChange?.success !== true)
         throw new Error('Unconfirmed email change request');
       setEmailChangePassword('');
-      toast.success('A confirmation token was sent to the new email address');
+      toast.success(t('emailChangeRequested'));
     });
   };
 
   const handleConfirmEmailChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailChangeToken.trim()) {
-      toast.error('Enter the confirmation token from your email');
+      toast.error(t('emailChangeTokenRequired'));
       return;
     }
     await submit('confirm-email', async () => {
@@ -185,18 +186,34 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
         input: { token: emailChangeToken.trim() }
       });
       if (!mounted.current) return;
-      if (confirmEmailChange?.success !== true || !confirmEmailChange.email) {
+      const email = confirmEmailChange?.email;
+      if (
+        confirmEmailChange?.success !== true ||
+        typeof email !== 'string' ||
+        !email.trim()
+      ) {
         throw new Error('Unconfirmed email change');
       }
       setEmailChangeToken('');
       setEmailChangePassword('');
-      if (user) accept({ ...user, email: confirmEmailChange.email });
-      toast.success(
-        'Email changed to ' +
-          confirmEmailChange.email +
-          '. Sign in again with the new address.'
-      );
-      await signOut();
+      setNewEmail('');
+
+      // Auth preserves the session that proved this change. Check the owner
+      // projection on that same session instead of fabricating a profile or
+      // signing out after the one-time token has already been consumed.
+      try {
+        const { me } = await request<undefined, { me: DashboardProfile | null }>(
+          DASHBOARD_PROFILE_QUERY
+        );
+        if (!mounted.current) return;
+        if (me?.email === email && accept(me)) {
+          toast.success(t('emailChangeConfirmed'));
+          return;
+        }
+      } catch {
+        if (!mounted.current) return;
+      }
+      toast.warning(t('emailChangeProfileUnconfirmed'));
     });
   };
 
@@ -280,16 +297,15 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Change Email</CardTitle>
+          <CardTitle>{t('emailChangeTitle')}</CardTitle>
           <CardDescription>
-            Confirm ownership of the new mailbox. Your current address remains
-            active until confirmation.
+            {t('emailChangeHint')}
           </CardDescription>
         </CardHeader>
         <CardContent className='space-y-5'>
           <form onSubmit={handleRequestEmailChange} className='space-y-4'>
             <div>
-              <Label htmlFor='new-email'>New Email Address</Label>
+              <Label htmlFor='new-email'>{t('newEmailLabel')}</Label>
               <Input
                 id='new-email'
                 type='email'
@@ -301,7 +317,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <div>
-              <Label htmlFor='email-change-password'>Current Password</Label>
+              <Label htmlFor='email-change-password'>{t('emailChangePasswordLabel')}</Label>
               <Input
                 id='email-change-password'
                 type='password'
@@ -314,8 +330,8 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
             </div>
             <Button type='submit' disabled={busy}>
               {operation === 'request-email'
-                ? 'Sending...'
-                : 'Send confirmation token'}
+                ? t('emailChangeSending')
+                : t('sendEmailChangeToken')}
             </Button>
           </form>
           <form
@@ -323,20 +339,20 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
             className='space-y-4 border-t pt-4'
           >
             <div>
-              <Label htmlFor='email-change-token'>Confirmation Token</Label>
+              <Label htmlFor='email-change-token'>{t('emailChangeTokenLabel')}</Label>
               <Input
                 id='email-change-token'
                 value={emailChangeToken}
                 onChange={(e) => setEmailChangeToken(e.target.value)}
-                placeholder='Paste the token from your email'
+                placeholder={t('emailChangeTokenRequired')}
                 autoComplete='one-time-code'
                 disabled={busy}
               />
             </div>
             <Button type='submit' disabled={busy}>
               {operation === 'confirm-email'
-                ? 'Confirming...'
-                : 'Confirm new email'}
+                ? t('emailChangeConfirming')
+                : t('confirmEmailChange')}
             </Button>
           </form>
         </CardContent>

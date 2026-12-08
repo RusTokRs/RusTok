@@ -154,6 +154,11 @@ and surface read errors. Runtime and browser verification remain required.
   accepting a late read from the previous observation. A replacement login starts a new
   observation; a missing name falls back to the email address, not the
   sign-in name. This is a per-tab projection, not a way to authorize requests.
+  Confirming a new email does not sign out the proving session. The form clears
+  the consumed token, reads `me` again through that same scoped gateway, and
+  publishes the verified profile only if its email matches the Auth receipt.
+  If that read cannot be confirmed, it reports the mailbox change separately
+  from the stale dashboard and directs the user to reload, not replay the token.
   Session revocation requires a confirmed receipt; if the result is unknown,
   refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a

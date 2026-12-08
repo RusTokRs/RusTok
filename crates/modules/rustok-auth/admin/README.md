@@ -51,6 +51,12 @@ shell audience. Route and transport authorization are unchanged.
   changes require a positive owner receipt before showing success. Native
   profile and password requests use the tenant-slug header, require HTTP 200,
   and do not follow backend redirects.
+- Email-change request and confirmation share a single pending operation and
+  scope-bound form. Admin confirmation requires the proving session and does
+  not sign it out. After the owner accepts the one-time token, the page clears
+  the draft and checks the updated mailbox through that same session before
+  reconciling the display. If the read fails, it reports a confirmed mailbox
+  change but directs the user to reload rather than reuse the token.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The security page distinguishes a newly revoked session, a session that already ended,
   and an unconfirmed outcome. Confirmed single-session actions refresh the list; failures

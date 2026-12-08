@@ -30,7 +30,7 @@ type DashboardProfileContext = {
 };
 
 const ProfileContext = createContext<DashboardProfileContext | null>(null);
-const QUERY = 'query AdminProfile { me { id email name role } }';
+export const DASHBOARD_PROFILE_QUERY = 'query AdminProfile { me { id email name role } }';
 
 function observedProfile(
   value: unknown,
@@ -93,7 +93,7 @@ function ScopedDashboardProfile({
     const started = ++revision.current;
     let active = true;
     void graphqlRequest<undefined, { me: unknown }>(
-      QUERY,
+      DASHBOARD_PROFILE_QUERY,
       undefined,
       undefined,
       scope.tenantSlug,

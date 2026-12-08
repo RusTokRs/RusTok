@@ -1538,6 +1538,30 @@ export type AppMessageKey =
   | 'profile.avatarLabel'
   | 'profile-badge'
   | 'profile.badge'
+  | 'profile-confirmEmailChange'
+  | 'profile.confirmEmailChange'
+  | 'profile-emailChangeConfirmed'
+  | 'profile.emailChangeConfirmed'
+  | 'profile-emailChangeConfirming'
+  | 'profile.emailChangeConfirming'
+  | 'profile-emailChangeHint'
+  | 'profile.emailChangeHint'
+  | 'profile-emailChangePasswordLabel'
+  | 'profile.emailChangePasswordLabel'
+  | 'profile-emailChangeProfileUnconfirmed'
+  | 'profile.emailChangeProfileUnconfirmed'
+  | 'profile-emailChangeRequested'
+  | 'profile.emailChangeRequested'
+  | 'profile-emailChangeRequired'
+  | 'profile.emailChangeRequired'
+  | 'profile-emailChangeSending'
+  | 'profile.emailChangeSending'
+  | 'profile-emailChangeTitle'
+  | 'profile.emailChangeTitle'
+  | 'profile-emailChangeTokenLabel'
+  | 'profile.emailChangeTokenLabel'
+  | 'profile-emailChangeTokenRequired'
+  | 'profile.emailChangeTokenRequired'
   | 'profile-emailLabel'
   | 'profile.emailLabel'
   | 'profile-loadError'
@@ -1552,6 +1576,8 @@ export type AppMessageKey =
   | 'profile.localeRu'
   | 'profile-nameLabel'
   | 'profile.nameLabel'
+  | 'profile-newEmailLabel'
+  | 'profile.newEmailLabel'
   | 'profile-notificationsHint'
   | 'profile.notificationsHint'
   | 'profile-notificationsStatus'
@@ -1574,6 +1600,8 @@ export type AppMessageKey =
   | 'profile.sectionSubtitle'
   | 'profile-sectionTitle'
   | 'profile.sectionTitle'
+  | 'profile-sendEmailChangeToken'
+  | 'profile.sendEmailChangeToken'
   | 'profile-sessionAlreadyEnded'
   | 'profile.sessionAlreadyEnded'
   | 'profile-sessionChanged'
@@ -4298,6 +4326,30 @@ export interface AppMessageArgs {
   'profile.avatarLabel'?: Record<string, never>;
   'profile-badge'?: Record<string, never>;
   'profile.badge'?: Record<string, never>;
+  'profile-confirmEmailChange'?: Record<string, never>;
+  'profile.confirmEmailChange'?: Record<string, never>;
+  'profile-emailChangeConfirmed'?: Record<string, never>;
+  'profile.emailChangeConfirmed'?: Record<string, never>;
+  'profile-emailChangeConfirming'?: Record<string, never>;
+  'profile.emailChangeConfirming'?: Record<string, never>;
+  'profile-emailChangeHint'?: Record<string, never>;
+  'profile.emailChangeHint'?: Record<string, never>;
+  'profile-emailChangePasswordLabel'?: Record<string, never>;
+  'profile.emailChangePasswordLabel'?: Record<string, never>;
+  'profile-emailChangeProfileUnconfirmed'?: Record<string, never>;
+  'profile.emailChangeProfileUnconfirmed'?: Record<string, never>;
+  'profile-emailChangeRequested'?: Record<string, never>;
+  'profile.emailChangeRequested'?: Record<string, never>;
+  'profile-emailChangeRequired'?: Record<string, never>;
+  'profile.emailChangeRequired'?: Record<string, never>;
+  'profile-emailChangeSending'?: Record<string, never>;
+  'profile.emailChangeSending'?: Record<string, never>;
+  'profile-emailChangeTitle'?: Record<string, never>;
+  'profile.emailChangeTitle'?: Record<string, never>;
+  'profile-emailChangeTokenLabel'?: Record<string, never>;
+  'profile.emailChangeTokenLabel'?: Record<string, never>;
+  'profile-emailChangeTokenRequired'?: Record<string, never>;
+  'profile.emailChangeTokenRequired'?: Record<string, never>;
   'profile-emailLabel'?: Record<string, never>;
   'profile.emailLabel'?: Record<string, never>;
   'profile-loadError'?: Record<string, never>;
@@ -4312,6 +4364,8 @@ export interface AppMessageArgs {
   'profile.localeRu'?: Record<string, never>;
   'profile-nameLabel'?: Record<string, never>;
   'profile.nameLabel'?: Record<string, never>;
+  'profile-newEmailLabel'?: Record<string, never>;
+  'profile.newEmailLabel'?: Record<string, never>;
   'profile-notificationsHint'?: Record<string, never>;
   'profile.notificationsHint'?: Record<string, never>;
   'profile-notificationsStatus'?: Record<string, never>;
@@ -4334,6 +4388,8 @@ export interface AppMessageArgs {
   'profile.sectionSubtitle'?: Record<string, never>;
   'profile-sectionTitle'?: Record<string, never>;
   'profile.sectionTitle'?: Record<string, never>;
+  'profile-sendEmailChangeToken'?: Record<string, never>;
+  'profile.sendEmailChangeToken'?: Record<string, never>;
   'profile-sessionAlreadyEnded'?: Record<string, never>;
   'profile.sessionAlreadyEnded'?: Record<string, never>;
   'profile-sessionChanged'?: Record<string, never>;
@@ -7059,6 +7115,30 @@ export interface AppMessages {
   'profile.avatarLabel': Record<string, never>;
   'profile-badge': Record<string, never>;
   'profile.badge': Record<string, never>;
+  'profile-confirmEmailChange': Record<string, never>;
+  'profile.confirmEmailChange': Record<string, never>;
+  'profile-emailChangeConfirmed': Record<string, never>;
+  'profile.emailChangeConfirmed': Record<string, never>;
+  'profile-emailChangeConfirming': Record<string, never>;
+  'profile.emailChangeConfirming': Record<string, never>;
+  'profile-emailChangeHint': Record<string, never>;
+  'profile.emailChangeHint': Record<string, never>;
+  'profile-emailChangePasswordLabel': Record<string, never>;
+  'profile.emailChangePasswordLabel': Record<string, never>;
+  'profile-emailChangeProfileUnconfirmed': Record<string, never>;
+  'profile.emailChangeProfileUnconfirmed': Record<string, never>;
+  'profile-emailChangeRequested': Record<string, never>;
+  'profile.emailChangeRequested': Record<string, never>;
+  'profile-emailChangeRequired': Record<string, never>;
+  'profile.emailChangeRequired': Record<string, never>;
+  'profile-emailChangeSending': Record<string, never>;
+  'profile.emailChangeSending': Record<string, never>;
+  'profile-emailChangeTitle': Record<string, never>;
+  'profile.emailChangeTitle': Record<string, never>;
+  'profile-emailChangeTokenLabel': Record<string, never>;
+  'profile.emailChangeTokenLabel': Record<string, never>;
+  'profile-emailChangeTokenRequired': Record<string, never>;
+  'profile.emailChangeTokenRequired': Record<string, never>;
   'profile-emailLabel': Record<string, never>;
   'profile.emailLabel': Record<string, never>;
   'profile-loadError': Record<string, never>;
@@ -7073,6 +7153,8 @@ export interface AppMessages {
   'profile.localeRu': Record<string, never>;
   'profile-nameLabel': Record<string, never>;
   'profile.nameLabel': Record<string, never>;
+  'profile-newEmailLabel': Record<string, never>;
+  'profile.newEmailLabel': Record<string, never>;
   'profile-notificationsHint': Record<string, never>;
   'profile.notificationsHint': Record<string, never>;
   'profile-notificationsStatus': Record<string, never>;
@@ -7095,6 +7177,8 @@ export interface AppMessages {
   'profile.sectionSubtitle': Record<string, never>;
   'profile-sectionTitle': Record<string, never>;
   'profile.sectionTitle': Record<string, never>;
+  'profile-sendEmailChangeToken': Record<string, never>;
+  'profile.sendEmailChangeToken': Record<string, never>;
   'profile-sessionAlreadyEnded': Record<string, never>;
   'profile.sessionAlreadyEnded': Record<string, never>;
   'profile-sessionChanged': Record<string, never>;

@@ -1,8 +1,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::model::ClientAuthScope;
-use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_auth_ui::ui::leptos::storage::matches_request_tenant;
+use rustok_auth_ui::ui::leptos::{AuthContext, use_auth};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Input as DesignInput, Label};
@@ -28,15 +28,6 @@ where
 
     let auth = use_auth();
     let current_user = auth.user();
-    let token = use_token();
-    let tenant = use_tenant();
-
-    let initial_email = current_user
-        .get_untracked()
-        .map(|user| user.email)
-        .unwrap_or_default();
-    let (email, set_email) = signal(initial_email);
-
     // Keep an explicit blank draft distinct from no edit, and never carry a draft
     // or a success notice into another provider generation.
     let scope = Signal::derive({
@@ -71,12 +62,6 @@ where
         move || name_busy.get() || !auth.is_authenticated()
     });
 
-    let (new_email, set_new_email) = signal(String::new());
-    let (email_change_password, set_email_change_password) = signal(String::new());
-    let (email_change_token, set_email_change_token) = signal(String::new());
-    let (email_change_error, set_email_change_error) = signal(Option::<String>::None);
-    let (email_change_success, set_email_change_success) = signal(Option::<String>::None);
-    let (email_change_busy, set_email_change_busy) = signal(false);
     let on_save = Callback::new(move |_| {
         if name_busy.try_get_untracked() != Some(false) {
             return;
@@ -142,94 +127,6 @@ where
         });
     });
 
-    let on_request_email_change = Callback::new(move |_| {
-        let (Some(token_value), Some(tenant_value)) = (token.get(), tenant.get()) else {
-            set_email_change_error.set(Some(t_local(
-                "errors.auth.unauthorized",
-                "You are not authorized to perform this action.",
-            )));
-            return;
-        };
-        let Some(request) =
-            prepare_email_change_request(new_email.get(), email_change_password.get())
-        else {
-            set_email_change_error.set(Some(t_local(
-                "profile.emailChangeRequired",
-                "Enter a new email address and your current password.",
-            )));
-            return;
-        };
-
-        set_email_change_busy.set(true);
-        set_email_change_error.set(None);
-        set_email_change_success.set(None);
-        spawn_local(async move {
-            let result = request_email_change(
-                token_value,
-                tenant_value,
-                request.email,
-                request.current_password,
-            )
-            .await;
-            match result {
-                Ok(()) => {
-                    set_email_change_password.set(String::new());
-                    set_email_change_success.set(Some(t_local(
-                        "profile.emailChangeSent",
-                        "A confirmation token was sent to the new email address.",
-                    )));
-                }
-                Err(error) => {
-                    let message = locale_stored.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &error)
-                    });
-                    set_email_change_error.set(Some(message));
-                }
-            }
-            set_email_change_busy.set(false);
-        });
-    });
-
-    let on_confirm_email_change = Callback::new(move |_| {
-        let token_value = token.get();
-        let (Some(tenant_value), Some(confirmation_token)) = (
-            tenant.get(),
-            prepare_email_change_confirmation(email_change_token.get()),
-        ) else {
-            set_email_change_error.set(Some(t_local(
-                "profile.emailChangeTokenRequired",
-                "Enter the confirmation token from your email.",
-            )));
-            return;
-        };
-
-        set_email_change_busy.set(true);
-        set_email_change_error.set(None);
-        set_email_change_success.set(None);
-        spawn_local(async move {
-            let result = confirm_email_change(token_value, tenant_value, confirmation_token).await;
-            match result {
-                Ok(confirmed_email) => {
-                    set_email.set(confirmed_email);
-                    set_new_email.set(String::new());
-                    set_email_change_token.set(String::new());
-                    set_email_change_password.set(String::new());
-                    set_email_change_success.set(Some(t_local(
-                        "profile.emailChangeConfirmed",
-                        "Email address updated. Other active sessions were signed out.",
-                    )));
-                }
-                Err(error) => {
-                    let message = locale_stored.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &error)
-                    });
-                    set_email_change_error.set(Some(message));
-                }
-            }
-            set_email_change_busy.set(false);
-        });
-    });
-
     view! {
         <section class="flex flex-1 flex-col p-4 md:px-6">
             <PageHeader
@@ -271,59 +168,19 @@ where
                             {t_local("profile.emailLabel", "Email")}
                         </label>
                         <p class="rounded-xl border border-input bg-muted px-4 py-3 text-sm text-muted-foreground">
-                            {move || email.get()}
+                            {move || scope.get().is_ready().then(|| current_user.get()).flatten().map(|user| user.email).unwrap_or_default()}
                         </p>
                     </div>
-                    <div class="grid gap-3 rounded-xl border border-border p-4">
-                        <h4 class="text-sm font-semibold text-card-foreground">
-                            {t_local("profile.emailChangeTitle", "Change email address")}
-                        </h4>
-                        <p class="text-sm text-muted-foreground">
-                            {t_local("profile.emailChangeHint", "Confirm ownership of the new mailbox. Your current address remains active until confirmation.")}
-                        </p>
-                        <Input
-                            value=new_email
-                            set_value=set_new_email
-                            placeholder="name@example.com"
-                            type_="email"
-                            label=t_local("profile.newEmailLabel", "New email address")
-                        />
-                        <Input
-                            value=email_change_password
-                            set_value=set_email_change_password
-                            placeholder="********"
-                            type_="password"
-                            label=t_local("profile.currentPasswordLabel", "Current password")
-                        />
-                        <Button
-                            on_click=on_request_email_change
-                            disabled=Signal::derive(move || email_change_busy.get())
-                        >
-                            {t_local("profile.sendEmailChangeToken", "Send confirmation token")}
-                        </Button>
-                        <Input
-                            value=email_change_token
-                            set_value=set_email_change_token
-                            placeholder="64-character token"
-                            label=t_local("profile.emailChangeTokenLabel", "Confirmation token")
-                        />
-                        <Button
-                            on_click=on_confirm_email_change
-                            disabled=Signal::derive(move || email_change_busy.get())
-                        >
-                            {t_local("profile.confirmEmailChange", "Confirm new email")}
-                        </Button>
-                        <Show when=move || email_change_error.get().is_some()>
-                            <p class="text-sm text-destructive">
-                                {move || email_change_error.get().unwrap_or_default()}
-                            </p>
-                        </Show>
-                        <Show when=move || email_change_success.get().is_some()>
-                            <p class="text-sm text-emerald-700 dark:text-emerald-400">
-                                {move || email_change_success.get().unwrap_or_default()}
-                            </p>
-                        </Show>
-                    </div>
+                    <For
+                        each=move || {
+                            let active = scope.get();
+                            active.is_ready().then_some(active).into_iter()
+                        }
+                        key=|active| active.generation
+                        children=move |active| view! {
+                            <EmailChangeForm active locale_stored />
+                        }
+                    />
                     <Show when=move || form_state.get().form_error.is_some()>
                         <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
@@ -352,5 +209,195 @@ where
                 </div>
             </div>
         </section>
+    }
+}
+
+fn email_change_credentials(
+    auth: &AuthContext,
+    active: ClientAuthScope,
+) -> Option<(String, String, String)> {
+    if !active.is_ready()
+        || auth.client_scope_untracked() != active
+        || untrack(|| auth.is_token_expired())
+    {
+        return None;
+    }
+    let (token, tenant) = untrack(|| (auth.get_token(), auth.get_tenant()));
+    let tenant = tenant.filter(|tenant| matches_request_tenant(tenant))?;
+    let user = auth.user().try_get_untracked().flatten()?;
+    Some((token?, tenant, user.id))
+}
+
+#[component]
+fn EmailChangeForm(
+    active: ClientAuthScope,
+    locale_stored: StoredValue<Option<String>>,
+) -> impl IntoView {
+    let t_local = move |key: &str, fallback: &str| {
+        locale_stored.with_value(|l| t(l.as_deref(), key, fallback))
+    };
+    let auth = use_auth();
+    let (new_email, set_new_email) = signal(String::new());
+    let (password, set_password) = signal(String::new());
+    let (confirmation, set_confirmation) = signal(String::new());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+    let notice = RwSignal::new(None::<String>);
+    let disabled = Signal::derive({
+        let auth = auth.clone();
+        move || busy.get() || !auth.is_authenticated()
+    });
+
+    let request_auth = auth.clone();
+    let on_request = Callback::new(move |_| {
+        if busy.try_get_untracked() != Some(false) {
+            return;
+        }
+        notice.set(None);
+        let Some(input) =
+            prepare_email_change_request(new_email.get_untracked(), password.get_untracked())
+        else {
+            error.set(Some(t_local(
+                "profile.emailChangeRequired",
+                "Enter a new email address and your current password.",
+            )));
+            return;
+        };
+        busy.set(true);
+        error.set(None);
+        let auth = request_auth.clone();
+        spawn_local(async move {
+            if busy.try_get_untracked().is_none() {
+                return;
+            }
+            let Some((token, tenant, _)) = email_change_credentials(&auth, active) else {
+                let _ = busy.try_update(|pending| *pending = false);
+                return;
+            };
+            let result =
+                request_email_change(token, tenant, input.email, input.current_password).await;
+            if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                return;
+            }
+            match result {
+                Ok(()) => {
+                    set_password.set(String::new());
+                    notice.set(Some(t_local(
+                        "profile.emailChangeRequested",
+                        "Delivery of the confirmation token was requested. Check the new mailbox.",
+                    )));
+                }
+                Err(failure) => error.set(Some(locale_stored.with_value(|locale| {
+                    auth_transport_error_message(locale.as_deref(), &failure)
+                }))),
+            }
+            busy.set(false);
+        });
+    });
+
+    let on_confirm = Callback::new(move |_| {
+        if busy.try_get_untracked() != Some(false) {
+            return;
+        }
+        notice.set(None);
+        let Some(proof) = prepare_email_change_confirmation(confirmation.get_untracked()) else {
+            error.set(Some(t_local(
+                "profile.emailChangeTokenRequired",
+                "Enter the confirmation token from your email.",
+            )));
+            return;
+        };
+        busy.set(true);
+        error.set(None);
+        let auth = auth.clone();
+        spawn_local(async move {
+            if busy.try_get_untracked().is_none() {
+                return;
+            }
+            let Some((token, tenant, actor)) = email_change_credentials(&auth, active) else {
+                let _ = busy.try_update(|pending| *pending = false);
+                return;
+            };
+            let result = confirm_email_change(token, tenant, proof).await;
+            if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                return;
+            }
+            match result {
+                Ok(confirmed_email) => {
+                    set_confirmation.set(String::new());
+                    set_password.set(String::new());
+                    set_new_email.set(String::new());
+                    let reconciled = auth.reconcile_account_email(active, &actor, &confirmed_email).await;
+                    if busy.try_get_untracked().is_none() || auth.client_scope_untracked() != active {
+                        return;
+                    }
+                    if reconciled {
+                        notice.set(Some(t_local(
+                            "profile.emailChangeConfirmed",
+                            "Email address updated. Other active sessions were signed out.",
+                        )));
+                    } else {
+                        error.set(Some(t_local(
+                            "profile.emailChangeProfileUnconfirmed",
+                            "Email address updated, but this profile could not be refreshed. Reload the page; do not reuse the token.",
+                        )));
+                    }
+                }
+                Err(_) => error.set(Some(t_local(
+                    "profile.emailChangeUnconfirmed",
+                    "Could not confirm the email change. Check the current email before trying again.",
+                ))),
+            }
+            busy.set(false);
+        });
+    });
+
+    view! {
+        <div class="grid gap-3 rounded-xl border border-border p-4">
+            <h4 class="text-sm font-semibold text-card-foreground">
+                {t_local("profile.emailChangeTitle", "Change email address")}
+            </h4>
+            <p class="text-sm text-muted-foreground">
+                {t_local("profile.emailChangeHint", "Confirm ownership of the new mailbox. Your current address remains active until confirmation.")}
+            </p>
+            <fieldset disabled=move || disabled.get() class="grid gap-3">
+                <Input
+                    value=new_email
+                    set_value=set_new_email
+                    placeholder="name@example.com"
+                    type_="email"
+                    label=t_local("profile.newEmailLabel", "New email address")
+                />
+                <Input
+                    value=password
+                    set_value=set_password
+                    placeholder="********"
+                    type_="password"
+                    label=t_local("profile.currentPasswordLabel", "Current password")
+                />
+                <Button on_click=on_request disabled=disabled>
+                    {t_local("profile.sendEmailChangeToken", "Send confirmation token")}
+                </Button>
+                <Input
+                    value=confirmation
+                    set_value=set_confirmation
+                    placeholder="64-character token"
+                    label=t_local("profile.emailChangeTokenLabel", "Confirmation token")
+                />
+                <Button on_click=on_confirm disabled=disabled>
+                    {t_local("profile.confirmEmailChange", "Confirm new email")}
+                </Button>
+            </fieldset>
+            <Show when=move || error.get().is_some()>
+                <p role="alert" class="text-sm text-destructive">
+                    {move || error.get().unwrap_or_default()}
+                </p>
+            </Show>
+            <Show when=move || notice.get().is_some()>
+                <p role="status" class="text-sm text-emerald-700 dark:text-emerald-400">
+                    {move || notice.get().unwrap_or_default()}
+                </p>
+            </Show>
+        </div>
     }
 }
