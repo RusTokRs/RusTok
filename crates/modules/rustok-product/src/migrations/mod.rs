@@ -75,6 +75,7 @@ mod m20261126_000048_bump_product_revision_for_variant_membership;
 mod m20261126_000049_fix_variant_combination_identity_revision_updates;
 mod m20261202_000050_enforce_product_channel_visibility;
 mod m20261203_000051_create_product_index_refresh_causes;
+mod m20261208_000052_order_product_translation_change_commits;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -160,11 +161,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261126_000049_fix_variant_combination_identity_revision_updates::Migration),
         Box::new(m20261202_000050_enforce_product_channel_visibility::Migration),
         Box::new(m20261203_000051_create_product_index_refresh_causes::Migration),
+        Box::new(m20261208_000052_order_product_translation_change_commits::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261208_000052_order_product_translation_change_commits",
+            vec!["m20260907_000022_add_product_translation_change_journal"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261203_000051_create_product_index_refresh_causes",
             vec!["m20261116_000043_order_product_index_refresh_ledger_commits"],

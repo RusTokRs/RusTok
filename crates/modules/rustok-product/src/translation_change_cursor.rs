@@ -1,8 +1,8 @@
 use rustok_api::PortError;
 use rustok_translation_targets::OpaqueCursor;
 
-/// Encode the single current, unversioned continuation format shared by Product translation
-/// resources. The cursor is opaque to consumers and is parsed only by its owning target.
+/// Encode a high-water/continuation pair for a Product translation journal.
+/// A target with a versioned outer cursor wraps this pair after encoding.
 pub(crate) fn encode(
     through: u64,
     after: u64,
@@ -17,8 +17,8 @@ pub(crate) fn encode(
         .map_err(|error| PortError::invariant_violation(error_code, error.to_string()))
 }
 
-/// Decode a canonical positive-decimal high-water/continuation pair. Legacy version-prefixed,
-/// non-canonical, overflowing and trailing-field forms are deliberately rejected.
+/// Decode a canonical positive-decimal high-water/continuation pair.
+/// A target with a versioned outer cursor strips its own prefix before calling this parser.
 pub(crate) fn decode(
     cursor: &OpaqueCursor,
     error_code: &'static str,

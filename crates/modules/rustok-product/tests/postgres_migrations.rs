@@ -1,6 +1,10 @@
+use std::{sync::Arc, time::Duration};
+
 use rust_decimal::Decimal;
+use rustok_api::{PortActor, PortContext};
 use rustok_product::{
-    entities::product, index_channel_visibility::decode_product_visibility,
+    CatalogService, ProductTranslationTargetProvider, entities::product,
+    index_channel_visibility::decode_product_visibility,
     services::catalog::helpers::product_channel_visibility_condition,
 };
 use rustok_test_utils::{
@@ -8,8 +12,12 @@ use rustok_test_utils::{
     assert_postgres_column_missing as assert_column_missing,
     assert_postgres_table_missing as assert_table_missing,
 };
+use rustok_translation_targets::{
+    OpaqueCursor, TranslationTargetChangesRequest, TranslationTargetProvider,
+};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 use serde_json::{Value, json};
@@ -25,6 +33,89 @@ async fn target_schema_supports_lifecycle_and_removes_transitional_columns() {
     if let Err(error) = run_target_schema_checks().await {
         panic!("Product target-schema PostgreSQL checks failed: {error}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn product_translation_cursor_reads_late_commits_and_replays_legacy_checkpoints() {
+    with_product_postgres_database("rustok_product_translation_order", |db| async move {
+        let tenant_id = Uuid::new_v4();
+        let event_a = Uuid::new_v4();
+        let event_b = Uuid::new_v4();
+        let journal_insert = |event_id: Uuid, revision: &str| {
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO product_translation_change_journal
+                 (root_event_id, tenant_id, product_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, 'active')",
+                [
+                    event_id.into(),
+                    tenant_id.into(),
+                    Uuid::new_v4().into(),
+                    revision.to_string().into(),
+                ],
+            )
+        };
+        let slow = db.begin().await?;
+        slow.execute_raw(journal_insert(event_a, "late-commit"))
+            .await?;
+        let fast = db.begin().await?;
+        fast.execute_raw(journal_insert(event_b, "early-commit"))
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+        let provider = ProductTranslationTargetProvider::new(Arc::new(CatalogService::new(
+            db.clone(),
+            rustok_test_utils::mock_transactional_event_bus(),
+        )));
+        let context = || {
+            PortContext::new(
+                tenant_id.to_string(),
+                PortActor::system(),
+                "en",
+                "product-translation-commit-order",
+            )
+            .with_deadline(Duration::from_secs(5))
+        };
+        let first = provider
+            .read_changes(
+                context(),
+                TranslationTargetChangesRequest { after: None, limit: 1 },
+            )
+            .await?;
+        assert_eq!(first.changes.len(), 1);
+        assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
+        assert!(first.next_cursor.is_some());
+        slow.commit().await?;
+        let second = provider
+            .read_changes(
+                context(),
+                TranslationTargetChangesRequest { after: first.next_cursor, limit: 1 },
+            )
+            .await?;
+        assert_eq!(second.changes.len(), 1);
+        assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
+
+        let legacy = provider
+            .read_changes(
+                context(),
+                TranslationTargetChangesRequest {
+                    after: Some(OpaqueCursor::new("999:999")?),
+                    limit: 10,
+                },
+            )
+            .await?;
+        let replayed: Vec<_> = legacy
+            .changes
+            .iter()
+            .map(|change| change.resource_revision.as_str())
+            .collect();
+        assert_eq!(replayed, ["early-commit", "late-commit"]);
+        assert_eq!(legacy.next_cursor, second.next_cursor);
+        Ok(())
+    })
+    .await
+    .expect("Product translation cursor must follow commit order");
 }
 
 #[tokio::test]

@@ -13,6 +13,20 @@
   shared table; rollback removes donor triggers even if the singleton table is absent;
 - `ProductModule`, `CatalogService`, module-owned admin UI package `rustok-product/admin` and module-owned storefront UI package `rustok-product/storefront`.
 
+## Product translation journal
+
+The `product/product` Translation provider exposes a tenant-scoped commit
+position, not the identity sequence allocated at insert time. PostgreSQL
+assigns positions in the committing transaction; progress and bounded change
+pages read the same positions. A valid old checkpoint restarts the retained
+journal so rows formerly hidden by out-of-order commits can be observed.
+
+Apply `m20261208_000052_order_product_translation_change_commits` before
+starting the new reader. Drain older inventory readers before persisting
+`product-2:` checkpoints; they cannot parse the new form. This cutover covers
+the primary Product translation target, not Variant, Image, or other targets
+with separate journals.
+
 ## Scope
 
 - `rustok-product` owns module-owned admin/storefront UI packages, native `#[server]` internal paths and product-owned GraphQL contract types; the umbrella `rustok-commerce` remains the ecommerce composition layer, but does not mask the product owner boundary.

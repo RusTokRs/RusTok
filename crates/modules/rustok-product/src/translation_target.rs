@@ -606,22 +606,43 @@ fn translation_change_lifecycle(
     }
 }
 
+const PRODUCT_COMMIT_CURSOR_PREFIX: &str = "product-2:";
+
 fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
-    crate::translation_change_cursor::encode(
+    let positions = crate::translation_change_cursor::encode(
         through,
         after,
         "product.translation_change_cursor_invalid",
         "Product translation change cursor bounds are invalid",
-    )
+    )?;
+    OpaqueCursor::new(format!("{PRODUCT_COMMIT_CURSOR_PREFIX}{}", positions.as_str()))
+        .map_err(|error| {
+            PortError::invariant_violation(
+                "product.translation_change_cursor_invalid",
+                error.to_string(),
+            )
+        })
 }
 
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
-    crate::translation_change_cursor::decode(
-        cursor,
+    let invalid = || {
+        PortError::validation(
+            "product.translation_change_cursor_invalid",
+            "Product translation change cursor is invalid",
+        )
+    };
+    let versioned = cursor.as_str().strip_prefix(PRODUCT_COMMIT_CURSOR_PREFIX);
+    let bounds = OpaqueCursor::new(versioned.unwrap_or_else(|| cursor.as_str()))
+        .map_err(|_| invalid())?;
+    let parsed = crate::translation_change_cursor::decode(
+        &bounds,
         "product.translation_change_cursor_invalid",
         "Product translation change cursor is invalid",
         "Product translation change cursor bounds are invalid",
-    )
+    )?;
+    // The old identity sequence could skip late commits. A valid legacy
+    // checkpoint must replay the retained journal rather than resume there.
+    Ok(if versioned.is_some() { parsed } else { (0, 0) })
 }
 
 fn translation_fields(
@@ -926,6 +947,12 @@ mod tests {
         );
         let tail = change_cursor(9, 9).expect("tail cursor");
         assert_eq!(parse_change_cursor(&tail).expect("tail parse"), (9, 9));
+    }
+
+    #[test]
+    fn legacy_change_cursor_restarts_instead_of_skipping_history() {
+        let legacy = OpaqueCursor::new("120:100").expect("legacy cursor");
+        assert_eq!(parse_change_cursor(&legacy).expect("legacy cursor"), (0, 0));
     }
 
     #[test]
