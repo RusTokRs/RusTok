@@ -1747,12 +1747,26 @@ and translating content are distinct operations.
    same enabled languages in admin and storefront content selectors. Modules
    declare translatable resources and supply messages; no module can require
    its own language activation. An enabled language without copy is
-   supported but untranslated, not a failed installation.
-2. **Make exact content discoverable.** After a language is enabled, surface
-   it for Product, Taxonomy and other registered owners without creating
-   placeholder rows or copying fallback text into the new locale. The
-   Translation workspace can separately choose which enabled languages are
-   required. Preserve existing translations on disable; check eligibility
+   supported but untranslated, not a failed installation. The initial test
+   configuration enables English (`en`) and Russian (`ru`), with English
+   as the default. The operator can make any enabled language the single
+   site default from this same screen, including Russian or a newly added
+   language. Use the existing revisioned Tenant policy. A default change
+   updates selection, not the language labels or bytes of stored content.
+2. **Fill missing fields from the site default only.** Keep exact values
+   in the requested language wherever they exist. At field granularity,
+   show the exact value in the current site default only when the requested
+   value is missing. In the editor, distinguish inherited values from stored
+   translations. If both values are missing, preserve the owner's missing
+   value behavior; do not select a third language. Do not copy inherited
+   values into translation rows, count them as translated, or export them
+   as exact translations. No separate fallback-language setting is exposed.
+   This target differs from the current shared content selector, which can
+   descend through additional fallback candidates. Reconcile the owning
+   i18n contract, existing fallback configuration and shared consumers
+   before cutover, rather than adding a second selector per module.
+   The Translation workspace can separately choose which enabled languages
+   are required. Preserve existing translations on disable; check eligibility
    again before starting or applying work intended for a disabled locale.
 3. **Publish two distinct file types.** For interface text, use versioned
    Fluent (`.ftl`) bundles distributed through the shared catalog delivery
@@ -1767,13 +1781,18 @@ and translating content are distinct operations.
    writes do not modify build assets or the app filesystem. Artifact
    publication should be replay-safe and must expose retryable failures
    separately from successfully saving the owner translation.
-4. **Verify the operator flow across clients.** Add `fr` once; verify the
-   same enabled list in both admin clients and both storefronts, with
-   tenant-bound isolation and correct fallback for missing strings. Save
-   French product and category content; verify exact French rendering,
-   unchanged source content, and authorized download of the resulting
-   content artifact. Verify partial Fluent catalogs, switch-off and re-enable
-   without data loss, duplicate saves, and artifact failure/retry.
+4. **Verify the operator flow across clients.** Start with `en` and `ru`
+   enabled and exercise both. Add `fr` once; verify the same enabled list
+   in both admin clients and both storefronts, with tenant isolation. Check
+   that a French field stays French, a missing one reads from English with
+   `en` as default, and the same missing field now reads from Russian after
+   choosing `ru`. If it is also missing in Russian, do not show English
+   merely because it exists. Also verify choosing the newly added language
+   as default and that configuration changes do not rewrite stored values.
+   Save French product and category content; verify exact rendering and
+   authorized download of the resulting artifact. Verify partial Fluent
+   catalogs, switch-off and re-enable without data loss, duplicate saves,
+   and artifact failure/retry.
 
 ## Verification matrix
 
