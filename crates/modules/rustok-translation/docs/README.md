@@ -56,7 +56,14 @@ The implemented persistence foundation owns:
   checkpoint revision and converge on one update plus one typed conflict, and
   separate-process outage recovery that resumes cursor sync before an atomic
   full-rescan;
-- idempotent job creation and owner-provider-backed immutable item snapshots
+- actor-bound idempotent job creation, item admission, proposal save, submission,
+  and approval. Completed job creation replays before mutable locale/glossary
+  admission; an item insert that loses the idempotency reservation returns the
+  winning record without changing job revision or progress. Item and submission
+  request digests bind actor kind and identity; previously stored actor-unbound
+  digests cannot be safely replayed and fail closed. The audited internal machine
+  recovery path retains its explicit cross-actor save recovery semantics;
+- owner-provider-backed immutable item snapshots
   with request hashes and job revision CAS. Admission rejects mismatched owner
   locale pairs; content-bearing reads verify the stored digest, full resource
   identity (including subresource), immutable source revision, and job locale pair

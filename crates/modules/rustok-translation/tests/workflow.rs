@@ -3346,6 +3346,108 @@ async fn blocked_item_retry_is_explicit_actor_bound_and_does_not_retry_conflicts
 }
 
 #[tokio::test]
+async fn workflow_replays_reject_other_actors_and_preserve_original_state() {
+    let (database, service, tenant_id) = fixture().await;
+    let author = Uuid::new_v4();
+    let reviewer = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let context = |actor, action, key| user_write_context(tenant_id, actor, action, key);
+    let job = service
+        .create_job(context(author, Action::Create, "actor-job"), job_input("de"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        service
+            .create_job(context(other, Action::Create, "actor-job"), job_input("de"))
+            .await
+            .unwrap_err(),
+        TranslationError::IdempotencyActorMismatch
+    ));
+    let add = AddItemInput {
+        job_id: job.id,
+        identity: identity("actor-replay"),
+    };
+    let item = service
+        .add_item(context(author, Action::Update, "actor-item"), add.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        service
+            .add_item(context(other, Action::Update, "actor-item"), add)
+            .await
+            .unwrap_err(),
+        TranslationError::IdempotencyConflict
+    ));
+    let save = SaveProposalInput {
+        item_id: item.id,
+        origin: ProposalOrigin::Manual,
+        values: vec![ProposalValue {
+            key: FieldKey::new("title").unwrap(),
+            value: "Held".to_string(),
+        }],
+    };
+    let draft = service
+        .save_proposal(context(author, Action::Update, "actor-save"), save.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        service
+            .save_proposal(context(other, Action::Update, "actor-save"), save)
+            .await
+            .unwrap_err(),
+        TranslationError::IdempotencyActorMismatch
+    ));
+    let submit = SubmitProposalInput {
+        item_id: item.id,
+        proposal_id: draft.id,
+    };
+    let submitted = service
+        .submit_proposal(context(author, Action::Update, "actor-submit"), submit.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .submit_proposal(context(author, Action::Update, "actor-submit"), submit.clone())
+            .await
+            .unwrap(),
+        submitted
+    );
+    assert!(matches!(
+        service
+            .submit_proposal(context(other, Action::Update, "actor-submit"), submit)
+            .await
+            .unwrap_err(),
+        TranslationError::IdempotencyConflict
+    ));
+    let approve = ApproveProposalInput {
+        item_id: item.id,
+        proposal_id: draft.id,
+    };
+    service
+        .approve_proposal(context(reviewer, Action::Resolve, "actor-approve"), approve.clone())
+        .await
+        .unwrap();
+    for actor in [author, other] {
+        assert!(matches!(
+            service
+                .approve_proposal(context(actor, Action::Resolve, "actor-approve"), approve.clone())
+                .await
+                .unwrap_err(),
+            TranslationError::IdempotencyActorMismatch
+        ));
+    }
+    let persisted = job_item::Entity::find_by_id(item.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.revision, 3);
+    assert_eq!(proposal::Entity::find().count(&database).await.unwrap(), 1);
+    assert_eq!(event_count(&database, "translation.proposal.submitted").await, 1);
+    assert_eq!(event_count(&database, "translation.proposal.approved").await, 1);
+}
+
+#[tokio::test]
 async fn job_creation_replays_exact_request_and_rejects_changed_hash() {
     let (database, service, tenant_id) = fixture().await;
     let context = write_context(tenant_id, "create-job-1");

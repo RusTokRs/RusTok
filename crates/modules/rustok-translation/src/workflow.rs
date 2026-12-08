@@ -249,6 +249,13 @@ impl TranslationWorkflowService {
         input: CreateJobInput,
     ) -> TranslationResult<JobRecord> {
         let tenant_id = authorize_write(&context, Action::Create)?;
+        let idempotency_key = require_idempotency_key(&context)?;
+        let request_hash = hash_manifest(&input)?;
+        if let Some(existing) =
+            find_job_by_idempotency(&self.database, tenant_id, &idempotency_key).await?
+        {
+            return replay_job(existing, &context, &request_hash);
+        }
         if input.source_locale == input.target_locale {
             return Err(TranslationError::InvalidRequest(
                 "source and target locale must differ".to_string(),
@@ -275,13 +282,7 @@ impl TranslationWorkflowService {
             )
             .await?;
         }
-        let idempotency_key = require_idempotency_key(&context)?;
-        let request_hash = hash_manifest(&input)?;
-        if let Some(existing) =
-            find_job_by_idempotency(&self.database, tenant_id, &idempotency_key).await?
-        {
-            return replay_job(existing, &request_hash);
-        }
+
 
         let now = Utc::now().fixed_offset();
         let job_id = generate_id();
@@ -324,7 +325,7 @@ impl TranslationWorkflowService {
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         if persisted.id != job_id {
             transaction.rollback().await?;
-            return replay_job(persisted, &request_hash);
+            return replay_job(persisted, &context, &request_hash);
         }
         refresh_job_progress(&transaction, tenant_id, job_id).await?;
         self.event_bus
@@ -342,7 +343,7 @@ impl TranslationWorkflowService {
             .await?;
         transaction.commit().await?;
         crate::observability::record_job_lifecycle("created");
-        replay_job(persisted, &request_hash)
+        replay_job(persisted, &context, &request_hash)
     }
 
     pub async fn add_item(
@@ -352,7 +353,7 @@ impl TranslationWorkflowService {
     ) -> TranslationResult<JobItemRecord> {
         let tenant_id = authorize_write(&context, Action::Update)?;
         let idempotency_key = require_idempotency_key(&context)?;
-        let request_hash = hash_manifest(&input)?;
+        let request_hash = hash_manifest(&(actor_kind(&context), &context.actor.id, &input))?;
         if let Some(existing) =
             find_item_by_idempotency(&self.database, tenant_id, &idempotency_key).await?
         {
@@ -445,8 +446,9 @@ impl TranslationWorkflowService {
                 tracing::debug!(error = %error, "translation workflow busy_timeout PRAGMA best-effort failed");
             }
         }
+        let item_id = generate_id();
         job_item::Entity::insert(job_item::ActiveModel {
-            id: Set(generate_id()),
+            id: Set(item_id),
             tenant_id: Set(tenant_id),
             job_id: Set(input.job_id),
             owner_slug: Set(input.identity.owner_slug.as_str().to_string()),
@@ -484,6 +486,16 @@ impl TranslationWorkflowService {
         )
         .exec_without_returning(&transaction)
         .await?;
+        let persisted = find_item_by_idempotency(&transaction, tenant_id, &idempotency_key)
+            .await?
+            .ok_or(TranslationError::WorkflowRevisionConflict)?;
+        if persisted.id != item_id {
+            transaction.rollback().await?;
+            if persisted.request_hash != request_hash {
+                return Err(TranslationError::IdempotencyConflict);
+            }
+            return item_record(persisted);
+        }
         let update = job::Entity::update_many()
             .col_expr(
                 job::Column::Status,
@@ -505,14 +517,8 @@ impl TranslationWorkflowService {
             }
             return Err(TranslationError::WorkflowRevisionConflict);
         }
-        let persisted = find_item_by_idempotency(&transaction, tenant_id, &idempotency_key)
-            .await?
-            .ok_or(TranslationError::WorkflowRevisionConflict)?;
         refresh_job_progress(&transaction, tenant_id, input.job_id).await?;
         transaction.commit().await?;
-        if persisted.request_hash != request_hash {
-            return Err(TranslationError::IdempotencyConflict);
-        }
         item_record(persisted)
     }
 
@@ -551,7 +557,7 @@ impl TranslationWorkflowService {
         if let Some(existing) =
             find_proposal_by_idempotency(&self.database, tenant_id, &idempotency_key).await?
         {
-            return replay_proposal(existing, &request_hash);
+            return replay_proposal(existing, &context, &request_hash, enforce_current_assignment);
         }
 
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
@@ -627,7 +633,7 @@ impl TranslationWorkflowService {
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         if persisted.id != proposal_id {
             transaction.rollback().await?;
-            return replay_proposal(persisted, &request_hash);
+            return replay_proposal(persisted, &context, &request_hash, enforce_current_assignment);
         }
         let update = job_item::Entity::update_many()
             .col_expr(job_item::Column::Status, Expr::value("draft"))
@@ -660,7 +666,7 @@ impl TranslationWorkflowService {
     ) -> TranslationResult<ProposalRecord> {
         let tenant_id = authorize_write(&context, Action::Update)?;
         let idempotency_key = require_idempotency_key(&context)?;
-        let request_hash = hash_manifest(&input)?;
+        let request_hash = hash_manifest(&(actor_kind(&context), &context.actor.id, &input))?;
         if let Some(existing) =
             find_proposal_by_submission_idempotency(&self.database, tenant_id, &idempotency_key)
                 .await?
@@ -788,7 +794,7 @@ impl TranslationWorkflowService {
             find_proposal_by_approval_idempotency(&self.database, tenant_id, &idempotency_key)
                 .await?
         {
-            return replay_approval(existing, &request_hash);
+            return replay_approval(existing, &context, &request_hash);
         }
 
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
@@ -3208,7 +3214,16 @@ where
         .await?)
 }
 
-fn replay_job(model: job::Model, request_hash: &str) -> TranslationResult<JobRecord> {
+fn replay_job(
+    model: job::Model,
+    context: &PortContext,
+    request_hash: &str,
+) -> TranslationResult<JobRecord> {
+    if model.created_by_actor_kind != actor_kind(context)
+        || model.created_by_actor_id != context.actor.id
+    {
+        return Err(TranslationError::IdempotencyActorMismatch);
+    }
     if model.request_hash != request_hash {
         return Err(TranslationError::IdempotencyConflict);
     }
@@ -3265,8 +3280,18 @@ pub(crate) fn item_record(model: job_item::Model) -> TranslationResult<JobItemRe
 
 fn replay_proposal(
     model: proposal::Model,
+    context: &PortContext,
     request_hash: &str,
+    enforce_current_assignment: bool,
 ) -> TranslationResult<ProposalRecord> {
+    // Only the internal, audited machine recovery path may resume a save
+    // performed by another actor using the original operation's child key.
+    if enforce_current_assignment
+        && (model.created_by_actor_kind != actor_kind(context)
+            || model.created_by_actor_id != context.actor.id)
+    {
+        return Err(TranslationError::IdempotencyActorMismatch);
+    }
     if model.request_hash != request_hash {
         return Err(TranslationError::IdempotencyConflict);
     }
@@ -3285,8 +3310,14 @@ fn replay_submission(
 
 fn replay_approval(
     model: proposal::Model,
+    context: &PortContext,
     request_hash: &str,
 ) -> TranslationResult<ProposalRecord> {
+    if model.approved_by_actor_kind.as_deref() != Some(actor_kind(context))
+        || model.approved_by_actor_id.as_deref() != Some(context.actor.id.as_str())
+    {
+        return Err(TranslationError::IdempotencyActorMismatch);
+    }
     if model.approval_request_hash.as_deref() != Some(request_hash) {
         return Err(TranslationError::IdempotencyConflict);
     }
