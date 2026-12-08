@@ -162,10 +162,14 @@ fn deployment_build_omits_ai_and_bridge_without_ai_membership() {
     let selected = ManifestManager::build_execution_plan(&manifest);
     assert!(selected.cargo_features.iter().any(|f| f == "mod-ai"));
     assert!(selected.cargo_features.iter().any(|f| f == "ai-translation"));
+    assert!(selected.admin_build.as_ref().unwrap().cargo_features.iter().any(|f| f == "ui-ai"));
     manifest.modules.remove("ai");
     let without_ai = ManifestManager::build_execution_plan(&manifest);
     assert!(!without_ai.cargo_features.iter().any(|f| f == "mod-ai" || f == "ai-translation"));
     assert!(without_ai.cargo_features.iter().any(|f| f == "mod-translation"));
+    let admin = without_ai.admin_build.unwrap();
+    assert!(!admin.cargo_features.iter().any(|f| f == "ui-ai"));
+    assert!(admin.cargo_features.iter().any(|f| f == "ui-blog"));
 }
 
 #[cfg(feature = "mod-ai")]
@@ -400,11 +404,11 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     assert!(restored.cargo_features.iter().any(|f| f == "mod-forum"));
     assert_eq!(
         removed.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog", "ui-forms"]
+        ["hydrate", "ui-blog", "ui-forms", "ui-ai"]
     );
     assert_eq!(
         restored.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog", "ui-forum", "ui-forms"]
+        ["hydrate", "ui-blog", "ui-forum", "ui-forms", "ui-ai"]
     );
     assert_eq!(
         removed.storefront_build.unwrap().cargo_features,

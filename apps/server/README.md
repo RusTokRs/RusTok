@@ -12,6 +12,12 @@ The additive native preset preview retains exact installed entries and defaults,
 
 Native candidate and release selection now share a parsed server Cargo feature graph. Preflight checks package-local transitive `mod-*` activation, not only explicit roots; excluded Tax pulled by Cart is rejected. Tax joins the source-level managed membership policy as backend-only (no independent admin/storefront feature). This does not prove complete Cargo dependency closure, role artifact admission or physical exclusion from all hosts.
 
+Embedded Leptos Admin no longer selects AI merely through SSR: the
+`mod-ai` feature weakly forwards `ui-ai` only when the admin host is
+selected. The shared hydration/CSR feature planner follows AI membership,
+and Blog cannot enable AI UI by itself. AI's native lifecycle and other
+unconditional dependencies remain separate Core-only blockers.
+
 The selectable inventory is independent of installed composition. Built-in entries cover the shipped first-party modules, including AI, Iggy Connector and Alloy as optional deployment membership. Package manifests supply versions, dependencies and UI metadata; catalog presence does not assert native candidate support or runtime activation. The [module presets plan](../../docs/modules/module-presets-plan.md) tracks remaining composition and lifecycle work.
 
 The default native commerce composition now includes Tax, and Cart's package and distribution feature graph include Tax, Region and Fulfillment. Tax remains Optional outside the commerce composition. Existing deployment snapshots must be adopted through the reviewed release flow before running the new registry; this source change does not rewrite active snapshots.

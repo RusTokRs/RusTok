@@ -17,6 +17,16 @@
 
 Local documentation for the Leptos admin host application. This file captures only the live host-level contract; detailed plans, UI catalogs, and rollout notes are kept in separate documents.
 
+## Optional AI UI composition
+
+The AI admin package is optional and selected by `ui-ai`. SSR and hydration
+forward only weak dependency features; Blog's draft integration also uses
+a weak edge. The manifest-driven registry already respects declared
+`ui-*` flags. The shared native planner and release feature tool select
+`ui-ai` only for Admin with AI membership, while embedded server SSR
+forwards it from `mod-ai`. This is UI isolation, not AI lifecycle admission
+or proof of a physically Core-only binary.
+
 ## Purpose
 
 `apps/admin` is the host/composition root for the RusToK administrative interface. The preferred product runtime for Leptos admin is SSR/hydrate in monolith deployment, with standalone CSR preserved as a debug/compatibility profile. The application:

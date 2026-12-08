@@ -113,6 +113,11 @@ pub fn leptos_features(
                 })
                 .map(str::to_owned),
         )
+        // AI's admin UI can be selected independently of the still-blocked
+        // native membership/lifecycle transition. Do not admit AI candidates
+        // merely because the frontend edge is now optional.
+        .chain((surface == LeptosSurface::Admin && installed("ai"))
+            .then(|| "ui-ai".to_owned()))
         .collect()
 }
 
@@ -179,6 +184,44 @@ loop = ["checkout"]
             assert_eq!(leptos_features(surface, "ssr", |slug| slug == "tax"), ["ssr"]);
         }
         assert!(graph.effective_module_slugs(&["missing".to_owned()]).is_err());
+    }
+
+    #[test]
+    fn ai_admin_selection_is_independent_of_blog_and_native_membership_admission() {
+        for mode in ["ssr", "hydrate", "csr"] {
+            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |slug| slug == "ai"),
+                [mode, "ui-ai"]);
+            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |slug| slug == "blog"),
+                [mode, "ui-blog"]);
+            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |slug| matches!(slug, "ai" | "blog")),
+                [mode, "ui-blog", "ui-ai"]);
+            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |_| false), [mode]);
+        }
+        assert_eq!(leptos_features(LeptosSurface::Storefront, "ssr", |slug| slug == "ai"),
+            ["ssr"]);
+        assert!(!supports_native_membership_candidate("ai"));
+    }
+
+    #[test]
+    fn ai_admin_cargo_edges_do_not_enable_ai_from_render_modes_or_blog() {
+        let admin: toml::Value = toml::from_str(include_str!("../../../../apps/admin/Cargo.toml")).unwrap();
+        let server = ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml")).unwrap();
+        assert_eq!(admin["dependencies"]["rustok-ai-admin"]["optional"].as_bool(), Some(true));
+        let feature = |name: &str| admin["features"][name].as_array().unwrap()
+            .iter().map(|edge| edge.as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(feature("ui-ai"), ["dep:rustok-ai-admin"]);
+        assert!(feature("default").contains(&"ui-ai"));
+        assert!(feature("ssr").contains(&"rustok-ai-admin?/ssr"));
+        assert!(feature("hydrate").contains(&"rustok-ai-admin?/hydrate"));
+        assert!(feature("ui-blog").contains(&"rustok-ai-admin?/blog-drafts"));
+        for mode in ["ssr", "hydrate", "csr", "ui-blog"] {
+            assert!(!feature(mode).iter().any(|edge| {
+                *edge == "ui-ai" || *edge == "dep:rustok-ai-admin"
+                    || edge.starts_with("rustok-ai-admin/")
+            }));
+        }
+        assert!(server.features["mod-ai"].iter().any(|edge| edge == "rustok-admin?/ui-ai"));
+        assert!(!server.features["embed-admin"].iter().any(|edge| edge.contains("ui-ai")));
     }
 
     #[test]

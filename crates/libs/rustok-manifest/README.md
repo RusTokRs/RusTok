@@ -29,6 +29,8 @@ It provides one canonical source of truth for both build-time tooling (`apps/ser
   list for the embedded release builders. Backend-only Tax has no frontend
   feature. Candidate and release preflight check package-local Cargo feature
   closure; this is not full workspace dependency resolution or runtime proof.
+  AI admin UI is selected independently by membership, without enabling
+  native AI membership candidate admission.
 
 ## Interactions
 
