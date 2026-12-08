@@ -1884,12 +1884,20 @@ export type AppMessageKey =
   | 'register.title'
   | 'register-verifyConfirm'
   | 'register.verifyConfirm'
+  | 'register-verifyConfirmationUnconfirmed'
+  | 'register.verifyConfirmationUnconfirmed'
   | 'register-verifyConfirmed'
   | 'register.verifyConfirmed'
   | 'register-verifyLabel'
   | 'register.verifyLabel'
+  | 'register-verifyRateLimited'
+  | 'register.verifyRateLimited'
+  | 'register-verifyRejected'
+  | 'register.verifyRejected'
   | 'register-verifyRequired'
   | 'register.verifyRequired'
+  | 'register-verifyResendFailed'
+  | 'register.verifyResendFailed'
   | 'register-verifySent'
   | 'register.verifySent'
   | 'register-verifySubmit'
@@ -1906,6 +1914,8 @@ export type AppMessageKey =
   | 'register.verifyTokenPreview'
   | 'register-verifyTokenRequired'
   | 'register.verifyTokenRequired'
+  | 'register-verifyTokenUnusable'
+  | 'register.verifyTokenUnusable'
   | 'reset-badge'
   | 'reset.badge'
   | 'reset-confirmationUnconfirmed'
@@ -4710,12 +4720,20 @@ export interface AppMessageArgs {
   'register.title'?: Record<string, never>;
   'register-verifyConfirm'?: Record<string, never>;
   'register.verifyConfirm'?: Record<string, never>;
+  'register-verifyConfirmationUnconfirmed'?: Record<string, never>;
+  'register.verifyConfirmationUnconfirmed'?: Record<string, never>;
   'register-verifyConfirmed'?: Record<string, never>;
   'register.verifyConfirmed'?: Record<string, never>;
   'register-verifyLabel'?: Record<string, never>;
   'register.verifyLabel'?: Record<string, never>;
+  'register-verifyRateLimited'?: Record<string, never>;
+  'register.verifyRateLimited'?: Record<string, never>;
+  'register-verifyRejected'?: Record<string, never>;
+  'register.verifyRejected'?: Record<string, never>;
   'register-verifyRequired'?: Record<string, never>;
   'register.verifyRequired'?: Record<string, never>;
+  'register-verifyResendFailed'?: Record<string, never>;
+  'register.verifyResendFailed'?: Record<string, never>;
   'register-verifySent'?: Record<string, never>;
   'register.verifySent'?: Record<string, never>;
   'register-verifySubmit'?: Record<string, never>;
@@ -4732,6 +4750,8 @@ export interface AppMessageArgs {
   'register.verifyTokenPreview'?: Record<string, never>;
   'register-verifyTokenRequired'?: Record<string, never>;
   'register.verifyTokenRequired'?: Record<string, never>;
+  'register-verifyTokenUnusable'?: Record<string, never>;
+  'register.verifyTokenUnusable'?: Record<string, never>;
   'reset-badge'?: Record<string, never>;
   'reset.badge'?: Record<string, never>;
   'reset-confirmationUnconfirmed'?: Record<string, never>;
@@ -7537,12 +7557,20 @@ export interface AppMessages {
   'register.title': Record<string, never>;
   'register-verifyConfirm': Record<string, never>;
   'register.verifyConfirm': Record<string, never>;
+  'register-verifyConfirmationUnconfirmed': Record<string, never>;
+  'register.verifyConfirmationUnconfirmed': Record<string, never>;
   'register-verifyConfirmed': Record<string, never>;
   'register.verifyConfirmed': Record<string, never>;
   'register-verifyLabel': Record<string, never>;
   'register.verifyLabel': Record<string, never>;
+  'register-verifyRateLimited': Record<string, never>;
+  'register.verifyRateLimited': Record<string, never>;
+  'register-verifyRejected': Record<string, never>;
+  'register.verifyRejected': Record<string, never>;
   'register-verifyRequired': Record<string, never>;
   'register.verifyRequired': Record<string, never>;
+  'register-verifyResendFailed': Record<string, never>;
+  'register.verifyResendFailed': Record<string, never>;
   'register-verifySent': Record<string, never>;
   'register.verifySent': Record<string, never>;
   'register-verifySubmit': Record<string, never>;
@@ -7559,6 +7587,8 @@ export interface AppMessages {
   'register.verifyTokenPreview': Record<string, never>;
   'register-verifyTokenRequired': Record<string, never>;
   'register.verifyTokenRequired': Record<string, never>;
+  'register-verifyTokenUnusable': Record<string, never>;
+  'register.verifyTokenUnusable': Record<string, never>;
   'reset-badge': Record<string, never>;
   'reset.badge': Record<string, never>;
   'reset-confirmationUnconfirmed': Record<string, never>;

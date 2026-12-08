@@ -10,29 +10,29 @@ type LifecyclePayload = {
   password?: string;
 };
 
-export class PasswordResetUnconfirmedError extends Error {
+export class AuthConfirmationUnconfirmedError extends Error {
   constructor() {
-    super('The password reset could not be confirmed.');
-    this.name = 'PasswordResetUnconfirmedError';
+    super('The authentication confirmation could not be verified.');
+    this.name = 'AuthConfirmationUnconfirmedError';
   }
 }
 
-type PasswordResetRejection =
+type AuthConfirmationRejection =
   | 'unusable-token'
   | 'input'
   | 'rate-limited'
   | 'request';
 
-export class PasswordResetRejectedError extends Error {
-  readonly reason: PasswordResetRejection;
+export class AuthConfirmationRejectedError extends Error {
+  readonly reason: AuthConfirmationRejection;
 
   constructor(status: number) {
     super(
       status === 401
         ? 'The token is invalid, expired, or has already been used.'
-        : 'The password reset request was rejected.'
+        : 'The authentication confirmation was rejected.'
     );
-    this.name = 'PasswordResetRejectedError';
+    this.name = 'AuthConfirmationRejectedError';
     this.reason =
       status === 401 ? 'unusable-token' :
       status === 400 || status === 422 ? 'input' :
@@ -41,7 +41,7 @@ export class PasswordResetRejectedError extends Error {
 }
 
 async function postLifecycle(payload: LifecyclePayload): Promise<void> {
-  const passwordConfirmation = payload.action === 'confirm-password-reset';
+  const confirmation = payload.action.startsWith('confirm-');
   let response: Response;
   try {
     response = await fetch('/api/rustok/auth-lifecycle', {
@@ -58,7 +58,7 @@ async function postLifecycle(payload: LifecyclePayload): Promise<void> {
       signal: AbortSignal.timeout(15_000)
     });
   } catch (error) {
-    if (passwordConfirmation) throw new PasswordResetUnconfirmedError();
+    if (confirmation) throw new AuthConfirmationUnconfirmedError();
     throw error;
   }
 
@@ -66,7 +66,7 @@ async function postLifecycle(payload: LifecyclePayload): Promise<void> {
   try {
     body = await response.json();
   } catch {
-    if (passwordConfirmation) throw new PasswordResetUnconfirmedError();
+    if (confirmation) throw new AuthConfirmationUnconfirmedError();
     throw new Error('The authentication service returned an invalid response.');
   }
 
@@ -79,16 +79,17 @@ async function postLifecycle(payload: LifecyclePayload): Promise<void> {
     acknowledgement !== 'ok'
   ) {
     if (
-      passwordConfirmation &&
+      confirmation &&
       (response.redirected ||
         response.status < 400 ||
         response.status >= 500 ||
         response.status === 408 ||
+        response.status === 499 ||
         acknowledgement !== 'rejected')
     ) {
-      throw new PasswordResetUnconfirmedError();
+      throw new AuthConfirmationUnconfirmedError();
     }
-    if (passwordConfirmation) throw new PasswordResetRejectedError(response.status);
+    if (confirmation) throw new AuthConfirmationRejectedError(response.status);
     if (response.status === 401) {
       throw new Error(
         'The token is invalid, expired, or has already been used.'

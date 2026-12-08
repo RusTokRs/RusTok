@@ -168,6 +168,10 @@ and surface read errors. Runtime and browser verification remain required.
   the user to check whether the new password works. Neither result replays the
   confirmation or alters cookies; terminal forms clear secrets from the
   matching link when browser history replacement is available.
+  Public email verification follows the same receipt rules as password recovery:
+  only an exact owner acknowledgement shows success, and a lost receipt or
+  unusable code closes confirmation without hiding the resend form. Public
+  verification does not attach or mutate browser session cookies.
   The session card displays up to 50 entries, verifies the first row's ID
   against the expected session, and requests one lookahead row before offering
   the next page. The current session repeats on every page. Refresh and

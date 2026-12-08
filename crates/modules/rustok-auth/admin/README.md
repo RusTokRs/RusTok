@@ -66,6 +66,11 @@ shell audience. Route and transport authorization are unchanged.
   changes. The owner still revokes the target account's sessions when reset
   commits. Definitive input or rate-limit refusals can be retried manually.
   Request acceptance does not prove email delivery.
+- Email verification uses the same terminal confirmation handling as password
+  recovery. An unconfirmed receipt or rejected code retires the draft, without
+  marking the account verified or replaying the token; the user can sign in or
+  request another email. After an exact success Leptos may refresh only the
+  unchanged unverified registration session in the same tenant.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most

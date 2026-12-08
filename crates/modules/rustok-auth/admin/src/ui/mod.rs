@@ -6,6 +6,7 @@ pub mod leptos;
 mod login;
 mod oauth_apps;
 mod profile;
+mod public_confirmation;
 mod register;
 mod reset;
 mod security;

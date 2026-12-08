@@ -7,12 +7,13 @@ import { toast } from 'sonner';
 
 import {
   confirmPasswordReset,
-  PasswordResetRejectedError,
+  AuthConfirmationRejectedError,
   requestPasswordReset
 } from '@/shared/api/auth-lifecycle';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
+import { clearFinishedConfirmationLink } from './confirmation-link';
 
 export default function ResetPasswordView() {
   const t = useTranslations('reset');
@@ -73,7 +74,7 @@ export default function ResetPasswordView() {
       await confirmPasswordReset(tenantSlug.trim(), token.trim(), password);
       result = 'confirmed';
     } catch (error) {
-      if (error instanceof PasswordResetRejectedError) {
+      if (error instanceof AuthConfirmationRejectedError) {
         if (error.reason === 'unusable-token') {
           result = 'unusable-token';
         } else {
@@ -102,23 +103,7 @@ export default function ResetPasswordView() {
     setToken('');
     setPassword('');
     setConfirmPassword('');
-    const url = new URL(window.location.href);
-    if (
-      url.pathname === originalPath &&
-      url.searchParams.get('token') === initialToken
-    ) {
-      url.searchParams.delete('token');
-      url.searchParams.delete('email');
-      try {
-        window.history.replaceState(
-          window.history.state,
-          '',
-          url.pathname + url.search + url.hash
-        );
-      } catch {
-        // A browser history failure must not reopen a terminal reset attempt.
-      }
-    }
+    clearFinishedConfirmationLink(originalPath, initialToken);
   };
 
   return (

@@ -421,7 +421,7 @@ pub(crate) fn prepare_password_reset_link(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PasswordResetFailure {
+pub(crate) enum ConfirmationFailure {
     UnusableToken,
     RejectedInput,
     RateLimited,
@@ -429,20 +429,18 @@ pub(crate) enum PasswordResetFailure {
     Unconfirmed,
 }
 
-pub(crate) fn password_reset_failure(
-    error: rustok_auth_ui::model::AuthError,
-) -> PasswordResetFailure {
+pub(crate) fn confirmation_failure(error: rustok_auth_ui::model::AuthError) -> ConfirmationFailure {
     use rustok_auth_ui::model::AuthError;
 
     match error {
-        AuthError::Unauthorized | AuthError::Http(401) => PasswordResetFailure::UnusableToken,
-        AuthError::Http(400 | 422) => PasswordResetFailure::RejectedInput,
-        AuthError::Http(429) => PasswordResetFailure::RateLimited,
-        AuthError::Http(408) => PasswordResetFailure::Unconfirmed,
-        AuthError::Http(400..=499) => PasswordResetFailure::RejectedRequest,
+        AuthError::Unauthorized | AuthError::Http(401) => ConfirmationFailure::UnusableToken,
+        AuthError::Http(400 | 422) => ConfirmationFailure::RejectedInput,
+        AuthError::Http(429) => ConfirmationFailure::RateLimited,
+        AuthError::Http(408 | 499) => ConfirmationFailure::Unconfirmed,
+        AuthError::Http(400..=499) => ConfirmationFailure::RejectedRequest,
         // Timeout, malformed acknowledgement, and service/transport failure
-        // do not prove the single-use password write failed to commit.
-        _ => PasswordResetFailure::Unconfirmed,
+        // do not prove the single-use confirmation failed to commit.
+        _ => ConfirmationFailure::Unconfirmed,
     }
 }
 
@@ -1369,21 +1367,22 @@ mod tests {
     }
 
     #[test]
-    fn password_reset_failure_does_not_confuse_rejection_with_lost_receipt() {
-        use super::{PasswordResetFailure, password_reset_failure};
+    fn confirmation_failure_does_not_confuse_rejection_with_lost_receipt() {
+        use super::{ConfirmationFailure, confirmation_failure};
         use rustok_auth_ui::model::AuthError;
 
         for (error, expected) in [
-            (AuthError::Unauthorized, PasswordResetFailure::UnusableToken),
-            (AuthError::Http(400), PasswordResetFailure::RejectedInput),
-            (AuthError::Http(422), PasswordResetFailure::RejectedInput),
-            (AuthError::Http(429), PasswordResetFailure::RateLimited),
-            (AuthError::Http(404), PasswordResetFailure::RejectedRequest),
-            (AuthError::Http(408), PasswordResetFailure::Unconfirmed),
-            (AuthError::Http(502), PasswordResetFailure::Unconfirmed),
-            (AuthError::Network, PasswordResetFailure::Unconfirmed),
+            (AuthError::Unauthorized, ConfirmationFailure::UnusableToken),
+            (AuthError::Http(400), ConfirmationFailure::RejectedInput),
+            (AuthError::Http(422), ConfirmationFailure::RejectedInput),
+            (AuthError::Http(429), ConfirmationFailure::RateLimited),
+            (AuthError::Http(404), ConfirmationFailure::RejectedRequest),
+            (AuthError::Http(408), ConfirmationFailure::Unconfirmed),
+            (AuthError::Http(499), ConfirmationFailure::Unconfirmed),
+            (AuthError::Http(502), ConfirmationFailure::Unconfirmed),
+            (AuthError::Network, ConfirmationFailure::Unconfirmed),
         ] {
-            assert_eq!(password_reset_failure(error), expected);
+            assert_eq!(confirmation_failure(error), expected);
         }
     }
 }
