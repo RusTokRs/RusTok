@@ -175,6 +175,10 @@ pub struct ModulePresetSelection {
     pub presets: BTreeSet<ModulePresetId>,
     pub include: BTreeSet<String>,
     pub exclude: BTreeSet<String>,
+    /// Exact version constraints for selected modules, including dependencies.
+    /// A pin never adds a root or changes the actual available package version.
+    #[serde(default)]
+    pub version_pins: BTreeMap<String, String>,
 }
 
 /// Direct reasons for inclusion. Dependency and co-requisite reasons are
@@ -205,6 +209,12 @@ pub enum ModulePresetSelectionError {
     ExcludedDependency(String),
     #[error("advanced infrastructure module '{0}' requires explicit opt-in")]
     AdvancedOptInRequired(String),
+    #[error("version pin references unselected module '{0}'")]
+    UnselectedVersionPin(String),
+    #[error("invalid exact version pin '{version}' for module '{slug}'")]
+    InvalidVersionPin { slug: String, version: String },
+    #[error("module '{slug}' is pinned to '{requested}', but the available version is '{available}'")]
+    VersionPinMismatch { slug: String, requested: String, available: String },
 }
 
 impl ModulePresetCatalog {
@@ -221,6 +231,7 @@ impl ModulePresetCatalog {
                 .map(|option| option.slug.to_owned())
                 .collect(),
             exclude: BTreeSet::new(),
+            version_pins: BTreeMap::new(),
         }
     }
 
@@ -236,7 +247,7 @@ impl ModulePresetCatalog {
         self.validate_against(facts.iter().copied())?;
         let known: BTreeMap<_, _> = facts.into_iter().collect();
 
-        for slug in selection.include.union(&selection.exclude) {
+        for slug in selection.include.union(&selection.exclude).chain(selection.version_pins.keys()) {
             if !known.contains_key(slug.as_str()) {
                 return Err(ModulePresetSelectionError::UnknownModule(slug.clone()));
             }
@@ -288,6 +299,34 @@ impl ModulePresetCatalog {
                 && !selection.include.contains(slug)
             {
                 return Err(ModulePresetSelectionError::AdvancedOptInRequired(slug.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check exact pins against the actual selected versions, never by
+    /// relabeling packages or treating a pin as a selection root.
+    pub fn validate_version_pins(
+        &self,
+        selection: &ModulePresetSelection,
+        versions: &BTreeMap<String, semver::Version>,
+    ) -> Result<(), ModulePresetSelectionError> {
+        for (slug, raw) in &selection.version_pins {
+            let requested = semver::Version::parse(raw).map_err(|_| {
+                ModulePresetSelectionError::InvalidVersionPin {
+                    slug: slug.clone(),
+                    version: raw.clone(),
+                }
+            })?;
+            let available = versions.get(slug).ok_or_else(|| {
+                ModulePresetSelectionError::UnselectedVersionPin(slug.clone())
+            })?;
+            if &requested != available {
+                return Err(ModulePresetSelectionError::VersionPinMismatch {
+                    slug: slug.clone(),
+                    requested: requested.to_string(),
+                    available: available.to_string(),
+                });
             }
         }
         Ok(())
@@ -548,6 +587,33 @@ mod tests {
             selection.include.insert(slug.to_owned());
             assert_eq!(catalog.validate_resolved_selection(&selection, [slug]), Ok(()));
         }
+    }
+
+    #[test]
+    fn exact_pins_do_not_select_or_relabel_modules() {
+        let catalog = module_preset_catalog();
+        let mut selection = catalog.initial_selection();
+        let versions = BTreeMap::from([("ai".to_owned(), semver::Version::new(0, 1, 0))]);
+        selection.version_pins.insert("ai".to_owned(), "0.1.0".to_owned());
+        assert_eq!(catalog.validate_version_pins(&selection, &versions), Ok(()));
+        selection.version_pins.insert("ai".to_owned(), "^0.1".to_owned());
+        assert!(matches!(
+            catalog.validate_version_pins(&selection, &versions),
+            Err(ModulePresetSelectionError::InvalidVersionPin { .. })
+        ));
+        selection.version_pins.insert("ai".to_owned(), "0.2.0".to_owned());
+        assert_eq!(
+            catalog.validate_version_pins(&selection, &versions),
+            Err(ModulePresetSelectionError::VersionPinMismatch {
+                slug: "ai".into(), requested: "0.2.0".into(), available: "0.1.0".into(),
+            })
+        );
+        selection.version_pins.clear();
+        selection.version_pins.insert("alloy".to_owned(), "0.1.0".to_owned());
+        assert_eq!(
+            catalog.validate_version_pins(&selection, &versions),
+            Err(ModulePresetSelectionError::UnselectedVersionPin("alloy".into()))
+        );
     }
 
     const fn fixture(roots: &'static [&'static str]) -> ModulePreset {

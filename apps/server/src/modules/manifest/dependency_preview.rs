@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use rustok_api::manifest_hash::hash_manifest;
 use rustok_modules::{
     ModulePresetReason, ModulePresetSelection, ModulePresetSelectionError, module_preset_catalog,
 };
@@ -26,6 +27,9 @@ pub(crate) struct ModuleDependencyImpact {
 pub struct NativePresetPreview {
     pub modules: BTreeMap<String, ManifestModuleSpec>,
     pub reasons: BTreeMap<String, BTreeSet<ModulePresetReason>>,
+    /// Canonical digest of the reviewed local facts and explicit intent.
+    /// Not a signed approval, catalog generation, or release receipt.
+    pub review_hash: String,
     /// A successful feature preflight is not proof of a compiled or admitted
     /// distribution. Keep installation unavailable until the owner flow binds it.
     pub build_blocker: Option<ManifestError>,
@@ -37,6 +41,16 @@ pub enum NativePresetPreviewError {
     Selection(#[from] ModulePresetSelectionError),
     #[error(transparent)]
     Manifest(#[from] ManifestError),
+    #[error("module '{0}' has no available package version")]
+    MissingPackageVersion(String),
+    #[error("module '{slug}' has invalid available package version '{version}'")]
+    InvalidPackageVersion { slug: String, version: String },
+    #[error("module '{0}' changed while resolving the preview; recalculate selection")]
+    PackageChanged(String),
+    #[error("could not hash the preset review: {0}")]
+    ReviewHash(#[from] serde_json::Error),
+    #[error("preset review no longer matches current selection and package facts; recalculate preview")]
+    StaleReview,
 }
 
 impl ManifestManager {
@@ -64,16 +78,39 @@ impl ManifestManager {
         )?;
         policy.validate_resolved_selection(selection, modules.keys().map(String::as_str))?;
 
+        let mut versions = BTreeMap::new();
+        let mut package_facts = BTreeMap::new();
+        let mut corequisites = BTreeMap::new();
         for (slug, spec) in &modules {
+            let resolved = apply_required_module_package_manifest(slug, spec)?;
+            if resolved.version != spec.version || resolved.depends_on != spec.depends_on {
+                return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
+            }
+            let raw = resolved.version.as_deref().ok_or_else(|| {
+                NativePresetPreviewError::MissingPackageVersion(slug.clone())
+            })?;
+            let version = semver::Version::parse(raw).map_err(|_| {
+                NativePresetPreviewError::InvalidPackageVersion {
+                    slug: slug.clone(), version: raw.to_owned(),
+                }
+            })?;
+            versions.insert(slug.clone(), version);
             for dependency in &spec.depends_on {
                 reasons.entry(dependency.clone()).or_default()
                     .insert(ModulePresetReason::Dependency(slug.clone()));
             }
-            for co_requisite in load_package_corequisites(spec)?.into_keys() {
-                reasons.entry(co_requisite).or_default()
+            let requirements = load_package_corequisites(spec)?;
+            for co_requisite in requirements.keys() {
+                if !modules.contains_key(co_requisite) {
+                    return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
+                }
+                reasons.entry(co_requisite.clone()).or_default()
                     .insert(ModulePresetReason::CoRequisite(slug.clone()));
             }
+            corequisites.insert(slug.clone(), requirements);
+            package_facts.insert(slug.clone(), resolved);
         }
+        policy.validate_version_pins(selection, &versions)?;
         candidate.modules.extend(modules.iter().map(|(slug, spec)| (slug.clone(), spec.clone())));
         // Validate the full selected deployment set. This scratch list is
         // not returned as a tenant activation policy or persisted.
@@ -84,8 +121,39 @@ impl ManifestManager {
         Self::validate(&candidate)?;
         Self::validate_deployment_selection(&candidate)?;
         let build_blocker = Self::validate_candidate_build_selection(&candidate).err();
+        // Reuse the platform's recursively canonicalized JSON hashing.
+        // Include policy/inventory, actual selected package metadata and
+        // co-requisite ranges (not merely their slugs), exact intent, topology,
+        // derived features and the current preflight outcome.
+        let review_hash = hash_manifest(&(
+            policy,
+            &catalog,
+            selection,
+            &candidate,
+            &package_facts,
+            &corequisites,
+            &reasons,
+            Self::build_execution_plan(&candidate),
+            build_blocker.as_ref().map(ToString::to_string),
+        ))?;
 
-        Ok(NativePresetPreview { modules, reasons, build_blocker })
+        Ok(NativePresetPreview { modules, reasons, review_hash, build_blocker })
+    }
+
+    /// Recompute rather than accepting a client-supplied graph. The matching
+    /// review is still read-only and can still contain a build blocker.
+    /// Execution must repeat validation under the existing owner admission
+    /// fences and bind the actual immutable distribution and installer intent.
+    pub fn recheck_initial_preset_review(
+        template: &ModulesManifest,
+        selection: &ModulePresetSelection,
+        expected_review_hash: &str,
+    ) -> Result<NativePresetPreview, NativePresetPreviewError> {
+        let current = Self::preview_initial_presets(template, selection)?;
+        if current.review_hash != expected_review_hash {
+            return Err(NativePresetPreviewError::StaleReview);
+        }
+        Ok(current)
     }
 
     pub(crate) fn preview_install_dependencies(
@@ -304,6 +372,55 @@ mod tests {
             )) if slug == "inventory"
         ));
         assert_eq!(serde_json::to_value(&template).unwrap(), before);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn initial_preset_review_binds_intent_versions_and_build_topology() {
+        let template = ManifestManager::load().unwrap();
+        let mut selection = module_preset_catalog().initial_selection();
+        selection.presets.clear();
+        let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+        let hash = &preview.review_hash;
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let repeated = ManifestManager::recheck_initial_preset_review(
+            &template, &selection, hash,
+        ).unwrap();
+        assert_eq!(&repeated.review_hash, hash);
+        assert_eq!(repeated.build_blocker.is_some(), preview.build_blocker.is_some());
+        assert!(matches!(
+            ManifestManager::recheck_initial_preset_review(&template, &selection, ""),
+            Err(NativePresetPreviewError::StaleReview)
+        ));
+
+        let mut changed_topology = template.clone();
+        changed_topology.build.profile = if template.build.profile == "release" {
+            "dev".to_owned()
+        } else {
+            "release".to_owned()
+        };
+        assert!(matches!(
+            ManifestManager::recheck_initial_preset_review(&changed_topology, &selection, hash),
+            Err(NativePresetPreviewError::StaleReview)
+        ));
+
+        let version = preview.modules["ai"].version.clone().unwrap();
+        selection.version_pins.insert("ai".to_owned(), version);
+        let pinned = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+        assert!(pinned.modules.keys().eq(preview.modules.keys()));
+        assert_ne!(&pinned.review_hash, hash);
+        assert!(matches!(
+            ManifestManager::recheck_initial_preset_review(&template, &selection, hash),
+            Err(NativePresetPreviewError::StaleReview)
+        ));
+        selection.version_pins.insert("ai".to_owned(), "9999.0.0".to_owned());
+        assert!(matches!(
+            ManifestManager::preview_initial_presets(&template, &selection),
+            Err(NativePresetPreviewError::Selection(
+                ModulePresetSelectionError::VersionPinMismatch { .. }
+            ))
+        ));
     }
 
     #[test]

@@ -43,7 +43,7 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
-- `module_preset_catalog` exposes the first-party functional root selections and independent optional defaults through `ModulePresetCatalog`. Its `validate_against` checks the complete trusted catalog's slug/required facts. `ModulePresetSelection`, `initial_selection`, `select_roots`, `ModulePresetReason` and `validate_resolved_selection` implement explicit, deterministic selection intent, root provenance and exclusion/advanced opt-in policy before and after the existing manifest resolver. They do not resolve versions, authorize installation, report runtime availability or change state.
+- `module_preset_catalog` exposes the first-party functional root selections and independent optional defaults through `ModulePresetCatalog`. Its `validate_against` checks the complete trusted catalog's slug/required facts. `ModulePresetSelection`, `initial_selection`, `select_roots`, `ModulePresetReason` and `validate_resolved_selection` implement explicit, deterministic selection intent, root provenance and exclusion/advanced opt-in policy before and after the existing manifest resolver. The selection also carries optional exact version pins; `validate_version_pins` compares them against resolved semantic versions without adding roots or relabeling packages. These operations do not resolve versions, authorize installation, report runtime availability or change state.
 
 - `ModulesModule` implements the platform module and migration-source contracts
   and registers the artifact-event and schedule-delivery workers.
