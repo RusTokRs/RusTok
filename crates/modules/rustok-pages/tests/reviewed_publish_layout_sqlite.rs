@@ -340,7 +340,7 @@ async fn publish_reviewed_fails_closed_when_template_is_missing() -> TestResult<
     let service = PageService::new(db.clone(), event_bus);
     let actor = SecurityContext::system();
 
-    // Create a page with a non-existent template
+    // Simulate an existing page created before layout validation became mandatory.
     let page = service
         .create(
             tenant_id,
@@ -353,7 +353,7 @@ async fn publish_reviewed_fails_closed_when_template_is_missing() -> TestResult<
                     meta_title: None,
                     meta_description: None,
                 }],
-                template: Some("non-existent-layout".to_string()),
+                template: Some("default".to_string()),
                 body: Some(PageBodyInput {
                     locale: "en".to_string(),
                     document: valid_fly_project_json("Orphan Page Content"),
@@ -363,6 +363,21 @@ async fn publish_reviewed_fails_closed_when_template_is_missing() -> TestResult<
             },
         )
         .await?;
+
+    let mut legacy: rustok_pages::entities::page::ActiveModel =
+        rustok_pages::entities::page::Entity::find_by_id(page.id)
+            .one(&db)
+            .await?
+            .unwrap()
+            .into();
+    legacy.template = Set("non-existent-layout".into());
+    legacy.update(&db).await?;
+    assert!(
+        service
+            .duplicate_page(tenant_id, actor.clone(), page.id)
+            .await
+            .is_err()
+    );
 
     let body_response = page.body.as_ref().unwrap();
     let reviewed = PageBuilderReviewedPublishRuntime::new(
@@ -412,6 +427,10 @@ async fn save_document_strips_layout_nodes_before_persistence() -> TestResult<()
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let service = PageService::new(db.clone(), event_bus);
     let actor = SecurityContext::system();
+
+    PageTemplateService::new(db.clone())
+        .save(tenant_id, &actor, "site", "en", vec![], vec![], None)
+        .await?;
 
     let page = service
         .create(

@@ -10,7 +10,7 @@ the current catalog allows the exact key. Changing starters does not overwrite t
 operator's layout choice. **Preview starter** shows the selected
 saved body before creation in the interactive form. The preview has no effects
 on the draft, excludes layout chrome, and does not request external media. Layout catalog errors block creation; the selected key is rechecked
-before create; the create mutation also requests server-side checked layout selection
+before create. The server independently checks every page locale on creation
 (PostgreSQL/SQLite; non-default selection fails closed on MySQL). It validates
 existence, not a layout revision. The page workspace can
 create a new starter from a saved exact-locale working body and displays its revision;

@@ -334,10 +334,9 @@ async fn postgres_concurrent_page_create_replays_across_independent_connections(
                 tenant_id,
                 security.clone(),
                 input.clone(),
-                true,
                 request_key.clone()
             ),
-            peer_service.create_with_receipt(tenant_id, security.clone(), input, true, request_key),
+            peer_service.create_with_receipt(tenant_id, security.clone(), input, request_key),
         );
         let first = left?;
         let second = right?;

@@ -403,7 +403,6 @@ export async function createPage(
           }
         ],
         template: input.template ?? null,
-        checkedLayout: true,
         body: input.document ? { locale: input.locale.trim(), document: input.document } : null,
         channelSlugs: input.channelSlugs ?? null,
         idempotencyKey: input.idempotencyKey ?? null,

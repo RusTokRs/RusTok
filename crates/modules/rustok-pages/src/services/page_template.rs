@@ -619,7 +619,7 @@ impl PageTemplateService {
         // READ COMMITTED makes the usage check after a waited advisory lock observe
         // the winner's commit even if the connection default is REPEATABLE READ.
         if tx.get_database_backend() == DatabaseBackend::Postgres {
-            prepare_checked_layout_transaction(&tx).await?;
+            prepare_layout_catalog_transaction(&tx).await?;
         }
         crate::services::page::lock_site_symbol_catalog_in_tx(&tx, tenant_id, &locale).await?;
         if tx.get_database_backend() == DatabaseBackend::Sqlite {
@@ -657,8 +657,8 @@ impl PageTemplateService {
     }
 }
 
-/// Must be the first statement of a checked creation transaction.
-pub(crate) async fn prepare_checked_layout_transaction(
+/// Select an isolation level before the transaction first reads or writes state.
+pub(crate) async fn prepare_layout_catalog_transaction(
     tx: &DatabaseTransaction,
 ) -> PagesResult<()> {
     match tx.get_database_backend() {

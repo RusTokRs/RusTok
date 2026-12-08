@@ -352,8 +352,6 @@ struct PageVariables {
 struct CreatePageInput {
     translations: Vec<PageTranslationWriteInput>,
     template: Option<String>,
-    #[serde(rename = "checkedLayout")]
-    checked_layout: bool,
     body: Option<PageBodyWriteInput>,
     #[serde(rename = "channelSlugs", skip_serializing_if = "Option::is_none")]
     channel_slugs: Option<Vec<String>>,
@@ -795,7 +793,6 @@ pub async fn create_page(
                     meta_description: None,
                 }],
                 template: draft.template,
-                checked_layout: true,
                 body: Some(PageBodyWriteInput {
                     locale: draft.locale,
                     document: draft.document,

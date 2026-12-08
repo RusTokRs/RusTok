@@ -834,6 +834,96 @@ async fn sqlite_duplicate_restores_are_serialized_across_independent_pools() -> 
 }
 
 #[tokio::test]
+async fn historical_unchecked_create_receipts_replay_without_allowing_a_new_write() -> TestResult<()>
+{
+    use rustok_pages::entities::page_create_operation_receipt;
+    use sha2::{Digest, Sha256};
+    let tenant = Uuid::new_v4();
+    let db = setup_db().await?;
+    let security = SecurityContext::system();
+    let service = PageService::new(db.clone(), mock_transactional_event_bus());
+    let mut input = CreatePageInput {
+        translations: vec![PageTranslationInput {
+            locale: "en".into(),
+            title: "Existing page".into(),
+            slug: Some("existing".into()),
+            meta_title: None,
+            meta_description: None,
+        }],
+        template: Some("default".into()),
+        body: None,
+        channel_slugs: None,
+        publish: false,
+    };
+    let mut original = service
+        .create(tenant, security.clone(), input.clone())
+        .await?;
+    let legacy_key = "retired-layout";
+    input.template = Some(legacy_key.into());
+    let mut existing: page::ActiveModel = page::Entity::find_by_id(original.id)
+        .one(&db)
+        .await?
+        .unwrap()
+        .into();
+    existing.template = Set(legacy_key.into());
+    existing.update(&db).await?;
+    original.template = legacy_key.into();
+    let hash = hex::encode(Sha256::digest(serde_json::to_vec(&(
+        "page-create-v1",
+        tenant,
+        security.user_id,
+        false,
+        &input,
+    ))?));
+    page_create_operation_receipt::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(tenant),
+        actor_id: Set(security.user_id),
+        idempotency_key: Set("original-legacy-create".into()),
+        request_hash: Set(hash),
+        page_id: Set(original.id),
+        response_json: Set(serde_json::to_string(&original)?),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(&db)
+    .await?;
+    let replayed = service
+        .create_with_receipt(
+            tenant,
+            security.clone(),
+            input.clone(),
+            "original-legacy-create".into(),
+        )
+        .await?;
+    assert_eq!(replayed.id, original.id);
+    assert_eq!(replayed.template, legacy_key);
+    input.translations[0].slug = Some("new-page".into());
+    let blocked = service
+        .create_with_receipt(tenant, security, input, "new-create".into())
+        .await;
+    assert!(
+        matches!(blocked, Err(PagesError::Validation(message)) if message.contains(legacy_key))
+    );
+    assert_eq!(
+        page::Entity::find()
+            .filter(page::Column::TenantId.eq(tenant))
+            .all(&db)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        page_create_operation_receipt::Entity::find()
+            .filter(page_create_operation_receipt::Column::TenantId.eq(tenant))
+            .all(&db)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn page_create_receipt_replays_the_original_result_after_later_writes() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;
@@ -858,7 +948,6 @@ async fn page_create_receipt_replays_the_original_result_after_later_writes() ->
             tenant_id,
             security.clone(),
             input.clone(),
-            true,
             "pages-create-receipt-1".to_string(),
         )
         .await?;
@@ -887,7 +976,6 @@ async fn page_create_receipt_replays_the_original_result_after_later_writes() ->
             tenant_id,
             security.clone(),
             input.clone(),
-            true,
             "pages-create-receipt-1".to_string(),
         )
         .await?;
@@ -915,7 +1003,6 @@ async fn page_create_receipt_replays_the_original_result_after_later_writes() ->
             tenant_id,
             security,
             changed_input,
-            true,
             "pages-create-receipt-1".to_string(),
         )
         .await
@@ -960,14 +1047,12 @@ async fn concurrent_page_create_replays_across_independent_sqlite_pools() -> Tes
             tenant_id,
             security.clone(),
             input.clone(),
-            true,
             "pages-create-concurrent-1".to_string(),
         ),
         peer_service.create_with_receipt(
             tenant_id,
             security,
             input,
-            true,
             "pages-create-concurrent-1".to_string(),
         ),
     );

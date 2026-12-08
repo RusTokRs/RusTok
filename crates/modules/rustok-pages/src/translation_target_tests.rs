@@ -157,10 +157,7 @@ async fn applying_a_new_metadata_locale_requires_its_exact_assigned_layout() {
         .unwrap();
     let mut input = source_page_input();
     input.template = Some("site".into());
-    let page = service
-        .create_with_catalog_layout(tenant, system.clone(), input)
-        .await
-        .unwrap();
+    let page = service.create(tenant, system.clone(), input).await.unwrap();
     let apply = || ApplyExactPageMetadataTranslationInput {
         source_locale: TenantLocale::new("en").unwrap(),
         target_locale: TenantLocale::new("fr").unwrap(),

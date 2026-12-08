@@ -18,9 +18,9 @@ the configured interactive Rust admin, in a new tab; Next does not
 implement a parallel editor. The create
 form offers exact-locale layout keys and shows whether the starter's suggested key
 is available, without applying it automatically. Catalog errors stop creation; a
-preflight rechecks the choice; the create mutation also requests server-side checked
-layout selection (PostgreSQL/SQLite; non-default selection fails closed on MySQL).
-It validates existence, not a layout revision. This integration has not yet
+preflight rechecks the choice, and the server independently checks all page
+locales (PostgreSQL/SQLite; non-default assignment fails closed on MySQL).
+Creation validates existence, not a layout revision. This integration has not yet
 been verified against a running server or in a browser.
 
 Managers can open **Check published layout** from a published row to view the

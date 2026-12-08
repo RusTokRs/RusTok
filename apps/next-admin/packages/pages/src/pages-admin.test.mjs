@@ -283,13 +283,13 @@ test('createPage enforces non-empty title/locale and enforces publish=false', as
   );
 
   const created = await api.createPage(
-    { locale: 'en', title: 'About Us', slug: 'about-us', idempotencyKey: 'create-op-1' },
+    { locale: 'en', title: 'About Us', slug: 'about-us', template: 'site', idempotencyKey: 'create-op-1' },
     { tenantId: 'tenant-1' }
   );
 
   assert.equal(created.id, 'p-1');
   assert.equal(capturedVars.input.publish, false);
-  assert.equal(capturedVars.input.checkedLayout, true);
+  assert.equal(capturedVars.input.template, 'site');
   assert.equal(capturedVars.input.idempotencyKey, 'create-op-1');
   assert.equal(capturedVars.input.translations[0].title, 'About Us');
   assert.equal(capturedVars.input.translations[0].locale, 'en');

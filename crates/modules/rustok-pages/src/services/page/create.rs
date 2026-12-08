@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
+
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait,
+    QueryFilter, QueryOrder,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -20,6 +23,9 @@ use crate::entities::{
 };
 use crate::error::{
     PAGE_CREATE_IDEMPOTENCY_CONFLICT, PAGE_CREATE_OPERATION_INTEGRITY, PagesError, PagesResult,
+};
+use crate::services::page_template::{
+    lock_and_check_selected_layout, prepare_layout_catalog_transaction,
 };
 use crate::services::rbac::{can_read_page_source, enforce_scope};
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
@@ -61,12 +67,38 @@ fn page_create_idempotency_conflict() -> PagesError {
     ))
 }
 
+fn page_create_request_hash(
+    tenant_id: Uuid,
+    actor_id: Option<Uuid>,
+    historically_checked: bool,
+    input: &CreatePageInput,
+) -> PagesResult<String> {
+    let bytes = serde_json::to_vec(&(
+        "page-create-v1",
+        tenant_id,
+        actor_id,
+        historically_checked,
+        input,
+    ))
+    .map_err(|error| PagesError::validation(format!("Cannot hash page create request: {error}")))?;
+    Ok(hex::encode(Sha256::digest(bytes)))
+}
+
+fn require_layout_assignment(security: &SecurityContext) -> PagesResult<()> {
+    if security.get_scope(Resource::Pages, Action::Manage) != PermissionScope::All {
+        return Err(PagesError::forbidden(
+            "Non-default layout creation requires Pages management permission",
+        ));
+    }
+    Ok(())
+}
+
 fn page_create_response_from_receipt(
     receipt: &page_create_operation_receipt::Model,
     actor_id: Option<Uuid>,
-    request_hash: &str,
+    accepted_hashes: &[String; 2],
 ) -> PagesResult<PageResponse> {
-    if receipt.actor_id != actor_id || receipt.request_hash != request_hash {
+    if receipt.actor_id != actor_id || !accepted_hashes.contains(&receipt.request_hash) {
         return Err(page_create_idempotency_conflict());
     }
     let response: PageResponse = serde_json::from_str(&receipt.response_json).map_err(|_| {
@@ -98,21 +130,7 @@ impl PageService {
         security: SecurityContext,
         input: CreatePageInput,
     ) -> PagesResult<PageResponse> {
-        self.create_inner(tenant_id, security, input, false, None)
-            .await
-    }
-
-    /// Create with an exact-locale catalog layout. Legacy `create` retains free-form labels.
-    /// Non-default selection serializes against catalog deletion on PostgreSQL and SQLite.
-    #[instrument(skip(self, input, security))]
-    pub async fn create_with_catalog_layout(
-        &self,
-        tenant_id: Uuid,
-        security: SecurityContext,
-        input: CreatePageInput,
-    ) -> PagesResult<PageResponse> {
-        self.create_inner(tenant_id, security, input, true, None)
-            .await
+        self.create_inner(tenant_id, security, input, None).await
     }
 
     /// Creates a page and records a durable acknowledgement under a caller-stable key.
@@ -125,17 +143,10 @@ impl PageService {
         tenant_id: Uuid,
         security: SecurityContext,
         input: CreatePageInput,
-        checked_layout: bool,
         idempotency_key: String,
     ) -> PagesResult<PageResponse> {
-        self.create_inner(
-            tenant_id,
-            security,
-            input,
-            checked_layout,
-            Some(idempotency_key),
-        )
-        .await
+        self.create_inner(tenant_id, security, input, Some(idempotency_key))
+            .await
     }
 
     async fn create_inner(
@@ -143,24 +154,21 @@ impl PageService {
         tenant_id: Uuid,
         security: SecurityContext,
         input: CreatePageInput,
-        checked_layout: bool,
         idempotency_key: Option<String>,
     ) -> PagesResult<PageResponse> {
         enforce_scope(&security, Resource::Pages, Action::Create)?;
         let receipt_request = idempotency_key
             .map(|raw| {
                 let key = normalize_page_create_key(&raw)?;
-                let bytes = serde_json::to_vec(&(
-                    "page-create-v1",
-                    tenant_id,
-                    security.user_id,
-                    checked_layout,
-                    &input,
+                // New receipts keep the checked v1 fingerprint. The unchecked
+                // v1 hash only replays an exact historical receipt; it cannot write.
+                Ok::<_, PagesError>((
+                    key,
+                    [
+                        page_create_request_hash(tenant_id, security.user_id, true, &input)?,
+                        page_create_request_hash(tenant_id, security.user_id, false, &input)?,
+                    ],
                 ))
-                .map_err(|error| {
-                    PagesError::validation(format!("Cannot hash page create request: {error}"))
-                })?;
-                Ok::<_, PagesError>((key, hex::encode(Sha256::digest(bytes))))
             })
             .transpose()?;
         if input.publish {
@@ -178,54 +186,31 @@ impl PageService {
             .template
             .clone()
             .unwrap_or_else(|| "default".to_string());
-        if checked_layout {
-            // Pages have one layout key globally; the checked contract intentionally supports
-            // one exact translation, not a misleading multi-locale partial validation.
-            if input.translations.len() != 1 {
-                return Err(PagesError::validation(
-                    "Catalog layout creation requires exactly one translation",
-                ));
-            }
-            if template != "default"
-                && security.get_scope(Resource::Pages, Action::Manage) != PermissionScope::All
-            {
-                return Err(PagesError::forbidden(
-                    "Non-default layout creation requires Pages management permission",
-                ));
-            }
-        }
+        let required_locales = input
+            .translations
+            .iter()
+            .map(|translation| normalize_locale(&translation.locale))
+            .collect::<PagesResult<BTreeSet<_>>>()?;
         let metadata = build_page_metadata(&template, None);
         let channel_slugs = normalize_channel_slugs(input.channel_slugs.as_deref().unwrap_or(&[]));
         let body = normalize_page_body_input(input.body)?;
-        if let Some(body) = body.as_ref() {
-            let has_translation = input.translations.iter().any(|translation| {
-                normalize_locale(&translation.locale).is_ok_and(|locale| locale == body.locale)
-            });
-            if !has_translation {
-                return Err(PagesError::validation(format!(
-                    "Page document locale `{}` requires a matching page translation",
-                    body.locale
-                )));
-            }
-        }
-        if checked_layout
-            && body
-                .as_ref()
-                .is_some_and(|body| body.locale != response_locale)
+        if let Some(body) = &body
+            && !required_locales.contains(&body.locale)
         {
-            return Err(PagesError::validation(
-                "Catalog layout and body locales must match",
-            ));
+            return Err(PagesError::validation(format!(
+                "Page document locale `{}` requires a matching page translation",
+                body.locale
+            )));
         }
         let now = body_revision_timestamp(Utc::now());
         let txn = self.begin_page_write_transaction().await?;
         // PostgreSQL isolation must be selected before receipt reads or writes,
         // including creation requests that may turn out to be replays.
-        if checked_layout && template != "default" {
-            crate::services::page_template::prepare_checked_layout_transaction(&txn).await?;
+        if template != "default" && txn.get_database_backend() == DatabaseBackend::Postgres {
+            prepare_layout_catalog_transaction(&txn).await?;
         }
 
-        if let Some((key, request_hash)) = receipt_request.as_ref()
+        if let Some((key, request_hashes)) = receipt_request.as_ref()
             && let Some(receipt) = page_create_operation_receipt::Entity::find()
                 .filter(page_create_operation_receipt::Column::TenantId.eq(tenant_id))
                 .filter(page_create_operation_receipt::Column::IdempotencyKey.eq(key))
@@ -233,17 +218,20 @@ impl PageService {
                 .await?
         {
             let response =
-                page_create_response_from_receipt(&receipt, security.user_id, request_hash)?;
+                page_create_response_from_receipt(&receipt, security.user_id, request_hashes)?;
             txn.commit().await?;
             return Ok(response);
         }
-        let receipt_reservation = if let Some((key, request_hash)) = receipt_request.as_ref() {
+        if template != "default" {
+            require_layout_assignment(&security)?;
+        }
+        let receipt_reservation = if let Some((key, request_hashes)) = receipt_request.as_ref() {
             let inserted = page_create_operation_receipt::ActiveModel {
                 id: Set(Uuid::new_v4()),
                 tenant_id: Set(tenant_id),
                 actor_id: Set(security.user_id),
                 idempotency_key: Set(key.clone()),
-                request_hash: Set(request_hash.clone()),
+                request_hash: Set(request_hashes[0].clone()),
                 // This reservation is transaction-local. It is completed before commit;
                 // a competing PostgreSQL insert waits on the unique key before doing any
                 // page/slug writes, then replays the committed response after rollback.
@@ -266,7 +254,7 @@ impl PageService {
                         return page_create_response_from_receipt(
                             &receipt,
                             security.user_id,
-                            request_hash,
+                            request_hashes,
                         );
                     }
                     return Err(insert_error.into());
@@ -281,14 +269,10 @@ impl PageService {
             Self::ensure_builder_enabled_in_tx(&txn, tenant_id).await?;
         }
 
-        if checked_layout && template != "default" {
-            crate::services::page_template::lock_and_check_selected_layout(
-                &txn,
-                tenant_id,
-                &response_locale,
-                &template,
-            )
-            .await?;
+        if template != "default" {
+            for locale in &required_locales {
+                lock_and_check_selected_layout(&txn, tenant_id, locale, &template).await?;
+            }
         }
 
         for translation in &input.translations {
@@ -430,8 +414,14 @@ impl PageService {
         if !source_bodies.is_empty() && !can_read_page_source(&security, source.author_id) {
             return Err(PagesError::forbidden("Permission denied"));
         }
-        let template = source.template.clone();
-        let metadata = source.metadata.clone();
+        let (template, metadata) = if source.template.is_empty() {
+            (
+                "default".to_string(),
+                build_page_metadata("default", Some(&source.metadata)),
+            )
+        } else {
+            (source.template.clone(), source.metadata.clone())
+        };
 
         let source_translations = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
@@ -443,6 +433,19 @@ impl PageService {
             return Err(PagesError::validation(
                 "Duplicating a page requires at least one source translation",
             ));
+        }
+
+        if template != "default" {
+            require_layout_assignment(&security)?;
+            let locales = source_translations
+                .iter()
+                .map(|translation| &translation.locale)
+                .chain(source_bodies.iter().map(|body| &body.locale))
+                .map(|locale| normalize_locale(locale))
+                .collect::<PagesResult<BTreeSet<_>>>()?;
+            for locale in locales {
+                lock_and_check_selected_layout(&txn, tenant_id, &locale, &template).await?;
+            }
         }
 
         let mut translations = Vec::with_capacity(source_translations.len());

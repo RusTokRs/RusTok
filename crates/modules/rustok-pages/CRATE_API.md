@@ -70,13 +70,19 @@ non-default keys, full records and builder composition require `pages:manage`.
 Existing non-default pages may therefore be inaccessible in the builder to editors
 without that grant; a page-scoped composition permission remains open. Admin clients recheck their
 explicit selection immediately before creating a page, without silently substituting
-`default` on errors. Both admins also opt into GraphQL `checkedLayout`: the server
-accepts a single translation, requires `pages:manage` for non-default keys and checks
-the exact tenant/locale layout inside the creation transaction, serialized with
-same-locale catalog deletion on PostgreSQL and SQLite. PostgreSQL selects
-READ COMMITTED before reading or reserving an idempotency receipt; SQLite
-may return a busy error under contention. Checked non-default writes fail
+`default` on errors. REST and GraphQL creation validate every exact translation
+locale against the chosen non-default layout, with Pages management
+permission and the same catalog locks as deletion on PostgreSQL and
+SQLite. Duplication validates the copied locales and layout under the
+same rule. The virtual default needs no catalog row. PostgreSQL selects
+READ COMMITTED before reading or reserving create receipts; SQLite may
+return a busy error under contention. Non-default assignment fails
 closed on MySQL.
+
+The former GraphQL opt-in field is removed: deploy the server and admin
+clients together. Durable create receipts remain replayable for the same
+actor and exact input, including receipts from the former unchecked mode;
+historical receipt matching never admits a new write.
 
 A metadata patch assigning a **different non-default layout** requires
 `pages:manage` and validates every existing and newly added translation
@@ -88,9 +94,9 @@ does not require repairing a legacy assignment; operators may explicitly
 switch to the virtual default. No successful metadata write publishes
 or replaces an existing landing artifact.
 
-Unchecked creation still accepts legacy layout labels and is outside this
-guarantee. Layout existence, not a catalog revision, is pinned through
-these writes. Reviewed publish still checks every published body locale.
+Existing free-form assignments are not rewritten; new creations and copies
+cannot introduce one. Checks validate existence, not a catalog revision.
+Reviewed publish still checks every published body locale.
 
 `pageTemplatePublishedUsage(key, locale, after)` reports live translations
 assigned to the exact layout, with UUID cursor pagination. Managers can

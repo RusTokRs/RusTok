@@ -49,7 +49,6 @@ impl PagesMutation {
         let tenant_id = mutation_tenant_id(tenant, &auth, tenant_id)?;
 
         let service = PageService::new(db.clone(), event_bus.clone());
-        let checked_layout = input.checked_layout.unwrap_or(false);
         let idempotency_key = input.idempotency_key;
         let create_input = CreatePageInput {
             translations: input
@@ -65,17 +64,7 @@ impl PagesMutation {
         let security = page_security(&auth);
         let page = if let Some(idempotency_key) = idempotency_key {
             service
-                .create_with_receipt(
-                    tenant_id,
-                    security,
-                    create_input,
-                    checked_layout,
-                    idempotency_key,
-                )
-                .await
-        } else if checked_layout {
-            service
-                .create_with_catalog_layout(tenant_id, security, create_input)
+                .create_with_receipt(tenant_id, security, create_input, idempotency_key)
                 .await
         } else {
             service.create(tenant_id, security, create_input).await

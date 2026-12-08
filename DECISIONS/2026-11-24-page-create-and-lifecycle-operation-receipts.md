@@ -27,8 +27,11 @@ unless the receipt outlives the deleted row.
 1. Page creation accepts an optional caller-generated `idempotencyKey`.
    The key is validated as 1..128 safe ASCII characters and is unique per
    tenant in `page_create_operation_receipts`. The request hash binds the
-   tenant, actor, checked-layout mode and complete create input, including the
-   optional initial document.
+   tenant, actor and complete create input, including the optional initial
+   document. The v1 hash retains a historical boolean discriminator. New
+   writes always validate the layout and store the former checked hash.
+   Either v1 discriminator can match an existing receipt for the exact
+   actor and input; an old unchecked receipt never admits a new write.
 2. A create reserves its unique key inside the same write transaction **before**
    slug checks or page writes. On PostgreSQL, a competing insert waits on the
    unique key; after the winner commits, the loser rolls back and replays the

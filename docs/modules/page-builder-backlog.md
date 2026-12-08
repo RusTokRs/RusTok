@@ -579,14 +579,13 @@ this promotes the module or checkout to production-ready. Draft KV driver, reten
    revision without guaranteeing it remained latest through insertion. Both UIs offer
    metadata-only editing and confirmed revision-guarded deletion of tenant starters.
    Both create forms list exact-locale layout keys, show suggested-layout availability
-   and recheck the explicit choice. Both request the new checked-layout create contract;
-   same-locale creation/deletion serialization is implemented for PostgreSQL
-   production and SQLite integration tests. Checked creation selects its
-   PostgreSQL isolation before reading or reserving receipts. Switching a
-   page to a non-default layout checks all of its translation locales;
-   metadata edits and approved translation applies check the exact layout
-   when a locale is added. Unchecked creation and pre-existing free-form
-   labels remain outside this guarantee; layout revisions are not pinned.
+   and recheck the explicit choice. The canonical REST and GraphQL creation
+   owner validates the chosen layout for every exact translation locale. Page
+   duplication validates its copied layout and locales by the same rule.
+   PostgreSQL sets isolation before receipt access; previously stored create
+   receipts remain replayable. Metadata edits and approved translation applies
+   check the exact layout when a locale is added. Existing free-form labels are
+   not rewritten and layout revisions are not pinned.
    Creators without `pages:manage` are offered only `default`, since non-default
    builder composition is manage-only; page-scoped composition authorization for
    editors of existing non-default pages remains open. Direct starter content editing now opens the observed tenant starter in the

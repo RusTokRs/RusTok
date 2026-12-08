@@ -1198,7 +1198,7 @@ async fn metadata_updates_are_cas_guarded_and_preserve_document_and_thumbnail() 
 }
 
 #[tokio::test]
-async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_legacy_labels()
+async fn create_checks_the_layout_for_every_translation_and_rejects_unknown_labels()
 -> TestResult<()> {
     use rustok_api::Permission;
     use rustok_core::UserRole;
@@ -1238,25 +1238,25 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
         .await?;
     assert!(
         pages
-            .create_with_catalog_layout(other, actor.clone(), input("site", "en", "other"))
+            .create(other, actor.clone(), input("site", "en", "other"))
             .await
             .is_err()
     );
     assert!(
         pages
-            .create_with_catalog_layout(tenant, actor.clone(), input("site", "ru", "wrong-locale"))
+            .create(tenant, actor.clone(), input("site", "ru", "wrong-locale"))
             .await
             .is_err()
     );
     assert!(
         pages
-            .create_with_catalog_layout(tenant, creator, input("site", "en", "forbidden"))
+            .create(tenant, creator, input("site", "en", "forbidden"))
             .await
             .is_err()
     );
     assert!(
         pages
-            .create_with_catalog_layout(tenant, actor.clone(), input("missing", "en", "missing"))
+            .create(tenant, actor.clone(), input("missing", "en", "missing"))
             .await
             .is_err()
     );
@@ -1270,12 +1270,12 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
     });
     assert!(
         pages
-            .create_with_catalog_layout(tenant, actor.clone(), multiple)
+            .create(tenant, actor.clone(), multiple.clone())
             .await
             .is_err()
     );
     pages
-        .create_with_catalog_layout(tenant, actor.clone(), input("site", "en", "selected"))
+        .create(tenant, actor.clone(), input("site", "en", "selected"))
         .await?;
     assert!(
         catalog
@@ -1284,15 +1284,29 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
             .is_err()
     );
     pages
-        .create_with_catalog_layout(
+        .create(
             tenant,
             actor.clone(),
             input("default", "en", "default-page"),
         )
         .await?;
-    pages
-        .create(tenant, actor.clone(), input("legacy-label", "en", "legacy"))
+    assert!(
+        pages
+            .create(tenant, actor.clone(), input("legacy-label", "en", "legacy"))
+            .await
+            .is_err()
+    );
+    catalog
+        .save(tenant, &actor, "site", "ru", vec![], vec![], None)
         .await?;
+    let multiple = pages.create(tenant, actor.clone(), multiple).await?;
+    assert_eq!(multiple.template, "site");
+    assert_eq!(multiple.available_locales, ["en", "ru"]);
+    let copied = pages
+        .duplicate_page(tenant, actor.clone(), multiple.id)
+        .await?;
+    assert_eq!(copied.template, "site");
+    assert_eq!(copied.available_locales, ["en", "ru"]);
     let unused_layout = catalog
         .save(tenant, &actor, "deleted", "en", vec![], vec![], None)
         .await?;
@@ -1301,7 +1315,7 @@ async fn checked_layout_creation_requires_exact_catalog_entry_and_preserves_lega
         .await?;
     assert!(
         pages
-            .create_with_catalog_layout(tenant, actor, input("deleted", "en", "after-delete"))
+            .create(tenant, actor, input("deleted", "en", "after-delete"))
             .await
             .is_err()
     );
@@ -1455,7 +1469,7 @@ async fn metadata_assignment_requires_the_layout_in_every_locale_and_does_not_re
 }
 
 #[tokio::test]
-async fn checked_layout_create_and_same_locale_delete_do_not_both_commit() -> TestResult<()> {
+async fn layout_create_and_same_locale_delete_do_not_both_commit() -> TestResult<()> {
     use rustok_pages::PageTemplateService;
     use rustok_pages::entities::{page, page_template};
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -1490,7 +1504,7 @@ async fn checked_layout_create_and_same_locale_delete_do_not_both_commit() -> Te
         // Either writer may fail on SQLite contention. Check the committed state,
         // not just the return value (a post-commit response read could also fail).
         let (created, deleted) = tokio::join!(
-            pages.create_with_catalog_layout(tenant, actor.clone(), input),
+            pages.create(tenant, actor.clone(), input),
             catalog.delete(tenant, &actor, &key, "en", layout.revision),
         );
         assert!(!(created.is_ok() && deleted.is_ok()));

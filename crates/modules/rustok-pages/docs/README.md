@@ -143,13 +143,16 @@ locale and transient body; Pages rechecks source authority and resolves the
 assigned layout itself in a read snapshot. Saved previews still read their body
 from storage. Neither preview writes the working copy or published artifact. Both create
 forms check the chosen key against the catalog and recheck immediately before
-creation, failing visibly on lookup errors. Both request opt-in `checkedLayout`
-creation: for a single translation it checks exact tenant/locale existence while
-serializing with same-locale deletion on PostgreSQL in production and SQLite in integration tests. SQLite contention can fail with a busy error. It does not pin the layout
-revision and does not cover legacy create/metadata free-form labels or cross-locale
-deletion. The server must be deployed before clients send the new input field. Reviewed
-publish must resolve non-default layouts for every page locale. The new database and
-concurrency behavior has not yet been verified in this environment.
+creation, failing visibly on lookup errors. REST and GraphQL creation
+and page duplication require a real exact-locale layout for every assigned
+locale, or the virtual default. Non-default selection is serialized with
+catalog deletion on PostgreSQL and SQLite without pinning a specific
+layout revision. SQLite contention can return a busy error. This does
+not rewrite existing legacy labels. Deploy the changed GraphQL schema
+and both admins together; old successful create receipts remain
+replayable without admitting new unchecked writes. Reviewed publish
+still resolves non-default layouts for every published body locale.
+
 See the [page layout decision](../../../../DECISIONS/2026-10-09-page-layouts-and-menu-page-links.md).
 Layout and site-symbol edits still require manual review and republication.
 Direct symbol writes compare the opaque `revision` returned by `siteSymbols`
@@ -209,8 +212,8 @@ creating a page. Only the body is shown, without shared layout or externally
 hosted media. The preview is read-only and sandboxed.
 **Use suggested layout** selects the suggested key only if the
 current exact-locale catalog lists it. This is an explicit choice, not a side effect
-of selecting a starter. The chosen key still passes the normal checked-layout
-creation path. Tenant starter saves and deletes use opaque revision tokens.
+of selecting a starter. The chosen key still passes the normal server-side layout
+validation path. Tenant starter saves and deletes use opaque revision tokens.
 `default_template_key` is syntax-checked when saved, not resolved for a locale.
 Old writers must be stopped during the CAS migration.
 
