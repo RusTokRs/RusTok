@@ -116,6 +116,7 @@ async fn postgres_concurrent_locale_policy_requests_replay_one_durable_receipt()
             locales: vec![
                 locale_entry("en", true, true, None),
                 locale_entry("pt_br", false, true, Some("en")),
+                locale_entry("ru", false, true, None),
             ],
         };
 
@@ -191,14 +192,14 @@ async fn postgres_concurrent_locale_policy_requests_replay_one_durable_receipt()
                 .iter()
                 .map(|entry| entry.locale.as_str())
                 .collect::<Vec<_>>(),
-            vec!["en", "pt-BR"]
+            vec!["en", "pt-BR", "ru"]
         );
 
         let locales = tenant_locale::Entity::find()
             .filter(tenant_locale::Column::TenantId.eq(tenant.id))
             .all(&test_db.db_a)
             .await?;
-        assert_eq!(locales.len(), 2);
+        assert_eq!(locales.len(), 3);
         assert!(locales.iter().all(|locale| locale.policy_revision == 2));
 
         let receipt_count = tenant_locale_policy_receipt::Entity::find()

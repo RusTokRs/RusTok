@@ -622,6 +622,7 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
         locales: vec![
             locale_entry("en", true, true, None),
             locale_entry("pt_br", false, true, Some("en")),
+            locale_entry("ru", false, true, None),
         ],
     };
     let applied = service
@@ -638,7 +639,7 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
             .iter()
             .map(|entry| entry.locale.as_str())
             .collect::<Vec<_>>(),
-        vec!["en", "pt-BR"]
+        vec!["en", "pt-BR", "ru"]
     );
 
     let replay = service
@@ -665,7 +666,8 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
 
 #[tokio::test]
 async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_languages() {
-    let service = outbox_service(setup_db().await);
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
     let tenant = service
         .create_tenant(CreateTenantInput {
             name: "Multilingual site".into(),
@@ -727,6 +729,22 @@ async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_la
             .collect::<Vec<_>>(),
         vec![("en", false), ("fr", true), ("ru", true)]
     );
+    let events = SysEvents::find()
+        .all(&db)
+        .await
+        .expect("read locale events");
+    for (event_type, locale) in [("locale.enabled", "fr"), ("locale.disabled", "en")] {
+        let matching = events
+            .iter()
+            .filter(|event| event.event_type == event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].payload["event"]["data"]["locale"], locale);
+        assert_eq!(
+            matching[0].payload["tenant_id"],
+            serde_json::json!(tenant.id)
+        );
+    }
 }
 
 #[tokio::test]
@@ -879,6 +897,7 @@ async fn tenant_locale_changes_and_receipt_roll_back_with_selected_publisher_wit
         locales: vec![
             locale_entry("en", true, true, None),
             locale_entry("fr", false, true, Some("en")),
+            locale_entry("ru", false, true, None),
         ],
     };
 
