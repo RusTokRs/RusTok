@@ -17,7 +17,11 @@ import { getStorefrontTenantSlug } from '@/shared/api/modules';
 import { buildSeoMetadata } from '@/shared/seo/metadata';
 import { resolveSeoPageContextForRoute } from '@/shared/seo/runtime';
 import { fetchStorefrontOrders } from '@rustok/order-frontend';
-import { fetchProfileLocaleSettings, ProfileLocaleForm } from '@rustok/profiles-frontend';
+import {
+  fetchProfileAvatarChoices, fetchProfileAvatarSettings, fetchProfileLocaleSettings,
+  ProfileAvatarForm, ProfileLocaleForm
+} from '@rustok/profiles-frontend';
+import { saveAccountProfileAvatar } from './profile-avatar-action';
 import { saveAccountProfileLocale } from './profile-locale-action';
 import { ADMIN_TOKEN_KEY, ADMIN_USER_KEY, type AuthUser } from '@/shared/lib/auth';
 import {
@@ -78,12 +82,20 @@ export default async function AccountPage({ params }: AccountPageProps) {
     }
   }
 
-  const [ordersData, profileSettings, profileText] = await Promise.all([
+  const [ordersData, profileSettings, avatarSettings, profileText] = await Promise.all([
     token ? fetchStorefrontOrders(storefrontGraphql, { perPage: 3 }, tenantSlug, token) : null,
     token && tenantSlug
       ? fetchProfileLocaleSettings(storefrontGraphql, token, tenantSlug)
           .then((profile) => ({ kind: 'loaded' as const, profile }))
           .catch(() => ({ kind: 'unavailable' as const }))
+      : null,
+    token && tenantSlug
+      ? fetchProfileAvatarSettings(storefrontGraphql, token, tenantSlug)
+          .then(async (profile) => profile && ({
+            profile,
+            choices: await fetchProfileAvatarChoices(storefrontGraphql, token, tenantSlug).catch(() => null)
+          }))
+          .catch(() => null)
       : null,
     getTranslations('ProfilesSettings')
   ]);
@@ -153,6 +165,29 @@ export default async function AccountPage({ params }: AccountPageProps) {
         )}
         {profileSettings?.kind === 'unavailable' && (
           <p role='alert' className='text-sm text-destructive'>{profileText('unavailable')}</p>
+        )}
+
+        {avatarSettings && (
+          <ProfileAvatarForm
+            key={avatarSettings.profile.tenantId + ':' + avatarSettings.profile.userId}
+            initial={avatarSettings.profile.avatarMediaId}
+            choices={avatarSettings.choices}
+            action={saveAccountProfileAvatar.bind(null, {
+              userId: avatarSettings.profile.userId,
+              tenantId: avatarSettings.profile.tenantId
+            })}
+            text={{
+              label: profileText('avatarLabel'),
+              hint: profileText('avatarHint'),
+              clear: profileText('avatarClear'),
+              current: profileText('avatarCurrent'),
+              save: profileText('avatarSave'),
+              saved: profileText('avatarSaved'),
+              invalid: profileText('avatarInvalid'),
+              failed: profileText('avatarFailed'),
+              unavailable: profileText('avatarUnavailable')
+            }}
+          />
         )}
 
         {/* Quick Nav Cards Grid */}

@@ -134,3 +134,9 @@ For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PAT
 - [Implementation plan](./docs/implementation-plan.md)
 - [Media and Search extraction ADR](../../../DECISIONS/2026-07-16-media-search-extraction-boundaries.md)
 - [Platform docs index](../../../docs/index.md)
+
+Self-service image pickers use `myMediaImages` (GraphQL) or
+`MediaService::list_own_ready_images` (native). Both are limited to the newest
+50 active assets with ready image blobs uploaded by the verified actor
+in the current tenant, and return only asset IDs and original names.
+The general tenant media library still requires Media list permission.

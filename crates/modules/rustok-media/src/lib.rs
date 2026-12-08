@@ -30,7 +30,7 @@ pub use dto::{
     ALLOWED_MIME_PREFIXES, ApplyExactMediaTranslationInput, CreateRenditionInput, DEFAULT_MAX_SIZE,
     MediaAssetReference, MediaAssetReferenceAdmission, MediaAssetReferenceAdmissionState,
     MediaAssetReferenceInput, MediaImageDeliveryProfile, MediaImageDescriptor, MediaItem,
-    MediaRenditionItem, MediaTranslationItem, NormalizedTranslationInput,
+    MediaRenditionItem, MediaTranslationItem, NormalizedTranslationInput, OwnMediaImageChoice,
     PrepareUploadSessionInput, PreparedUploadSession, UploadInput, UpsertTranslationInput,
 };
 pub use entities::{

@@ -7,8 +7,8 @@ use rustok_ui_transport::{UiTransportPath, UiTransportResult, execute_selected_t
 
 use crate::core::ProfilesStorefrontTransportProfile;
 use crate::model::{
-    ProfileLocaleReceipt, ProfilesStorefrontFollowState, ProfilesStorefrontPage,
-    SetProfilesStorefrontFollowCommand,
+    ProfileAvatarChoice, ProfileAvatarReceipt, ProfileLocaleReceipt, ProfilesStorefrontFollowState,
+    ProfilesStorefrontPage, SetProfilesStorefrontFollowCommand,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +102,44 @@ pub async fn set_profiles_storefront_locale(
         context.path(),
         move || native_server_adapter::set_locale(native_user_id, native_locale),
         move || graphql_adapter::set_locale(token, tenant, user_id, locale),
+    )
+    .await
+}
+
+pub async fn load_profile_avatar_choices(
+    context: ProfilesStorefrontTransportContext,
+    user_id: String,
+) -> UiTransportResult<Vec<ProfileAvatarChoice>> {
+    let path = context.path();
+    execute_selected_transport(
+        "profiles.storefront.avatar.choices",
+        path,
+        move || native_server_adapter::avatar_choices(user_id),
+        move || graphql_adapter::avatar_choices(context.access_token, context.tenant_slug),
+    )
+    .await
+}
+
+pub async fn set_profile_avatar(
+    context: ProfilesStorefrontTransportContext,
+    user_id: String,
+    avatar_id: Option<String>,
+) -> UiTransportResult<ProfileAvatarReceipt> {
+    let path = context.path();
+    let native_user_id = user_id.clone();
+    let native_avatar_id = avatar_id.clone();
+    execute_selected_transport(
+        "profiles.storefront.avatar.set",
+        path,
+        move || native_server_adapter::set_avatar(native_user_id, native_avatar_id),
+        move || {
+            graphql_adapter::set_avatar(
+                context.access_token,
+                context.tenant_slug,
+                user_id,
+                avatar_id,
+            )
+        },
     )
     .await
 }

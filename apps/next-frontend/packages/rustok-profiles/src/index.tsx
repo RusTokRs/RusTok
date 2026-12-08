@@ -34,3 +34,6 @@ export { ProfilesView, type ProfilesViewProps } from './components/profiles-view
 
 export { fetchProfileLocaleSettings, saveProfileLocaleSettings, type ProfileLocaleSettings } from './api';
 export { ProfileLocaleForm, type ProfileLocaleActionState } from './components/profile-locale-form';
+
+export { fetchProfileAvatarSettings, fetchProfileAvatarChoices, saveProfileAvatarSettings, isProfileMediaId, type ProfileAvatarChoice, type ProfileAvatarSettings } from './api';
+export { ProfileAvatarForm, type ProfileAvatarActionState } from './components/profile-avatar-form';

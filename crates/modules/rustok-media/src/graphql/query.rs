@@ -1,4 +1,4 @@
-use async_graphql::{Context, FieldError, Object, Result};
+use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::graphql::{GraphQLError, PaginationInput, require_module_enabled};
 use rustok_api::{
     Action, AuthContext, Permission, Resource, TenantContext, has_effective_permission,
@@ -11,11 +11,46 @@ use crate::{MediaService, load_media_usage_snapshot};
 
 use super::{GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats};
 
+#[derive(SimpleObject)]
+pub struct GqlOwnMediaImageChoice {
+    pub id: Uuid,
+    pub original_name: String,
+}
+
 #[derive(Default)]
 pub struct MediaQuery;
 
 #[Object]
 impl MediaQuery {
+    /// Up to 50 ready images owned by the signed-in user in this tenant.
+    async fn my_media_images(&self, ctx: &Context<'_>) -> Result<Vec<GqlOwnMediaImageChoice>> {
+        require_module_enabled(ctx, MODULE_SLUG).await?;
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+        let tenant = ctx.data::<TenantContext>()?;
+        if auth.is_service_principal() || auth.user_id.is_nil() || auth.tenant_id != tenant.id {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Own image selection requires a user in the current tenant",
+            ));
+        }
+        let db = ctx.data::<DatabaseConnection>()?;
+        let storage = ctx.data::<StorageRuntime>()?;
+        let items = MediaService::new(db.clone(), storage.clone())
+            .list_own_ready_images(tenant.id, auth.user_id)
+            .await
+            .map_err(|_| {
+                <FieldError as GraphQLError>::internal_error("Image selection is unavailable")
+            })?;
+        Ok(items
+            .into_iter()
+            .map(|item| GqlOwnMediaImageChoice {
+                id: item.id,
+                original_name: item.original_name,
+            })
+            .collect())
+    }
+
     /// Media usage statistics for the current tenant.
     async fn media_usage(&self, ctx: &Context<'_>, tenant_id: Uuid) -> Result<MediaUsageStats> {
         require_module_enabled(ctx, MODULE_SLUG).await?;

@@ -34,8 +34,9 @@ explicit removal, so editing an avatar does not overwrite the banner.
 The preferred-locale editor is mounted on the self profile in Leptos and
 the account page in Next, using the Profiles owner mutation. Blank input
 clears the preference; a change that would hide the only localized profile
-copy is rejected before the write. Media editing still needs a Media-backed
-asset chooser rather than restoring the old Auth form fields.
+copy is rejected before the write. The same two storefront entry points
+now select or clear an avatar through a Media-owned list of recent ready
+uploads; banner editing and file upload are not exposed by this picker.
 
 The storefront mounts `/modules/profiles?handle=<handle>`, supports SSR-first
 native and explicit GraphQL transports, package i18n, approved avatar/banner

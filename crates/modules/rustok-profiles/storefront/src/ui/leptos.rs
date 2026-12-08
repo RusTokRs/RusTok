@@ -11,8 +11,8 @@ use crate::core::{
 use crate::i18n::t;
 use crate::model::{ProfilesStorefrontImage, ProfilesStorefrontPage, ProfilesStorefrontProfile};
 use crate::transport::{
-    ProfilesStorefrontTransportContext, load_profiles_storefront_page,
-    set_profiles_storefront_follow, set_profiles_storefront_locale,
+    ProfilesStorefrontTransportContext, load_profile_avatar_choices, load_profiles_storefront_page,
+    set_profile_avatar, set_profiles_storefront_follow, set_profiles_storefront_locale,
 };
 
 #[component]
@@ -299,6 +299,9 @@ fn ProfilePanel(
     let banner_image = profile.banner_image.clone();
     let avatar_alt = profile.display_name.clone();
     let settings_user_id = profile.user_id.clone();
+    let avatar_settings_user_id = profile.user_id.clone();
+    let avatar_settings_initial = profile.avatar_media_id.clone();
+    let avatar_settings_locale = locale.clone();
     let settings_locale = profile.preferred_locale.clone();
     let settings_transport = transport.profile;
     let settings_ui_locale = locale.clone();
@@ -367,6 +370,12 @@ fn ProfilePanel(
                         initial=settings_locale
                         transport_profile=settings_transport
                         locale=settings_ui_locale
+                    />
+                    <ProfileAvatarEditor
+                        user_id=avatar_settings_user_id
+                        initial=avatar_settings_initial
+                        transport_profile=settings_transport
+                        locale=avatar_settings_locale
                     />
                 })}
                 <div class="mt-8 grid gap-4 md:grid-cols-2">
@@ -556,6 +565,189 @@ fn ProfileLocaleEditor(
             </label>
             <p class="text-sm text-muted-foreground">{hint}</p>
             <button type="submit" disabled=move || busy.get() class="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground">
+                {save}
+            </button>
+            {move || status.get().map(|(confirmed, message)| view! {
+                <p role=if confirmed { "status" } else { "alert" } class="text-sm">{message}</p>
+            })}
+        </form>
+    }
+}
+
+#[component]
+fn ProfileAvatarEditor(
+    user_id: String,
+    initial: Option<String>,
+    transport_profile: ProfilesStorefrontTransportProfile,
+    locale: Option<String>,
+) -> impl IntoView {
+    let label = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarLabel",
+        "Profile avatar",
+    );
+    let hint = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarHint",
+        "Choose from your 50 most recent ready images.",
+    );
+    let clear = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarClear",
+        "No avatar",
+    );
+    let current = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarCurrent",
+        "Current avatar",
+    );
+    let save = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarSave",
+        "Save avatar",
+    );
+    let saved = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarSaved",
+        "Avatar saved.",
+    );
+    let failed = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarFailed",
+        "Avatar change could not be confirmed.",
+    );
+    let loading = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarLoading",
+        "Loading your images…",
+    );
+    let unavailable = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarUnavailable",
+        "Your images could not be loaded.",
+    );
+    let auth = use_context::<AuthContext>();
+    let (choice, set_choice) = signal(initial.clone().unwrap_or_default());
+    let (confirmed, set_confirmed) = signal(initial);
+    let (busy, set_busy) = signal(false);
+    let (status, set_status) = signal(Option::<(bool, String)>::None);
+    let read_auth = auth.clone();
+    let read_user_id = user_id.clone();
+    let choices = LocalResource::new(move || {
+        let eligible = read_auth.as_ref().is_some_and(|auth| {
+            auth.is_authenticated()
+                && auth
+                    .user()
+                    .get()
+                    .is_some_and(|user| user.id == read_user_id)
+        });
+        let transport = transport_context(transport_profile, read_auth.as_ref());
+        let user_id = read_user_id.clone();
+        async move {
+            if !eligible {
+                return None;
+            }
+            load_profile_avatar_choices(transport, user_id).await.ok()
+        }
+    });
+
+    let on_submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
+        let Some(auth) = auth.as_ref().filter(|auth| {
+            auth.is_authenticated()
+                && auth
+                    .user()
+                    .try_get_untracked()
+                    .flatten()
+                    .is_some_and(|user| user.id == user_id)
+        }) else {
+            set_status.set(Some((false, failed.clone())));
+            return;
+        };
+        let selected = choice.get_untracked();
+        if !selected.is_empty()
+            && !choices
+                .get_untracked()
+                .flatten()
+                .is_some_and(|items| items.iter().any(|item| item.id == selected))
+        {
+            set_status.set(Some((false, failed.clone())));
+            return;
+        }
+        let avatar_id = (!selected.is_empty()).then_some(selected);
+        let scope = auth.client_scope_untracked();
+        let request = transport_context(transport_profile, Some(auth));
+        let user_id = user_id.clone();
+        let auth = auth.clone();
+        let failed = failed.clone();
+        let saved = saved.clone();
+        set_busy.set(true);
+        set_status.set(None);
+        spawn_local(async move {
+            let result = if auth.client_scope_untracked() == scope {
+                Some(set_profile_avatar(request, user_id.clone(), avatar_id.clone()).await)
+            } else {
+                None
+            };
+            if set_busy.try_update(|busy| *busy = false).is_none()
+                || auth.client_scope_untracked() != scope
+            {
+                return;
+            }
+            match result {
+                Some(Ok(receipt))
+                    if receipt.user_id == user_id && receipt.avatar_media_id == avatar_id =>
+                {
+                    set_confirmed.set(receipt.avatar_media_id);
+                    set_status.set(Some((true, saved)));
+                }
+                _ => set_status.set(Some((false, failed))),
+            }
+        });
+    };
+
+    view! {
+        <form on:submit=on_submit class="mt-4 space-y-3 rounded-xl border border-border p-4">
+            <label class="block text-sm font-medium">
+                <span class="mb-1 block">{label}</span>
+                <select
+                    class="w-full rounded-md border border-input bg-background px-3 py-2"
+                    on:change=move |ev| set_choice.set(event_target_value(&ev))
+                    disabled=move || busy.get() || choices.get().is_none()
+                >
+                    <option value="" prop:selected=move || choice.get().is_empty()>{clear}</option>
+                    {move || {
+                        let items = choices.get().flatten().unwrap_or_default();
+                        let selected = confirmed.get();
+                        let existing = selected.filter(|id| !items.iter().any(|item| &item.id == id));
+                        let current = current.clone();
+                        view! {
+                            {existing.map(|id| {
+                                let key = id.clone();
+                                view! { <option value=id prop:selected=move || choice.get() == key>{current}</option> }
+                            })}
+                            {items.into_iter().map(|item| {
+                                let key = item.id.clone();
+                                view! { <option value=item.id prop:selected=move || choice.get() == key>{item.original_name}</option> }
+                            }).collect_view()}
+                        }
+                    }}
+                </select>
+            </label>
+            <p class="text-sm text-muted-foreground">{hint}</p>
+            {move || match choices.get() {
+                None => view! { <p role="status">{loading.clone()}</p> }.into_any(),
+                Some(None) => view! { <p role="alert">{unavailable.clone()}</p> }.into_any(),
+                Some(Some(_)) => ().into_any(),
+            }}
+            <button type="submit"
+                disabled=move || busy.get() || choices.get().is_none()
+                    || confirmed.get().unwrap_or_default() == choice.get()
+                class="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground"
+            >
                 {save}
             </button>
             {move || status.get().map(|(confirmed, message)| view! {

@@ -65,3 +65,10 @@ pub struct ApplyExactMediaTranslationInput {
     pub expected_source_revision: i64,
     pub expected_target_revision: Option<i64>,
 }
+
+/// Selection-only metadata: no object keys, URLs, or other users' information.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnMediaImageChoice {
+    pub id: Uuid,
+    pub original_name: String,
+}

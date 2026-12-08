@@ -1433,21 +1433,7 @@ impl MediaService {
             .order_by_desc(AssetCol::CreatedAt)
             .order_by_desc(AssetCol::Id);
         if public_images_only {
-            use sea_orm::sea_query::{Expr, Query};
-
-            // Only the active blob can make an asset selectable: older renditions
-            // and other assets' blobs never qualify it.
-            let ready_images = Query::select()
-                .column(BlobCol::Id)
-                .from(BlobEntity)
-                .and_where(BlobCol::TenantId.eq(tenant_id))
-                .and_where(
-                    Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)),
-                )
-                .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
-                .and_where(BlobCol::MimeType.like("image/%"))
-                .to_owned();
-            query = query.filter(AssetCol::ActiveBlobId.in_subquery(ready_images));
+            query = query.filter(ready_image_filter(tenant_id));
         }
 
         if let Some(search) = filename_search
@@ -1470,6 +1456,44 @@ impl MediaService {
                 .collect(),
             total,
         ))
+    }
+
+    /// Return the newest ready images uploaded by the actor in this tenant.
+    /// The caller must pass the verified actor, not a requested uploader ID.
+    pub async fn list_own_ready_images(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+    ) -> Result<Vec<crate::OwnMediaImageChoice>> {
+        let rows = own_ready_image_query(tenant_id, actor_id)?
+            .order_by_desc(AssetCol::CreatedAt)
+            .order_by_desc(AssetCol::Id)
+            .limit(50)
+            .all(&self.db)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|asset| crate::OwnMediaImageChoice {
+                id: asset.id,
+                original_name: asset.original_name,
+            })
+            .collect())
+    }
+
+    /// Check the same eligibility used by self-service selection at write time.
+    pub async fn get_own_ready_image(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        image_id: Uuid,
+    ) -> Result<MediaItem> {
+        let (asset, blob) = own_ready_image_query(tenant_id, actor_id)?
+            .filter(AssetCol::Id.eq(image_id))
+            .find_also_related(BlobEntity)
+            .one(&self.db)
+            .await?
+            .ok_or(MediaError::NotFound(image_id))?;
+        Ok(self.to_item(asset, blob.ok_or(MediaError::NotFound(image_id))?))
     }
 
     pub async fn list_by_module(
@@ -2580,6 +2604,35 @@ impl MediaService {
     fn to_item(&self, asset: crate::entities::asset::Model, blob: blob::Model) -> MediaItem {
         media_item_from_storage(&self.storage, asset, blob)
     }
+}
+
+fn own_ready_image_query(tenant_id: Uuid, actor_id: Uuid) -> Result<sea_orm::Select<AssetEntity>> {
+    if tenant_id.is_nil() {
+        return Err(MediaError::NilTenantId);
+    }
+    if actor_id.is_nil() {
+        return Err(MediaError::Forbidden);
+    }
+    Ok(AssetEntity::find()
+        .filter(AssetCol::TenantId.eq(tenant_id))
+        .filter(AssetCol::UploadedBy.eq(actor_id))
+        .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
+        .filter(ready_image_filter(tenant_id)))
+}
+
+fn ready_image_filter(tenant_id: Uuid) -> sea_orm::sea_query::SimpleExpr {
+    use sea_orm::sea_query::{Expr, Query};
+
+    // Older blobs cannot make the active asset eligible.
+    let ready_images = Query::select()
+        .column(BlobCol::Id)
+        .from(BlobEntity)
+        .and_where(BlobCol::TenantId.eq(tenant_id))
+        .and_where(Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)))
+        .and_where(BlobCol::State.eq(BlobState::Ready.as_str()))
+        .and_where(BlobCol::MimeType.like("image/%"))
+        .to_owned();
+    AssetCol::ActiveBlobId.in_subquery(ready_images)
 }
 
 #[cfg(test)]

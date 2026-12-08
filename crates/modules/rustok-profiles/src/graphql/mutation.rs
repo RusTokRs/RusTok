@@ -1,12 +1,12 @@
-use std::{future::Future, time::Duration};
+use std::future::Future;
 
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{
-    AuthContext, Patch, PortContext, PortError, PortErrorKind, TenantContext,
+    AuthContext, Patch, TenantContext,
     graphql::{GraphQLError, require_module_enabled},
 };
 use rustok_core::events::TransactionalEventBus;
-use rustok_media::{MediaAssetReadPort, MediaService};
+use rustok_media::{MediaError, MediaService};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -18,8 +18,6 @@ use crate::{
 };
 
 use super::{MODULE_SLUG, types::*};
-
-const PROFILE_MEDIA_READ_DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub struct ProfilesMutation;
@@ -246,6 +244,7 @@ async fn validate_profile_media_references(
         return Ok(());
     }
 
+    require_module_enabled(ctx, "media").await?;
     let db = ctx.data::<DatabaseConnection>()?;
     let storage = ctx.data::<StorageRuntime>()?;
     let media = MediaService::new(db.clone(), storage.clone());
@@ -257,20 +256,8 @@ async fn validate_profile_media_references(
         let Some(media_id) = media_id else {
             continue;
         };
-        let context = PortContext::new(
-            tenant_id.to_string(),
-            auth.port_actor(),
-            "und",
-            format!(
-                "profile-media:{}:{}:{}",
-                slot.as_str(),
-                auth.user_id,
-                media_id
-            ),
-        )
-        .with_deadline(PROFILE_MEDIA_READ_DEADLINE);
         let asset = media
-            .get_asset(context, media_id)
+            .get_own_ready_image(tenant_id, auth.user_id, media_id)
             .await
             .map_err(|error| map_profile_media_read_error(slot, error))?;
         validate_profile_media_asset(tenant_id, auth.user_id, slot, &asset)
@@ -280,13 +267,13 @@ async fn validate_profile_media_references(
     Ok(())
 }
 
-fn map_profile_media_read_error(slot: ProfileMediaSlot, error: PortError) -> async_graphql::Error {
-    match &error.kind {
-        PortErrorKind::NotFound => <FieldError as GraphQLError>::bad_user_input(&format!(
-            "profile {} media asset was not found",
+fn map_profile_media_read_error(slot: ProfileMediaSlot, error: MediaError) -> async_graphql::Error {
+    match error {
+        MediaError::NotFound(_) => <FieldError as GraphQLError>::bad_user_input(&format!(
+            "profile {} media asset is not an eligible image",
             slot.as_str()
         )),
-        _ => <FieldError as GraphQLError>::internal_error(&error.message),
+        _ => <FieldError as GraphQLError>::internal_error("Profile media could not be verified"),
     }
 }
 

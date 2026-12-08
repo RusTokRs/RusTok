@@ -77,8 +77,9 @@
 ## Known limitations / pending implementation
 
 The storefront preferred-locale editor uses the Profiles owner API, separate
-from the Auth account form and the interface language. Avatar and banner
-editing are not yet mounted; they still need a Media-owned asset picker.
+from the Auth account form and the interface language. Avatar selection and
+removal use the Media owner's 50 most recent ready images uploaded by the
+account in the current tenant. The picker does not upload files or edit banners.
 
 ## Docs
 

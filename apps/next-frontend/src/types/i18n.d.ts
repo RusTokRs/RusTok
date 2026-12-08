@@ -788,6 +788,24 @@ export type AppMessageKey =
   | 'Product.sku'
   | 'Product-vendor'
   | 'Product.vendor'
+  | 'ProfilesSettings-avatarClear'
+  | 'ProfilesSettings.avatarClear'
+  | 'ProfilesSettings-avatarCurrent'
+  | 'ProfilesSettings.avatarCurrent'
+  | 'ProfilesSettings-avatarFailed'
+  | 'ProfilesSettings.avatarFailed'
+  | 'ProfilesSettings-avatarHint'
+  | 'ProfilesSettings.avatarHint'
+  | 'ProfilesSettings-avatarInvalid'
+  | 'ProfilesSettings.avatarInvalid'
+  | 'ProfilesSettings-avatarLabel'
+  | 'ProfilesSettings.avatarLabel'
+  | 'ProfilesSettings-avatarSave'
+  | 'ProfilesSettings.avatarSave'
+  | 'ProfilesSettings-avatarSaved'
+  | 'ProfilesSettings.avatarSaved'
+  | 'ProfilesSettings-avatarUnavailable'
+  | 'ProfilesSettings.avatarUnavailable'
   | 'ProfilesSettings-failed'
   | 'ProfilesSettings.failed'
   | 'ProfilesSettings-hint'
@@ -1666,6 +1684,24 @@ export interface AppMessageArgs {
   'Product.sku'?: Record<string, never>;
   'Product-vendor'?: Record<string, never>;
   'Product.vendor'?: Record<string, never>;
+  'ProfilesSettings-avatarClear'?: Record<string, never>;
+  'ProfilesSettings.avatarClear'?: Record<string, never>;
+  'ProfilesSettings-avatarCurrent'?: Record<string, never>;
+  'ProfilesSettings.avatarCurrent'?: Record<string, never>;
+  'ProfilesSettings-avatarFailed'?: Record<string, never>;
+  'ProfilesSettings.avatarFailed'?: Record<string, never>;
+  'ProfilesSettings-avatarHint'?: Record<string, never>;
+  'ProfilesSettings.avatarHint'?: Record<string, never>;
+  'ProfilesSettings-avatarInvalid'?: Record<string, never>;
+  'ProfilesSettings.avatarInvalid'?: Record<string, never>;
+  'ProfilesSettings-avatarLabel'?: Record<string, never>;
+  'ProfilesSettings.avatarLabel'?: Record<string, never>;
+  'ProfilesSettings-avatarSave'?: Record<string, never>;
+  'ProfilesSettings.avatarSave'?: Record<string, never>;
+  'ProfilesSettings-avatarSaved'?: Record<string, never>;
+  'ProfilesSettings.avatarSaved'?: Record<string, never>;
+  'ProfilesSettings-avatarUnavailable'?: Record<string, never>;
+  'ProfilesSettings.avatarUnavailable'?: Record<string, never>;
   'ProfilesSettings-failed'?: Record<string, never>;
   'ProfilesSettings.failed'?: Record<string, never>;
   'ProfilesSettings-hint'?: Record<string, never>;
@@ -2545,6 +2581,24 @@ export interface AppMessages {
   'Product.sku': Record<string, never>;
   'Product-vendor': Record<string, never>;
   'Product.vendor': Record<string, never>;
+  'ProfilesSettings-avatarClear': Record<string, never>;
+  'ProfilesSettings.avatarClear': Record<string, never>;
+  'ProfilesSettings-avatarCurrent': Record<string, never>;
+  'ProfilesSettings.avatarCurrent': Record<string, never>;
+  'ProfilesSettings-avatarFailed': Record<string, never>;
+  'ProfilesSettings.avatarFailed': Record<string, never>;
+  'ProfilesSettings-avatarHint': Record<string, never>;
+  'ProfilesSettings.avatarHint': Record<string, never>;
+  'ProfilesSettings-avatarInvalid': Record<string, never>;
+  'ProfilesSettings.avatarInvalid': Record<string, never>;
+  'ProfilesSettings-avatarLabel': Record<string, never>;
+  'ProfilesSettings.avatarLabel': Record<string, never>;
+  'ProfilesSettings-avatarSave': Record<string, never>;
+  'ProfilesSettings.avatarSave': Record<string, never>;
+  'ProfilesSettings-avatarSaved': Record<string, never>;
+  'ProfilesSettings.avatarSaved': Record<string, never>;
+  'ProfilesSettings-avatarUnavailable': Record<string, never>;
+  'ProfilesSettings.avatarUnavailable': Record<string, never>;
   'ProfilesSettings-failed': Record<string, never>;
   'ProfilesSettings.failed': Record<string, never>;
   'ProfilesSettings-hint': Record<string, never>;

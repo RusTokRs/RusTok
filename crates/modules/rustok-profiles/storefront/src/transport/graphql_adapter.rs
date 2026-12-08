@@ -2,8 +2,9 @@ use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ProfileLocaleReceipt, ProfilesStorefrontFollowState, ProfilesStorefrontImage,
-    ProfilesStorefrontPage, ProfilesStorefrontProfile, SetProfilesStorefrontFollowCommand,
+    ProfileAvatarChoice, ProfileAvatarReceipt, ProfileLocaleReceipt, ProfilesStorefrontFollowState,
+    ProfilesStorefrontImage, ProfilesStorefrontPage, ProfilesStorefrontProfile,
+    SetProfilesStorefrontFollowCommand,
 };
 
 pub type GraphqlProfilesStorefrontError = String;
@@ -24,6 +25,75 @@ struct ProfileLocaleVariables {
 #[derive(Deserialize)]
 struct ProfileLocaleResponse {
     profile: ProfileLocaleReceipt,
+}
+
+const AVATAR_CHOICES_QUERY: &str =
+    "query OwnProfileAvatarImages { images: myMediaImages { id original_name: originalName } }";
+const AVATAR_MUTATION: &str = "mutation UpdateProfilesStorefrontAvatar($avatarMediaId: UUID) { profile: updateMyProfileMedia(input: { avatarMediaId: $avatarMediaId }) { user_id: userId avatar_media_id: avatarMediaId } }";
+
+#[derive(Deserialize)]
+struct AvatarChoicesResponse {
+    images: Vec<ProfileAvatarChoice>,
+}
+
+#[derive(Deserialize)]
+struct AvatarMutationResponse {
+    profile: ProfileAvatarReceipt,
+}
+
+#[derive(Serialize)]
+struct AvatarVariables {
+    #[serde(rename = "avatarMediaId")]
+    avatar_media_id: Option<String>,
+}
+
+pub async fn avatar_choices(
+    access_token: Option<String>,
+    tenant_slug: Option<String>,
+) -> Result<Vec<ProfileAvatarChoice>, GraphqlProfilesStorefrontError> {
+    let (Some(token), Some(tenant)) = (access_token, tenant_slug) else {
+        return Err("authenticated profile context is required".into());
+    };
+    let response: AvatarChoicesResponse = execute_graphql(
+        &graphql_url(),
+        GraphqlRequest::new(AVATAR_CHOICES_QUERY, None::<()>),
+        Some(token),
+        Some(tenant),
+        None,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(response.images)
+}
+
+pub async fn set_avatar(
+    access_token: Option<String>,
+    tenant_slug: Option<String>,
+    expected_user_id: String,
+    avatar_id: Option<String>,
+) -> Result<ProfileAvatarReceipt, GraphqlProfilesStorefrontError> {
+    let (Some(token), Some(tenant)) = (access_token, tenant_slug) else {
+        return Err("authenticated profile context is required".into());
+    };
+    let response: AvatarMutationResponse = execute_graphql(
+        &graphql_url(),
+        GraphqlRequest::new(
+            AVATAR_MUTATION,
+            Some(AvatarVariables {
+                avatar_media_id: avatar_id.clone(),
+            }),
+        ),
+        Some(token),
+        Some(tenant),
+        None,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    if response.profile.user_id != expected_user_id || response.profile.avatar_media_id != avatar_id
+    {
+        return Err("profile avatar change was not confirmed".into());
+    }
+    Ok(response.profile)
 }
 
 pub async fn set_locale(

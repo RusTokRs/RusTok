@@ -227,8 +227,20 @@ async fn public_image_pages_filter_before_counting_and_offset() {
         .await
         .expect("second tenant should exist");
 
+    let owner = Uuid::new_v4();
+    let another_owner = Uuid::new_v4();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id) VALUES (?), (?)",
+            [owner.into(), another_owner.into()],
+        ))
+        .await
+        .expect("media uploader fixtures");
     let service = MediaService::new(database.clone(), storage);
     let mut image_ids = Vec::new();
+    let mut owned_image = None;
+    let mut foreign_uploader_image = None;
     for (tenant, filename) in [
         (tenant_id, "Герб_100%!.png"),
         (tenant_id, "ГербX100Y!.png"),
@@ -239,7 +251,11 @@ async fn public_image_pages_filter_before_counting_and_offset() {
         let asset = service
             .upload(UploadInput {
                 tenant_id: tenant,
-                uploaded_by: None,
+                uploaded_by: Some(if filename == "ГербX100Y!.png" {
+                    another_owner
+                } else {
+                    owner
+                }),
                 original_name: filename.to_owned(),
                 content_type: "image/png".into(),
                 data: png_bytes(),
@@ -248,7 +264,14 @@ async fn public_image_pages_filter_before_counting_and_offset() {
             .await
             .expect("upload fixture image");
         match filename {
-            "Герб_100%!.png" | "ГербX100Y!.png" => image_ids.push(asset.id),
+            "Герб_100%!.png" => {
+                owned_image = Some(asset.id);
+                image_ids.push(asset.id);
+            }
+            "ГербX100Y!.png" => {
+                foreign_uploader_image = Some(asset.id);
+                image_ids.push(asset.id);
+            }
             "pending.png" => {
                 database
                     .execute_raw(Statement::from_sql_and_values(
@@ -276,7 +299,7 @@ async fn public_image_pages_filter_before_counting_and_offset() {
     let document = service
         .upload(UploadInput {
             tenant_id,
-            uploaded_by: None,
+            uploaded_by: Some(owner),
             original_name: "document.pdf".into(),
             content_type: "application/pdf".into(),
             data: Bytes::from_static(b"%PDF-1.7\n"),
@@ -294,6 +317,31 @@ async fn public_image_pages_filter_before_counting_and_offset() {
         .await
         .expect("seed identical timestamps");
     image_ids.sort_unstable_by(|a, b| b.cmp(a));
+
+    let owned_image = owned_image.expect("own ready image");
+    let choices = service
+        .list_own_ready_images(tenant_id, owner)
+        .await
+        .unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].id, owned_image);
+    assert_eq!(choices[0].original_name, "Герб_100%!.png");
+    assert!(matches!(
+        service
+            .get_own_ready_image(
+                tenant_id,
+                owner,
+                foreign_uploader_image.expect("other user's ready image")
+            )
+            .await,
+        Err(rustok_media::MediaError::NotFound(_))
+    ));
+    assert!(matches!(
+        service
+            .get_own_ready_image(tenant_id, owner, document.id)
+            .await,
+        Err(rustok_media::MediaError::NotFound(_))
+    ));
 
     let (all_assets, all_total) = service.list(tenant_id, 10, 0).await.unwrap();
     assert_eq!(all_total, 4);

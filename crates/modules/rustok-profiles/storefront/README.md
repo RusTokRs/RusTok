@@ -15,8 +15,10 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 - authenticated owners can save or clear their preferred profile language on
   their own profile; the native and GraphQL transports require the bound
   owner and confirm the canonical locale returned by Profiles;
-- a profile language does not change the interface language; image editing
-  is not exposed until a Media-owned asset picker is available;
+- a profile language does not change the interface language;
+- owners can pick or clear their avatar without changing their banner. The
+  picker shows the newest 50 eligible images from their own Media uploads
+  in this tenant, and does not upload files or expose private storage URLs;
 - missing, restricted, hidden, blocked, and cross-tenant profiles share one unavailable state;
 - native and GraphQL transports are selected explicitly and never fall back to each other;
 - the native public profile read stays anonymous; for a ready browser session

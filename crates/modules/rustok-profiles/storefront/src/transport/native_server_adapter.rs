@@ -2,8 +2,8 @@ use leptos::prelude::*;
 use std::fmt::{Display, Formatter};
 
 use crate::model::{
-    ProfileLocaleReceipt, ProfilesStorefrontFollowState, ProfilesStorefrontPage,
-    SetProfilesStorefrontFollowCommand,
+    ProfileAvatarChoice, ProfileAvatarReceipt, ProfileLocaleReceipt, ProfilesStorefrontFollowState,
+    ProfilesStorefrontPage, SetProfilesStorefrontFollowCommand,
 };
 #[cfg(feature = "ssr")]
 use crate::model::{ProfilesStorefrontImage, ProfilesStorefrontProfile};
@@ -44,6 +44,164 @@ pub async fn set_follow(
     profiles_storefront_follow_native(command)
         .await
         .map_err(Into::into)
+}
+
+pub async fn avatar_choices(
+    user_id: String,
+) -> Result<Vec<ProfileAvatarChoice>, NativeProfilesStorefrontError> {
+    profiles_avatar_choices_native(user_id)
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn set_avatar(
+    user_id: String,
+    avatar_id: Option<String>,
+) -> Result<ProfileAvatarReceipt, NativeProfilesStorefrontError> {
+    profiles_avatar_set_native(user_id, avatar_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[cfg(feature = "ssr")]
+async fn avatar_owner(
+    expected_user_id: &str,
+    require_media: bool,
+) -> Result<
+    (
+        rustok_api::HostRuntimeContext,
+        rustok_api::AuthContext,
+        rustok_api::TenantContext,
+    ),
+    ServerFnError,
+> {
+    use rustok_api::{AuthContext, HostRuntimeContext, TenantContext};
+    let runtime = expect_context::<HostRuntimeContext>();
+    let auth = leptos_axum::extract::<AuthContext>()
+        .await
+        .map_err(ServerFnError::new)?;
+    let tenant = leptos_axum::extract::<TenantContext>()
+        .await
+        .map_err(ServerFnError::new)?;
+    if auth.is_service_principal()
+        || auth.tenant_id != tenant.id
+        || auth.user_id.to_string() != expected_user_id
+    {
+        return Err(ServerFnError::new("profile owner changed"));
+    }
+    for module in ["profiles", "media"]
+        .into_iter()
+        .filter(|module| require_media || *module == "profiles")
+    {
+        if !rustok_api::is_tenant_module_enabled(runtime.db(), tenant.id, module)
+            .await
+            .map_err(|_| ServerFnError::new("avatar module availability could not be verified"))?
+        {
+            return Err(ServerFnError::new("avatar selection is unavailable"));
+        }
+    }
+    Ok((runtime, auth, tenant))
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "profiles/storefront/avatar-choices",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn profiles_avatar_choices_native(
+    expected_user_id: String,
+) -> Result<Vec<ProfileAvatarChoice>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let (runtime, auth, tenant) = avatar_owner(&expected_user_id, true).await?;
+        let storage = runtime
+            .shared_get::<rustok_storage::StorageRuntime>()
+            .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
+        let choices = rustok_media::MediaService::new(runtime.db_clone(), storage)
+            .list_own_ready_images(tenant.id, auth.user_id)
+            .await
+            .map_err(|_| ServerFnError::new("image selection is unavailable"))?;
+        Ok(choices
+            .into_iter()
+            .map(|choice| ProfileAvatarChoice {
+                id: choice.id.to_string(),
+                original_name: choice.original_name,
+            })
+            .collect())
+    }
+
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = expected_user_id;
+        Err(ServerFnError::new(
+            "profiles storefront native transport requires the `ssr` feature",
+        ))
+    }
+}
+
+#[server(
+    prefix = "/api/fn",
+    endpoint = "profiles/storefront/avatar",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
+async fn profiles_avatar_set_native(
+    expected_user_id: String,
+    avatar_id: Option<String>,
+) -> Result<ProfileAvatarReceipt, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_api::Patch;
+        use rustok_core::events::TransactionalEventBus;
+        use rustok_profiles::{
+            ProfileMediaSlot, ProfileMutationContext, ProfileMutationService,
+            validate_profile_media_asset,
+        };
+        let (runtime, auth, tenant) = avatar_owner(&expected_user_id, avatar_id.is_some()).await?;
+        let avatar = if let Some(id) = avatar_id {
+            let id =
+                uuid::Uuid::parse_str(&id).map_err(|_| ServerFnError::new("invalid avatar ID"))?;
+            let storage = runtime
+                .shared_get::<rustok_storage::StorageRuntime>()
+                .ok_or_else(|| ServerFnError::new("image selection is unavailable"))?;
+            let asset = rustok_media::MediaService::new(runtime.db_clone(), storage)
+                .get_own_ready_image(tenant.id, auth.user_id, id)
+                .await
+                .map_err(|_| ServerFnError::new("avatar is not an eligible image"))?;
+            validate_profile_media_asset(tenant.id, auth.user_id, ProfileMediaSlot::Avatar, &asset)
+                .map_err(|_| ServerFnError::new("avatar is not an eligible image"))?;
+            Patch::Set(id)
+        } else {
+            Patch::Clear
+        };
+        let event_bus = runtime
+            .shared_get::<TransactionalEventBus>()
+            .ok_or_else(|| ServerFnError::new("Profiles transactional event bus is unavailable"))?;
+        let profile = ProfileMutationService::new(runtime.db(), &event_bus)
+            .update_profile_media_with_event(
+                ProfileMutationContext {
+                    tenant_id: tenant.id,
+                    actor_id: auth.user_id,
+                    user_id: auth.user_id,
+                    tenant_default_locale: Some(tenant.default_locale.as_str()),
+                },
+                avatar,
+                Patch::Keep,
+            )
+            .await
+            .map_err(|_| ServerFnError::new("profile avatar could not be confirmed"))?;
+        Ok(ProfileAvatarReceipt {
+            user_id: profile.user_id.to_string(),
+            avatar_media_id: profile.avatar_media_id.map(|id| id.to_string()),
+        })
+    }
+
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (expected_user_id, avatar_id);
+        Err(ServerFnError::new(
+            "profiles storefront native transport requires the `ssr` feature",
+        ))
+    }
 }
 
 pub async fn set_locale(

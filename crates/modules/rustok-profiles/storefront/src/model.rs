@@ -50,13 +50,26 @@ pub struct SetProfilesStorefrontFollowCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileLocaleReceipt {
     pub user_id: String,
-    #[serde(deserialize_with = "present_nullable_locale")]
+    #[serde(deserialize_with = "present_nullable_string")]
     pub preferred_locale: Option<String>,
 }
 
-fn present_nullable_locale<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+fn present_nullable_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     Option::deserialize(deserializer)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileAvatarChoice {
+    pub id: String,
+    pub original_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileAvatarReceipt {
+    pub user_id: String,
+    #[serde(deserialize_with = "present_nullable_string")]
+    pub avatar_media_id: Option<String>,
 }

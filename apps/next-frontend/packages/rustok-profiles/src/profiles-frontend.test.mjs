@@ -21,6 +21,11 @@ import {
   saveProfileLocaleSettings,
   PROFILE_LOCALE_SETTINGS_QUERY,
   PROFILE_LOCALE_SETTINGS_MUTATION,
+  fetchProfileAvatarChoices,
+  saveProfileAvatarSettings,
+  PROFILE_AVATAR_QUERY,
+  PROFILE_AVATAR_MUTATION,
+  PROFILE_AVATAR_CHOICES_QUERY,
 } from "./api.ts";
 
 test("getProfileInitials handles various displayName and handle formats", () => {
@@ -179,4 +184,31 @@ test("profile locale clearing is explicit and requires a complete owner receipt"
     if (complete) assert.deepEqual(await action, { ...own, preferredLocale: null });
     else await assert.rejects(action);
   }
+});
+
+test("avatar selection queries only the current user's narrow Media choice contract", async () => {
+  const id = "1593bed7-beac-4af1-8078-ed85265bbc21";
+  const graphql = async (input) => {
+    assert.equal(input.query, PROFILE_AVATAR_CHOICES_QUERY);
+    assert.equal(input.token, "bearer");
+    assert.equal(input.tenant, "store");
+    return { data: { myMediaImages: [{ id, originalName: "portrait.png" }] } };
+  };
+  assert.deepEqual(await fetchProfileAvatarChoices(graphql, "bearer", "store"), [{ id, originalName: "portrait.png" }]);
+});
+
+test("avatar removal sends explicit null without patching the banner", async () => {
+  const own = { userId: "me", tenantId: "site" };
+  const id = "1593bed7-beac-4af1-8078-ed85265bbc21";
+  const graphql = async (input) => {
+    if (input.query === PROFILE_AVATAR_QUERY) {
+      return { data: { meProfile: { ...own, avatarMediaId: id } } };
+    }
+    assert.equal(input.query, PROFILE_AVATAR_MUTATION);
+    assert.deepEqual(input.variables, { avatarMediaId: null });
+    assert.doesNotMatch(input.query, /bannerMediaId/);
+    return { data: { updateMyProfileMedia: { ...own, avatarMediaId: null } } };
+  };
+  assert.deepEqual(await saveProfileAvatarSettings(graphql, "bearer", "store", own, null),
+    { ...own, avatarMediaId: null });
 });

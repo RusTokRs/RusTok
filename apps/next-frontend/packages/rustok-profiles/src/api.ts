@@ -246,3 +246,102 @@ export async function saveProfileLocaleSettings(
   }
   return saved;
 }
+
+export const PROFILE_AVATAR_QUERY = `
+  query MyProfileAvatarSettings { meProfile { userId tenantId avatarMediaId } }
+`;
+
+export const PROFILE_AVATAR_CHOICES_QUERY = `
+  query OwnProfileAvatarChoices { myMediaImages { id originalName } }
+`;
+
+export const PROFILE_AVATAR_MUTATION = `
+  mutation SaveMyProfileAvatar($avatarMediaId: UUID) {
+    updateMyProfileMedia(input: { avatarMediaId: $avatarMediaId }) {
+      userId tenantId avatarMediaId
+    }
+  }
+`;
+
+export interface ProfileAvatarSettings {
+  userId: string;
+  tenantId: string;
+  avatarMediaId: string | null;
+}
+
+export interface ProfileAvatarChoice {
+  id: string;
+  originalName: string;
+}
+
+export function isProfileMediaId(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
+    && value !== '00000000-0000-0000-0000-000000000000';
+}
+
+function readAvatarSettings(value: unknown): ProfileAvatarSettings {
+  if (
+    !value || typeof value !== 'object' ||
+    !('userId' in value) || typeof value.userId !== 'string' || !value.userId ||
+    !('tenantId' in value) || typeof value.tenantId !== 'string' || !value.tenantId ||
+    !('avatarMediaId' in value) || (value.avatarMediaId !== null && !isProfileMediaId(value.avatarMediaId))
+  ) {
+    throw new Error('Unconfirmed profile avatar');
+  }
+  return { userId: value.userId, tenantId: value.tenantId, avatarMediaId: value.avatarMediaId };
+}
+
+export async function fetchProfileAvatarSettings(
+  graphql: GraphqlExecutor, token: string, tenant: string
+): Promise<ProfileAvatarSettings | null> {
+  const result = await graphql<{ meProfile: unknown }>({
+    query: PROFILE_AVATAR_QUERY, token, tenant
+  });
+  if (result.errors?.length) throw new Error('Profile avatar is unavailable');
+  if (result.data?.meProfile === null) return null;
+  return readAvatarSettings(result.data?.meProfile);
+}
+
+export async function fetchProfileAvatarChoices(
+  graphql: GraphqlExecutor, token: string, tenant: string
+): Promise<ProfileAvatarChoice[]> {
+  const result = await graphql<{ myMediaImages: unknown }>({
+    query: PROFILE_AVATAR_CHOICES_QUERY, token, tenant
+  });
+  const items = result.data?.myMediaImages;
+  if (result.errors?.length || !Array.isArray(items) || items.length > 50) {
+    throw new Error('Avatar choices are unavailable');
+  }
+  return items.map((item) => {
+    if (!item || !isProfileMediaId(item.id) || typeof item.originalName !== 'string') {
+      throw new Error('Avatar choices are unavailable');
+    }
+    return { id: item.id, originalName: item.originalName };
+  });
+}
+
+export async function saveProfileAvatarSettings(
+  graphql: GraphqlExecutor, token: string, tenant: string,
+  expected: Pick<ProfileAvatarSettings, 'userId' | 'tenantId'>,
+  avatarMediaId: string | null
+): Promise<ProfileAvatarSettings> {
+  const current = await fetchProfileAvatarSettings(graphql, token, tenant);
+  if (!current || current.userId !== expected.userId || current.tenantId !== expected.tenantId) {
+    throw new Error('Profile owner changed');
+  }
+  const result = await graphql<{ updateMyProfileMedia: unknown }>({
+    query: PROFILE_AVATAR_MUTATION,
+    variables: { avatarMediaId },
+    token, tenant
+  });
+  if (result.errors?.length) throw new Error('Profile avatar could not be confirmed');
+  const saved = readAvatarSettings(result.data?.updateMyProfileMedia);
+  if (
+    saved.userId !== expected.userId || saved.tenantId !== expected.tenantId ||
+    saved.avatarMediaId !== avatarMediaId
+  ) {
+    throw new Error('Unconfirmed profile avatar');
+  }
+  return saved;
+}
