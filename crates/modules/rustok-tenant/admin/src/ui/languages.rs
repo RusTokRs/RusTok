@@ -75,6 +75,8 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                             let toggle_source = all.clone();
                             let toggle_code = language.locale.clone();
                             let edit_entry = language.clone();
+                            let row_edit = edit_language.clone();
+                            let row_make_default = make_default.clone();
                             view! {
                                 <li class="flex flex-wrap items-center gap-3">
                                     <span>{format!("{} · {}", language.native_name, language.locale)}</span>
@@ -89,7 +91,7 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                                                 name.set(edit_entry.name.clone());
                                                 native_name.set(edit_entry.native_name.clone());
                                             })
-                                        >{edit_language.clone()}</Button>
+                                        >{row_edit}</Button>
                                     })}
                                     {(can_manage && language.is_enabled && !language.is_default).then(|| view! {
                                         <Button
@@ -102,7 +104,7 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                                                 }
                                                 action.dispatch(command(revision, languages));
                                             })
-                                        >{make_default.clone()}</Button>
+                                        >{row_make_default}</Button>
                                     })}
                                     {(can_manage && !language.is_default).then(|| view! {
                                         <Button
