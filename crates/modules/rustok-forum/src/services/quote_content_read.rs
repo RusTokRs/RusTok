@@ -12,7 +12,7 @@ use crate::audience::SharedForumAudienceFactsPort;
 use crate::dto::ForumQuoteContentResponse;
 use crate::entities::{
     forum_quote_content_publication, forum_quote_content_snapshot, forum_quote_revision_content,
-    forum_relation_revision, forum_reply, forum_topic,
+    forum_domain_event, forum_relation_revision, forum_reply, forum_topic,
 };
 use crate::error::{ForumError, ForumResult};
 use crate::mentions::{ForumContentTarget, ForumContentTargetKind, ForumQuoteReference};
@@ -353,12 +353,49 @@ pub(super) async fn load_published_quote_snapshot(
         .filter(forum_quote_content_snapshot::Column::TargetId.eq(target.id()))
         .filter(forum_quote_content_snapshot::Column::Locale.eq(&revision.locale))
         .one(txn).await?.ok_or_else(unavailable)?;
+    if (kind == "topic") != snapshot.title.is_some() {
+        return Err(unavailable());
+    }
+    // Historical evidence must come from the immutable journal, not current
+    // status, current text, or a numerically plausible event sequence alone.
+    let capture = forum_domain_event::Entity::find_by_id(snapshot.content_event_sequence_no)
+        .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+        .filter(forum_domain_event::Column::AggregateType.eq(kind))
+        .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
+        .one(txn).await?.ok_or_else(unavailable)?;
+    let scope = if kind == "topic" { "translation" } else { "body" };
+    let marker = capture.payload.get("quote_content_snapshot");
+    let captured = marker.and_then(serde_json::Value::as_bool) == Some(true)
+        || marker.and_then(serde_json::Value::as_i64) == Some(1);
+    let capture_status = capture.payload.get("capture_status").and_then(serde_json::Value::as_str);
+    if capture.schema_version != 1
+        || capture.event_type != format!("forum.{kind}.updated")
+        || capture.payload.get("locale").and_then(serde_json::Value::as_str) != Some(snapshot.locale.as_str())
+        || capture.payload.get("change_scope").and_then(serde_json::Value::as_str) != Some(scope)
+        || !captured
+        || capture_status.is_none()
+        || capture.payload.get("new_status").is_some_and(|value| !value.is_null())
+    {
+        return Err(unavailable());
+    }
     let evidence_matches = match publication.evidence_kind.as_str() {
-        "content_capture" => publication.evidence_event_sequence_no == snapshot.content_event_sequence_no,
-        "status_transition" => publication.evidence_event_sequence_no > snapshot.content_event_sequence_no,
+        "content_capture" => publication.evidence_event_sequence_no == snapshot.content_event_sequence_no
+            && capture_status == Some(public_status),
+        "status_transition" if publication.evidence_event_sequence_no > snapshot.content_event_sequence_no => {
+            let transition = forum_domain_event::Entity::find_by_id(publication.evidence_event_sequence_no)
+                .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+                .filter(forum_domain_event::Column::AggregateType.eq(kind))
+                .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
+                .one(txn).await?.ok_or_else(unavailable)?;
+            transition.schema_version == 1
+                && transition.event_type == format!("forum.{kind}.status_changed")
+                && transition.payload.get("new_status").and_then(serde_json::Value::as_str) == Some(public_status)
+                && transition.payload.get("old_status").and_then(serde_json::Value::as_str)
+                    .is_some_and(|old| old != public_status && !old.is_empty())
+        }
         _ => false,
     };
-    if (kind == "topic") != snapshot.title.is_some() || !evidence_matches {
+    if !evidence_matches {
         return Err(unavailable());
     }
     Ok(snapshot)
@@ -410,6 +447,18 @@ mod tests {
                 snapshot_id INTEGER NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (tenant_id, relation_revision_id)
+            );
+            CREATE TABLE forum_domain_events (
+                sequence_no INTEGER PRIMARY KEY,
+                event_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                aggregate_type TEXT NOT NULL,
+                aggregate_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                schema_version INTEGER NOT NULL DEFAULT 1,
+                actor_id TEXT,
+                payload TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE forum_quote_content_publications (
                 tenant_id TEXT NOT NULL,
@@ -488,6 +537,16 @@ mod tests {
         .await
         .expect("publication fixture");
 
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_domain_events
+             (sequence_no, event_id, tenant_id, aggregate_type, aggregate_id, event_type, payload)
+             VALUES (100, ?, ?, 'topic', ?, 'forum.topic.updated', ?)",
+            [Uuid::new_v4().into(), tenant_id.into(), topic_id.into(),
+             serde_json::json!({"locale": "en", "change_scope": "translation",
+                 "capture_status": "open", "quote_content_snapshot": 1}).to_string().into()],
+        )).await.expect("capture journal fixture");
+
         let reference = ForumQuoteReference::new(
             ForumContentTarget::topic(topic_id),
             revision_id,
@@ -528,5 +587,44 @@ mod tests {
             "a status transition must follow the captured content event"
         );
         txn.rollback().await.expect("rollback invalid evidence transaction");
+
+        db.execute_unprepared("UPDATE forum_quote_content_publications SET evidence_event_sequence_no = 101")
+            .await.unwrap();
+        // Missing journal entry, wrong target, and wrong public status all fail closed.
+        for event_target in [None, Some(Uuid::new_v4()), Some(topic_id)] {
+            if let Some(event_target) = event_target {
+                db.execute_unprepared("DELETE FROM forum_domain_events WHERE sequence_no = 101")
+                    .await.unwrap();
+                db.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO forum_domain_events
+                     (sequence_no, event_id, tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                     VALUES (101, ?, ?, 'topic', ?, 'forum.topic.status_changed', ?)",
+                    [Uuid::new_v4().into(), tenant_id.into(), event_target.into(),
+                     serde_json::json!({"old_status": "pending", "new_status": "closed"}).to_string().into()],
+                )).await.unwrap();
+            }
+            let txn = db.begin().await.unwrap();
+            assert!(matches!(
+                load_published_quote_snapshot(&txn, tenant_id, &reference).await,
+                Err(ForumError::QuoteTargetUnavailable)
+            ));
+            txn.rollback().await.unwrap();
+        }
+        db.execute_unprepared(
+            "UPDATE forum_domain_events SET payload = json_object('old_status', 'pending', 'new_status', 'open')
+             WHERE sequence_no = 101",
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert_eq!(load_published_quote_snapshot(&txn, tenant_id, &reference).await.unwrap().snapshot_id, snapshot_id);
+        txn.commit().await.unwrap();
+        db.execute_unprepared(
+            "UPDATE forum_domain_events SET payload = json_object('locale', 'ru', 'change_scope', 'translation',
+             'capture_status', 'open', 'quote_content_snapshot', 1) WHERE sequence_no = 100",
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(load_published_quote_snapshot(&txn, tenant_id, &reference).await,
+            Err(ForumError::QuoteTargetUnavailable)));
+        txn.rollback().await.unwrap();
     }
 }

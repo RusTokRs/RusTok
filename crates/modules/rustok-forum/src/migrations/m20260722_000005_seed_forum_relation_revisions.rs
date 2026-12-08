@@ -295,16 +295,22 @@ FOR EACH ROW EXECUTE FUNCTION forum_capture_reply_quote_content();
 
 CREATE OR REPLACE FUNCTION forum_admit_latest_topic_quote_content()
 RETURNS trigger AS $$
-DECLARE event_sequence_no bigint;
+DECLARE
+    event_sequence_no bigint;
+    event_old_status text;
+    event_new_status text;
 BEGIN
-    SELECT sequence_no INTO event_sequence_no
+    SELECT sequence_no, payload->>'old_status', payload->>'new_status'
+      INTO event_sequence_no, event_old_status, event_new_status
     FROM forum_domain_events
     WHERE tenant_id = NEW.tenant_id AND aggregate_type = 'topic'
       AND aggregate_id = NEW.id AND event_type = 'forum.topic.status_changed'
-      AND payload->>'new_status' = NEW.status
     ORDER BY sequence_no DESC LIMIT 1;
 
-    IF event_sequence_no IS NULL THEN
+    IF event_sequence_no IS NULL
+       OR event_old_status IS DISTINCT FROM OLD.status
+       OR event_new_status IS DISTINCT FROM NEW.status
+    THEN
         RAISE EXCEPTION 'forum topic publication status event is unavailable';
     END IF;
 
@@ -341,16 +347,22 @@ EXECUTE FUNCTION forum_admit_latest_topic_quote_content();
 
 CREATE OR REPLACE FUNCTION forum_admit_latest_reply_quote_content()
 RETURNS trigger AS $$
-DECLARE event_sequence_no bigint;
+DECLARE
+    event_sequence_no bigint;
+    event_old_status text;
+    event_new_status text;
 BEGIN
-    SELECT sequence_no INTO event_sequence_no
+    SELECT sequence_no, payload->>'old_status', payload->>'new_status'
+      INTO event_sequence_no, event_old_status, event_new_status
     FROM forum_domain_events
     WHERE tenant_id = NEW.tenant_id AND aggregate_type = 'reply'
       AND aggregate_id = NEW.id AND event_type = 'forum.reply.status_changed'
-      AND payload->>'new_status' = NEW.status
     ORDER BY sequence_no DESC LIMIT 1;
 
-    IF event_sequence_no IS NULL THEN
+    IF event_sequence_no IS NULL
+       OR event_old_status IS DISTINCT FROM OLD.status
+       OR event_new_status IS DISTINCT FROM NEW.status
+    THEN
         RAISE EXCEPTION 'forum reply publication status event is unavailable';
     END IF;
 

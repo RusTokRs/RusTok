@@ -890,7 +890,10 @@ Capture guards also require the exact live localized title/body and owner status
 recorded by the content event, with the expected change scope and a nondeleted
 owner. Transition admission requires the latest actual status change and a
 currently public owner at admission; historical reads do not reapply those
-capture-time comparisons.
+capture-time comparisons. The shared quote resolver verifies both referenced
+journal events against their immutable tenant, target, type and payload facts,
+including exact capture locale/scope and public status. It does not substitute
+current text or invalidate historical proof based on subsequent status changes.
 Localized topic translations and reply bodies cannot be rekeyed in place
 to another tenant, owner or locale. A new locale must be inserted as a new
 localized row so capture and mapping cannot be bypassed by an identity-only
