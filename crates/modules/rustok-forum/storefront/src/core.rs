@@ -243,6 +243,7 @@ pub(crate) fn verified_reply_quote_revision(
     locale: &str,
     revision_id: i64,
     rendered_text: &str,
+    rendered_document: &rustok_api::RichTextDocument,
     snapshot: &StorefrontForumQuoteContent,
 ) -> Option<i64> {
     let locale = rustok_api::normalize_locale_tag(locale)?;
@@ -251,8 +252,11 @@ pub(crate) fn verified_reply_quote_revision(
         && snapshot.target_id == target_id
         && snapshot.revision_id == revision_id
         && snapshot_locale == locale
+        && snapshot.title.is_none()
         && !rendered_text.trim().is_empty()
         && rendered_text.split_whitespace().eq(snapshot.content_plain_text.split_whitespace())
+        && serde_json::from_str::<rustok_api::RichTextDocument>(&snapshot.content)
+            .is_ok_and(|document| &document == rendered_document)
     {
         forum_storefront_quote_revision(Some(revision_id))
     } else {
@@ -607,10 +611,13 @@ impl ComposerState {
         if self.is_submitting {
             return;
         }
-        if !self
-            .quotes
-            .iter()
-            .any(|q| q.target_id == quote.target_id && q.target_kind == quote.target_kind)
+        // A text-only fallback is not a relation and cannot reserve the target
+        // or suppress a later verified revision of that same post.
+        if forum_storefront_quote_revision(quote.revision_id).is_some()
+            && !self.quotes.iter().any(|q| {
+                q.target_id == quote.target_id && q.target_kind == quote.target_kind
+                    && q.revision_id == quote.revision_id
+            })
         {
             self.quotes.push(quote.clone());
         }
@@ -709,6 +716,7 @@ mod composer_tests {
 
     #[test]
     fn reply_quote_pins_only_the_matching_rendered_snapshot() {
+        let rendered = rustok_api::RichTextDocument::single_paragraph("quoted text");
         let mut snapshot = StorefrontForumQuoteContent {
             target_kind: "reply".into(),
             target_id: "quoted".into(),
@@ -716,17 +724,36 @@ mod composer_tests {
             snapshot_id: 11,
             locale: "en".into(),
             title: None,
-            content: "{}".into(),
+            content: serde_json::to_string(&rendered).unwrap(),
             content_html: "<p>quoted text</p>".into(),
             content_plain_text: "quoted text".into(),
         };
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted  text", &snapshot), Some(7));
-        assert_eq!(verified_reply_quote_revision("quoted", "ru", 7, "quoted text", &snapshot), None);
-        assert_eq!(verified_reply_quote_revision("other", "en", 7, "quoted text", &snapshot), None);
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 8, "quoted text", &snapshot), None);
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted", &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted  text", &rendered, &snapshot), Some(7));
+        assert_eq!(verified_reply_quote_revision("quoted", "ru", 7, "quoted text", &rendered, &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("other", "en", 7, "quoted text", &rendered, &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 8, "quoted text", &rendered, &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted", &rendered, &snapshot), None);
+        snapshot.content = serde_json::to_string(&rustok_api::RichTextDocument::single_paragraph("different document")).unwrap();
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted text", &rendered, &snapshot), None);
+        snapshot.content = serde_json::to_string(&rendered).unwrap();
         snapshot.content_plain_text = "edited text".into();
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted text", &snapshot), None);
+        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted text", &rendered, &snapshot), None);
+    }
+
+    #[test]
+    fn quote_relations_deduplicate_exact_revision_not_post_identity() {
+        let mut state = ComposerState::default();
+        let mut fallback = quote();
+        fallback.revision_id = None;
+        state.append_quote(fallback, Some("text only".into()));
+        assert!(state.quotes.is_empty());
+        state.append_quote(quote(), None);
+        state.append_quote(quote(), None);
+        let mut later = quote();
+        later.revision_id = Some(8);
+        state.append_quote(later, None);
+        assert_eq!(state.transport_quotes().iter().map(|q| q.revision_id).collect::<Vec<_>>(), vec![7, 8]);
+        assert!(state.content.contains("text only"));
     }
 
     #[test]

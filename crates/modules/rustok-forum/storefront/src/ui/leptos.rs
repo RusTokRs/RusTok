@@ -888,6 +888,10 @@ fn ReplyCard(
     let quote_locale = content_locale.clone();
     let reply_id = reply.id.clone();
     let quoted_text = reply.content_plain_text.clone();
+    let rendered_document = content.document.clone();
+    let quote_source_active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let source_cleanup = quote_source_active.clone();
+    on_cleanup(move || source_cleanup.store(false, std::sync::atomic::Ordering::Release));
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let quote_label = t(
         route_context.locale.as_deref(),
@@ -917,6 +921,8 @@ fn ReplyCard(
                     {can_reply.then(|| {
                         let reply_id = reply_id.clone();
                         let quoted_text = quoted_text.clone();
+                        let rendered_document = rendered_document.clone();
+                        let quote_source_active = quote_source_active.clone();
                         let quote_locale = quote_locale.clone();
                         let topic_id = topic_id.clone();
                         let topic_title = topic_title.clone();
@@ -931,6 +937,8 @@ fn ReplyCard(
                                     };
                                     let reply_id = reply_id.clone();
                                     let quoted_text = quoted_text.clone();
+                                    let rendered_document = rendered_document.clone();
+                                    let quote_source_active = quote_source_active.clone();
                                     let topic_id = topic_id.clone();
                                     let topic_title = topic_title.clone();
                                     let locale = quote_locale.clone();
@@ -958,14 +966,15 @@ fn ReplyCard(
                                                 locale.clone(),
                                             ).await {
                                                 Ok(Some(snapshot)) => verified_reply_quote_revision(
-                                                    &reply_id, &locale, revision_id, &quoted_text, &snapshot,
+                                                    &reply_id, &locale, revision_id, &quoted_text, &rendered_document, &snapshot,
                                                 ),
                                                 Ok(None) | Err(_) => None,
                                             }
                                         } else {
                                             None
                                         };
-                                        if composer.try_get_untracked().is_some() {
+                                        if quote_source_active.load(std::sync::atomic::Ordering::Acquire)
+                                            && composer.try_get_untracked().is_some() {
                                             composer.update(|state| state.finish_reply_quote(
                                                 generation,
                                                 ComposerQuote {

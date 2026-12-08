@@ -63,6 +63,18 @@ async function quoteClick(bindings) {
 
 function quoteBindings(opened) {
   const calls = [];
+  const targetContext = {
+    targetKind: 'REPLY', targetId: 'selected-reply', locale: 'en',
+    document: '{"type":"doc","content":[]}', title: null,
+  };
+  targetContext.sourceElement = {
+    isConnected: true,
+    getAttribute: (name) => ({
+      'data-quote-document': targetContext.document, 'data-quote-title': targetContext.title,
+      'data-content-locale': targetContext.locale, 'data-target-id': targetContext.targetId,
+      'data-target-kind': targetContext.targetKind,
+    })[name] ?? null,
+  };
   return {
     calls,
     state: {
@@ -73,7 +85,7 @@ function quoteBindings(opened) {
       categoryId: null,
       parentReplyId: null,
     },
-    targetContext: { targetKind: 'REPLY', targetId: 'selected-reply', locale: 'en' },
+    targetContext,
     quoteInFlight: { current: false },
     quoteActiveRef: { current: true },
     selectionVersionRef: { current: 0 },
@@ -149,7 +161,7 @@ test('a pinned relation is emitted only after its exact published snapshot confi
       snapshotId: 11,
       locale: 'en',
       title: null,
-      content: '{}',
+      content: b.targetContext.document,
       contentHtml: '<p>before selected text after</p>',
       contentPlainText: 'before selected text after',
     };
@@ -192,7 +204,7 @@ test('a stale or mismatched quote snapshot falls back to text-only', async () =>
     snapshotId: 11,
     locale: 'en',
     title: null,
-    content: '{}',
+    content: b.targetContext.document,
     contentHtml: '<p>replacement text</p>',
     contentPlainText: 'replacement text',
   });
@@ -339,7 +351,7 @@ test('a post rendered in a fallback locale pins that locale rather than the rout
     assert.equal(options.locale, 'de-DE');
     return {
       targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
-      locale: 'de-DE', title: null, contentPlainText: 'selected text',
+      locale: 'de-DE', title: null, contentPlainText: 'selected text', content: b.targetContext.document,
     };
   };
   await (await quoteClick(b))();
@@ -352,7 +364,7 @@ test('a snapshot in the route locale cannot pin a post rendered in another local
   b.fetchStorefrontQuoteRevision = async () => 7;
   b.fetchStorefrontQuoteContent = async () => ({
     targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
-    locale: 'en', title: null, contentPlainText: 'selected text',
+    locale: 'en', title: null, contentPlainText: 'selected text', content: b.targetContext.document,
   });
   await (await quoteClick(b))();
   assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
@@ -363,4 +375,40 @@ test('unknown rendered locale is text-only without a revision lookup', async () 
   b.targetContext.locale = null;
   await (await quoteClick(b))();
   assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
+});
+
+
+test('a matching phrase in an edited document cannot pin the new revision', async () => {
+  const b = quoteBindings(true);
+  b.fetchStorefrontQuoteRevision = async () => 7;
+  b.fetchStorefrontQuoteContent = async () => ({
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    locale: 'en', title: null, contentPlainText: 'selected text',
+    content: '{"type":"doc","content":[{"type":"paragraph"}]}',
+  });
+  await (await quoteClick(b))();
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
+});
+
+test('a removed source post cannot append even a text-only quote to an open draft', async () => {
+  const b = quoteBindings(true);
+  let finish;
+  b.fetchStorefrontQuoteRevision = () => new Promise(resolve => { finish = resolve; });
+  const pending = (await quoteClick(b))();
+  b.targetContext.sourceElement.isConnected = false;
+  finish(null);
+  await pending;
+  assert.deepEqual(b.calls, []);
+});
+
+test('document key order alone does not invalidate a matching published snapshot', async () => {
+  const b = quoteBindings(true);
+  b.fetchStorefrontQuoteRevision = async () => 7;
+  b.fetchStorefrontQuoteContent = async () => ({
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    locale: 'en', title: null, contentPlainText: 'selected text',
+    content: '{"content":[],"type":"doc"}',
+  });
+  await (await quoteClick(b))();
+  assert.equal(b.calls[0][0].revisionId, 7);
 });

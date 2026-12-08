@@ -102,6 +102,7 @@ export interface ForumQuoteContentPreview {
   locale: string;
   title: string | null;
   contentPlainText: string;
+  content: string;
 }
 
 export interface CreateForumReplyWithQuotesInput {
@@ -203,7 +204,7 @@ const STOREFRONT_REPLY_QUOTE_REVISION_QUERY = `
 const STOREFRONT_QUOTE_CONTENT_QUERY = `
   query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) {
     forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
-      targetKind targetId revisionId locale title contentPlainText
+      targetKind targetId revisionId locale title contentPlainText content
     }
   }
 `;

@@ -47,6 +47,9 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
     targetId: string;
     locale: string | null;
     authorHandle?: string;
+    document: string | null;
+    title: string | null;
+    sourceElement: Element;
   } | null>(null);
 
   const handleSelectionChange = useCallback(() => {
@@ -67,9 +70,10 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
     const element = anchorNode?.nodeType === Node.ELEMENT_NODE
       ? (anchorNode as HTMLElement)
       : anchorNode?.parentElement;
-    const postContainer = element?.closest('[data-forum-post]');
+    const quoteBody = element?.closest('[data-forum-quote-body]');
+    const postContainer = quoteBody?.closest('[data-forum-post]');
     // Never attach a pinned revision to text that spans multiple posts.
-    if (!postContainer || !selection.focusNode || !postContainer.contains(selection.focusNode)) {
+    if (!postContainer || !quoteBody || !selection.focusNode || !quoteBody.contains(selection.focusNode)) {
       setPosition(null);
       return;
     }
@@ -93,6 +97,9 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
         targetId,
         locale: postContainer.getAttribute('data-content-locale')?.trim() || null,
         authorHandle: postContainer.getAttribute('data-author-handle') || undefined,
+        document: postContainer.getAttribute('data-quote-document'),
+        title: postContainer.getAttribute('data-quote-title'),
+        sourceElement: postContainer,
       });
     } catch {
       setPosition(null);
@@ -112,6 +119,13 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
 
   async function onQuoteClick() {
     if (!targetContext || quoteInFlight.current || state.isSubmitting) return;
+    const sourceIsCurrent = () => targetContext.sourceElement.isConnected &&
+      targetContext.sourceElement.getAttribute('data-quote-document') === targetContext.document &&
+      targetContext.sourceElement.getAttribute('data-quote-title') === targetContext.title &&
+      targetContext.sourceElement.getAttribute('data-content-locale') === targetContext.locale &&
+      targetContext.sourceElement.getAttribute('data-target-id') === targetContext.targetId &&
+      targetContext.sourceElement.getAttribute('data-target-kind') === targetContext.targetKind;
+    if (!sourceIsCurrent()) return;
     const auth = getClientAuth();
     const parentReplyId = targetContext.targetKind === 'REPLY' ? targetContext.targetId : null;
     const expectedTarget = state.isOpen
@@ -134,11 +148,18 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
         current.isOpen && !current.isSubmitting &&
         current.mode === expectedTarget.mode && current.topicId === expectedTarget.topicId &&
         current.categoryId === expectedTarget.categoryId &&
-        current.parentReplyId === expectedTarget.parentReplyId;
+        current.parentReplyId === expectedTarget.parentReplyId && sourceIsCurrent();
     };
     quoteInFlight.current = true;
     setIsQuoting(true);
-    const { targetKind, targetId, authorHandle, locale } = targetContext;
+    const { targetKind, targetId, authorHandle, locale, document: renderedDocument, title: renderedTitle } = targetContext;
+    // JSON object member order is not content identity. Compare the entire
+    // canonical document, not only the selected phrase or the rendered HTML.
+    const canonicalDocument = (raw: string) => JSON.stringify(JSON.parse(raw), (_, value: unknown) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+        : value,
+    );
     const snippet = selectedText;
     const selectionVersion = selectionVersionRef.current;
     try {
@@ -151,7 +172,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
       };
       // The rendered post, not the route, owns the exact quote locale.
       // Without a known rendered locale we can only copy the selected text.
-      const revisionId = locale ? await fetchStorefrontQuoteRevision({ ...quoteLookup, locale }) : null;
+      const revisionId = locale && renderedDocument ? await fetchStorefrontQuoteRevision({ ...quoteLookup, locale }) : null;
       let exactRevisionId: number | null = null;
       if (locale && revisionId !== null && stillEditingTarget()) {
         // The selected DOM text may be stale. Only attach a relation when the
@@ -171,6 +192,9 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
           snapshot.targetId === targetId &&
           snapshot.revisionId === revisionId &&
           snapshot.locale.toLowerCase() === locale.toLowerCase() &&
+          snapshot.title === renderedTitle &&
+          renderedDocument !== null &&
+          canonicalDocument(snapshot.content) === canonicalDocument(renderedDocument) &&
           selected.length > 0 &&
           source.includes(selected)
         ) {

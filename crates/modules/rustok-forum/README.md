@@ -875,9 +875,14 @@ context before dispatch. Native quote reads compose both host settings ports,
 including the transactional reader required for anonymous snapshot admission.
 All three transports preserve authenticated principal kind; Native quote reads
 also check tenant-module enablement before dispatch, like REST and GraphQL.
-The existing Leptos reply-quote button verifies the exact rendered content and
-locale; unavailable or stale snapshots remain text-only, without late editor
-reopening.
+Both storefront composers verify the complete rendered RichText document and
+exact locale before pinning a fetched published revision; a matching selected
+phrase alone is insufficient. Next restricts selection to the post body and
+cancels work on thread/locale replacement or source removal. Leptos cancels
+work when the reply view is disposed and deduplicates pinned links by exact
+revision, not just target ID. Text-only fallback does not reserve a relation.
+These checks compare content, not an atomic revision ID from the initial post
+read; a later revision with identical content can still be selected.
 
 SQLite rejects conflicting inserts into immutable quote history and the event
 journal even when recursive triggers are disabled. Mapping and admission
