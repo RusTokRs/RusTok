@@ -1331,3 +1331,75 @@ async fn self_votes_are_forbidden_by_default_and_allowed_by_the_tenant_setting()
         .expect("topic vote summary should load");
     assert_eq!(topic_summary.score, 1);
 }
+
+#[tokio::test]
+async fn repeated_identical_votes_preserve_owner_rows() {
+    use rustok_forum::entities::{forum_reply_vote, forum_topic_vote};
+
+    let (db, event_bus, tenant_id) = setup().await;
+    let vote_service =
+        VoteService::new(db.clone()).with_settings_providers(test_settings_providers(db.clone()));
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let voter = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let user_id = voter.user_id.expect("voter is authenticated");
+    let (topic_id, reply_id) =
+        create_topic_with_approved_reply(&db, &event_bus, tenant_id, admin, author).await;
+
+    let topic_key = (topic_id, user_id, tenant_id);
+    let reply_key = (reply_id, user_id, tenant_id);
+    // Seed, retry, and then change each vote. A deliberately old update
+    // timestamp makes the no-op assertion independent of clock resolution.
+    let old_timestamp = (chrono::Utc::now() - chrono::Duration::days(1)).fixed_offset();
+    for value in [1, 1, -1, -1] {
+        vote_service
+            .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), value)
+            .await
+            .expect("setting a topic vote should succeed");
+        vote_service
+            .set_reply_vote(tenant_id, reply_id, voter.clone(), write_context(tenant_id, &voter), value)
+            .await
+            .expect("setting a reply vote should succeed");
+
+        let topic = forum_topic_vote::Entity::find_by_id(topic_key)
+            .one(&db).await.unwrap().unwrap();
+        let reply = forum_reply_vote::Entity::find_by_id(reply_key)
+            .one(&db).await.unwrap().unwrap();
+        assert_eq!(topic.value, value);
+        assert_eq!(reply.value, value);
+
+        let mut topic_active: forum_topic_vote::ActiveModel = topic.into();
+        topic_active.updated_at = Set(old_timestamp);
+        let topic_before = topic_active.update(&db).await.unwrap();
+        let mut reply_active: forum_reply_vote::ActiveModel = reply.into();
+        reply_active.updated_at = Set(old_timestamp);
+        let reply_before = reply_active.update(&db).await.unwrap();
+
+        vote_service
+            .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), value)
+            .await.unwrap();
+        vote_service
+            .set_reply_vote(tenant_id, reply_id, voter.clone(), write_context(tenant_id, &voter), value)
+            .await.unwrap();
+        assert_eq!(
+            forum_topic_vote::Entity::find_by_id(topic_key).one(&db).await.unwrap(),
+            Some(topic_before)
+        );
+        assert_eq!(
+            forum_reply_vote::Entity::find_by_id(reply_key).one(&db).await.unwrap(),
+            Some(reply_before)
+        );
+    }
+    vote_service.clear_topic_vote(tenant_id, topic_id, voter.clone()).await.unwrap();
+    vote_service.clear_reply_vote(tenant_id, reply_id, voter.clone()).await.unwrap();
+    assert!(forum_topic_vote::Entity::find_by_id(topic_key).one(&db).await.unwrap().is_none());
+    assert!(forum_reply_vote::Entity::find_by_id(reply_key).one(&db).await.unwrap().is_none());
+    vote_service
+        .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), 1)
+        .await.unwrap();
+    vote_service
+        .set_reply_vote(tenant_id, reply_id, voter.clone(), write_context(tenant_id, &voter), 1)
+        .await.unwrap();
+    assert_eq!(vote_service.topic_vote_summary(tenant_id, topic_id, Some(user_id)).await.unwrap().score, 1);
+    assert_eq!(vote_service.reply_vote_summary(tenant_id, reply_id, Some(user_id)).await.unwrap().score, 1);
+}

@@ -120,6 +120,9 @@
 - Topic and reply voting lives in forum-owned services and transport adapters; the
   read-path exposes `vote_score` plus viewer-specific `current_user_vote`, while
   GraphQL/REST can set or clear votes without expanding the module permission surface.
+  An identical admitted vote is an atomic no-op: it preserves the vote row's
+  timestamps and does not issue a Search projection invalidation. Inserts,
+  changed votes, and effective clears retain transactional invalidation.
 - Category and topic subscriptions live in forum-owned services and transport
   adapters; the read-path exposes viewer-specific `is_subscribed`, and GraphQL/REST
   can subscribe or unsubscribe without introducing a new permission family.

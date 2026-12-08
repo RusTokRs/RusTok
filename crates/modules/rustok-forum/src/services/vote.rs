@@ -174,16 +174,19 @@ impl VoteService {
                 "Forum topic authors cannot vote on their own topic",
             ));
         }
-        self.upsert_topic_vote_in_tx(&txn, tenant_id, topic_id, user_id, value)
+        if self
+            .upsert_topic_vote_in_tx(&txn, tenant_id, topic_id, user_id, value)
+            .await?
+        {
+            publish_forum_topic_projection_on_postgres_in_tx(
+                self.event_bus.as_ref(),
+                &txn,
+                tenant_id,
+                Some(user_id),
+                topic_id,
+            )
             .await?;
-        publish_forum_topic_projection_on_postgres_in_tx(
-            self.event_bus.as_ref(),
-            &txn,
-            tenant_id,
-            Some(user_id),
-            topic_id,
-        )
-        .await?;
+        }
         txn.commit().await?;
         Ok(())
     }
@@ -321,16 +324,19 @@ impl VoteService {
             ));
         }
 
-        self.upsert_reply_vote_in_tx(&txn, tenant_id, reply_id, user_id, value)
+        if self
+            .upsert_reply_vote_in_tx(&txn, tenant_id, reply_id, user_id, value)
+            .await?
+        {
+            publish_forum_topic_projection_on_postgres_in_tx(
+                self.event_bus.as_ref(),
+                &txn,
+                tenant_id,
+                Some(user_id),
+                parent.topic_id,
+            )
             .await?;
-        publish_forum_topic_projection_on_postgres_in_tx(
-            self.event_bus.as_ref(),
-            &txn,
-            tenant_id,
-            Some(user_id),
-            parent.topic_id,
-        )
-        .await?;
+        }
         txn.commit().await?;
         Ok(())
     }
@@ -558,9 +564,9 @@ impl VoteService {
         topic_id: Uuid,
         user_id: Uuid,
         value: i32,
-    ) -> ForumResult<()> {
+    ) -> ForumResult<bool> {
         let now = Utc::now();
-        forum_topic_vote::Entity::insert(forum_topic_vote::ActiveModel {
+        let affected = forum_topic_vote::Entity::insert(forum_topic_vote::ActiveModel {
             topic_id: Set(topic_id),
             user_id: Set(user_id),
             tenant_id: Set(tenant_id),
@@ -578,12 +584,14 @@ impl VoteService {
                 forum_topic_vote::Column::Value,
                 forum_topic_vote::Column::UpdatedAt,
             ])
+            // Compare and write atomically, including concurrent vote clears.
+            .action_and_where(forum_topic_vote::Column::Value.ne(value))
             .to_owned(),
         )
         .exec_without_returning(txn)
         .await?;
 
-        Ok(())
+        Ok(affected > 0)
     }
 
     async fn upsert_reply_vote_in_tx(
@@ -593,9 +601,9 @@ impl VoteService {
         reply_id: Uuid,
         user_id: Uuid,
         value: i32,
-    ) -> ForumResult<()> {
+    ) -> ForumResult<bool> {
         let now = Utc::now();
-        forum_reply_vote::Entity::insert(forum_reply_vote::ActiveModel {
+        let affected = forum_reply_vote::Entity::insert(forum_reply_vote::ActiveModel {
             reply_id: Set(reply_id),
             user_id: Set(user_id),
             tenant_id: Set(tenant_id),
@@ -613,12 +621,14 @@ impl VoteService {
                 forum_reply_vote::Column::Value,
                 forum_reply_vote::Column::UpdatedAt,
             ])
+            // Compare and write atomically, including concurrent vote clears.
+            .action_and_where(forum_reply_vote::Column::Value.ne(value))
             .to_owned(),
         )
         .exec_without_returning(txn)
         .await?;
 
-        Ok(())
+        Ok(affected > 0)
     }
 }
 
