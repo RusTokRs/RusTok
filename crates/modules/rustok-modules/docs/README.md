@@ -484,6 +484,29 @@ to call a provider. Actual dispatch fencing and crash reconciliation require
 a broker controlling every issuance/reissuance path and independent live
 evidence. SQLite regression source authored, not executed.
 
+Migration 000303 adds the owner maintenance broker dispatch boundary.
+The broker creates a fresh reservation, rechecks exact request and
+non-retired generation principal, commits an immutable one-shot dispatch
+marker and only then calls the deployment-selected provider port. A
+private non-clone permit cannot be reconstructed from a receipt. No
+database transaction spans external I/O. The adapter must independently
+verify the immutable identity and exact reviewed request commitment,
+perform one call without hidden retries or detached work, and return no
+secret-bearing errors. The local call is bounded to 30 seconds; timeout
+or cancellation is not proof of no provider effect.
+A second cutover-fenced transaction records the local return observation
+and admits a successful response only if the principal remains admitted
+and no settlement exists. If retirement wins before dispatch admission,
+no provider call starts; if it wins before response admission, the
+response is discarded. An already-admitted dispatch can still reach
+the provider after retirement; provider-side enforcement and independent
+settlement remain mandatory. No observation releases the unresolved
+issuance hold, including a successful response. Failure, cancellation,
+or an uncertain commit cannot authorize retry. The broker port is
+executable with a supplied trusted adapter, but no AWS/OS provider
+adapter, authenticated maintenance composition, serving activation or
+FROZEN transition is wired. SQLite regression sources authored, unrun.
+
 The generation owner additionally exposes an explicit separated-client
 composition: legacy reads and staging use the first client, while
 generation publication, copy-target verification, reads and GC use the

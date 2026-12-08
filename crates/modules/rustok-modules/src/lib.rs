@@ -281,7 +281,9 @@ pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverSer
     LegacyCredentialFenceReceipt, StoragePrincipalPurpose, StoragePrincipalRegistration,
     StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
     StoragePrincipalRecord, StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
-    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord};
+    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord,
+    StorageCredentialProvider, StorageCredentialProviderError,
+    StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome};
 pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,

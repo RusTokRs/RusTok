@@ -2,6 +2,9 @@
 //! Neither this state nor a zero outstanding count proves external quiescence.
 mod principal_registry;
 mod credential_issuance;
+mod credential_broker;
+pub use credential_broker::{StorageCredentialProvider, StorageCredentialProviderError,
+    StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome};
 pub use credential_issuance::{StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
     StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord};
 pub use principal_registry::{StoragePrincipalPurpose, StoragePrincipalRegistration,

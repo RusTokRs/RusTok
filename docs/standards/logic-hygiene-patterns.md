@@ -4587,3 +4587,18 @@ SQLite implicit rowid REPLACE must not erase principal history.
 Owner implementation: [issuance journal](../../crates/modules/rustok-modules/src/storage_cutover/credential_issuance.rs),
 [migration 000302](../../crates/modules/rustok-modules/src/migrations/m20261208_000302_storage_credential_issuance.rs).
 SQLite regression source authored, not executed; provider dispatch unimplemented.
+
+
+### P-STORAGE-CREDENTIAL-DISPATCH-RETURN — one-shot external call and separate local response admission
+
+Category: maintenance cutover. Dimensions: concurrency, external effects, recovery.
+A reservation alone cannot authorize a provider call. Commit a one-shot
+dispatch marker after rechecking exact request and principal, then call a
+trusted adapter outside SQL locks. Recheck retirement and settlement under
+the cutover fence before admitting a response. Persist only redacted return
+observations; discard a denied response and never turn a timeout, cancelled
+future or success into no-live-credential evidence. Already admitted requests
+require provider-side fencing even if the local response is discarded.
+Owner: [maintenance broker](../../crates/modules/rustok-modules/src/storage_cutover/credential_broker.rs),
+[migration 000303](../../crates/modules/rustok-modules/src/migrations/m20261208_000303_storage_credential_dispatch.rs).
+SQLite regression sources authored, unrun; concrete provider adapter pending.

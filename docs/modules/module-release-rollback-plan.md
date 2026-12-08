@@ -1953,7 +1953,10 @@ backend preflight.
   Migration 000301 adds permanent drain/plan-bound principal identity and local
   retirement records. Migration 000302 adds one-shot generation issuance
   reservations and independent no-live-credential settlement evidence.
-  These do not authenticate the manifest, issue credentials or revoke provider access. The AWS tool does not certify target coverage or privileged
+  Migration 000303 adds the owner maintenance broker port, committed one-shot
+  dispatch and retirement-fenced response admission. No concrete provider
+  adapter or authenticated deployment composition is wired; actual provider
+  issuance and revocation enforcement remain open. The AWS tool does not certify target coverage or privileged
   administrator/role isolation. Generation maintenance has separate
   legacy/staging and generation clients without fallback. Non-AWS providers
   and production integration remain open. The receipt is not a provider

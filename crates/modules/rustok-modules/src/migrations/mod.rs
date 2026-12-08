@@ -126,6 +126,7 @@ mod m20261208_000242_legacy_cas_credential_fence;
 pub(crate) mod m20261208_000300_native_candidate_build_inputs;
 mod m20261208_000301_storage_principal_registry;
 mod m20261208_000302_storage_credential_issuance;
+mod m20261208_000303_storage_credential_dispatch;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -259,6 +260,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000300_native_candidate_build_inputs::Migration),
         Box::new(m20261208_000301_storage_principal_registry::Migration),
         Box::new(m20261208_000302_storage_credential_issuance::Migration),
+        Box::new(m20261208_000303_storage_credential_dispatch::Migration),
     ]
 }
 
