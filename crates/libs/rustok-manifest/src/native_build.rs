@@ -1,31 +1,89 @@
 //! Shared feature selection for queued and release builds of native candidates.
-//! Only modules with verified optional backend and Leptos edges belong here.
+//! Membership candidates require reviewed backend and applicable Leptos edges.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Package-local Cargo feature declarations, not a workspace dependency
+/// resolver. Dependency-package feature unification still needs build evidence.
+#[derive(Debug, serde::Deserialize)]
+pub struct ServerFeatureGraph {
+    features: BTreeMap<String, Vec<String>>,
+}
+
+impl ServerFeatureGraph {
+    pub fn from_cargo_toml(content: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(content)
+    }
+
+    pub fn select(&self, installed: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
+        let defaults = self.features.get("default")
+            .ok_or_else(|| "server Cargo.toml must declare default features".to_owned())?;
+        server_features(defaults, installed)
+    }
+
+    /// Follow declared package-local aliases, including cycles. External
+    /// dependency features and implicit optional dependencies are not
+    /// package-local module declarations.
+    pub fn effective_module_slugs(&self, roots: &[String]) -> Result<BTreeSet<String>, String> {
+        let mut pending = roots.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut visited = BTreeSet::new();
+        let mut modules = BTreeSet::new();
+        while let Some(feature) = pending.pop() {
+            if !visited.insert(feature) {
+                continue;
+            }
+            let edges = self.features.get(feature)
+                .ok_or_else(|| format!("unknown explicit server feature '{feature}'"))?;
+            if let Some(slug) = feature.strip_prefix("mod-") {
+                modules.insert(slug.to_owned());
+            }
+            pending.extend(edges.iter().filter(|edge| self.features.contains_key(edge.as_str()))
+                .map(String::as_str));
+        }
+        Ok(modules)
+    }
+}
+
+/// Compare expanded local module features against reviewed membership.
+pub fn unexpected_module_features(
+    effective: &BTreeSet<String>,
+    installed: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    effective.iter().filter(|slug| !installed(slug)).cloned().collect()
+}
 
 struct ManagedModule {
     slug: &'static str,
     server_feature: &'static str,
-    admin_feature: &'static str,
-    storefront_feature: &'static str,
+    admin_feature: Option<&'static str>,
+    storefront_feature: Option<&'static str>,
 }
 
 const MANAGED_MODULES: &[ManagedModule] = &[
     ManagedModule {
         slug: "blog",
         server_feature: "mod-blog",
-        admin_feature: "ui-blog",
-        storefront_feature: "ui-blog",
+        admin_feature: Some("ui-blog"),
+        storefront_feature: Some("ui-blog"),
     },
     ManagedModule {
         slug: "forum",
         server_feature: "mod-forum",
-        admin_feature: "ui-forum",
-        storefront_feature: "ui-forum",
+        admin_feature: Some("ui-forum"),
+        storefront_feature: Some("ui-forum"),
     },
     ManagedModule {
         slug: "forms",
         server_feature: "mod-forms",
-        admin_feature: "ui-forms",
-        storefront_feature: "forms-intake",
+        admin_feature: Some("ui-forms"),
+        storefront_feature: Some("forms-intake"),
+    },
+    // Tax is a backend owner with no independent UI or schema.
+    ManagedModule {
+        slug: "tax",
+        server_feature: "mod-tax",
+        admin_feature: None,
+        storefront_feature: None,
     },
 ];
 
@@ -49,10 +107,11 @@ pub fn leptos_features(
             MANAGED_MODULES
                 .iter()
                 .filter(|module| installed(module.slug))
-                .map(|module| match surface {
-                    LeptosSurface::Admin => module.admin_feature.to_owned(),
-                    LeptosSurface::Storefront => module.storefront_feature.to_owned(),
-                }),
+                .filter_map(|module| match surface {
+                    LeptosSurface::Admin => module.admin_feature,
+                    LeptosSurface::Storefront => module.storefront_feature,
+                })
+                .map(str::to_owned),
         )
         .collect()
 }
@@ -95,6 +154,32 @@ pub fn server_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tax_is_backend_only_and_cannot_be_hidden_by_a_feature_alias() {
+        let graph = ServerFeatureGraph::from_cargo_toml(r#"
+[features]
+default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax", "mod-cart"]
+mod-blog = []
+mod-forum = []
+mod-forms = []
+mod-tax = []
+mod-cart = ["checkout"]
+checkout = ["mod-tax", "loop", "dep:tax", "other/mod-secret"]
+loop = ["checkout"]
+"#).unwrap();
+        let roots = graph.select(|slug| slug == "cart").unwrap();
+        assert_eq!(roots, ["mod-cart"]);
+        let effective = graph.effective_module_slugs(&roots).unwrap();
+        assert_eq!(effective, BTreeSet::from(["cart".to_owned(), "tax".to_owned()]));
+        assert_eq!(unexpected_module_features(&effective, |slug| slug == "cart"), ["tax"]);
+        assert!(unexpected_module_features(&effective, |slug| matches!(slug, "cart" | "tax")).is_empty());
+        assert!(supports_native_membership_candidate("tax"));
+        for surface in [LeptosSurface::Admin, LeptosSurface::Storefront] {
+            assert_eq!(leptos_features(surface, "ssr", |slug| slug == "tax"), ["ssr"]);
+        }
+        assert!(graph.effective_module_slugs(&["missing".to_owned()]).is_err());
+    }
 
     #[test]
     fn forms_compiles_only_its_surface_specific_support() {

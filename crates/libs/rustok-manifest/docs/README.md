@@ -11,6 +11,13 @@
 - **Deterministic snapshot**: SHA-256 state hashing with BTreeMap-sorted key ordering.
 - **Dependency isolation**: Zero database, async-runtime, or HTTP framework dependencies.
 
+## Native feature selection
+
+The shared policy distinguishes backend-only Tax from independently selectable
+Leptos Blog, Forum and Forms. Candidate and release preflight follow
+package-local Cargo aliases and reject effective modules absent from the
+reviewed manifest. Physical dependency isolation requires actual builds.
+
 ## Integration
 
 - Used by `apps/server/build.rs` to eliminate custom TOML structs.

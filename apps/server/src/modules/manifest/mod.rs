@@ -546,16 +546,13 @@ impl ManifestManager {
             ));
         }
 
-        let selected = plan
-            .cargo_features
-            .iter()
-            .filter_map(|feature| feature.strip_prefix("mod-"))
-            .collect::<BTreeSet<_>>();
-        let unexpected = selected
-            .iter()
-            .filter(|slug| !manifest.modules.contains_key(**slug))
-            .copied()
-            .collect::<Vec<_>>();
+        let selected = plans::server_feature_graph()
+            .effective_module_slugs(&plan.cargo_features)
+            .map_err(ManifestError::InvalidBuildSurface)?;
+        let unexpected = rustok_manifest::native_build::unexpected_module_features(
+            &selected,
+            |slug| manifest.modules.contains_key(slug),
+        );
         let missing = resolve_module_specs(manifest)?
             .into_iter()
             .filter(|(slug, spec)| {

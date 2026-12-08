@@ -42,16 +42,17 @@ fn server_features(
     content: &str,
     installed: impl Fn(&str) -> bool,
 ) -> Result<Vec<String>, Box<dyn Error>> {
-    #[derive(serde::Deserialize)]
-    struct CargoManifest {
-        features: CargoFeatures,
+    let graph = native_build::ServerFeatureGraph::from_cargo_toml(content)?;
+    let roots = graph.select(&installed)?;
+    let effective = graph.effective_module_slugs(&roots)?;
+    let unexpected = native_build::unexpected_module_features(&effective, installed);
+    if !unexpected.is_empty() {
+        return Err(format!(
+            "Native release features include modules absent from composition: {}",
+            unexpected.join(", ")
+        ).into());
     }
-    #[derive(serde::Deserialize)]
-    struct CargoFeatures {
-        default: Vec<String>,
-    }
-    let defaults = toml::from_str::<CargoManifest>(content)?.features.default;
-    Ok(native_build::server_features(&defaults, installed)?)
+    Ok(roots)
 }
 
 #[cfg(test)]
@@ -62,10 +63,17 @@ mod tests {
     fn release_filters_only_uninstalled_managed_modules() {
         let defaults = r#"
 [features]
-default = ["embed-admin", "mod-blog", "mod-forum", "mod-forms", "mod-taxonomy", "embed-storefront"]
+default = ["embed-admin", "mod-blog", "mod-forum", "mod-forms", "mod-taxonomy", "embed-storefront", "mod-tax"]
+embed-admin = []
+embed-storefront = []
+mod-blog = ["mod-taxonomy"]
+mod-forum = ["mod-taxonomy"]
+mod-forms = []
+mod-taxonomy = []
+mod-tax = []
 "#;
         assert_eq!(
-            server_features(defaults, |slug| slug == "forum").unwrap(),
+            server_features(defaults, |slug| matches!(slug, "forum" | "taxonomy")).unwrap(),
             [
                 "embed-admin",
                 "mod-forum",
@@ -74,7 +82,7 @@ default = ["embed-admin", "mod-blog", "mod-forum", "mod-forms", "mod-taxonomy", 
             ]
         );
         assert_eq!(
-            server_features(defaults, |slug| slug == "blog").unwrap(),
+            server_features(defaults, |slug| matches!(slug, "blog" | "taxonomy")).unwrap(),
             [
                 "embed-admin",
                 "mod-blog",
@@ -90,9 +98,26 @@ default = ["embed-admin", "mod-blog", "mod-forum", "mod-forms", "mod-taxonomy", 
                 "mod-forum",
                 "mod-forms",
                 "mod-taxonomy",
-                "embed-storefront"
+                "embed-storefront",
+                "mod-tax"
             ]
         );
+        assert!(server_features(defaults, |slug| slug == "blog")
+            .unwrap_err().to_string().contains("taxonomy"));
+
+        let cart = r#"
+[features]
+default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax", "mod-cart"]
+mod-blog = []
+mod-forum = []
+mod-forms = []
+mod-cart = ["mod-tax"]
+mod-tax = []
+"#;
+        assert!(server_features(cart, |slug| slug == "cart")
+            .unwrap_err().to_string().contains("tax"));
+        assert_eq!(server_features(cart, |slug| matches!(slug, "cart" | "tax")).unwrap(),
+            ["mod-tax", "mod-cart"]);
         assert!(
             server_features(
                 r#"[features]

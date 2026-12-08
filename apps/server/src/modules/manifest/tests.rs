@@ -479,6 +479,22 @@ fn forms_install_restores_intake_and_admin_without_removing_email() {
 
 #[test]
 #[serial]
+fn native_candidate_detects_tax_pulled_by_cart_even_when_explicit_tax_feature_is_filtered() {
+    let mut manifest = ManifestManager::load().unwrap();
+    // Deliberately invalid membership: exercise feature preflight independently.
+    manifest.modules.remove("tax").unwrap();
+    let plan = ManifestManager::build_execution_plan(&manifest);
+    assert!(!plan.cargo_features.iter().any(|feature| feature == "mod-tax"));
+    assert!(plan.cargo_features.iter().any(|feature| feature == "mod-cart"));
+    assert!(matches!(
+        ManifestManager::validate_candidate_build_selection(&manifest),
+        Err(ManifestError::InvalidBuildSurface(reason))
+            if reason.contains("retained without membership: [tax]")
+    ));
+}
+
+#[test]
+#[serial]
 fn native_candidate_rejects_unmanaged_retained_features_and_missing_runtime_features() {
     let mut manifest = ManifestManager::load().unwrap();
     ManifestManager::uninstall_module(&mut manifest, "forum").unwrap();

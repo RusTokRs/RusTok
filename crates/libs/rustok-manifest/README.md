@@ -26,7 +26,9 @@ It provides one canonical source of truth for both build-time tooling (`apps/ser
 - `compute_modules_manifest_hash`: Generate deterministic state hash.
 - `rustok-release-composition`: Read-only build tool that validates a release
   snapshot and prints the explicit native server or Leptos hydration feature
-  list for the embedded release builders.
+  list for the embedded release builders. Backend-only Tax has no frontend
+  feature. Candidate and release preflight check package-local Cargo feature
+  closure; this is not full workspace dependency resolution or runtime proof.
 
 ## Interactions
 

@@ -10,7 +10,10 @@ It is a **zero-runtime foundation library** containing no database or transport 
 
 ## Public modules
 
-`error`, `types`, `validation`.
+`error`, `types`, `validation`, `native_build`. The latter owns shared
+native feature selection and package-local server feature closure
+(`ServerFeatureGraph`, `unexpected_module_features`); transitive Cargo
+dependency feature unification and runtime admission remain separate.
 
 ## Primary public types and functions
 

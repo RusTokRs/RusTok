@@ -12,26 +12,19 @@ fn surface_features(
     native_build::leptos_features(surface, mode, |slug| manifest.modules.contains_key(slug))
 }
 
+pub(super) fn server_feature_graph() -> &'static native_build::ServerFeatureGraph {
+    static GRAPH: OnceLock<native_build::ServerFeatureGraph> = OnceLock::new();
+    GRAPH.get_or_init(|| {
+        native_build::ServerFeatureGraph::from_cargo_toml(include_str!("../../../Cargo.toml"))
+            .expect("rustok-server Cargo.toml must declare its feature graph")
+    })
+}
+
 /// Preserve the unmanaged server baseline and let the caller add deployment surfaces.
 pub(super) fn server_baseline_features(manifest: &ModulesManifest) -> Vec<String> {
-    static DEFAULTS: OnceLock<Vec<String>> = OnceLock::new();
-    let defaults = DEFAULTS.get_or_init(|| {
-        #[derive(serde::Deserialize)]
-        struct CargoManifest {
-            features: CargoFeatures,
-        }
-        #[derive(serde::Deserialize)]
-        struct CargoFeatures {
-            default: Vec<String>,
-        }
-        toml::from_str::<CargoManifest>(include_str!("../../../Cargo.toml"))
-            .expect("rustok-server Cargo.toml must declare default features")
-            .features
-            .default
-    });
-    let mut features =
-        native_build::server_features(defaults, |slug| manifest.modules.contains_key(slug))
-            .expect("rustok-server Cargo.toml must declare managed module features");
+    let mut features = server_feature_graph()
+        .select(|slug| manifest.modules.contains_key(slug))
+        .expect("rustok-server Cargo.toml must declare managed module features");
     features.retain(|feature| !matches!(feature.as_str(), "embed-admin" | "embed-storefront"));
     features
 }
