@@ -799,26 +799,32 @@ impl OAuthAppService {
 
         let now = Utc::now();
 
-        // Deactivate the app (column-scoped; see update_app)
-        let deactivated = oauth_apps::Entity::update_many()
-            .col_expr(oauth_apps::Column::IsActive, Expr::value(false))
-            .col_expr(oauth_apps::Column::RevokedAt, Expr::value(Some(now)))
-            .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(now))
-            .filter(oauth_apps::Column::Id.eq(app_id))
-            .filter(oauth_apps::Column::TenantId.eq(tenant_id))
-            .exec(tx)
-            .await
-            .map_err(|_| Error::InternalServerError)?;
-        if deactivated.rows_affected != 1 {
-            return Err(Error::NotFound);
+        let mut expected = app;
+        let lifecycle_changed = expected.is_active();
+
+        // An authorized retry must preserve the first revocation marker.
+        // Still settle the credential scope below under the same app fence.
+        if expected.is_active || expected.revoked_at.is_none() {
+            let at = persisted_oauth_app_timestamp(tx, now)?;
+            let revoked_at = expected.revoked_at.unwrap_or(at);
+            // Column-scoped, like the initial manual policy update.
+            let deactivated = oauth_apps::Entity::update_many()
+                .col_expr(oauth_apps::Column::IsActive, Expr::value(false))
+                .col_expr(oauth_apps::Column::RevokedAt, Expr::value(Some(revoked_at)))
+                .col_expr(oauth_apps::Column::UpdatedAt, Expr::value(at))
+                .filter(oauth_apps::Column::Id.eq(app_id))
+                .filter(oauth_apps::Column::TenantId.eq(tenant_id))
+                .exec(tx)
+                .await
+                .map_err(|_| Error::InternalServerError)?;
+            if deactivated.rows_affected != 1 {
+                return Err(Error::NotFound);
+            }
+            expected.is_active = false;
+            expected.revoked_at = Some(revoked_at);
+            expected.updated_at = at;
         }
 
-        let mut expected = app;
-        let at = persisted_oauth_app_timestamp(tx, now)?;
-        let lifecycle_changed = expected.is_active();
-        expected.is_active = false;
-        expected.revoked_at = Some(at);
-        expected.updated_at = at;
         let retirement = revoke_oauth_app_credentials(tx, app_id, tenant_id, now).await?;
         if lifecycle_changed {
             oauth_apps::record_translation_change(tx, &expected, Some(rustok_core::generate_id()))
@@ -6148,6 +6154,48 @@ mod tests {
         assert!(
             reactivated.revoked_at.is_none(),
             "embedded app reactivation must clear a stale revocation timestamp"
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn repeated_manual_app_revocation_preserves_the_first_receipt() {
+        let (db, tenant) = test_db_with_tenant().await;
+        let app = insert_revocation_app(&db, tenant.id, "repeat-app-revocation").await;
+        let token = insert_revocation_token(&db, &app, "repeat-app-revocation-token", None).await;
+
+        let first = OAuthAppService::revoke_app(&db, tenant.id, app.id)
+            .await
+            .expect("revoke app");
+        assert!(!first.is_active());
+        assert!(first.revoked_at.is_some());
+        let retired = OAuthTokens::find_by_id(token.id)
+            .one(&db)
+            .await
+            .expect("load retired token")
+            .expect("retain token history");
+        assert!(retired.revoked_at.is_some());
+
+        // Detect a second write even if both requests sample the same instant.
+        db.execute_unprepared(
+            "CREATE TRIGGER forbid_repeat_app_revocation
+             BEFORE UPDATE OF revoked_at ON oauth_apps
+             WHEN OLD.revoked_at IS NOT NULL
+             BEGIN SELECT RAISE(FAIL, 'revocation already recorded'); END;",
+        )
+        .await
+        .expect("guard the original revocation marker");
+
+        let repeated = OAuthAppService::revoke_app(&db, tenant.id, app.id)
+            .await
+            .expect("repeat revocation");
+        assert_eq!(repeated, first);
+        assert_eq!(
+            OAuthTokens::find_by_id(token.id)
+                .one(&db)
+                .await
+                .expect("load token after repeat"),
+            Some(retired)
         );
     }
 

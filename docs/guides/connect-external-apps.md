@@ -63,6 +63,12 @@ You can manage manual OAuth apps from both admin UIs:
 4. Fill in `redirectUris`, `scopes`, `grantTypes`, and `grantedPermissions` when the app uses `client_credentials`.
 5. Save the displayed `clientSecret` immediately for confidential ThirdParty and Service clients. Mobile clients use public PKCE authentication: do not embed or rely on the displayed secret. Secret rotation is disabled for Mobile apps.
 
+Changing redirect URIs, scopes, grant types, or granted permissions retires
+the app's existing tokens, unused authorization codes, and consent. Changing
+only display details does not. Revoking a manual app disables it and retires
+the same access; repeating the revocation preserves the original revocation
+time rather than recording a new one.
+
 The same operations are available via GraphQL:
 
 - `createOAuthApp`
