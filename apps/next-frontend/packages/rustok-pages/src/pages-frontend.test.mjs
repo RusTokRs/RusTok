@@ -140,7 +140,27 @@ test("readStorefrontPage returns the page with its landing, or null without a pa
     null
   );
   assert.equal(readStorefrontPage({ data: { selectedPage: null } }), null);
-  assert.equal(readStorefrontPage({}), null);
+});
+
+test("readStorefrontPage rejects incomplete results instead of reporting a missing page", () => {
+  for (const response of [
+    {},
+    { data: {} },
+    { data: { selectedPage: { landing: null } } },
+    { data: { selectedPage: { status: "unknown", landing: null } } },
+  ]) {
+    assert.throws(() => readStorefrontPage(response), /Invalid page query response/);
+  }
+  for (const selectedPage of [
+    { status: "published" },
+    { status: "published", landing: {} },
+    { status: "published", landing: { locale: "en", html: null, css: "", artifactHash: "hash" } },
+  ]) {
+    assert.throws(
+      () => readStorefrontPage({ data: { selectedPage } }),
+      /Invalid published landing/
+    );
+  }
 });
 
 test("readStorefrontPage fails on a GraphQL error even when partial data came with it", () => {
@@ -171,6 +191,16 @@ test("the storefront route renders the landing of the page read and nothing else
     new URL("../../../src/app/[locale]/pages/[slug]/page.tsx", import.meta.url),
     "utf8"
   );
+
+  const errorUi = await readFile(
+    new URL("../../../src/app/[locale]/error.tsx", import.meta.url),
+    "utf8"
+  );
+  assert.doesNotMatch(route, /\bcatch\s*[(\{]/);
+  assert.match(route, /const page = await loadPublishedPage\(/);
+  assert.match(route, /if \(!landing\) \{\s*notFound\(\);\s*\}/);
+  assert.match(errorUi, /onClick=\{\(\) => retry\(\)\}/);
+  assert.doesNotMatch(errorUi, /\{\s*error\.message\b/);
 
   assert.ok(api.includes("query: STOREFRONT_PAGE_QUERY"));
   assert.ok(api.includes("return readStorefrontPage(response);"));

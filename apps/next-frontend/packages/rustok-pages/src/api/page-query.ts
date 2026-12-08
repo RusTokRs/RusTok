@@ -85,11 +85,30 @@ export interface StorefrontPageResponse {
  * Reads the response of {@link STOREFRONT_PAGE_QUERY}: the page, or `null` when
  * no published page matches the slug. Any GraphQL error fails the read, also
  * when partial data came with it: a page that lost its landing to an error must
- * not look like a page without a landing.
+ * not look like a page without a landing. Only an explicit null proves absence;
+ * missing selection or malformed landing data is a failed read.
  */
 export function readStorefrontPage(response: StorefrontPageResponse): PageDetail | null {
   if (response.errors?.length) {
     throw new Error(response.errors[0]?.message || "Page query failed");
   }
-  return response.data?.selectedPage ?? null;
+  const page = response.data?.selectedPage;
+  if (page === null) {
+    return null;
+  }
+  if (!page || !["draft", "published", "archived"].includes(page.status)) {
+    throw new Error("Invalid page query response");
+  }
+  const { landing } = page;
+  if (
+    landing !== null &&
+    (!landing ||
+      typeof landing.locale !== "string" ||
+      typeof landing.html !== "string" ||
+      typeof landing.css !== "string" ||
+      typeof landing.artifactHash !== "string")
+  ) {
+    throw new Error("Invalid published landing in page query response");
+  }
+  return page;
 }

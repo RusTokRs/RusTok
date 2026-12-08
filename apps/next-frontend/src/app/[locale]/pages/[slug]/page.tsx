@@ -34,15 +34,8 @@ export async function generateMetadata({
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
 
-  let page = null;
-  try {
-    page = await loadPublishedPage(slug, locale, tenantSlug, tenantId);
-  } catch {
-    // Fail gracefully for metadata generation
-  }
-  if (page && page.status !== "published") {
-    page = null;
-  }
+  const selected = await loadPublishedPage(slug, locale, tenantSlug, tenantId);
+  const page = selected?.status === "published" ? selected : null;
 
   const routePath = `/pages/${encodeURIComponent(slug)}`;
   const seoResolution = await resolveSeoPageContextForRoute({
@@ -70,13 +63,8 @@ export default async function StorefrontCustomPage({
   const tenantSlug = getStorefrontTenantSlug();
   const tenantId = getStorefrontTenantId();
 
-  let page = null;
-  try {
-    page = await loadPublishedPage(slug, locale, tenantSlug, tenantId);
-  } catch (error) {
-    console.error(`[StorefrontPage] Failed to fetch page "${slug}":`, error);
-    notFound();
-  }
+  // Transport, query and artifact failures belong to the route error boundary.
+  const page = await loadPublishedPage(slug, locale, tenantSlug, tenantId);
 
   // Only the published landing is rendered: it is the output of the reviewed
   // publish. A page without one has nothing to show; there is no other content

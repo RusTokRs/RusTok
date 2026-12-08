@@ -7,10 +7,10 @@ import { Button } from '@/shared/ui/base/button';
 
 export default function LocaleError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error('Storefront error:', error);
@@ -27,11 +27,11 @@ export default function LocaleError({
             Something went wrong
           </h2>
           <p className='text-sm text-muted-foreground'>
-            {error.message || 'We could not complete your request. Please try again.'}
+            We could not complete your request. Please try again.
           </p>
         </div>
         <div className='flex flex-wrap items-center justify-center gap-3'>
-          <Button variant='outline' size='sm' onClick={() => reset()}>
+          <Button variant='outline' size='sm' onClick={() => retry()}>
             <RefreshCcw className='mr-2 h-4 w-4' />
             Try again
           </Button>

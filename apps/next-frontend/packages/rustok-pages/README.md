@@ -12,7 +12,7 @@
 
 Published Page Builder landing artifacts in RusToK are pre-compiled and sanitized by the Page Builder compiler into static landing artifacts stored in PostgreSQL (`page_static_landing_artifacts`).
 
-The published landing is the only source of markup the storefront renders. It is read as the typed GraphQL field `pageBySlug.landing`: body markup and stylesheet as separate fields, taken from the artifact that the reviewed publish bound to the page. The page body (`pageBySlug.body`) is the authoring document (`format: "grapesjs"`): it is not sanitized for rendering, the server returns it only to callers that may save or publish it, the storefront query does not request it, and no code path turns it into markup. A page without a published landing for the requested locale and channel, and a failed read, result in `notFound()`.
+The published landing is the only source of markup the storefront renders. It is read as the typed GraphQL field `pageBySlug.landing`: body markup and stylesheet as separate fields, taken from the artifact that the reviewed publish bound to the page. The page body (`pageBySlug.body`) is the authoring document (`format: "grapesjs"`): it is not sanitized for rendering, the server returns it only to callers that may save or publish it, the storefront query does not request it, and no code path turns it into markup. A successful read with no published page or no eligible landing results in `notFound()`. Transport, GraphQL and invalid-response failures go to the storefront error screen, where **Try again** fetches the route again.
 
 Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rustok/pages-frontend` performs direct SSR HTML and CSS injection:
 
