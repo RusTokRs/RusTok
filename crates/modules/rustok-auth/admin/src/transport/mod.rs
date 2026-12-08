@@ -1332,8 +1332,8 @@ mutation RevokeSession($sessionId: String!) {
 }
 "#;
 
-pub const REVOKE_ALL_SESSIONS_MUTATION: &str = r#"
-mutation RevokeAllSessions {
+pub const REVOKE_OTHER_SESSIONS_MUTATION: &str = r#"
+mutation RevokeOtherSessions {
     revokeAllSessions {
         success
         revokedCount
@@ -1403,12 +1403,12 @@ fn confirmed_session_revocation(
     })
 }
 
-pub async fn revoke_all_sessions(
+pub async fn revoke_other_sessions(
     token: Option<String>,
     tenant: Option<String>,
-) -> Result<i32, ApiError> {
+) -> Result<u32, ApiError> {
     let response = request::<serde_json::Value, crate::model::RevokeAllSessionsResponse>(
-        REVOKE_ALL_SESSIONS_MUTATION,
+        REVOKE_OTHER_SESSIONS_MUTATION,
         serde_json::json!({}),
         token,
         tenant,
@@ -1421,13 +1421,11 @@ pub async fn revoke_all_sessions(
 
 fn confirmed_revoked_count(
     payload: crate::model::RevokeAllSessionsPayload,
-) -> Result<i32, ApiError> {
-    if !payload.success || payload.revoked_count < 0 {
-        return Err(ApiError::Graphql(
-            "Session revocation was not confirmed".to_string(),
-        ));
-    }
-    Ok(payload.revoked_count)
+) -> Result<u32, ApiError> {
+    u32::try_from(payload.revoked_count)
+        .ok()
+        .filter(|_| payload.success)
+        .ok_or_else(|| ApiError::Graphql("Session revocation was not confirmed".to_string()))
 }
 
 #[cfg(test)]
@@ -1472,6 +1470,14 @@ mod session_revocation_tests {
             })
             .unwrap(),
             2
+        );
+        assert_eq!(
+            confirmed_revoked_count(RevokeAllSessionsPayload {
+                success: true,
+                revoked_count: 0,
+            })
+            .unwrap(),
+            0
         );
         for (success, revoked_count) in [(false, 0), (false, 2), (true, -1)] {
             assert!(

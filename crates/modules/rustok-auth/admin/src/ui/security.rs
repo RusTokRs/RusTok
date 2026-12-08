@@ -6,7 +6,7 @@ use rustok_ui_forms::FormState;
 
 use crate::core::{ChangePasswordInputError, prepare_change_password_request};
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::SessionRevocation;
+use crate::model::{AuthSessionItem, SessionRevocation};
 use crate::transport::change_password;
 use crate::ui::components::{Button, Input, PageHeader};
 
@@ -40,6 +40,23 @@ impl SecurityActionFence {
             && rustok_auth_ui::ui::leptos::storage::get_token().as_deref()
                 == Some(self.token.as_str())
             && rustok_auth_ui::ui::leptos::storage::matches_request_tenant(&self.tenant)
+    }
+}
+
+enum SessionAction {
+    One(String),
+    Others,
+}
+
+impl SessionAction {
+    fn available(&self, sessions: &[AuthSessionItem]) -> bool {
+        sessions.iter().any(|session| {
+            !session.current
+                && match self {
+                    Self::One(id) => session.id == *id,
+                    Self::Others => true,
+                }
+        })
     }
 }
 
@@ -176,80 +193,49 @@ pub fn Security() -> impl IntoView {
     });
     // Resolved by the request: the page mounts inside the `Async` admin layout, so a
     // `LocalResource` here leaves the reader with the `Suspense` fallback.
+    let list_key = Signal::derive({
+        let auth = auth.clone();
+        move || (auth.client_scope().generation, refresh_trigger.get())
+    });
     let sessions = Resource::new(
-        move || (token.get(), tenant.get(), refresh_trigger.get()),
-        move |(tok, ten, _generation)| async move {
-            crate::transport::list_sessions(tok, ten, Some(50)).await
+        move || (token.get(), tenant.get(), list_key.get()),
+        move |(tok, ten, key)| async move {
+            let result = match (tok, ten) {
+                (Some(token), Some(tenant)) => {
+                    crate::transport::list_sessions(Some(token), Some(tenant), Some(50))
+                        .await
+                        .map_err(|_| ())
+                }
+                _ => Err(()),
+            };
+            (key, result)
         },
     );
-
-    let single_session_auth = auth.clone();
-    let on_revoke_session = Callback::new(move |session_id: String| {
-        if auth_loading.try_get_untracked().unwrap_or(true)
-            || session_action_busy.try_get_untracked().unwrap_or(true)
+    let displayed_sessions = Signal::derive(move || {
+        let expected = list_key.get();
+        sessions
+            .get()
+            .filter(|(key, _)| *key == expected)
+            .map(|(_, result)| result)
+    });
+    let revocation_disabled = Signal::derive(move || {
+        security_busy.get()
+            || !displayed_sessions.get().is_some_and(|result| {
+                result.is_ok_and(|items| SessionAction::Others.available(&items))
+            })
+    });
+    let on_revoke = Callback::new(move |action: SessionAction| {
+        if security_busy.try_get_untracked() != Some(false)
+            || !displayed_sessions
+                .try_get_untracked()
+                .flatten()
+                .is_some_and(|result| result.is_ok_and(|items| action.available(&items)))
         {
             return;
         }
         let failure = t_local(
             "security.sessionRevocationUnconfirmed",
-            "Session revocation could not be confirmed. Refresh the list or retry.",
-        );
-        let Some(fence) = SecurityActionFence::capture(&single_session_auth) else {
-            set_session_action_notice.set(None);
-            set_session_action_error.set(Some(failure));
-            return;
-        };
-        if !begin_security_action(set_session_action_busy) {
-            return;
-        }
-        set_session_action_error.set(None);
-        set_session_action_notice.set(None);
-        let auth = single_session_auth.clone();
-        let revoked = t_local("security.sessionRevoked", "Session ended.");
-        let already_ended = t_local("security.sessionAlreadyEnded", "Session had already ended.");
-        spawn_local(async move {
-            let result = if fence.is_current(&auth) {
-                crate::transport::revoke_session(
-                    Some(fence.token.clone()),
-                    Some(fence.tenant.clone()),
-                    session_id,
-                )
-                .await
-                .map(Some)
-            } else {
-                Ok(None)
-            };
-            if set_session_action_busy
-                .try_update(|busy| *busy = false)
-                .is_none()
-                || !fence.is_current(&auth)
-            {
-                return;
-            }
-            match result {
-                Ok(Some(outcome)) => {
-                    let notice = match outcome {
-                        SessionRevocation::Revoked => revoked,
-                        SessionRevocation::AlreadyEnded => already_ended,
-                    };
-                    set_session_action_notice.set(Some(notice));
-                    set_refresh_trigger.update(|n| *n += 1);
-                }
-                Err(_) => set_session_action_error.set(Some(failure)),
-                Ok(None) => {}
-            }
-        });
-    });
-
-    let on_sign_out_all = Callback::new(move |_| {
-        if auth.is_loading().try_get_untracked().unwrap_or(true)
-            || session_action_busy.try_get_untracked().unwrap_or(true)
-        {
-            return;
-        }
-        let failure = t_local(
-            "security.signOutAllFailed",
-            "Sign-out could not be confirmed. Check active sessions or retry from the account menu.",
+            "Session revocation could not be confirmed. Check the current list before trying again.",
         );
         let Some(fence) = SecurityActionFence::capture(&auth) else {
             set_session_action_notice.set(None);
@@ -262,27 +248,71 @@ pub fn Security() -> impl IntoView {
         set_session_action_error.set(None);
         set_session_action_notice.set(None);
         let auth = auth.clone();
+        let (revoked, already_ended) = match &action {
+            SessionAction::One(_) => (
+                t_local("security.sessionRevoked", "Session ended."),
+                t_local("security.sessionAlreadyEnded", "Session had already ended."),
+            ),
+            SessionAction::Others => (
+                t_local(
+                    "security.otherSessionsRevoked",
+                    "Other sessions signed out.",
+                ),
+                t_local(
+                    "security.otherSessionsAlreadyEnded",
+                    "No other active sessions remained.",
+                ),
+            ),
+        };
         spawn_local(async move {
-            // The scheduled task can start after a route or auth transition.
-            let confirmed = if fence.is_current(&auth) {
-                crate::transport::revoke_all_sessions(
+            if session_action_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if !fence.is_current(&auth) {
+                let _ = set_session_action_busy.try_update(|busy| *busy = false);
+                return;
+            }
+            let result = match action {
+                SessionAction::One(session_id) => {
+                    crate::transport::revoke_session(
+                        Some(fence.token.clone()),
+                        Some(fence.tenant.clone()),
+                        session_id,
+                    )
+                    .await
+                }
+                SessionAction::Others => crate::transport::revoke_other_sessions(
                     Some(fence.token.clone()),
                     Some(fence.tenant.clone()),
                 )
                 .await
-                .is_ok()
-            } else {
-                false
+                .map(|count| {
+                    if count == 0 {
+                        SessionRevocation::AlreadyEnded
+                    } else {
+                        SessionRevocation::Revoked
+                    }
+                }),
             };
-            let signed_out = if confirmed && fence.is_current(&auth) {
-                auth.sign_out().await.is_ok()
-            } else {
-                false
-            };
-            if !signed_out {
-                set_session_action_error.set(Some(failure));
+            if session_action_busy.try_get_untracked().is_none() {
+                return;
             }
-            set_session_action_busy.set(false);
+            if fence.is_current(&auth) {
+                match result {
+                    Ok(outcome) => {
+                        let notice = match outcome {
+                            SessionRevocation::Revoked => revoked,
+                            SessionRevocation::AlreadyEnded => already_ended,
+                        };
+                        set_session_action_notice.set(Some(notice));
+                    }
+                    Err(_) => set_session_action_error.set(Some(failure)),
+                }
+                // Read-only, including on an uncertain outcome. Do not retry the
+                // write or show the previous list as if it were still confirmed.
+                set_refresh_trigger.update(|generation| *generation += 1);
+            }
+            let _ = set_session_action_busy.try_update(|busy| *busy = false);
         });
     });
 
@@ -292,16 +322,6 @@ pub fn Security() -> impl IntoView {
                 title=t_local("security.title", "Security & sessions")
                 subtitle=t_local("security.subtitle", "Monitor active sessions and keep credentials secure.")
                 eyebrow=t_local("security.badge", "Security")
-                actions=view! {
-                    <Button
-                        on_click=on_sign_out_all
-                        disabled=Signal::derive(move || session_action_busy.get() || auth_loading.get())
-                        class="border border-border bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
-                    >
-                        {t_local("security.signOutAll", "Sign out all sessions")}
-                    </Button>
-                }
-                .into_any()
             />
             <Show when=move || session_action_error.get().is_some()>
                 <p role="alert" class="mb-4 rounded-md border border-destructive/20 bg-destructive/10 px-4 py-2 text-sm text-destructive">
@@ -366,37 +386,49 @@ pub fn Security() -> impl IntoView {
                                 {t_local("security.sessionsSubtitle", "Review devices that are currently signed in.")}
                             </p>
                         </div>
-                        <button
-                            type="button"
-                            on:click=move |_| {
-                                set_session_action_error.set(None);
-                                set_session_action_notice.set(None);
-                                set_refresh_trigger.update(|n| *n += 1);
-                            }
-                            disabled=move || session_action_busy.get()
-                            class="text-xs px-2.5 py-1 rounded border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
-                        >
-                            "Refresh"
-                        </button>
+                        <div class="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                                type="button"
+                                on:click=move |_| {
+                                    set_session_action_error.set(None);
+                                    set_session_action_notice.set(None);
+                                    set_refresh_trigger.update(|n| *n += 1);
+                                }
+                                disabled=move || security_busy.get()
+                                class="text-xs px-2.5 py-1 rounded border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
+                            >
+                                {t_local("security.sessionsRefresh", "Refresh")}
+                            </button>
+                            <Button
+                                on_click=Callback::new(move |_| on_revoke.run(SessionAction::Others))
+                                disabled=revocation_disabled
+                                class="border border-border bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
+                            >
+                                {t_local("security.signOutOtherSessions", "Sign out other sessions")}
+                            </Button>
+                        </div>
                     </div>
 
                     <Suspense fallback=move || view! { <div class="h-24 animate-pulse rounded-lg bg-muted" /> }>
-                        {let view_sessions = sessions;
-                        move || {
-                            view_sessions.get().map(|res| match res {
-                                Ok(items) if items.is_empty() => view! {
+                        {move || {
+                            match displayed_sessions.get() {
+                                None => view! {
+                                    <p role="status" class="text-sm text-muted-foreground">
+                                        {t_local("security.sessionsLoading", "Loading active sessions…")}
+                                    </p>
+                                }.into_any(),
+                                Some(Ok(items)) if items.is_empty() => view! {
                                     <div class="rounded-lg bg-muted px-4 py-8 text-center text-sm text-muted-foreground">
                                         "No active sessions found."
                                     </div>
                                 }.into_any(),
-                                Ok(items) => view! {
+                                Some(Ok(items)) => view! {
                                     <div class="divide-y divide-border/40 overflow-hidden rounded-lg border border-border">
                                         {items.into_iter().map(|s| {
                                             let s_id = s.id.clone();
                                             let is_curr = s.current;
                                             let ua = s.user_agent.unwrap_or_else(|| "Unknown device / agent".to_string());
                                             let ip = s.ip_address.unwrap_or_else(|| "Unknown IP".to_string());
-                                            let on_revoke = on_revoke_session;
                                             view! {
                                                 <div class="flex items-center justify-between p-3 bg-background hover:bg-muted/30 transition-colors">
                                                     <div class="space-y-1 min-w-0 pr-3">
@@ -425,8 +457,8 @@ pub fn Security() -> impl IntoView {
                                                                 <button
                                                                     type="button"
                                                                     class="text-xs text-destructive hover:underline cursor-pointer font-medium px-2 py-1"
-                                                                    on:click=move |_| on_revoke.run(id_clone.clone())
-                                                                    disabled=move || session_action_busy.get() || auth_loading.get()
+                                                                    on:click=move |_| on_revoke.run(SessionAction::One(id_clone.clone()))
+                                                                    disabled=move || security_busy.get()
                                                                 >
                                                                     "Revoke"
                                                                 </button>
@@ -442,12 +474,12 @@ pub fn Security() -> impl IntoView {
                                         }).collect_view()}
                                     </div>
                                 }.into_any(),
-                                Err(err) => view! {
-                                    <div class="rounded-lg bg-destructive/10 border border-destructive/20 p-4 text-xs text-destructive">
-                                        {format!("Failed to load sessions: {err}")}
+                                Some(Err(_)) => view! {
+                                    <div role="alert" class="rounded-lg bg-destructive/10 border border-destructive/20 p-4 text-xs text-destructive">
+                                        {t_local("security.sessionsLoadFailed", "Could not verify the active session list. Refresh to try again.")}
                                     </div>
                                 }.into_any(),
-                            })
+                            }
                         }}
                     </Suspense>
                 </div>
@@ -459,6 +491,28 @@ pub fn Security() -> impl IntoView {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod security_action_tests {
     use super::*;
+
+    #[test]
+    fn only_observed_non_current_sessions_enable_revocation() {
+        let session = |id: &str, current| AuthSessionItem {
+            id: id.to_string(),
+            ip_address: None,
+            user_agent: None,
+            last_used_at: None,
+            expires_at: String::new(),
+            created_at: String::new(),
+            current,
+        };
+        let current = session("current", true);
+        let other = session("other", false);
+        assert!(!SessionAction::Others.available(&[]));
+        assert!(!SessionAction::Others.available(std::slice::from_ref(&current)));
+        let items = [current, other];
+        assert!(!SessionAction::One("current".into()).available(&items));
+        assert!(!SessionAction::One("absent".into()).available(&items));
+        assert!(SessionAction::One("other".into()).available(&items));
+        assert!(SessionAction::Others.available(&items));
+    }
 
     #[test]
     fn security_actions_share_one_disposable_in_flight_gate() {

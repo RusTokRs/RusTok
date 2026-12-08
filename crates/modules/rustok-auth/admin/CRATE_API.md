@@ -8,7 +8,7 @@
 - `Register`: operator registration interface.
 - `ResetPassword`: password reset request and recovery workflow.
 - `Profile`: operator personal profile and settings interface.
-- `Security`: account security, multi-factor authentication, and active session management.
+- `Security`: password change and active-session management; bulk revocation preserves the current session.
 - `Users`: tenant user directory listing, search, and status controls.
 - `UserDetails`: detailed user view and role/attribute assignment.
 - `OAuthAppsPage`: OAuth client applications management surface.
@@ -58,3 +58,6 @@
 - `transport::revoke_session` returns `SessionRevocation::Revoked` or
   `AlreadyEnded` only after a positive owner receipt. Rejection, malformed
   receipts and transport failures are errors, never confirmed revocations.
+- `transport::revoke_other_sessions` invokes the existing owner GraphQL field
+  `revokeAllSessions`. Its positively acknowledged nonnegative count is for
+  other sessions only; the client does not chain it to a current-session logout.

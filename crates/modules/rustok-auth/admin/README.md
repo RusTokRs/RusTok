@@ -61,14 +61,15 @@ shell audience. Route and transport authorization are unchanged.
   reconciling the display. If the read fails, it reports a confirmed mailbox
   change but directs the user to reload rather than reuse the token.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
-- The security page distinguishes a newly revoked session, a session that already ended,
-  and an unconfirmed outcome. Confirmed single-session actions refresh the list; failures
-  are visible and do not claim success. Single and bulk actions share a local in-flight gate
-  and suppress results from a superseded auth scope.
-- The security page checks the confirmed revoke-other-sessions response and rechecks the captured
-  auth scope before signing out the current session. Failures are displayed and remain retryable;
-  other tabs and an already-sent request are not serialized by this client fence. Mounted UI and
-  real-service behavior remain unverified.
+- The security page matches Next Admin: bulk revocation ends other sessions and
+  preserves the current one. The account menu is the separate action for signing
+  out of the current session. A confirmed zero count means there were no other
+  active sessions to end. Single and bulk actions use one local in-flight gate
+  and suppress results from a superseded auth scope. The session list is read
+  again after confirmation or an uncertain result, without retrying the mutation
+  or treating a list read as proof of that mutation. Old results do not enable
+  controls for a newer observation. Other tabs and already-sent requests are not
+  serialized by the local gate.
 
 ## Known limitations / pending implementation
 
