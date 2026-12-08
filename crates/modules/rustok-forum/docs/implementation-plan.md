@@ -139,9 +139,12 @@ recapture, other locales and subsequent edits; runtime verification remains
 pending. The owner now reads the localized body and its current relation ID
 in one repeatable database snapshot for both single posts and reply pages.
 REST and GraphQL detail DTOs carry the decimal ID, and standalone GraphQL
-and Native revision reads reuse the captured owner value. Both storefront
-adapters and composers must still consume the ID from the original displayed
-post, and runtime verification remains pending.
+and Native revision reads reuse the captured owner value. Both storefront adapters and composers now consume the ID from the original
+displayed post; Next rejects identical-body replacement and unsafe decimal
+IDs, and Leptos verifies only the captured reply revision. Source regressions
+cover replacement, missing IDs, exact locale and editor lifetime. Standalone
+revision endpoints still require repository-wide consumer review and removal.
+Runtime verification remains pending.
 
 The historical reader and new quote-link admission now reuse one current target
 gate for target/parent Read, tombstones and non-public owner status. Deleted

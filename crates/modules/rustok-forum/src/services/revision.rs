@@ -261,7 +261,64 @@ fn current_revision_after(latest: Option<i64>) -> ForumResult<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::current_revision_after;
+    use super::{
+        begin_localized_quote_read, current_revision_after, localized_quote_revision_ids_in,
+    };
+    use crate::mentions::ForumContentTargetKind;
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn localized_revision_batch_is_scoped_and_keeps_captured_identity() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE forum_relation_revisions (
+                revision_id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL,
+                target_kind TEXT NOT NULL, target_id TEXT NOT NULL, locale TEXT NOT NULL
+            )",
+        ).await.unwrap();
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        for (id, scope, kind, target, locale) in [
+            (1_i64, tenant, "reply", first, "en"),
+            (3, tenant, "reply", first, "en"),
+            (4, tenant, "reply", first, "de"),
+            (5, tenant, "reply", second, "en"),
+            (6, other_tenant, "reply", first, "en"),
+            (7, tenant, "topic", first, "en"),
+            (8, tenant, "reply", other, "en"),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO forum_relation_revisions VALUES (?, ?, ?, ?, ?)",
+                [id.into(), scope.into(), kind.into(), target.into(), locale.into()],
+            )).await.unwrap();
+        }
+        let txn = begin_localized_quote_read(&db).await.unwrap();
+        let captured = localized_quote_revision_ids_in(
+            &txn, tenant, ForumContentTargetKind::Reply, &[first, second],
+        ).await.unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(captured.len(), 3);
+        assert_eq!(captured.get(&(first, "en".into())), Some(&3));
+        assert_eq!(captured.get(&(first, "de".into())), Some(&4));
+        assert_eq!(captured.get(&(second, "en".into())), Some(&5));
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_relation_revisions VALUES (?, ?, ?, ?, ?)",
+            [9_i64.into(), tenant.into(), "reply".into(), first.into(), "en".into()],
+        )).await.unwrap();
+        let txn = begin_localized_quote_read(&db).await.unwrap();
+        let refreshed = localized_quote_revision_ids_in(
+            &txn, tenant, ForumContentTargetKind::Reply, &[first],
+        ).await.unwrap();
+        txn.commit().await.unwrap();
+        assert_eq!(refreshed.get(&(first, "en".into())), Some(&9));
+        assert_eq!(captured.get(&(first, "en".into())), Some(&3));
+    }
 
     #[test]
     fn owner_revision_is_positive_and_advances_after_captured_history() {

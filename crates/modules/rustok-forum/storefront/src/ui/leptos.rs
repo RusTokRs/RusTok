@@ -886,6 +886,9 @@ fn ReplyCard(
     let content = reply.content.clone();
     let content_locale = reply.effective_locale.clone();
     let quote_locale = content_locale.clone();
+    let rendered_revision_id = forum_storefront_quote_revision(
+        reply.quote_revision_id.as_deref().and_then(|revision| revision.parse::<i64>().ok()),
+    );
     let reply_id = reply.id.clone();
     let quoted_text = reply.content_plain_text.clone();
     let rendered_document = content.document.clone();
@@ -947,18 +950,10 @@ fn ReplyCard(
                                     }).flatten() else {
                                         return;
                                     };
-                                    // Lookup only the selected reply, using the rendered locale.
+                                    // Verify only the revision captured with the displayed reply.
+                                    // A later relation revision, even with identical text, is not its identity.
                                     spawn_local(async move {
-                                        let revision_id = match transport::fetch_storefront_reply_quote_revision(
-                                            reply_id.clone(),
-                                            Some(locale.clone()),
-                                        ).await {
-                                            Ok(value) => value
-                                                .and_then(|revision| revision.parse::<i64>().ok())
-                                                .and_then(|revision| forum_storefront_quote_revision(Some(revision))),
-                                            Err(_) => None,
-                                        };
-                                        let revision_id = if let Some(revision_id) = revision_id {
+                                        let revision_id = if let Some(revision_id) = rendered_revision_id {
                                             match transport::fetch_storefront_quote_content(
                                                 StorefrontForumQuoteTargetKind::Reply,
                                                 reply_id.clone(),

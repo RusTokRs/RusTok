@@ -886,9 +886,13 @@ from the same PostgreSQL repeatable-read or SQLite snapshot as the localized
 document. Reply pages load all current localized revision IDs in one scoped
 query. REST and GraphQL detail responses expose this field; the standalone
 storefront revision reads also use the captured owner response rather than a
-second database lookup. The storefront adapters/composers still require the
-atomic-field cutover before identical-body recapture is fully addressed.
+second database lookup. Both storefront adapters and composers now use the captured detail ID rather
+than request the latest revision at quote time. Next also checks the DOM
+revision identity when the source document is unchanged; Leptos binds it to
+the rendered reply card lifetime. Missing or unsafe IDs remain text-only.
 Publication and current-access verification remain separate and mandatory.
+The standalone revision transport endpoints remain source-wired pending
+repository-wide consumer review and removal. Runtime verification is pending.
 
 SQLite rejects conflicting inserts into immutable quote history and the event
 journal even when recursive triggers are disabled. Mapping and admission

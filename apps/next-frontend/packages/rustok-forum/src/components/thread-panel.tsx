@@ -153,6 +153,7 @@ export function ThreadPanel({
             data-target-kind="TOPIC"
             data-target-id={topic.id}
             data-content-locale={topic.effectiveLocale}
+            data-quote-revision-id={topic.quoteRevisionId ?? undefined}
               data-quote-document={JSON.stringify(topic.body.document)}
               data-quote-title={topic.title}
             data-author-handle={topic.authorId ? memberCards.get(topic.authorId)?.profile.handle : undefined}
@@ -209,6 +210,7 @@ export function ThreadPanel({
                   data-target-kind="REPLY"
                   data-target-id={reply.id}
                   data-content-locale={reply.effectiveLocale}
+                  data-quote-revision-id={reply.quoteRevisionId ?? undefined}
                     data-quote-document={JSON.stringify(reply.content.document)}
                   data-author-handle={reply.authorId ? memberCards.get(reply.authorId)?.profile.handle : undefined}
                         className="rounded-[1.25rem] border border-border bg-card p-4 transition hover:border-border/80 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"

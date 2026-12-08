@@ -35,6 +35,7 @@ export interface ForumTopicListItem {
 
 export interface ForumTopicDetail {
   id: string;
+  quoteRevisionId: string | null;
   effectiveLocale: string;
   availableLocales: string[];
   categoryId: string;
@@ -54,6 +55,7 @@ export interface ForumTopicDetail {
 
 export interface ForumReplyDetail {
   id: string;
+  quoteRevisionId: string | null;
   effectiveLocale: string;
   topicId: string;
   authorId: string | null;
@@ -169,7 +171,7 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
 const STOREFRONT_TOPIC_QUERY = `
   query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) {
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
-      id effectiveLocale availableLocales categoryId authorId title slug
+      id quoteRevisionId effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
       bodyPlainText status tags isPinned isLocked replyCount createdAt updatedAt
     }
@@ -181,23 +183,11 @@ const STOREFRONT_REPLIES_QUERY = `
     forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) {
       nextCursor
       items {
-        id effectiveLocale topicId authorId
+        id quoteRevisionId effectiveLocale topicId authorId
         content { document html }
         contentPlainText status parentReplyId createdAt updatedAt
       }
     }
-  }
-`;
-
-const STOREFRONT_TOPIC_QUOTE_REVISION_QUERY = `
-  query StorefrontForumTopicQuoteRevision($tenantId: UUID, $id: UUID!, $locale: String) {
-    forumStorefrontTopicQuoteRevision(tenantId: $tenantId, id: $id, locale: $locale)
-  }
-`;
-
-const STOREFRONT_REPLY_QUOTE_REVISION_QUERY = `
-  query StorefrontForumReplyQuoteRevision($tenantId: UUID, $id: UUID!, $locale: String) {
-    forumStorefrontReplyQuoteRevision(tenantId: $tenantId, id: $id, locale: $locale)
   }
 `;
 
@@ -234,7 +224,7 @@ const MARK_TOPIC_READ_MUTATION = `
 const CREATE_REPLY_MUTATION = `
   mutation CreateForumReplyWithQuotes($tenantId: UUID, $topicId: UUID!, $input: CreateForumReplyWithQuotesInput!) {
     createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input) {
-      id effectiveLocale topicId authorId
+      id quoteRevisionId effectiveLocale topicId authorId
       content { document html }
       contentPlainText status parentReplyId createdAt updatedAt
     }
@@ -436,40 +426,6 @@ export async function fetchStorefrontReplies(options: {
       nextCursor: null,
     }
   );
-}
-
-export async function fetchStorefrontQuoteRevision(options: {
-  tenantId?: string;
-  tenantSlug?: string;
-  token?: string;
-  targetKind: "TOPIC" | "REPLY";
-  targetId: string;
-  locale?: string;
-}): Promise<number | null> {
-  const isTopic = options.targetKind === "TOPIC";
-  const result = await storefrontGraphql<{
-    forumStorefrontTopicQuoteRevision?: string | null;
-    forumStorefrontReplyQuoteRevision?: string | null;
-  }>({
-    query: isTopic ? STOREFRONT_TOPIC_QUOTE_REVISION_QUERY : STOREFRONT_REPLY_QUOTE_REVISION_QUERY,
-    tenant: options.tenantSlug,
-    token: options.token,
-    variables: {
-      tenantId: options.tenantId,
-      id: options.targetId,
-      locale: options.locale,
-    },
-  });
-
-  assertGraphqlResult("forum quote revision", result);
-  const id = isTopic
-    ? result.data?.forumStorefrontTopicQuoteRevision
-    : result.data?.forumStorefrontReplyQuoteRevision;
-  // GraphQL returns the global BIGINT as a string. JS numbers cannot safely
-  // pin values above MAX_SAFE_INTEGER; fall back to an unlinked text quote.
-  if (!id || !/^[1-9]\d*$/.test(id)) return null;
-  const revision = Number(id);
-  return Number.isSafeInteger(revision) ? revision : null;
 }
 
 export async function fetchStorefrontQuoteContent(options: {

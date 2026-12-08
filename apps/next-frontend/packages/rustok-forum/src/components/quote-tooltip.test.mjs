@@ -16,7 +16,7 @@ const detail = readFileSync(
 );
 const threadPanel = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
 
-test('a quote from a closed composer opens a reply to the rendered topic before fetching its revision', () => {
+test('a quote from a closed composer opens a reply to the rendered topic before verifying its displayed revision', () => {
   const click = tooltip.slice(tooltip.indexOf('async function onQuoteClick()'));
   assert.match(
     click,
@@ -28,7 +28,7 @@ test('a quote from a closed composer opens a reply to the rendered topic before 
   );
   assert.ok(
     click.indexOf('openReply({') <
-      click.indexOf('await fetchStorefrontQuoteRevision('),
+      click.indexOf('await fetchStorefrontQuoteContent('),
   );
   assert.match(
     click,
@@ -65,12 +65,13 @@ function quoteBindings(opened) {
   const calls = [];
   const targetContext = {
     targetKind: 'REPLY', targetId: 'selected-reply', locale: 'en',
-    document: '{"type":"doc","content":[]}', title: null,
+    document: '{"type":"doc","content":[]}', title: null, revisionId: '7',
   };
   targetContext.sourceElement = {
     isConnected: true,
     getAttribute: (name) => ({
       'data-quote-document': targetContext.document, 'data-quote-title': targetContext.title,
+      'data-quote-revision-id': targetContext.revisionId,
       'data-content-locale': targetContext.locale, 'data-target-id': targetContext.targetId,
       'data-target-kind': targetContext.targetKind,
     })[name] ?? null,
@@ -98,10 +99,6 @@ function quoteBindings(opened) {
     tenantSlug: 'shop',
     selectedText: 'selected text',
     normalizeQuoteText: (value) => value.replace(/\s+/g, ' ').trim(),
-    fetchStorefrontQuoteRevision: async () => {
-      calls.push('lookup');
-      return null;
-    },
     fetchStorefrontQuoteContent: async () => null,
     appendQuote: (...args) => calls.push(args),
     setIsQuoting: () => {},
@@ -139,19 +136,17 @@ test('failed draft restoration cannot be treated as a successful quote target sw
 
 test('an acknowledged reply target still accepts the captured text-only quote', async () => {
   const b = quoteBindings(true);
+  b.targetContext.revisionId = null;
+  b.fetchStorefrontQuoteContent = async () => { throw new Error('missing ID must not fetch'); };
   await (
     await quoteClick(b)
   )();
-  assert.deepEqual(b.calls, ['lookup', [null, 'selected text', undefined]]);
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
   assert.equal(b.composerTarget.current.topicId, 'rendered-topic');
 });
 
 test('a pinned relation is emitted only after its exact published snapshot confirms the selection', async () => {
   const b = quoteBindings(true);
-  b.fetchStorefrontQuoteRevision = async () => {
-    b.calls.push('lookup');
-    return 7;
-  };
   b.fetchStorefrontQuoteContent = async (options) => {
     b.calls.push(['snapshot', options]);
     return {
@@ -167,9 +162,8 @@ test('a pinned relation is emitted only after its exact published snapshot confi
     };
   };
   await (await quoteClick(b))();
-  assert.equal(b.calls[0], 'lookup');
-  assert.equal(b.calls[1][0], 'snapshot');
-  assert.deepEqual(b.calls[1][1], {
+  assert.equal(b.calls[0][0], 'snapshot');
+  assert.deepEqual(b.calls[0][1], {
     tenantId: 'tenant-id',
     tenantSlug: 'shop',
     token: 'signed',
@@ -178,7 +172,7 @@ test('a pinned relation is emitted only after its exact published snapshot confi
     locale: 'en',
     revisionId: 7,
   });
-  assert.deepEqual(b.calls[2], [
+  assert.deepEqual(b.calls[1], [
     {
       targetKind: 'REPLY',
       targetId: 'selected-reply',
@@ -193,10 +187,6 @@ test('a pinned relation is emitted only after its exact published snapshot confi
 
 test('a stale or mismatched quote snapshot falls back to text-only', async () => {
   const b = quoteBindings(true);
-  b.fetchStorefrontQuoteRevision = async () => {
-    b.calls.push('lookup');
-    return 7;
-  };
   b.fetchStorefrontQuoteContent = async () => ({
     targetKind: 'reply',
     targetId: 'selected-reply',
@@ -209,24 +199,20 @@ test('a stale or mismatched quote snapshot falls back to text-only', async () =>
     contentPlainText: 'replacement text',
   });
   await (await quoteClick(b))();
-  assert.deepEqual(b.calls, ['lookup', [null, 'selected text', undefined]]);
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
 });
 
 test('an unavailable published quote snapshot falls back to text-only', async () => {
   const b = quoteBindings(true);
-  b.fetchStorefrontQuoteRevision = async () => {
-    b.calls.push('lookup');
-    return 7;
-  };
   b.fetchStorefrontQuoteContent = async () => null;
   await (await quoteClick(b))();
-  assert.deepEqual(b.calls, ['lookup', [null, 'selected text', undefined]]);
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
 });
 
 test('a quote lookup finishing after tooltip unmount cannot append to a live composer', async () => {
   const b = quoteBindings(true);
   let resolve;
-  b.fetchStorefrontQuoteRevision = () =>
+  b.fetchStorefrontQuoteContent = () =>
     new Promise((yes) => {
       resolve = yes;
     });
@@ -253,11 +239,11 @@ for (const outcome of ['revision', 'fallback']) {
       return () => captured === generation;
     };
     let finish;
-    b.fetchStorefrontQuoteRevision = () =>
+    b.fetchStorefrontQuoteContent = () =>
       new Promise((resolve, reject) => {
         finish =
           outcome === 'revision'
-            ? () => resolve('revision')
+            ? () => resolve(null)
             : () => reject(new Error('offline'));
       });
     const pending = (await quoteClick(b))();
@@ -283,7 +269,7 @@ test('quote completion cannot race the synchronous submit lock before a pending-
   let submitting = false;
   b.captureEditorSession = () => () => !submitting;
   let finish;
-  b.fetchStorefrontQuoteRevision = () =>
+  b.fetchStorefrontQuoteContent = () =>
     new Promise((resolve) => {
       finish = resolve;
     });
@@ -310,7 +296,7 @@ test('finishing an earlier quote preserves a newer text selection and releases t
   b.setPosition = () => cleanups.push('position');
   b.setIsQuoting = (value) => pendingStates.push(value);
   let finish;
-  b.fetchStorefrontQuoteRevision = () =>
+  b.fetchStorefrontQuoteContent = () =>
     new Promise((resolve) => {
       finish = resolve;
     });
@@ -338,15 +324,17 @@ test('both thread surfaces bind quote identity to each rendered effective locale
     assert.match(surface, /data-target-id=\{reply\.id\}\s+data-content-locale=\{reply\.effectiveLocale\}/);
   }
   assert.match(tooltip, /postContainer\.getAttribute\('data-content-locale'\)/);
+  assert.match(tooltip, /postContainer\.getAttribute\('data-quote-revision-id'\)/);
+  assert.doesNotMatch(tooltip, /fetchStorefrontQuoteRevision/);
+  for (const surface of [detail, threadPanel]) {
+    assert.match(surface, /data-quote-revision-id=\{topic\.quoteRevisionId \?\? undefined\}/);
+    assert.match(surface, /data-quote-revision-id=\{reply\.quoteRevisionId \?\? undefined\}/);
+  }
 });
 
 test('a post rendered in a fallback locale pins that locale rather than the route language', async () => {
   const b = quoteBindings(true);
   b.targetContext.locale = 'de-DE';
-  b.fetchStorefrontQuoteRevision = async (options) => {
-    assert.equal(options.locale, 'de-DE');
-    return 7;
-  };
   b.fetchStorefrontQuoteContent = async (options) => {
     assert.equal(options.locale, 'de-DE');
     return {
@@ -361,7 +349,6 @@ test('a post rendered in a fallback locale pins that locale rather than the rout
 test('a snapshot in the route locale cannot pin a post rendered in another locale', async () => {
   const b = quoteBindings(true);
   b.targetContext.locale = 'de-DE';
-  b.fetchStorefrontQuoteRevision = async () => 7;
   b.fetchStorefrontQuoteContent = async () => ({
     targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
     locale: 'en', title: null, contentPlainText: 'selected text', content: b.targetContext.document,
@@ -380,7 +367,6 @@ test('unknown rendered locale is text-only without a revision lookup', async () 
 
 test('a matching phrase in an edited document cannot pin the new revision', async () => {
   const b = quoteBindings(true);
-  b.fetchStorefrontQuoteRevision = async () => 7;
   b.fetchStorefrontQuoteContent = async () => ({
     targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
     locale: 'en', title: null, contentPlainText: 'selected text',
@@ -393,7 +379,7 @@ test('a matching phrase in an edited document cannot pin the new revision', asyn
 test('a removed source post cannot append even a text-only quote to an open draft', async () => {
   const b = quoteBindings(true);
   let finish;
-  b.fetchStorefrontQuoteRevision = () => new Promise(resolve => { finish = resolve; });
+  b.fetchStorefrontQuoteContent = () => new Promise(resolve => { finish = resolve; });
   const pending = (await quoteClick(b))();
   b.targetContext.sourceElement.isConnected = false;
   finish(null);
@@ -403,7 +389,6 @@ test('a removed source post cannot append even a text-only quote to an open draf
 
 test('document key order alone does not invalidate a matching published snapshot', async () => {
   const b = quoteBindings(true);
-  b.fetchStorefrontQuoteRevision = async () => 7;
   b.fetchStorefrontQuoteContent = async () => ({
     targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
     locale: 'en', title: null, contentPlainText: 'selected text',
@@ -411,4 +396,47 @@ test('document key order alone does not invalidate a matching published snapshot
   });
   await (await quoteClick(b))();
   assert.equal(b.calls[0][0].revisionId, 7);
+});
+
+test('a later revision with identical body cannot replace the rendered revision', async () => {
+  const b = quoteBindings(true);
+  b.fetchStorefrontQuoteContent = async (options) => {
+    assert.equal(options.revisionId, 7);
+    return {
+      targetKind: 'reply', targetId: 'selected-reply', revisionId: 8,
+      locale: 'en', title: null, contentPlainText: 'selected text',
+      content: b.targetContext.document,
+    };
+  };
+  await (await quoteClick(b))();
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
+});
+
+test('same-document DOM replacement invalidates the captured revision during verification', async () => {
+  const b = quoteBindings(true);
+  let finish;
+  b.fetchStorefrontQuoteContent = () => new Promise(resolve => { finish = resolve; });
+  const pending = (await quoteClick(b))();
+  const originalAttribute = b.targetContext.sourceElement.getAttribute;
+  b.targetContext.sourceElement.getAttribute = name =>
+    name === 'data-quote-revision-id' ? '8' : originalAttribute(name);
+  finish({
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    locale: 'en', title: null, contentPlainText: 'selected text',
+    content: b.targetContext.document,
+  });
+  await pending;
+  assert.deepEqual(b.calls, []);
+});
+
+test('missing and unsafe rendered IDs never request a historical snapshot', async () => {
+  for (const id of [null, '0', '-1', '01', '9007199254740993']) {
+    const b = quoteBindings(true);
+    b.targetContext.revisionId = id;
+    let requests = 0;
+    b.fetchStorefrontQuoteContent = async () => { requests++; return null; };
+    await (await quoteClick(b))();
+    assert.equal(requests, 0);
+    assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
+  }
 });

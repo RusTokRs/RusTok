@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Quote } from 'lucide-react';
 import { getClientAuth } from '@/shared/lib/auth';
-import { fetchStorefrontQuoteContent, fetchStorefrontQuoteRevision } from '../api/forum';
+import { fetchStorefrontQuoteContent } from '../api/forum';
 import { useComposer } from '../context/composer-context';
 import { useTranslations } from '@rustok/next-fluent';
 
@@ -49,6 +49,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
     authorHandle?: string;
     document: string | null;
     title: string | null;
+    revisionId: string | null;
     sourceElement: Element;
   } | null>(null);
 
@@ -99,6 +100,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
         authorHandle: postContainer.getAttribute('data-author-handle') || undefined,
         document: postContainer.getAttribute('data-quote-document'),
         title: postContainer.getAttribute('data-quote-title'),
+        revisionId: postContainer.getAttribute('data-quote-revision-id'),
         sourceElement: postContainer,
       });
     } catch {
@@ -122,6 +124,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
     const sourceIsCurrent = () => targetContext.sourceElement.isConnected &&
       targetContext.sourceElement.getAttribute('data-quote-document') === targetContext.document &&
       targetContext.sourceElement.getAttribute('data-quote-title') === targetContext.title &&
+      targetContext.sourceElement.getAttribute('data-quote-revision-id') === targetContext.revisionId &&
       targetContext.sourceElement.getAttribute('data-content-locale') === targetContext.locale &&
       targetContext.sourceElement.getAttribute('data-target-id') === targetContext.targetId &&
       targetContext.sourceElement.getAttribute('data-target-kind') === targetContext.targetKind;
@@ -131,7 +134,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
     const expectedTarget = state.isOpen
       ? { mode: state.mode, topicId: state.topicId, categoryId: state.categoryId, parentReplyId: state.parentReplyId }
       : { mode: 'reply' as const, topicId: replyTopic?.id ?? null, categoryId: null, parentReplyId };
-    // Bind the reply before awaiting the revision lookup, even when it falls back to
+    // Bind the reply before verifying the captured revision, even when it falls back to
     // text-only. Keep an already-open composer (including a new-topic draft).
     if (!state.isOpen) {
       if (!replyTopic) return;
@@ -170,9 +173,14 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
         targetKind,
         targetId,
       };
-      // The rendered post, not the route, owns the exact quote locale.
-      // Without a known rendered locale we can only copy the selected text.
-      const revisionId = locale && renderedDocument ? await fetchStorefrontQuoteRevision({ ...quoteLookup, locale }) : null;
+      // Only the ID delivered with this displayed post may be pinned.
+      // The decimal string must be safe to represent in the existing numeric
+      // quote input contract; missing or oversized IDs remain text-only.
+      const rawRevisionId = targetContext.revisionId;
+      const parsedRevisionId = rawRevisionId && /^[1-9]\d*$/.test(rawRevisionId)
+        ? Number(rawRevisionId) : null;
+      const revisionId = locale && renderedDocument && parsedRevisionId !== null &&
+        Number.isSafeInteger(parsedRevisionId) ? parsedRevisionId : null;
       let exactRevisionId: number | null = null;
       if (locale && revisionId !== null && stillEditingTarget()) {
         // The selected DOM text may be stale. Only attach a relation when the

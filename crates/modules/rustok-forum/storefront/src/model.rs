@@ -244,6 +244,8 @@ pub struct ForumTopicListItem {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForumTopicDetail {
     pub id: String,
+    #[serde(rename = "quoteRevisionId")]
+    pub quote_revision_id: Option<String>,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "availableLocales")]
@@ -274,6 +276,8 @@ pub struct ForumTopicDetail {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForumReplyDetail {
     pub id: String,
+    #[serde(rename = "quoteRevisionId")]
+    pub quote_revision_id: Option<String>,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "topicId")]
