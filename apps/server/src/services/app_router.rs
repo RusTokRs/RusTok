@@ -45,13 +45,28 @@ use axum::{
 use rust_embed::RustEmbed;
 #[cfg(feature = "embed-admin-assets")]
 use rustok_web::CspNonce;
-#[cfg(feature = "embed-admin-assets")]
-use sha2::{Digest, Sha256};
 
 #[cfg(feature = "embed-admin")]
 #[derive(RustEmbed)]
 #[folder = "../../apps/admin/dist"]
 struct AdminAssets;
+
+#[cfg(feature = "embed-admin-assets")]
+#[derive(Clone)]
+struct AdminAsset {
+    bytes: std::borrow::Cow<'static, [u8]>,
+    digest: [u8; 32],
+}
+
+#[cfg(feature = "embed-admin")]
+impl From<rust_embed::EmbeddedFile> for AdminAsset {
+    fn from(file: rust_embed::EmbeddedFile) -> Self {
+        Self {
+            bytes: file.data,
+            digest: file.metadata.sha256_hash(),
+        }
+    }
+}
 
 #[cfg(feature = "embed-admin")]
 fn is_admin_static_asset_path(path: &str) -> bool {
@@ -109,7 +124,7 @@ pub fn build_admin_router() -> AxumRouter {
         match AdminAssets::get(path) {
             Some(content) => admin_asset_http_response(
                 path,
-                content.data,
+                content.into(),
                 csp_nonce.as_ref(),
                 request.headers(),
                 is_head,
@@ -121,7 +136,7 @@ pub fn build_admin_router() -> AxumRouter {
                 admin_spa_fallback(request.headers(), || match AdminAssets::get("index.html") {
                     Some(content) => admin_asset_http_response(
                         "index.html",
-                        content.data,
+                        content.into(),
                         csp_nonce.as_ref(),
                         request.headers(),
                         is_head,
@@ -196,7 +211,7 @@ fn admin_entity_tag_field(
 #[cfg(feature = "embed-admin")]
 fn admin_asset_http_response(
     path: &str,
-    bytes: std::borrow::Cow<'static, [u8]>,
+    asset: AdminAsset,
     csp_nonce: Option<&CspNonce>,
     request_headers: &axum::http::HeaderMap,
     is_head: bool,
@@ -212,7 +227,7 @@ fn admin_asset_http_response(
     } else {
         admin_entity_tag_field(request_headers, IF_NONE_MATCH)
     };
-    let mut response = admin_asset_response(path, bytes, csp_nonce, condition.as_deref(), is_head);
+    let mut response = admin_asset_response(path, asset, csp_nonce, condition.as_deref(), is_head);
     if if_match_failed && response.status().is_success() {
         return axum::http::StatusCode::PRECONDITION_FAILED.into_response();
     }
@@ -298,11 +313,12 @@ fn is_content_fingerprinted_asset(path: &str) -> bool {
 #[cfg(feature = "embed-admin-assets")]
 fn admin_asset_response(
     path: &str,
-    bytes: std::borrow::Cow<'static, [u8]>,
+    asset: AdminAsset,
     csp_nonce: Option<&CspNonce>,
     if_none_match: Option<&[u8]>,
     is_head: bool,
 ) -> AxumResponse {
+    let AdminAsset { bytes, digest } = asset;
     let is_document = path.ends_with("index.html");
     let response_bytes = if is_document && let Some(nonce) = csp_nonce {
         match std::str::from_utf8(bytes.as_ref()) {
@@ -338,57 +354,36 @@ fn admin_asset_response(
         "public, max-age=31536000, immutable"
     };
 
-    let content_length = response_bytes.len().to_string();
-
-    if !is_document {
-        let digest = hex::encode(Sha256::digest(response_bytes.as_ref()));
-        let opaque_tag = format!("\"{digest}\"");
-        // The outer HTTP stack can encode the same asset differently. This
-        // validator identifies the decoded content, not the wire bytes.
-        let etag = format!("W/{opaque_tag}");
-
-        if if_none_match
-            .is_some_and(|value| admin_if_none_match_matches(value, opaque_tag.as_bytes()))
-        {
-            let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
-            let headers = response.headers_mut();
-            headers.insert(
-                CONTENT_TYPE,
-                header_value(mime.as_ref(), "application/octet-stream"),
-            );
-            headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-            headers.insert(ETAG, header_value(&etag, "W/\"0\""));
-            headers.insert(
-                VARY,
-                axum::http::HeaderValue::from_static("Accept-Encoding"),
-            );
-            return response;
-        }
-
-        let mut response = admin_asset_body(response_bytes, is_head).into_response();
-        let headers = response.headers_mut();
-        headers.insert(
-            CONTENT_TYPE,
-            header_value(mime.as_ref(), "application/octet-stream"),
-        );
-        headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-        headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
-        headers.insert(ETAG, header_value(&etag, "W/\"0\""));
+    let length = response_bytes.len();
+    // The bundled digest identifies decoded asset bytes. Do not hash the
+    // asset again for each GET or HEAD; the HTML document has no validator.
+    let opaque_tag = (!is_document).then(|| format!("\"{}\"", hex::encode(digest)));
+    let not_modified = opaque_tag.as_deref().is_some_and(|tag| {
+        if_none_match.is_some_and(|value| admin_if_none_match_matches(value, tag.as_bytes()))
+    });
+    let mut response = if not_modified {
+        axum::http::StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        admin_asset_body(response_bytes, is_head).into_response()
+    };
+    let headers = response.headers_mut();
+    let mime_fallback = if is_document {
+        "text/html; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    headers.insert(CONTENT_TYPE, header_value(mime.as_ref(), mime_fallback));
+    headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
+    if !not_modified {
+        headers.insert(CONTENT_LENGTH, header_value(&length.to_string(), "0"));
+    }
+    if let Some(tag) = opaque_tag {
+        headers.insert(ETAG, header_value(&format!("W/{tag}"), "W/\"0\""));
         headers.insert(
             VARY,
             axum::http::HeaderValue::from_static("Accept-Encoding"),
         );
-        return response;
     }
-
-    let mut response = admin_asset_body(response_bytes, is_head).into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_TYPE,
-        header_value(mime.as_ref(), "text/html; charset=utf-8"),
-    );
-    headers.insert(CACHE_CONTROL, header_value(cache_control, "no-cache"));
-    headers.insert(CONTENT_LENGTH, header_value(&content_length, "0"));
     response
 }
 
@@ -965,6 +960,16 @@ mod tests {
     use super::nonce_trusted_admin_elements;
     #[cfg(feature = "embed-admin-assets")]
     use rustok_web::CspNonce;
+
+    #[cfg(feature = "embed-admin-assets")]
+    fn fixture_asset(bytes: &'static [u8]) -> super::AdminAsset {
+        use sha2::{Digest, Sha256};
+
+        super::AdminAsset {
+            bytes: std::borrow::Cow::Borrowed(bytes),
+            digest: Sha256::digest(bytes).into(),
+        }
+    }
 
     #[cfg(feature = "richtext-assets")]
     #[tokio::test]
@@ -1663,7 +1668,7 @@ mod tests {
         let content = b"console.log('asset');";
         let ok_res = admin_asset_response(
             "pkg/app-0123456789abcdef.js",
-            std::borrow::Cow::Borrowed(content),
+            fixture_asset(content),
             None,
             None,
             false,
@@ -1673,7 +1678,7 @@ mod tests {
 
         let not_modified_res = admin_asset_response(
             "pkg/app-0123456789abcdef.js",
-            std::borrow::Cow::Borrowed(content),
+            fixture_asset(content),
             None,
             Some(etag.as_bytes()),
             false,
@@ -1717,7 +1722,7 @@ mod tests {
             header::{ETAG, IF_NONE_MATCH},
         };
 
-        let content = std::borrow::Cow::Borrowed(b"cached asset".as_slice());
+        let content = fixture_asset(b"cached asset".as_slice());
         let current = super::admin_asset_response("asset.js", content.clone(), None, None, false);
         let mut headers = HeaderMap::new();
         headers.append(
@@ -1751,9 +1756,8 @@ mod tests {
             HeaderMap, HeaderValue,
             header::{CACHE_CONTROL, ETAG, IF_MATCH, IF_NONE_MATCH, VARY},
         };
-        use std::borrow::Cow;
 
-        let content = Cow::Borrowed(b"cached admin asset".as_slice());
+        let content = fixture_asset(b"cached admin asset".as_slice());
         let mut headers = HeaderMap::new();
         let initial =
             super::admin_asset_http_response("asset.js", content.clone(), None, &headers, false);
@@ -1794,7 +1798,7 @@ mod tests {
         let response = |condition: Option<&str>, is_head| {
             admin_asset_response(
                 "output.css",
-                std::borrow::Cow::Borrowed(b"body { color: red; }"),
+                fixture_asset(b"body { color: red; }"),
                 None,
                 condition.map(str::as_bytes),
                 is_head,
@@ -1819,13 +1823,27 @@ mod tests {
         assert_eq!(stale.headers().get(VARY).unwrap(), "Accept-Encoding");
         let updated = admin_asset_response(
             "output.css",
-            std::borrow::Cow::Borrowed(b"body { color: blue; }"),
+            fixture_asset(b"body { color: blue; }"),
             None,
             Some(tag.as_bytes()),
             false,
         );
         assert_eq!(updated.status(), StatusCode::OK);
         assert_ne!(updated.headers().get(ETAG), initial.headers().get(ETAG));
+    }
+
+    #[cfg(feature = "embed-admin-assets")]
+    #[test]
+    fn admin_asset_validator_uses_the_bundle_digest() {
+        use axum::http::header::ETAG;
+
+        let mut asset = fixture_asset(b"fixture bytes");
+        asset.digest = [0x12; 32];
+        let response = super::admin_asset_response("app.js", asset, None, None, false);
+        assert_eq!(
+            response.headers()[ETAG].to_str().unwrap(),
+            format!("W/\"{}\"", "12".repeat(32))
+        );
     }
 
     #[cfg(feature = "embed-admin-assets")]
@@ -1840,8 +1858,7 @@ mod tests {
             "richtext/frame/leptos-adapter.mjs",
             "richtext/frame/asset-manifest.json",
         ] {
-            let response =
-                admin_asset_response(path, std::borrow::Cow::Borrowed(content), None, None, false);
+            let response = admin_asset_response(path, fixture_asset(content), None, None, false);
             let headers = response.headers();
             assert_eq!(
                 headers
@@ -1856,7 +1873,7 @@ mod tests {
                 .expect("stable assets retain a content validator");
             let revalidated = admin_asset_response(
                 path,
-                std::borrow::Cow::Borrowed(content),
+                fixture_asset(content),
                 None,
                 Some(etag.as_bytes()),
                 false,
@@ -1877,12 +1894,12 @@ mod tests {
     #[tokio::test]
     async fn embedded_admin_get_reuses_borrowed_asset_bytes() {
         use http_body::Body as _;
-        use std::{borrow::Cow, future::poll_fn, pin::Pin};
+        use std::{future::poll_fn, pin::Pin};
 
         static BUNDLE_BYTES: &[u8] = b"embedded JavaScript bundle";
         let response = super::admin_asset_response(
             "pkg/admin-1234abcd.js",
-            Cow::Borrowed(BUNDLE_BYTES),
+            fixture_asset(BUNDLE_BYTES),
             None,
             None,
             false,
@@ -1910,7 +1927,6 @@ mod tests {
                 header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, ETAG, VARY},
             },
         };
-        use std::borrow::Cow;
         use tower::ServiceExt;
 
         static ASSET: [u8; 1024] = [b'a'; 1024];
@@ -1919,7 +1935,7 @@ mod tests {
             .fallback(|request: Request| async move {
                 super::admin_asset_http_response(
                     "app.js",
-                    Cow::Borrowed(&ASSET),
+                    fixture_asset(&ASSET),
                     None,
                     request.headers(),
                     request.method() == Method::HEAD,
@@ -1967,14 +1983,14 @@ mod tests {
         let content = b"console.log('head');";
         let get_response = admin_asset_response(
             "pkg/app-0123456789abcdef.js",
-            std::borrow::Cow::Borrowed(content),
+            fixture_asset(content),
             None,
             None,
             false,
         );
         let head_response = admin_asset_response(
             "pkg/app-0123456789abcdef.js",
-            std::borrow::Cow::Borrowed(content),
+            fixture_asset(content),
             None,
             None,
             true,
@@ -2007,7 +2023,7 @@ mod tests {
 
         let response = admin_asset_response(
             "index.html",
-            std::borrow::Cow::Borrowed(b"<html></html>".as_slice()),
+            fixture_asset(b"<html></html>".as_slice()),
             None,
             None,
             false,

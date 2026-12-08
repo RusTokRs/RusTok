@@ -2553,8 +2553,9 @@ and asset manifest are revalidated, while only content-addressed frame JS/CSS
 assets receive a one-year immutable cache. The admin fallback applies the same
 rule to its own assets: stable names such as `output.css` are revalidated and
 fingerprinted files may be cached immutably. Static asset validators use weak
-ETags over the complete SHA-256 digest of the decoded asset, since the outer
-HTTP edge may apply different content encodings. GET and HEAD revalidation
+ETags from the bundle metadata’s complete SHA-256 digest of the decoded asset,
+without rehashing on each request. The outer HTTP edge can apply different
+content encodings without changing the validator. GET and HEAD revalidation
 uses weak comparison across all If-None-Match field lines; both 200 and 304
 asset responses declare Vary: Accept-Encoding. Source regressions are authored,
 not run. The security middleware recognizes
