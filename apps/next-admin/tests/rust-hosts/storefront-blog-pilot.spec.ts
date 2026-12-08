@@ -192,4 +192,16 @@ test('published Blog block shows the same articles and category names in EN, RU 
     await expect(page.getByText(feature.copy.en.body, { exact: true }).first()).toBeVisible();
     await expect(switcher).toHaveCount(0);
   });
+  await test.step('restore the admin session after browsing a storefront article in the same tab', async () => {
+    const record = published.get(blogArticles[0].key)!;
+    const article = await adminPage.goto(`/en/modules/blog?slug=${encodeURIComponent(record.slug)}`);
+    expect(article?.status()).toBe(200);
+    const refresh = adminPage.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/fn/auth/refresh-token' &&
+      response.request().method() === 'POST'
+    );
+    await adminPage.goto('/admin/modules/tenant');
+    expect((await refresh).status(), 'Restore the real admin session after a full navigation').toBe(200);
+    await expect(panel).toBeVisible();
+  });
 });
