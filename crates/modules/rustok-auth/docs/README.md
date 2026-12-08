@@ -2018,7 +2018,10 @@ An HTTP 202 does not confirm email verification, password reset, invite
 acceptance or a session transition. In the Leptos browser, public REST
 verification, reset confirmation and invitation calls omit cookie
 credentials in both directions; session endpoints retain their cookie
-behavior. Regression sources are authored, unrun.
+behavior. Native Leptos REST relays preserve HTTP errors by status without
+forwarding response bodies. The Leptos refresh transports permit exactly one
+proof-bound retry after an ambiguous network or HTTP 408/5xx result, but not
+after HTTP 409 or 429. Regression sources are authored, unrun.
 
 The Leptos verification screen refreshes an existing registration session after
 confirmation. If invite acceptance did not establish a session, or that refresh
