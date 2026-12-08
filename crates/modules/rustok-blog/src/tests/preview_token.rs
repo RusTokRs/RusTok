@@ -186,10 +186,35 @@ async fn preview_token_reads_stop_after_revocation_and_expiry() {
         assert!(matches!(error, BlogError::PreviewTokenNotFound(id) if id == token.id));
     }
 
-    let expired_id = insert_expired_token(&db, tenant_id, post_id, 2).await;
+    // Expire a genuinely minted credential without changing its digest.
+    // A fabricated plaintext in the digest column would fail lookup even
+    // without the expiry check, making this regression vacuous.
+    let expired = service
+        .create_token(tenant_id, post_id, admin(), None)
+        .await
+        .expect("mint a second token");
+    let plaintext = expired.token.as_deref().expect("one-time plaintext");
     assert!(
         service
-            .get_post_by_token(&format!("expired-{expired_id}"), "en", None)
+            .get_post_by_token(plaintext, "en", None)
+            .await
+            .expect("live token lookup")
+            .is_some()
+    );
+    let mut stored: blog_preview_token::ActiveModel =
+        blog_preview_token::Entity::find_by_id(expired.id)
+            .one(&db)
+            .await
+            .expect("lookup")
+            .expect("token exists")
+            .into();
+    let now = Utc::now();
+    stored.created_at = Set((now - Duration::hours(2)).into());
+    stored.expires_at = Set((now - Duration::hours(1)).into());
+    stored.update(&db).await.expect("expire token");
+    assert!(
+        service
+            .get_post_by_token(plaintext, "en", None)
             .await
             .expect("token read should not fail")
             .is_none(),
@@ -258,9 +283,19 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
         .create_token(tenant_id, post_id, admin(), Some(1))
         .await
         .expect("a draft may be previewed");
-    insert_expired_token(&db, tenant_id, post_id, 3).await;
-    insert_expired_token(&db, tenant_id, post_id, 4).await;
+    let newer = insert_expired_token(&db, tenant_id, post_id, 3).await;
+    let older = insert_expired_token(&db, tenant_id, post_id, 4).await;
     insert_expired_token(&db, other_tenant, other_post_id, 3).await;
+
+    let mut expected_tenants = vec![tenant_id, other_tenant];
+    expected_tenants.sort_unstable();
+    assert_eq!(
+        service
+            .list_tenants_with_expired_tokens()
+            .await
+            .expect("tenant discovery"),
+        expected_tenants
+    );
 
     // A zero limit is clamped to one row, so housekeeping stays bounded instead of
     // deleting the whole backlog in one call.
@@ -270,6 +305,20 @@ async fn preview_token_cleanup_is_tenant_scoped_and_bounded() {
             .await
             .expect("cleanup should run"),
         1
+    );
+    assert!(
+        blog_preview_token::Entity::find_by_id(older)
+            .one(&db)
+            .await
+            .expect("older lookup")
+            .is_none()
+    );
+    assert!(
+        blog_preview_token::Entity::find_by_id(newer)
+            .one(&db)
+            .await
+            .expect("newer lookup")
+            .is_some()
     );
     assert_eq!(
         service
@@ -469,6 +518,8 @@ async fn preview_tokens_are_stored_as_digests_and_never_listed() {
         .token
         .clone()
         .expect("the create result carries the one-time plaintext");
+
+    assert!(!format!("{created:?}").contains(&plaintext));
 
     let stored = blog_preview_token::Entity::find_by_id(created.id)
         .one(&db)
