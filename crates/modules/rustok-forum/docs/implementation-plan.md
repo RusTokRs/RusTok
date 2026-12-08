@@ -61,17 +61,15 @@ revokes each grant, confirms no relation revision on denial, and retains exact
 reference replay after revocation. This applies to every writer using the shared
 relation owner; no transport-specific guard or schema change is required.
 
-Historical quote body resolution is still open: relation IDs are not content
-history IDs, the projection fingerprint does not retain the body, and the
-baseline seed does not advance on existing locale changes by writers that bypass
-relation materialization (including exact UGC translation apply). An eventual
-public historical resolver must prove the exact localized body for the pinned
-relation revision and its publication admission, then evaluate current target
-access. Never substitute the latest body or infer publication from current status.
-Existing unprovable historical versions must remain unavailable, not be fabricated.
-Required checks: `cargo check -p rustok-forum` and
-`cargo test -p rustok-forum --lib reply_quote_requires_both_reply_and_parent_topic_read`.
-Not executed in this session.
+Historical quote body resolution is blocked pending review of the proposed
+[Forum quote content history ADR](../../../DECISIONS/2026-12-08-forum-quote-content-history.md).
+The proposal keeps relation revision IDs distinct from content history, maps each
+quoteable relation revision to an immutable exact-locale body snapshot, and records
+publication admission against the Forum-owned `forum_domain_events` journal.
+The resolver must then recheck current target and parent access. No current-body
+fallback, locale fallback, timestamp inference or fingerprint reconstruction is
+allowed. Existing unprovable history remains unavailable. No schema/runtime change
+is authorized until the ADR is accepted.
 
 ## Notification recipient Read authority — 2026-12-08
 
