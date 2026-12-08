@@ -409,6 +409,8 @@ impl Default for OutboxRetentionSettings {
 pub enum EventDeliveryProfile {
     #[default]
     Outbox,
+    // Read only from a persisted historical route so it can be drained.
+    #[serde(skip_deserializing)]
     OutboxIggy,
     Iggy,
 }
@@ -429,7 +431,6 @@ impl EventDeliveryProfile {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "outbox" => Some(Self::Outbox),
-            "outbox_iggy" => Some(Self::OutboxIggy),
             "iggy" => Some(Self::Iggy),
             _ => None,
         }
@@ -1289,7 +1290,7 @@ fn parse_event_delivery_profile(value: &str) -> Result<EventDeliveryProfile, ser
         serde_json::Error::io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
-                "Invalid RUSTOK_EVENT_DELIVERY_PROFILE='{value}'. Expected one of: outbox, outbox_iggy, or iggy"
+                "Invalid RUSTOK_EVENT_DELIVERY_PROFILE='{value}'. Expected one of: outbox or iggy"
             ),
         ))
     })
@@ -1981,19 +1982,17 @@ mod tests {
         let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
         let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
 
-        let raw = serde_json::json!({
-            "rustok": {
-                "events": {
-                    "delivery_profile": "outbox"
+        for profile in [EventDeliveryProfile::Outbox, EventDeliveryProfile::Iggy] {
+            let raw = serde_json::json!({
+                "rustok": {
+                    "events": {
+                        "delivery_profile": profile.as_str()
+                    }
                 }
-            }
-        });
-
-        let settings = RustokSettings::from_settings(&Some(raw)).expect("settings parsed");
-        assert_eq!(
-            settings.events.delivery_profile,
-            EventDeliveryProfile::Outbox
-        );
+            });
+            let settings = RustokSettings::from_settings(&Some(raw)).expect("settings parsed");
+            assert_eq!(settings.events.delivery_profile, profile);
+        }
     }
 
     #[test]
@@ -2020,7 +2019,7 @@ mod tests {
 
         let error = RustokSettings::from_settings(&Some(serde_json::json!({ "rustok": {} })))
             .expect_err("removed delivery profile must fail");
-        assert!(error.to_string().contains("outbox, outbox_iggy, or iggy"));
+        assert!(error.to_string().contains("outbox or iggy"));
     }
 
     #[test]
@@ -2039,25 +2038,26 @@ mod tests {
     }
 
     #[test]
+    fn legacy_delivery_profile_cannot_be_selected_at_bootstrap() {
+        let config = serde_json::json!({ "delivery_profile": "outbox_iggy" });
+        let error = serde_json::from_value::<super::EventSettings>(config)
+            .expect_err("deployment settings must reject the retired profile");
+        assert!(error.to_string().contains("unknown variant `outbox_iggy`"));
+
+        let error = super::parse_event_delivery_profile("outbox_iggy")
+            .expect_err("the environment override must reject the retired profile");
+        assert!(error.to_string().contains("outbox or iggy"));
+    }
+
+    #[test]
     fn reads_relay_defaults_from_config() {
         let _guard = env_lock().lock().expect("env lock poisoned");
         let _env_guard = EnvVarGuard::clear(EVENT_DELIVERY_PROFILE_ENV);
         let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
         let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
 
-        let raw = serde_json::json!({
-            "rustok": {
-                "events": {
-                    "delivery_profile": "outbox_iggy"
-                }
-            }
-        });
-
-        let settings = RustokSettings::from_settings(&Some(raw)).expect("settings parsed");
-        assert_eq!(
-            settings.events.delivery_profile,
-            EventDeliveryProfile::OutboxIggy
-        );
+        let settings = RustokSettings::from_settings(&Some(serde_json::json!({ "rustok": {} })))
+            .expect("settings parsed");
         assert_eq!(settings.events.channel_capacity, 128);
         assert_eq!(settings.events.relay_retry_policy.max_attempts, 5);
         assert_eq!(settings.events.relay_retry_policy.base_backoff_ms, 1_000);

@@ -67,7 +67,9 @@ Track event processing, throughput, and queue health.
 | `rustok_event_bus_lag_seconds` | Histogram | `event_type` | Time between the envelope timestamp and dispatch |
 
 Events exposes durable Outbox metrics when the admitted publisher is backed
-by Outbox (`outbox` and `outbox_iggy`), not from bootstrap configuration alone.
+by Outbox, not from bootstrap configuration alone. A previously saved
+`outbox_iggy` route is not selectable, but retains its Outbox diagnostics
+while operators drain it.
 The pending and failed counts, retry sum and oldest pending timestamp come
 from one database statement so they describe the same queue state. On a
 successful query, `rustok_event_bus_queue_depth{transport="outbox"}`

@@ -55,7 +55,7 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
     ) -> Result<EventDeliveryUpdateOutcome, EventDeliveryControlError> {
         let profile = EventDeliveryProfile::parse(&profile).ok_or_else(|| {
             EventDeliveryControlError::InvalidProfile(
-                "profile must be one of: outbox, outbox_iggy, iggy".to_string(),
+                "profile must be one of: outbox, iggy".to_string(),
             )
         })?;
         EventDeliverySettingsService::save_profile(&self.runtime, profile, actor_id)

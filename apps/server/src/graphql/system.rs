@@ -1,7 +1,6 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use chrono::{DateTime, Duration, Utc};
 use rustok_api::{HostAuthority, Permission, graphql::GraphQLError, has_effective_permission};
-use rustok_outbox::entity::{Column as EventCol, Entity as EventEntity};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
 };
@@ -248,7 +247,6 @@ impl SystemQuery {
     async fn events_status(&self, ctx: &Context<'_>) -> Result<EventsStatusPayload> {
         require_host_authority(ctx, HostAuthority::Read)?;
         let runtime_ctx = ctx.data::<ServerRuntimeContext>()?;
-        let db = runtime_ctx.db();
         let ev = &runtime_ctx.settings().events;
 
         let event_runtime = runtime_ctx
@@ -264,26 +262,17 @@ impl SystemQuery {
             &ev.iggy.mode,
         );
 
-        let (pending_events, dlq_events) = if active_profile
-            == crate::common::settings::EventDeliveryProfile::Iggy
+        let (pending_events, dlq_events) = match event_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.outbox_queue_observer(runtime_ctx.db()))
         {
-            (None, None)
-        } else {
-            let pending_events = EventEntity::find()
-                .filter(EventCol::Status.eq("pending"))
-                .count(db)
-                .await
-                .map_err(|error| {
-                    graphql_system_internal_error("Unable to read pending event count", error)
-                })? as i64;
-            let dlq_events = EventEntity::find()
-                .filter(EventCol::Status.eq("failed"))
-                .count(db)
-                .await
-                .map_err(|error| {
-                    graphql_system_internal_error("Unable to read dead-letter event count", error)
-                })? as i64;
-            (Some(pending_events), Some(dlq_events))
+            Some(observer) => {
+                let queue = observer.counts().await.map_err(|error| {
+                    graphql_system_internal_error("Unable to read Outbox queue status", error)
+                })?;
+                (Some(queue.pending_count), Some(queue.failed_count))
+            }
+            None => (None, None),
         };
 
         Ok(EventsStatusPayload {
@@ -355,6 +344,39 @@ mod tests {
                 Some(&Value::String("PERMISSION_DENIED".into())),
             );
         }
+    }
+
+    #[tokio::test]
+    async fn events_status_does_not_read_outbox_before_runtime_admission() {
+        use crate::common::settings::RustokSettings;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use rustok_api::HostAuthorityContext;
+
+        // A registered bootstrap writer and an Outbox default do not prove
+        // that Events selected Outbox. This database has no Outbox schema.
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let runtime = ServerRuntimeContext::new(db, RustokSettings::default());
+        crate::services::event_bus::shared_event_transport(&runtime);
+        let schema = Schema::build(super::SystemQuery, EmptyMutation, EmptySubscription)
+            .data(runtime)
+            .finish();
+        let authority = HostAuthorityContext::read(Uuid::new_v4()).unwrap();
+        let response = crate::host_authority::with_host_authority_scope(
+            Some(authority),
+            schema.execute("{ eventsStatus { availableTransports pendingEvents dlqEvents } }"),
+        )
+        .await;
+        assert!(response.errors.is_empty(), "{response:?}");
+        assert_eq!(
+            response.data.into_json().unwrap(),
+            serde_json::json!({
+                "eventsStatus": {
+                    "availableTransports": ["outbox", "iggy"],
+                    "pendingEvents": null,
+                    "dlqEvents": null
+                }
+            })
+        );
     }
 
     #[cfg(feature = "mod-media")]

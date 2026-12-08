@@ -13,12 +13,11 @@ Last updated: **2026-12-02**.
 
 > This package captures the working Iggy integration layer in RusToK (`rustok-iggy`, `rustok-iggy-connector`, `rustok-outbox`) and protects against incorrect migrations from Kafka/NATS.
 
-In the modular host, Iggy is selected by the global `outbox_iggy` event-delivery profile. The
-single-node `outbox` profile does not start, require, or fall back to
-Iggy. Operators select the profile in the global admin control plane; Iggy
-endpoints and credentials remain deployment configuration.
-For a separate owner database, the [standalone relay](../../../crates/modules/rustok-outbox/README.md#standalone-relay)
-connects directly to the same external Iggy deployment as its consumers.
+In the modular host, Events selects either `outbox` or `iggy`. The Outbox
+profile does not start, require, or fall back to Iggy. The Iggy profile uses
+the PostgreSQL journal without writing Outbox source rows. Operators select
+the profile in Events; Iggy Connector settings control only the broker
+connection. See the [host setup and cutover](../../../apps/server/docs/event-transport.md).
 
 ## Versions
 
@@ -182,8 +181,9 @@ a supported Linux host instead.
 ## 7) Docker Compose
 
 The `iggy` service in `docker-compose.yml` is enabled by the `iggy` profile.
-Enable that profile with `docker compose --profile iggy up` for `outbox_iggy`.
-The default Compose services support the single-node `outbox` profile.
+Use `docker compose --profile iggy up` to start the broker for the Events
+`iggy` profile. This does not select the Events profile or initialize the
+PostgreSQL journal. The default Compose services support `outbox`.
 
 ```yaml
 iggy:

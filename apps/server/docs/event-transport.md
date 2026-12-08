@@ -19,7 +19,6 @@ not replace it during bootstrap retries.
 | Available profile | Delivery path |
 | --- | --- |
 | `outbox` | Events → database Outbox → local handlers |
-| `outbox_iggy` | Events → database Outbox → Iggy → consumers |
 | `iggy` | Events → PostgreSQL logical WAL → Iggy → acknowledged consumers |
 
 Outbox is the default and runs without an Iggy broker. The server fails startup
@@ -30,7 +29,8 @@ is available in deployment configuration and Events for controlled activation.
 Its first activation needs an idle PostgreSQL slot, a durable initial checkpoint
 and an empty Iggy stream exclusively assigned to the journal. Subsequent startups
 verify the existing slot against the saved checkpoint. The **Outbox → Iggy**
-label remains visible for installations draining that route. See the
+label remains visible only for a previously saved route during a controlled
+drain. See the
 [journal startup contract](../../../crates/modules/rustok-iggy/docs/README.md#postgresql-journal-startup).
 
 The standalone host worker entrypoints supervise the WAL publisher and the
@@ -51,8 +51,9 @@ and joins them before closing their shared connector.
    saving the delivery profile. An active Iggy installation needs a reverse
    cutover before switching to Outbox.
 4. Save the desired profile and perform a controlled server restart.
-5. Confirm the active profile in Events. The queue counts returned by
-   `eventsStatus` describe Outbox rows.
+5. Confirm the active profile in Events. Outbox counts in `eventsStatus`
+   come from the admitted Events writer and are absent for Iggy. Readiness
+   validates the Iggy journal and broker route against the admitted runtime.
 
 The connector accepts a resolver and key for the password. It resolves the
 password inside the server process.
@@ -78,12 +79,22 @@ settings:
 ```
 
 `RUSTOK_EVENT_DELIVERY_PROFILE` may provide the bootstrap profile using
-`outbox`, `outbox_iggy`, or `iggy`. The persisted global setting has
-priority when the server starts.
+`outbox` or `iggy`. These are also the only values accepted by YAML and
+the Events profile API. The persisted global setting has priority at startup.
 
-Both broker-backed profiles use Iggy Connector. `external` requires a TCP endpoint, a username, and a
-password secret reference. The reference is persisted as resolver/key metadata;
-the value is resolved through `rustok-secrets` only inside the server process.
+A previously persisted `outbox_iggy` remains readable only to drain its
+already pinned work; it is not a selectable profile. Remove the obsolete
+value from deployment configuration before upgrading a host with a saved
+route; the saved row still controls startup. If an old deployment selected
+this route only through YAML or an environment variable, pause
+business writes and finish its documented drain on the previous release
+before upgrading. Do not replace the old setting with another route while
+it still has work to acknowledge.
+
+The Iggy profile uses Iggy Connector. Connector placement is not an Events
+profile. The connector's `external` option requires a TCP endpoint, a
+username, and a password secret reference. The reference is persisted as
+resolver/key metadata; the value is resolved through `rustok-secrets` only inside the server process.
 `bundled` starts the module-installed native `iggy-server` on loopback with
 durable data storage. Iggy upstream does not support Windows server hosts, so
 Windows must use an external Iggy deployment. See the

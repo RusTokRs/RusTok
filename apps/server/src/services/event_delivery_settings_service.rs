@@ -109,7 +109,7 @@ impl EventDeliverySettingsService {
         db: &impl ConnectionTrait,
     ) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
         match Entity::find_by_id(SINGLETON_ID).one(db).await? {
-            Some(row) => parse_profile(&row.profile),
+            Some(row) => parse_persisted_profile(&row.profile),
             None => Ok(ctx.settings().events.delivery_profile),
         }
     }
@@ -310,7 +310,12 @@ async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result
     Ok(())
 }
 
-fn parse_profile(value: &str) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
+fn parse_persisted_profile(
+    value: &str,
+) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
+    if value == EventDeliveryProfile::OutboxIggy.as_str() {
+        return Ok(EventDeliveryProfile::OutboxIggy);
+    }
     EventDeliveryProfile::parse(value)
         .ok_or_else(|| EventDeliverySettingsError::InvalidProfile(value.to_string()))
 }
@@ -369,6 +374,15 @@ mod tests {
         assert_eq!(current.created_at, first.created_at);
         assert_eq!(current.updated_by, Some(final_actor));
         assert_eq!(current.profile, EventDeliveryProfile::Outbox.as_str());
+    }
+
+    #[test]
+    fn legacy_profile_is_only_recognized_from_persisted_state() {
+        assert_eq!(
+            parse_persisted_profile("outbox_iggy").unwrap(),
+            EventDeliveryProfile::OutboxIggy,
+        );
+        assert_eq!(EventDeliveryProfile::parse("outbox_iggy"), None);
     }
 
     #[test]

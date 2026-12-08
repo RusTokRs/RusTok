@@ -828,43 +828,10 @@ async fn check_tenant_invalidation_listener(
 }
 
 async fn check_event_transport(ctx: &ServerRuntimeContext) -> std::result::Result<(), String> {
-    use rustok_core::events::EventTransport;
-    use std::sync::Arc;
-
-    if let Some(runtime) =
-        ctx.shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
-    {
-        if runtime.relay_fallback_active {
-            return Err(
-                "event relay target is degraded: fallback-to-memory mode is active".to_string(),
-            );
-        }
-        if runtime.delivery_profile == EventDeliveryProfile::Iggy {
-            use crate::services::iggy_module_delivery_worker::IggyJournalPublisherConfig;
-
-            let publisher = ctx
-                .shared_get::<IggyJournalPublisherConfig>()
-                .ok_or_else(|| "Iggy journal is not initialized".to_string())?;
-            let [publication] = publisher.replication.publication.names() else {
-                return Err("Iggy journal publication is invalid".to_string());
-            };
-            let bound = publisher
-                .transport
-                .verify_publisher_route(publication, &publisher.broker)
-                .await
-                .map_err(|error| {
-                    tracing::debug!(%error, "Iggy journal readiness check failed");
-                    "Iggy journal or broker route is unavailable".to_string()
-                })?;
-            return bound
-                .then_some(())
-                .ok_or_else(|| "Iggy journal has no admitted broker".to_string());
-        }
-    }
-
-    ctx.shared_get::<Arc<dyn EventTransport>>()
-        .map(|_| ())
-        .ok_or_else(|| "event transport not initialized in shared_store".to_string())
+    let runtime = ctx
+        .shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
+        .ok_or_else(|| "Events runtime is not initialized".to_string())?;
+    runtime.check_transport_readiness(ctx).await
 }
 
 // Lag is derived from signed database/time values, whereas configured
@@ -1850,6 +1817,18 @@ mod tests {
                 .iter()
                 .any(|check| check.name == "worker_host_mode"),
             "surface hosts must retain the general-worker ownership marker"
+        );
+    }
+
+    #[tokio::test]
+    async fn early_transactional_writer_does_not_make_events_ready() {
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        crate::services::event_bus::shared_event_transport(&ctx);
+
+        assert_eq!(
+            super::check_event_transport(&ctx).await,
+            Err("Events runtime is not initialized".to_string())
         );
     }
 

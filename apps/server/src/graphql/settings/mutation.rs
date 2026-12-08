@@ -47,7 +47,7 @@ fn map_event_delivery_settings_error(
     match error {
         EventDeliverySettingsError::InvalidProfile(_) => {
             <FieldError as GraphQLError>::bad_user_input(
-                "Event delivery profile must be one of: outbox, outbox_iggy, iggy",
+                "Event delivery profile must be one of: outbox, iggy",
             )
         }
         EventDeliverySettingsError::IggyNotConfigured(_) => {

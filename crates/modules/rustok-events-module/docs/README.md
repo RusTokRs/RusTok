@@ -29,9 +29,9 @@ during cutover.
 Events owns the global delivery profile selector in both admin clients. The
 selector offers **Outbox** and **Iggy**. Selecting Iggy embeds the connector's
 settings panel for a bundled or external connection. Saving Iggy requires
-connector readiness and an initialized PostgreSQL journal. The save endpoint accepts
-those two profiles. The transitional `outbox_iggy` value remains readable for
-installations draining the old route. The
+connector readiness and an initialized PostgreSQL journal. Deployment settings
+and the save endpoint accept only those two profiles. A previously saved
+`outbox_iggy` value remains readable while operators drain the old route. The
 [event flow contract](../../../../docs/architecture/event-flow-contract.md)
 records the delivery routes and cutover status.
 

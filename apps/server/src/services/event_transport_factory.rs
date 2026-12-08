@@ -80,6 +80,38 @@ impl EventRuntime {
     ) -> Option<rustok_events_module::OutboxQueueObserver> {
         rustok_events_module::OutboxQueueObserver::for_transport(db, self.transport.as_ref())
     }
+
+    pub(crate) async fn check_transport_readiness(
+        &self,
+        ctx: &ServerRuntimeContext,
+    ) -> std::result::Result<(), String> {
+        if self.relay_fallback_active {
+            return Err(
+                "event relay target is degraded: fallback-to-memory mode is active".to_string(),
+            );
+        }
+        if self.delivery_profile != EventDeliveryProfile::Iggy {
+            return Ok(());
+        }
+
+        let publisher = ctx
+            .shared_get::<IggyJournalPublisherConfig>()
+            .ok_or_else(|| "Iggy journal is not initialized".to_string())?;
+        let [publication] = publisher.replication.publication.names() else {
+            return Err("Iggy journal publication is invalid".to_string());
+        };
+        let bound = publisher
+            .transport
+            .verify_publisher_route(publication, &publisher.broker)
+            .await
+            .map_err(|error| {
+                tracing::debug!(%error, "Iggy journal readiness check failed");
+                "Iggy journal or broker route is unavailable".to_string()
+            })?;
+        bound
+            .then_some(())
+            .ok_or_else(|| "Iggy journal has no admitted broker".to_string())
+    }
 }
 
 #[derive(Clone)]

@@ -1,7 +1,7 @@
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use sea_orm::{DatabaseConnection, DbErr};
 
-pub use rustok_outbox_storage::OutboxQueueSnapshot;
+pub use rustok_outbox_storage::{OutboxQueueCounts, OutboxQueueSnapshot};
 
 /// Read side for the durable Outbox queue, exposed by Events only when
 /// Outbox is the admitted publisher. Streaming journal diagnostics have
@@ -17,6 +17,10 @@ impl OutboxQueueObserver {
 
     pub async fn snapshot(&self) -> Result<OutboxQueueSnapshot, DbErr> {
         rustok_outbox_storage::outbox_queue_snapshot(&self.db).await
+    }
+
+    pub async fn counts(&self) -> Result<OutboxQueueCounts, DbErr> {
+        rustok_outbox_storage::outbox_queue_counts(&self.db).await
     }
 
     pub async fn oldest_pending_at(&self) -> Result<Option<sea_orm::prelude::DateTimeUtc>, DbErr> {

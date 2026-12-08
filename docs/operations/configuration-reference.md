@@ -132,7 +132,7 @@ selector. See [FBA scope](../backend/module-backend-architecture.md#fba-contract
 
 | Key | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `settings.rustok.events.delivery_profile` | `EVENT_DELIVERY_PROFILE` | `outbox` | Delivery mechanism: `outbox` (local relay), `outbox_iggy` (distributed stream). |
+| `settings.rustok.events.delivery_profile` | `RUSTOK_EVENT_DELIVERY_PROFILE` | `outbox` | Select `outbox` (database queue and relay) or `iggy` (PostgreSQL journal and Iggy delivery). |
 | `settings.rustok.events.relay_interval_ms` | `OUTBOX_RELAY_INTERVAL_MS` | `1000` | Polling interval in ms for the transactional outbox relay worker. |
 | `settings.rustok.events.channel_capacity` | `EVENT_CHANNEL_CAPACITY` | `128` | In-memory broadcast buffer capacity for domain event subscribers and the hard event-forwarder admission bound. |
 | `settings.rustok.events.backpressure.enabled` | — | `false` | Enables configurable warning/critical thresholds; a hard admission bound at `channel_capacity` is always enforced. |

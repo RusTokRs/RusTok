@@ -14,7 +14,7 @@ pub use module::EventsModule;
 #[cfg(feature = "database-publisher")]
 mod observation;
 #[cfg(feature = "database-publisher")]
-pub use observation::{OutboxQueueObserver, OutboxQueueSnapshot};
+pub use observation::{OutboxQueueCounts, OutboxQueueObserver, OutboxQueueSnapshot};
 
 #[cfg(feature = "database-publisher")]
 mod publisher;

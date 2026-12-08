@@ -18,10 +18,11 @@ the transaction connection. The database-backed entry points use the admitted
 journal when bound and surface incomplete admission.
 
 `OutboxQueueObserver::for_transport` exposes the durable queue read side only
-for an admitted Outbox publisher, including an Outbox relay to Iggy. The
-standalone journal and in-memory transports do not expose this observer.
-The full observation uses one database statement; readiness can read only
-the oldest pending timestamp.
+for an admitted Outbox publisher. This also covers a previously saved
+Outbox-to-Iggy route during a controlled drain. The standalone Iggy journal
+and in-memory transports do not expose this observer. A scrape reads the
+full snapshot, the admin status reads only pending and failed counts, and
+readiness reads only the oldest pending timestamp.
 
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.

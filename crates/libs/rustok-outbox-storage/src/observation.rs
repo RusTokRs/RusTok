@@ -16,7 +16,14 @@ pub struct OutboxQueueSnapshot {
     pub oldest_pending_at: Option<DateTime<Utc>>,
 }
 
-fn queue_snapshot_query() -> Select<Entity> {
+/// Outstanding Outbox counts, excluding delivered and archived rows.
+#[derive(Debug, PartialEq, Eq, FromQueryResult)]
+pub struct OutboxQueueCounts {
+    pub pending_count: i64,
+    pub failed_count: i64,
+}
+
+fn queue_counts_query() -> Select<Entity> {
     Entity::find()
         .select_only()
         .expr_as(
@@ -33,6 +40,10 @@ fn queue_snapshot_query() -> Select<Entity> {
             )),
             "failed_count",
         )
+}
+
+fn queue_snapshot_query() -> Select<Entity> {
+    queue_counts_query()
         .expr_as(
             Func::coalesce([
                 Func::sum(Expr::col(Column::RetryCount)).into(),
@@ -57,6 +68,15 @@ pub async fn outbox_queue_snapshot(
         .one(db)
         .await?
         .ok_or_else(|| DbErr::Custom("outbox queue snapshot did not return a row".into()))
+}
+
+pub async fn outbox_queue_counts(db: &impl ConnectionTrait) -> Result<OutboxQueueCounts, DbErr> {
+    queue_counts_query()
+        .filter(Column::Status.is_in([SysEventStatus::Pending, SysEventStatus::Failed]))
+        .into_model::<OutboxQueueCounts>()
+        .one(db)
+        .await?
+        .ok_or_else(|| DbErr::Custom("outbox queue counts did not return a row".into()))
 }
 
 /// Readiness needs the oldest pending timestamp only, not a scan of all queue counters.
@@ -94,6 +114,13 @@ mod tests {
                 retries_total: 0,
                 oldest_pending_at: None,
             }
+        );
+        assert_eq!(
+            outbox_queue_counts(&db).await.unwrap(),
+            OutboxQueueCounts {
+                pending_count: 0,
+                failed_count: 0
+            },
         );
         assert_eq!(oldest_pending_event_at(&db).await.unwrap(), None);
 
@@ -136,6 +163,13 @@ mod tests {
                 retries_total: 10,
                 oldest_pending_at: Some(earlier_pending),
             }
+        );
+        assert_eq!(
+            outbox_queue_counts(&db).await.unwrap(),
+            OutboxQueueCounts {
+                pending_count: 2,
+                failed_count: 1
+            },
         );
         assert_eq!(
             oldest_pending_event_at(&db).await.unwrap(),

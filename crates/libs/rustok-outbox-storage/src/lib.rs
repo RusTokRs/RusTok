@@ -15,7 +15,10 @@ pub mod transport;
 pub use consumers::OutboxConsumer;
 pub use entity::{Entity as SysEvents, Model as SysEvent};
 pub use migration::SysEventsMigration;
-pub use observation::{OutboxQueueSnapshot, oldest_pending_event_at, outbox_queue_snapshot};
+pub use observation::{
+    OutboxQueueCounts, OutboxQueueSnapshot, oldest_pending_event_at, outbox_queue_counts,
+    outbox_queue_snapshot,
+};
 pub use rustok_core::events::TransactionalEventBus;
 pub use transactional::OutboxEventWriter;
 pub use transport::{ContractEventWriteOnceError, OutboxTransport};
