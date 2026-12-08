@@ -24,6 +24,10 @@
 - Own stable localized topic routes and locale-aware category route identity with immutable historical slug reservations while keeping route resolution separate from visibility authorization.
 - Expose visibility-safe category route resolution through additive GraphQL and native storefront transports without mounting a public category URL.
 - Own forum GraphQL and REST transport adapters alongside the domain services.
+- Authorize Search and suggestion candidates with the exact resource `Read`
+  permission before current publication, category/topic audience and channel
+  checks. Denied kinds are omitted from the authorized candidate set; no
+  authenticated principal is downgraded to anonymous authority.
 - Publish moderation, mention and Search invalidations in the owner transaction through the Events publisher selected by the host.
 - Keep REST category/topic/reply/user/widget handlers on narrow `ForumHttpRuntime` state; the manifest-declared Axum router builds it from `HostRuntimeContext` and a typed transactional event bus.
 - Publish the forum widget contract-freeze catalog/validation surfaces (`ForumWidgetContractService`, `/api/forum/widgets/catalog`, `/api/forum/widgets/validate`, `forumWidgetCatalog`).

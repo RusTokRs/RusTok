@@ -1,7 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rustok_api::PortContext;
-use rustok_core::SecurityContext;
+use rustok_api::{Action, PortContext, Resource};
+use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -33,9 +33,10 @@ pub struct ForumSearchResultCandidate {
     pub kind: ForumSearchResultCandidateKind,
 }
 
-/// Exact Forum owner for topic/reply Search result eligibility.
+/// Exact Forum owner for category/topic/reply Search result eligibility.
 ///
-/// Reply candidates are revalidated as currently approved and inherit the exact
+/// Candidates must satisfy the same resource Read permission as selected owner reads
+/// before any content or audience lookup. Reply candidates are revalidated as currently approved and inherit the exact
 /// storefront visibility decision of their parent topic. Missing, stale, closed,
 /// route-channel-denied, category-denied, and richer-audience-denied candidates
 /// are omitted without exposing which owner predicate rejected them.
@@ -96,6 +97,7 @@ impl ForumSearchResultEligibilityService {
         channel_slug: Option<&str>,
         candidates: &[ForumSearchResultCandidate],
     ) -> ForumResult<Vec<ForumSearchResultCandidate>> {
+        validate_candidates(tenant_id, candidates)?;
         if !self.public_discovery_allowed(tenant_id).await? {
             return Ok(Vec::new());
         }
@@ -116,6 +118,13 @@ impl ForumSearchResultEligibilityService {
         context: PortContext,
         candidates: &[ForumSearchResultCandidate],
     ) -> ForumResult<Vec<ForumSearchResultCandidate>> {
+        validate_candidates(tenant_id, candidates)?;
+        if Uuid::parse_str(&context.tenant_id).ok() != Some(tenant_id) {
+            return Err(ForumError::Validation(
+                "Forum Search result eligibility context tenant does not match the request"
+                    .to_string(),
+            ));
+        }
         let channel_slug = context.channel.clone();
         let category_viewer =
             ForumCategoryAudienceViewer::authenticated(security.clone(), context.clone())?;
@@ -138,7 +147,13 @@ impl ForumSearchResultEligibilityService {
         channel_slug: Option<&str>,
         candidates: &[ForumSearchResultCandidate],
     ) -> ForumResult<Vec<ForumSearchResultCandidate>> {
-        validate_candidates(tenant_id, candidates)?;
+        // Audience predicates alone do not grant the resource-level read authority.
+        // Exclude denied kinds before querying their rows or external audience facts.
+        let candidates = candidates
+            .iter()
+            .copied()
+            .filter(|candidate| candidate_read_allowed(viewer.security(), candidate.kind))
+            .collect::<Vec<_>>();
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
@@ -190,6 +205,7 @@ impl ForumSearchResultEligibilityService {
                 ForumSearchResultCandidateKind::Category => Some(candidate.document_id),
                 _ => None,
             })
+            .collect::<BTreeSet<_>>()
         {
             if self
                 .category_visibility
@@ -202,7 +218,7 @@ impl ForumSearchResultEligibilityService {
 
         let mut allowed = Vec::new();
         let mut seen = HashSet::new();
-        for candidate in candidates {
+        for candidate in &candidates {
             let is_allowed = match candidate.kind {
                 ForumSearchResultCandidateKind::Category => {
                     visible_categories.contains(&candidate.document_id)
@@ -244,6 +260,18 @@ impl ForumSearchResultEligibilityService {
     }
 }
 
+fn candidate_read_allowed(
+    security: &SecurityContext,
+    kind: ForumSearchResultCandidateKind,
+) -> bool {
+    let resource = match kind {
+        ForumSearchResultCandidateKind::Category => Resource::ForumCategories,
+        ForumSearchResultCandidateKind::Topic => Resource::ForumTopics,
+        ForumSearchResultCandidateKind::Reply => Resource::ForumReplies,
+    };
+    security.get_scope(resource, Action::Read) != PermissionScope::None
+}
+
 fn validate_candidates(
     tenant_id: Uuid,
     candidates: &[ForumSearchResultCandidate],
@@ -267,4 +295,101 @@ fn validate_candidates(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rustok_api::{Permission, PortActor};
+    use sea_orm::Database;
+
+    use super::*;
+
+    #[test]
+    fn search_read_permission_is_exact_for_each_candidate_kind() {
+        let cases = [
+            (
+                ForumSearchResultCandidateKind::Category,
+                Permission::FORUM_CATEGORIES_READ,
+            ),
+            (
+                ForumSearchResultCandidateKind::Topic,
+                Permission::FORUM_TOPICS_READ,
+            ),
+            (
+                ForumSearchResultCandidateKind::Reply,
+                Permission::FORUM_REPLIES_READ,
+            ),
+        ];
+        for (kind, permission) in &cases {
+            let security =
+                SecurityContext::from_permission_snapshot(Some(Uuid::new_v4()), &[*permission]);
+            for (candidate_kind, _) in &cases {
+                assert_eq!(
+                    candidate_read_allowed(&security, *candidate_kind),
+                    kind == candidate_kind,
+                    "candidate kind must not inherit another resource's read permission"
+                );
+            }
+        }
+        let public = SecurityContext::public_read();
+        for (kind, _) in cases {
+            assert!(candidate_read_allowed(&public, kind));
+        }
+    }
+
+    #[tokio::test]
+    async fn denied_search_kinds_are_excluded_before_database_access() {
+        // No Forum schema or audience provider: a denied candidate must never
+        // reach a table or require an external capability.
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let service = ForumSearchResultEligibilityService::new(db);
+        let tenant_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        let security = SecurityContext::from_permission_snapshot(
+            Some(user_id),
+            &[Permission::FORUM_TOPICS_CREATE],
+        );
+        let context = PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(user_id.to_string()),
+            "en",
+            "forum-search-no-read-test",
+        );
+        let candidates = [
+            ForumSearchResultCandidateKind::Category,
+            ForumSearchResultCandidateKind::Topic,
+            ForumSearchResultCandidateKind::Reply,
+        ]
+        .map(|kind| ForumSearchResultCandidate {
+            document_id: Uuid::new_v4(),
+            kind,
+        });
+
+        let allowed = service
+            .filter_authenticated_storefront_visible(tenant_id, security, context, &candidates)
+            .await
+            .expect("denied candidates must not access the database");
+        assert!(allowed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mismatched_tenant_is_rejected_even_without_candidates() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let service = ForumSearchResultEligibilityService::new(db);
+        let user_id = Uuid::new_v4();
+        let security = SecurityContext::from_permission_snapshot(Some(user_id), &[]);
+        let context = PortContext::new(
+            Uuid::new_v4().to_string(),
+            PortActor::user(user_id.to_string()),
+            "en",
+            "forum-search-tenant-test",
+        );
+
+        assert!(matches!(
+            service
+                .filter_authenticated_storefront_visible(Uuid::new_v4(), security, context, &[])
+                .await,
+            Err(ForumError::Validation(_))
+        ));
+    }
 }

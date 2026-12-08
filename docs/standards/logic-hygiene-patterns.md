@@ -137,6 +137,20 @@ automatic diagnostic or requires evidence from the owner.
   [SQLite and PostgreSQL regression](../../crates/modules/rustok-forum/tests/logic_review_remediation_sqlite.rs).
   Regression authored, not executed.
 
+### P-FORUM-SEARCH-RESOURCE-READ-ADMISSION — Check resource authority before audience eligibility
+
+- **Category / dimensions:** authorization; admission, transport parity and bounded work.
+- **Failure:** Search candidate eligibility checked current publication and audience but not the
+  resource `Read` permission required by the corresponding Forum selected read. An authenticated
+  snapshot with narrower permissions could admit a result it could not read through the owner API.
+- **Correction:** filter by the exact category/topic/reply `Read` scope before any candidate row or
+  audience-facts lookup (`security.get_scope(resource, Action::Read) != PermissionScope::None`).
+  Preserve the caller snapshot and existing audience gates; omit denied kinds from the result set
+  before totals/facets/suggestions. Validate request bounds before filtering.
+- **Detection:** `rg -n 'candidate_read_allowed|filter_visible|enforce_scope' crates/modules/rustok-forum/src/services`.
+- **Evidence:** [Forum Search eligibility owner and regressions](../../crates/modules/rustok-forum/src/services/search_result_eligibility.rs).
+  Regression tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do

@@ -1908,6 +1908,15 @@ Forum-scoped Search result needs; Search owns querying, ranking and pagination. 
 split is enforced by the host policy registered in the generic
 `SearchAudienceRegistry`, never by Search reading Forum tables.
 
+Search candidate admission first applies the exact Forum resource `Read`
+permission (category, topic or reply) from the current caller snapshot. Denied
+kinds are excluded before database or audience facts access; the remaining
+candidates still require current publication and audience visibility. Candidate
+bounds and tenant identity are validated even when no candidates are admitted.
+Duplicate category candidates are evaluated once, preserving result order.
+Focused owner regression tests are authored; compilation and runtime checks
+remain unexecuted.
+
 > **Current state (2026-10-25).** The dedicated Forum storefront Search entrypoint
 > (`forumStorefrontSearch`), its Search-side executor and its two storefront adapters
 > were deleted in Phase 4. The milestones below are kept as delivered history; the live
