@@ -10,13 +10,12 @@ use crate::dto::TopicResponse;
 use crate::error::{ForumError, ForumResult};
 
 use super::engagement_mode::ForumSettingsProviders;
-use super::pending_visibility::can_read_non_public;
 use super::rbac::enforce_scope;
 use super::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
 use super::topic_facade::TopicService;
-use crate::state_machine::TopicStatus;
+use super::topic_visibility::ForumTopicVisibilityScope;
 
 /// Exact storefront topic read composition over the canonical topic owner and
 /// every persisted category/topic audience layer.
@@ -148,33 +147,35 @@ impl ForumTopicAudienceReadService {
             ));
         }
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
+        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
         let resolution = self
             .topic_service
             .resolve_canonical_topic(tenant_id, security.clone(), topic_id)
             .await?;
-        if !self
+        let Some(admission) = self
             .visibility
-            .is_topic_owner_visible(tenant_id, resolution.canonical_topic_id, &viewer)
+            .admit_exact_read(tenant_id, resolution.canonical_topic_id, None, &viewer)
             .await?
-        {
+        else {
             return Err(ForumError::TopicNotFound(topic_id));
-        }
+        };
 
-        let topic = self
+        let (hydrated_resolution, topic) = self
             .topic_service
-            .get_with_locale_fallback(
+            .get_with_canonical_resolution_and_locale_fallback(
                 tenant_id,
-                security.clone(),
+                security,
                 topic_id,
                 &locale,
                 fallback_locale,
             )
             .await?;
-        if matches!(
-            topic.status.as_str(),
-            status if status == TopicStatus::Pending.to_string()
-                || status == TopicStatus::Archived.to_string()
-        ) && !can_read_non_public(&security, Resource::ForumTopics, topic.author_id)
+        if hydrated_resolution != resolution
+            || !admission.matches_response(&topic)
+            || !self
+                .visibility
+                .exact_read_still_current(tenant_id, &admission, None, &viewer)
+                .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
         }
@@ -192,13 +193,18 @@ impl ForumTopicAudienceReadService {
         channel_slug: Option<&str>,
     ) -> ForumResult<Option<TopicResponse>> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
-        if !self
+        self.visibility.validate_viewer_context(tenant_id, viewer)?;
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(
+            channel_slug,
+            viewer.is_authenticated(),
+        )?;
+        let Some(source_admission) = self
             .visibility
-            .is_topic_visible(tenant_id, topic_id, channel_slug, viewer)
+            .admit_exact_read(tenant_id, topic_id, Some(&scope), viewer)
             .await?
-        {
+        else {
             return Ok(None);
-        }
+        };
 
         // The returned content may come from a canonical topic after a merge redirect.
         // The storefront audience must hold for that topic too, not only for the request id.
@@ -211,28 +217,48 @@ impl ForumTopicAudienceReadService {
             Err(ForumError::TopicNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        if resolution.canonical_topic_id != topic_id
-            && !self
+        let canonical_admission = if resolution.canonical_topic_id == topic_id {
+            None
+        } else {
+            let Some(admission) = self
                 .visibility
-                .is_topic_visible(
-                    tenant_id,
-                    resolution.canonical_topic_id,
-                    channel_slug,
-                    viewer,
-                )
+                .admit_exact_read(tenant_id, resolution.canonical_topic_id, Some(&scope), viewer)
+                .await?
+            else {
+                return Ok(None);
+            };
+            Some(admission)
+        };
+
+        let (hydrated_resolution, topic) = match self
+            .topic_service
+            .get_with_canonical_resolution_and_locale_fallback(
+                tenant_id, security, topic_id, locale, fallback_locale,
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(ForumError::TopicNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let admission = canonical_admission.as_ref().unwrap_or(&source_admission);
+        if hydrated_resolution != resolution
+            || !admission.matches_response(&topic)
+            || !self
+                .visibility
+                .exact_read_still_current(tenant_id, admission, Some(&scope), viewer)
                 .await?
         {
             return Ok(None);
         }
-
-        match self
-            .topic_service
-            .get_with_locale_fallback(tenant_id, security, topic_id, locale, fallback_locale)
-            .await
+        if canonical_admission.is_some()
+            && !self
+                .visibility
+                .exact_read_still_current(tenant_id, &source_admission, Some(&scope), viewer)
+                .await?
         {
-            Ok(topic) => Ok(Some(topic)),
-            Err(ForumError::TopicNotFound(_)) => Ok(None),
-            Err(error) => Err(error),
+            return Ok(None);
         }
+        Ok(Some(topic))
     }
 }

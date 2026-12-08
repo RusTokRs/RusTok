@@ -20,6 +20,20 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-FORUM-EXACT-TOPIC-READ-ADMISSION — Bind content to the admitted owner identity
+
+- **Category / dimensions:** authorization; identity, concurrent policy changes.
+- **Failure:** a selected read resolved merge redirects again after checking audience,
+  and a storefront could hydrate a topic closed during the external facts await.
+- **Correction:** bind the returned canonical resolution and row identity to the
+  admitted local policy, reject tombstones, and re-read local floor/channel and
+  normalized audience inputs after hydration. Do not reuse the previous decision
+  when any input changes. External facts are not a distributed snapshot.
+- **Evidence:** [selected owner read](../../crates/modules/rustok-forum/src/services/topic_audience_read.rs),
+  [admission](../../crates/modules/rustok-forum/src/services/topic_audience_visibility.rs),
+  [race regressions](../../crates/modules/rustok-forum/tests/topic_audience_exact_read_sqlite.rs).
+  Source regressions authored, unrun.
+
 ### P-FORUM-CREATE-CONTEXT-BINDING — Authenticate supplied context independently of fact selection
 
 - **Category / dimensions:** authorization; preconditions and branch completeness.

@@ -15,7 +15,8 @@ use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
-    ForumTopicAudiencePolicyService, ForumTopicAudienceReadService,
+    ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicMergeService,
+    MergeForumTopicInput, ModerationService,
     SetForumCategoryAudiencePolicyInput, SetForumTopicAudiencePolicyInput, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -629,4 +630,171 @@ async fn graphql_storefront_list_uses_guest_gate_but_keeps_authorized_viewer_rea
         authorized_route.data.into_json().unwrap()["forumStorefrontTopicRoute"]["canonical"]["topicId"],
         topic_id.to_string()
     );
+}
+
+// The owner facts capability is awaited after the persisted policy has been
+// read. Mutate the owner in that exact gap instead of relying on sleeps.
+enum ReadRace {
+    Close,
+    Revoke,
+    MergeInto(Uuid),
+}
+
+struct RacingFactsPort {
+    db: DatabaseConnection,
+    event_bus: TransactionalEventBus,
+    admin: SecurityContext,
+    topic_id: Uuid,
+    action: Mutex<Option<ReadRace>>,
+}
+
+#[async_trait]
+impl ForumAudienceFactsPort for RacingFactsPort {
+    async fn resolve_forum_audience_facts(
+        &self,
+        _context: PortContext,
+        request: ForumAudienceFactsRequest,
+    ) -> Result<ForumAudienceFacts, PortError> {
+        let action = self.action.lock().expect("race action lock").take();
+        match action {
+            Some(ReadRace::Close) => {
+                ModerationService::new(self.db.clone(), self.event_bus.clone())
+                    .close_topic(request.tenant_id, self.topic_id, self.admin.clone())
+                    .await
+                    .expect("close during admission");
+            }
+            Some(ReadRace::Revoke) => {
+                ForumTopicAudiencePolicyService::new(self.db.clone())
+                    .set(
+                        request.tenant_id,
+                        self.topic_id,
+                        self.admin.clone(),
+                        SetForumTopicAudiencePolicyInput {
+                            constraints: ForumAudienceConstraints {
+                                deny_user_ids: vec![request.user_id],
+                                ..ForumAudienceConstraints::default()
+                            },
+                        },
+                    )
+                    .await
+                    .expect("revoke during admission");
+            }
+            Some(ReadRace::MergeInto(target)) => {
+                ForumTopicMergeService::new(self.db.clone(), self.event_bus.clone())
+                    .merge_topic(
+                        request.tenant_id,
+                        target,
+                        self.admin.clone(),
+                        MergeForumTopicInput {
+                            operation_id: Uuid::new_v4(),
+                            source_topic_id: self.topic_id,
+                            reason: "Concurrent merge during exact admission".into(),
+                        },
+                    )
+                    .await
+                    .expect("merge during admission");
+                ForumTopicAudiencePolicyService::new(self.db.clone())
+                    .set(
+                        request.tenant_id,
+                        target,
+                        self.admin.clone(),
+                        SetForumTopicAudiencePolicyInput {
+                            constraints: ForumAudienceConstraints {
+                                deny_user_ids: vec![request.user_id],
+                                ..ForumAudienceConstraints::default()
+                            },
+                        },
+                    )
+                    .await
+                    .expect("narrow canonical topic after merge");
+            }
+            None => {}
+        }
+        Ok(ForumAudienceFacts {
+            tenant_id: request.tenant_id,
+            user_id: request.user_id,
+            trust_level: request.include_trust_level.then_some(8),
+            channel_memberships: Vec::new(),
+            group_memberships: Vec::new(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_change() {
+    let (db, event_bus) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let reader_id = Uuid::new_v4();
+    for user in [admin_id, reader_id] {
+        insert_user(&db, tenant_id, user).await;
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let reader = SecurityContext::new(UserRole::Customer, Some(reader_id));
+    let category = create_category(&db, tenant_id, admin.clone(), "race-category", None).await;
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let mut ids = Vec::new();
+    for slug in ["race-close", "race-revoke", "race-source", "race-target"] {
+        ids.push(topics.create(
+            tenant_id,
+            admin.clone(),
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category,
+                title: slug.replace('-', " "),
+                slug: Some(slug.into()),
+                body: rustok_api::RichTextDocument::single_paragraph("Exact read race fixture"),
+                metadata: serde_json::json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        ).await.expect("topic fixture").id);
+    }
+    ForumCategoryAudiencePolicyService::new(db.clone())
+        .set(
+            tenant_id,
+            category,
+            admin.clone(),
+            SetForumCategoryAudiencePolicyInput {
+                constraints: ForumAudienceConstraints {
+                    minimum_trust_level: Some(5),
+                    ..ForumAudienceConstraints::default()
+                },
+            },
+        )
+        .await
+        .expect("trust policy fixture");
+
+    for (topic_id, action, owner_read) in [
+        (ids[0], ReadRace::Close, false),
+        (ids[1], ReadRace::Revoke, false),
+        (ids[2], ReadRace::MergeInto(ids[3]), true),
+    ] {
+        let port = Arc::new(RacingFactsPort {
+            db: db.clone(),
+            event_bus: event_bus.clone(),
+            admin: admin.clone(),
+            topic_id,
+            action: Mutex::new(Some(action)),
+        });
+        let service = ForumTopicAudienceReadService::with_audience_facts(
+            db.clone(), event_bus.clone(), port.clone(),
+        ).with_settings_providers(default_public_settings());
+        let context = read_context(tenant_id, reader_id, None, "exact-read-race")
+            .with_deadline(Duration::from_secs(30));
+        if owner_read {
+            assert!(matches!(
+                service.get_authenticated_owner_visible_with_audience_context(
+                    tenant_id, reader.clone(), context, topic_id, Some("en"),
+                ).await,
+                Err(ForumError::TopicNotFound(id)) if id == topic_id
+            ));
+        } else {
+            assert!(service.get_authenticated_storefront_visible_with_audience_context(
+                tenant_id, reader.clone(), context, topic_id, Some("en"),
+            ).await.expect("changed admission must be absent").is_none());
+        }
+        assert!(port.action.lock().unwrap().is_none(), "race must actually execute");
+    }
 }

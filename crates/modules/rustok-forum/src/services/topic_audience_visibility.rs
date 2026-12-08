@@ -11,7 +11,7 @@ use crate::error::{ForumError, ForumResult};
 use crate::services::engagement_mode::ForumSettingsProviders;
 use crate::services::pending_visibility::can_read_non_public;
 use crate::services::topic_audience::{
-    ForumTopicModel, find_topic, load_policy_for_topic_with_port,
+    ForumTopicAudiencePolicy, ForumTopicModel, find_topic, load_policy_for_topic_with_port,
 };
 use crate::services::topic_visibility::{ForumTopicVisibilityScope, ForumTopicVisibilityService};
 use crate::state_machine::TopicStatus;
@@ -91,6 +91,27 @@ impl ForumTopicAudienceViewer {
 
     pub fn is_authenticated(&self) -> bool {
         !self.security.is_public_read()
+    }
+}
+
+/// Persisted admission inputs for a selected read. Do not retain external facts
+/// or treat this value as a reusable grant.
+#[derive(PartialEq)]
+pub(super) struct TopicReadAdmission {
+    topic_id: Uuid,
+    category_id: Uuid,
+    author_id: Option<Uuid>,
+    status: TopicStatus,
+    policy: ForumTopicAudiencePolicy,
+}
+
+impl TopicReadAdmission {
+    pub(super) fn matches_response(&self, topic: &crate::dto::TopicResponse) -> bool {
+        !topic.is_deleted
+            && topic.id == self.topic_id
+            && topic.category_id == self.category_id
+            && topic.author_id == self.author_id
+            && topic.status == self.status.to_string()
     }
 }
 
@@ -195,6 +216,108 @@ impl ForumTopicAudienceVisibilityService {
         self.policy_allows(tenant_id, topic_id, viewer).await
     }
 
+    /// Capture the exact persisted inputs used by the selected read, then
+    /// evaluate richer audience facts once. The caller must revalidate these
+    /// inputs after hydration before releasing any content.
+    pub(super) async fn admit_exact_read(
+        &self,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        scope: Option<&ForumTopicVisibilityScope>,
+        viewer: &ForumTopicAudienceViewer,
+    ) -> ForumResult<Option<TopicReadAdmission>> {
+        let Some(admission) = self
+            .exact_read_snapshot(tenant_id, topic_id, scope, viewer)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !self
+            .policy_allows_loaded(tenant_id, &admission.policy, viewer)
+            .await?
+        {
+            return Ok(None);
+        }
+        Ok(Some(admission))
+    }
+
+    /// Re-read local policy and identity without issuing a second external
+    /// facts request. A changed input is a denial, not a grant for the new state.
+    pub(super) async fn exact_read_still_current(
+        &self,
+        tenant_id: Uuid,
+        admission: &TopicReadAdmission,
+        scope: Option<&ForumTopicVisibilityScope>,
+        viewer: &ForumTopicAudienceViewer,
+    ) -> ForumResult<bool> {
+        Ok(self
+            .exact_read_snapshot(tenant_id, admission.topic_id, scope, viewer)
+            .await?
+            .as_ref()
+            == Some(admission))
+    }
+
+    async fn exact_read_snapshot(
+        &self,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        scope: Option<&ForumTopicVisibilityScope>,
+        viewer: &ForumTopicAudienceViewer,
+    ) -> ForumResult<Option<TopicReadAdmission>> {
+        self.validate_viewer_context(tenant_id, viewer)?;
+        // Read identity before the floor/channel check so a later move cannot
+        // pair a new category policy with the previous category's admission.
+        let topic = match find_topic(&self.db, tenant_id, topic_id).await {
+            Ok(topic) => topic,
+            Err(ForumError::TopicNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if super::topic::TopicService::is_topic_deleted(&self.db, tenant_id, topic_id)
+            .await?
+            != Some(false)
+        {
+            return Ok(None);
+        }
+        let visibility = ForumTopicVisibilityService::new(self.db.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone());
+        let visible = if let Some(scope) = scope {
+            if topic.status != TopicStatus::Open
+                || (!viewer.is_authenticated()
+                    && !self.settings.anonymous_reading_allowed(tenant_id).await?)
+            {
+                return Ok(None);
+            }
+            visibility.is_topic_visible(tenant_id, topic_id, scope).await?
+        } else {
+            if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+                && !can_read_non_public(viewer.security(), Resource::ForumTopics, topic.author_id)
+            {
+                return Ok(None);
+            }
+            visibility
+                .is_topic_category_visible_to_viewer(tenant_id, topic_id, viewer.is_authenticated())
+                .await?
+        };
+        if !visible {
+            return Ok(None);
+        }
+        let policy = load_policy_for_topic_with_port(
+            self.taxonomy_port.as_ref(),
+            &self.db,
+            (&self.db).into(),
+            tenant_id,
+            &topic,
+        )
+        .await?;
+        Ok(Some(TopicReadAdmission {
+            topic_id,
+            category_id: topic.category_id,
+            author_id: topic.author_id,
+            status: topic.status,
+            policy,
+        }))
+    }
+
     /// Write-side owner audience evaluated through the caller's transaction.
     /// Category/tree and topic policy writers take the same category-tree
     /// advisory scope before changing their policies; callers MUST hold that
@@ -283,6 +406,15 @@ impl ForumTopicAudienceVisibilityService {
         )
         .await?;
 
+        self.policy_allows_loaded(tenant_id, &policy, viewer).await
+    }
+
+    async fn policy_allows_loaded(
+        &self,
+        tenant_id: Uuid,
+        policy: &ForumTopicAudiencePolicy,
+        viewer: &ForumTopicAudienceViewer,
+    ) -> ForumResult<bool> {
         for layer in &policy.inherited_category_layers {
             if !self
                 .constraints_allow(tenant_id, &layer.constraints, viewer)

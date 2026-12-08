@@ -516,6 +516,10 @@ wrappers. Each one has an owner decision or a follow-up task in
   moderation scope `All`, on every owner read and list. Authorized owner replies retain their localized body;
   other readers receive not-found or an omitted row, never a successful empty-body placeholder. A selected
   audience read rejects a hydrated reply whose parent, author or status changed after admission.
+  Selected topic reads likewise bind the hydrated canonical resolution, category, author and status
+  to the admitted identity, and reject changed local audience inputs, deleted rows or lost
+  floor/channel admission before returning content. The local recheck does not fetch external
+  trust/membership facts a second time and is not a distributed authorization snapshot.
   Storefront reads and storefront search return only `Open` topics
   and `Approved` replies, so held content is excluded there. Moderators approve a pending topic with the reopen
   transition (`Pending` to `Open`, requires `ForumTopics:Moderate`) and reject it with the archive transition
