@@ -14,7 +14,11 @@ This document describes the behavior of health endpoints in `apps/server/src/con
 - `GET /health/live` — liveness probe.
 - `GET /health/ready` — readiness probe with aggregated status of dependencies and modules.
 - `GET /health/runtime` — operator-facing snapshot runtime guardrails.
-- `GET /health/modules` — health only for registered modules.
+- `GET /health/modules` — health only for registered modules. Probes run
+  concurrently, up to 32 at a time, with a two-second per-module timeout and
+  one five-second request budget. Timed-out or skipped probes report
+  `degraded`, not `healthy`; other results are retained. The response remains
+  HTTP 200 after authorization and lists modules by slug.
 
 ## Authentication
 

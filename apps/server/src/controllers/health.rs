@@ -9,7 +9,7 @@ use axum::routing::get;
 use chrono::Utc;
 use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream};
 use rustok_api::{HostAuthority, HostAuthorityContext};
-use rustok_core::{HealthStatus, ModuleRegistry};
+use rustok_core::{HealthStatus, ModuleRegistry, RusToKModule};
 use rustok_outbox::entity::{Column as SysEventsColumn, Entity as SysEventsEntity, SysEventStatus};
 use rustok_web::json_response;
 use sea_orm::{
@@ -664,12 +664,33 @@ pub async fn modules(
     _authority: HostAuthorityContext,
 ) -> Result<Response> {
     tracing::debug!("health::modules entry");
-    let mut modules_health = Vec::new();
+    let deadline = tokio::time::Instant::now() + READINESS_TIMEOUT;
+    Ok(json_response(
+        collect_module_health(&registry, deadline).await,
+    ))
+}
+
+async fn collect_module_health(
+    registry: &ModuleRegistry,
+    deadline: tokio::time::Instant,
+) -> ModulesHealthResponse {
+    let modules: Vec<Arc<dyn RusToKModule>> = registry.modules().cloned().collect();
+    let mut modules = modules.into_iter();
+    let mut modules_health = Vec::with_capacity(modules.len());
     let mut any_unhealthy = false;
     let mut any_degraded = false;
 
-    for module in registry.modules() {
-        let health = module.health().await;
+    // A module's I/O must not hide the rest of the operator dashboard. Give
+    // each probe a bounded slot and never start queued work after the deadline.
+    let mut probes = stream::FuturesUnordered::new();
+    for module in modules.by_ref().take(READINESS_CONCURRENCY) {
+        probes.push(probe_module_health(module, deadline));
+    }
+
+    while let Some((module, health)) = probes.next().await {
+        if let Some(next) = modules.next() {
+            probes.push(probe_module_health(next, deadline));
+        }
         let status_str = match health {
             HealthStatus::Healthy => "healthy",
             HealthStatus::Degraded => {
@@ -689,12 +710,26 @@ pub async fn modules(
         });
     }
 
-    let status = resolve_modules_health_status(any_unhealthy, any_degraded);
-
-    Ok(json_response(ModulesHealthResponse {
-        status,
+    modules_health.sort_unstable_by(|left, right| left.slug.cmp(&right.slug));
+    ModulesHealthResponse {
+        status: resolve_modules_health_status(any_unhealthy, any_degraded),
         modules: modules_health,
-    }))
+    }
+}
+
+async fn probe_module_health(
+    module: Arc<dyn RusToKModule>,
+    deadline: tokio::time::Instant,
+) -> (Arc<dyn RusToKModule>, HealthStatus) {
+    let now = tokio::time::Instant::now();
+    let health = if now >= deadline {
+        HealthStatus::Degraded
+    } else {
+        tokio::time::timeout_at(deadline.min(now + HEALTH_CHECK_TIMEOUT), module.health())
+            .await
+            .unwrap_or(HealthStatus::Degraded)
+    };
+    (module, health)
 }
 
 fn resolve_modules_health_status(any_unhealthy: bool, any_degraded: bool) -> &'static str {
@@ -2900,6 +2935,95 @@ mod tests {
             super::cache_recovery_readiness_reason(3),
             "cache recovery is incomplete (3 generations pending)"
         );
+    }
+
+    struct DiagnosticModule {
+        slug: &'static str,
+        status: Option<HealthStatus>,
+        calls: Arc<AtomicU64>,
+    }
+
+    impl rustok_core::MigrationSource for DiagnosticModule {
+        fn migrations(&self) -> Vec<Box<dyn rustok_core::MigrationTrait>> {
+            Vec::new()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_core::RusToKModule for DiagnosticModule {
+        fn slug(&self) -> &'static str {
+            self.slug
+        }
+
+        fn name(&self) -> &'static str {
+            self.slug
+        }
+
+        fn description(&self) -> &'static str {
+            "Module health diagnostic fixture"
+        }
+
+        fn version(&self) -> &'static str {
+            "1.0.0"
+        }
+
+        async fn health(&self) -> HealthStatus {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            match self.status {
+                Some(status) => status,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_module_does_not_hide_other_diagnostics() {
+        let fast_calls = Arc::new(AtomicU64::new(0));
+        let registry = ModuleRegistry::new()
+            .register(DiagnosticModule {
+                slug: "stalled",
+                status: None,
+                calls: Arc::new(AtomicU64::new(0)),
+            })
+            .register(DiagnosticModule {
+                slug: "fast",
+                status: Some(HealthStatus::Unhealthy),
+                calls: Arc::clone(&fast_calls),
+            });
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+        let collection = collect_module_health(&registry, deadline);
+        tokio::pin!(collection);
+
+        // The slow probe is still pending, but the fast probe has already run.
+        assert!(futures_util::poll!(&mut collection).is_pending());
+        assert_eq!(fast_calls.load(Ordering::Relaxed), 1);
+
+        let result = tokio::time::timeout(Duration::from_secs(2), collection)
+            .await
+            .expect("stalled probe is bounded");
+        assert_eq!(result.status, "unhealthy");
+        let statuses: Vec<_> = result
+            .modules
+            .iter()
+            .map(|module| (module.slug.as_str(), module.status.as_str()))
+            .collect();
+        assert_eq!(statuses, [("fast", "unhealthy"), ("stalled", "degraded")]);
+    }
+
+    #[tokio::test]
+    async fn expired_module_diagnostic_budget_skips_health_io() {
+        let calls = Arc::new(AtomicU64::new(0));
+        let registry = ModuleRegistry::new().register(DiagnosticModule {
+            slug: "queued",
+            status: Some(HealthStatus::Healthy),
+            calls: Arc::clone(&calls),
+        });
+
+        let result = collect_module_health(&registry, tokio::time::Instant::now()).await;
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(result.status, "degraded");
+        assert_eq!(result.modules.len(), 1);
+        assert_eq!(result.modules[0].status, "degraded");
     }
 
     #[test]
