@@ -206,7 +206,7 @@ impl TranslationMemoryService {
         input: MemoryLookupInput,
     ) -> TranslationResult<Vec<MemorySuggestion>> {
         let tenant_id = authorize(&context, &[Action::Read], PortCallPolicy::read())?;
-        self.lookup_for_authorized_tenant(tenant_id, input).await
+        self.lookup_for_authorized_tenant(tenant_id, input, false).await
     }
 
     pub(crate) async fn lookup_for_machine(
@@ -214,13 +214,14 @@ impl TranslationMemoryService {
         tenant_id: Uuid,
         input: MemoryLookupInput,
     ) -> TranslationResult<Vec<MemorySuggestion>> {
-        self.lookup_for_authorized_tenant(tenant_id, input).await
+        self.lookup_for_authorized_tenant(tenant_id, input, true).await
     }
 
     async fn lookup_for_authorized_tenant(
         &self,
         tenant_id: Uuid,
         input: MemoryLookupInput,
+        machine: bool,
     ) -> TranslationResult<Vec<MemorySuggestion>> {
         validate_lookup(&input)?;
         let normalized_source = normalize_segment(&input.source_text);
@@ -229,16 +230,55 @@ impl TranslationMemoryService {
             input.identity.resource_kind.as_str(),
             input.field_key.as_str(),
         )?;
-        let models = memory_entry::Entity::find()
+        let source_key = hash_manifest(&normalized_source)?;
+        let mut query = memory_entry::Entity::find()
             .filter(memory_entry::Column::TenantId.eq(tenant_id))
             .filter(memory_entry::Column::SourceLocale.eq(input.source_locale.as_str()))
             .filter(memory_entry::Column::TargetLocale.eq(input.target_locale.as_str()))
             .filter(memory_entry::Column::TombstonedAt.is_null())
-            .order_by_desc(memory_entry::Column::CreatedAt)
+            .filter(memory_entry::Column::DataClassification.is_in(["public", "tenant_private"]));
+        // A machine replay requires the exact same field binding. Filter before
+        // applying the candidate limit so other fields cannot crowd it out.
+        if machine {
+            query = query.filter(memory_entry::Column::FieldKey.eq(input.field_key.as_str()));
+        }
+
+        // Exact matches outrank every fuzzy match. Use the indexed source key
+        // independently of the bounded recent fuzzy window, and preserve the
+        // final context/identity tie-breakers before limiting exact candidates.
+        let mut models = query
+            .clone()
+            .filter(memory_entry::Column::SourceKey.eq(source_key.as_str()))
+            .filter(memory_entry::Column::ContextFingerprint.eq(requested_context.as_str()))
             .order_by_asc(memory_entry::Column::Id)
-            .limit(MAX_CANDIDATES)
+            .limit(u64::from(input.limit))
             .all(&self.database)
             .await?;
+        if models.len() < usize::from(input.limit) {
+            models.extend(
+                query
+                    .clone()
+                    .filter(memory_entry::Column::SourceKey.eq(source_key.as_str()))
+                    .filter(memory_entry::Column::ContextFingerprint.ne(requested_context.as_str()))
+                    .order_by_asc(memory_entry::Column::Id)
+                    .limit(u64::from(input.limit) - models.len() as u64)
+                    .all(&self.database)
+                    .await?,
+            );
+        }
+        if models.len() < usize::from(input.limit)
+            && input.minimum_similarity_basis_points < 10_000
+        {
+            models.extend(
+                query
+                    .filter(memory_entry::Column::SourceKey.ne(source_key.as_str()))
+                    .order_by_desc(memory_entry::Column::CreatedAt)
+                    .order_by_asc(memory_entry::Column::Id)
+                    .limit(MAX_CANDIDATES)
+                    .all(&self.database)
+                    .await?,
+            );
+        }
 
         let mut suggestions = models
             .into_iter()

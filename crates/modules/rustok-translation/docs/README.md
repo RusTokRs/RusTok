@@ -86,7 +86,13 @@ The implemented persistence foundation owns:
   tenant-private owner fields, rejects `und`, and preserves proposal/reviewer/
   resource/apply-receipt provenance;
 - bounded tenant-scoped exact and contextual-fuzzy memory lookup with Unicode
-  normalization and explainable deterministic basis-point scoring;
+  normalization and explainable deterministic basis-point scoring. Indexed
+  exact matches are selected independently of the recent fuzzy candidate
+  window, preserving context and identity tie-breakers. Lookup admits only
+  public or tenant-private entries; machine lookup and replay require the same
+  field binding. Pin registration locks eligible memory rows in stable identity
+  order and verifies the exported text, locale pair, field, and source hash
+  before committing the operation and its pins;
 - bounded owner-aware job interchange. Export carries immutable
   owner/resource/revision/hash evidence and only public or tenant-private
   non-excluded fields. Import is atomic per item, rejects stale source digests

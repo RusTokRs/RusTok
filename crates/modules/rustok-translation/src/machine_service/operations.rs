@@ -8,8 +8,8 @@ use rustok_translation_targets::{
     protected_token_multiplicities_match, whitespace_shape_matches,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 use uuid::Uuid;
@@ -153,10 +153,10 @@ pub(crate) async fn read_pinned_memory_suggestions(
         return Err(TranslationError::MachineMemoryProjectionUnavailable);
     }
 
-    let unit_ids = units
+    let unit_fields = units
         .iter()
-        .map(|unit| unit.unit_id.as_str())
-        .collect::<BTreeSet<_>>();
+        .map(|unit| (unit.unit_id.as_str(), unit.field_key.as_str()))
+        .collect::<BTreeMap<_, _>>();
     let entry_ids = bindings
         .iter()
         .map(|binding| binding.memory_entry_id)
@@ -177,15 +177,16 @@ pub(crate) async fn read_pinned_memory_suggestions(
     bindings
         .into_iter()
         .map(|binding| {
-            if !unit_ids.contains(binding.unit_id.as_str()) {
-                return Err(TranslationError::MachineMemoryProjectionUnavailable);
-            }
+            let field_key = unit_fields
+                .get(binding.unit_id.as_str())
+                .ok_or(TranslationError::MachineMemoryProjectionUnavailable)?;
             let entry = entries
                 .get(&binding.memory_entry_id)
                 .ok_or(TranslationError::MachineMemoryProjectionUnavailable)?;
             if entry.source_locale != snapshot.source_locale.as_str()
                 || entry.target_locale != snapshot.target_locale.as_str()
-                || entry.field_key != binding.unit_id
+                || entry.field_key != *field_key
+                || !matches!(entry.data_classification.as_str(), "public" | "tenant_private")
             {
                 return Err(TranslationError::MachineMemoryProjectionUnavailable);
             }
@@ -364,26 +365,63 @@ pub(crate) async fn register_operation(
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
     let created = persisted.id == id;
     if created {
-        // Validate that pinned entries still exist and are not tombstoned within the transaction
-        // to close TOCTOU between lookup and registration. See P1-7.
+        // Lock eligible memory rows in identity order before installing pins.
+        // PostgreSQL SELECT FOR UPDATE serializes against tombstone/retention
+        // writers; SQLite already owns the writer lock from operation insertion.
         if !registration.request.memory_suggestions.is_empty() {
             let entry_ids = registration
                 .request
                 .memory_suggestions
                 .iter()
-                .map(|s| {
-                    Uuid::parse_str(&s.entry_id)
+                .map(|suggestion| {
+                    Uuid::parse_str(&suggestion.entry_id)
                         .map_err(|_| TranslationError::MachineMemoryProjectionUnavailable)
                 })
-                .collect::<TranslationResult<Vec<_>>>()?;
-            let existing = memory_entry::Entity::find()
+                .collect::<TranslationResult<BTreeSet<_>>>()?;
+            let query = memory_entry::Entity::find()
                 .filter(memory_entry::Column::TenantId.eq(registration.tenant_id))
-                .filter(memory_entry::Column::Id.is_in(entry_ids.clone()))
+                .filter(memory_entry::Column::Id.is_in(entry_ids.iter().copied()))
                 .filter(memory_entry::Column::TombstonedAt.is_null())
+                .filter(memory_entry::Column::DataClassification.is_in(["public", "tenant_private"]))
+                .order_by_asc(memory_entry::Column::Id);
+            let query = if transaction.get_database_backend() == DbBackend::Postgres {
+                query.lock_exclusive()
+            } else {
+                query
+            };
+            let entries = query
                 .all(&transaction)
-                .await?;
-            if existing.len() != entry_ids.len() {
+                .await?
+                .into_iter()
+                .map(|entry| (entry.id, entry))
+                .collect::<BTreeMap<_, _>>();
+            if entries.len() != entry_ids.len() {
                 return Err(TranslationError::MachineMemoryProjectionUnavailable);
+            }
+            let unit_fields = registration
+                .request
+                .units
+                .iter()
+                .map(|unit| (unit.unit_id.as_str(), unit.field_key.as_str()))
+                .collect::<BTreeMap<_, _>>();
+            for suggestion in &registration.request.memory_suggestions {
+                let entry_id = Uuid::parse_str(&suggestion.entry_id)
+                    .map_err(|_| TranslationError::MachineMemoryProjectionUnavailable)?;
+                let entry = entries
+                    .get(&entry_id)
+                    .ok_or(TranslationError::MachineMemoryProjectionUnavailable)?;
+                let field_key = unit_fields
+                    .get(suggestion.unit_id.as_str())
+                    .ok_or(TranslationError::MachineMemoryProjectionUnavailable)?;
+                if entry.source_locale != registration.request.source_locale.as_str()
+                    || entry.target_locale != registration.request.target_locale.as_str()
+                    || entry.field_key != *field_key
+                    || entry.source_text != suggestion.source_value
+                    || entry.target_text != suggestion.target_value
+                    || entry.source_hash != suggestion.source_hash
+                {
+                    return Err(TranslationError::MachineMemoryProjectionUnavailable);
+                }
             }
         }
         insert_memory_bindings(

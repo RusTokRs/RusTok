@@ -36,7 +36,7 @@ use crate::{
     MachineTranslationExecutionEvidence, MachineTranslationExecutionStatus,
     MachineTranslationExecutionStatusEvidence, MachineTranslationPort,
     MachineTranslationProviderDescriptor, MachineTranslationProviderState, MachineTranslationUnit,
-    MachineTranslationUnitResult, MachineTranslationUsage, PurgeMemoryEntryInput,
+    MachineTranslationUnitResult, MachineTranslationUsage, MemoryLookupInput, PurgeMemoryEntryInput,
     TranslationMemoryService,
     entities::{
         job, job_item, machine_memory_binding, machine_operation, machine_recovery, memory_entry,
@@ -1147,6 +1147,67 @@ fn sqlite_test_files(database_path: &Path) -> [PathBuf; 4] {
         PathBuf::from(format!("{}-shm", database_path.display())),
         PathBuf::from(format!("{}-wal", database_path.display())),
     ]
+}
+
+#[tokio::test]
+async fn memory_exact_lookup_survives_candidate_window_and_machine_field_filter() {
+    let (database, tenant_id, _, _, entry_id) = persistence_fixture(false).await;
+    let seed = memory_entry::Entity::find_by_id(entry_id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    let exact_key = hash_manifest(&"hello").unwrap();
+    memory_entry::Entity::update_many()
+        .col_expr(memory_entry::Column::SourceKey, Expr::value(exact_key.clone()))
+        .filter(memory_entry::Column::Id.eq(entry_id))
+        .exec(&database)
+        .await
+        .unwrap();
+
+    // These newer rows previously pushed the exact match outside the 500-row
+    // candidate window. Also add exact but ineligible machine suggestions.
+    for batch in 0..11 {
+        let rows = (0..50).map(|offset| {
+            let mut row = seed.clone();
+            row.id = Uuid::new_v4();
+            row.proposal_id = Uuid::new_v4();
+            row.source_text = format!("unrelated {batch} {offset}");
+            row.source_key = hash_manifest(&row.source_text).unwrap();
+            row.created_at = seed.created_at + chrono::Duration::seconds(1);
+            memory_entry::ActiveModel::from(row)
+        }).collect::<Vec<_>>();
+        memory_entry::Entity::insert_many(rows)
+            .exec_without_returning(&database)
+            .await
+            .unwrap();
+    }
+    for (field, classification) in [("title", "tenant_private"), ("alt_text", "secret")] {
+        let mut row = seed.clone();
+        row.id = Uuid::new_v4();
+        row.proposal_id = Uuid::new_v4();
+        row.source_key = exact_key.clone();
+        row.field_key = field.to_string();
+        row.data_classification = classification.to_string();
+        memory_entry::Entity::insert(memory_entry::ActiveModel::from(row))
+            .exec_without_returning(&database)
+            .await
+            .unwrap();
+    }
+    let input = MemoryLookupInput {
+        source_locale: TenantLocale::new("en").unwrap(),
+        target_locale: TenantLocale::new("de").unwrap(),
+        identity: snapshot().summary.identity,
+        field_key: FieldKey::new("alt_text").unwrap(),
+        source_text: "HELLO".to_string(),
+        minimum_similarity_basis_points: 10_000,
+        limit: 5,
+    };
+    let memory = TranslationMemoryService::new(database);
+    let matches = memory.lookup_for_machine(tenant_id, input).await.unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].entry_id, entry_id);
+    assert_eq!(matches[0].evidence.final_similarity_basis_points, 10_000);
 }
 
 #[tokio::test]
