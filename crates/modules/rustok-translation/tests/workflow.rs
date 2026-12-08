@@ -58,8 +58,8 @@ use rustok_translation_targets::{
     TranslationTargetProviderDescriptor, TranslationTargetRegistry, TranslationValueProfile,
 };
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
-    PaginatorTrait, QueryFilter, Statement, sea_query::Expr,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
+    EntityTrait, PaginatorTrait, QueryFilter, Statement, TransactionTrait, sea_query::Expr,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tempfile::TempDir;
@@ -296,14 +296,18 @@ async fn test_database() -> (DatabaseConnection, Uuid) {
         .execute_unprepared("CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)")
         .await
         .unwrap();
-    let manager = SchemaManager::new(&database);
+    migrate_translation(&database).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    (database, tenant_id)
+}
+
+async fn migrate_translation(database: &DatabaseConnection) {
+    let manager = SchemaManager::new(database);
     SysEventsMigration.up(&manager).await.unwrap();
     for migration in migrations::migrations() {
         migration.up(&manager).await.unwrap();
     }
-    let tenant_id = Uuid::new_v4();
-    seed_tenant(&database, tenant_id).await;
-    (database, tenant_id)
 }
 
 fn snapshot_registry(apply_state: Arc<ApplyProviderState>) -> Arc<TranslationTargetRegistry> {
@@ -331,6 +335,21 @@ async fn exchange_fixture() -> (
     Arc<ApplyProviderState>,
 ) {
     let (database, tenant_id) = test_database().await;
+    build_exchange_fixture(database, tenant_id)
+}
+
+fn build_exchange_fixture(
+    database: DatabaseConnection,
+    tenant_id: Uuid,
+) -> (
+    DatabaseConnection,
+    TranslationWorkflowService,
+    TranslationExchangeService,
+    StorageRuntime,
+    TempDir,
+    Uuid,
+    Arc<ApplyProviderState>,
+) {
     let apply_state = Arc::new(ApplyProviderState::default());
     let registry = snapshot_registry(Arc::clone(&apply_state));
     let storage_directory = tempfile::tempdir().unwrap();
@@ -939,6 +958,139 @@ async fn bounded_interchange_exports_owner_snapshot_and_imports_through_canonica
         .unwrap();
     assert_eq!(proposal.origin, ProposalOrigin::Import);
     assert_eq!(proposal.status, "draft");
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_TRANSLATION_TEST_POSTGRES_URL"]
+async fn postgres_expiry_fences_a_waiting_artifact_writer() {
+    let url = std::env::var("RUSTOK_TRANSLATION_TEST_POSTGRES_URL").unwrap();
+    let control = Database::connect(url.as_str()).await.unwrap();
+    let schema = format!("rustok_translation_exchange_{}", Uuid::new_v4().simple());
+    control
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let scoped = format!("{url}{separator}options=-csearch_path%3D{schema}%2Cpublic");
+    let mut writer_options = ConnectOptions::new(scoped.clone());
+    writer_options.max_connections(1).min_connections(1);
+    let writer = Database::connect(writer_options).await.unwrap();
+    let cleaner = Database::connect(scoped).await.unwrap();
+    writer
+        .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
+        .await
+        .unwrap();
+    migrate_translation(&writer).await;
+    let tenant_id = Uuid::new_v4();
+    writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+    let pid: i32 = writer
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid".to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+
+    let (_, workflow, exchange, storage, _storage_dir, _, _) =
+        build_exchange_fixture(writer.clone(), tenant_id);
+    let job = workflow
+        .create_job(
+            write_context(tenant_id, "expiry-fence-job"),
+            job_input("de"),
+        )
+        .await
+        .unwrap();
+    let input = CreateInterchangeExportArtifactInput {
+        job_id: job.id,
+        max_items: 1,
+        expires_in_seconds: 300,
+    };
+    let context = write_context(tenant_id, "expiry-fence-export");
+    let record = exchange
+        .create_export_artifact(context.clone(), input.clone())
+        .await
+        .unwrap();
+    let model = exchange_job::Entity::find_by_id(record.id)
+        .one(&cleaner)
+        .await
+        .unwrap()
+        .unwrap();
+    let path = Path::from(model.object_key.as_str());
+    storage.objects.delete(&path).await.unwrap();
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::Status, Expr::value("writing"))
+        .filter(exchange_job::Column::Id.eq(record.id))
+        .exec(&cleaner)
+        .await
+        .unwrap();
+
+    // Hold the expiry transition uncommitted. The writer sees the previous
+    // "writing" row until it reaches the PostgreSQL write fence.
+    let expiry = cleaner.begin().await.unwrap();
+    let now = Utc::now().fixed_offset();
+    exchange_job::Entity::update_many()
+        .col_expr(exchange_job::Column::Status, Expr::value("expired"))
+        .col_expr(exchange_job::Column::ExpiresAt, Expr::value(now))
+        .filter(exchange_job::Column::Id.eq(record.id))
+        .exec(&expiry)
+        .await
+        .unwrap();
+    let verify_blocked = async {
+        loop {
+            let blocked: bool = cleaner
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT cardinality(pg_blocking_pids($1)) > 0 AS blocked",
+                    [pid.into()],
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get("", "blocked")
+                .unwrap();
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    {
+        let retry = exchange.create_export_artifact(context, input);
+        tokio::pin!(retry);
+        tokio::select! {
+            result = &mut retry => panic!("writer did not wait for expiry: {result:?}"),
+            result = tokio::time::timeout(Duration::from_secs(3), verify_blocked) => {
+                result.expect("writer never reached the PostgreSQL row fence");
+            }
+        }
+        assert!(matches!(
+            storage.objects.head(&path).await,
+            Err(rustok_storage::object_store::Error::NotFound { .. })
+        ));
+        expiry.commit().await.unwrap();
+        assert!(matches!(
+            retry.await,
+            Err(TranslationError::InterchangeArtifactExpired)
+        ));
+    }
+    assert!(matches!(
+        storage.objects.head(&path).await,
+        Err(rustok_storage::object_store::Error::NotFound { .. })
+    ));
+    control
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

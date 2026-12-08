@@ -121,7 +121,12 @@ The implemented persistence foundation owns:
   fails closed, and concurrent import retries fail retryably instead of
   running twice. A temporary owner failure does not complete the report:
   retry with the same processing key to resume without duplicating proposals
-  already committed for earlier items;
+  already committed for earlier items. The writer reserves the artifact row
+  before the bounded object PUT; expiry must commit its terminal row
+  transition before deleting bytes. The writer rechecks expiry after
+  acquiring the row and after the PUT. This fences live database
+  participants, not an object-store operation still completing remotely
+  after client loss or timeout;
 - revision-guarded memory retention, legal hold, tombstone, and purge with
   actor-bound durable idempotency receipts. Tombstoned entries are excluded
   from lookup, while purge preserves content-free operation evidence. Owner

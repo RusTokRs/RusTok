@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
@@ -10,6 +10,7 @@ use rustok_storage::{
 };
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    TransactionTrait,
     sea_query::{Condition, Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,7 @@ pub const MAX_INTERCHANGE_ARTIFACT_EXPIRY_SECONDS: u32 = 7 * 24 * 60 * 60;
 pub const DEFAULT_INTERCHANGE_ARTIFACT_EXPIRY_SECONDS: u32 = 24 * 60 * 60;
 const EXPIRED_ARTIFACTS_PER_OPERATION: u64 = 50;
 const PROCESSING_LEASE_SECONDS: i64 = 120;
+const ARTIFACT_PUT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -528,72 +530,95 @@ impl TranslationExchangeService {
         if has_published_document(&model, status) {
             return artifact_record(model);
         }
-        // A retry can only finish the exact snapshot registered by the first
-        // attempt, even if the job changed while storage was unavailable.
-        if i64::try_from(bytes.len()).ok() != Some(model.content_length)
-            || hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256
-        {
-            return Err(TranslationError::WorkflowRevisionConflict);
-        }
-        if let Err(error) = self
-            .storage
-            .objects
-            .put_opts(
-                &Path::from(model.object_key.as_str()),
-                Bytes::from(bytes).into(),
-                self.storage.put_options("application/json"),
-            )
-            .await
-        {
-            self.mark_artifact_write_failed(model.tenant_id, model.id)
-                .await?;
-            return Err(storage_error(error));
-        }
-        let now = Utc::now().fixed_offset();
-        let update = exchange_job::Entity::update_many()
+        let tenant_id = model.tenant_id;
+        let artifact_id = model.id;
+        let transaction = self.database.begin().await?;
+        // Reserve the same row expiry must update before it deletes the object.
+        // UPDATE is intentional: it acquires a write lock on SQLite as well.
+        let reservation = exchange_job::Entity::update_many()
             .col_expr(
-                exchange_job::Column::Status,
-                Expr::value(TranslationInterchangeArtifactStatus::Ready.as_str()),
+                exchange_job::Column::UpdatedAt,
+                Expr::col(exchange_job::Column::UpdatedAt).into(),
             )
-            .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
-            .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
-            .filter(exchange_job::Column::Id.eq(model.id))
+            .filter(exchange_job::Column::TenantId.eq(tenant_id))
+            .filter(exchange_job::Column::Id.eq(artifact_id))
             .filter(exchange_job::Column::Status.is_in([
                 TranslationInterchangeArtifactStatus::Writing.as_str(),
                 TranslationInterchangeArtifactStatus::Failed.as_str(),
             ]))
             .filter(exchange_job::Column::ProcessingIdempotencyKey.is_null())
-            .filter(exchange_job::Column::ExpiresAt.gt(now))
-            .exec(&self.database)
+            .exec(&transaction)
             .await?;
-        let persisted = exchange_job::Entity::find_by_id(model.id)
-            .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
-            .one(&self.database)
+
+        let current = exchange_job::Entity::find_by_id(artifact_id)
+            .filter(exchange_job::Column::TenantId.eq(tenant_id))
+            .one(&transaction)
             .await?
             .ok_or(TranslationError::InterchangeArtifactNotFound)?;
-        let status = match active_artifact_status(&persisted, Utc::now().fixed_offset()) {
-            Ok(status) => status,
-            Err(TranslationError::InterchangeArtifactExpired) => {
-                // A slow put may finish after the expiry worker deleted the key.
-                // Reopen cleanup so a failed delete is retried by the worker.
-                exchange_job::Entity::update_many()
-                    .col_expr(
-                        exchange_job::Column::StorageDeletedAt,
-                        Expr::value(Option::<DateTime<FixedOffset>>::None),
-                    )
-                    .filter(exchange_job::Column::TenantId.eq(persisted.tenant_id))
-                    .filter(exchange_job::Column::Id.eq(persisted.id))
-                    .exec(&self.database)
-                    .await?;
-                expire_interchange_artifact(&self.database, &self.storage, &persisted).await?;
-                return Err(TranslationError::InterchangeArtifactExpired);
-            }
-            Err(error) => return Err(error),
-        };
-        if update.rows_affected == 1 || has_published_document(&persisted, status) {
-            return artifact_record(persisted);
+        let status = active_artifact_status(&current, Utc::now().fixed_offset())?;
+        if has_published_document(&current, status) {
+            transaction.rollback().await?;
+            return artifact_record(current);
         }
-        Err(TranslationError::WorkflowRevisionConflict)
+        if reservation.rows_affected != 1 {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+        // Never reconstruct a different snapshot under a previously accepted key.
+        if i64::try_from(bytes.len()).ok() != Some(current.content_length)
+            || hex::encode(Sha256::digest(&bytes)) != current.checksum_sha256
+        {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+        let path = Path::from(current.object_key.as_str());
+        // Bound storage I/O while the row is fenced. On failure the committed
+        // write intent still lets the expiry worker remove any object found.
+        let result = tokio::time::timeout(
+            ARTIFACT_PUT_TIMEOUT,
+            self.storage.objects.put_opts(
+                &path,
+                Bytes::from(bytes).into(),
+                self.storage.put_options("application/json"),
+            ),
+        )
+        .await;
+        let error = match result {
+            Ok(Ok(_)) => None,
+            Ok(Err(error)) => Some(storage_error(error)),
+            Err(_) => Some(storage_unavailable()),
+        };
+        let now = Utc::now().fixed_offset();
+        let expired = current.expires_at <= now;
+        let new_status = if error.is_some() {
+            TranslationInterchangeArtifactStatus::Failed
+        } else if expired {
+            TranslationInterchangeArtifactStatus::Writing
+        } else {
+            TranslationInterchangeArtifactStatus::Ready
+        };
+        let update = exchange_job::Entity::update_many()
+            .col_expr(exchange_job::Column::Status, Expr::value(new_status.as_str()))
+            .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
+            .filter(exchange_job::Column::TenantId.eq(tenant_id))
+            .filter(exchange_job::Column::Id.eq(artifact_id))
+            .filter(exchange_job::Column::Status.eq(current.status.as_str()))
+            .exec(&transaction)
+            .await?;
+        if update.rows_affected != 1 {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+        transaction.commit().await?;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        if expired {
+            expire_interchange_artifact(&self.database, &self.storage, &current).await?;
+            return Err(TranslationError::InterchangeArtifactExpired);
+        }
+
+        let mut published = current;
+        published.status = new_status.as_str().to_string();
+        published.updated_at = now;
+        artifact_record(published)
     }
 
     async fn claim_import_processing(
@@ -933,31 +958,6 @@ impl TranslationExchangeService {
         Ok(())
     }
 
-    async fn mark_artifact_write_failed(
-        &self,
-        tenant_id: Uuid,
-        artifact_id: Uuid,
-    ) -> TranslationResult<()> {
-        exchange_job::Entity::update_many()
-            .col_expr(
-                exchange_job::Column::Status,
-                Expr::value(TranslationInterchangeArtifactStatus::Failed.as_str()),
-            )
-            .col_expr(
-                exchange_job::Column::UpdatedAt,
-                Expr::value(Utc::now().fixed_offset()),
-            )
-            .filter(exchange_job::Column::TenantId.eq(tenant_id))
-            .filter(exchange_job::Column::Id.eq(artifact_id))
-            .filter(
-                exchange_job::Column::Status
-                    .eq(TranslationInterchangeArtifactStatus::Writing.as_str()),
-            )
-            .exec(&self.database)
-            .await?;
-        Ok(())
-    }
-
     async fn expire_due_artifacts(&self, tenant_id: Uuid) -> TranslationResult<()> {
         let due = due_interchange_artifacts(
             &self.database,
@@ -988,7 +988,7 @@ pub(crate) async fn expire_interchange_artifact(
     model: &exchange_job::Model,
 ) -> TranslationResult<()> {
     let now = Utc::now().fixed_offset();
-    exchange_job::Entity::update_many()
+    let transition = exchange_job::Entity::update_many()
         .col_expr(
             exchange_job::Column::Status,
             Expr::value(TranslationInterchangeArtifactStatus::Expired.as_str()),
@@ -1004,8 +1004,13 @@ pub(crate) async fn expire_interchange_artifact(
         .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
         .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
         .filter(exchange_job::Column::Id.eq(model.id))
+        .filter(exchange_job::Column::ExpiresAt.lte(now))
+        .filter(exchange_job::Column::StorageDeletedAt.is_null())
         .exec(database)
         .await?;
+    if transition.rows_affected == 0 {
+        return Ok(());
+    }
     match storage
         .objects
         .delete(&Path::from(model.object_key.as_str()))
@@ -1257,6 +1262,10 @@ fn artifact_record(
 }
 
 fn storage_error(_error: object_store::Error) -> TranslationError {
+    storage_unavailable()
+}
+
+fn storage_unavailable() -> TranslationError {
     TranslationError::Provider {
         code: "translation.interchange.storage_unavailable".to_string(),
         message: "translation interchange storage is temporarily unavailable".to_string(),
