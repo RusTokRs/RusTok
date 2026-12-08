@@ -42,6 +42,18 @@ enum PublishedSlugVisibility<'a> {
     PublicChannel(Option<&'a str>),
 }
 
+fn validate_page_read(
+    security: &SecurityContext,
+    locale: &str,
+    fallback_locale: Option<&str>,
+) -> PagesResult<(String, Option<String>)> {
+    enforce_scope(security, Resource::Pages, Action::Read)?;
+    Ok((
+        normalize_locale(locale)?,
+        fallback_locale.map(normalize_locale).transpose()?,
+    ))
+}
+
 impl PageService {
     #[instrument(skip(self, security))]
     pub async fn get(
@@ -63,43 +75,19 @@ impl PageService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> PagesResult<PageResponse> {
-        enforce_scope(&security, Resource::Pages, Action::Read)?;
-        let locale = normalize_locale(locale)?;
-        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
-        let page = self.find_page(tenant_id, page_id).await?;
-        if !can_read_non_public_pages(&security)
-            && storage_to_status(&page.status)? != ContentStatus::Published
-        {
-            return Err(PagesError::forbidden("Permission denied"));
-        }
-        let channel_slugs = self.load_channel_slugs(tenant_id, page_id).await?;
-        let translations = self.load_translations(tenant_id, page_id).await?;
-        // The working copy (current bodies and drafts) is loaded only for a reader that may
-        // save or publish this document.
-        let include_drafts = can_read_page_source(&security, page.author_id);
-        let (bodies, drafts) = if include_drafts {
-            (
-                self.load_bodies(tenant_id, page_id).await?,
-                self.load_drafts(tenant_id, page_id).await?,
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        self.build_page_response(
-            &self.db,
+        let (locale, fallback_locale) = validate_page_read(&security, locale, fallback_locale)?;
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
+        let response = Self::load_readable_page_by_id(
+            &snapshot,
+            tenant_id,
             &security,
-            page,
-            translations,
-            bodies,
-            drafts,
-            include_drafts,
-            PageResponseParts {
-                channel_slugs,
-                locale,
-                fallback_locale,
-            },
+            page_id,
+            locale,
+            fallback_locale,
         )
-        .await
+        .await?;
+        snapshot.commit().await?;
+        Ok(response)
     }
 
     /// Build a mutation acknowledgement from the write transaction without requiring
@@ -120,59 +108,12 @@ impl PageService {
             .one(txn)
             .await?
             .ok_or_else(|| PagesError::page_not_found(page_id))?;
-        let channel_slugs = page_channel_visibility::Entity::find()
-            .filter(page_channel_visibility::Column::TenantId.eq(tenant_id))
-            .filter(page_channel_visibility::Column::PageId.eq(page_id))
-            .order_by_asc(page_channel_visibility::Column::ChannelSlug)
-            .all(txn)
-            .await?
-            .into_iter()
-            .map(|record| record.channel_slug)
-            .collect();
-        let translations = page_translation::Entity::find()
-            .filter(page_translation::Column::TenantId.eq(tenant_id))
-            .filter(page_translation::Column::PageId.eq(page_id))
-            .all(txn)
-            .await?;
-        let include_drafts = can_read_page_source(security, page.author_id);
-        let (bodies, drafts) = if include_drafts {
-            (
-                page_body::Entity::find()
-                    .filter(page_body::Column::TenantId.eq(tenant_id))
-                    .filter(page_body::Column::PageId.eq(page_id))
-                    .all(txn)
-                    .await?,
-                page_body_draft::Entity::find()
-                    .filter(page_body_draft::Column::TenantId.eq(tenant_id))
-                    .filter(page_body_draft::Column::PageId.eq(page_id))
-                    .all(txn)
-                    .await?,
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        self.build_page_response(
-            txn,
-            security,
-            page,
-            translations,
-            bodies,
-            drafts,
-            include_drafts,
-            PageResponseParts {
-                channel_slugs,
-                locale,
-                fallback_locale: None,
-            },
-        )
-        .await
+        Self::load_working_page_response(txn, security, page, locale, None).await
     }
 
-    /// Return the accepted working copy before releasing the transaction's write lock.
-    ///
-    /// A post-commit GET can see a later writer and incorrectly acknowledge its
-    /// revision as the result of this save. Keep the response's working body and
-    /// site symbol catalog in the same snapshot as the CAS and journal append.
+    /// Read the working page within the caller's transaction. In a write
+    /// transaction, this also acknowledges the accepted revision before a later
+    /// writer can change the body or site symbol catalog.
     pub(super) async fn get_with_locale_fallback_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -182,9 +123,19 @@ impl PageService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> PagesResult<PageResponse> {
-        enforce_scope(security, Resource::Pages, Action::Read)?;
-        let locale = normalize_locale(locale)?;
-        let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        let (locale, fallback_locale) = validate_page_read(security, locale, fallback_locale)?;
+        Self::load_readable_page_by_id(txn, tenant_id, security, page_id, locale, fallback_locale)
+            .await
+    }
+
+    async fn load_readable_page_by_id(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        page_id: Uuid,
+        locale: String,
+        fallback_locale: Option<String>,
+    ) -> PagesResult<PageResponse> {
         let page = page::Entity::find_by_id(page_id)
             .filter(page::Column::TenantId.eq(tenant_id))
             .one(txn)
@@ -195,38 +146,29 @@ impl PageService {
         {
             return Err(PagesError::forbidden("Permission denied"));
         }
-        let channel_slugs = page_channel_visibility::Entity::find()
-            .filter(page_channel_visibility::Column::TenantId.eq(tenant_id))
-            .filter(page_channel_visibility::Column::PageId.eq(page_id))
-            .order_by_asc(page_channel_visibility::Column::ChannelSlug)
-            .all(txn)
-            .await?
-            .into_iter()
-            .map(|record| record.channel_slug)
-            .collect();
-        let translations = page_translation::Entity::find()
-            .filter(page_translation::Column::TenantId.eq(tenant_id))
-            .filter(page_translation::Column::PageId.eq(page_id))
-            .all(txn)
-            .await?;
+        Self::load_working_page_response(txn, security, page, locale, fallback_locale).await
+    }
+
+    async fn load_working_page_response(
+        txn: &DatabaseTransaction,
+        security: &SecurityContext,
+        page: page::Model,
+        locale: String,
+        fallback_locale: Option<String>,
+    ) -> PagesResult<PageResponse> {
+        let channel_slugs = Self::load_channel_slugs(txn, page.tenant_id, page.id).await?;
+        let translations = Self::load_translations(txn, page.tenant_id, page.id).await?;
+        // Load working copies only for a principal who may save or publish them.
         let include_drafts = can_read_page_source(security, page.author_id);
         let (bodies, drafts) = if include_drafts {
             (
-                page_body::Entity::find()
-                    .filter(page_body::Column::TenantId.eq(tenant_id))
-                    .filter(page_body::Column::PageId.eq(page_id))
-                    .all(txn)
-                    .await?,
-                page_body_draft::Entity::find()
-                    .filter(page_body_draft::Column::TenantId.eq(tenant_id))
-                    .filter(page_body_draft::Column::PageId.eq(page_id))
-                    .all(txn)
-                    .await?,
+                Self::load_bodies_on(txn, page.tenant_id, page.id).await?,
+                Self::load_drafts_on(txn, page.tenant_id, page.id).await?,
             )
         } else {
             (Vec::new(), Vec::new())
         };
-        self.build_page_response(
+        Self::build_page_response(
             txn,
             security,
             page,
@@ -345,10 +287,33 @@ impl PageService {
         fallback_locale: Option<&str>,
         visibility: PublishedSlugVisibility<'_>,
     ) -> PagesResult<Option<PageResponse>> {
-        enforce_scope(&security, Resource::Pages, Action::Read)?;
-        let requested_locale = normalize_locale(locale)?;
-        let normalized_fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        let (requested_locale, fallback_locale) =
+            validate_page_read(&security, locale, fallback_locale)?;
         let slug = normalize_slug(slug)?;
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
+        let response = Self::find_published_by_slug_in_snapshot(
+            &snapshot,
+            tenant_id,
+            &security,
+            requested_locale,
+            slug,
+            fallback_locale.as_deref(),
+            visibility,
+        )
+        .await?;
+        snapshot.commit().await?;
+        Ok(response)
+    }
+
+    async fn find_published_by_slug_in_snapshot(
+        snapshot: &DatabaseTransaction,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        requested_locale: String,
+        slug: String,
+        fallback_locale: Option<&str>,
+        visibility: PublishedSlugVisibility<'_>,
+    ) -> PagesResult<Option<PageResponse>> {
         let published_pages = page::Entity::find()
             .select_only()
             .column(page::Column::Id)
@@ -365,20 +330,16 @@ impl PageService {
             .filter(page_translation::Column::TenantId.eq(tenant_id))
             .filter(page_translation::Column::Slug.eq(&slug))
             .filter(page_translation::Column::PageId.in_subquery(published_pages))
-            .all(&self.db)
+            .all(snapshot)
             .await?;
-        let resolved = resolve_translation_record(
-            &candidates,
-            &requested_locale,
-            normalized_fallback_locale.as_deref(),
-        );
+        let resolved = resolve_translation_record(&candidates, &requested_locale, fallback_locale);
         let Some(translation) = resolved.translation else {
             return Ok(None);
         };
 
         let Some(page) = page::Entity::find_by_id(translation.page_id)
             .filter(page::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(snapshot)
             .await?
         else {
             return Ok(None);
@@ -386,35 +347,33 @@ impl PageService {
         if storage_to_status(&page.status)? != ContentStatus::Published {
             return Ok(None);
         }
-        let channel_slugs = self.load_channel_slugs(tenant_id, page.id).await?;
-        // Visibility may have changed since candidate selection.
+        let channel_slugs = Self::load_channel_slugs(snapshot, tenant_id, page.id).await?;
         if let PublishedSlugVisibility::PublicChannel(channel_slug) = visibility
             && !is_page_visible_for_channel(&channel_slugs, channel_slug)
         {
             return Ok(None);
         }
-        let translations = self.load_translations(tenant_id, page.id).await?;
-        let bodies = if can_read_page_source(&security, page.author_id) {
-            self.load_bodies(tenant_id, page.id).await?
+        let translations = Self::load_translations(snapshot, tenant_id, page.id).await?;
+        let bodies = if can_read_page_source(security, page.author_id) {
+            Self::load_bodies_on(snapshot, tenant_id, page.id).await?
         } else {
             Vec::new()
         };
-        let mut response = self
-            .build_page_response(
-                &self.db,
-                &security,
-                page,
-                translations,
-                bodies,
-                Vec::new(),
-                false,
-                PageResponseParts {
-                    channel_slugs,
-                    locale: resolved.effective_locale.clone(),
-                    fallback_locale: None,
-                },
-            )
-            .await?;
+        let mut response = Self::build_page_response(
+            snapshot,
+            security,
+            page,
+            translations,
+            bodies,
+            Vec::new(),
+            false,
+            PageResponseParts {
+                channel_slugs,
+                locale: resolved.effective_locale.clone(),
+                fallback_locale: None,
+            },
+        )
+        .await?;
         if response.effective_locale.as_deref() != Some(resolved.effective_locale.as_str())
             || response
                 .translation
@@ -745,15 +704,15 @@ impl PageService {
             .ok_or_else(|| PagesError::page_not_found(page_id))
     }
 
-    pub(super) async fn load_translations(
-        &self,
+    async fn load_translations<C: ConnectionTrait>(
+        conn: &C,
         tenant_id: Uuid,
         page_id: Uuid,
     ) -> PagesResult<Vec<page_translation::Model>> {
         Ok(page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
             .filter(page_translation::Column::PageId.eq(page_id))
-            .all(&self.db)
+            .all(conn)
             .await?)
     }
 
@@ -779,8 +738,8 @@ impl PageService {
         Ok(map)
     }
 
-    pub(super) async fn load_channel_slugs(
-        &self,
+    async fn load_channel_slugs<C: ConnectionTrait>(
+        conn: &C,
         tenant_id: Uuid,
         page_id: Uuid,
     ) -> PagesResult<Vec<String>> {
@@ -788,7 +747,7 @@ impl PageService {
             .filter(page_channel_visibility::Column::TenantId.eq(tenant_id))
             .filter(page_channel_visibility::Column::PageId.eq(page_id))
             .order_by_asc(page_channel_visibility::Column::ChannelSlug)
-            .all(&self.db)
+            .all(conn)
             .await?;
         Ok(records.into_iter().map(|item| item.channel_slug).collect())
     }
@@ -821,10 +780,18 @@ impl PageService {
         tenant_id: Uuid,
         page_id: Uuid,
     ) -> PagesResult<Vec<page_body::Model>> {
+        Self::load_bodies_on(&self.db, tenant_id, page_id).await
+    }
+
+    async fn load_bodies_on<C: ConnectionTrait>(
+        conn: &C,
+        tenant_id: Uuid,
+        page_id: Uuid,
+    ) -> PagesResult<Vec<page_body::Model>> {
         Ok(page_body::Entity::find()
             .filter(page_body::Column::TenantId.eq(tenant_id))
             .filter(page_body::Column::PageId.eq(page_id))
-            .all(&self.db)
+            .all(conn)
             .await?)
     }
 
@@ -833,10 +800,18 @@ impl PageService {
         tenant_id: Uuid,
         page_id: Uuid,
     ) -> PagesResult<Vec<page_body_draft::Model>> {
+        Self::load_drafts_on(&self.db, tenant_id, page_id).await
+    }
+
+    async fn load_drafts_on<C: ConnectionTrait>(
+        conn: &C,
+        tenant_id: Uuid,
+        page_id: Uuid,
+    ) -> PagesResult<Vec<page_body_draft::Model>> {
         Ok(page_body_draft::Entity::find()
             .filter(page_body_draft::Column::TenantId.eq(tenant_id))
             .filter(page_body_draft::Column::PageId.eq(page_id))
-            .all(&self.db)
+            .all(conn)
             .await?)
     }
 
@@ -852,7 +827,6 @@ impl PageService {
     }
 
     async fn build_page_response<C: ConnectionTrait>(
-        &self,
         conn: &C,
         security: &SecurityContext,
         page: page::Model,
@@ -982,7 +956,7 @@ mod snapshot_tests {
     use sea_orm_migration::SchemaManager;
 
     #[tokio::test]
-    async fn concurrent_metadata_change_keeps_public_list_membership_and_fields_consistent()
+    async fn concurrent_channel_change_keeps_page_reads_consistent_and_fallback_available()
     -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let path =
             std::env::temp_dir().join(format!("pages_list_snapshot_{}.sqlite", Uuid::new_v4()));
@@ -1004,34 +978,41 @@ mod snapshot_tests {
 
         let tenant_id = Uuid::new_v4();
         let pages = PageService::new(writer, mock_transactional_event_bus());
-        let translation = |title: &str| PageTranslationInput {
-            locale: "en".into(),
+        let translation = |locale: &str, title: &str| PageTranslationInput {
+            locale: locale.into(),
             title: title.into(),
             slug: Some("about".into()),
             meta_title: None,
             meta_description: None,
         };
-        let draft = pages
-            .create(
-                tenant_id,
-                SecurityContext::system(),
-                CreatePageInput {
-                    translations: vec![translation("Old title")],
-                    channel_slugs: Some(vec!["web".into()]),
-                    template: None,
-                    body: None,
-                    publish: false,
-                },
-            )
-            .await?;
-        let published = pages
-            .publish_non_builder_if_current(
-                tenant_id,
-                SecurityContext::system(),
-                draft.id,
-                Some(draft.version),
-            )
-            .await?;
+        let mut published = Vec::new();
+        for (locale, title) in [("en", "Fallback title"), ("fr", "Old title")] {
+            let draft = pages
+                .create(
+                    tenant_id,
+                    SecurityContext::system(),
+                    CreatePageInput {
+                        translations: vec![translation(locale, title)],
+                        channel_slugs: Some(vec!["web".into()]),
+                        template: None,
+                        body: None,
+                        publish: false,
+                    },
+                )
+                .await?;
+            published.push(
+                pages
+                    .publish_non_builder_if_current(
+                        tenant_id,
+                        SecurityContext::system(),
+                        draft.id,
+                        Some(draft.version),
+                    )
+                    .await?,
+            );
+        }
+        let fallback_page = &published[0];
+        let published = &published[1];
 
         let select = apply_public_page_channel_filter(
             page::Entity::find()
@@ -1041,7 +1022,7 @@ mod snapshot_tests {
             Some("web"),
         );
         let snapshot = begin_page_read_snapshot(&reader).await?;
-        assert_eq!(select.clone().count(&snapshot).await?, 1);
+        assert_eq!(select.clone().count(&snapshot).await?, 2);
         pages
             .patch_metadata(
                 tenant_id,
@@ -1049,44 +1030,99 @@ mod snapshot_tests {
                 published.id,
                 PatchPageMetadataInput {
                     expected_version: published.version,
-                    translations: Some(vec![translation("New title")]),
+                    translations: Some(vec![translation("fr", "New title")]),
                     channel_slugs: Some(vec!["mobile".into()]),
                     template: None,
                 },
             )
             .await?;
 
+        let old_page = PageService::find_published_by_slug_in_snapshot(
+            &snapshot,
+            tenant_id,
+            &SecurityContext::public_read(),
+            "fr".into(),
+            "about".into(),
+            Some("en"),
+            PublishedSlugVisibility::PublicChannel(Some("web")),
+        )
+        .await?
+        .expect("French page in the original snapshot");
+        assert_eq!(old_page.id, published.id);
+        assert_eq!(old_page.effective_locale.as_deref(), Some("fr"));
+        assert_eq!(old_page.channel_slugs, ["web"]);
+        let old_by_id = pages
+            .get_with_locale_fallback_in_tx(
+                &snapshot,
+                tenant_id,
+                &SecurityContext::system(),
+                published.id,
+                "fr",
+                None,
+            )
+            .await?;
+        assert_eq!(old_by_id.version, old_page.version);
+        assert_eq!(old_by_id.channel_slugs, old_page.channel_slugs);
+
         let (items, total) =
-            PageService::page_list_from_snapshot(&snapshot, tenant_id, select, "en", None, 1, 1)
+            PageService::page_list_from_snapshot(&snapshot, tenant_id, select, "fr", None, 1, 2)
                 .await?;
-        assert_eq!(total, 1);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].id, published.id);
-        assert_eq!(items[0].version, published.version);
-        assert_eq!(items[0].title.as_deref(), Some("Old title"));
-        assert_eq!(items[0].channel_slugs, ["web"]);
+        assert_eq!(total, 2);
+        let old_item = items
+            .iter()
+            .find(|item| item.id == published.id)
+            .expect("old list item");
+        assert_eq!(old_item.version, published.version);
+        assert_eq!(old_item.title.as_deref(), Some("Old title"));
+        assert_eq!(old_item.channel_slugs, ["web"]);
         snapshot.commit().await?;
 
-        let lists = PageService::new(reader, mock_transactional_event_bus());
+        let reads = PageService::new(reader, mock_transactional_event_bus());
+        let next_page = reads
+            .get_public_by_slug_with_locale_fallback(
+                tenant_id,
+                SecurityContext::public_read(),
+                "fr",
+                "about",
+                Some("en"),
+                Some("web"),
+            )
+            .await?
+            .expect("English fallback remains visible on web");
+        assert_eq!(next_page.id, fallback_page.id);
+        assert_eq!(next_page.requested_locale.as_deref(), Some("fr"));
+        assert_eq!(next_page.effective_locale.as_deref(), Some("en"));
+        let next_by_id = reads
+            .get_with_locale_fallback(
+                tenant_id,
+                SecurityContext::system(),
+                published.id,
+                "fr",
+                None,
+            )
+            .await?;
+        assert_eq!(next_by_id.channel_slugs, ["mobile"]);
+        assert!(next_by_id.version > old_by_id.version);
+
         let filter = ListPagesFilter {
-            locale: Some("en".into()),
+            locale: Some("fr".into()),
             page: 1,
             per_page: 1,
             ..Default::default()
         };
-        let (items, total) = lists
+        let (items, total) = reads
             .list_public_visible(tenant_id, filter.clone(), Some("web"))
             .await?;
-        assert_eq!(total, 0);
-        assert!(items.is_empty());
-        let (items, total) = lists
+        assert_eq!(total, 1);
+        assert_eq!(items[0].id, fallback_page.id);
+        let (items, total) = reads
             .list_public_visible(tenant_id, filter, Some("mobile"))
             .await?;
         assert_eq!(total, 1);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title.as_deref(), Some("New title"));
         assert_eq!(items[0].channel_slugs, ["mobile"]);
-        drop(lists);
+        drop(reads);
         drop(pages);
         std::fs::remove_file(path)?;
         Ok(())

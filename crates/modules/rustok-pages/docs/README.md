@@ -79,7 +79,10 @@ channel visibility and deterministic published artifacts.
   reads current Pages membership from the owner. Each list response reads its
   total, rows, resolved translations and channels from one database snapshot.
   Each SEO scan batch is likewise consistent; a later page or batch starts a
-  fresh snapshot. See the [owner-local operations
+  fresh snapshot. Reads by ID likewise keep metadata and the authorized working
+  copy in one snapshot. Reads by slug rank visible published translations and
+  load the selected page from that same snapshot. Artifact delivery still checks
+  the current binding independently. See the [owner-local operations
   ADR](../../../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md#pages-and-taxonomy-search).
 
 ## Known Limitations
