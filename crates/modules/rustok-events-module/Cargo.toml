@@ -14,7 +14,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
-database-publisher = ["dep:rustok-iggy", "dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
+outbox-publisher = ["dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
+iggy-publisher = ["dep:rustok-iggy", "dep:rustok-runtime", "dep:sea-orm"]
 
 [dependencies]
 async-trait.workspace = true

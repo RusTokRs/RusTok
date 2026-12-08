@@ -23,7 +23,7 @@ rustok-distribution = { workspace = true, features = ["mod-cart", "mod-customer"
 rustok-core.workspace = true
 rustok-installer.workspace = true
 rustok-installer-persistence.workspace = true
-rustok-events-module = { workspace = true, features = ["database-publisher"] }
+rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
 rustok-runtime.workspace = true
 rustok-starter = { workspace = true, features = ["mod-blog", "mod-forum"] }
 rustok-tenant.workspace = true

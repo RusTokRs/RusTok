@@ -11,14 +11,14 @@ pub mod module;
 
 pub use module::EventsModule;
 
-#[cfg(feature = "database-publisher")]
+#[cfg(feature = "outbox-publisher")]
 mod observation;
-#[cfg(feature = "database-publisher")]
+#[cfg(feature = "outbox-publisher")]
 pub use observation::{OutboxQueueCounts, OutboxQueueObserver, OutboxQueueSnapshot};
 
-#[cfg(feature = "database-publisher")]
+#[cfg(any(feature = "outbox-publisher", feature = "iggy-publisher"))]
 mod publisher;
-#[cfg(feature = "database-publisher")]
+#[cfg(any(feature = "outbox-publisher", feature = "iggy-publisher"))]
 pub use publisher::{
     DatabaseEventWriter, database_publisher, database_transport, runtime_publisher,
 };

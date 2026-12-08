@@ -10,8 +10,10 @@ creating a dependency cycle between `rustok-core` and `rustok-events`.
 The adapter owns the `events` module identity, manifest metadata, core-module
 registration, dependency declaration, and module-owned admin package
 placement. It does not own event schemas, outbox persistence, Iggy transport,
-or host runtime readiness. The `database-publisher` feature provides the
-transactional publisher resolver for CLI and independent writers.
+or host runtime readiness. The optional `outbox-publisher` and
+`iggy-publisher` Cargo features compile each backend separately. Either
+feature provides the resolver for CLI and independent writers; the server
+still builds both transports.
 
 ## Integration
 

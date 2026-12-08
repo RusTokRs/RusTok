@@ -38,11 +38,12 @@ a configured transport that the binary does not support. Historical work
 must drain on its pinned route; it must not trigger a fallback.
 
 Runtime selection already separates the two active paths, and Outbox admin
-queries now require an admitted Outbox writer. Build-time separation remains
-open: the shipped manifest still requires the Outbox module, and the server
-and Events database adapter link both backends. Remove that requirement
-together with the native installer and migration closure, rather than only
-hiding a module in the UI. Verify both single-transport builds and their clean
+queries require an admitted Outbox writer. The Events database adapter now
+offers independent `outbox-publisher` and `iggy-publisher` build features.
+Current server and shared-owner builds explicitly enable both. Full server
+separation remains open: the shipped manifest still requires the Outbox
+module. Remove that requirement together with the native installer and
+migration closure, rather than only hiding a module in the UI. Verify both single-transport builds and their clean
 installations: Outbox without an Iggy process or journal, and Iggy without
 Outbox queue tables or workers. Check the normal Cargo dependency graph for
 both builds as well as startup, rollback, and durable delivery after restart.

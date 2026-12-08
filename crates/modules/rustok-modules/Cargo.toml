@@ -44,7 +44,7 @@ rustok-build.workspace = true
 rustok-runtime.workspace = true
 rustok-sandbox.workspace = true
 rustok-events.workspace = true
-rustok-events-module = { workspace = true, features = ["database-publisher"] }
+rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
 rustok-outbox-storage.workspace = true
 rustok-translation-targets.workspace = true
 rustok-storage.workspace = true

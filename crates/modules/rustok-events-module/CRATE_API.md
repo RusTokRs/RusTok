@@ -10,14 +10,20 @@
 
 ### Optional publisher composition
 
-The `database-publisher` feature provides `runtime_publisher` for CLI calls,
+Select `outbox-publisher` or `iggy-publisher` to compile the corresponding
+database backend. Neither is needed to register `EventsModule`. With either
+feature, the crate exposes `runtime_publisher` for CLI calls,
 `database_publisher` for independent processes, `database_transport` for
 registry-only composition, and `DatabaseEventWriter` for owner transactions
-without an injected publisher. The transaction writer resolves the journal on
-the transaction connection. The database-backed entry points use the admitted
-journal when bound and surface incomplete admission.
+without an injected publisher. The transaction writer resolves delivery on the
+existing transaction connection.
 
-`OutboxQueueObserver::for_transport` exposes the durable queue read side only
+With both features, the admitted journal takes precedence and an incomplete
+Iggy binding fails closed. An Iggy-only build requires an admitted journal
+and never selects Outbox. An Outbox-only build refuses a PostgreSQL database
+with an initialized, unretired Iggy checkpoint, even before broker admission.
+
+With `outbox-publisher`, `OutboxQueueObserver::for_transport` exposes the durable queue read side only
 for an admitted Outbox publisher. This also covers a previously saved
 Outbox-to-Iggy route during a controlled drain. The standalone Iggy journal
 and in-memory transports do not expose this observer. A scrape reads the

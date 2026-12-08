@@ -21,7 +21,7 @@ rustok-blog.workspace = true
 rustok-comments = { workspace = true, default-features = false, features = ["ports"] }
 rustok-cli-core.workspace = true
 rustok-core.workspace = true
-rustok-events-module = { workspace = true, features = ["database-publisher"] }
+rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"] }
 rustok-runtime.workspace = true
 sea-orm.workspace = true
 serde_json.workspace = true

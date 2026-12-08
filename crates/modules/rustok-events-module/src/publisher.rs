@@ -7,10 +7,92 @@ use rustok_core::{
         TransactionalEventWriter,
     },
 };
+#[cfg(feature = "iggy-publisher")]
 use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};
+#[cfg(feature = "outbox-publisher")]
 use rustok_outbox_storage::{OutboxTransport, SysEvents};
 use rustok_runtime::{HostRuntimeContext, db_clone};
-use sea_orm::{DatabaseConnection, DatabaseTransaction, EntityTrait, QuerySelect};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+#[cfg(feature = "outbox-publisher")]
+use sea_orm::{EntityTrait, QuerySelect};
+use sea_orm_migration::connection::IntoSchemaManagerConnection;
+
+enum DatabasePublisher {
+    #[cfg(feature = "outbox-publisher")]
+    Outbox,
+    #[cfg(feature = "iggy-publisher")]
+    Iggy(PostgresEventJournal),
+}
+
+impl DatabasePublisher {
+    async fn resolve<'db, C>(db: &'db C) -> Result<Self>
+    where
+        C: ConnectionTrait,
+        &'db C: IntoSchemaManagerConnection<'db>,
+    {
+        #[cfg(feature = "iggy-publisher")]
+        if let Some(journal) = PostgresEventJournal::from_bound_checkpoint(db).await? {
+            return Ok(Self::Iggy(journal));
+        }
+
+        #[cfg(all(feature = "outbox-publisher", not(feature = "iggy-publisher")))]
+        reject_unretired_iggy_checkpoint(db).await?;
+
+        #[cfg(feature = "outbox-publisher")]
+        {
+            Ok(Self::Outbox)
+        }
+
+        #[cfg(not(feature = "outbox-publisher"))]
+        Err(Error::Validation(
+            "Events requires an admitted Iggy journal; this build does not include Outbox".into(),
+        ))
+    }
+}
+
+/// An Outbox-only build must not overwrite the database's delivery choice.
+/// Even an initialized but not yet bound checkpoint fences Outbox until the
+/// cutover is completed or the journal is retired.
+#[cfg(all(feature = "outbox-publisher", not(feature = "iggy-publisher")))]
+async fn reject_unretired_iggy_checkpoint<'db, C>(db: &'db C) -> Result<()>
+where
+    C: ConnectionTrait,
+    &'db C: IntoSchemaManagerConnection<'db>,
+{
+    use sea_orm::{DbBackend, Statement};
+    use sea_orm_migration::SchemaManager;
+
+    if db.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+
+    let schema = SchemaManager::new(db);
+    if schema.has_table("iggy_journal_retirement").await?
+        && db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_journal_retirement WHERE singleton",
+            ))
+            .await?
+            .is_some()
+    {
+        return Ok(());
+    }
+    if schema.has_table("iggy_journal_checkpoint").await?
+        && db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_journal_checkpoint WHERE singleton",
+            ))
+            .await?
+            .is_some()
+    {
+        return Err(Error::Validation(
+            "Events has an initialized Iggy journal; this build does not include Iggy".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// Resolves the transactional writer for a process sharing the Events database.
 /// A bound journal is authoritative for Iggy. An incomplete or invalid binding
@@ -20,6 +102,7 @@ pub async fn database_publisher(
 ) -> Result<(ReliabilityLevel, TransactionalEventBus)> {
     let transport = database_transport(db).await?;
     let delivery = transport.reliability_level();
+    #[cfg(feature = "outbox-publisher")]
     if delivery == ReliabilityLevel::Outbox {
         SysEvents::find().limit(0).all(db).await.map_err(|error| {
             Error::Internal(format!("Events Outbox schema is unavailable: {error}"))
@@ -30,10 +113,15 @@ pub async fn database_publisher(
 
 /// Selects the shared database transport without starting delivery workers.
 pub async fn database_transport(db: &DatabaseConnection) -> Result<Arc<dyn EventTransport>> {
-    if let Some(journal) = PostgresJournalTransport::from_bound_checkpoint(db.clone()).await? {
-        return Ok(Arc::new(journal));
+    match DatabasePublisher::resolve(db).await? {
+        #[cfg(feature = "outbox-publisher")]
+        DatabasePublisher::Outbox => Ok(Arc::new(OutboxTransport::new(db.clone()))),
+        #[cfg(feature = "iggy-publisher")]
+        DatabasePublisher::Iggy(journal) => Ok(Arc::new(PostgresJournalTransport::new(
+            db.clone(),
+            journal,
+        )?)),
     }
-    Ok(Arc::new(OutboxTransport::new(db.clone())))
 }
 
 /// Uses the publisher already selected by a composed host when available.
@@ -49,12 +137,16 @@ pub async fn runtime_publisher(host: &HostRuntimeContext) -> Result<Transactiona
 /// Resolves delivery inside an already opened owner transaction when composition
 /// could not supply the host's publisher. It never opens a second DB connection.
 pub struct DatabaseEventWriter {
+    #[cfg(feature = "outbox-publisher")]
     outbox: OutboxTransport,
 }
 
 impl DatabaseEventWriter {
     pub fn new(db: DatabaseConnection) -> Self {
+        #[cfg(not(feature = "outbox-publisher"))]
+        drop(db);
         Self {
+            #[cfg(feature = "outbox-publisher")]
             outbox: OutboxTransport::new(db),
         }
     }
@@ -63,9 +155,38 @@ impl DatabaseEventWriter {
 #[async_trait::async_trait]
 impl TransactionalEventWriter for DatabaseEventWriter {
     async fn write_event(&self, txn: &DatabaseTransaction, event: EventEnvelope) -> Result<()> {
-        match PostgresEventJournal::from_bound_checkpoint(txn).await? {
-            Some(journal) => journal.write_event(txn, event).await,
-            None => self.outbox.write_event(txn, event).await,
+        match DatabasePublisher::resolve(txn).await? {
+            #[cfg(feature = "outbox-publisher")]
+            DatabasePublisher::Outbox => self.outbox.write_event(txn, event).await,
+            #[cfg(feature = "iggy-publisher")]
+            DatabasePublisher::Iggy(journal) => journal.write_event(txn, event).await,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::Database;
+
+    #[tokio::test]
+    async fn sqlite_never_selects_an_uncompiled_publisher() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let result = database_transport(&db).await;
+
+        #[cfg(feature = "outbox-publisher")]
+        assert_eq!(
+            result.unwrap().reliability_level(),
+            ReliabilityLevel::Outbox
+        );
+
+        #[cfg(not(feature = "outbox-publisher"))]
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("requires an admitted Iggy journal")
+        );
     }
 }

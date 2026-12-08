@@ -41,7 +41,7 @@ chrono.workspace = true
 rustok-core.workspace = true
 rustok-api.workspace = true
 rustok-events.workspace = true
-rustok-events-module = { workspace = true, features = ["database-publisher"], optional = true }
+rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"], optional = true }
 rustok-outbox-storage.workspace = true
 rustok-seo-targets = { workspace = true, features = ["server"] }
 rustok-translation-targets.workspace = true
