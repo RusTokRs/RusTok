@@ -66,11 +66,11 @@
 
 `pageTemplateKeys` exposes exact-tenant, exact-locale layout keys to authenticated
 `pages:create` principals. It returns only virtual `default` without `pages:manage`;
-non-default keys, full records and builder composition require `pages:manage`.
-Existing non-default pages may therefore be inaccessible in the builder to editors
-without that grant; a page-scoped composition permission remains open. Admin clients recheck their
-explicit selection immediately before creating a page, without silently substituting
-`default` on errors. REST and GraphQL creation validate every exact translation
+non-default keys, full records and arbitrary layout composition require `pages:manage`.
+`previewAssignedPageLayout` instead checks access to the page source and its exact
+translation before composing the assigned layout; the caller cannot supply a layout
+key. Admin clients recheck their explicit selection immediately before creating a
+page, without silently substituting `default` on errors. REST and GraphQL creation validate every exact translation
 locale against the chosen non-default layout, with Pages management
 permission and the same catalog locks as deletion on PostgreSQL and
 SQLite. Duplication validates the copied locales and layout under the
@@ -113,6 +113,10 @@ access, rejects a stale page version or unavailable alternative, and reads
 the exact saved draft or current body and exact-locale layout/sections from
 the same read snapshot. It accepts no authored body or catalog definitions
 and does not save, lock for a later write, or publish anything.
+
+Layout previews and reviewed publication allocate deterministic section IDs
+without taking component IDs (including opaque imports), authored HTML anchors,
+or provider form IDs from the page body.
 
 `pageTemplatePublishedUsage(key, locale, after)` reports live translations
 assigned to the exact layout, with UUID cursor pagination. Managers can

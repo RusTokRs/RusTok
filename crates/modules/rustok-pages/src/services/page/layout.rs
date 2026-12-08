@@ -31,12 +31,7 @@ pub(crate) fn compose_layout_document(
             "A template layout requires exactly one Fly page",
         ));
     }
-    let mut used = BTreeSet::new();
-    document.project().visit_components(|component, _, _| {
-        if let Some(id) = &component.id {
-            used.insert(id.clone());
-        }
-    });
+    let mut used = fly::project_identity_ids(&document);
     let root = document.project_mut().pages[0]
         .component
         .as_mut()
@@ -181,6 +176,47 @@ mod tests {
             nodes[0]["id"], nodes[1]["id"],
             "generated IDs cannot shadow body IDs"
         );
+    }
+
+    #[test]
+    fn layout_ids_do_not_shadow_opaque_components_html_anchors_or_forms() {
+        let authored = json!([
+            {"id": "opaque-host", "type": "wrapper", "components": {"id": "layout-header-1", "type": "text"}},
+            {"id": "section", "type": "text", "attributes": {"id": "layout-header-1-2"}, "content": "Anchor"},
+            {"id": "form-node", "type": "form", "flyForm": {"id": "layout-header-1-3", "action_url": "/signup"}},
+            {"id": "link", "type": "link", "attributes": {"href": "#layout-header-1-2", "id": "layout-footer-1"}}
+        ]);
+        let source = json!({"pages": [{"id": "landing", "component": {
+            "id": "root",
+            "type": "wrapper",
+            "components": authored.clone()
+        }}]})
+        .to_string();
+        let source_document = GrapesJsCodec::decode_str(&source).expect("authored project");
+        let canonical_source = GrapesJsCodec::encode_value(&source_document).expect("Fly encoding");
+        let authored = &canonical_source["pages"][0]["component"]["components"];
+        let compose = || {
+            compose_layout_document(
+                &source,
+                &["site-header".into()],
+                &["site-footer".into()],
+                &symbols(),
+            )
+            .expect("layout projection")
+        };
+        let composed = compose();
+        assert_eq!(composed, compose(), "slot identities must be deterministic");
+        let project: Value = serde_json::from_str(&composed).expect("Fly projection");
+        let nodes = project["pages"][0]["component"]["components"]
+            .as_array()
+            .expect("root children");
+        assert_eq!(nodes[0]["id"], "layout-header-1-4");
+        assert_eq!(nodes[5]["id"], "layout-footer-1-2");
+        assert_eq!(&nodes[1..5], authored.as_array().expect("authored nodes"));
+        let restored: Value =
+            serde_json::from_str(&strip_layout_nodes(&composed).expect("remove projected slots"))
+                .expect("authored body");
+        assert_eq!(&restored["pages"][0]["component"]["components"], authored);
     }
 
     #[test]
