@@ -208,5 +208,6 @@ pages-nativeSymbol-layersEmpty = No editable plain-text layer is selected.
 pages-nativeSymbol-text = Layer text
 pages-nativeSymbol-save = Save text
 pages-nativeSymbol-preview = Section preview
+pages-nativeSymbol-previewUnsaved = Preview without saving (new tab)
 
 pages-nativeSymbol-lineBreaks = Line breaks are saved in the text. How they display depends on the layer’s style.

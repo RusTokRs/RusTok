@@ -517,6 +517,12 @@ async fn main() {
                 rustok_pages_admin::NATIVE_SYMBOL_TEXT_FORM_LIMIT,
             )),
         )
+        .route(
+            rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH,
+            post(rustok_pages_admin::preview_native_symbol_text).layer(DefaultBodyLimit::max(
+                rustok_pages_admin::NATIVE_SYMBOL_TEXT_FORM_LIMIT,
+            )),
+        )
         .leptos_routes_with_context(
             &options,
             unique_routes,

@@ -3196,13 +3196,7 @@ pub fn render_section_preview(
     document: &ProjectDocument,
     nonce: Option<&str>,
 ) -> fly::FlyResult<String> {
-    let resolved = fly::resolve_symbol_instances(document)?;
-    let policy = RenderPolicy {
-        allow_relative_urls: false,
-        ..RenderPolicy::default()
-    };
-    let frame = render_page(&resolved, &PageSelection::First, &policy)?;
-    let html = fly::compose_document_html(&fly::PageHead::default(), &frame.css, &frame.html);
+    let html = render_section_preview_document(document)?;
     let html = nonce
         .and_then(|nonce| fly::document_html_with_style_nonce(&html, nonce))
         .unwrap_or(html);
@@ -3214,6 +3208,22 @@ pub fn render_section_preview(
             "img-src data: https: http:; form-action 'none'; base-uri 'none'\">",
         ),
         1,
+    ))
+}
+
+/// Render the canonical section document for a host that supplies its own
+/// isolation and content security policy in the HTTP response.
+pub fn render_section_preview_document(document: &ProjectDocument) -> fly::FlyResult<String> {
+    let resolved = fly::resolve_symbol_instances(document)?;
+    let policy = RenderPolicy {
+        allow_relative_urls: false,
+        ..RenderPolicy::default()
+    };
+    let frame = render_page(&resolved, &PageSelection::First, &policy)?;
+    Ok(fly::compose_document_html(
+        &fly::PageHead::default(),
+        &frame.css,
+        &frame.html,
     ))
 }
 

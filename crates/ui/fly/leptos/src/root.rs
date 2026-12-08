@@ -26,6 +26,7 @@ pub use editor::{
     FlyAssets, FlyCanvasPreview, FlyComponentProperties, FlyContributionSummary,
     FlyEditorWorkspace, FlyLayerTree, FlyPageProperties, FlyPageTabs, FlyPalette, FlyStyleRules,
     FlyThemeTokenEditor, FlyThemeTokens, WorkspaceIntentContext, render_section_preview,
+    render_section_preview_document,
 };
 pub use foundation::{
     AuthenticatedInlineEditGrant, AuthenticatedInlineEditRequest, AutoScrollDelta,

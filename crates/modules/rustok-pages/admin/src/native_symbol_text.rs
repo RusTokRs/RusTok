@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub const NATIVE_SYMBOL_TEXT_SAVE_PATH: &str = "/api/admin/pages/symbol/text";
+pub const NATIVE_SYMBOL_TEXT_PREVIEW_PATH: &str = "/api/admin/pages/symbol/text/preview";
 // Browsers submit line feeds as CRLF, and each byte can take three URL-encoded characters.
 pub const NATIVE_SYMBOL_TEXT_FORM_LIMIT: usize = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 8 * 1024;
@@ -90,7 +91,7 @@ fn patch_text(
     workspace: &SymbolWorkspace,
     layer: &str,
     text: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<fly::ProjectDocument>, String> {
     let document = workspace.document();
     let existing = document
         .component(layer)
@@ -107,7 +108,7 @@ fn patch_text(
                 .set_field("content", serde_json::Value::String(text.to_owned())),
         })
         .map_err(|error| error.to_string())?;
-    workspace.encode(editor.document()).map(Some)
+    Ok(Some(editor.document().clone()))
 }
 
 fn no_store(response: impl IntoResponse) -> Response {
@@ -119,82 +120,113 @@ fn no_store(response: impl IntoResponse) -> Response {
     response
 }
 
-pub async fn save_native_symbol_text(
-    Extension(auth): Extension<ServerAuthSnapshot>,
-    Form(input): Form<NativeSymbolTextForm>,
-) -> Response {
+struct PreparedTextEdit {
+    token: String,
+    tenant: String,
+    symbol: SiteSymbolSummary,
+    layer: String,
+    workspace: SymbolWorkspace,
+    edited: Option<fly::ProjectDocument>,
+}
+
+async fn prepare_text_edit(
+    auth: ServerAuthSnapshot,
+    input: NativeSymbolTextForm,
+) -> Result<PreparedTextEdit, Response> {
     let (Some(session), Some(user)) = (auth.session, auth.user) else {
-        return no_store((
+        return Err(no_store((
             StatusCode::UNAUTHORIZED,
             "A verified admin session is required.",
-        ));
+        )));
     };
     if user.email_verification_required
         || !effective_permissions_grant(&user.permissions, "pages:manage")
         || !crate::csrf_secret_from_access_token(&session.token)
             .is_some_and(|secret| crate::verify_csrf_token(&secret, &input.csrf))
     {
-        return no_store((
+        return Err(no_store((
             StatusCode::FORBIDDEN,
             "The session cannot edit site symbols. Reopen the editor.",
-        ));
+        )));
     }
     let Some(locale) = locale_key(&input.locale) else {
-        return no_store((StatusCode::BAD_REQUEST, "Invalid symbol locale."));
+        return Err(no_store((
+            StatusCode::BAD_REQUEST,
+            "Invalid symbol locale.",
+        )));
     };
+    let invalid_edit = || no_store((StatusCode::BAD_REQUEST, "Invalid symbol text edit."));
     if fly::validate_identifier(&input.symbol_id).is_err()
         || fly::validate_identifier(&input.layer).is_err()
         || input.revision.len() != 64
         || !input.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return no_store((StatusCode::BAD_REQUEST, "Invalid symbol text edit."));
+        return Err(invalid_edit());
     }
-    let Some(text) = normalize_native_text(&input.text) else {
-        return no_store((StatusCode::BAD_REQUEST, "Invalid symbol text edit."));
-    };
-    let token = Some(session.token);
-    let tenant = Some(session.tenant);
-    let catalog =
-        match transport::fetch_site_symbols(token.clone(), tenant.clone(), locale.clone()).await {
-            Ok(catalog) => catalog,
-            Err(_) => {
-                return no_store((
-                    StatusCode::BAD_GATEWAY,
-                    "The symbol catalog could not be loaded.",
-                ));
-            }
-        };
-    let conflict = || {
+    let text = normalize_native_text(&input.text).ok_or_else(invalid_edit)?;
+    let catalog = transport::fetch_site_symbols(
+        Some(session.token.clone()),
+        Some(session.tenant.clone()),
+        locale.clone(),
+    )
+    .await
+    .map_err(|_| {
         no_store((
-            StatusCode::CONFLICT,
-            "The site symbol changed or was removed. Copy your text before reopening the editor.",
+            StatusCode::BAD_GATEWAY,
+            "The symbol catalog could not be loaded.",
         ))
-    };
-    let Some(symbol) = catalog
+    })?;
+    let symbol = catalog
         .iter()
         .find(|symbol| symbol.symbol_id == input.symbol_id && symbol.locale == locale)
-    else {
-        return conflict();
+        .filter(|symbol| symbol.revision == input.revision)
+        .ok_or_else(revision_conflict)?;
+    let unprocessable = |error| no_store((StatusCode::UNPROCESSABLE_ENTITY, error));
+    let workspace = SymbolWorkspace::open(&symbol.symbol_id, &symbol.content_json, &catalog)
+        .map_err(unprocessable)?;
+    let edited = patch_text(&workspace, &input.layer, &text).map_err(unprocessable)?;
+    Ok(PreparedTextEdit {
+        token: session.token,
+        tenant: session.tenant,
+        symbol: symbol.clone(),
+        layer: input.layer,
+        workspace,
+        edited,
+    })
+}
+
+fn revision_conflict() -> Response {
+    no_store((
+        StatusCode::CONFLICT,
+        "The site symbol changed or was removed. Copy your text before reopening the editor.",
+    ))
+}
+
+pub async fn save_native_symbol_text(
+    Extension(auth): Extension<ServerAuthSnapshot>,
+    Form(input): Form<NativeSymbolTextForm>,
+) -> Response {
+    let edit = match prepare_text_edit(auth, input).await {
+        Ok(edit) => edit,
+        Err(response) => return response,
     };
-    if symbol.revision != input.revision {
-        return conflict();
-    }
-    let address = editor_address(&locale, Some(&symbol.symbol_id), Some(&input.layer));
-    let updated = SymbolWorkspace::open(&symbol.symbol_id, &symbol.content_json, &catalog)
-        .and_then(|workspace| patch_text(&workspace, &input.layer, &text));
-    let content = match updated {
-        Ok(Some(content)) => content,
-        Ok(None) => return no_store(Redirect::to(&address)),
+    let symbol = edit.symbol;
+    let address = editor_address(&symbol.locale, Some(&symbol.symbol_id), Some(&edit.layer));
+    let Some(document) = edit.edited else {
+        return no_store(Redirect::to(&address));
+    };
+    let content = match edit.workspace.encode(&document) {
+        Ok(content) => content,
         Err(error) => return no_store((StatusCode::UNPROCESSABLE_ENTITY, error)),
     };
     match transport::save_site_symbol(
-        token,
-        tenant,
-        symbol.symbol_id.clone(),
-        locale,
-        symbol.name.clone(),
+        Some(edit.token),
+        Some(edit.tenant),
+        symbol.symbol_id,
+        symbol.locale,
+        symbol.name,
         content,
-        Some(input.revision),
+        Some(symbol.revision),
     )
     .await
     {
@@ -206,7 +238,7 @@ pub async fn save_native_symbol_text(
                 .and_then(|info| info.code.as_deref())
                 == Some(REVISION_CONFLICT) =>
         {
-            conflict()
+            revision_conflict()
         }
         Err(error) if matches!(error.error, rustok_graphql::GraphqlHttpError::Graphql(_)) => {
             no_store((
@@ -218,6 +250,38 @@ pub async fn save_native_symbol_text(
             StatusCode::BAD_GATEWAY,
             "Could not confirm the save. Reopen the editor before retrying.",
         )),
+    }
+}
+
+/// This form destination only reads the catalog and renders a temporary Fly document.
+pub async fn preview_native_symbol_text(
+    Extension(auth): Extension<ServerAuthSnapshot>,
+    Form(input): Form<NativeSymbolTextForm>,
+) -> Response {
+    let edit = match prepare_text_edit(auth, input).await {
+        Ok(edit) => edit,
+        Err(response) => return response,
+    };
+    let document = edit.edited.unwrap_or_else(|| edit.workspace.document());
+    native_symbol_text_preview_response(&document)
+}
+
+fn native_symbol_text_preview_response(document: &fly::ProjectDocument) -> Response {
+    let html = match fly_leptos::render_section_preview_document(document) {
+        Ok(html) => html,
+        Err(error) => return no_store((StatusCode::UNPROCESSABLE_ENTITY, error.to_string())),
+    };
+    match crate::pages_server_preview_response(&html) {
+        Ok(mut response) => {
+            response.headers_mut().append(
+                header::CONTENT_SECURITY_POLICY,
+                header::HeaderValue::from_static(
+                    "sandbox; form-action 'none'; frame-ancestors 'none'",
+                ),
+            );
+            response
+        }
+        Err(error) => no_store((StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
     }
 }
 
@@ -297,6 +361,10 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
         "Line breaks are saved in the text. How they display depends on the layer's style.",
     );
     let save = label("pages.nativeSymbol.save", "Save text");
+    let preview_unsaved = label(
+        "pages.nativeSymbol.previewUnsaved",
+        "Preview without saving (new tab)",
+    );
     let preview_label = label("pages.nativeSymbol.preview", "Section preview");
     let symbol = use_route_query_value(SYMBOL_KEY);
     let locale = use_route_query_value(LOCALE_KEY);
@@ -386,7 +454,7 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
                                     }).collect_view()}</ul>
                                     {match selected {
                                         Some((layer, text)) => view! {
-                                            <form method="post" action=NATIVE_SYMBOL_TEXT_SAVE_PATH class="flex flex-wrap items-end gap-3">
+                                            <form method="post" action=NATIVE_SYMBOL_TEXT_SAVE_PATH class="flex flex-wrap items-end gap-3" {.. leptos::attr::rel("noopener")}>
                                                 <Input r#type="hidden" name="symbol_id" default_value=symbol_id render_value=true />
                                                 <Input r#type="hidden" name="locale" default_value=locale render_value=true />
                                                 <Input r#type="hidden" name="layer" default_value=layer render_value=true />
@@ -398,6 +466,7 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
                                                     <p id="site-symbol-line-breaks" class="text-xs text-muted-foreground">{line_breaks.get_value()}</p>
                                                 </div>
                                                 <Button size=Size::Sm r#type="submit">{save.get_value()}</Button>
+                                                <NativeTextPreviewButton label=preview_unsaved.get_value() />
                                             </form>
                                         }.into_any(),
                                         None => view! { <p>{layers_empty.get_value()}</p> }.into_any(),
@@ -413,6 +482,16 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
             </Suspense>
         </details>
     }.into_any()
+}
+
+#[component]
+fn NativeTextPreviewButton(label: String) -> impl IntoView {
+    view! {
+        <Button size=Size::Sm variant=rustok_ui_leptos::ButtonVariant::Outline r#type="submit"
+            attr:formaction=NATIVE_SYMBOL_TEXT_PREVIEW_PATH attr:formtarget="_blank">
+            {label}
+        </Button>
+    }
 }
 
 #[cfg(test)]
@@ -432,8 +511,9 @@ mod tests {
             "extra": {"unchanged": true}
         });
         let workspace = SymbolWorkspace::open("header", &source.to_string(), &catalog).unwrap();
-        assert_eq!(patch_text(&workspace, "copy", "Old").unwrap(), None);
-        let saved = patch_text(&workspace, "copy", "New").unwrap().unwrap();
+        assert!(patch_text(&workspace, "copy", "Old").unwrap().is_none());
+        let edited = patch_text(&workspace, "copy", "New").unwrap().unwrap();
+        let saved = workspace.encode(&edited).unwrap();
         let symbol: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(symbol["components"][0]["content"], "New");
         assert_eq!(
@@ -451,10 +531,11 @@ mod tests {
         let workspace = SymbolWorkspace::open("header", &source.to_string(), &[]).unwrap();
         let same = normalize_native_text("\r\nOld\r\nSecond  ").unwrap();
         assert_eq!(same, "\nOld\nSecond  ");
-        assert_eq!(patch_text(&workspace, "copy", &same).unwrap(), None);
+        assert!(patch_text(&workspace, "copy", &same).unwrap().is_none());
 
         let new = normalize_native_text("\r\nРаз\rДва\r\n").unwrap();
-        let saved = patch_text(&workspace, "copy", &new).unwrap().unwrap();
+        let edited = patch_text(&workspace, "copy", &new).unwrap().unwrap();
+        let saved = workspace.encode(&edited).unwrap();
         let symbol: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(symbol["components"][0]["content"], "\nРаз\nДва\n");
     }
@@ -466,14 +547,68 @@ mod tests {
         assert!(normalize_native_text("before\0after").is_none());
     }
 
+    #[tokio::test]
+    async fn native_preview_uses_the_edit_without_replacing_the_saved_document() {
+        let source = json!({"components": [
+            {"id": "copy", "type": "text", "content": "Saved heading"},
+            {"id": "other", "type": "text", "content": "Unchanged sibling"}
+        ]});
+        let workspace = SymbolWorkspace::open("header", &source.to_string(), &[]).unwrap();
+        let edited = patch_text(&workspace, "copy", "Unsaved heading")
+            .unwrap()
+            .unwrap();
+        let response = native_symbol_text_preview_response(&edited);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let policies = response.headers().get_all(header::CONTENT_SECURITY_POLICY);
+        let mut policies = policies.iter();
+        assert!(
+            policies
+                .next()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("style-src 'sha256-")
+        );
+        assert_eq!(
+            policies.next().unwrap(),
+            "sandbox; form-action 'none'; frame-ancestors 'none'"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.contains("Unsaved heading"));
+        assert!(html.contains("Unchanged sibling"));
+        assert!(!html.contains("Saved heading"));
+        let saved = fly_leptos::render_section_preview(&workspace.document(), None).unwrap();
+        assert!(saved.contains("Saved heading"));
+        assert!(!saved.contains("Unsaved heading"));
+    }
+
     #[test]
-    fn native_symbol_handler_can_mount_on_an_axum_form_route() {
-        drop(axum::Router::<()>::new().route(
-            NATIVE_SYMBOL_TEXT_SAVE_PATH,
-            axum::routing::post(save_native_symbol_text).layer(
-                axum::extract::DefaultBodyLimit::max(NATIVE_SYMBOL_TEXT_FORM_LIMIT),
-            ),
-        ));
+    fn native_preview_button_overrides_the_form_destination_and_opens_a_new_tab() {
+        let html = view! { <NativeTextPreviewButton label="Preview".to_string() /> }.to_html();
+        let opening = html.split_once('>').unwrap().0;
+        assert!(opening.starts_with(concat!("<", "button")));
+        assert!(opening.contains("type=\"submit\""));
+        assert!(opening.contains(&format!("formaction=\"{NATIVE_SYMBOL_TEXT_PREVIEW_PATH}\"")));
+        assert!(opening.contains("formtarget=\"_blank\""));
+    }
+
+    #[test]
+    fn native_symbol_handlers_can_mount_on_axum_form_routes() {
+        use axum::{extract::DefaultBodyLimit, routing::post};
+
+        drop(
+            axum::Router::<()>::new()
+                .route(NATIVE_SYMBOL_TEXT_SAVE_PATH, post(save_native_symbol_text))
+                .route(
+                    NATIVE_SYMBOL_TEXT_PREVIEW_PATH,
+                    post(preview_native_symbol_text),
+                )
+                .layer(DefaultBodyLimit::max(NATIVE_SYMBOL_TEXT_FORM_LIMIT)),
+        );
     }
 
     #[test]

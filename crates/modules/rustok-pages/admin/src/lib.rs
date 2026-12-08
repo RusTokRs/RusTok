@@ -87,8 +87,8 @@ pub use fly_browser::{
 };
 #[cfg(feature = "ssr")]
 pub use native_symbol_text::{
-    NATIVE_SYMBOL_TEXT_FORM_LIMIT, NATIVE_SYMBOL_TEXT_SAVE_PATH, NativeSymbolTextEditorMounted,
-    save_native_symbol_text,
+    NATIVE_SYMBOL_TEXT_FORM_LIMIT, NATIVE_SYMBOL_TEXT_PREVIEW_PATH, NATIVE_SYMBOL_TEXT_SAVE_PATH,
+    NativeSymbolTextEditorMounted, preview_native_symbol_text, save_native_symbol_text,
 };
 #[cfg(feature = "ssr")]
 pub use preview::{

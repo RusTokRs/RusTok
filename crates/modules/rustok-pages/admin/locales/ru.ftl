@@ -204,5 +204,6 @@ pages-nativeSymbol-layersEmpty = Не выбран слой с редактир�
 pages-nativeSymbol-text = Текст слоя
 pages-nativeSymbol-save = Сохранить текст
 pages-nativeSymbol-preview = Предпросмотр секции
+pages-nativeSymbol-previewUnsaved = Предпросмотр без сохранения (новая вкладка)
 
 pages-nativeSymbol-lineBreaks = Переносы сохраняются в тексте. Как они отображаются, зависит от стиля слоя.

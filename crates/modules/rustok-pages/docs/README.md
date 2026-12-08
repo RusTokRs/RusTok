@@ -106,8 +106,10 @@ the hydrated Site Symbols catalog opens it as one Fly section with an isolated
 preview. Save projects only the section's components, styles and assets back
 to the existing revision-checked symbol mutation; nested sections stay
 references. The standalone SSR workbench also has a native plain-text and heading editor
-with multiline input and an isolated preview. Line breaks round-trip without
-changing the layer’s Fly styles. It applies the same Fly patch to the selected
+with multiline input. Its preview button opens the unsaved text in a separate,
+sandboxed tab without writing to the catalog or clearing the form. Both
+preview and save check the exact-locale symbol revision; neither republishes
+pages. Line breaks round-trip without changing the layer’s Fly styles. It applies the same Fly patch to the selected
 saved definition and sends the observed revision to the same Pages write
 command without requiring hydration. Block and style editing still use the
 hydrated editor.

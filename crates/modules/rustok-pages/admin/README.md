@@ -195,11 +195,14 @@ resolved from the same locale and remain references in the edited definition.
 Save writes only that symbol through the existing revision-checked catalog
 mutation; it neither changes the layout's slot order nor republishes pages.
 Use **Return to JSON** to see the last valid document, or Undo in Fly to repair
-an invalid edit before saving. The standalone SSR workbench also offers **Edit shared section text**. Open a
-locale and symbol, choose a plain text or heading layer and submit
-the native form. It uses the same isolated preview and Fly command validation,
-binds to the verified browser session and rechecks the symbol revision before
-writing. The multiline control preserves spaces and line breaks; the existing
-Fly styles still control how whitespace renders. Nested references and
-rich-text structures stay unchanged. Adding blocks and editing styles still
-uses the hydrated Fly workspace.
+an invalid edit before saving.
+
+The standalone SSR workbench also offers **Edit shared section text**. Open a
+locale and symbol, then choose a plain-text or heading layer. **Preview without
+saving** opens the current form text in a sandboxed tab and leaves the form
+open; **Save text** writes the change to the catalog. Both use the same Fly
+patch and require a verified browser session, a valid CSRF token and the
+current revision of the exact-locale symbol. The multiline control preserves
+spaces and line breaks; the existing Fly styles still control how whitespace
+renders. Nested references and rich-text structures stay unchanged. Adding
+blocks and editing styles still uses the hydrated Fly workspace.

@@ -66,11 +66,13 @@ pub async fn admin_security_headers(mut request: Request, next: Next) -> Respons
     headers.insert("x-xss-protection", HeaderValue::from_static("0"));
     headers.insert(
         "referrer-policy",
-        HeaderValue::from_static(if is_richtext_frame_surface(&path) {
-            "no-referrer"
-        } else {
-            "strict-origin-when-cross-origin"
-        }),
+        HeaderValue::from_static(
+            if is_richtext_frame_surface(&path) || is_page_preview_surface(&path) {
+                "no-referrer"
+            } else {
+                "strict-origin-when-cross-origin"
+            },
+        ),
     );
     headers.insert(
         "permissions-policy",
@@ -340,6 +342,43 @@ mod tests {
             "SAMEORIGIN"
         );
         assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    }
+
+    #[tokio::test]
+    async fn native_symbol_preview_preserves_both_policies_and_omits_referrers() {
+        use axum::{http::header, routing::post};
+        use rustok_pages_admin::NATIVE_SYMBOL_TEXT_PREVIEW_PATH;
+
+        const DOCUMENT_POLICY: &str = "default-src 'none'; style-src 'sha256-abc='";
+        const SANDBOX_POLICY: &str = "sandbox; form-action 'none'; frame-ancestors 'none'";
+        let app = Router::new()
+            .route(
+                NATIVE_SYMBOL_TEXT_PREVIEW_PATH,
+                post(|| async {
+                    let mut response = axum::response::Response::new(Body::empty());
+                    for policy in [DOCUMENT_POLICY, SANDBOX_POLICY] {
+                        response.headers_mut().append(
+                            header::CONTENT_SECURITY_POLICY,
+                            axum::http::HeaderValue::from_static(policy),
+                        );
+                    }
+                    response
+                }),
+            )
+            .layer(middleware::from_fn(admin_security_headers));
+        let response = app
+            .oneshot(
+                Request::post(NATIVE_SYMBOL_TEXT_PREVIEW_PATH)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let policies = response.headers().get_all(header::CONTENT_SECURITY_POLICY);
+        let mut policies = policies.iter();
+        assert_eq!(policies.next().unwrap(), DOCUMENT_POLICY);
+        assert_eq!(policies.next().unwrap(), SANDBOX_POLICY);
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
     }
 
     #[tokio::test]
