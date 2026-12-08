@@ -639,7 +639,11 @@ pub async fn rollback_module_transition_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "admin/module-navigation-slugs")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "admin/module-navigation-slugs",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 pub async fn module_navigation_slugs_native() -> Result<Vec<String>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {

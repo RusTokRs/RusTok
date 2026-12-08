@@ -777,7 +777,11 @@ fn map_schema_port_error(error: rustok_api::PortError) -> ServerFnError {
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/attributes")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/attributes",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_attributes_native(
     tenant_id: String,
     locale: String,
@@ -817,7 +821,11 @@ async fn product_admin_attributes_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/categories")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/categories",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_categories_native(
     tenant_id: String,
     locale: String,
@@ -857,7 +865,11 @@ async fn product_admin_categories_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/catalog-search-options")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/catalog-search-options",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_catalog_search_options_native(
     locale: String,
 ) -> Result<ProductCatalogSearchOptions, ServerFnError> {
@@ -900,7 +912,11 @@ async fn product_admin_catalog_search_options_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/attribute-schemas")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/attribute-schemas",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_attribute_schemas_native(
     tenant_id: String,
     locale: String,
@@ -940,7 +956,11 @@ async fn product_admin_attribute_schemas_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/effective-form")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/effective-form",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_effective_form_native(
     tenant_id: String,
     product_id: Option<String>,
@@ -1079,7 +1099,11 @@ async fn product_admin_effective_form_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/attribute-values")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/attribute-values",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_attribute_values_native(
     tenant_id: String,
     product_id: String,
@@ -1118,7 +1142,11 @@ async fn product_admin_attribute_values_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/save-attribute-values")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/save-attribute-values",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_save_attribute_values_native(
     tenant_id: String,
     product_id: String,
@@ -1175,7 +1203,8 @@ async fn product_admin_save_attribute_values_native(
 
 #[server(
     prefix = "/api/fn",
-    endpoint = "product/admin/clear-detached-attribute-values"
+    endpoint = "product/admin/clear-detached-attribute-values",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
 )]
 async fn product_admin_clear_detached_attribute_values_native(
     tenant_id: String,
@@ -1237,7 +1266,11 @@ async fn product_admin_clear_detached_attribute_values_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/create-attribute")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/create-attribute",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_create_attribute_native(
     tenant_id: String,
     locale: String,
@@ -1308,7 +1341,11 @@ async fn product_admin_create_attribute_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/create-attribute-option")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/create-attribute-option",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_create_attribute_option_native(
     tenant_id: String,
     locale: String,
@@ -1363,7 +1400,11 @@ async fn product_admin_create_attribute_option_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/create-category")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/create-category",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_create_category_native(
     tenant_id: String,
     locale: String,
@@ -1428,7 +1469,11 @@ async fn product_admin_create_category_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/create-attribute-schema")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/create-attribute-schema",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_create_schema_native(
     tenant_id: String,
     locale: String,
@@ -1484,7 +1529,8 @@ async fn product_admin_create_schema_native(
 
 #[server(
     prefix = "/api/fn",
-    endpoint = "product/admin/set-category-schema-mode"
+    endpoint = "product/admin/set-category-schema-mode",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
 )]
 async fn product_admin_set_category_schema_mode_native(
     tenant_id: String,
@@ -1538,7 +1584,11 @@ async fn product_admin_set_category_schema_mode_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/bind-schema-attribute")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/bind-schema-attribute",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_bind_schema_attribute_native(
     tenant_id: String,
     draft: BindSchemaAttributeDraft,
@@ -1600,7 +1650,11 @@ async fn product_admin_bind_schema_attribute_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/create-schema-group")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/create-schema-group",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_create_schema_group_native(
     tenant_id: String,
     locale: String,
@@ -1655,7 +1709,11 @@ async fn product_admin_create_schema_group_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/create-category-group")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/create-category-group",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_create_category_group_native(
     tenant_id: String,
     locale: String,
@@ -1710,7 +1768,11 @@ async fn product_admin_create_category_group_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "product/admin/bind-category-attribute")]
+#[server(
+    prefix = "/api/fn",
+    endpoint = "product/admin/bind-category-attribute",
+    client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient
+)]
 async fn product_admin_bind_category_attribute_native(
     tenant_id: String,
     draft: BindCategoryAttributeDraft,
