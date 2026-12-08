@@ -17,6 +17,7 @@ workspace = true
 
 
 [features]
+forms-intake = []
 default = ["server"]
 server = [
   "dep:async-trait",

@@ -182,17 +182,18 @@ state in both. See the [browser verification record](../../crates/modules/rustok
 
 ## Manifest-derived build plans
 
-The managed Blog and Forum pilots use `mod-blog` and `mod-forum` for the
-native server and `ui-blog` and `ui-forum` for Leptos. Direct builds still use
+Blog, Forum, and Forms select the native runtime and Leptos packages from
+the same candidate manifest. Forms uses `ui-forms` in admin and
+`forms-intake` in the storefront; it has no storefront UI package. Direct builds still use
 the checked-in defaults. Candidate build plans and embedded release builders
 share one feature-selection policy. For queued jobs, the executor builds the
 embedded admin bundle first and serializes writes to the same workspace.
 
 Install/Uninstall for those modules queues a revision-bound candidate without
 updating the serving composition. The runtime still verifies the active
-manifest against its own compiled registry. Removing Blog or Forum excludes
-the runtime and its Leptos packages, not shared dependencies such as Taxonomy
-or the separate schema packages used by the installer. Candidate compilation
+manifest against its own compiled registry. Removing a managed module
+excludes its runtime and Leptos contributions, not shared dependencies such
+as Taxonomy or Email or the separate installer schema packages. Candidate compilation
 is not deployment or activation.
 
 The managed membership preflight checks the serving manifest against its
@@ -314,14 +315,14 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
   navigation. Some Blog/Forum HTTP and native adapters, Search eligibility,
   and background consumers still check the stored tenant override directly.
   The shared GraphQL check does not verify or replace those separate guards.
-- Native package removal is not complete across the catalog. Forum and Blog
-  are the reference build boundaries: removal excludes their runtime and
-  both Leptos UI packages without changing the installer migration history.
+- Native package removal is not complete across the catalog. Forum, Blog,
+  and Forms are the reference build boundaries: removal excludes their
+  runtime and Leptos surfaces without deleting installer migration history.
   The
   [removal matrix](../../scripts/verify/verify-native-module-removal-matrix.py)
   reports these package edges without deploying; `--strict` fails while
   removable modules remain linked.
-- Blog and Forum candidate snapshots are not yet wired to trusted signed-build
+- Managed native candidate snapshots are not yet wired to trusted signed-build
   admission and activation. Staging must prove uninstall, reinstall, preserved
   data and rollback before operators rely on the controls in production.
 

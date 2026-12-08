@@ -4,33 +4,55 @@
 struct ManagedModule {
     slug: &'static str,
     server_feature: &'static str,
-    leptos_feature: &'static str,
+    admin_feature: &'static str,
+    storefront_feature: &'static str,
 }
 
 const MANAGED_MODULES: &[ManagedModule] = &[
     ManagedModule {
         slug: "blog",
         server_feature: "mod-blog",
-        leptos_feature: "ui-blog",
+        admin_feature: "ui-blog",
+        storefront_feature: "ui-blog",
     },
     ManagedModule {
         slug: "forum",
         server_feature: "mod-forum",
-        leptos_feature: "ui-forum",
+        admin_feature: "ui-forum",
+        storefront_feature: "ui-forum",
+    },
+    ManagedModule {
+        slug: "forms",
+        server_feature: "mod-forms",
+        admin_feature: "ui-forms",
+        storefront_feature: "forms-intake",
     },
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeptosSurface {
+    Admin,
+    Storefront,
+}
 
 pub fn supports_native_membership_candidate(slug: &str) -> bool {
     MANAGED_MODULES.iter().any(|module| module.slug == slug)
 }
 
-pub fn leptos_features(mode: &str, installed: impl Fn(&str) -> bool) -> Vec<String> {
+pub fn leptos_features(
+    surface: LeptosSurface,
+    mode: &str,
+    installed: impl Fn(&str) -> bool,
+) -> Vec<String> {
     std::iter::once(mode.to_owned())
         .chain(
             MANAGED_MODULES
                 .iter()
                 .filter(|module| installed(module.slug))
-                .map(|module| module.leptos_feature.to_owned()),
+                .map(|module| match surface {
+                    LeptosSurface::Admin => module.admin_feature.to_owned(),
+                    LeptosSurface::Storefront => module.storefront_feature.to_owned(),
+                }),
         )
         .collect()
 }
@@ -63,4 +85,27 @@ pub fn server_features(
         })
         .cloned()
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forms_compiles_only_its_surface_specific_support() {
+        let forms_only = |slug: &str| slug == "forms";
+        assert!(supports_native_membership_candidate("forms"));
+        assert_eq!(
+            leptos_features(LeptosSurface::Admin, "hydrate", forms_only),
+            ["hydrate", "ui-forms"],
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", forms_only),
+            ["ssr", "forms-intake"],
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", |_| false),
+            ["ssr"],
+        );
+    }
 }

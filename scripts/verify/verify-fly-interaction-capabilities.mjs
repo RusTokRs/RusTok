@@ -100,7 +100,7 @@ requireMarkers('capability', [
   'pub struct InteractionCapabilityPolicy',
   'pub fn validate_interaction_capabilities(',
   'pub fn validate_component_actions_with_capabilities(',
-  'visit_project_components(&document.project',
+  'visit_project_components(document.project()',
   'capability.input_kind.accepts(interaction.input)',
   'interaction_capability_missing',
   'interaction_capability_input_kind_mismatch',
@@ -135,6 +135,8 @@ requireMarkers('actionModel', [
 requireMarkers('actionMaterialize', [
   'pub fn materialize_component_actions_with_providers(',
   'providers?.form_endpoint(provider, operation, form.id.trim())',
+  'runtime_form_provider_unavailable',
+  'block_unresolved_form(provider.trim(), operation.trim())',
 ], 'provider-aware action materialization');
 requireMarkers('runtimeRender', [
   'pub fn render_page_with_runtime_context_with_providers(',

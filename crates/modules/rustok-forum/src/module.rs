@@ -20,7 +20,7 @@ pub struct ForumModule;
 #[async_trait]
 impl RusToKModule for ForumModule {
     fn slug(&self) -> &'static str {
-        migrations::MODULE_SLUG
+        "forum"
     }
 
     fn name(&self) -> &'static str {

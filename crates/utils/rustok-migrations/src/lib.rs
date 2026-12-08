@@ -363,6 +363,10 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_ai::AiModule),
             super::ModuleMigrationSource::new(&rustok_iggy_connector::IggyConnectorModule),
             super::ModuleMigrationSource::new(&rustok_mcp::McpModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_forms_migrations::MODULE_SLUG,
+                &rustok_forms_migrations::FormsMigrationSource,
+            ),
         ]
     }
 
@@ -879,6 +883,7 @@ mod composition {
                     "ai",
                     "iggy_connector",
                     "mcp",
+                    "forms",
                 ]),
                 "descriptor aggregation must cover every module crate whose migrations are included in the server migrator"
             );

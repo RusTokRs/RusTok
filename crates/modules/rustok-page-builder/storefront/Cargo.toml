@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+forms-intake = ["rustok-page-builder/forms-intake"]
 default = []
 hydrate = [
   "leptos/hydrate",

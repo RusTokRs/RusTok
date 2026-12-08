@@ -55,6 +55,13 @@ GraphQL (tenant-scoped): `formSubmissions(filter)`, `updateFormSubmissionState(i
 | `FORMS_NOTIFY_TO` | notification recipient; unset = inbox only |
 | `FORMS_NOTIFY_TEMPLATE` | template id (default `form_submission`) |
 
+## Native installation
+
+The same composition selects the Forms runtime, Leptos inbox, and built-in Fly
+intake. Email remains independent. Forms' schema package is in the installer
+inventory even when Forms is not built; candidate removal does not delete
+submissions or roll back the schema.
+
 ## Known Limitations
 
 - Rate-limit identity comes from `x-forwarded-for`/`x-real-ip` request headers

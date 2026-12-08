@@ -17,7 +17,7 @@ pub struct BlogModule;
 #[async_trait]
 impl RusToKModule for BlogModule {
     fn slug(&self) -> &'static str {
-        migrations::MODULE_SLUG
+        "blog"
     }
 
     fn name(&self) -> &'static str {

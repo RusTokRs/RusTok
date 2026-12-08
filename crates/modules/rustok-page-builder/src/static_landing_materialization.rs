@@ -522,8 +522,16 @@ mod tests {
         let result = compile_materialized_static_landing(
             &project,
             PageBuilderPreviewRuntime::new(context, Some("reviewed".to_string())),
-        )
-        .expect("the reviewed runtime emits exactly one provider form");
+        );
+        if !cfg!(feature = "forms-intake") {
+            assert!(matches!(
+                result.expect_err("an unavailable provider must block static publication"),
+                PageBuilderStaticLandingMaterializationError::RuntimeDiagnostics { codes }
+                    if codes.iter().any(|code| code == "runtime_form_provider_unavailable")
+            ));
+            return;
+        }
+        let result = result.expect("the reviewed runtime emits exactly one provider form");
         let html = &result.artifact.pages[0].document_html;
         assert!(html.contains("Apple") && html.contains("Pear"), "{html}");
         assert!(!html.contains("{{item.name}}"), "{html}");

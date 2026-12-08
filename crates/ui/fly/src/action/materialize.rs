@@ -145,8 +145,17 @@ fn materialize_component(
         clear_interaction_materialization(component);
         match decode_form(raw) {
             Ok(form) => {
-                apply_form(component, &form, resolution.providers);
-                counters.forms = counters.forms.saturating_add(1);
+                if apply_form(component, &form, resolution.providers) {
+                    counters.forms = counters.forms.saturating_add(1);
+                } else {
+                    diagnostics.push(action_diagnostic(
+                        ValidationSeverity::Error,
+                        "runtime_form_provider_unavailable",
+                        path,
+                        component_id.clone(),
+                        "form provider is unavailable in this deployment".to_string(),
+                    ));
+                }
             }
             Err(error) => diagnostics.push(action_diagnostic(
                 ValidationSeverity::Warning,
@@ -226,7 +235,7 @@ fn apply_form(
     component: &mut ComponentObject,
     form: &ComponentForm,
     providers: Option<&dyn FormProviderEndpointResolver>,
-) {
+) -> bool {
     component.tag_name = Some("form".to_string());
     // HTML attribute names are case-insensitive. Remove every authored spelling before
     // installing the form's provider identity, otherwise `ID` and `id` render as two
@@ -257,6 +266,17 @@ fn apply_form(
                 providers?.form_endpoint(provider, operation, form.id.trim())
             })
     };
+    if authored_action.is_none()
+        && provider_endpoint.is_none()
+        && let (Some(providers), Some(provider), Some(operation)) =
+            (providers, form.provider.as_deref(), form.action.as_deref())
+        && providers.block_unresolved_form(provider.trim(), operation.trim())
+    {
+        // With no native intake, never put submitted fields in the current
+        // page URL or leave a stale form action in the rendered document.
+        component.tag_name = Some("div".to_string());
+        return false;
+    }
     let method = if provider_endpoint.is_some() {
         FormMethod::Post
     } else {
@@ -302,6 +322,7 @@ fn apply_form(
                 .insert("data-fly-form-input".to_string(), Value::String(input));
         }
     }
+    true
 }
 
 enum AppliedAction {

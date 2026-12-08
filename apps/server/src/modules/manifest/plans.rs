@@ -4,8 +4,12 @@ use rustok_build::{FrontendArtifactKind, FrontendBuildPlan, FrontendBuildTool};
 use rustok_manifest::native_build;
 use std::sync::OnceLock;
 
-fn surface_features(mode: &str, manifest: &ModulesManifest) -> Vec<String> {
-    native_build::leptos_features(mode, |slug| manifest.modules.contains_key(slug))
+fn surface_features(
+    surface: native_build::LeptosSurface,
+    mode: &str,
+    manifest: &ModulesManifest,
+) -> Vec<String> {
+    native_build::leptos_features(surface, mode, |slug| manifest.modules.contains_key(slug))
 }
 
 /// Preserve the unmanaged server baseline and let the caller add deployment surfaces.
@@ -52,7 +56,7 @@ pub fn admin_frontend_build_plan(
         } else {
             "csr"
         };
-        let cargo_features = surface_features(mode, manifest);
+        let cargo_features = surface_features(native_build::LeptosSurface::Admin, mode, manifest);
         append_cargo_selection(&mut command_parts, true, &cargo_features);
 
         FrontendBuildPlan {
@@ -101,7 +105,8 @@ pub fn storefront_frontend_build_plan(
             command_parts.push(target.to_string());
         }
 
-        let cargo_features = surface_features("ssr", manifest);
+        let cargo_features =
+            surface_features(native_build::LeptosSurface::Storefront, "ssr", manifest);
         append_cargo_selection(&mut command_parts, true, &cargo_features);
 
         let mut artifact_path = String::from("target/");

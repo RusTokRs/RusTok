@@ -75,6 +75,36 @@ fn actions_and_forms_materialize_to_native_and_custom_contracts() {
 }
 
 #[test]
+fn unavailable_host_provider_does_not_render_a_browser_form() {
+    struct DisabledProvider;
+    impl FormProviderEndpointResolver for DisabledProvider {
+        fn form_endpoint(&self, _: &str, _: &str, _: &str) -> Option<String> {
+            None
+        }
+
+        fn block_unresolved_form(&self, provider: &str, operation: &str) -> bool {
+            provider == "crm" && operation == "create_lead"
+        }
+    }
+
+    let result = materialize_component_actions_with_providers(
+        &document(),
+        &json!({ "$locale": "ru" }),
+        Some(&DisabledProvider),
+    );
+    let form = result.document.component("contact-form").unwrap();
+    assert_eq!(form.tag_name.as_deref(), Some("div"));
+    assert!(!form.attributes.contains_key("action"));
+    assert!(!form.attributes.contains_key("method"));
+    assert!(!form.attributes.contains_key("data-fly-form-provider"));
+    assert_eq!(result.materialized_forms, 0);
+    assert!(result.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "runtime_form_provider_unavailable"
+            && diagnostic.severity == crate::ValidationSeverity::Error
+    }));
+}
+
+#[test]
 fn materialization_clears_stale_interaction_attributes() {
     let document = GrapesJsCodec::decode_value(json!({
         "pages": [{

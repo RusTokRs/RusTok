@@ -66,6 +66,7 @@ composition = [
     "dep:rustok-pages",
     "dep:rustok-seo",
     "dep:rustok-forum-migrations",
+    "dep:rustok-forms-migrations",
     "dep:rustok-index",
     "dep:rustok-search",
     "dep:rustok-taxonomy",
@@ -131,6 +132,7 @@ rustok-comments = { workspace = true, optional = true, features = ["server"] }
 rustok-pages = { workspace = true, optional = true }
 rustok-seo = { workspace = true, optional = true }
 rustok-forum-migrations = { workspace = true, optional = true }
+rustok-forms-migrations = { workspace = true, optional = true }
 rustok-index = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }

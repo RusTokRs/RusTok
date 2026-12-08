@@ -31,7 +31,11 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
         return server_features(&std::fs::read_to_string(server_cargo)?, installed);
     }
 
-    Ok(native_build::leptos_features("hydrate", installed))
+    Ok(native_build::leptos_features(
+        native_build::LeptosSurface::Admin,
+        "hydrate",
+        installed,
+    ))
 }
 
 fn server_features(
@@ -58,7 +62,7 @@ mod tests {
     fn release_filters_only_uninstalled_managed_modules() {
         let defaults = r#"
 [features]
-default = ["embed-admin", "mod-blog", "mod-forum", "mod-taxonomy", "embed-storefront"]
+default = ["embed-admin", "mod-blog", "mod-forum", "mod-forms", "mod-taxonomy", "embed-storefront"]
 "#;
         assert_eq!(
             server_features(defaults, |slug| slug == "forum").unwrap(),
@@ -84,6 +88,7 @@ default = ["embed-admin", "mod-blog", "mod-forum", "mod-taxonomy", "embed-storef
                 "embed-admin",
                 "mod-blog",
                 "mod-forum",
+                "mod-forms",
                 "mod-taxonomy",
                 "embed-storefront"
             ]

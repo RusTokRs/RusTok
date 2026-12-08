@@ -236,12 +236,18 @@ pub struct ComponentForm {
 /// [`materialize_component_actions_with_providers`](crate::materialize_component_actions_with_providers)
 /// or [`render_page_with_runtime_context_with_providers`](crate::render_page_with_runtime_context_with_providers);
 /// every recognized `provider.operation` then receives a native `action` (POST, URL-encoded),
-/// while unregistered providers keep the marker-only rendering and the document is never
-/// rewritten.
+/// while unregistered providers keep marker-only rendering unless the host opts
+/// out via `block_unresolved_form`. The source document is not rewritten.
 pub trait FormProviderEndpointResolver: Send + Sync {
     /// Returns the intake URL for `provider.operation` bound to a Fly `form_id`, or `None` when
     /// the host does not serve that provider interaction.
     fn form_endpoint(&self, provider: &str, operation: &str, form_id: &str) -> Option<String>;
+
+    /// Opt in to inert rendering instead of browser submission to the current
+    /// URL when a host-owned provider is unavailable.
+    fn block_unresolved_form(&self, _provider: &str, _operation: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

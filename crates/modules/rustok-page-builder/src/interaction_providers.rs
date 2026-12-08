@@ -44,6 +44,9 @@ pub const FORMS_SUBMIT_ENDPOINT_TEMPLATE: &str = "/api/forms/{form_id}/submit/fo
 /// invariant `fly::RegistrySet::with_builtins` asserts for its built-ins.
 pub fn host_interaction_capability_registry() -> InteractionCapabilityRegistry {
     let mut registry = InteractionCapabilityRegistry::default();
+    if !cfg!(feature = "forms-intake") {
+        return registry;
+    }
     // `input_kind` is `Any` on purpose: `flyForm.input` is an opaque provider descriptor, and the
     // forms intake payload is the flat object of submitted fields, not that descriptor.
     if let Err(err) = registry.register(InteractionCapabilityDefinition {
@@ -121,7 +124,10 @@ pub struct HostFormProviderEndpoints;
 
 impl FormProviderEndpointResolver for HostFormProviderEndpoints {
     fn form_endpoint(&self, provider: &str, operation: &str, form_id: &str) -> Option<String> {
-        if provider.trim() != FORMS_PROVIDER_ID || operation.trim() != FORMS_SUBMIT_OPERATION {
+        if !cfg!(feature = "forms-intake")
+            || provider.trim() != FORMS_PROVIDER_ID
+            || operation.trim() != FORMS_SUBMIT_OPERATION
+        {
             return None;
         }
         let form_id = form_id.trim();
@@ -129,6 +135,12 @@ impl FormProviderEndpointResolver for HostFormProviderEndpoints {
             return None;
         }
         Some(FORMS_SUBMIT_ENDPOINT_TEMPLATE.replace("{form_id}", &encode_path_segment(form_id)))
+    }
+
+    fn block_unresolved_form(&self, provider: &str, operation: &str) -> bool {
+        !cfg!(feature = "forms-intake")
+            && provider == FORMS_PROVIDER_ID
+            && operation == FORMS_SUBMIT_OPERATION
     }
 }
 

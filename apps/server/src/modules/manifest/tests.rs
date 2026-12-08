@@ -301,19 +301,80 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     assert!(restored.cargo_features.iter().any(|f| f == "mod-forum"));
     assert_eq!(
         removed.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog"]
+        ["hydrate", "ui-blog", "ui-forms"]
     );
     assert_eq!(
         restored.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog", "ui-forum"]
+        ["hydrate", "ui-blog", "ui-forum", "ui-forms"]
     );
     assert_eq!(
         removed.storefront_build.unwrap().cargo_features,
-        ["ssr", "ui-blog"]
+        ["ssr", "ui-blog", "forms-intake"]
     );
     assert_eq!(
         restored.storefront_build.unwrap().cargo_features,
-        ["ssr", "ui-blog", "ui-forum"]
+        ["ssr", "ui-blog", "ui-forum", "forms-intake"]
+    );
+}
+
+#[test]
+#[serial]
+fn forms_install_restores_intake_and_admin_without_removing_email() {
+    let manifest = ManifestManager::load().unwrap();
+    let mut without = manifest.clone();
+    ManifestManager::uninstall_module(&mut without, "forms").unwrap();
+    assert!(!without.modules.contains_key("forms"));
+    assert!(without.modules.contains_key("email"));
+    ManifestManager::validate_candidate_build_selection(&without).unwrap();
+    let removed = ManifestManager::build_execution_plan(&without);
+    assert!(!removed.cargo_features.iter().any(|f| f == "mod-forms"));
+    assert!(
+        !removed
+            .admin_build
+            .unwrap()
+            .cargo_features
+            .iter()
+            .any(|f| f == "ui-forms")
+    );
+    assert!(
+        !removed
+            .storefront_build
+            .unwrap()
+            .cargo_features
+            .iter()
+            .any(|f| f == "forms-intake")
+    );
+
+    ManifestManager::install_builtin_module(&mut without, "forms", Some("0.1.0".into())).unwrap();
+    assert_eq!(
+        serde_json::to_value(manifest.modules.get("email")).unwrap(),
+        serde_json::to_value(without.modules.get("email")).unwrap(),
+    );
+    ManifestManager::validate_candidate_build_selection(&without).unwrap();
+    let restored = ManifestManager::build_execution_plan(&without);
+    assert!(restored.cargo_features.iter().any(|f| f == "mod-forms"));
+    assert!(
+        restored
+            .admin_build
+            .unwrap()
+            .cargo_features
+            .iter()
+            .any(|f| f == "ui-forms")
+    );
+    assert!(
+        restored
+            .storefront_build
+            .unwrap()
+            .cargo_features
+            .iter()
+            .any(|f| f == "forms-intake")
+    );
+    assert!(
+        without
+            .settings
+            .default_enabled
+            .iter()
+            .any(|slug| slug == "forms")
     );
 }
 

@@ -21,6 +21,7 @@ members = [
     "crates/workers/*",
     "crates/modules/*",
     "crates/modules/flex/ports",
+    "crates/modules/rustok-forms/src/migrations",
     "crates/modules/rustok-forms/admin",
     "crates/modules/rustok-seo/admin",
     "crates/modules/rustok-seo/storefront",
@@ -355,6 +356,7 @@ rustok-core = { path = "crates/libs/rustok-core" }
 rustok-modules = { path = "crates/modules/rustok-modules", default-features = false }
 rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }
+rustok-forms-migrations = { path = "crates/modules/rustok-forms/src/migrations" }
 rustok-forms-admin = { path = "crates/modules/rustok-forms/admin" }
 rustok-events-module = { path = "crates/modules/rustok-events-module" }
 rustok-commerce-foundation = { path = "crates/modules/rustok-commerce-foundation" }

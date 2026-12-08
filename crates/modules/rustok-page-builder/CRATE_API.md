@@ -37,7 +37,9 @@
 - A runtime scenario render matrix is not renderable if any case fails or if a case or the matrix itself reports an error, even when individual cases produced HTML.
 - Preview/publish render parity: `static_landing::static_publish_render_policy()` (`allow_http: false`) is the one `RenderPolicy` used by `StaticLandingCompiler::new` and by consumer previews, so a preview never shows an `http://` resource that publication rejects.
 - Materialization identity: context, locale, and scenario are deterministic components of the build artifact identity (`compile_materialized_static_landing`).
-- Interaction providers: host form runtime verifies registered providers (`forms/submit`) and blocks publication on unregistered interaction forms.
+- Interaction providers: `forms-intake` exposes the host-owned `forms/submit`
+  endpoint. Without it, new Forms-provider publication is blocked and existing
+  dynamic rendering does not emit a form that submits to the current page.
 - Rollout toggles: capability flags narrow configured rollout while keeping read paths alive.
 
 ### Events / Outbox Side Effects

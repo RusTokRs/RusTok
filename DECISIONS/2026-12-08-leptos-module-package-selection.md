@@ -54,8 +54,8 @@ runtime policy.
 
 ## Migration and cutover
 
-Blog and Forum are the first managed modules, without changing the existing
-standard full-profile selections. Extend snapshot-derived server and Leptos
+Blog, Forum, and Forms are managed without changing the existing standard
+full-profile selections. Extend snapshot-derived server and Leptos
 features to the remaining hardwired packages as their edges are made optional.
 The generated registry and the Cargo graph must agree for each build mode.
 
@@ -79,6 +79,14 @@ a custom blueprint targeting an absent Forum is rejected before any writes,
 and the built-in server blueprint omits the unavailable Forum seed section. A composition with only Blog or only Forum still installs the shared route
 resolver for the remaining owner. Redirects to an absent owner do not query
 that owner's tables.
+
+Forms is admin-only. Its deployment selection controls `mod-forms`,
+`ui-forms`, and the storefront's `forms-intake` capability rather than a
+storefront UI package. Email remains independently installed. With no Forms
+intake, Page Builder rejects new Forms-provider publications and existing
+dynamic renders do not emit a browser submission form. The installer
+includes the original Forms migration through its schema-only package.
+Previously published static HTML is not rewritten by a build.
 
 The build plan persists explicit feature selections so executing a queued plan
 cannot silently reenable Blog or Forum through Cargo or Trunk defaults.
@@ -114,7 +122,7 @@ or pretending that direct feature selection proves transitive package removal.
 
 ## Data, transaction, and concurrency boundary
 
-The Blog and Forum Install/Uninstall commands request candidate compilation only. The
+The managed native Install/Uninstall commands request candidate compilation only. The
 composition owner guards the base revision, canonicalizes the target, and
 atomically stores the queued build and idempotent request receipt without
 replacing the active state. A candidate `platform_candidate:<base revision>`
@@ -178,7 +186,7 @@ activation must each recheck the base and verify exact role-bundle evidence.
 
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test
-payload. A Blog or Forum candidate still needs a trusted source preparation path that
+payload. A managed native candidate still needs a trusted source preparation path that
 materializes its pinned target and builds the exact Leptos feature selection.
 The static publisher's generated distribution manifest is not the native candidate's target
 snapshot. Release admission and rollout must not infer the target from

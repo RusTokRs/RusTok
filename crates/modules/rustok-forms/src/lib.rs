@@ -11,7 +11,7 @@ pub mod entities;
 pub mod error;
 pub mod graphql;
 pub mod http;
-pub mod migrations;
+pub use rustok_forms_migrations as migrations;
 pub mod module;
 pub mod openapi;
 pub mod services;

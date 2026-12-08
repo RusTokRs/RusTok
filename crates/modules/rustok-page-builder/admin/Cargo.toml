@@ -19,6 +19,7 @@ workspace = true
 crate-type = ["rlib"]
 
 [features]
+forms-intake = ["rustok-page-builder/forms-intake"]
 default = ["ssr", "browser-js"]
 browser-js = [
   "dep:wasm-bindgen",

@@ -16078,6 +16078,7 @@ dependencies = [
  "rustok-channel",
  "rustok-core",
  "rustok-email",
+ "rustok-forms-migrations",
  "rustok-test-utils",
  "rustok-web",
  "sea-orm",
@@ -16120,6 +16121,16 @@ version = "0.1.0"
 dependencies = [
  "leptos",
  "rustok-ui-forms",
+]
+
+[[package]]
+name = "rustok-forms-migrations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-core",
+ "sea-orm-migration",
+ "tokio",
 ]
 
 [[package]]
@@ -17093,6 +17104,7 @@ dependencies = [
  "rustok-content",
  "rustok-core",
  "rustok-customer",
+ "rustok-forms-migrations",
  "rustok-forum-migrations",
  "rustok-fulfillment",
  "rustok-iggy",
