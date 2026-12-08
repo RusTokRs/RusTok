@@ -107,5 +107,10 @@ Client operations return typed `AuthError`; a failed transition is not a verifie
   (Storefront); the latter requires an independently resolved tenant. It relays
   a successful exchange as a sensitive header, refuses ambient credentials
   when Authorization is present, and preserves credentials on rejection.
-  `is_document_navigation`, `mark_private` and `apply_snapshot_cookie` share
-  navigation admission, cache policy and explicit handler cookie precedence.
+  `is_document_navigation` requires a non-speculative GET and rejects duplicate
+  Fetch Metadata mode/destination fields or an explicit non-navigation mode.
+  If destination is absent, it falls back to the HTML Accept types. The Admin
+  preview GET also rejects speculative requests via `is_non_speculative_get`.
+  Storefront document cache variants include the admission headers.
+  `mark_private` and `apply_snapshot_cookie` share cache policy and explicit
+  handler cookie precedence.

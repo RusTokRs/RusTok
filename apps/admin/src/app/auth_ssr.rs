@@ -7,8 +7,8 @@ use axum::{
 use rustok_auth_ui::ui::leptos::{
     ServerAuthSnapshot,
     ssr::{
-        SnapshotTenant, apply_snapshot_cookie, is_document_navigation, mark_private,
-        verified_snapshot_from_headers,
+        SnapshotTenant, apply_snapshot_cookie, is_document_navigation, is_non_speculative_get,
+        mark_private, verified_snapshot_from_headers,
     },
 };
 
@@ -77,7 +77,7 @@ fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> b
         let page = segments.next().unwrap_or_default();
         return !page.is_empty()
             && match segments.next() {
-                Some("preview") => method == Method::GET,
+                Some("preview") => is_non_speculative_get(method, headers),
                 Some("builder/intents") => method == Method::POST,
                 _ => false,
             };
@@ -301,6 +301,15 @@ mod tests {
             "/api/admin/pages/123/preview",
             &headers
         ));
+        for name in ["purpose", "sec-purpose"] {
+            headers.insert(name, HeaderValue::from_static("prefetch"));
+            assert!(!request_needs_snapshot(
+                &Method::GET,
+                "/api/admin/pages/123/preview",
+                &headers,
+            ));
+            headers.remove(name);
+        }
         headers.insert(
             header::AUTHORIZATION,
             HeaderValue::from_static("Bearer explicit"),
