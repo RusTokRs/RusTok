@@ -18,7 +18,7 @@ pub(crate) async fn resolve_seo_page_context(
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
-        use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus};
+        use rustok_core::ModuleRuntimeExtensions;
         use rustok_tenant::TenantService;
 
         let configured = configured_tenant_slug().ok_or_else(|| {
@@ -39,13 +39,6 @@ pub(crate) async fn resolve_seo_page_context(
             .await
             .map_err(ServerFnError::new)?;
 
-        let event_bus = runtime
-            .shared_get::<TransactionalEventBus>()
-            .ok_or_else(|| {
-                ServerFnError::new(
-                    "SEO transactional event bus is not initialized; host bootstrap must provide TransactionalEventBus",
-                )
-            })?;
         let extensions = runtime
             .shared_get::<std::sync::Arc<ModuleRuntimeExtensions>>()
             .ok_or_else(|| {
@@ -53,15 +46,11 @@ pub(crate) async fn resolve_seo_page_context(
                     "SEO runtime extensions are not initialized; host bootstrap must provide ModuleRuntimeExtensions",
                 )
             })?;
-        let service = rustok_seo::SeoApplicationServices::from_runtime_extensions(
-            runtime.db_clone(),
-            event_bus,
-            &extensions,
-        )
-        .map_err(|err| ServerFnError::new(err.to_string()))?;
+        let service =
+            rustok_seo::SeoRoutingService::from_runtime_extensions(runtime.db_clone(), &extensions)
+                .map_err(|err| ServerFnError::new(err.to_string()))?;
         let default_locale = tenant.default_locale.clone();
         let resolved = service
-            .routing()
             .resolve_page_context_for_channel(
                 &rustok_api::TenantContext {
                     id: tenant.id,

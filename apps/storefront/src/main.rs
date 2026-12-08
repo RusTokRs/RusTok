@@ -8,30 +8,6 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
-#[cfg(all(feature = "ssr", not(feature = "csr")))]
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let database_url = std::env::var("DATABASE_URL")?;
-    let database = sea_orm::Database::connect(database_url).await?;
-    // Standalone SSR shares the existing Events database. Do not select or
-    // start a transport here; fail startup if its writer is not admitted.
-    let (_, event_bus) = rustok_events_module::database_publisher(&database).await?;
-    let runtime = rustok_api::HostRuntimeContext::new(database).with_shared_value(event_bus);
-    let app = rustok_storefront::router(runtime);
-
-    let port = std::env::var("STOREFRONT_LEPTOS_PORT")
-        .or_else(|_| std::env::var("PORT"))
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(3101);
-    let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let addr = format!("{host}:{port}");
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    tracing::info!("Storefront SSR running on http://{addr}");
-    axum::serve(listener, app.into_make_service()).await?;
-    Ok(())
-}
-
 #[cfg(feature = "csr")]
 fn main() {
     use leptos::prelude::*;
@@ -172,9 +148,6 @@ fn resolve_csr_debug_modules(
     // Missing bootstrap is pending, not an authoritative empty projection.
     None
 }
-
-#[cfg(not(any(feature = "ssr", feature = "csr")))]
-fn main() {}
 
 #[cfg(all(test, feature = "csr"))]
 mod csr_query_parity_tests {
