@@ -1746,3 +1746,53 @@ async fn recovered_starter_is_create_only_and_never_uses_an_embedded_catalog() -
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn raw_starter_writes_cannot_replace_a_usable_blueprint_with_an_invalid_one() -> TestResult<()>
+{
+    let tenant = Uuid::new_v4();
+    let service = PageStarterService::new(setup_db(tenant).await?);
+    let actor = SecurityContext::system();
+    let page = json!({"id": "p", "component": {"id": "root", "type": "wrapper"}});
+    let valid = json!({"pages": [page.clone()]});
+    let input = |content, expected_revision| SavePageStarterInput {
+        key: "editable".into(),
+        name: "Original".into(),
+        category: "custom".into(),
+        description: None,
+        thumbnail_url: None,
+        default_template_key: None,
+        expected_revision,
+        content,
+    };
+    let saved = service
+        .save(tenant, &actor, input(valid.clone(), None))
+        .await?;
+
+    for invalid in [
+        json!({"flyDocumentKind": "layout_template", "pages": [page.clone()]}),
+        json!({"flyDocumentKind": "section_symbol", "pages": [page.clone()]}),
+        json!({"flyDocumentKind": "other", "pages": [page.clone()]}),
+        json!({"flyDocumentKind": null, "pages": [page.clone()]}),
+        json!({"pages": []}),
+        json!({"pages": [{"id": "p"}]}),
+        json!({"pages": [page, {"id": "p", "component": {"id": "second", "type": "wrapper"}}]}),
+    ] {
+        assert!(matches!(
+            service
+                .save(tenant, &actor, input(invalid.clone(), saved.revision))
+                .await,
+            Err(PagesError::Validation(_))
+        ));
+        let mut legacy_row = saved.clone();
+        legacy_row.content = invalid;
+        assert!(matches!(
+            PageStarterService::instantiate_starter(&legacy_row),
+            Err(PagesError::Validation(_))
+        ));
+    }
+    let unchanged = service.get(tenant, &actor, "editable").await?.unwrap();
+    assert_eq!(unchanged.content, valid);
+    assert_eq!(unchanged.revision, saved.revision);
+    Ok(())
+}

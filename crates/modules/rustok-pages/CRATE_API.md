@@ -176,6 +176,14 @@ The response is a static inert document with a stylesheet-hash CSP, no network
 sources, and `form-action 'none'`; clients embed it only in an empty-sandbox
 iframe. It creates neither a page nor a working copy.
 
+Every starter body write and instantiation validates the Fly page structure
+before cloning: the project needs at least one editable page, valid distinct
+declared page IDs, and a root component in each page. A declared kind must be
+`page` or `starter_preset`; omitted kind retains the Fly page default. Layout
+templates, standalone section symbols, and unknown or malformed kind markers
+are rejected rather than being cloned into Pages. This check is independent
+of exact-locale shared-section resolution.
+
 `copyPageStarter` inserts a new tenant starter from the exact selected
 `sourceKey` and `expectedSourceRevision` (null selects a built-in). It
 requires tenant-wide Pages management and catalog read access. The caller

@@ -117,8 +117,7 @@ pub fn validate_project_with_embed_registry(
     limits: ValidationLimits,
     embeds: &EmbedProviderRegistry,
 ) -> ValidationReport {
-    let mut report = ValidationReport::default();
-    validate_pages(document, &mut report);
+    let mut report = validate_page_structure(document);
     if report.page_count > DEFAULT_MAXIMUM_PAGES {
         return report;
     }
@@ -244,8 +243,13 @@ fn validate_theme_tokens(document: &ProjectDocument, report: &mut ValidationRepo
     }
 }
 
-fn validate_pages(document: &ProjectDocument, report: &mut ValidationReport) {
-    report.page_count = document.project().pages.len();
+/// Validate the page list, navigation identity, editable roots, and page metadata
+/// without materializing shared sections or consulting a component registry.
+pub fn validate_page_structure(document: &ProjectDocument) -> ValidationReport {
+    let mut report = ValidationReport {
+        page_count: document.project().pages.len(),
+        ..ValidationReport::default()
+    };
     if report.page_count > DEFAULT_MAXIMUM_PAGES {
         report.diagnostics.push(diagnostic(
             ValidationSeverity::Error,
@@ -256,7 +260,7 @@ fn validate_pages(document: &ProjectDocument, report: &mut ValidationReport) {
                 report.page_count, DEFAULT_MAXIMUM_PAGES
             ),
         ));
-        return;
+        return report;
     }
     if document.project().pages.is_empty() {
         report.diagnostics.push(ValidationDiagnostic {
@@ -265,7 +269,7 @@ fn validate_pages(document: &ProjectDocument, report: &mut ValidationReport) {
             path: "pages".to_string(),
             message: "project must contain at least one page".to_string(),
         });
-        return;
+        return report;
     }
 
     let mut page_ids = BTreeSet::new();
@@ -312,8 +316,9 @@ fn validate_pages(document: &ProjectDocument, report: &mut ValidationReport) {
         }
 
         let metadata = PageMetadata::from_page(page);
-        validate_page_metadata(&metadata, &path, report);
+        validate_page_metadata(&metadata, &path, &mut report);
     }
+    report
 }
 
 fn validate_page_metadata(metadata: &PageMetadata, page_path: &str, report: &mut ValidationReport) {

@@ -314,16 +314,7 @@ impl PageStarterService {
             return Err(starter_conflict());
         }
         let mut document = decode_starter_editor_document(&starter.content)?;
-        match document.document_kind() {
-            fly::DocumentKind::Page | fly::DocumentKind::StarterPreset => {
-                document.set_document_kind(fly::DocumentKind::StarterPreset);
-            }
-            _ => {
-                return Err(PagesError::validation(
-                    "Starter is not a Fly page blueprint",
-                ));
-            }
-        }
+        document.set_document_kind(fly::DocumentKind::StarterPreset);
         if fly::document_has_symbol_instances(&document) {
             let symbols = load_site_symbols_for_locale(&self.db, tenant_id, &locale).await?;
             fly::set_symbol_descriptors(&mut document, symbols);
@@ -877,13 +868,7 @@ impl PageStarterService {
     /// Raw identity-remapping helper. Use `instantiate_selected` before creating a page:
     /// this helper does not reconcile embedded site symbols with the target locale.
     pub fn instantiate_starter(starter: &PageStarterRecord) -> PagesResult<String> {
-        let document = fly::GrapesJsCodec::decode_ref(&starter.content).map_err(|error| {
-            PagesError::validation(format!("Invalid starter document: {error}"))
-        })?;
-        let mut generator = fly::UniqueIdGenerator::new("page");
-        let page_doc = document.clone_as_page(&mut generator).map_err(|error| {
-            PagesError::validation(format!("Cannot instantiate starter: {error}"))
-        })?;
+        let page_doc = clone_starter_blueprint(&starter.content)?;
         let value = fly::GrapesJsCodec::encode_value(&page_doc).map_err(|error| {
             PagesError::validation(format!("Cannot encode instantiated page: {error}"))
         })?;
@@ -942,9 +927,7 @@ fn remove_embedded_symbol_catalog(content: &mut serde_json::Value) -> PagesResul
 fn decode_starter_editor_document(
     content: &serde_json::Value,
 ) -> PagesResult<fly::ProjectDocument> {
-    let mut document = fly::GrapesJsCodec::decode_ref(content).map_err(|error| {
-        PagesError::validation(format!("Invalid starter content document: {error}"))
-    })?;
+    let mut document = decode_starter_blueprint(content)?;
     document.project_mut().extensions.remove("flySymbols");
     document
         .project_mut()
@@ -960,17 +943,43 @@ fn encode_starter_editor_document(
         .map_err(|error| PagesError::validation(format!("Cannot encode starter: {error}")))
 }
 
-fn validate_starter_content(content: &serde_json::Value) -> PagesResult<()> {
-    // A decodable document can still have ambiguous identities and cannot be cloned.
-    // Reject it before replacing a usable starter in the tenant catalog.
-    let decoded = fly::GrapesJsCodec::decode_ref(content).map_err(|error| {
+fn decode_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::ProjectDocument> {
+    let document = fly::GrapesJsCodec::decode_ref(content).map_err(|error| {
         PagesError::validation(format!("Invalid starter content document: {error}"))
     })?;
-    decoded
-        .clone_as_page(&mut fly::UniqueIdGenerator::new("page"))
-        .map_err(|error| PagesError::validation(format!("Cannot instantiate starter: {error}")))?;
+    // The general Fly accessor defaults unknown or missing kinds to Page.
+    // In the catalog, accept the default only when the marker was not supplied.
+    if let Some(kind) = document
+        .project()
+        .extensions
+        .get(fly::FLY_DOCUMENT_KIND_FIELD)
+        && ![fly::DocumentKind::Page, fly::DocumentKind::StarterPreset]
+            .iter()
+            .any(|allowed| kind.as_str() == Some(allowed.as_str()))
+    {
+        return Err(PagesError::validation(
+            "Starter is not a Fly page blueprint",
+        ));
+    }
+    Ok(document)
+}
 
-    Ok(())
+fn clone_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::ProjectDocument> {
+    let document = decode_starter_blueprint(content)?;
+    // Locale-independent structure is checked before cloning; exact-locale shared
+    // references are validated by the owning operation when it has a locale.
+    let report = fly::validate_page_structure(&document);
+    if let Some(error) = report.errors().next() {
+        return Err(PagesError::validation(error.message.clone()));
+    }
+    // Cloning performs the additional component, HTML ID and form identity checks.
+    document
+        .clone_as_page(&mut fly::UniqueIdGenerator::new("page"))
+        .map_err(|error| PagesError::validation(format!("Cannot instantiate starter: {error}")))
+}
+
+fn validate_starter_content(content: &serde_json::Value) -> PagesResult<()> {
+    clone_starter_blueprint(content).map(|_| ())
 }
 
 fn validate_metadata(category: &str, name: &str, layout: &str) -> PagesResult<()> {

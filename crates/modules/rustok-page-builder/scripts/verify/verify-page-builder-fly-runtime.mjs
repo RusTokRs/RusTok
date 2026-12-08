@@ -28,11 +28,10 @@ const required = [
     "pub struct FlyProjectInspection",
     "Fly project inspection is missing",
   ],
-  [adapters, "GrapesJsCodec::decode_value", "Fly codec is not used"],
   [
     adapters,
-    ".project\n            .pages",
-    "tree traversal must start from Fly pages",
+    "GrapesJsCodec::decode_ref(project_data)",
+    "Fly codec must validate the borrowed project before cloning it",
   ],
   [adapters, "component_properties", "component property lookup is missing"],
   [
@@ -127,6 +126,14 @@ const required = [
 const failures = required
   .filter(([source, marker]) => !source.includes(marker))
   .map(([, , message]) => message);
+
+// Keep the assertion on the actual layer projection, not a separate lookup
+// that may also read pages. Ignore indentation and line wrapping.
+const treeProjection = adapters.match(/pub fn tree_nodes\b[\s\S]*?(?=\n[ \t]*(?:\/\/\/|pub fn))/)?.[0] ?? "";
+if (!/self\s*\.document\s*\.project\(\)\s*\.pages\s*\.iter\(\)/.test(treeProjection)
+    || !/page\.component\.as_ref\(\)/.test(treeProjection)) {
+  failures.push("Fly layer traversal must start from each page's editable root");
+}
 
 const currentSources = [adapters, service, browserHost, browserRuntime];
 for (const forbidden of contract.forbidden_symbols ?? []) {
