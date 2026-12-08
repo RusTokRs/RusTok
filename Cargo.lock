@@ -14339,6 +14339,7 @@ dependencies = [
  "rustok-ai-alloy",
  "rustok-ai-content",
  "rustok-ai-media",
+ "rustok-ai-migrations",
  "rustok-ai-order",
  "rustok-ai-product",
  "rustok-api",
@@ -14438,6 +14439,17 @@ name = "rustok-ai-media"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustok-ai-migrations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-core",
+ "sea-orm",
+ "sea-orm-migration",
+ "tokio",
 ]
 
 [[package]]
@@ -17094,7 +17106,7 @@ dependencies = [
  "hex",
  "percent-encoding",
  "rust_decimal",
- "rustok-ai",
+ "rustok-ai-migrations",
  "rustok-api",
  "rustok-auth",
  "rustok-blog-migrations",

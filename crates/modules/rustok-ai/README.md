@@ -5,6 +5,11 @@
 `rustok-ai` is RusToK's optional deployment-scoped AI host/orchestrator capability crate.
 It is not a required platform module. A deployment that selects it keeps its
 runtime handles and workers globally active; tenant toggles do not manage them.
+The owner schema contribution lives in [rustok-ai-migrations](src/migrations/README.md);
+the runtime and global migrator share the exact same historical migration
+implementations without requiring the AI server or inference providers for
+schema composition. This does not omit AI tables from the existing global
+migration inventory.
 
 It sits above `rustok-mcp`, keeps model-provider orchestration out of `rustok-mcp`, and owns the
 typed runtime contracts for provider profiles, task profiles, hybrid direct/MCP execution,

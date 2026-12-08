@@ -8,6 +8,12 @@ globally active runtime capability so tenant module toggles cannot remove provid
 secret handles, or durable agent workers. Its task is to hold the layer between model provider
 and MCP tool surface, without extending `rustok-mcp` to the role of model host.
 
+The existing owner schema history is exposed through
+[`rustok-ai-migrations`](../src/migrations/README.md). The runtime reuses
+this package; schema-only composition does not select AI inference engines,
+workers, UI or Alloy through the AI server. Historical schema remains in
+the global migration plan.
+
 ## Purpose
 
 - hold a provider-agnostic Rig engine contract for AI orchestration;

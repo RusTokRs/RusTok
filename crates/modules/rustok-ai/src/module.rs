@@ -18,7 +18,7 @@ impl MigrationSource for AiModule {
 #[async_trait::async_trait]
 impl RusToKModule for AiModule {
     fn slug(&self) -> &'static str {
-        "ai"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {

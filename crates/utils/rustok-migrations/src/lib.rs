@@ -593,7 +593,10 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_profiles::ProfilesModule),
             super::ModuleMigrationSource::new(&rustok_social_graph::SocialGraphModule),
             super::ModuleMigrationSource::new(&rustok_translation::TranslationModule),
-            super::ModuleMigrationSource::new(&rustok_ai::AiModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_ai_migrations::MODULE_SLUG,
+                &rustok_ai_migrations::AiMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_iggy_connector::IggyConnectorModule),
             super::ModuleMigrationSource::new(&rustok_mcp::McpModule),
             super::ModuleMigrationSource::from_source(
@@ -1125,6 +1128,31 @@ mod composition {
                 ]),
                 "descriptor aggregation must cover every module crate whose migrations are included in the server migrator"
             );
+        }
+
+        #[test]
+        fn composed_ai_migrations_keep_the_owner_and_executable_identities() {
+            use rustok_core::MigrationSource;
+            use super::super::MigrationOwner;
+
+            let inventory = Migrator::inventory().unwrap();
+            let expected = rustok_ai_migrations::AiMigrationSource.migrations();
+            let ai_owner = MigrationOwner::Module {
+                slug: rustok_ai_migrations::MODULE_SLUG.to_owned(),
+            };
+            let entries: Vec<_> = inventory.entries().iter()
+                .filter(|entry| entry.owner == ai_owner)
+                .collect();
+            assert_eq!(entries.len(), 6);
+            assert_eq!(
+                entries.iter().map(|entry| entry.migration.as_str()).collect::<Vec<_>>(),
+                expected.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                entries.iter().map(|entry| entry.use_transaction).collect::<Vec<_>>(),
+                expected.iter().map(|migration| migration.use_transaction()).collect::<Vec<_>>(),
+            );
+            assert!(entries.iter().all(|entry| entry.after.is_empty() && entry.safety.is_none()));
         }
 
         #[test]

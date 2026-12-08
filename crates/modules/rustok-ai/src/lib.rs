@@ -27,7 +27,7 @@ pub mod mcp;
 #[cfg(feature = "server")]
 pub mod metrics;
 #[cfg(feature = "server")]
-pub mod migrations;
+pub use rustok_ai_migrations as migrations;
 pub mod model;
 pub mod policy;
 pub mod ports;

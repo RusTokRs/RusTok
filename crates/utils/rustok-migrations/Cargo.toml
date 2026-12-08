@@ -76,7 +76,7 @@ composition = [
     "dep:rustok-profiles",
     "dep:rustok-social-graph",
     "dep:rustok-translation",
-    "dep:rustok-ai",
+    "dep:rustok-ai-migrations",
     "dep:rustok-outbox",
     "dep:rustok-iggy-connector",
     "dep:rustok-iggy",
@@ -142,7 +142,7 @@ rustok-media = { workspace = true, optional = true }
 rustok-profiles = { workspace = true, optional = true, features = ["server"] }
 rustok-social-graph = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true }
-rustok-ai = { workspace = true, optional = true, features = ["server"] }
+rustok-ai-migrations = { workspace = true, optional = true }
 rustok-outbox = { workspace = true, optional = true }
 rustok-iggy-connector = { workspace = true, optional = true, features = ["migrations"] }
 rustok-iggy = { path = "../../modules/rustok-iggy", optional = true, default-features = false, features = ["migrations"] }

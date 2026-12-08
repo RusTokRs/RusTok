@@ -23,6 +23,7 @@ server = [
   "dep:jsonschema",
   "dep:once_cell",
   "dep:rhai",
+  "dep:rustok-ai-migrations",
   "dep:rustok-ai-content",
   "dep:rustok-ai-order",
   "dep:rustok-ai-product",
@@ -69,6 +70,7 @@ rig-bedrock = { workspace = true, optional = true }
 rig-fastembed = { workspace = true, optional = true, features = ["ort-download-binaries"] }
 rig-gemini-grpc = { workspace = true, optional = true }
 rig-vertexai = { workspace = true, optional = true }
+rustok-ai-migrations = { workspace = true, optional = true }
 rustok-ai-content = { workspace = true, optional = true }
 rustok-ai-order = { workspace = true, optional = true }
 rustok-ai-product = { workspace = true, optional = true }

@@ -25,8 +25,12 @@ ordering.
   `migrate status` without importing `apps/server`.
 - Domain modules export their own `MigrationSource` implementations; this crate
   aggregates them but does not own their tables or migration logic. Blog,
-  Forum, and Forms contribute through schema-only packages so migration history
-  remains available even when their runtimes are omitted.
+  Forum, Forms, and AI contribute through schema-only packages so migration
+  history remains available even when their runtimes are omitted. The AI
+  contribution retains all six owner migration identities and the same
+  executable objects; the three historical platform AI migrations are
+  unchanged. This removes the migrator's direct AI server dependency, not
+  the AI tables or other optional owner dependencies.
 - The wired persisted scaffold adds its owner to the same `composition` used
   by the server and CLI. The migration plan remains independent of per-tenant
   enablement. The scaffold matrix compares the exported executable inventories
