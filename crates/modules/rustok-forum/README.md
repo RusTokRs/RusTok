@@ -860,6 +860,13 @@ into README files, issues, or additional planning documents.
 
 ## Quote content resolution
 
+PostgreSQL content capture and localized-content deletion serialize on the
+target owner row against moderation status changes; SQLite serializes writers.
+Status-transition admission considers only still-present localized bodies and
+validates that the exact latest snapshot matches the live locale/title/body.
+A removed pending locale cannot acquire publication proof on later approval.
+Previously admitted immutable snapshots and their quote references are retained.
+
 Forum quote references pin the exact localized body snapshot mapped to a relation
 revision. A quote is readable only when the snapshot has publication evidence and
 the current target, parent topic, channel and audience checks still allow access.

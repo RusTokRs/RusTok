@@ -78,6 +78,14 @@ mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
 
+Capture now locks the PostgreSQL target owner row before reading capture status;
+localized deletion takes the same lock. Both databases restrict transition
+admission to a still-present locale and reject a manually inserted admission
+for a removed or superseded snapshot. Initial-schema SQLite relation fixtures
+install capture before body writes, include the journal composite uniqueness
+constraint, and no longer expect legacy backfill. Added SQLite removed-locale
+and PostgreSQL owner-lock regressions; neither was executed in this session.
+
 Reply edits that re-enter moderation now persist the Pending owner state before
 writing the changed localized body or its relation projection, matching the topic
 edit ordering. This prevents a statement-local history capture from admitting an
