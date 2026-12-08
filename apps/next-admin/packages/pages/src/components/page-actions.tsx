@@ -5,7 +5,7 @@ import { useRef, useState, useTransition } from 'react';
 
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
 import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, saveStarterFromPage, unpublishPage } from '../api/pages';
-import { createPageFromStarter } from '../model/create-page';
+import { createPageFromStarter, suggestedLayoutChoice } from '../model/create-page';
 
 async function createFingerprint(parts: readonly unknown[]): Promise<string> {
   if (typeof crypto === 'undefined' || !crypto.subtle || typeof TextEncoder === 'undefined') {
@@ -107,6 +107,9 @@ export function PageActions({
   const [saveCategory, setSaveCategory] = useState('custom');
   const [savedSource, setSavedSource] = useState<string | null>(null);
   const selectedStarter = starters.find((item) => item.key === starterKey);
+  const suggestedLayout = starterError || layoutError
+    ? undefined
+    : suggestedLayoutChoice(selectedStarter, layoutKeys, layoutKey);
 
   function run(action: () => Promise<unknown>) {
     if (inFlight.current) return;
@@ -223,6 +226,15 @@ export function PageActions({
         {!layoutError && !layoutKeys.includes(layoutKey) ? <p role='alert'>{t('layout.selectionError')}</p> : null}
         {selectedStarter?.description ? <p>{selectedStarter.description}</p> : null}
         {selectedStarter ? <p>{t('starter.layoutHint')}: {selectedStarter.defaultTemplateKey}{!layoutError ? ` — ${layoutKeys.includes(selectedStarter.defaultTemplateKey) ? t('layout.suggestionAvailable') : t('layout.suggestionMissing')}` : ''}</p> : null}
+        {suggestedLayout !== undefined ? (
+          <button type='button' onClick={() => {
+            if (inFlight.current) return;
+            setLayoutKey(suggestedLayout);
+            setError(null);
+          }}>
+            {t('layout.useSuggestion')}
+          </button>
+        ) : null}
         {starterError ? <p role='alert'>{t('starter.unavailable')}: {starterError}</p> : null}
         {!starterError && starters.length === 0 ? <p role='alert'>{t('starter.unavailable')}</p> : null}
         <button type='submit' disabled={pending || !title.trim() || !!starterError || !!layoutError || !layoutKeys.includes(layoutKey) || !starters.some((item) => item.key === starterKey)}>

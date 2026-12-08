@@ -250,3 +250,24 @@ fn layout_blockers_links_keep_exact_key_locale_and_cursor() {
         crate::core::page_workspace_href("home", Some("it")).contains("pages_document_locale=it")
     );
 }
+
+#[test]
+fn starter_layout_shortcut_requires_a_different_exact_available_key() {
+    let keys = ["default".to_owned(), "Site:Main".to_owned()];
+    assert_eq!(
+        crate::core::suggested_layout_choice(&keys, "Site:Main", "default"),
+        Some("Site:Main")
+    );
+    assert_eq!(
+        crate::core::suggested_layout_choice(&keys, "site:main", "default"),
+        None
+    );
+    assert_eq!(
+        crate::core::suggested_layout_choice(&keys, "Site:Main", "Site:Main"),
+        None
+    );
+    assert_eq!(
+        crate::core::suggested_layout_choice(&[], "Site:Main", "default"),
+        None
+    );
+}

@@ -1144,6 +1144,8 @@ export type AppMessageKey =
   | 'pages.layout.suggestionMissing'
   | 'pages-layout-unavailable'
   | 'pages.layout.unavailable'
+  | 'pages-layout-useSuggestion'
+  | 'pages.layout.useSuggestion'
   | 'pages-list-empty'
   | 'pages.list.empty'
   | 'pages-list-emptyPage'
@@ -4074,6 +4076,8 @@ export interface AppMessageArgs {
   'pages.layout.suggestionMissing'?: Record<string, never>;
   'pages-layout-unavailable'?: Record<string, never>;
   'pages.layout.unavailable'?: Record<string, never>;
+  'pages-layout-useSuggestion'?: Record<string, never>;
+  'pages.layout.useSuggestion'?: Record<string, never>;
   'pages-list-empty'?: Record<string, never>;
   'pages.list.empty'?: Record<string, never>;
   'pages-list-emptyPage'?: Record<string, never>;
@@ -7005,6 +7009,8 @@ export interface AppMessages {
   'pages.layout.suggestionMissing': Record<string, never>;
   'pages-layout-unavailable': Record<string, never>;
   'pages.layout.unavailable': Record<string, never>;
+  'pages-layout-useSuggestion': Record<string, never>;
+  'pages.layout.useSuggestion': Record<string, never>;
   'pages-list-empty': Record<string, never>;
   'pages.list.empty': Record<string, never>;
   'pages-list-emptyPage': Record<string, never>;

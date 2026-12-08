@@ -199,10 +199,13 @@ source selection and insertion are not revision-locked as one transaction. This 
 cannot replace existing or built-in keys. Both admin UIs also provide tenant-only
 metadata editing and confirmed deletion with observed revision tokens; metadata
 updates leave the document and thumbnail untouched. Built-ins are read-only and
-deleting an override reveals its built-in. Automatic application of suggested
-layouts remains open. Tenant starter saves and deletes use opaque revision tokens; deleting an
-override reveals its built-in. `default_template_key` is syntax-checked, not
-resolved for a locale. Old writers must be stopped during the CAS migration.
+deleting an override reveals its built-in. In both interactive create forms (Leptos
+and classic Next), **Use suggested layout** selects the suggested key only if the
+current exact-locale catalog lists it. This is an explicit choice, not a side effect
+of selecting a starter. The chosen key still passes the normal checked-layout
+creation path. Tenant starter saves and deletes use opaque revision tokens.
+`default_template_key` is syntax-checked when saved, not resolved for a locale.
+Old writers must be stopped during the CAS migration.
 
 ## Integration
 

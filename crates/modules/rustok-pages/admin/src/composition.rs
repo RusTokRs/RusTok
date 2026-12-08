@@ -28,6 +28,7 @@ use rustok_page_builder_admin::{
     SsrDraftSessionSnapshot, SsrDraftSessionStore,
 };
 use rustok_ui_core::{AdminQueryKey, UiRouteContext};
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -373,6 +374,7 @@ fn CreatePageCard(
 ) -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
+    let actor = use_current_user();
     let query_writer = use_route_query_writer();
     let starter_label = t(
         Some(&default_locale),
@@ -440,6 +442,11 @@ fn CreatePageCard(
         "pages.layout.suggestionAvailable",
         "Available to you for this locale",
     );
+    let use_suggested_layout = StoredValue::new(t(
+        Some(&default_locale),
+        "pages.layout.useSuggestion",
+        "Use suggested layout",
+    ));
     let layout_missing_label = t(
         Some(&default_locale),
         "pages.layout.suggestionMissing",
@@ -460,38 +467,67 @@ fn CreatePageCard(
     let layout_generation = RwSignal::new(0_u64);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
+    // This shortcut belongs to the interactive create form. Do not show
+    // an inert button in a native admin served without hydration.
+    let interactive = RwSignal::new(false);
+    Effect::new(move |_| interactive.set(true));
 
-    // Associate the result with its tenant without serializing the auth token
-    // into the SSR resource payload.
+    // Keep an actor/tenant/locale fence on carried results, without ever
+    // serializing the auth token in an SSR resource payload.
+    let catalog_owner = move || (actor.get().map(|user| user.id), tenant.get());
+    let starter_scope = move || (catalog_owner(), starter_generation.get());
+    let layout_scope = move || {
+        (
+            catalog_owner(),
+            core::ui_text_or_default(&locale.get()),
+            layout_generation.get(),
+        )
+    };
     let starter_catalog = Resource::new(
-        move || (token.get(), tenant.get(), starter_generation.get()),
-        move |(token, tenant, _generation)| async move {
-            let result = transport::fetch_page_starters(token, tenant.clone())
+        move || (token.get(), starter_scope()),
+        move |(token, scope)| async move {
+            let result = transport::fetch_page_starters(token, scope.0.1.clone())
                 .await
                 .map_err(|error| error.to_string());
-            (tenant, result)
+            (scope, result)
         },
     );
-
-    let template_token = token;
-    let template_tenant = tenant;
-    let template_locale = locale;
     let template_keys = Resource::new(
-        move || {
-            (
-                template_token.get(),
-                template_tenant.get(),
-                core::ui_text_or_default(&template_locale.get()),
-                layout_generation.get(),
-            )
-        },
-        move |(token, tenant, locale, generation)| async move {
-            let result = transport::fetch_template_keys(token, tenant.clone(), locale.clone())
+        move || (token.get(), layout_scope()),
+        move |(token, scope)| async move {
+            let result = transport::fetch_template_keys(token, scope.0.1.clone(), scope.1.clone())
                 .await
                 .map_err(|error| error.to_string());
-            (tenant, locale, generation, result)
+            (scope, result)
         },
     );
+    let choose_suggestion = move || {
+        if busy.get_untracked() {
+            return;
+        }
+        let Some((loaded_starters, Ok(starters))) = starter_catalog.get_untracked() else {
+            return;
+        };
+        let Some((loaded_layouts, Ok(keys))) = template_keys.get_untracked() else {
+            return;
+        };
+        if loaded_starters != untrack(starter_scope) || loaded_layouts != untrack(layout_scope) {
+            return;
+        }
+        let Some(starter) =
+            core::selected_page_starter(&starters, &selected_starter_id.get_untracked())
+        else {
+            return;
+        };
+        if let Some(key) = core::suggested_layout_choice(
+            &keys,
+            &starter.default_template_key,
+            &selected_template.get_untracked(),
+        ) {
+            selected_template.set(key.to_owned());
+            error.set(None);
+        }
+    };
 
     let submit_layout_selection_error = layout_selection_error.clone();
     let submit_layout_unavailable = layout_unavailable.clone();
@@ -524,7 +560,7 @@ fn CreatePageCard(
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         let selected = match starter_catalog.get_untracked() {
-            Some((loaded_tenant, Ok(starters))) if loaded_tenant == tenant => {
+            Some((scope, Ok(starters))) if scope == untrack(starter_scope) => {
                 core::selected_page_starter(&starters, &starter_id_value)
             }
             _ => None,
@@ -534,9 +570,8 @@ fn CreatePageCard(
             return;
         };
         let valid_layout = matches!(template_keys.get_untracked(),
-            Some((loaded_tenant, loaded_locale, generation, Ok(keys)))
-                if loaded_tenant == tenant && loaded_locale == locale_value
-                    && generation == layout_generation.get_untracked()
+            Some((scope, Ok(keys)))
+                if scope == untrack(layout_scope)
                     && core::selected_layout_available(&keys, &template_value));
         if !valid_layout {
             error.set(Some(submit_layout_selection_error.clone()));
@@ -707,8 +742,8 @@ fn CreatePageCard(
                     <p class="text-xs text-muted-foreground">{layout_permissions_hint.clone()}</p>
                     <button type="button" class="text-xs underline" on:click=move |_| layout_generation.update(|generation| *generation = generation.wrapping_add(1))>{layout_refresh_label.clone()}</button>
                     <Suspense fallback=move || view! { <p class="text-xs text-muted-foreground">{layout_loading.clone()}</p> }>
-                        {move || template_keys.get().map(|(loaded_tenant, loaded_locale, generation, result)| {
-                            if loaded_tenant != tenant.get() || loaded_locale != core::ui_text_or_default(&locale.get()) || generation != layout_generation.get() {
+                        {move || template_keys.get().map(|(scope, result)| {
+                            if scope != layout_scope() {
                                 return view! { <p role="alert" class="text-xs text-destructive">{layout_unavailable.clone()}</p> }.into_any();
                             }
                             match result {
@@ -739,8 +774,8 @@ fn CreatePageCard(
                     <Suspense fallback=move || view! {
                         <p class="text-xs text-muted-foreground">{starter_loading.clone()}</p>
                     }>
-                        {move || starter_catalog.get().map(|(loaded_tenant, result)| {
-                            if loaded_tenant != tenant.get() {
+                        {move || starter_catalog.get().map(|(scope, result)| {
+                            if scope != starter_scope() {
                                 return view! { <p role="alert" class="text-xs text-destructive">{starter_unavailable.clone()}</p> }.into_any();
                             }
                             match result {
@@ -750,20 +785,22 @@ fn CreatePageCard(
                                 Ok(starters) => {
                                     let selected = core::selected_page_starter(&starters, &selected_starter_id.get());
                                     let description = selected.as_ref().and_then(|item| item.description.clone());
-                                    let layout_hint = selected.map(|item| {
-                                        let availability = match template_keys.get() {
-                                            Some((loaded_tenant, loaded_locale, generation, Ok(keys)))
-                                                if loaded_tenant == tenant.get()
-                                                    && loaded_locale == core::ui_text_or_default(&locale.get())
-                                                    && generation == layout_generation.get() => Some(if core::selected_layout_available(&keys, &item.default_template_key) {
-                                                        layout_available_label.clone()
-                                                    } else {
-                                                        layout_missing_label.clone()
-                                                    }),
-                                            _ => None,
-                                        };
+                                    let layout_hint = selected.as_ref().map(|item| {
+                                        let keys = template_keys.get().and_then(|(scope, result)| {
+                                            (scope == layout_scope()).then_some(result).and_then(Result::ok)
+                                        });
+                                        let availability = keys.as_ref().map(|keys| {
+                                            if core::selected_layout_available(keys, &item.default_template_key) {
+                                                &layout_available_label
+                                            } else {
+                                                &layout_missing_label
+                                            }
+                                        });
+                                        let can_choose = keys.as_ref().is_some_and(|keys| {
+                                            core::suggested_layout_choice(keys, &item.default_template_key, &selected_template.get()).is_some()
+                                        });
                                         let suffix = availability.map(|status| format!(" — {status}")).unwrap_or_default();
-                                        format!("{}: {}{}", starter_layout_hint, item.default_template_key, suffix)
+                                        (format!("{}: {}{}", starter_layout_hint, item.default_template_key, suffix), can_choose)
                                     });
                                     view! {
                                     <select
@@ -780,7 +817,13 @@ fn CreatePageCard(
                                         }).collect_view()}
                                     </select>
                                     {description.map(|value| view! { <p class="text-xs text-muted-foreground">{value}</p> })}
-                                    {layout_hint.map(|value| view! { <p class="text-xs text-muted-foreground">{value}</p> })}
+                                    {layout_hint.map(|(hint, can_choose)| view! {
+                                        <p class="text-xs text-muted-foreground">{hint}</p>
+                                        {(can_choose && interactive.get()).then(|| view! {
+                                            <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                                                on_click=Box::new(choose_suggestion)>{use_suggested_layout.get_value()}</Button>
+                                        })}
+                                    })}
                                 }.into_any()
                                 },
                                 Err(problem) => view! {
@@ -799,9 +842,8 @@ fn CreatePageCard(
                     type="submit"
                     class="w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
                     disabled=move || busy.get() || !matches!(template_keys.get(),
-                        Some((loaded_tenant, loaded_locale, generation, Ok(keys)))
-                            if loaded_tenant == tenant.get() && loaded_locale == core::ui_text_or_default(&locale.get())
-                                && generation == layout_generation.get()
+                        Some((scope, Ok(keys)))
+                            if scope == layout_scope()
                                 && core::selected_layout_available(&keys, &selected_template.get()))
                 >
                     {move || if busy.get() { "Creating..." } else { "Create and open" }}

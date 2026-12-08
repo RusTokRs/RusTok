@@ -4,8 +4,10 @@ Create-page reads the Pages GraphQL starter catalog and instantiates the selecte
 built-in or tenant starter at its observed revision. Catalog, clone and revision
 errors stop creation; no blank fallback is substituted. Page titles are metadata:
 example text in a preset is editable in the builder and is not rewritten. The
-starter's suggested layout is shown with exact-locale availability but is not applied
-automatically. Layout catalog errors block creation; the selected key is rechecked
+starter's suggested layout is shown with exact-locale availability. **Use suggested
+layout** sets the normal layout selector in the interactive create form only if
+the current catalog allows the exact key. Changing starters does not overwrite the
+operator's layout choice. Layout catalog errors block creation; the selected key is rechecked
 before create; the create mutation also requests server-side checked layout selection
 (PostgreSQL/SQLite; non-default selection fails closed on MySQL). It validates
 existence, not a layout revision. The page workspace can

@@ -2,6 +2,18 @@ import type { CreatePageInput, PageStarterSummary } from '../api/pages';
 
 export class LayoutSelectionError extends Error {}
 
+/** Return an explicit choice only from the currently usable exact-locale keys. */
+export function suggestedLayoutChoice(
+  starter: PageStarterSummary | undefined,
+  visibleLayoutKeys: readonly string[],
+  selected: string
+): string | undefined {
+  const suggested = starter?.defaultTemplateKey;
+  return suggested !== undefined && suggested !== selected && visibleLayoutKeys.includes(suggested)
+    ? suggested
+    : undefined;
+}
+
 /**
  * The client preflight improves feedback; the API create adapter additionally requests
  * checked server-side layout selection. Publish remains authoritative for composition.

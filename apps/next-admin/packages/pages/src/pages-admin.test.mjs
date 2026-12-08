@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
 import { builderUrlForPage, storefrontUrlForPage } from './api/urls.ts';
-import { createPageFromStarter, LayoutSelectionError } from './model/create-page.ts';
+import { createPageFromStarter, LayoutSelectionError, suggestedLayoutChoice } from './model/create-page.ts';
 
 // Load api/pages.ts by injecting mock graphqlRequest
 const apiSource = readFileSync(
@@ -405,6 +405,15 @@ test('layout catalog request uses exact locale and tenant and rejects malformed 
   const broken = createApiModule(async () => ({ pageTemplateKeys: ['default', null] }));
   await assert.rejects(() => broken.listPageLayoutKeys('ru', opts), /Invalid layout catalog/);
   await assert.rejects(() => api.listPageLayoutKeys(' ', opts), /locale/);
+});
+
+test('a starter suggestion is actionable only for an available exact key different from the current choice', () => {
+  const starter = { defaultTemplateKey: 'Site:Main' };
+  assert.equal(suggestedLayoutChoice(starter, ['default', 'Site:Main'], 'default'), 'Site:Main');
+  assert.equal(suggestedLayoutChoice(starter, ['default', 'site:main'], 'default'), undefined);
+  assert.equal(suggestedLayoutChoice(starter, [], 'default'), undefined);
+  assert.equal(suggestedLayoutChoice(starter, ['Site:Main'], 'Site:Main'), undefined);
+  assert.equal(suggestedLayoutChoice(undefined, ['Site:Main'], 'default'), undefined);
 });
 
 test('starter flow uses the explicit layout and checks the fresh catalog before create', async () => {

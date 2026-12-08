@@ -1510,6 +1510,7 @@ pages-layout-selectionError = Choose a layout available for this locale. Reload 
 pages-layout-reload = Reload layouts
 pages-layout-suggestionAvailable = Available to you for this locale
 pages-layout-suggestionMissing = Not available to you for this locale
+pages-layout-useSuggestion = Use suggested layout
 
 pages-layout-contextAfterCreate = Session, tenant or locale changed while creating the page. The page may have been created in the previous context; check before retrying.
 

@@ -1500,6 +1500,7 @@ pages-layout-selectionError = Выберите макет, доступный д
 pages-layout-reload = Обновить макеты
 pages-layout-suggestionAvailable = Доступен вам для этой локали
 pages-layout-suggestionMissing = Недоступен вам для этой локали
+pages-layout-useSuggestion = Выбрать рекомендуемый макет
 
 pages-layout-contextAfterCreate = Сессия, организация или локаль изменилась во время создания страницы. Страница могла быть создана в прежнем контексте; проверьте это перед повторной попыткой.
 
