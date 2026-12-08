@@ -191,7 +191,7 @@ fn persisted_oauth_app_timestamp(
     tx: &DatabaseTransaction,
     at: chrono::DateTime<Utc>,
 ) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    super::auth_lifecycle::recovery_persisted_timestamp(tx, at)
+    oauth_apps::persisted_app_timestamp(tx.get_database_backend(), at.fixed_offset())
         .map_err(|_| Error::InternalServerError)
 }
 
@@ -6494,6 +6494,61 @@ mod tests {
         );
         assert!(!persisted.auto_created);
         assert!(persisted.manifest_ref.is_none());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn manifest_app_creation_rolls_back_an_inexact_database_receipt() {
+        for statement in [
+            "CREATE TRIGGER alter_new_app_metadata AFTER INSERT ON oauth_apps
+             WHEN NEW.slug = 'next-admin'
+             BEGIN UPDATE oauth_apps SET metadata = '{}' WHERE id = NEW.id; END",
+            "CREATE TRIGGER alter_new_app_copy AFTER INSERT ON oauth_app_translations
+             WHEN NEW.name = 'next Admin'
+             BEGIN UPDATE oauth_app_translations SET name = 'Different label'
+             WHERE id = NEW.id; END",
+            "CREATE TRIGGER suppress_new_app_journal BEFORE INSERT ON oauth_app_translation_change_journal
+             BEGIN SELECT RAISE(IGNORE); END",
+        ] {
+            let (db, tenant) = test_db_with_manifest_tenant().await;
+            db.execute_unprepared(statement)
+                .await
+                .expect("install database receipt fault");
+
+            let mut manifest = crate::modules::ModulesManifest::default();
+            manifest.build.server.embed_admin = false;
+            manifest.build.server.embed_storefront = true;
+            manifest.build.storefront.clear();
+            manifest.build.admin.stack = "next".to_string();
+            manifest.build.admin.public_url = "https://admin.example.com".to_string();
+            manifest.build.admin.redirect_uris =
+                vec!["https://admin.example.com/auth/callback".to_string()];
+
+            assert!(matches!(
+                sync_app_connections(&db, tenant.id, &manifest).await,
+                Err(Error::InternalServerError),
+            ));
+            assert_eq!(
+                OAuthAppsEntity::find()
+                    .filter(oauth_apps::Column::TenantId.eq(tenant.id))
+                    .count(&db)
+                    .await
+                    .expect("count OAuth apps after rollback"),
+                0,
+            );
+            let counts = db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    DbBackend::Sqlite,
+                    "SELECT (SELECT COUNT(*) FROM oauth_app_translations) AS copies,
+                            (SELECT COUNT(*) FROM oauth_app_translation_change_journal) AS changes"
+                        .to_string(),
+                ))
+                .await
+                .expect("read copy and journal counts")
+                .expect("counts");
+            assert_eq!(counts.try_get::<i64>("", "copies").expect("copies"), 0);
+            assert_eq!(counts.try_get::<i64>("", "changes").expect("changes"), 0);
+        }
     }
 
     #[tokio::test]

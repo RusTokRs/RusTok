@@ -11,8 +11,8 @@ use rustok_auth::{
 use sea_orm::sea_query::{Alias, OnConflict, Query};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, Set, Statement,
-    TransactionTrait, entity::prelude::*,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder, Set, Statement,
+    TransactionTrait, TryIntoModel, entity::prelude::*,
 };
 use std::{future::Future, str::FromStr};
 use uuid::Uuid;
@@ -127,7 +127,21 @@ impl ActiveModel {
         let auto_created = active_value(&self.auto_created).unwrap_or(false);
         let locale = copy_write_locale(auto_created)?;
 
-        let mut model = database_active(self).insert(transaction).await?;
+        let pending = database_active(self);
+        let mut expected: Model = pending.clone().try_into_model()?;
+        let backend = transaction.get_database_backend();
+        expected.created_at = persisted_app_timestamp(backend, expected.created_at)?;
+        expected.updated_at = persisted_app_timestamp(backend, expected.updated_at)?;
+        expected.revoked_at = expected
+            .revoked_at
+            .map(|at| persisted_app_timestamp(backend, at))
+            .transpose()?;
+        expected.last_used_at = expected
+            .last_used_at
+            .map(|at| persisted_app_timestamp(backend, at))
+            .transpose()?;
+
+        pending.insert(transaction).await?;
         upsert_translation(
             transaction,
             tenant_id,
@@ -137,10 +151,20 @@ impl ActiveModel {
             description.clone(),
         )
         .await?;
-        record_translation_change(transaction, &model, Some(rustok_core::generate_id())).await?;
-        model.name = name;
-        model.description = description;
-        Ok(model)
+        let operation_id = rustok_core::generate_id();
+        record_translation_change(transaction, &expected, Some(operation_id)).await?;
+        verify_created_app(
+            transaction,
+            &expected,
+            &locale,
+            &name,
+            description.as_deref(),
+            operation_id,
+        )
+        .await?;
+        expected.name = name;
+        expected.description = description;
+        Ok(expected)
     }
 
     pub async fn update<C>(self, db: &C) -> Result<Model, DbErr>
@@ -219,6 +243,83 @@ impl ActiveModel {
         }
         Ok(model)
     }
+}
+
+pub(crate) fn persisted_app_timestamp(
+    backend: DbBackend,
+    value: DateTimeWithTimeZone,
+) -> Result<DateTimeWithTimeZone, DbErr> {
+    match backend {
+        DbBackend::Postgres => {
+            chrono::DateTime::<chrono::Utc>::from_timestamp_micros(value.timestamp_micros())
+                .map(|at| at.fixed_offset())
+                .ok_or_else(|| DbErr::Custom("Invalid OAuth app settlement timestamp".to_string()))
+        }
+        DbBackend::Sqlite => Ok(value),
+        _ => Err(DbErr::Custom("Unsupported OAuth app database".to_string())),
+    }
+}
+
+/// Read the app, source copy and matching journal entry after the last write.
+/// An insert's returned row alone does not include later database-side effects.
+async fn verify_created_app(
+    db: &DatabaseTransaction,
+    expected: &Model,
+    locale: &str,
+    name: &str,
+    description: Option<&str>,
+    operation_id: Uuid,
+) -> Result<(), DbErr> {
+    let stored = Entity::find_by_id(expected.id)
+        .filter(Column::TenantId.eq(expected.tenant_id))
+        .one(db)
+        .await?;
+    if stored.as_ref() != Some(expected) {
+        return Err(DbErr::Custom("New OAuth app did not settle".to_string()));
+    }
+    let translations = load_translations(db, expected.tenant_id, expected.id).await?;
+    if !matches!(
+        translations.as_slice(),
+        [copy] if copy.locale == locale && copy.name == name && copy.description.as_deref() == description
+    ) {
+        return Err(DbErr::Custom(
+            "New OAuth app copy did not settle".to_string(),
+        ));
+    }
+    let revision = translation_resource_revision(expected, &translations);
+    let lifecycle = translation_lifecycle(expected);
+    let backend = db.get_database_backend();
+    let sql = match backend {
+        DbBackend::Postgres => {
+            "SELECT resource_revision, lifecycle FROM oauth_app_translation_change_journal
+             WHERE operation_id = $1 AND tenant_id = $2 AND app_id = $3"
+        }
+        DbBackend::Sqlite => {
+            "SELECT resource_revision, lifecycle FROM oauth_app_translation_change_journal
+             WHERE operation_id = ? AND tenant_id = ? AND app_id = ?"
+        }
+        _ => return Err(DbErr::Custom("Unsupported OAuth app database".to_string())),
+    };
+    let journal = db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend,
+            sql,
+            [
+                operation_id.into(),
+                expected.tenant_id.into(),
+                expected.id.into(),
+            ],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("New OAuth app journal entry did not settle".to_string()))?;
+    if journal.try_get::<String>("", "resource_revision")? != revision
+        || journal.try_get::<String>("", "lifecycle")? != lifecycle.as_str()
+    {
+        return Err(DbErr::Custom(
+            "New OAuth app journal entry did not settle".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn database_active(model: ActiveModel) -> DatabaseActiveModel {

@@ -28,6 +28,11 @@ removes unused mobile hashes and prevents new ones. Stop old mobile registration
 writers before applying the migration; existing mobile PKCE credentials do not
 depend on those hashes.
 
+Manual and manifest OAuth client creation confirm the exact stored app,
+its initial source copy, and its matching translation journal entry on the
+same transaction before returning success. A changed or missing row rolls
+back creation along with any earlier app created in that tenant reconciliation.
+
 Manual and manifest OAuth policy updates verify the persisted app and the
 exact credential retirement after the owner writes. Redirect, scope, grant,
 and permission changes retire outstanding tokens, codes and consent; an
