@@ -250,7 +250,7 @@ async fn cross_category_topic_merge_transfers_published_reply_counters_once() ->
         3,
     )
     .await?;
-    assert_category_counters(&db, tenant_id, source_category_id, 1, 0).await?;
+    assert_category_counters(&db, tenant_id, source_category_id, 0, 0).await?;
     assert_category_counters(&db, tenant_id, target_category_id, 1, 3).await?;
     assert_reply_location(&db, tenant_id, target_reply_id, target_topic_id, 1, None).await?;
     assert_reply_location(
@@ -296,7 +296,7 @@ async fn cross_category_topic_merge_transfers_published_reply_counters_once() ->
         .merge_topic(tenant_id, target_topic_id, admin, input)
         .await?;
     assert_eq!(replay, merged);
-    assert_category_counters(&db, tenant_id, source_category_id, 1, 0).await?;
+    assert_category_counters(&db, tenant_id, source_category_id, 0, 0).await?;
     assert_category_counters(&db, tenant_id, target_category_id, 1, 3).await?;
     assert_eq!(merge_operation_count(&db, tenant_id).await?, 1);
     assert_eq!(

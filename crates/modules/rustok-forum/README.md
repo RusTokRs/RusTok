@@ -63,19 +63,16 @@
   immutable merge receipt.
 - Both merge commands support same-category and checked cross-category ownership.
   A cross-category merge keeps both topic identities in their original categories,
-  archives the source as a canonical tombstone, and transfers only the exact
-  published-reply aggregate from source category to target category with checked,
-  fail-closed arithmetic.
-- A same-category merge additionally runs the five topic-scoped follow-up
+  archives the source as a canonical tombstone, releases its category's one
+  active-topic contribution, and transfers the exact published-reply aggregate
+  with checked arithmetic. The source topic and reply counts change together
+  so the counter guard cannot consume the pre-transfer snapshot between
+  updates. An emptied source category is valid.
+- Same-category and cross-category merges run all five topic-scoped follow-up
   reconciliations (subscriptions, read states, votes, tags, audience membership)
-  inside the same transaction through each domain owner's idempotent core. The
-  relations follow the retained target atomically with the merge receipt, keyed
-  by deterministic operation ids derived from the merge operation, so an exact
-  merge retry replays them as no-ops. Cross-category merges intentionally skip
-  this stage: the relations are category-local and the owners reject category
-  mismatches, so they stay stranded on the tombstone until a later operator
-  repair (reconciliation entries fail closed instead of rewriting membership
-  semantics silently).
+  inside the same transaction through each domain owner's idempotent core.
+  Relations follow the retained target atomically with the merge receipt, keyed
+  by deterministic operation ids derived from the merge operation.
   Standalone recovery acquires the existing tenant merge lock before any
   domain-specific reconciliation lock or topic row. Audience recovery also
   acquires the category-tree lock before changing policy; this preserves the

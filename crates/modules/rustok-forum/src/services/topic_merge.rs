@@ -394,17 +394,23 @@ impl ForumTopicMergeService {
         // topics follow the same rule via the delete owner). The source was
         // counted from creation, so archiving it as the merge tombstone must
         // release that contribution.
-        CategoryService::adjust_counters_in_tx(&txn, tenant_id, source_category_id, -1, 0).await?;
+        if source_category_id == target_category_id {
+            CategoryService::adjust_counters_in_tx(&txn, tenant_id, source_category_id, -1, 0)
+                .await?;
+        } else {
+            // A category counter write recomputes both counts from owner rows.
+            // Preserve the old reply count until both source deltas have been
+            // validated, then write them together.
+            transfer_cross_category_reply_counters_in_tx(
+                &txn,
+                tenant_id,
+                source_category_id,
+                target_category_id,
+                moved_published_reply_count,
+            )
+            .await?;
+        }
         UserStatsService::adjust_topic_count_in_tx(&txn, tenant_id, source_author_id, -1).await?;
-
-        transfer_cross_category_reply_counters_in_tx(
-            &txn,
-            tenant_id,
-            source_category_id,
-            target_category_id,
-            moved_published_reply_count,
-        )
-        .await?;
 
         ForumTopicRouteService::record_merge_redirect_aliases_in_tx(
             &txn,
@@ -878,6 +884,9 @@ async fn transfer_cross_category_reply_counters_in_tx(
         ));
     }
 
+    let source_topic_count = source.topic_count.checked_sub(1).ok_or_else(|| {
+        ForumError::Validation("Forum source category topic counter underflow".to_string())
+    })?;
     let source_reply_count = source
         .reply_count
         .checked_sub(moved_published_reply_count)
@@ -897,6 +906,7 @@ async fn transfer_cross_category_reply_counters_in_tx(
     let now = Utc::now();
 
     let mut source_active: forum_category::ActiveModel = source.into();
+    source_active.topic_count = Set(source_topic_count);
     source_active.reply_count = Set(source_reply_count);
     source_active.updated_at = Set(now.into());
     source_active.update(txn).await?;
