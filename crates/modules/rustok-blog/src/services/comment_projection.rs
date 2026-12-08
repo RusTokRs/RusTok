@@ -270,7 +270,6 @@ impl BlogCommentProjectionHandler {
                     )));
                 }
                 if current_post.comment_count != authoritative_count {
-                    report.would_change += 1;
                     let updated = blog_post::Entity::update_many()
                         .col_expr(
                             blog_post::Column::CommentCount,
@@ -284,11 +283,16 @@ impl BlogCommentProjectionHandler {
                         .exec(&txn)
                         .await?;
                     if updated.rows_affected != 1 {
-                        return Err(BlogError::conflict(format!(
-                            "Blog post {} changed during comment count reconciliation",
-                            post.id
-                        )));
+                        txn.rollback().await?;
+                        if attempt + 1 == MAX_COMMENT_PROJECTION_ATTEMPTS {
+                            return Err(BlogError::conflict(format!(
+                                "Blog post {} remained contended during comment count reconciliation",
+                                post.id
+                            )));
+                        }
+                        continue;
                     }
+                    report.would_change += 1;
                     self.event_bus
                         .publish_in_tx(
                             &txn,
