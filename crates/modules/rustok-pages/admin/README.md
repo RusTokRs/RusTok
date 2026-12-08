@@ -7,7 +7,9 @@ example text in a preset is editable in the builder and is not rewritten. The
 starter's suggested layout is shown with exact-locale availability. **Use suggested
 layout** sets the normal layout selector in the interactive create form only if
 the current catalog allows the exact key. Changing starters does not overwrite the
-operator's layout choice. Layout catalog errors block creation; the selected key is rechecked
+operator's layout choice. **Preview starter** shows the selected
+saved body before creation in the interactive form. The preview has no effects
+on the draft, excludes layout chrome, and does not request external media. Layout catalog errors block creation; the selected key is rechecked
 before create; the create mutation also requests server-side checked layout selection
 (PostgreSQL/SQLite; non-default selection fails closed on MySQL). It validates
 existence, not a layout revision. The page workspace can

@@ -1206,6 +1206,16 @@ export type AppMessageKey =
   | 'pages.starter.notDeleted'
   | 'pages-starter-operationError'
   | 'pages.starter.operationError'
+  | 'pages-starter-preview'
+  | 'pages.starter.preview'
+  | 'pages-starter-previewClose'
+  | 'pages.starter.previewClose'
+  | 'pages-starter-previewError'
+  | 'pages.starter.previewError'
+  | 'pages-starter-previewHelp'
+  | 'pages.starter.previewHelp'
+  | 'pages-starter-previewLoading'
+  | 'pages.starter.previewLoading'
   | 'pages-starter-reload'
   | 'pages.starter.reload'
   | 'pages-starter-saveAction'
@@ -4154,6 +4164,16 @@ export interface AppMessageArgs {
   'pages.starter.notDeleted'?: Record<string, never>;
   'pages-starter-operationError'?: Record<string, never>;
   'pages.starter.operationError'?: Record<string, never>;
+  'pages-starter-preview'?: Record<string, never>;
+  'pages.starter.preview'?: Record<string, never>;
+  'pages-starter-previewClose'?: Record<string, never>;
+  'pages.starter.previewClose'?: Record<string, never>;
+  'pages-starter-previewError'?: Record<string, never>;
+  'pages.starter.previewError'?: Record<string, never>;
+  'pages-starter-previewHelp'?: Record<string, never>;
+  'pages.starter.previewHelp'?: Record<string, never>;
+  'pages-starter-previewLoading'?: Record<string, never>;
+  'pages.starter.previewLoading'?: Record<string, never>;
   'pages-starter-reload'?: Record<string, never>;
   'pages.starter.reload'?: Record<string, never>;
   'pages-starter-saveAction'?: Record<string, never>;
@@ -7103,6 +7123,16 @@ export interface AppMessages {
   'pages.starter.notDeleted': Record<string, never>;
   'pages-starter-operationError': Record<string, never>;
   'pages.starter.operationError': Record<string, never>;
+  'pages-starter-preview': Record<string, never>;
+  'pages.starter.preview': Record<string, never>;
+  'pages-starter-previewClose': Record<string, never>;
+  'pages.starter.previewClose': Record<string, never>;
+  'pages-starter-previewError': Record<string, never>;
+  'pages.starter.previewError': Record<string, never>;
+  'pages-starter-previewHelp': Record<string, never>;
+  'pages.starter.previewHelp': Record<string, never>;
+  'pages-starter-previewLoading': Record<string, never>;
+  'pages.starter.previewLoading': Record<string, never>;
   'pages-starter-reload': Record<string, never>;
   'pages.starter.reload': Record<string, never>;
   'pages-starter-saveAction': Record<string, never>;

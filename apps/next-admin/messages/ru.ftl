@@ -1462,6 +1462,11 @@ pages-starter-label = Стартовый шаблон
 pages-starter-unavailable = Каталог шаблонов недоступен
 pages-starter-selectionError = Каталог недоступен или выбранный шаблон изменился. Обновите страницу и повторите попытку.
 pages-starter-layoutHint = Рекомендуемый макет (не применяется автоматически)
+pages-starter-preview = Предпросмотр шаблона
+pages-starter-previewHelp = Только содержимое страницы, без общего макета и внешних медиа.
+pages-starter-previewClose = Закрыть предпросмотр
+pages-starter-previewLoading = Загружается предпросмотр…
+pages-starter-previewError = Не удалось открыть предпросмотр шаблона
 
 pages-starter-saveTitle = Сохранить сохранённую страницу как шаблон
 pages-starter-savedWarning = Используется сохранённая рабочая версия для выбранной локали, а не несохранённые изменения редактора. Существующие ключи шаблонов заменить нельзя. Требуется pages:manage.

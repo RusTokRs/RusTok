@@ -145,6 +145,62 @@ async fn starter_catalog_returns_builtins_when_tenant_has_no_overrides() -> Test
 }
 
 #[tokio::test]
+async fn starter_preview_is_read_only_scoped_and_uses_the_rendered_stylesheet_hash()
+-> TestResult<()> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let service = PageStarterService::new(db.clone());
+    let actor = SecurityContext::system();
+    let source = service
+        .copy(
+            tenant,
+            &actor,
+            CopyPageStarterInput {
+                source_key: "about-company".into(),
+                expected_source_revision: None,
+                key: "preview-source".into(),
+                name: "Preview source".into(),
+            },
+        )
+        .await?;
+    let html = service
+        .preview_selected(tenant, &actor, &source.key, source.revision, "fr-CA")
+        .await?;
+    let css = fly::document_html_stylesheet(&html).expect("canonical stylesheet");
+    let hash = STANDARD.encode(Sha256::digest(css.as_bytes()));
+    assert!(html.contains(&format!("default-src 'none'; style-src 'sha256-{hash}'")));
+    assert!(html.contains("img-src data:; form-action 'none'; base-uri 'none'"));
+    assert!(html.contains("</head><body><div inert>"));
+    assert!(html.ends_with("</div></body></html>"));
+    let (_, body) = html.split_once("</head><body>").expect("preview body");
+    assert!(body.contains("Our Mission"));
+    assert!(!body.contains("<script"));
+    assert!(fly::document_html_with_style_nonce(&html, "preview-nonce").is_some());
+    assert!(matches!(
+        service
+            .preview_selected(tenant, &actor, &source.key, None, "fr-CA")
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert_eq!(
+        service.get(tenant, &actor, &source.key).await?,
+        Some(source)
+    );
+    assert!(
+        db.query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DatabaseBackend::Sqlite,
+            "SELECT id FROM pages LIMIT 1"
+        ))
+        .await?
+        .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn copies_preserve_the_observed_source_and_never_replace_a_catalog_key() -> TestResult<()> {
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();

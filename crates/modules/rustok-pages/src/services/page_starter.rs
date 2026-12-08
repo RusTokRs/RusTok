@@ -1,4 +1,5 @@
 //! Starter templates catalog (presets) for quick page creation.
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use sea_orm::{
     ActiveValue::Set,
@@ -6,6 +7,7 @@ use sea_orm::{
     sea_query::{Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -538,6 +540,36 @@ impl PageStarterService {
         Ok(document)
     }
 
+    /// Render the exact selected starter body without allocating a page or
+    /// looking up the optional suggested layout.
+    pub async fn preview_selected(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        expected_revision: Option<Uuid>,
+        locale: &str,
+    ) -> PagesResult<String> {
+        let document = self
+            .instantiate_selected(tenant_id, security, key, expected_revision, locale)
+            .await?;
+        let resolved = resolve_content_symbols(&document)?;
+        let project = serde_json::from_str(&resolved)
+            .map_err(|error| PagesError::validation(format!("Invalid starter preview: {error}")))?;
+        let sanitized = rustok_page_builder::sanitize_static_landing_project(&project)
+            .map_err(|error| PagesError::validation(format!("Unsafe starter preview: {error}")))?;
+        let html = rustok_page_builder::render::PageBuilderRenderer
+            .render_document_html(
+                sanitized.project_data().clone(),
+                fly::PageSelection::First,
+                rustok_page_builder::static_landing::static_publish_render_policy(),
+            )
+            .map_err(|error| {
+                PagesError::validation(format!("Cannot render starter preview: {error}"))
+            })?;
+        isolate_starter_preview(html)
+    }
+
     async fn get_selected(
         &self,
         tenant_id: Uuid,
@@ -575,6 +607,30 @@ impl PageStarterService {
             PagesError::validation(format!("Cannot serialize instantiated page: {error}"))
         })
     }
+}
+
+// Keep Fly's canonical opening and body markers so the embedding host can
+// stamp its own stylesheet nonce. The policy cannot grant any network use.
+fn isolate_starter_preview(mut html: String) -> PagesResult<String> {
+    let stylesheet = fly::document_html_stylesheet(&html)
+        .ok_or_else(|| PagesError::validation("Starter preview has no renderer envelope"))?;
+    let hash = BASE64.encode(Sha256::digest(stylesheet.as_bytes()));
+    // Put CSP ahead of authored head metadata and any resource hints.
+    const VIEWPORT_END: &str = "initial-scale=1\">";
+    let at = html
+        .find(VIEWPORT_END)
+        .map(|at| at + VIEWPORT_END.len())
+        .ok_or_else(|| PagesError::validation("Starter preview has no viewport marker"))?;
+    html.insert_str(
+        at,
+        &format!(
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'sha256-{hash}'; img-src data:; form-action 'none'; base-uri 'none'\"><meta name=\"referrer\" content=\"no-referrer\">"
+        ),
+    );
+    // The iframe can scroll; its content cannot follow links or be focused.
+    html.truncate(html.len() - "</body></html>".len());
+    html.push_str("</div></body></html>");
+    Ok(html.replacen("</head><body>", "</head><body><div inert>", 1))
 }
 
 fn require_unused_builtin_key(key: &str) -> PagesResult<()> {

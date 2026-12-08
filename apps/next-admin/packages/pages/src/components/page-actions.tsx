@@ -4,7 +4,7 @@ import { useTranslations } from '@rustok/next-fluent/client';
 import { useRef, useState, useTransition } from 'react';
 
 import type { GqlOpts, PageStarterSummary } from '../api/pages';
-import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, saveStarterFromPage, unpublishPage } from '../api/pages';
+import { createPage, deletePage, instantiatePageStarter, listPageLayoutKeys, previewPageStarter, saveStarterFromPage, unpublishPage } from '../api/pages';
 import { createPageFromStarter, suggestedLayoutChoice } from '../model/create-page';
 
 async function createFingerprint(parts: readonly unknown[]): Promise<string> {
@@ -56,6 +56,47 @@ function clearOperationKey(fingerprint: string, memory: Map<string, string>): vo
   } catch {
     // The successful operation is still acknowledged in memory.
   }
+}
+
+function StarterBodyPreview({ starter, locale, opts }: {
+  starter: PageStarterSummary;
+  locale: string;
+  opts: GqlOpts;
+}) {
+  const t = useTranslations('pages');
+  const [preview, setPreview] = useState<{ html: string } | { error: string } | 'loading' | null>(null);
+  const requestId = useRef(0);
+
+  async function open() {
+    const id = ++requestId.current;
+    setPreview('loading');
+    try {
+      const html = await previewPageStarter(starter, locale, opts);
+      if (requestId.current === id) setPreview({ html });
+    } catch (error) {
+      if (requestId.current === id) {
+        setPreview({ error: error instanceof Error ? error.message : t('starter.previewError') });
+      }
+    }
+  }
+
+  return (
+    <div className='my-2 space-y-2'>
+      <button type='button' onClick={() => void open()} disabled={preview === 'loading'}>{t('starter.preview')}</button>
+      {preview ? (
+        <div className='space-y-2 rounded border p-2'>
+          <p>{t('starter.previewHelp')}</p>
+          <button type='button' onClick={() => {
+            ++requestId.current;
+            setPreview(null);
+          }}>{t('starter.previewClose')}</button>
+          {preview === 'loading' ? <p role='status'>{t('starter.previewLoading')}</p> : 'error' in preview
+            ? <p role='alert'>{t('starter.previewError')}: {preview.error}</p>
+            : <iframe className='h-96 w-full rounded border' title={t('starter.preview')} sandbox='' referrerPolicy='no-referrer' srcDoc={preview.html} />}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 interface PageActionsProps {
@@ -234,6 +275,12 @@ export function PageActions({
           }}>
             {t('layout.useSuggestion')}
           </button>
+        ) : null}
+        {selectedStarter && !starterError ? (
+          <StarterBodyPreview
+            key={JSON.stringify([opts.expectedSessionId, opts.tenantId, opts.tenantSlug, locale, selectedStarter.key, selectedStarter.revision])}
+            starter={selectedStarter} locale={locale} opts={opts}
+          />
         ) : null}
         {starterError ? <p role='alert'>{t('starter.unavailable')}: {starterError}</p> : null}
         {!starterError && starters.length === 0 ? <p role='alert'>{t('starter.unavailable')}</p> : null}

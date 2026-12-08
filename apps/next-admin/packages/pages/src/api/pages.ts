@@ -153,6 +153,12 @@ export const SAVE_STARTER_FROM_PAGE_MUTATION = `
   }
 `;
 
+export const PREVIEW_PAGE_STARTER_QUERY = `
+  query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $tenantId: UUID) {
+    previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, tenantId: $tenantId)
+  }
+`;
+
 export const INSTANTIATE_PAGE_STARTER_MUTATION = `
   mutation InstantiatePageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $tenantId: UUID) {
     instantiatePageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, tenantId: $tenantId)
@@ -297,6 +303,23 @@ export async function saveStarterFromPage(
     { savePageStarterFromPage: SavedStarterSnapshot }
   >(SAVE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.savePageStarterFromPage;
+}
+
+export async function previewPageStarter(
+  starter: PageStarterSummary,
+  locale: string,
+  opts: GqlOpts = {}
+): Promise<string> {
+  const data = await graphqlRequest<
+    { key: string; expectedRevision: string | null; locale: string; tenantId?: string },
+    { previewPageStarter: unknown }
+  >(PREVIEW_PAGE_STARTER_QUERY, {
+    key: starter.key, expectedRevision: starter.revision, locale, tenantId: opts.tenantId ?? undefined
+  }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  if (typeof data.previewPageStarter !== 'string' || !data.previewPageStarter.startsWith('<!doctype html><html><head>')) {
+    throw new Error('Invalid starter preview response');
+  }
+  return data.previewPageStarter;
 }
 
 export async function instantiatePageStarter(

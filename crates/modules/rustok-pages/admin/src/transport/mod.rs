@@ -77,6 +77,16 @@ pub async fn save_starter_from_page(
     .await
 }
 
+pub(crate) async fn preview_page_starter(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: String,
+    expected_revision: Option<String>,
+    locale: String,
+) -> Result<String, TransportError> {
+    graphql_adapter::preview_page_starter(token, tenant_slug, key, expected_revision, locale).await
+}
+
 pub async fn instantiate_page_starter(
     token: Option<String>,
     tenant_slug: Option<String>,

@@ -27,7 +27,7 @@ use rustok_page_builder_admin::{
     PageBuilderAdminProviderStatus, SsrDraftRenderBinding, SsrDraftSessionError,
     SsrDraftSessionSnapshot, SsrDraftSessionStore,
 };
-use rustok_ui_core::{AdminQueryKey, UiRouteContext};
+use rustok_ui_core::{AdminQueryKey, UiCspNonce, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -366,6 +366,16 @@ pub fn PagesAdmin() -> impl IntoView {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct StarterPreviewTarget {
+    token: Option<String>,
+    tenant: Option<String>,
+    generation: u64,
+    locale: String,
+    key: String,
+    revision: Option<String>,
+}
+
 #[component]
 fn CreatePageCard(
     refresh_generation: RwSignal<u64>,
@@ -460,9 +470,16 @@ fn CreatePageCard(
     let title = RwSignal::new(String::new());
     let slug = RwSignal::new(String::new());
     let slug_touched = RwSignal::new(false);
+    let preview_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let locale = RwSignal::new(default_locale);
     let channel_slugs = RwSignal::new(String::new());
     let selected_starter_id = RwSignal::new("blank".to_string());
+    let preview_label = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.preview",
+        "Preview starter",
+    ));
+
     let selected_template = RwSignal::new("default".to_string());
     let layout_generation = RwSignal::new(0_u64);
     let busy = RwSignal::new(false);
@@ -501,6 +518,77 @@ fn CreatePageCard(
             (scope, result)
         },
     );
+    let preview_ticket = RwSignal::new(None::<StarterPreviewTarget>);
+    let preview_nonce =
+        StoredValue::new(use_context::<UiCspNonce>().map(|nonce| nonce.as_str().to_owned()));
+    let preview_help = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewHelp",
+        "Body only. Layout and externally hosted media are not shown.",
+    ));
+    let preview_close = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewClose",
+        "Close preview",
+    ));
+    let preview_loading = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewLoading",
+        "Loading preview…",
+    ));
+    let preview_error = StoredValue::new(t(
+        preview_locale.as_deref(),
+        "pages.starter.previewError",
+        "Could not preview this starter",
+    ));
+    let preview_target = move || {
+        let (loaded, Ok(starters)) = starter_catalog.get()? else {
+            return None;
+        };
+        if loaded != starter_scope() {
+            return None;
+        }
+        let starter = core::selected_page_starter(&starters, &selected_starter_id.get())?;
+        Some(StarterPreviewTarget {
+            token: token.get(),
+            tenant: tenant.get(),
+            generation: starter_generation.get(),
+            locale: core::ui_text_or_default(&locale.get()),
+            key: starter.key,
+            revision: starter.revision,
+        })
+    };
+    let active_preview = move || {
+        preview_ticket
+            .get()
+            .filter(|selected| preview_target().as_ref() == Some(selected))
+    };
+    let preview_document = LocalResource::new(move || {
+        let target = active_preview();
+        async move {
+            let target = target?;
+            let result = transport::preview_page_starter(
+                target.token.clone(),
+                target.tenant.clone(),
+                target.key.clone(),
+                target.revision.clone(),
+                target.locale.clone(),
+            )
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|html| {
+                let nonce = preview_nonce.get_value();
+                match nonce.as_deref() {
+                    Some(nonce) => fly::document_html_with_style_nonce(&html, nonce),
+                    None => fly::document_html_stylesheet(&html)
+                        .is_some()
+                        .then_some(html),
+                }
+                .ok_or_else(|| preview_error.get_value())
+            });
+            Some((target, result))
+        }
+    });
     let choose_suggestion = move || {
         if busy.get_untracked() {
             return;
@@ -723,7 +811,10 @@ fn CreatePageCard(
                         <input
                             class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
                             prop:value=move || locale.get()
-                            on:input=move |event| locale.set(event_target_value(&event))
+                            on:input=move |event| {
+                                preview_ticket.set(None);
+                                locale.set(event_target_value(&event));
+                            }
                             required
                     />
                     </label>
@@ -807,7 +898,10 @@ fn CreatePageCard(
                                         id="pages-starter-select"
                                         class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm"
                                         prop:value=move || selected_starter_id.get()
-                                        on:change=move |event| selected_starter_id.set(event_target_value(&event))
+                                        on:change=move |event| {
+                                            preview_ticket.set(None);
+                                            selected_starter_id.set(event_target_value(&event));
+                                        }
                                         disabled=move || busy.get()
                                     >
                                         {starters.into_iter().map(|starter| {
@@ -833,6 +927,30 @@ fn CreatePageCard(
                         })}
                     </Suspense>
                 </div>
+                {move || (interactive.get() && preview_target().is_some()).then(|| view! {
+                    <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                        on_click=Box::new(move || preview_ticket.set(untrack(preview_target)))>{preview_label.get_value()}</Button>
+                })}
+                {move || active_preview().map(|_| view! {
+                    <div class="space-y-2 rounded border border-border p-2">
+                        <p class="text-xs text-muted-foreground">{preview_help.get_value()}</p>
+                        <Button r#type="button" size=Size::Sm variant=ButtonVariant::Outline
+                            on_click=Box::new(move || preview_ticket.set(None))>{preview_close.get_value()}</Button>
+                        <Suspense fallback=move || view! { <p role="status">{preview_loading.get_value()}</p> }>
+                        {move || preview_document.get().flatten()
+                            .filter(|(target, _)| active_preview().as_ref() == Some(target))
+                            .map(|(_, result)| match result {
+                                Ok(html) => view! {
+                                    <iframe class="h-96 w-full rounded border border-border" title=preview_label.get_value()
+                                        sandbox="" referrerpolicy="no-referrer" srcdoc=html />
+                                }.into_any(),
+                                Err(error) => view! {
+                                    <p role="alert">{format!("{}: {error}", preview_error.get_value())}</p>
+                                }.into_any(),
+                            })}
+                        </Suspense>
+                    </div>
+                })}
                 {move || error.get().map(|message| view! {
                     <div class="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
                         {message}

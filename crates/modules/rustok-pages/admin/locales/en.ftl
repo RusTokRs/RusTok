@@ -92,6 +92,11 @@ pages-starter-selectionError = Starter catalog is unavailable or the selection c
 pages-starter-prepareError = Failed to prepare starter
 pages-starter-contextError = Session or tenant changed. Reload and try again.
 pages-starter-layoutHint = Suggested layout (not applied automatically)
+pages-starter-preview = Preview starter
+pages-starter-previewHelp = Body only. Layout and externally hosted media are not shown.
+pages-starter-previewClose = Close preview
+pages-starter-previewLoading = Loading preview…
+pages-starter-previewError = Could not preview this starter
 
 pages-starter-saveTitle = Save saved page as starter
 pages-starter-savedWarning = Uses the saved working copy in the selected locale, not unsaved editor changes. Existing starter keys cannot be replaced here. Requires pages:manage.
