@@ -1091,6 +1091,14 @@ mod tests {
         assert_eq!(dry_run.scanned, 1);
         assert_eq!(dry_run.would_change, 1);
         assert_eq!(dry_run.updated, 0);
+        assert_eq!(
+            dry_run.changes,
+            vec![BlogCommentCountReconciliationChange {
+                post_id: first,
+                previous_count: 11,
+                authoritative_count: 2,
+            }]
+        );
         assert_eq!(dry_run.next_after_post_id, Some(first));
         assert_eq!(
             blog_post::Entity::find_by_id(first)
@@ -1112,6 +1120,14 @@ mod tests {
             .await
             .expect("first reconciliation page should commit");
         assert_eq!(first_page.updated, 1);
+        assert_eq!(
+            first_page.changes,
+            vec![BlogCommentCountReconciliationChange {
+                post_id: first,
+                previous_count: 11,
+                authoritative_count: 2,
+            }]
+        );
         assert_eq!(first_page.next_after_post_id, Some(first));
         let after_first = blog_post::Entity::find_by_id(first)
             .one(&db)
@@ -1127,6 +1143,14 @@ mod tests {
             .await
             .expect("second reconciliation page should commit");
         assert_eq!(second_page.updated, 1);
+        assert_eq!(
+            second_page.changes,
+            vec![BlogCommentCountReconciliationChange {
+                post_id: second,
+                previous_count: 12,
+                authoritative_count: 3,
+            }]
+        );
         assert_eq!(second_page.next_after_post_id, Some(second));
         assert_eq!(
             blog_post::Entity::find_by_id(second)
@@ -1155,6 +1179,7 @@ mod tests {
         assert_eq!(replay.scanned, 2);
         assert_eq!(replay.would_change, 0);
         assert_eq!(replay.updated, 0);
+        assert!(replay.changes.is_empty());
         assert_eq!(
             outbox_event_count(&db, "index.reindex_requested").await,
             before_reindex + 2
