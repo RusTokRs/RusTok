@@ -211,7 +211,10 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   of stalled published-CAS delete claims is enabled. Migration 000233 seals
   digest revision history and prepares the unique active-generation ledger;
   the existing digest-path adapter and node-agent materialization remain
-  unchanged until the coordinated verified-byte cutover.
+  unchanged until the coordinated verified-byte cutover. The explicit
+  owner generation store now reserves a one-shot stage identity, verifies
+  stored bytes, and publishes/reads through the active mapping; it rejects
+  digest-only deletion and inventory. Legacy GC cannot claim active generations.
 
 Migration preflight now shares `rustok-core::MigrationSafetyAssessment` with
 schema tooling. Automatic admission checks that fact, settings protection and

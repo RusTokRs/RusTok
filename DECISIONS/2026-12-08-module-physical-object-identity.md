@@ -87,7 +87,14 @@ then switch owner readers and writers coherently. Do not infer generations
 from old GC revision history, and do not reclaim legacy deleting claims by
 timeout. Until that cutover is wired and verified, the existing digest-path
 adapter remains the active runtime and generation rows are schema preparation
-only.
+only for the ordinary production composition. The explicit owner generation
+store supports staged publication and verified active-generation reads now:
+its generation ID is the one-shot stage ID, its allocation commits before PUT,
+and publication rechecks the exact lease timestamps under the digest fence.
+Already active generations are verified rather than rewritten; concurrent
+loser allocations remain reserved. Legacy GC protects active generations,
+and the generation adapter rejects digest-only deletion and inventory until
+exact-generation collection is wired. Do not mix the two live compositions.
 
 ## Context and projections
 

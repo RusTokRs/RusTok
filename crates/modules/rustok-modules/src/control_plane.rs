@@ -507,6 +507,14 @@ impl ModuleControlPlane {
         StorageArtifactBlobStore::with_infrastructure(storage, self.infrastructure.clone())
     }
 
+    /// Explicit generation CAS composition for coordinated maintenance cutover
+    /// and verification. Not the live admission or GC composition.
+    pub fn artifact_blob_generation_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {
+        StorageArtifactBlobStore::with_generation_authority(
+            storage, self.infrastructure.clone(), self.installation(),
+        )
+    }
+
     /// Returns the two-phase published-blob garbage collector over the
     /// platform CAS and the durable admission store. Each pass still needs
     /// a retention decision from [`Self::artifact_blob_retention_policy`];

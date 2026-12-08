@@ -8,6 +8,8 @@ use rustok_modules::{
     RetentionTarget,
 };
 use rustok_storage::StorageRuntime;
+use object_store::{ObjectStoreExt, path::Path};
+use rustok_modules::{ArtifactBlobStore, DurableArtifactBlobStore, StorageArtifactBlobStore};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Statement};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -462,16 +464,30 @@ async fn cas_generation_identity_survives_retirement_and_excludes_duplicate_acti
         "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=1 WHERE generation_id=?1",
         vec![first.clone().into()],
     )).await.is_err(), "marked candidate is not a delete claim");
-    let claim = match store.claim_unreferenced_blob_gc(&digest, now).await.expect("claim") {
-        ArtifactBlobGcClaimOutcome::Claimed(candidate) => candidate,
-        other => panic!("unexpected claim: {other:?}"),
-    };
+    assert_eq!(
+        store.claim_unreferenced_blob_gc(&digest, now).await.expect("legacy GC blocked"),
+        ArtifactBlobGcClaimOutcome::Referenced { revoked: true },
+    );
+    // Schema-only fixture for the future generation-bound collector. The
+    // legacy collector must never grant a digest-only claim for these bytes.
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
-        "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=?1 WHERE generation_id=?2",
-        vec![i64::try_from(claim.revision).expect("revision").into(), first.clone().into()],
+        "UPDATE module_artifact_blob_gc_revisions SET last_revision=last_revision+1 WHERE digest=?1",
+        vec![digest.clone().into()],
+    )).await.expect("fixture future claim revision");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO module_artifact_blob_gc_candidates
+         (digest,first_seen_unreferenced_at,grace_ends_at,state,revision,delete_started_at,created_at,updated_at)
+         VALUES (?1,?2,?2,'deleting',2,?2,?2,?2)",
+        vec![digest.clone().into(), now.into()],
+    )).await.expect("fixture future claim");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=2 WHERE generation_id=?1",
+        vec![first.clone().into()],
     )).await.expect("retire physical identity");
-    assert!(store.complete_blob_gc(&digest, claim.revision).await.expect("complete"));
+    assert!(store.complete_blob_gc(&digest, 2).await.expect("complete schema fixture"));
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(), publish, vec![second.clone().into()],
     )).await.expect("publish fresh generation");
@@ -507,4 +523,71 @@ async fn gc_fails_closed_when_candidate_and_authority_disagree() {
     assert!(store.blob_gc_candidates().await.is_err());
     assert!(store.claim_unreferenced_blob_gc(&digest, now).await.is_err());
     assert!(store.complete_blob_gc(&digest, 1).await.is_err());
+}
+
+#[tokio::test]
+async fn generation_publication_requires_live_reservation_and_reads_only_active_verified_bytes() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let storage = StorageRuntime::in_memory();
+    let blobs = owner.artifact_blob_generation_store(storage.clone());
+    let legacy = StorageArtifactBlobStore::new(storage.clone());
+    let store = owner.installation();
+    let payload = b"generation-bound payload";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    legacy.put_verified(&digest, payload).await.expect("legacy fixture");
+    assert!(blobs.get_verified(&digest).await.is_err(), "no legacy fallback");
+    let staged = blobs.stage(&digest, "application/octet-stream", payload).await.expect("stage");
+    assert!(blobs.publish(&staged).await.is_err(), "unreserved stage");
+    store.reserve_blob_publication(&staged, Utc::now()).await.expect("reserve");
+    blobs.publish(&staged).await.expect("publish generation");
+    assert_eq!(blobs.get_verified(&digest).await.expect("read"), payload);
+    let key = format!("module-artifact/objects/platform/generations/{}", staged.stage_id);
+    assert_eq!(
+        storage.objects.get(&Path::from(key.as_str())).await.expect("physical bytes")
+            .bytes().await.expect("body").as_ref(), payload,
+    );
+    store.release_blob_publication_reservation(&staged).await.expect("release");
+    let duplicate = blobs.stage(&digest, "application/octet-stream", payload).await.expect("stage duplicate");
+    store.reserve_blob_publication(&duplicate, Utc::now()).await.expect("reserve duplicate");
+    blobs.publish(&duplicate).await.expect("deduplicate");
+    store.release_blob_publication_reservation(&duplicate).await.expect("release duplicate");
+    assert!(storage.objects.head(&Path::from(format!(
+        "module-artifact/objects/platform/generations/{}", duplicate.stage_id
+    ))).await.is_err());
+    let now = Utc::now();
+    assert_eq!(store.mark_unreferenced_blob(&digest, now, now+Duration::hours(24))
+        .await.expect("legacy GC must not claim"), ArtifactBlobGcMarkOutcome::Referenced);
+    assert!(blobs.delete(&digest).await.is_err());
+    assert!(blobs.published_digests().await.is_err());
+    assert!(blobs.put_verified(&digest, payload).await.is_err());
+    storage.objects.delete(&Path::from(key.as_str())).await.expect("inject lost active bytes");
+    assert!(blobs.get_verified(&digest).await.is_err(), "missing generation cannot fall back");
+    let retry = blobs.stage(&digest, "application/octet-stream", payload).await.expect("retry stage");
+    store.reserve_blob_publication(&retry, Utc::now()).await.expect("retry reservation");
+    assert!(blobs.publish(&retry).await.is_err(), "missing active generation must not be recreated");
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_err());
+}
+
+#[tokio::test]
+async fn generation_collision_is_permanent_and_expired_reservation_cannot_publish() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db);
+    let storage = StorageRuntime::in_memory();
+    let blobs = owner.artifact_blob_generation_store(storage.clone());
+    let store = owner.installation();
+    let payload = b"collision fixture";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    let expired = blobs.stage(&digest, "application/octet-stream", payload).await.expect("stage");
+    store.reserve_blob_publication(&expired, Utc::now()-Duration::hours(2)).await.expect("expired lease fixture");
+    assert!(blobs.publish(&expired).await.is_err());
+    let staged = blobs.stage(&digest, "application/octet-stream", payload).await.expect("stage");
+    store.reserve_blob_publication(&staged, Utc::now()).await.expect("reserve");
+    let key = Path::from(format!("module-artifact/objects/platform/generations/{}", staged.stage_id));
+    storage.objects.put(&key, payload.to_vec().into()).await.expect("inject collision");
+    assert!(blobs.publish(&staged).await.is_err(), "matching bytes do not prove allocation ownership");
+    storage.objects.delete(&key).await.expect("remove injected object");
+    assert!(blobs.publish(&staged).await.is_err(), "allocated key cannot be retried");
+    assert!(storage.objects.head(&key).await.is_err());
+    assert!(blobs.get_verified(&digest).await.is_err());
 }

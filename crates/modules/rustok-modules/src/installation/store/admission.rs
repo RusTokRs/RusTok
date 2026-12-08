@@ -217,6 +217,8 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
         reserved_at: DateTime<Utc>,
     ) -> Result<(), ModuleInstallationError> {
         validate_blob_publication_reservation(staged)?;
+        // Use the same timestamp precision as the generation owner's clock.
+        let reserved_at = crate::backend::align_to_storage_precision(reserved_at);
         let expires_at = reserved_at
             .checked_add_signed(chrono::Duration::seconds(
                 ARTIFACT_BLOB_PUBLICATION_RESERVATION_LEASE_SECONDS,

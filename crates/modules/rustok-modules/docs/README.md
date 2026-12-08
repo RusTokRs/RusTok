@@ -190,6 +190,19 @@ generation rows with one published generation per digest and irreversible
 claim-bound retirement. No generation storage path or node-agent reader is
 activated by this schema migration.
 
+The explicit ModuleControlPlane generation store now implements the byte path:
+reserve a fresh stage UUID as the permanent generation under the digest fence
+and exact live publication lease, commit before create-only PUT, verify the
+stored digest/size, then publish under the same lease and fence. An already
+active generation is verified, never rewritten; a concurrent loser remains
+reserved. Reads resolve the active generation and verify actual bytes, with
+no digest-path fallback. Lost or colliding keys fail closed. Legacy GC treats
+active generations as protected; generation-mode digest deletion/inventory
+and unstaged publication are rejected. The ordinary facade composition and
+node-agent remain digest-path based until a coordinated cutover; do not mix
+these modes for live admission. Reserved orphan collection requires separate
+writer quiescence. Regression sources are authored but not executed.
+
 Unconditional digest deletion cannot revoke an in-flight storage request
 by expiring its lease. A stalled deleting candidate therefore remains
 claimed and blocks republishing; the former 300-second lease is now a

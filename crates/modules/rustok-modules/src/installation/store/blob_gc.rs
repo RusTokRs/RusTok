@@ -12,6 +12,7 @@ use super::super::error::ModuleInstallationError;
 use super::super::traits::ArtifactBlobGcCandidateStore;
 use super::super::types::StagedArtifactBlob;
 use super::SeaOrmArtifactInstallationStore;
+use super::blob_generation::active_generation_on;
 
 #[async_trait]
 impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
@@ -38,7 +39,8 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             first_seen_unreferenced_at,
         )
         .await?;
-        if referenced_blob_exists(&transaction, backend, digest).await?
+        if active_generation_on(&transaction, backend, digest).await?.is_some()
+            || referenced_blob_exists(&transaction, backend, digest).await?
             || retained_blob_exists(&transaction, backend, digest).await?
             || live_blob_publication_reservation_exists(
                 &transaction,
@@ -137,7 +139,8 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             return Ok(ArtifactBlobGcClaimOutcome::Referenced { revoked: false });
         }
 
-        if referenced_blob_exists(&transaction, backend, digest).await?
+        if active_generation_on(&transaction, backend, digest).await?.is_some()
+            || referenced_blob_exists(&transaction, backend, digest).await?
             || retained_blob_exists(&transaction, backend, digest).await?
         {
             let revoked = match candidate.state {
@@ -267,7 +270,8 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             return Ok(false);
         };
         if candidate.state == ArtifactBlobGcCandidateState::Deleting
-            || !referenced_blob_exists(&transaction, backend, digest).await?
+            || (!referenced_blob_exists(&transaction, backend, digest).await?
+                && active_generation_on(&transaction, backend, digest).await?.is_none())
         {
             transaction
                 .commit()
@@ -334,6 +338,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         };
         if candidate.state != ArtifactBlobGcCandidateState::Deleting
             || candidate.revision != claimed_revision
+            || active_generation_on(&transaction, backend, digest).await?.is_some()
             || referenced_blob_exists(&transaction, backend, digest).await?
             || retained_blob_exists(&transaction, backend, digest).await?
             || blob_publication_reservation_exists(&transaction, backend, digest).await?

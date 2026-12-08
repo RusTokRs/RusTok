@@ -9,18 +9,20 @@ use uuid::Uuid;
 
 use crate::{
     ArtifactBlobStore, ControlPlaneInfrastructure, DurableArtifactBlobStore,
-    ModuleInstallationError, StagedArtifactBlob,
-    installation::{sha256_digest, valid_digest},
+    ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
+    installation::{BlobGeneration, sha256_digest, valid_digest},
 };
 
-/// Durable artifact CAS backed by platform-controlled object storage. Final
-/// object names are derived only from a verified SHA-256 digest; temporary
-/// uploads stay in a separate private staging prefix.
+/// Durable artifact CAS backed by platform-controlled object storage.
+/// The ordinary composition uses digest-derived paths; the explicit owner
+/// generation composition resolves immutable physical keys through SQL.
+/// Temporary uploads stay in a separate private staging prefix.
 #[derive(Clone)]
 pub struct StorageArtifactBlobStore {
     storage: StorageRuntime,
     prefix: String,
     infrastructure: ControlPlaneInfrastructure,
+    generation_authority: Option<SeaOrmArtifactInstallationStore>,
 }
 
 impl StorageArtifactBlobStore {
@@ -64,7 +66,76 @@ impl StorageArtifactBlobStore {
             storage,
             prefix,
             infrastructure,
+            generation_authority: None,
         })
+    }
+
+    /// Explicit owner-only composition for generation publication/read.
+    /// Do not enable for fleet admission until all readers and GC cut over.
+    pub(crate) fn with_generation_authority(
+        storage: StorageRuntime,
+        infrastructure: ControlPlaneInfrastructure,
+        authority: SeaOrmArtifactInstallationStore,
+    ) -> Self {
+        let mut store = Self::with_infrastructure(storage, infrastructure);
+        store.generation_authority = Some(authority);
+        store
+    }
+
+    fn generation_path(&self, id: Uuid) -> Result<String, ModuleInstallationError> {
+        if id.is_nil() {
+            return Err(ModuleInstallationError::Blob("nil CAS generation identity".into()));
+        }
+        Ok(format!("{}/objects/platform/generations/{id}", self.prefix))
+    }
+
+    async fn read_generation(
+        &self,
+        digest: &str,
+        generation: &BlobGeneration,
+    ) -> Result<Vec<u8>, ModuleInstallationError> {
+        if self.generation_path(generation.id)? != generation.storage_key {
+            return Err(ModuleInstallationError::Blob("noncanonical CAS generation key".into()));
+        }
+        self.read_verified_path(digest, &generation.storage_key).await
+    }
+
+    async fn publish_generation_bytes(
+        &self,
+        authority: &SeaOrmArtifactInstallationStore,
+        staged: &StagedArtifactBlob,
+        bytes: &[u8],
+    ) -> Result<(), ModuleInstallationError> {
+        let key = self.generation_path(staged.stage_id)?;
+        let reservation = authority.reserve_blob_generation(staged, &key).await?;
+        if reservation.allocated {
+            let mut options = self.storage.put_options(&staged.media_type);
+            options.mode = PutMode::Create;
+            // Do not accept AlreadyExists as ownership of a fresh allocation,
+            // and never retry a write to this key after an uncertain result.
+            self.storage.objects.put_opts(
+                &Path::from(key.as_str()),
+                bytes::Bytes::copy_from_slice(bytes).into(),
+                options,
+            ).await.map_err(Self::storage_error)?;
+        }
+        let verified = self.read_generation(&staged.digest, &reservation.generation).await?;
+        if verified.len() as u64 != staged.size_bytes {
+            return Err(ModuleInstallationError::Blob("CAS generation size mismatch".into()));
+        }
+        let active = authority.publish_blob_generation(staged, &reservation).await?;
+        if active != reservation.generation {
+            // Another publisher won after this worker reserved its key.
+            // Verify the actual winner, never substitute the losing bytes.
+            let verified = self.read_generation(&staged.digest, &active).await?;
+            if verified.len() as u64 != staged.size_bytes {
+                return Err(ModuleInstallationError::Blob("CAS generation size mismatch".into()));
+            }
+        }
+        if authority.active_blob_generation(&staged.digest).await? != Some(active) {
+            return Err(ModuleInstallationError::Blob("CAS active generation changed".into()));
+        }
+        Ok(())
     }
 
     fn stage_path(
@@ -202,6 +273,23 @@ impl StorageArtifactBlobStore {
         Ok(stage)
     }
 
+    async fn read_verified_path(&self, digest: &str, path: &str) -> Result<Vec<u8>, ModuleInstallationError> {
+        let result = self
+            .storage
+            .objects
+            .get(&Path::from(path))
+            .await
+            .map_err(|error| match error {
+                object_store::Error::NotFound { .. } => {
+                    ModuleInstallationError::BlobNotFound(digest.to_string())
+                }
+                error => Self::storage_error(error),
+            })?;
+        let bytes = result.bytes().await.map_err(Self::storage_error)?;
+        Self::verify_bytes(digest, &bytes)?;
+        Ok(bytes.to_vec())
+    }
+
     async fn publish_verified(
         &self,
         digest: &str,
@@ -243,26 +331,26 @@ impl ArtifactBlobStore for StorageArtifactBlobStore {
         digest: &str,
         bytes: &[u8],
     ) -> Result<(), ModuleInstallationError> {
+        if self.generation_authority.is_some() {
+            return Err(ModuleInstallationError::Blob(
+                "generation CAS publication requires a staged owner reservation".into(),
+            ));
+        }
         self.publish_verified(digest, bytes, "application/octet-stream")
             .await
     }
 
     async fn get_verified(&self, digest: &str) -> Result<Vec<u8>, ModuleInstallationError> {
-        let path = self.blob_path(digest)?;
-        let result = self
-            .storage
-            .objects
-            .get(&Path::from(path.as_str()))
-            .await
-            .map_err(|error| match error {
-                object_store::Error::NotFound { .. } => {
-                    ModuleInstallationError::BlobNotFound(digest.to_string())
-                }
-                error => Self::storage_error(error),
-            })?;
-        let bytes = result.bytes().await.map_err(Self::storage_error)?;
-        Self::verify_bytes(digest, &bytes)?;
-        Ok(bytes.to_vec())
+        if let Some(authority) = &self.generation_authority {
+            let generation = authority.active_blob_generation(digest).await?
+                .ok_or_else(|| ModuleInstallationError::BlobNotFound(digest.to_owned()))?;
+            let bytes = self.read_generation(digest, &generation).await?;
+            if authority.active_blob_generation(digest).await? != Some(generation) {
+                return Err(ModuleInstallationError::Blob("CAS active generation changed".into()));
+            }
+            return Ok(bytes);
+        }
+        self.read_verified_path(digest, &self.blob_path(digest)?).await
     }
 }
 
@@ -334,8 +422,11 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
             ));
         }
         Self::verify_bytes(&staged.digest, &bytes)?;
-        self.publish_verified(&staged.digest, &bytes, &staged.media_type)
-            .await?;
+        if let Some(authority) = &self.generation_authority {
+            self.publish_generation_bytes(authority, staged, &bytes).await?;
+        } else {
+            self.publish_verified(&staged.digest, &bytes, &staged.media_type).await?;
+        }
         self.storage
             .objects
             .delete(&Path::from(stage_path))
@@ -353,6 +444,9 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     }
 
     async fn published_digests(&self) -> Result<Vec<String>, ModuleInstallationError> {
+        if self.generation_authority.is_some() {
+            return Err(ModuleInstallationError::Blob("generation GC inventory is not enabled".into()));
+        }
         let prefix = format!("{}/objects/platform/sha256", self.prefix);
         let objects = self
             .storage
@@ -382,6 +476,9 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     }
 
     async fn delete(&self, digest: &str) -> Result<(), ModuleInstallationError> {
+        if self.generation_authority.is_some() {
+            return Err(ModuleInstallationError::Blob("generation GC requires an exact physical claim".into()));
+        }
         let path = self.blob_path(digest)?;
         self.storage
             .objects

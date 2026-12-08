@@ -43,7 +43,7 @@ pub(crate) use locks::{
     active_predecessor_installation,
 };
 pub use store::{SeaOrmArtifactInstallationStore, SeaOrmArtifactSandboxPolicyResolver};
-pub(crate) use store::{resolve_active_many_in_transaction, resolve_sandbox_policy_on};
+pub(crate) use store::{BlobGeneration, resolve_active_many_in_transaction, resolve_sandbox_policy_on};
 pub use traits::{
     ArtifactAdmissionStore, ArtifactBlobGcCandidateStore, ArtifactBlobRetentionPolicy,
     ArtifactBlobStore, ArtifactRegistry, DurableArtifactBlobStore,

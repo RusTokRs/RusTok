@@ -14,6 +14,7 @@ use super::types::{InstalledModuleArtifact, ModuleInstallationScope};
 mod activation;
 mod admission;
 mod blob_gc;
+mod blob_generation;
 mod deactivation_uninstall;
 mod migration_checkpoint;
 mod queries;
@@ -25,6 +26,7 @@ mod tenant_lifecycle;
 pub(super) use migration_checkpoint::{
     MAX_ARTIFACT_MIGRATION_CHECKPOINT_BYTES, validate_migration_checkpoint_request,
 };
+pub(crate) use blob_generation::BlobGeneration;
 pub(crate) use queries::{resolve_active_many_in_transaction, resolve_sandbox_policy_on};
 #[cfg(test)]
 pub(super) use reverification::ensure_no_active_transition_for_reverification;
