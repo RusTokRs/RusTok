@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS forum_domain_events (
     payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_forum_domain_events_event_id UNIQUE (event_id),
+    CONSTRAINT uq_forum_domain_events_tenant_sequence UNIQUE (tenant_id, sequence_no),
     CONSTRAINT chk_forum_domain_events_aggregate_type
         CHECK (aggregate_type IN ('category', 'topic', 'reply', 'forum_topic')),
     CONSTRAINT chk_forum_domain_events_schema_version
@@ -92,28 +93,21 @@ CREATE OR REPLACE FUNCTION forum_append_domain_event(
     p_actor_id uuid,
     p_payload jsonb
 )
-RETURNS void AS $$
+RETURNS bigint AS $
+DECLARE appended_sequence_no bigint;
 BEGIN
     INSERT INTO forum_domain_events (
-        tenant_id,
-        aggregate_type,
-        aggregate_id,
-        event_type,
-        schema_version,
-        actor_id,
-        payload
+        tenant_id, aggregate_type, aggregate_id, event_type,
+        schema_version, actor_id, payload
     )
     VALUES (
-        p_tenant_id,
-        p_aggregate_type,
-        p_aggregate_id,
-        p_event_type,
-        1,
-        p_actor_id,
-        COALESCE(p_payload, '{}'::jsonb)
-    );
+        p_tenant_id, p_aggregate_type, p_aggregate_id, p_event_type,
+        1, p_actor_id, COALESCE(p_payload, '{}'::jsonb)
+    )
+    RETURNING sequence_no INTO appended_sequence_no;
+    RETURN appended_sequence_no;
 END;
-$$ LANGUAGE plpgsql;
+$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION forum_reject_domain_event_mutation()
 RETURNS trigger AS $$

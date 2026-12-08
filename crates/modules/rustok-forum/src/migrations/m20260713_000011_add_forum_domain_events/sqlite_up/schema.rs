@@ -57,6 +57,8 @@ pub(super) async fn schema(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 )"##,
         r##"CREATE INDEX IF NOT EXISTS idx_forum_domain_events_tenant_sequence
    ON forum_domain_events (tenant_id, sequence_no)"##,
+        r##"CREATE UNIQUE INDEX IF NOT EXISTS uq_forum_domain_events_tenant_sequence
+   ON forum_domain_events (tenant_id, sequence_no)"##,
         r##"CREATE INDEX IF NOT EXISTS idx_forum_domain_events_tenant_aggregate
    ON forum_domain_events (tenant_id, aggregate_type, aggregate_id, sequence_no)"##,
         r##"CREATE INDEX IF NOT EXISTS idx_forum_domain_events_tenant_type
