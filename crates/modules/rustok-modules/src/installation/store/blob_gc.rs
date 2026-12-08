@@ -257,6 +257,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
     ) -> Result<bool, ModuleInstallationError> {
         validate_blob_gc_digest(digest)?;
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        lock_blob_gc_revision(&transaction, backend, digest).await?;
         let Some(candidate) = load_blob_gc_candidate(&transaction, backend, digest, true).await?
         else {
             transaction
@@ -290,7 +291,10 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             .query_all_raw(Statement::from_string(
                 backend.db_backend(),
                 "SELECT digest, first_seen_unreferenced_at, grace_ends_at, state, revision, \
-                        delete_started_at \
+                        delete_started_at, \
+                        (SELECT last_revision FROM module_artifact_blob_gc_revisions authority \
+                         WHERE authority.digest = module_artifact_blob_gc_candidates.digest) \
+                        AS authority_revision \
                  FROM module_artifact_blob_gc_candidates ORDER BY digest ASC"
                     .to_string(),
             ))
@@ -319,6 +323,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             ));
         }
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        lock_blob_gc_revision(&transaction, backend, digest).await?;
         let Some(candidate) = load_blob_gc_candidate(&transaction, backend, digest, true).await?
         else {
             transaction
@@ -371,19 +376,40 @@ pub(super) async fn lock_blob_gc_revision<C: ConnectionTrait>(
     backend: SupportedBackend,
     digest: &str,
 ) -> Result<(), ModuleInstallationError> {
+    // Exclude existing keys before INSERT: SQLite's permanent-identity
+    // guard also rejects INSERT OR REPLACE of a previously allocated digest.
     connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "INSERT INTO module_artifact_blob_gc_revisions (digest, last_revision) \
-                 VALUES ({}, 0) ON CONFLICT (digest) DO UPDATE \
-                 SET last_revision = module_artifact_blob_gc_revisions.last_revision",
+                "INSERT INTO module_artifact_blob_gc_revisions (digest, last_revision)
+                 SELECT {}, 0 WHERE NOT EXISTS (
+                     SELECT 1 FROM module_artifact_blob_gc_revisions WHERE digest = {})
+                 ON CONFLICT (digest) DO NOTHING",
+                backend.placeholder(1),
+                backend.placeholder(2),
+            ),
+            vec![digest.into(), digest.into()],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    let locked = connection
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_artifact_blob_gc_revisions SET last_revision = last_revision
+                 WHERE digest = {}",
                 backend.placeholder(1),
             ),
             vec![digest.into()],
         ))
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if locked.rows_affected() != 1 {
+        return Err(ModuleInstallationError::Store(
+            "artifact blob GC revision authority could not be locked".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -589,7 +615,10 @@ pub(super) async fn load_blob_gc_candidate<C: ConnectionTrait>(
             backend.db_backend(),
             format!(
                 "SELECT digest, first_seen_unreferenced_at, grace_ends_at, state, revision, \
-                        delete_started_at \
+                        delete_started_at, \
+                        (SELECT last_revision FROM module_artifact_blob_gc_revisions authority \
+                         WHERE authority.digest = module_artifact_blob_gc_candidates.digest) \
+                        AS authority_revision \
                  FROM module_artifact_blob_gc_candidates WHERE digest = {}{}",
                 backend.placeholder(1),
                 lock_clause,
@@ -610,6 +639,14 @@ fn blob_gc_candidate_from_row(
     let revision: i64 = row
         .try_get("", "revision")
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    let authority_revision: Option<i64> = row
+        .try_get("", "authority_revision")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if authority_revision != Some(revision) {
+        return Err(ModuleInstallationError::Store(
+            "artifact blob GC candidate disagrees with durable revision authority".into(),
+        ));
+    }
     let revision = u64::try_from(revision).map_err(|_| {
         ModuleInstallationError::Store(
             "artifact blob GC candidate revision is outside the supported range".into(),
@@ -679,6 +716,7 @@ pub(super) async fn fence_blob_gc_candidate_for_admission<C: ConnectionTrait>(
     staged: &StagedArtifactBlob,
     committed_at: DateTime<Utc>,
 ) -> Result<(), ModuleInstallationError> {
+    lock_blob_gc_revision(connection, backend, &staged.digest).await?;
     let candidate = load_blob_gc_candidate(connection, backend, &staged.digest, true).await?;
     // The exact reservation proves that no GC claim could be authorized
     // between this attempt's CAS publish and this commit transaction. It is

@@ -399,3 +399,112 @@ async fn data_object_gc_tenant_inventory_pages_past_persistent_early_candidates(
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn permanent_gc_revision_rejects_reuse_reset_and_replacement() {
+    let db = setup_test_db().await;
+    let store = SeaOrmArtifactInstallationStore::new(db.clone());
+    let digest = format!("sha256:{}", "b".repeat(64));
+    let now = fixed_time();
+    store.mark_unreferenced_blob(&digest, now, now).await.expect("mark");
+    let claimed = match store.claim_unreferenced_blob_gc(&digest, now).await.expect("claim") {
+        ArtifactBlobGcClaimOutcome::Claimed(candidate) => candidate,
+        other => panic!("unexpected claim: {other:?}"),
+    };
+    assert!(store.complete_blob_gc(&digest, claimed.revision).await.expect("complete"));
+    for sql in [
+        "DELETE FROM module_artifact_blob_gc_revisions WHERE digest=?1",
+        "UPDATE module_artifact_blob_gc_revisions SET last_revision=0 WHERE digest=?1",
+        "UPDATE module_artifact_blob_gc_revisions SET last_revision=last_revision+2 WHERE digest=?1",
+        "UPDATE module_artifact_blob_gc_revisions SET digest='other' WHERE digest=?1",
+        "INSERT OR REPLACE INTO module_artifact_blob_gc_revisions VALUES (?1,0)",
+    ] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(), sql, vec![digest.clone().into()]
+        )).await.is_err(), "must reject {sql}");
+    }
+    let next = match store.mark_unreferenced_blob(&digest, now, now).await.expect("remark") {
+        ArtifactBlobGcMarkOutcome::Marked(candidate) => candidate,
+        other => panic!("unexpected mark: {other:?}"),
+    };
+    assert!(next.revision > claimed.revision);
+    assert!(!store.complete_blob_gc(&digest, claimed.revision).await.expect("stale completion"));
+}
+
+#[tokio::test]
+async fn cas_generation_identity_survives_retirement_and_excludes_duplicate_active_generation() {
+    let db = setup_test_db().await;
+    let store = SeaOrmArtifactInstallationStore::new(db.clone());
+    let digest = format!("sha256:{}", "c".repeat(64));
+    let now = fixed_time();
+    store.mark_unreferenced_blob(&digest, now, now).await.expect("authority");
+    let first = Uuid::new_v4().to_string();
+    let second = Uuid::new_v4().to_string();
+    let first_key = format!("module-artifact/objects/platform/generations/{first}");
+    let second_key = format!("module-artifact/objects/platform/generations/{second}");
+    for (id, key) in [(&first, &first_key), (&second, &second_key)] {
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO module_artifact_blob_generations
+             (generation_id,digest,storage_key,state) VALUES (?1,?2,?3,'reserved')",
+            vec![id.clone().into(), digest.clone().into(), key.clone().into()],
+        )).await.expect("reserve distinct physical key");
+    }
+    let publish = "UPDATE module_artifact_blob_generations SET state='published' WHERE generation_id=?1";
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(), publish, vec![first.clone().into()],
+    )).await.expect("publish first generation");
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(), publish, vec![second.clone().into()],
+    )).await.is_err());
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=1 WHERE generation_id=?1",
+        vec![first.clone().into()],
+    )).await.is_err(), "marked candidate is not a delete claim");
+    let claim = match store.claim_unreferenced_blob_gc(&digest, now).await.expect("claim") {
+        ArtifactBlobGcClaimOutcome::Claimed(candidate) => candidate,
+        other => panic!("unexpected claim: {other:?}"),
+    };
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_generations SET state='retired',retired_claim_revision=?1 WHERE generation_id=?2",
+        vec![i64::try_from(claim.revision).expect("revision").into(), first.clone().into()],
+    )).await.expect("retire physical identity");
+    assert!(store.complete_blob_gc(&digest, claim.revision).await.expect("complete"));
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(), publish, vec![second.clone().into()],
+    )).await.expect("publish fresh generation");
+    for sql in [
+        "DELETE FROM module_artifact_blob_generations WHERE generation_id=?1",
+        "UPDATE module_artifact_blob_generations SET state='reserved',retired_claim_revision=NULL WHERE generation_id=?1",
+        "UPDATE module_artifact_blob_generations SET storage_key='reused' WHERE generation_id=?1",
+    ] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(), sql, vec![first.clone().into()],
+        )).await.is_err(), "must reject {sql}");
+    }
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT OR REPLACE INTO module_artifact_blob_generations
+         (generation_id,digest,storage_key,state) VALUES (?1,?2,?3,'reserved')",
+        vec![Uuid::new_v4().to_string().into(), digest.into(), first_key.into()],
+    )).await.is_err(), "retired key must never be allocated again");
+}
+
+#[tokio::test]
+async fn gc_fails_closed_when_candidate_and_authority_disagree() {
+    let db = setup_test_db().await;
+    let store = SeaOrmArtifactInstallationStore::new(db.clone());
+    let digest = format!("sha256:{}", "d".repeat(64));
+    let now = fixed_time();
+    store.mark_unreferenced_blob(&digest, now, now).await.expect("mark");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE module_artifact_blob_gc_revisions SET last_revision=last_revision+1 WHERE digest=?1",
+        vec![digest.clone().into()],
+    )).await.expect("inject mismatched authority");
+    assert!(store.blob_gc_candidates().await.is_err());
+    assert!(store.claim_unreferenced_blob_gc(&digest, now).await.is_err());
+    assert!(store.complete_blob_gc(&digest, 1).await.is_err());
+}

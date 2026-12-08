@@ -208,7 +208,10 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   physical-key non-reuse and generation-bound recovery of interrupted GC
   remain pending for published CAS and private data objects. The digest
   revision ledger is not physical storage authority; no automatic recovery
-  of stalled published-CAS delete claims is enabled.
+  of stalled published-CAS delete claims is enabled. Migration 000233 seals
+  digest revision history and prepares the unique active-generation ledger;
+  the existing digest-path adapter and node-agent materialization remain
+  unchanged until the coordinated verified-byte cutover.
 
 Migration preflight now shares `rustok-core::MigrationSafetyAssessment` with
 schema tooling. Automatic admission checks that fact, settings protection and

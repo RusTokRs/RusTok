@@ -181,6 +181,14 @@ publication reservation also locks the row before inspecting the candidate,
 so candidate absence is no longer an unlocked gap. The lock order for
 these operations is digest authority, candidate, reservation. Keep the
 revision rows indefinitely; do not prune them with GC candidates.
+Migration 000233 now enforces immutable digest identity, zero birth, exact
+successor (or unchanged lock write), and rejects deletion/replacement. Mark,
+claim, completion, revocation, reservation release and admission use the same
+revision-before-candidate order. Candidate reads fail closed if their revision
+no longer equals the permanent authority. The migration also prepares permanent CAS
+generation rows with one published generation per digest and irreversible
+claim-bound retirement. No generation storage path or node-agent reader is
+activated by this schema migration.
 
 Unconditional digest deletion cannot revoke an in-flight storage request
 by expiring its lease. A stalled deleting candidate therefore remains

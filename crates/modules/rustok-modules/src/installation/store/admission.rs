@@ -295,6 +295,7 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
     ) -> Result<bool, ModuleInstallationError> {
         validate_blob_publication_reservation(staged)?;
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
+        lock_blob_gc_revision(&transaction, backend, &staged.digest).await?;
         let deleted = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -332,9 +333,7 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
         command: &ArtifactAdmissionCommand,
         request_digest: &str,
     ) -> Result<ArtifactAdmissionResult, ModuleInstallationError> {
-        let transaction = self
-            .db
-            .begin()
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &artifact.scope).await?;

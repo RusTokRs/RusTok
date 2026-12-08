@@ -59,12 +59,35 @@ same transaction as its durable claim. An old worker cannot delete a later
 allocation because the key can never be reused. Unregistered historical
 orphans cannot be reclaimed automatically.
 
-For the future digest CAS cutover, a durable active mapping and a separate
-physical generation ledger must be bound to publication reservations and GC
-claims. Retire a generation before deletion and never publish into a retired
-key. Completion must validate the exact generation and claim; absent bytes
-are not evidence for a different generation. A fresh generation may use
-the same logical digest, not the same physical key.
+For the digest CAS cutover, the permanent `module_artifact_blob_generations`
+ledger is the active mapping: at most one published row per digest. Each row
+owns a unique, immutable generation UUID and storage key. New rows begin
+reserved; publish only verified bytes, and retire only under a committed
+delete claim. Retired rows retain the exact claim revision; they cannot be
+reset or deleted. A fresh generation may use the same logical digest, not
+the same physical key. Migration 000233 establishes these relational
+invariants and seals the existing digest revision authority against deletion,
+reset and skipped increments. It does not activate generation-based storage.
+
+Use a separate platform object layout, `<prefix>/objects/platform/generations/<uuid>`,
+disjoint from digest-derived objects and staging. All publication and deletion
+commands must bind the exact generation/key under the same per-digest fence.
+Publication admission may not rely on an expired reservation. A retried or
+late create into an abandoned key must never become the active generation.
+The owner must prove all writers for that exact key have quiesced before
+collection of reserved orphan bytes. Completion must validate the exact
+generation and claim; absent bytes are not evidence for a different generation.
+
+The cutover must include node-agent materialization, host download/readers,
+publication, inventory and GC together. An agent must receive an owner-issued
+generation locator bound to the exact authorized digest; it cannot discover
+the active mapping by listing storage or infer it from the digest. Drain
+digest-only workers, verify legacy bytes, allocate/copy fresh generation keys,
+then switch owner readers and writers coherently. Do not infer generations
+from old GC revision history, and do not reclaim legacy deleting claims by
+timeout. Until that cutover is wired and verified, the existing digest-path
+adapter remains the active runtime and generation rows are schema preparation
+only.
 
 ## Context and projections
 
@@ -101,9 +124,9 @@ New private object, chunk, snapshot, restore and migration keys use disjoint suf
 `object`, `part`, `snapshot`, `restore`, and `migration`. The remaining
 published-CAS writers require a coordinated cutover with actual byte
 verification, a drain of old effects, and retained generation evidence. The
-target digest layout and migration must be specified before changing those
-writers. There is no automatic legacy recovery based on a missing candidate
-or expired lease alone.
+target generation layout is defined above; migration of actual bytes and
+reader/writer cutover remain pending. There is no automatic legacy recovery
+based on a missing candidate or expired lease alone.
 
 ## Alternatives and consequences
 
