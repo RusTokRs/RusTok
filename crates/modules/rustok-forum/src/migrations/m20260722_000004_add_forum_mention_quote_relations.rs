@@ -656,7 +656,7 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 REFERENCES forum_quote_content_snapshots
                     (tenant_id, target_kind, target_id, locale, snapshot_id)
                 ON DELETE RESTRICT
-        )"#,
+        ) WITHOUT ROWID"#,
         r#"CREATE INDEX idx_forum_quote_revision_content_snapshot
             ON forum_quote_revision_content (tenant_id, snapshot_id)"#,
         r#"CREATE TABLE forum_quote_content_publications (
@@ -673,8 +673,38 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             FOREIGN KEY (tenant_id, evidence_event_sequence_no)
                 REFERENCES forum_domain_events (tenant_id, sequence_no)
                 ON DELETE RESTRICT
-        )"#,
+        ) WITHOUT ROWID"#,
 
+        // REPLACE may delete conflicting rows without firing DELETE triggers
+        // when SQLite recursive_triggers is disabled. Guard the insert itself.
+        r#"CREATE TRIGGER forum_quote_content_snapshot_insert_once
+            BEFORE INSERT ON forum_quote_content_snapshots
+            FOR EACH ROW
+            WHEN EXISTS (
+                SELECT 1 FROM forum_quote_content_snapshots existing
+                WHERE existing.snapshot_id = NEW.snapshot_id
+                   OR (existing.tenant_id = NEW.tenant_id
+                       AND existing.content_event_sequence_no = NEW.content_event_sequence_no)
+            )
+            BEGIN SELECT RAISE(ABORT, 'forum quote content history is immutable'); END"#,
+        r#"CREATE TRIGGER forum_quote_revision_content_insert_once
+            BEFORE INSERT ON forum_quote_revision_content
+            FOR EACH ROW
+            WHEN EXISTS (
+                SELECT 1 FROM forum_quote_revision_content existing
+                WHERE existing.tenant_id = NEW.tenant_id
+                   AND existing.relation_revision_id = NEW.relation_revision_id
+            )
+            BEGIN SELECT RAISE(ABORT, 'forum quote content history is immutable'); END"#,
+        r#"CREATE TRIGGER forum_quote_content_publication_insert_once
+            BEFORE INSERT ON forum_quote_content_publications
+            FOR EACH ROW
+            WHEN EXISTS (
+                SELECT 1 FROM forum_quote_content_publications existing
+                WHERE existing.tenant_id = NEW.tenant_id
+                   AND existing.snapshot_id = NEW.snapshot_id
+            )
+            BEGIN SELECT RAISE(ABORT, 'forum quote content history is immutable'); END"#,
         "DROP TRIGGER IF EXISTS forum_quote_content_snapshot_event_guard",
         r#"CREATE TRIGGER forum_quote_content_snapshot_event_guard
             BEFORE INSERT ON forum_quote_content_snapshots
@@ -904,6 +934,9 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn down_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     for statement in [
+        "DROP TRIGGER IF EXISTS forum_quote_content_snapshot_insert_once",
+        "DROP TRIGGER IF EXISTS forum_quote_revision_content_insert_once",
+        "DROP TRIGGER IF EXISTS forum_quote_content_publication_insert_once",
         "DROP TRIGGER IF EXISTS forum_quote_content_publications_immutable_delete_guard",
         "DROP TRIGGER IF EXISTS forum_quote_content_publications_immutable_update_guard",
         "DROP TRIGGER IF EXISTS forum_quote_content_publication_evidence_guard",

@@ -598,6 +598,11 @@ BEGIN
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'topic'
             AND latest.target_id = NEW.id AND latest.locale = snapshot.locale
       )
+      AND NOT EXISTS (
+          SELECT 1 FROM forum_quote_content_publications admitted
+          WHERE admitted.tenant_id = snapshot.tenant_id
+            AND admitted.snapshot_id = snapshot.snapshot_id
+      )
     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_reply_status_event",
@@ -633,6 +638,11 @@ BEGIN
           SELECT MAX(latest.snapshot_id) FROM forum_quote_content_snapshots latest
           WHERE latest.tenant_id = NEW.tenant_id AND latest.target_kind = 'reply'
             AND latest.target_id = NEW.id AND latest.locale = snapshot.locale
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM forum_quote_content_publications admitted
+          WHERE admitted.tenant_id = snapshot.tenant_id
+            AND admitted.snapshot_id = snapshot.snapshot_id
       )
     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
 END"#,

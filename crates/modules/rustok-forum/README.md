@@ -860,6 +860,11 @@ into README files, issues, or additional planning documents.
 
 ## Quote content resolution
 
+SQLite rejects conflicting inserts into immutable quote history and the event
+journal even when recursive triggers are disabled. Mapping and admission
+tables use only their declared composite primary keys, not hidden row IDs.
+Repeated approval skips existing admissions without rewriting evidence.
+
 PostgreSQL content capture and localized-content deletion serialize on the
 target owner row against moderation status changes; SQLite serializes writers.
 Status-transition admission considers only still-present localized bodies and

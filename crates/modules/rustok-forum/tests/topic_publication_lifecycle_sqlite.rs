@@ -698,6 +698,35 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .ok_or("edited quote is unavailable")?.content_plain_text, "New version");
     assert!(reader.resolve_public_storefront_visible(tenant, target, original, "ru", None).await?.is_none());
     assert!(reader.resolve_public_storefront_visible(Uuid::new_v4(), target, original, "en", None).await?.is_none());
+    // A reply grant cannot substitute for the parent topic grant (and vice versa).
+    for permissions in [
+        vec![Permission::FORUM_REPLIES_READ],
+        vec![Permission::FORUM_TOPICS_READ],
+        vec![Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
+    ] {
+        let auth = AuthContext {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            tenant_id: tenant,
+            permissions,
+            client_id: None,
+            scopes: Vec::new(),
+            grant_type: "direct".into(),
+        };
+        let admitted = auth.permissions.len() == 2;
+        let context = topic_read_audience_port_context(
+            ForumTopicReadTransport::NativeServer,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant, &auth, None, "en",
+        )?;
+        let security = SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
+        assert_eq!(reader.resolve_authenticated_storefront_visible(
+            tenant, security.clone(), context.clone(), target, original, "en",
+        ).await?.is_some(), admitted);
+        assert_eq!(reader.resolve_authenticated_owner_visible(
+            tenant, security, context, target, original, "en",
+        ).await?.is_some(), admitted);
+    }
     moderation.hide_reply(tenant, reply.id, topic_id, admin.clone()).await?;
     assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?.is_none());
 
@@ -762,5 +791,47 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         "en",
     ).await?;
     assert!(denied.is_none(), "ordinary reader cannot see an archived topic");
+    Ok(())
+}
+
+#[tokio::test]
+async fn quote_history_rejects_sqlite_replace_without_recursive_triggers() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let category_id = category(&db, tenant, admin.clone(), false).await?;
+    let topic_id = topic(&db, &events, tenant, admin, category_id, false).await?;
+    let target = ForumContentTarget::topic(topic_id);
+    let revision = RevisionService::new(db.clone())
+        .current_quote_revision(tenant, target, "en").await?
+        .ok_or("missing quote revision")?;
+    let reader = ForumQuoteContentReadService::new(db.clone(), None)
+        .with_settings_providers(ForumSettingsProviders::default()
+            .with_static_reader(forum_public_settings::default_settings_reader()));
+    let before = reader.resolve_public_storefront_visible(tenant, target, revision, "en", None)
+        .await?.ok_or("missing published quote")?;
+
+    let txn = db.begin().await?;
+    txn.execute_unprepared("PRAGMA recursive_triggers = OFF").await?;
+    for (table, guard) in [
+        ("forum_quote_content_snapshots", "forum quote content history is immutable"),
+        ("forum_quote_revision_content", "forum quote content history is immutable"),
+        ("forum_quote_content_publications", "forum quote content history is immutable"),
+        ("forum_domain_events", "forum domain events are append-only"),
+    ] {
+        let error = txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            format!("INSERT OR REPLACE INTO {table}
+                     SELECT * FROM {table} WHERE tenant_id = ?"),
+            [tenant.into()],
+        )).await.expect_err("replacement of immutable history must fail");
+        assert!(error.to_string().contains(guard), "{table}: {error}");
+    }
+    txn.rollback().await?;
+
+    let after = reader.resolve_public_storefront_visible(tenant, target, revision, "en", None)
+        .await?.ok_or("published quote was lost")?;
+    assert_eq!(before.snapshot_id, after.snapshot_id);
+    assert_eq!(before.content, after.content);
     Ok(())
 }

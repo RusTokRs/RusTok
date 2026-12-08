@@ -78,6 +78,13 @@ mappings or publication proof fail closed.
 
 ### Quote history publication ordering prerequisite
 
+SQLite insert guards now prevent REPLACE from rewriting snapshots, mappings,
+admission records or their journal evidence when recursive triggers are off.
+Repeated approval skips existing admission rows; their original proof remains
+unchanged. Full-schema SQLite regressions cover replacement rejection and the
+independent reply/parent Read grants in both authenticated resolver paths.
+Runtime checks remain pending.
+
 Capture now locks the PostgreSQL target owner row before reading capture status;
 localized deletion takes the same lock. Both databases restrict transition
 admission to a still-present locale and reject a manually inserted admission
