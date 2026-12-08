@@ -28,7 +28,8 @@ automatic diagnostic or requires evidence from the owner.
 - **Correction:** bind the returned canonical resolution and row identity to the
   admitted local policy, reject tombstones, and re-read local floor/channel and
   normalized audience inputs after hydration. Do not reuse the previous decision
-  when any input changes. External facts are not a distributed snapshot.
+  when any input changes. Reply reads and pagination reuse the parent admission;
+  discard the entire page and cursor when it changes. External facts are not a distributed snapshot.
 - **Evidence:** [selected owner read](../../crates/modules/rustok-forum/src/services/topic_audience_read.rs),
   [admission](../../crates/modules/rustok-forum/src/services/topic_audience_visibility.rs),
   [race regressions](../../crates/modules/rustok-forum/tests/topic_audience_exact_read_sqlite.rs).

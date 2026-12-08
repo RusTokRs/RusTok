@@ -516,6 +516,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   moderation scope `All`, on every owner read and list. Authorized owner replies retain their localized body;
   other readers receive not-found or an omitted row, never a successful empty-body placeholder. A selected
   audience read rejects a hydrated reply whose parent, author or status changed after admission.
+  All seven exact reply read/list paths also bind parent-topic admission and recheck local
+  audience inputs after hydration; revoked owner reads return not-found, storefront reads
+  return absent or empty pages without a cursor. External facts are not fetched again.
   Selected topic reads likewise bind the hydrated canonical resolution, category, author and status
   to the admitted identity, and reject changed local audience inputs, deleted rows or lost
   floor/channel admission before returning content. The local recheck does not fetch external

@@ -16,7 +16,8 @@ use rustok_forum::{
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
     ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicMergeService,
-    MergeForumTopicInput, ModerationService,
+    MergeForumTopicInput, ModerationService, CreateReplyInput, ReplyService,
+    ForumReplyAudienceReadService, ListRepliesFilter,
     SetForumCategoryAudiencePolicyInput, SetForumTopicAudiencePolicyInput, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -794,6 +795,109 @@ async fn selected_topic_read_rejects_close_policy_revocation_and_canonical_chang
             assert!(service.get_authenticated_storefront_visible_with_audience_context(
                 tenant_id, reader.clone(), context, topic_id, Some("en"),
             ).await.expect("changed admission must be absent").is_none());
+        }
+        assert!(port.action.lock().unwrap().is_none(), "race must actually execute");
+    }
+}
+
+// Exercise each authenticated reply transport shape against a deterministic
+// parent revocation in the awaited facts provider. The reply row itself stays
+// unchanged, so checking only the returned reply identity cannot catch this.
+#[tokio::test]
+async fn reply_reads_discard_parent_revocation_and_page_cursor() {
+    let (db, event_bus) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let reader_id = Uuid::new_v4();
+    for user in [admin_id, reader_id] {
+        insert_user(&db, tenant_id, user).await;
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let reader = SecurityContext::new(UserRole::Customer, Some(reader_id));
+    let category = create_category(&db, tenant_id, admin.clone(), "reply-race-category", None).await;
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let replies = ReplyService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    for operation in 0..5 {
+        let slug = format!("reply-race-{operation}");
+        let topic = topics.create(
+            tenant_id, admin.clone(),
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category,
+                title: slug.clone(),
+                slug: Some(slug),
+                body: rustok_api::RichTextDocument::single_paragraph("Parent race fixture"),
+                metadata: serde_json::json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        ).await.expect("topic fixture");
+        let mut reply_ids = Vec::new();
+        for index in 0..2 {
+            reply_ids.push(replies.create(
+                tenant_id, admin.clone(), topic.id,
+                CreateReplyInput {
+                    locale: "en".into(),
+                    content: rustok_api::RichTextDocument::single_paragraph(format!("Reply fixture {index}")),
+                    parent_reply_id: None,
+                },
+            ).await.expect("reply fixture").id);
+        }
+        ForumTopicAudiencePolicyService::new(db.clone())
+            .set(
+                tenant_id, topic.id, admin.clone(),
+                SetForumTopicAudiencePolicyInput {
+                    constraints: ForumAudienceConstraints {
+                        minimum_trust_level: Some(5),
+                        ..ForumAudienceConstraints::default()
+                    },
+                },
+            ).await.expect("trust policy fixture");
+
+        let port = Arc::new(RacingFactsPort {
+            db: db.clone(),
+            event_bus: event_bus.clone(),
+            admin: admin.clone(),
+            topic_id: topic.id,
+            action: Mutex::new(Some(ReadRace::Revoke)),
+        });
+        let service = ForumReplyAudienceReadService::with_audience_facts(
+            db.clone(), event_bus.clone(), port.clone(),
+        ).with_settings_providers(default_public_settings());
+        let context = read_context(tenant_id, reader_id, None, "reply-read-race")
+            .with_deadline(Duration::from_secs(30));
+        let filter = ListRepliesFilter { per_page: 1, ..Default::default() };
+        match operation {
+            0 => assert!(matches!(
+                service.get_authenticated_owner_visible_with_audience_context(
+                    tenant_id, reader.clone(), context, reply_ids[0], Some("en"),
+                ).await,
+                Err(ForumError::ReplyNotFound(id)) if id == reply_ids[0]
+            )),
+            1 => assert!(service.get_authenticated_storefront_visible_with_audience_context(
+                tenant_id, reader.clone(), context, reply_ids[0], Some("en"), None,
+            ).await.expect("revoked storefront reply must be absent").is_none()),
+            2 => assert!(matches!(
+                service.list_authenticated_owner_visible_with_audience_context(
+                    tenant_id, reader.clone(), context, topic.id, filter, Some("en"),
+                ).await,
+                Err(ForumError::TopicNotFound(id)) if id == topic.id
+            )),
+            3 => assert!(matches!(
+                service.list_response_authenticated_owner_visible_with_audience_context(
+                    tenant_id, reader.clone(), context, topic.id, filter, Some("en"), None,
+                ).await,
+                Err(ForumError::TopicNotFound(id)) if id == topic.id
+            )),
+            _ => {
+                let page = service.list_authenticated_storefront_visible_with_audience_context(
+                    tenant_id, reader.clone(), context, topic.id, filter, Some("en"), None,
+                ).await.expect("revoked storefront page must be absent");
+                assert!(page.items.is_empty());
+                assert!(page.next_cursor.is_none());
+            }
         }
         assert!(port.action.lock().unwrap().is_none(), "race must actually execute");
     }

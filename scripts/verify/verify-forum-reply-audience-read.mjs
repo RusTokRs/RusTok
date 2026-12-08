@@ -52,13 +52,13 @@ requireText(
 );
 requireText(
   replyOwner,
-  '.is_topic_owner_visible(',
-  'reply owner parent-topic authorization',
+  '.admit_exact_read(',
+  'reply parent-topic authorization',
 );
 requireText(
   replyOwner,
-  '.is_topic_visible(',
-  'reply storefront parent-topic authorization',
+  '.exact_read_still_current(',
+  'reply parent-topic recheck after hydration',
 );
 requireText(
   transport,
