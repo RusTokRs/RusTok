@@ -543,7 +543,10 @@ mod composition {
         vec![
             super::ModuleMigrationSource::new(&rustok_modules::ModulesModule),
             super::ModuleMigrationSource::new(&rustok_tenant::TenantModule),
-            super::ModuleMigrationSource::new(&alloy::AlloyModule),
+            super::ModuleMigrationSource::from_source(
+                alloy_migrations::MODULE_SLUG,
+                &alloy_migrations::AlloyMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&flex::FlexModule),
             super::ModuleMigrationSource::new(&rustok_auth::AuthModule),
             super::ModuleMigrationSource::new(&rustok_rbac::RbacModule),
@@ -1128,6 +1131,31 @@ mod composition {
                 ]),
                 "descriptor aggregation must cover every module crate whose migrations are included in the server migrator"
             );
+        }
+
+        #[test]
+        fn composed_alloy_migrations_keep_the_owner_and_executable_identities() {
+            use rustok_core::MigrationSource;
+            use super::super::MigrationOwner;
+
+            let inventory = Migrator::inventory().unwrap();
+            let expected = alloy_migrations::AlloyMigrationSource.migrations();
+            let owner = MigrationOwner::Module {
+                slug: alloy_migrations::MODULE_SLUG.to_owned(),
+            };
+            let entries: Vec<_> = inventory.entries().iter()
+                .filter(|entry| entry.owner == owner)
+                .collect();
+            assert_eq!(entries.len(), 11);
+            assert_eq!(
+                entries.iter().map(|entry| entry.migration.as_str()).collect::<Vec<_>>(),
+                expected.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                entries.iter().map(|entry| entry.use_transaction).collect::<Vec<_>>(),
+                expected.iter().map(|migration| migration.use_transaction()).collect::<Vec<_>>(),
+            );
+            assert!(entries.iter().all(|entry| entry.after.is_empty() && entry.safety.is_none()));
         }
 
         #[test]

@@ -1,0 +1,24 @@
+[package]
+name = "alloy-migrations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Alloy-owned schema history, independent of the scripting runtime"
+
+[lib]
+path = "mod.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+rustok-core.workspace = true
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

@@ -21,7 +21,7 @@ impl MigrationSource for AlloyModule {
 #[async_trait]
 impl RusToKModule for AlloyModule {
     fn slug(&self) -> &'static str {
-        "alloy"
+        crate::migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {

@@ -178,6 +178,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 name = "alloy"
 version = "0.1.0"
 dependencies = [
+ "alloy-migrations",
  "async-graphql",
  "async-trait",
  "axum",
@@ -205,6 +206,17 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "alloy-migrations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-core",
+ "sea-orm",
+ "sea-orm-migration",
+ "tokio",
 ]
 
 [[package]]
@@ -17099,7 +17111,7 @@ dependencies = [
 name = "rustok-migrations"
 version = "0.1.0"
 dependencies = [
- "alloy",
+ "alloy-migrations",
  "async-trait",
  "chrono",
  "flex",

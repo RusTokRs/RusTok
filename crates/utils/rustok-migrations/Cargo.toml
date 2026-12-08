@@ -36,7 +36,7 @@ composition = [
     "dep:rustok-api",
     "dep:rustok-modules",
     "dep:rustok-tenant",
-    "dep:alloy",
+    "dep:alloy-migrations",
     "dep:flex",
     "dep:rustok-auth",
     "dep:rustok-rbac",
@@ -102,7 +102,7 @@ rustok-core.workspace = true
 rustok-modules = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 # Module crates — each owns its own migration files
-alloy = { workspace = true, optional = true }
+alloy-migrations = { workspace = true, optional = true }
 flex = { workspace = true, optional = true }
 rustok-auth = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }

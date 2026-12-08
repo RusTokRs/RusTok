@@ -4,6 +4,11 @@
 It is part of `ModuleRegistry` and is installed/removed like other optional
 modules, but remains a capability-only layer, not a tenant business domain.
 
+The [schema contribution](../src/migrations/README.md) is independently
+compiled and reused by the runtime. The global migrator no longer selects
+the full Alloy runtime just to register its eleven historical migrations.
+This does not remove existing Alloy schema or change lifecycle authority.
+
 ## Purpose
 
 - publish the canonical runtime entry point for script execution;
