@@ -81,7 +81,7 @@ trunk_args=(
   build
   --release
   --no-default-features
-  --features hydrate
+  --features hydrate,ui-blog
 )
 trunk_env=(env -u RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN)
 if [[ $pages_inline_edit_launch -eq 1 ]]; then
@@ -89,7 +89,7 @@ if [[ $pages_inline_edit_launch -eq 1 ]]; then
     build
     --release
     --no-default-features
-    --features hydrate,pages-inline-edit-launch
+    --features hydrate,ui-blog,pages-inline-edit-launch
   )
   trunk_env=(env RUSTOK_PAGES_INLINE_EDIT_ADMIN_SAME_ORIGIN=true)
 fi

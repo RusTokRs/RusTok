@@ -23,7 +23,8 @@ bench = false
 doc = false
 
 [features]
-default = ["ssr"]
+default = ["ssr", "ui-blog"]
+ui-blog = ["dep:rustok-blog-admin"]
 pages-inline-edit-launch = ["rustok-pages-admin/inline-edit-launch"]
 csr = [
   "leptos/csr",
@@ -41,7 +42,7 @@ csr = [
   "rustok-workflow-admin/csr",
   "rustok-auth-admin/csr",
   "rustok-page-builder-admin/csr",
-  "rustok-blog-admin/csr",
+  "rustok-blog-admin?/csr",
   "rustok-index-admin/csr",
   "rustok-forum-admin/csr",
   "rustok-party-admin/csr",
@@ -96,7 +97,7 @@ hydrate = [
   "rustok-translation-admin/hydrate",
   "rustok-workflow-admin/hydrate",
   "rustok-auth-admin/hydrate",
-  "rustok-blog-admin/hydrate",
+  "rustok-blog-admin?/hydrate",
   "rustok-grid-leptos/hydrate",
   "rustok-party-admin/hydrate",
   "rustok-deal-admin/hydrate",
@@ -166,7 +167,7 @@ ssr = [
   "rustok-translation-admin/ssr",
   "rustok-workflow-admin/ssr",
   "rustok-auth-admin/ssr",
-  "rustok-blog-admin/ssr",
+  "rustok-blog-admin?/ssr",
   "rustok-grid-leptos/ssr",
   "rustok-party-admin/ssr",
   "rustok-deal-admin/ssr",
@@ -223,7 +224,7 @@ rustok-storage = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 rustok-workflow = { workspace = true, optional = true }
-rustok-blog-admin = { path = "../../crates/modules/rustok-blog/admin", default-features = false }
+rustok-blog-admin = { path = "../../crates/modules/rustok-blog/admin", default-features = false, optional = true }
 rustok-tasks-admin = { path = "../../crates/modules/rustok-tasks/admin", default-features = false }
 rustok-calendar-admin = { path = "../../crates/modules/rustok-calendar/admin", default-features = false }
 rustok-calls-admin = { path = "../../crates/modules/rustok-calls/admin", default-features = false }
@@ -285,10 +286,10 @@ site-root = "target/site"
 site-pkg-dir = "pkg"
 site-addr = "127.0.0.1:3001"
 reload-port = 3002
-bin-features = ["ssr"]
+bin-features = ["ssr", "ui-blog"]
 bin-default-features = false
 bin-cargo-args = ["--locked"]
-lib-features = ["hydrate"]
+lib-features = ["hydrate", "ui-blog"]
 lib-default-features = false
 lib-cargo-args = ["--locked"]
 

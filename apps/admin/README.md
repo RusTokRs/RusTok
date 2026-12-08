@@ -20,6 +20,11 @@
 
 ## Build composition
 
+Default builds select Blog via `ui-blog`. An explicit build with default
+features off and only `ssr` omits the Blog UI crate; add `ui-blog` to restore
+it. Managed install/uninstall jobs do not yet select feature sets from their
+snapshots.
+
 The module registry generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
 when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
 no longer contribute to the generated registry for that build. This does not
