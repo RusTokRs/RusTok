@@ -10,13 +10,13 @@ use rustok_core::{PermissionScope, SecurityContext};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    Statement, TransactionTrait, sea_query::Expr,
+    QueryTrait, Statement, TransactionTrait, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
 
-use crate::entities::{page, page_template};
+use crate::entities::{page, page_published_landing_artifact, page_template, page_translation};
 use crate::error::{PagesError, PagesResult};
 
 pub const MAX_TEMPLATE_SECTIONS: usize = 16;
@@ -48,6 +48,12 @@ impl TryFrom<page_template::Model> for PageTemplateRecord {
     }
 }
 
+pub(crate) struct PageTemplateUsagePage {
+    pub(crate) locale: String,
+    pub(crate) items: Vec<(Uuid, String)>,
+    pub(crate) next_after: Option<Uuid>,
+}
+
 #[derive(Clone)]
 pub struct PageTemplateService {
     db: DatabaseConnection,
@@ -76,6 +82,68 @@ impl PageTemplateService {
             .into_iter()
             .map(TryInto::try_into)
             .collect()
+    }
+
+    /// Bounded report of live translations with this currently assigned key.
+    /// This is a review list, not a claim that the artifact is stale.
+    pub(crate) async fn published_usage(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        locale: &str,
+        after: Option<Uuid>,
+    ) -> PagesResult<PageTemplateUsagePage> {
+        require_all(security, Action::Manage)?;
+        let key = normalize_key(key)?;
+        let locale = normalize_locale(locale)?;
+        let pages = page::Entity::find()
+            .select_only()
+            .column(page::Column::Id)
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .filter(page::Column::Template.eq(key))
+            .filter(page::Column::Status.eq(super::page::status_to_storage(
+                &rustok_content::entities::node::ContentStatus::Published,
+            )))
+            .into_query();
+        let bindings = page_published_landing_artifact::Entity::find()
+            .select_only()
+            .column(page_published_landing_artifact::Column::PageId)
+            .filter(page_published_landing_artifact::Column::TenantId.eq(tenant_id))
+            .filter(page_published_landing_artifact::Column::Locale.eq(&locale))
+            .into_query();
+        let mut translations = page_translation::Entity::find()
+            .select_only()
+            .columns([
+                page_translation::Column::PageId,
+                page_translation::Column::Title,
+            ])
+            .filter(page_translation::Column::TenantId.eq(tenant_id))
+            .filter(page_translation::Column::Locale.eq(&locale))
+            .filter(page_translation::Column::PageId.in_subquery(pages))
+            .filter(page_translation::Column::PageId.in_subquery(bindings));
+        if let Some(after) = after {
+            translations = translations.filter(page_translation::Column::PageId.gt(after));
+        }
+        const LIMIT: usize = 25;
+        let mut items = translations
+            .order_by_asc(page_translation::Column::PageId)
+            .limit(LIMIT as u64 + 1)
+            .into_tuple::<(Uuid, String)>()
+            .all(&self.db)
+            .await?;
+        let has_next = items.len() > LIMIT;
+        items.truncate(LIMIT);
+        let next_after = if has_next {
+            items.last().map(|(id, _)| *id)
+        } else {
+            None
+        };
+        Ok(PageTemplateUsagePage {
+            locale,
+            items,
+            next_after,
+        })
     }
 
     /// Retrieve a single template by key. The `default` key returns the virtual empty layout.

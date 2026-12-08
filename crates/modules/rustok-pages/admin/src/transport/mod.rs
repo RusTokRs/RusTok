@@ -362,6 +362,8 @@ pub async fn fetch_template_keys(
     graphql_adapter::fetch_template_keys(token, tenant_slug, locale).await
 }
 
+pub(crate) use graphql_adapter::fetch_page_template_published_usage;
+
 pub async fn fetch_page_templates(
     token: Option<String>,
     tenant_slug: Option<String>,

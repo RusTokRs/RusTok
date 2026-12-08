@@ -46,6 +46,7 @@ const UNPUBLISH_PAGE_MUTATION: &str = "mutation UnpublishPage($id: UUID!) { unpu
 const DELETE_PAGE_MUTATION: &str = "mutation DeletePage($id: UUID!) { deletePage(id: $id) }";
 const PAGE_TEMPLATE_KEYS_QUERY: &str =
     "query PageTemplateKeys($locale: String!) { pageTemplateKeys(locale: $locale) }";
+const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUsage($key: String!, $locale: String!, $after: UUID) { pageTemplatePublishedUsage(key: $key, locale: $locale, after: $after) { locale items { id title } nextAfter } }";
 const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { pageTemplates(locale: $locale) { key locale headerSymbolIds footerSymbolIds revision } }";
 #[cfg(feature = "ssr")]
 const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayout($id: UUID!, $locale: String!, $document: String!) { previewAssignedPageLayout(id: $id, locale: $locale, document: $document) }";
@@ -1071,6 +1072,36 @@ pub async fn fetch_template_keys(
     )
     .await?;
     Ok(response.page_template_keys)
+}
+
+pub(crate) async fn fetch_page_template_published_usage(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    key: String,
+    locale: String,
+    after: Option<String>,
+) -> Result<crate::model::LayoutUsagePage, ApiError> {
+    #[derive(Serialize)]
+    struct Variables {
+        key: String,
+        locale: String,
+        after: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Response {
+        #[serde(rename = "pageTemplatePublishedUsage")]
+        page_template_published_usage: crate::model::LayoutUsagePage,
+    }
+
+    let response: Response = request(
+        PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY,
+        Variables { key, locale, after },
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.page_template_published_usage)
 }
 
 pub async fn fetch_page_templates(

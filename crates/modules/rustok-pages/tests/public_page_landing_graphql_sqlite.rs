@@ -463,6 +463,90 @@ async fn a_service_token_never_owns_a_page_by_its_subject_id() -> TestResult<()>
 }
 
 #[tokio::test]
+async fn layout_usage_is_manage_only_and_lists_exact_published_translations() -> TestResult<()> {
+    const USAGE: &str = r#"query Usage($locale: String!, $after: UUID) {
+      pageTemplatePublishedUsage(key: "site", locale: $locale, after: $after) {
+        locale items { id title } nextAfter
+      }
+    }"#;
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let fixture = create_reviewed_published_page(&db, event_bus(&db), tenant_id).await?;
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let system = SecurityContext::system();
+    PageTemplateService::new(db.clone())
+        .save(tenant_id, &system, "site", "en", vec![], vec![], None)
+        .await?;
+    let published = service
+        .get(tenant_id, system.clone(), fixture.page_id)
+        .await?;
+    service
+        .patch_metadata(
+            tenant_id,
+            system.clone(),
+            fixture.page_id,
+            rustok_pages::PatchPageMetadataInput {
+                expected_version: published.version,
+                translations: None,
+                template: Some("site".into()),
+                channel_slugs: None,
+            },
+        )
+        .await?;
+    service
+        .create(
+            tenant_id,
+            system,
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "en".into(),
+                    title: "Not published".into(),
+                    slug: Some("not-published".into()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                body: None,
+                template: Some("site".into()),
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+
+    let manager = schema(
+        &db,
+        tenant_id,
+        Some("web"),
+        Some(auth(tenant_id, vec![Permission::PAGES_MANAGE])),
+    );
+    let page = execute(&manager, USAGE, json!({ "locale": "en" })).await?;
+    let report = &page["pageTemplatePublishedUsage"];
+    assert_eq!(report["locale"], json!("en"));
+    assert_eq!(report["items"].as_array().expect("usage rows").len(), 1);
+    assert_eq!(report["items"][0]["id"], json!(fixture.page_id.to_string()));
+    assert_eq!(report["nextAfter"], Value::Null);
+
+    for variables in [
+        json!({ "locale": "en-GB" }),
+        json!({ "locale": "en", "after": fixture.page_id }),
+    ] {
+        let next = execute(&manager, USAGE, variables).await?;
+        assert_eq!(next["pageTemplatePublishedUsage"]["items"], json!([]));
+    }
+    for unauthorized in [None, Some(auth(tenant_id, vec![Permission::PAGES_READ]))] {
+        let response = schema(&db, tenant_id, Some("web"), unauthorized)
+            .execute(
+                GraphqlRequest::new(USAGE)
+                    .variables(Variables::from_json(json!({ "locale": "en" }))),
+            )
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -> TestResult<()> {
     const PREVIEW: &str = "query Review($id: UUID!, $locale: String!) {
       savedPagePreview(id: $id, locale: $locale) { document page { id body { locale state } } }

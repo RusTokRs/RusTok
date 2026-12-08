@@ -89,6 +89,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let usage_report = RwSignal::new(None::<SymbolUsageReport>);
     let usage_request_id = RwSignal::new(0_u64);
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let layout_usage_view = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.layoutUsage.view",
+        "Find published pages",
+    ));
     let usage_title = t(
         ui_locale.as_deref(),
         "pages.symbolUsage.title",
@@ -608,6 +613,8 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                         Ok(templates) => view! {
                                             <div class="space-y-3">
                                                 {templates.into_iter().map(|template| {
+                                                    let layout_usage_href = core::layout_usage_href(&template.key, &template.locale, None);
+                                                    let layout_usage_view = layout_usage_view.get_value();
                                                     let is_default = template.key == "default";
                                                     let edit_key = template.key.clone();
                                                     let edit_headers = template.header_symbol_ids.join(", ");
@@ -681,6 +688,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                 >
                                                                     "Edit"
                                                                 </button>
+                                                                {(!is_default).then(|| view! {
+                                                                    <a class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted" href=layout_usage_href rel="external">{layout_usage_view}</a>
+                                                                })}
                                                                 {if !is_default {
                                                                     view! {
                                                                         <button

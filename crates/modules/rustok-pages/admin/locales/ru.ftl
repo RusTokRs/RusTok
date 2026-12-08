@@ -132,6 +132,16 @@ pages-layout-permissionsHint = Для работы билдера с неста�
 pages-builder-staleDraft = Сохранённая страница изменилась в другом сеансе. Черновик сохранён, но его нельзя записать поверх новой версии. Скопируйте JSON проекта сейчас: срок хранения черновика ограничен. Откройте сохранённую страницу в приватном окне по адресу без fly_draft и вручную перенесите изменения.
 pages-builder-recoveryProject = JSON черновика для копирования
 
+pages-layoutUsage-title = Опубликованные страницы с макетом
+pages-layoutUsage-key = Ключ макета
+pages-layoutUsage-view = Найти опубликованные страницы
+pages-layoutUsage-loading = Проверяем, где используется макет…
+pages-layoutUsage-empty = В выбранной локали нет опубликованных страниц с этим макетом.
+pages-layoutUsage-failed = Не удалось проверить, где используется макет
+pages-layoutUsage-help = Проверьте эти страницы после изменения макета. Отчёт ничего не публикует и не проверяет, актуальны ли публикации.
+pages-layoutUsage-next = Следующие результаты
+pages-layoutUsage-first = Вернуться к началу
+
 pages-symbolUsage-title = Страницы для проверки
 pages-symbolUsage-view = Показать затронутые страницы
 pages-symbolUsage-loading = Проверяем ссылки на символ…

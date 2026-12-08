@@ -116,8 +116,12 @@ deletion. The server must be deployed before clients send the new input field. R
 publish must resolve non-default layouts for every page locale. The new database and
 concurrency behavior has not yet been verified in this environment.
 See the [page layout decision](../../../../DECISIONS/2026-10-09-page-layouts-and-menu-page-links.md).
-Site symbols still require manual re-review and re-publication of dependent
-pages after a shared edit.
+Layout and site-symbol edits still require manual review and republication.
+The Leptos Pages admin has a native GET report linked from each custom layout
+(`pageTemplatePublishedUsage`, `pages:manage`). It pages through currently
+assigned pages with a published landing in the exact requested locale and
+links to their corresponding editor. It neither publishes nor claims any
+listed landing is stale.
 
 Document, create and lifecycle receipt migrations target PostgreSQL in
 production and SQLite in integration tests. GraphQL idempotency keys are optional for

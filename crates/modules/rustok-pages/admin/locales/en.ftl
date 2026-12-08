@@ -136,6 +136,16 @@ pages-layout-permissionsHint = Non-default layouts require pages:manage for buil
 pages-builder-staleDraft = The saved page changed in another session. This draft is preserved but cannot be saved over the newer page. Copy the project JSON now; it can expire. Open the saved page in a private window using an address without fly_draft and merge your changes manually.
 pages-builder-recoveryProject = Draft project JSON to copy
 
+pages-layoutUsage-title = Published pages using a layout
+pages-layoutUsage-key = Layout key
+pages-layoutUsage-view = Find published pages
+pages-layoutUsage-loading = Checking layout usage…
+pages-layoutUsage-empty = No published pages use this layout in this locale.
+pages-layoutUsage-failed = Could not check layout usage
+pages-layoutUsage-help = Review these pages after a layout change. This report does not publish or check whether a page is already up to date.
+pages-layoutUsage-next = Next results
+pages-layoutUsage-first = Back to first results
+
 pages-symbolUsage-title = Pages to review
 pages-symbolUsage-view = View affected pages
 pages-symbolUsage-loading = Checking page references…

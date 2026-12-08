@@ -303,6 +303,20 @@ pub struct PageTemplateSummary {
     pub revision: i64,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct LayoutUsagePage {
+    pub(crate) locale: String,
+    pub(crate) items: Vec<LayoutUsageEntry>,
+    #[serde(rename = "nextAfter")]
+    pub(crate) next_after: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct LayoutUsageEntry {
+    pub(crate) id: String,
+    pub(crate) title: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SiteSymbolSummary {
     #[serde(rename = "symbolId")]

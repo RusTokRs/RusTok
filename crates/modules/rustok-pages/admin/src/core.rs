@@ -70,6 +70,18 @@ pub(crate) fn page_list_href(page: u32, unpublished_only: bool, selected: Option
     format!("?{}", rustok_ui_core::encode_ui_query_pairs(&pairs))
 }
 
+pub(crate) const LAYOUT_USAGE_KEY: &str = "pages_layout_usage_key";
+pub(crate) const LAYOUT_USAGE_LOCALE: &str = "pages_layout_usage_locale";
+pub(crate) const LAYOUT_USAGE_AFTER: &str = "pages_layout_usage_after";
+
+pub(crate) fn layout_usage_href(key: &str, locale: &str, after: Option<&str>) -> String {
+    let mut pairs = vec![(LAYOUT_USAGE_KEY, key), (LAYOUT_USAGE_LOCALE, locale)];
+    if let Some(after) = after {
+        pairs.push((LAYOUT_USAGE_AFTER, after));
+    }
+    format!("?{}", rustok_ui_core::encode_ui_query_pairs(&pairs))
+}
+
 pub(crate) fn page_document_href(page_id: &str, locale: &str) -> String {
     let query = rustok_ui_core::encode_ui_query_pairs(&[
         (AdminQueryKey::PageId.as_str(), page_id),
