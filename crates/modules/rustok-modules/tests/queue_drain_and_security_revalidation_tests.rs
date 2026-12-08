@@ -191,9 +191,10 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
         .await
         .expect("insert installation");
 
-    // 2. Insert 3 event deliveries and 3 schedule deliveries
-    for i in 1..=3 {
-        let evt_id = Uuid::new_v4();
+    // 2. Insert three pending deliveries and one worker-owned delivery per queue.
+    // Fixed IDs make the batch order observable independently of insertion order.
+    for i in (1..=4).rev() {
+        let evt_id = Uuid::from_u128(i);
         let src_id = Uuid::new_v4();
         database
             .execute_raw(Statement::from_sql_and_values(
@@ -213,7 +214,7 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
             .await
             .expect("insert event delivery");
 
-        let sched_id = Uuid::new_v4();
+        let sched_id = Uuid::from_u128(i);
         database
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
@@ -231,6 +232,28 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
             ))
             .await
             .expect("insert schedule delivery");
+    }
+
+    let worker_token = Uuid::new_v4();
+    for table in [
+        "module_artifact_event_deliveries",
+        "module_artifact_schedule_deliveries",
+    ] {
+        database
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                format!(
+                    "UPDATE {table} SET status = 'running', attempt = 1, claimed_by = 'worker-1',
+                     claimed_until = '2099-01-01T00:00:00Z', claim_token = ?1
+                     WHERE delivery_id = ?2"
+                ),
+                vec![
+                    worker_token.to_string().into(),
+                    Uuid::from_u128(4).to_string().into(),
+                ],
+            ))
+            .await
+            .expect("mark worker-owned delivery");
     }
 
     let drain_service = ArtifactQueueDrainService::new(database.clone());
@@ -251,6 +274,31 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
     assert_eq!(batch1_res.drained_schedules, 2);
     assert_eq!(batch1_res.remaining_pending, 2); // 1 event + 1 schedule left
 
+    for (table, terminal_status) in [
+        ("module_artifact_event_deliveries", "dead_letter"),
+        ("module_artifact_schedule_deliveries", "cancelled"),
+    ] {
+        let rows = database
+            .query_all_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                format!("SELECT status, claim_token, claimed_by FROM {table} ORDER BY delivery_id"),
+            ))
+            .await
+            .expect("read ordered deliveries");
+        assert_eq!(rows.len(), 4);
+        for (row, expected) in rows.iter().zip([terminal_status, terminal_status, "pending", "running"]) {
+            assert_eq!(row.try_get::<String>("", "status").unwrap(), expected);
+        }
+        assert_eq!(
+            rows[3].try_get::<Option<String>>("", "claim_token").unwrap(),
+            Some(worker_token.to_string())
+        );
+        assert_eq!(
+            rows[3].try_get::<Option<String>>("", "claimed_by").unwrap().as_deref(),
+            Some("worker-1")
+        );
+    }
+
     // 4. Drain second batch (limit = 10)
     let batch2_req = ArtifactQueueDrainRequest {
         tenant_id,
@@ -265,5 +313,5 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
         .expect("batch 2 drain succeeds");
     assert_eq!(batch2_res.drained_events, 1);
     assert_eq!(batch2_res.drained_schedules, 1);
-    assert_eq!(batch2_res.remaining_pending, 0); // All cleared
+    assert_eq!(batch2_res.remaining_pending, 0); // No pending work; running work remains.
 }

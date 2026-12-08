@@ -21,6 +21,21 @@ independent proof of grant continuity. Actual stable grant carry and rollback
 reconciliation remain unimplemented; no old grant rows are copied by this
 change. Regression execution is pending.
 
+### Pending queue cancellation
+
+The bounded predecessor-incompatible queue drain selects pending event and
+schedule items in `(available_at, delivery_id)` order, up to the requested
+clamped limit per queue. PostgreSQL uses nonblocking row admission
+(`FOR UPDATE SKIP LOCKED`) and both database adapters recheck tenant,
+installation and pending status on the actual update. A running or terminal
+delivery cannot be overwritten by this cancellation path. The remaining
+pending count is one statement snapshot across both queues, not a quiescence
+certificate: locked pending rows, running work and concurrent producers must
+still be reconciled by the owning transition before retirement. This service
+does not authorize execution of retained predecessor work. The extended
+SQLite regression is authored but unrun; PostgreSQL concurrent claim/drain
+verification remains required.
+
 ## Purpose
 
 This Core module owns the module platform control plane and artifact lifecycle.

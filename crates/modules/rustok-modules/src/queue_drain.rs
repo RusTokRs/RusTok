@@ -56,7 +56,10 @@ impl ArtifactQueueDrainService {
     /// Drains a bounded number of pending event and schedule deliveries for the given installation.
     ///
     /// Marked deliveries are terminated with `predecessor_incompatible_drain` and timestamped
-    /// without dispatching any handler or generating external traffic.
+    /// without dispatching any handler or generating external traffic. The limit
+    /// applies independently to each queue. The remaining count is a snapshot
+    /// of pending work, not a proof of quiescence or permission to retire an
+    /// installation.
     pub async fn drain_incompatible_work(
         &self,
         request: ArtifactQueueDrainRequest,
@@ -77,6 +80,15 @@ impl ArtifactQueueDrainService {
         let backend =
             SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
 
+        // Lock candidates before changing them, using the same nonblocking
+        // row admission as the PostgreSQL delivery claim paths. The outer
+        // predicate also fences the actual write against a changed status.
+        let lock = if backend == SupportedBackend::Postgres {
+            " FOR UPDATE SKIP LOCKED"
+        } else {
+            ""
+        };
+
         // 1. Drain pending event deliveries
         let drained_events_result = transaction
             .execute_raw(Statement::from_sql_and_values(
@@ -86,12 +98,15 @@ impl ArtifactQueueDrainService {
                      SET status = 'dead_letter', dead_lettered_at = {}, \
                          last_error_code = 'predecessor_incompatible_drain', \
                          claimed_by = NULL, claimed_until = NULL \
-                     WHERE delivery_id IN ( \
+                     WHERE tenant_id = {} AND installation_id = {} AND status = 'pending' \
+                     AND delivery_id IN ( \
                          SELECT delivery_id FROM module_artifact_event_deliveries \
                          WHERE tenant_id = {} AND installation_id = {} AND status = 'pending' \
-                         LIMIT {} \
+                         ORDER BY available_at, delivery_id LIMIT {}{lock} \
                      )",
                     backend.now_sql(),
+                    backend.placeholder(1),
+                    backend.placeholder(2),
                     backend.placeholder(1),
                     backend.placeholder(2),
                     limit,
@@ -114,12 +129,15 @@ impl ArtifactQueueDrainService {
                      SET status = 'cancelled', cancelled_at = {}, \
                          last_error_code = 'predecessor_incompatible_drain', \
                          claimed_by = NULL, claimed_until = NULL \
-                     WHERE delivery_id IN ( \
+                     WHERE tenant_id = {} AND installation_id = {} AND status = 'pending' \
+                     AND delivery_id IN ( \
                          SELECT delivery_id FROM module_artifact_schedule_deliveries \
                          WHERE tenant_id = {} AND installation_id = {} AND status = 'pending' \
-                         LIMIT {} \
+                         ORDER BY available_at, delivery_id LIMIT {}{lock} \
                      )",
                     backend.now_sql(),
+                    backend.placeholder(1),
+                    backend.placeholder(2),
                     backend.placeholder(1),
                     backend.placeholder(2),
                     limit,
@@ -133,13 +151,19 @@ impl ArtifactQueueDrainService {
             .map_err(storage_error)?;
         let drained_schedules = drained_schedules_result.rows_affected();
 
-        // 3. Query remaining pending deliveries
-        let remaining_events_row = transaction
+        // Read both counts in one statement so PostgreSQL READ COMMITTED
+        // does not combine snapshots taken at different times.
+        let remaining_row = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT COUNT(*) AS count FROM module_artifact_event_deliveries \
-                     WHERE tenant_id = {} AND installation_id = {} AND status = 'pending'",
+                    "SELECT \
+                     (SELECT COUNT(*) FROM module_artifact_event_deliveries \
+                      WHERE tenant_id = {} AND installation_id = {} AND status = 'pending') AS events, \
+                     (SELECT COUNT(*) FROM module_artifact_schedule_deliveries \
+                      WHERE tenant_id = {} AND installation_id = {} AND status = 'pending') AS schedules",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
                     backend.placeholder(1),
                     backend.placeholder(2),
                 ),
@@ -149,39 +173,15 @@ impl ArtifactQueueDrainService {
                 ],
             ))
             .await
-            .map_err(storage_error)?;
-
-        let remaining_schedules_row = transaction
-            .query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT COUNT(*) AS count FROM module_artifact_schedule_deliveries \
-                     WHERE tenant_id = {} AND installation_id = {} AND status = 'pending'",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
-                ),
-                vec![
-                    backend.uuid_value(request.tenant_id),
-                    backend.uuid_value(request.installation_id),
-                ],
-            ))
-            .await
-            .map_err(storage_error)?;
-
-        // A COUNT(*) probe always yields exactly one row; a missing row or
-        // failed decode is a storage defect, never evidence that the queue
-        // is empty. Masking it as 0 would certify a drained queue that may
-        // still hold pending work.
-        let remaining_events: i64 = remaining_events_row
-            .ok_or_else(|| storage_error("remaining event count query returned no row"))?
-            .try_get("", "count")
-            .map_err(storage_error)?;
-        let remaining_schedules: i64 = remaining_schedules_row
-            .ok_or_else(|| storage_error("remaining schedule count query returned no row"))?
-            .try_get("", "count")
-            .map_err(storage_error)?;
-        let remaining_pending =
-            u64::try_from(remaining_events + remaining_schedules).map_err(storage_error)?;
+            .map_err(storage_error)?
+            .ok_or_else(|| storage_error("remaining delivery count query returned no row"))?;
+        let remaining_events: i64 = remaining_row.try_get("", "events").map_err(storage_error)?;
+        let remaining_schedules: i64 =
+            remaining_row.try_get("", "schedules").map_err(storage_error)?;
+        let remaining_pending = u64::try_from(remaining_events)
+            .map_err(storage_error)?
+            .checked_add(u64::try_from(remaining_schedules).map_err(storage_error)?)
+            .ok_or_else(|| storage_error("remaining delivery count overflow"))?;
 
         transaction.commit().await.map_err(storage_error)?;
 
