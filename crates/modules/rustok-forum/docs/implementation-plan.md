@@ -76,6 +76,10 @@ reconstruct content or apply locale fallback. No project database has been
 deployed, so no forward data migration or historical backfill was added. Missing
 mappings or publication proof fail closed.
 
+### Next Admin topic locale isolation
+
+**Status: source-ready, verification pending.** Next Admin topic editing now separates candidate and active content locale, blocks dirty switches (including late frame changes), reloads the exact target locale and clears fallback-only writable fields. Unchanged tags are omitted from update commands. This is a prerequisite for quote editing; it does not yet add an expected source revision to the owner mutation, saved-quote removal, historical admin previews, category/reply locale parity or mounted runtime evidence.
+
 ### Quote history publication ordering prerequisite
 
 Reply approval now checks the locked parent lifecycle before changing the reply:

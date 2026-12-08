@@ -13,6 +13,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
+import { canonicalizeLocale } from '@rustok/next-fluent/utils';
+import { emptyRichTextDocument } from '../../../../../packages/richtext/src/document.ts';
 
 // Helper to load TS modules cleanly
 function loadTsModule(relativePath, extraImports = {}) {
@@ -377,4 +379,38 @@ test('buildForumTopicSplitCommand validates split boundary and replies', () => {
   assert.equal(command.targetTopicId, targetTopicId);
   assert.deepEqual(command.replyIds, [replyId1]);
   assert.equal(command.title, 'Split Topic Title');
+});
+
+const topicEditor = loadTsModule('./core/topic-editor.ts', {
+  canonicalizeLocale,
+  emptyRichTextDocument
+});
+
+test('topic editor never seeds a missing translation from fallback content or tags', () => {
+  const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'English' }] }] };
+  const detail = {
+    requestedLocale: 'ru', effectiveLocale: 'en', categoryId: 'category-a',
+    title: 'English', slug: 'english', tags: ['english-tag'], body: { document: body }
+  };
+  const fallback = topicEditor.topicEditorSeed(detail, 'ru', 'other');
+  assert.deepEqual(fallback.fields, { locale: 'ru', categoryId: 'category-a', title: '', slug: '', tags: '' });
+  assert.deepEqual(fallback.body, emptyRichTextDocument());
+  assert.equal(topicEditor.topicEditorTagsPatch(fallback, ''), undefined);
+  assert.throws(() => topicEditor.topicEditorSeed(detail, 'de', 'other'), /requested locale/);
+  const exact = topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru' }, 'ru', 'other');
+  assert.equal(exact.body, body);
+  assert.equal(exact.fields.title, 'English');
+  assert.equal(topicEditor.topicEditorTagsPatch(exact, ' english-tag '), undefined);
+  assert.deepEqual(topicEditor.topicEditorTagsPatch(exact, ''), []);
+});
+
+test('candidate locale alone is not dirty but any localized draft blocks switching', () => {
+  const seed = topicEditor.topicEditorSeed(null, 'en', 'category-a');
+  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, locale: 'ru', categoryId: 'category-b' }, seed.body, false), false);
+  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, title: 'draft' }, seed.body, false), true);
+  assert.equal(topicEditor.topicEditorIsDirty(seed, { ...seed.fields, tags: 'draft' }, seed.body, false), true);
+  const changedBody = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Draft' }] }] };
+  assert.equal(topicEditor.topicEditorIsDirty(seed, seed.fields, changedBody, false), true);
+  assert.equal(topicEditor.topicContentLocale(''), undefined);
+  assert.equal(topicEditor.topicContentLocale('a'.repeat(65)), undefined);
 });

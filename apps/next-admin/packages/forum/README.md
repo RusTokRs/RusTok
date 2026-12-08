@@ -18,3 +18,7 @@ acknowledged command, the workspace reloads the affected Forum data.
   - **Topic Split**: Split an existing thread into multiple topic branches (`ForumTopicSplit`).
   - **Slug Rename**: Safely rename topic routing slugs with redirect preservation (`ForumTopicSlugRename`).
 - **Fluid Frontend Architecture (FFA)**: Domain validation and command builders isolated in `src/core/` with zero UI framework dependencies.
+
+## Known Limitations / Pending Implementation
+
+Topic editing separates the active content locale from a candidate locale. Switching reloads the requested translation only after a clean-draft check; fallback text and tag labels are never writable as the requested translation. Unchanged tag attachments are omitted from ordinary updates. A late rich-text frame update blocks a locale switch. Server-side editor revision fencing, saved-quote editing/preview, category locale-switch parity, reply locale draft protection and mounted browser verification remain pending.

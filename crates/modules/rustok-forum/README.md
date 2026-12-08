@@ -353,6 +353,8 @@ See the canonical settings contract in
 
 ## Known Limitations / Pending Implementation
 
+- Next Admin topic locale switching is source-wired with separate candidate and active locales, a clean-draft gate and fallback scrubbing. Unchanged tags are omitted from update commands. Admin quote editing, owner-side optimistic revision fencing, category/reply locale parity and mounted verification remain pending.
+
 The items below are verified gaps. They are not hidden behind compatibility
 wrappers. Each one has an owner decision or a follow-up task in
 [`docs/implementation-plan.md`](./docs/implementation-plan.md).

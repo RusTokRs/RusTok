@@ -6,7 +6,6 @@ import { FormInput, FormSelect } from '@/shared/ui/forms';
 import { RichTextEditor } from '@/shared/ui/rich-text-editor';
 import { Form } from '@/shared/ui/shadcn/form';
 import {
-  emptyRichTextDocument,
   getRichTextProfile,
   richTextDocumentHasText,
   validateRichTextDocument,
@@ -15,7 +14,7 @@ import {
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { toast } from 'sonner';
 import * as z from 'zod';
@@ -24,6 +23,7 @@ import {
   closeForumTopic,
   createForumTopic,
   deleteForumTopic,
+  getForumTopic,
   lockForumTopic,
   pinForumTopic,
   reopenForumTopic,
@@ -33,6 +33,13 @@ import {
   type ForumTopicDetail,
   type GqlOpts
 } from '../api/forum';
+import {
+  topicContentLocale,
+  topicEditorIsDirty,
+  topicEditorSeed,
+  topicEditorTags,
+  topicEditorTagsPatch
+} from '../core/topic-editor';
 
 const formSchema = z.object({
   locale: z.string().min(2, 'Locale is required.'),
@@ -57,13 +64,23 @@ export function ForumTopicEditor({
 }) {
   const router = useRouter();
   const hostLocale = useLocale();
-  const defaultLocale =
-    initialData?.requestedLocale ?? initialData?.effectiveLocale ?? hostLocale;
-  const initialDocument = useMemo(
-    () => initialData?.body.document ?? emptyRichTextDocument(),
-    [initialData]
+  const [seed, setSeed] = useState(() =>
+    topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale, categories[0]?.id ?? '')
   );
-  const [body, setBody] = useState<RichTextDocument>(initialDocument);
+  const [body, setBody] = useState<RichTextDocument>(seed.body);
+  const documentRef = useRef(body);
+  const operationRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [switchingLocale, setSwitchingLocale] = useState(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  function updateBody(document: RichTextDocument) {
+    documentRef.current = document;
+    setBody(document);
+  }
   const [isPinned, setIsPinned] = useState(initialData?.isPinned ?? false);
   const [isLocked, setIsLocked] = useState(initialData?.isLocked ?? false);
   const [topicStatus, setTopicStatus] = useState(initialData?.status ?? 'open');
@@ -72,153 +89,224 @@ export function ForumTopicEditor({
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
-    defaultValues: {
-      locale: defaultLocale,
-      categoryId: initialData?.categoryId ?? categories[0]?.id ?? '',
-      title: initialData?.title ?? '',
-      slug: initialData?.slug ?? '',
-      tags: initialData?.tags.join(', ') ?? ''
-    }
+    defaultValues: seed.fields
   });
-  const contentLocale = form.watch('locale');
+  const localeCandidate = form.watch('locale');
+  const contentLocale = seed.fields.locale;
   const isEditing = initialData !== null;
+  const pendingLocale = topicContentLocale(localeCandidate) !== contentLocale;
+  const editorBusy = switchingLocale || moderationBusy || form.formState.isSubmitting;
+
+  async function switchContentLocale() {
+    if (operationRef.current || editorBusy || !mountedRef.current) return;
+    const requested = topicContentLocale(form.getValues('locale'));
+    if (!requested) {
+      form.setValue('locale', contentLocale);
+      toast.error('Content locale is invalid.');
+      return;
+    }
+    if (requested === contentLocale) {
+      form.setValue('locale', contentLocale);
+      return;
+    }
+    const dirty = () => topicEditorIsDirty(seed, form.getValues(), documentRef.current, isEditing);
+    if (dirty()) {
+      form.setValue('locale', contentLocale);
+      toast.error('Save or reset unsaved changes before switching content locale.');
+      return;
+    }
+    operationRef.current = true;
+    setSwitchingLocale(true);
+    try {
+      const detail = initialData
+        ? await getForumTopic(initialData.id, gqlOpts, requested)
+        : null;
+      if (!mountedRef.current) return;
+      if (initialData && (!detail || detail.id !== initialData.id)) {
+        throw new Error('Forum topic is unavailable.');
+      }
+      // A late rich-text frame change must not be discarded by the read.
+      if (dirty()) throw new Error('Save or reset unsaved changes before switching content locale.');
+      const next = topicEditorSeed(detail, requested, form.getValues('categoryId'));
+      setSeed(next);
+      form.reset(next.fields);
+      updateBody(next.body);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      form.setValue('locale', contentLocale);
+      toast.error(error instanceof Error ? error.message : 'Failed to switch content locale.');
+    } finally {
+      operationRef.current = false;
+      if (mountedRef.current) setSwitchingLocale(false);
+    }
+  }
 
   async function handleTogglePin() {
-    if (!initialData) return;
+    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    operationRef.current = true;
     setModerationBusy(true);
     try {
       const nextPinned = !isPinned;
       await pinForumTopic(initialData.id, nextPinned, gqlOpts);
+      if (!mountedRef.current) return;
       setIsPinned(nextPinned);
       toast.success(nextPinned ? 'Topic pinned' : 'Topic unpinned');
       onChanged();
     } catch {
-      toast.error('Failed to update pin status');
+      if (mountedRef.current) toast.error('Failed to update pin status');
     } finally {
-      setModerationBusy(false);
+      operationRef.current = false;
+      if (mountedRef.current) setModerationBusy(false);
     }
   }
 
   async function handleToggleLock() {
-    if (!initialData) return;
+    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    operationRef.current = true;
     setModerationBusy(true);
     try {
       const nextLocked = !isLocked;
       await lockForumTopic(initialData.id, nextLocked, gqlOpts);
+      if (!mountedRef.current) return;
       setIsLocked(nextLocked);
       toast.success(nextLocked ? 'Topic locked' : 'Topic unlocked');
       onChanged();
     } catch {
-      toast.error('Failed to update lock status');
+      if (mountedRef.current) toast.error('Failed to update lock status');
     } finally {
-      setModerationBusy(false);
+      operationRef.current = false;
+      if (mountedRef.current) setModerationBusy(false);
     }
   }
 
   async function handleApproveTopic() {
-    if (!initialData) return;
+    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    operationRef.current = true;
     setModerationBusy(true);
     try {
       await reopenForumTopic(initialData.id, gqlOpts);
+      if (!mountedRef.current) return;
       setTopicStatus('open');
       toast.success('Topic approved');
       onChanged();
     } catch {
-      toast.error('Failed to approve topic');
+      if (mountedRef.current) toast.error('Failed to approve topic');
     } finally {
-      setModerationBusy(false);
+      operationRef.current = false;
+      if (mountedRef.current) setModerationBusy(false);
     }
   }
 
   async function handleToggleClose() {
-    if (!initialData) return;
+    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    operationRef.current = true;
     setModerationBusy(true);
     try {
       if (topicStatus === 'closed') {
         await reopenForumTopic(initialData.id, gqlOpts);
+        if (!mountedRef.current) return;
         setTopicStatus('open');
         toast.success('Topic reopened');
       } else {
         await closeForumTopic(initialData.id, gqlOpts);
+        if (!mountedRef.current) return;
         setTopicStatus('closed');
         toast.success('Topic closed');
       }
       onChanged();
     } catch {
-      toast.error('Failed to update topic status');
+      if (mountedRef.current) toast.error('Failed to update topic status');
     } finally {
-      setModerationBusy(false);
+      operationRef.current = false;
+      if (mountedRef.current) setModerationBusy(false);
     }
   }
 
   async function handleToggleDelete() {
-    if (!initialData) return;
+    if (!initialData || operationRef.current || editorBusy || !mountedRef.current) return;
+    operationRef.current = true;
     setModerationBusy(true);
     try {
       if (isDeleted) {
         await restoreForumTopic(initialData.id, gqlOpts);
+        if (!mountedRef.current) return;
         setIsDeleted(false);
         setTopicStatus('open');
         toast.success('Topic restored');
       } else {
         await deleteForumTopic(initialData.id, gqlOpts);
+        if (!mountedRef.current) return;
         setIsDeleted(true);
         toast.success('Topic deleted');
       }
       onChanged();
     } catch {
-      toast.error('Failed to update topic lifecycle');
+      if (mountedRef.current) toast.error('Failed to update topic lifecycle');
     } finally {
-      setModerationBusy(false);
+      operationRef.current = false;
+      if (mountedRef.current) setModerationBusy(false);
     }
   }
 
   async function submit(values: FormValues) {
+    if (operationRef.current || moderationBusy || !mountedRef.current) return;
+    if (topicContentLocale(values.locale) !== contentLocale) {
+      toast.error('Apply or reset the pending content locale before saving.');
+      return;
+    }
+    const submittedBody = documentRef.current;
     const validation = validateRichTextDocument(
-      body,
+      submittedBody,
       getRichTextProfile('discussion')
     );
-    if (!validation.valid || !richTextDocumentHasText(body)) {
+    if (!validation.valid || !richTextDocumentHasText(submittedBody)) {
       toast.error(validation.error ?? 'Topic body is required.');
       return;
     }
 
-    const tags = values.tags
-      ? values.tags
-          .split(',')
-          .map((tag) => tag.trim())
-          .filter(Boolean)
-      : [];
-
+    const tags = topicEditorTags(values.tags);
+    operationRef.current = true;
     try {
       const topic = initialData
         ? await updateForumTopic(
             initialData.id,
             {
-              locale: values.locale,
+              locale: contentLocale,
               title: values.title,
-              body,
-              tags
+              body: submittedBody,
+              tags: topicEditorTagsPatch(seed, values.tags)
             },
             gqlOpts
           )
         : await createForumTopic(
             {
-              locale: values.locale,
+              locale: contentLocale,
               categoryId: values.categoryId,
               title: values.title,
               slug: values.slug || undefined,
-              body,
+              body: submittedBody,
               tags
             },
             gqlOpts
           );
 
+      if (!mountedRef.current) return;
+      if (initialData) {
+        const next = topicEditorSeed(topic, contentLocale, values.categoryId);
+        setSeed(next);
+        form.reset(next.fields);
+        if (JSON.stringify(documentRef.current) === JSON.stringify(submittedBody)) {
+          updateBody(next.body);
+        }
+      } else {
+        router.push(`/dashboard/forum/topic?topic_id=${topic.id}`);
+      }
       toast.success(initialData ? 'Topic updated' : 'Topic created');
-      router.push(`/dashboard/forum/topic?topic_id=${topic.id}`);
       onChanged();
     } catch {
-      toast.error('Failed to save topic');
+      if (mountedRef.current) toast.error('Failed to save topic');
+    } finally {
+      operationRef.current = false;
     }
   }
 
@@ -279,7 +367,7 @@ export function ForumTopicEditor({
                 type='button'
                 variant='outline'
                 size='sm'
-                disabled={moderationBusy}
+                disabled={editorBusy}
                 onClick={handleTogglePin}
               >
                 {isPinned ? 'Unpin topic' : 'Pin topic'}
@@ -288,7 +376,7 @@ export function ForumTopicEditor({
                 type='button'
                 variant='outline'
                 size='sm'
-                disabled={moderationBusy}
+                disabled={editorBusy}
                 onClick={handleToggleLock}
               >
                 {isLocked ? 'Unlock topic' : 'Lock topic'}
@@ -298,7 +386,7 @@ export function ForumTopicEditor({
                   type='button'
                   variant='default'
                   size='sm'
-                  disabled={moderationBusy}
+                  disabled={editorBusy}
                   onClick={handleApproveTopic}
                 >
                   Approve topic
@@ -308,7 +396,7 @@ export function ForumTopicEditor({
                   type='button'
                   variant='outline'
                   size='sm'
-                  disabled={moderationBusy}
+                  disabled={editorBusy}
                   onClick={handleToggleClose}
                 >
                   {topicStatus === 'closed' ? 'Reopen topic' : 'Close topic'}
@@ -318,7 +406,7 @@ export function ForumTopicEditor({
                 type='button'
                 variant={isDeleted ? 'outline' : 'destructive'}
                 size='sm'
-                disabled={moderationBusy}
+                disabled={editorBusy}
                 onClick={handleToggleDelete}
               >
                 {isDeleted ? 'Restore topic' : 'Delete topic'}
@@ -334,19 +422,33 @@ export function ForumTopicEditor({
           className='space-y-6'
         >
           <div className='grid grid-cols-1 gap-6 md:grid-cols-2'>
-            <FormInput
-              control={form.control}
-              name='locale'
-              label='Content locale'
-              dir='ltr'
-              required
-            />
+            <div className='space-y-2'>
+              <FormInput
+                control={form.control}
+                name='locale'
+                label='Content locale'
+                dir='ltr'
+                required
+                disabled={editorBusy}
+              />
+              <Button
+                type='button'
+                variant='outline'
+                disabled={editorBusy || !pendingLocale}
+                onClick={switchContentLocale}
+              >
+                Switch content locale
+              </Button>
+              <p className='text-muted-foreground text-sm' role='status'>
+                Active content locale: {contentLocale}
+              </p>
+            </div>
             <FormSelect
               control={form.control}
               name='categoryId'
               label='Category'
               required
-              disabled={isEditing || form.formState.isSubmitting}
+              disabled={isEditing || editorBusy}
               options={categories.map((category) => ({
                 value: category.id,
                 label: category.name,
@@ -366,6 +468,7 @@ export function ForumTopicEditor({
             <FormInput
               control={form.control}
               name='title'
+              disabled={editorBusy}
               label='Title'
               lang={contentLocale}
               dir='auto'
@@ -377,7 +480,7 @@ export function ForumTopicEditor({
               label='Slug'
               dir='ltr'
               placeholder='Generated from the title when empty'
-              disabled={isEditing || form.formState.isSubmitting}
+              disabled={isEditing || editorBusy}
               description={
                 isEditing
                   ? 'Use the dedicated topic route rename operation.'
@@ -389,6 +492,7 @@ export function ForumTopicEditor({
           <FormInput
             control={form.control}
             name='tags'
+            disabled={editorBusy}
             label='Tags'
             lang={contentLocale}
             dir='auto'
@@ -400,14 +504,14 @@ export function ForumTopicEditor({
             profile='discussion'
             value={body}
             contentLocale={contentLocale}
-            disabled={form.formState.isSubmitting}
-            onChange={setBody}
+            disabled={editorBusy}
+            onChange={updateBody}
           />
 
           <Button
             type='submit'
             disabled={
-              form.formState.isSubmitting ||
+              editorBusy || pendingLocale ||
               (!isEditing && categories.length === 0)
             }
           >
