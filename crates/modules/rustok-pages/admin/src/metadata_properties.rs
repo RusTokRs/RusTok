@@ -131,7 +131,6 @@ impl ConsumerPropertyEditorPort for PagesMetadataPropertyPort {
                 slug: command.slug,
                 meta_title: command.meta_title,
                 meta_description: command.meta_description,
-                template: command.template,
                 channel_slugs: command.channel_slugs,
             };
             let page = transport.patch_metadata(request).await?;
@@ -169,7 +168,6 @@ struct MetadataSaveCommand {
     slug: String,
     meta_title: Option<String>,
     meta_description: Option<String>,
-    template: Option<String>,
     channel_slugs: Vec<String>,
 }
 
@@ -193,7 +191,6 @@ fn metadata_save_command(
         slug: required_value(&input.values, "slug")?,
         meta_title: optional_value(&input.values, "meta_title")?,
         meta_description: optional_value(&input.values, "meta_description")?,
-        template: optional_value(&input.values, "template")?,
         channel_slugs: core::parse_channel_slugs(value(&input.values, "channel_slugs")?),
     })
 }
@@ -275,7 +272,6 @@ fn metadata_values(page: &PageDetail) -> BTreeMap<String, String> {
                 .and_then(|translation| translation.meta_description.clone())
                 .unwrap_or_default(),
         ),
-        ("template".to_string(), page.template.clone()),
         ("channel_slugs".to_string(), page.channel_slugs.join(", ")),
     ])
 }

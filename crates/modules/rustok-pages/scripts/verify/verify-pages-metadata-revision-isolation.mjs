@@ -99,7 +99,8 @@ for (const marker of [
 }
 
 for (const marker of [
-  "transport::fetch_page(",
+  "transport::fetch_page_for_document(",
+  "snapshot.document_locale.as_deref()",
   "snapshot.token",
   "snapshot.tenant_slug",
   "snapshot.page_id",
@@ -120,11 +121,13 @@ for (const marker of [
   "slug: String",
   "meta_title: Option<String>",
   "meta_description: Option<String>",
-  "template: Option<String>",
   "channel_slugs: Vec<String>",
 ]) {
   requireText(patchRequest, marker, "metadata patch request");
 }
+
+forbidText(patchRequest, "template:", "layout assignment stays outside the metadata inspector");
+forbidText(commandBlock, 'optional_value(&input.values, "template")?', "layout assignment stays outside the metadata inspector");
 
 for (const forbidden of [
   "body",
@@ -176,7 +179,6 @@ for (const marker of [
   "required_value(&input.values, \"slug\")?",
   "optional_value(&input.values, \"meta_title\")?",
   "optional_value(&input.values, \"meta_description\")?",
-  "optional_value(&input.values, \"template\")?",
   "core::parse_channel_slugs(value(&input.values, \"channel_slugs\")?)",
 ]) {
   requireText(commandBlock, marker, "metadata command preparation");

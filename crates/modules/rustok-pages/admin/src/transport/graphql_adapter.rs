@@ -363,7 +363,6 @@ struct PatchPageMetadataInput {
     #[serde(rename = "expectedVersion")]
     expected_version: i32,
     translations: Option<Vec<PageTranslationWriteInput>>,
-    template: Option<String>,
     #[serde(rename = "channelSlugs", skip_serializing_if = "Option::is_none")]
     channel_slugs: Option<Vec<String>>,
 }
@@ -562,6 +561,52 @@ pub(crate) async fn save_starter_document(
         token, tenant_slug
     ).await?;
     Ok(response.save_page_starter_document)
+}
+
+#[cfg(feature = "ssr")]
+pub(crate) async fn fetch_layout_assignment_options(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    page_id: &str,
+) -> Result<crate::model::PageLayoutAssignmentOptions, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        page_layout_assignment_options: crate::model::PageLayoutAssignmentOptions,
+    }
+    let response: Response = request(
+        "query PageLayoutAssignmentOptions($pageId: UUID!) { pageLayoutAssignmentOptions(pageId: $pageId) { pageId version currentLayout locales layoutKeys } }",
+        serde_json::json!({ "pageId": page_id }), token, tenant_slug
+    ).await?;
+    Ok(response.page_layout_assignment_options)
+}
+
+#[cfg(feature = "ssr")]
+pub(crate) async fn save_page_layout_assignment(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    page_id: &str,
+    expected_version: i32,
+    key: &str,
+) -> Result<(String, i32, String), ApiError> {
+    #[derive(Deserialize)]
+    struct Assignment {
+        id: String,
+        version: i32,
+        template: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        patch_page_metadata: Assignment,
+    }
+    let response: Response = request(
+        "mutation AssignPageLayout($id: UUID!, $input: PatchGqlPageMetadataInput!) { patchPageMetadata(id: $id, input: $input) { id version template } }",
+        serde_json::json!({ "id": page_id, "input": { "expectedVersion": expected_version, "template": key } }),
+        token, tenant_slug,
+    ).await?;
+    let assignment = response.patch_page_metadata;
+    Ok((assignment.id, assignment.version, assignment.template))
 }
 
 pub async fn fetch_page_starters(
@@ -822,7 +867,6 @@ pub async fn patch_page_metadata(patch: PageMetadataPatch) -> Result<PageDetail,
                     meta_title: patch.meta_title,
                     meta_description: patch.meta_description,
                 }]),
-                template: patch.template,
                 channel_slugs: Some(patch.channel_slugs),
             },
         },

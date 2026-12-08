@@ -23,6 +23,8 @@ const pagesContributionBuild = read("crates/modules/rustok-pages/admin/build.rs"
 const pagesModuleManifest = read("crates/modules/rustok-pages/rustok-module.toml");
 const pagesOwnerPort = read(contract.pages_consumer.owner_port_source);
 const pagesOwnerPortProduction = pagesOwnerPort.split("#[cfg(test)]")[0];
+const adminAuthSsr = read("apps/admin/src/app/auth_ssr.rs");
+const pageLayoutAssignment = read("crates/modules/rustok-pages/admin/src/native_layout_assignment.rs");
 const pagesBoundary = read(contract.pages_consumer.composition_source);
 const pagesWorkspace = read(contract.pages_consumer.workspace_source);
 const pagesPublishedSurface = read(contract.pages_consumer.published_surface_source);
@@ -196,7 +198,7 @@ requireMarker(
 );
 requireMarker(
   providerPanelExport,
-  "pub use editor::ConsumerPropertiesPanel;",
+  "pub use editor::{ConsumerPropertiesPanel,",
   "Page Builder admin crate export",
 );
 
@@ -263,6 +265,18 @@ for (const field of contract.pages_consumer.fields) {
     `id = "${field}"`,
     "Pages canonical metadata contribution fields",
   );
+}
+forbidMarker(pagesModuleManifest, 'id = "template"', "metadata properties must not accept raw layout keys");
+requireMarker(adminAuthSsr, 'Some("layout-assignment") =>', "Pages assignment authentication snapshot routing");
+requireMarker(adminAuthSsr, "fn layout_assignment_uses_verified_get_and_post_snapshots_without_prefetch()", "Pages assignment snapshot regression");
+for (const marker of [
+  "page_layout_assignment_href(",
+  "save_page_layout_assignment(",
+  "verify_csrf_token(",
+  "data.version != input.version",
+  "!data.layout_keys.contains(&input.key)",
+]) {
+  requireMarker(pageLayoutAssignment, marker, "Pages assignment picker boundary");
 }
 for (const marker of [
   "module_manifest_contribution.rs",
@@ -356,7 +370,7 @@ for (const marker of [
   "use_context::<Arc<ConsumerPropertyEditorRuntime>>()",
   "build_pages_admin_contribution_registry(",
   "&pages_admin_contribution_policy()",
-  "transport::fetch_page(token, tenant, page_id).await",
+  "transport::fetch_page_for_document(token, tenant, page_id, document_locale.as_deref())",
   "Ok(page) => match published_metadata_surface_admission(page.as_ref())",
   'data-pages-published-metadata-surface="registered"',
   'data-pages-published-metadata-admission="published-only"',

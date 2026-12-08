@@ -8,6 +8,7 @@ use rustok_api::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use crate::PageService;
 use crate::{PageTemplateRecord, PageTemplateService};
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -106,6 +107,15 @@ fn scope(
         &auth.permissions,
     );
     Ok((tenant.id, security))
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlPageLayoutAssignmentOptions {
+    pub page_id: Uuid,
+    pub version: i32,
+    pub current_layout: String,
+    pub locales: Vec<String>,
+    pub layout_keys: Vec<String>,
 }
 
 #[derive(Default)]
@@ -241,6 +251,32 @@ impl PageTemplateQuery {
                 })
                 .collect(),
             next_after: report.next_after,
+        })
+    }
+
+    /// Catalog intersection for all translations of one editable page.
+    async fn page_layout_assignment_options(
+        &self,
+        ctx: &Context<'_>,
+        page_id: Uuid,
+        tenant_id: Option<Uuid>,
+    ) -> Result<GqlPageLayoutAssignmentOptions> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_UPDATE)?;
+        let options = PageService::new(
+            ctx.data::<DatabaseConnection>()?.clone(),
+            ctx.data::<rustok_core::events::TransactionalEventBus>()?
+                .clone(),
+        )
+        .layout_assignment_options(tenant_id, &security, page_id)
+        .await
+        .map_err(super::map_pages_error)?;
+        Ok(GqlPageLayoutAssignmentOptions {
+            page_id: options.page_id,
+            version: options.version,
+            current_layout: options.current_layout,
+            locales: options.locales,
+            layout_keys: options.layout_keys,
         })
     }
 

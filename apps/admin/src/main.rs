@@ -529,6 +529,14 @@ async fn main() {
                 rustok_pages_admin::NATIVE_LAYOUT_FORM_LIMIT,
             )),
         )
+        .route(
+            rustok_pages_admin::PAGE_LAYOUT_ASSIGNMENT_PATH,
+            get(rustok_pages_admin::edit_layout_assignment)
+                .post(rustok_pages_admin::save_layout_assignment)
+                .layer(DefaultBodyLimit::max(
+                    rustok_pages_admin::PAGE_LAYOUT_ASSIGNMENT_FORM_LIMIT,
+                )),
+        )
         .leptos_routes_with_context(
             &options,
             unique_routes,

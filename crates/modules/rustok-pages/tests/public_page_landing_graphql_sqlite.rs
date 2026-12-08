@@ -738,6 +738,105 @@ async fn layout_usage_compares_live_composition_and_ignores_drafts_and_unused_sy
 }
 
 #[tokio::test]
+async fn layout_assignment_options_are_page_scoped_and_intersect_exact_locales() -> TestResult<()> {
+    const OPTIONS: &str = r#"query Assignment($id: UUID!) {
+        pageLayoutAssignmentOptions(pageId: $id) { pageId version currentLayout locales layoutKeys }
+    }"#;
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    enable_pages_module(&db, tenant).await?;
+    let actor = Uuid::new_v4();
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let layout = PageTemplateService::new(db.clone());
+    let system = SecurityContext::system();
+    for (key, locale) in [
+        ("bilingual", "en"),
+        ("bilingual", "fr-CA"),
+        ("only-en", "en"),
+        ("base-fr", "en"),
+        ("base-fr", "fr"),
+    ] {
+        layout
+            .save(tenant, &system, key, locale, vec![], vec![], None)
+            .await?;
+    }
+    let page = service
+        .create(
+            tenant,
+            SecurityContext::new(UserRole::Admin, Some(actor)),
+            CreatePageInput {
+                translations: ["en", "fr-CA"]
+                    .into_iter()
+                    .map(|locale| PageTranslationInput {
+                        locale: locale.into(),
+                        title: "Two languages".into(),
+                        slug: None,
+                        meta_title: None,
+                        meta_description: None,
+                    })
+                    .collect(),
+                template: None,
+                body: None,
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await?;
+    let manager = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(tenant, vec![Permission::PAGES_MANAGE])),
+    );
+    let manager_result = execute(&manager, OPTIONS, json!({"id": page.id})).await?;
+    let selection = &manager_result["pageLayoutAssignmentOptions"];
+    assert_eq!(selection["pageId"], json!(page.id.to_string()));
+    assert_eq!(selection["version"], page.version);
+    assert_eq!(selection["currentLayout"], "default");
+    assert_eq!(selection["locales"], json!(["en", "fr-CA"]));
+    assert_eq!(selection["layoutKeys"], json!(["default", "bilingual"]));
+
+    let writer = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth_with_grant(
+            tenant,
+            actor,
+            "direct",
+            vec![Permission::PAGES_UPDATE],
+        )),
+    );
+    let writer_result = execute(&writer, OPTIONS, json!({"id": page.id})).await?;
+    assert_eq!(
+        writer_result["pageLayoutAssignmentOptions"]["layoutKeys"],
+        json!(["default"])
+    );
+
+    let published = create_reviewed_published_page(&db, event_bus(&db), tenant).await?;
+    let rejected = writer
+        .execute(
+            GraphqlRequest::new(OPTIONS)
+                .variables(Variables::from_json(json!({"id": published.page_id}))),
+        )
+        .await;
+    assert!(!rejected.errors.is_empty());
+    let reader = schema(
+        &db,
+        tenant,
+        Some("web"),
+        Some(auth(tenant, vec![Permission::PAGES_READ])),
+    );
+    let rejected = reader
+        .execute(
+            GraphqlRequest::new(OPTIONS).variables(Variables::from_json(json!({"id": page.id}))),
+        )
+        .await;
+    assert!(!rejected.errors.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn layout_usage_is_manage_only_and_lists_exact_published_translations() -> TestResult<()> {
     const USAGE: &str = r#"query Usage($locale: String!, $after: UUID) {
       pageTemplatePublishedUsage(key: "site", locale: $locale, after: $after) {

@@ -179,6 +179,21 @@ pages-layoutEditor-catalogLoading = Loading symbols…
 pages-layoutEditor-catalogUnavailable = The symbol catalog could not be loaded. Saving is disabled.
 pages-layoutEditor-missing = Remove unavailable symbols or restore them in this locale before saving.
 
+pages-assignLayout-title = Change page layout
+pages-assignLayout-current = Current layout
+pages-assignLayout-locales = Page languages
+pages-assignLayout-choice = Choose another layout
+pages-assignLayout-help = Only layouts available in every page language are listed. This does not publish the page or change its content.
+pages-assignLayout-unavailable = The current layout is not available among the possible choices.
+pages-assignLayout-save = Save layout assignment
+pages-assignLayout-noAlternative = No other layout is available.
+pages-assignLayout-denied = A verified Pages editor session is required.
+pages-assignLayout-loadFailed = The page layout choices could not be loaded.
+pages-assignLayout-stale = The page or its available layouts changed. Reopen the form before trying again.
+pages-assignLayout-unconfirmed = The save was not confirmed. Open the current assignment before retrying.
+pages-assignLayout-reopen = Open current assignment
+pages-assignLayout-back = Open page workspace
+
 pages-layoutUsage-title = Published pages using a layout
 pages-layoutUsage-key = Layout key
 pages-layoutUsage-view = Find published pages

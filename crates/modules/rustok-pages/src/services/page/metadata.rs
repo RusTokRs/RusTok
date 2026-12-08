@@ -2,7 +2,11 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QuerySelect,
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
+    sea_query::{Expr, ExprTrait, Func},
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -13,7 +17,7 @@ use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::DomainEvent;
 
 use crate::dto::{PageResponse, PatchPageMetadataInput};
-use crate::entities::{page, page_translation};
+use crate::entities::{page, page_template, page_translation};
 use crate::error::{PagesError, PagesResult};
 use crate::services::page_template::lock_and_check_selected_layout;
 use crate::services::rbac::{enforce_owned_scope, enforce_scope};
@@ -26,7 +30,86 @@ use super::helpers::{
 use super::route::record_published_slug_redirects_in_tx;
 use super::{PAGE_KIND, PageService};
 
+pub(crate) struct PageLayoutAssignmentOptions {
+    pub(crate) page_id: Uuid,
+    pub(crate) version: i32,
+    pub(crate) current_layout: String,
+    pub(crate) locales: Vec<String>,
+    pub(crate) layout_keys: Vec<String>,
+}
+
+fn require_metadata_edit(
+    security: &SecurityContext,
+    page: &page::Model,
+) -> PagesResult<ContentStatus> {
+    enforce_owned_scope(security, Resource::Pages, Action::Update, page.author_id)?;
+    let status = storage_to_status(&page.status)?;
+    if status == ContentStatus::Published {
+        enforce_scope(security, Resource::Pages, Action::Publish)?;
+    }
+    Ok(status)
+}
+
 impl PageService {
+    pub(crate) async fn layout_assignment_options(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        page_id: Uuid,
+    ) -> PagesResult<PageLayoutAssignmentOptions> {
+        let snapshot = super::begin_page_read_snapshot(&self.db).await?;
+        let page = page::Entity::find_by_id(page_id)
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .one(&snapshot)
+            .await?
+            .ok_or_else(|| PagesError::page_not_found(page_id))?;
+        require_metadata_edit(security, &page)?;
+        let locales = page_translation::Entity::find()
+            .select_only()
+            .column(page_translation::Column::Locale)
+            .filter(page_translation::Column::TenantId.eq(tenant_id))
+            .filter(page_translation::Column::PageId.eq(page_id))
+            .order_by_asc(page_translation::Column::Locale)
+            .into_tuple::<String>()
+            .all(&snapshot)
+            .await?;
+        let mut layout_keys = vec!["default".to_string()];
+        if !locales.is_empty()
+            && matches!(
+                snapshot.get_database_backend(),
+                DatabaseBackend::Postgres | DatabaseBackend::Sqlite
+            )
+            && security.get_scope(Resource::Pages, Action::Manage) == PermissionScope::All
+        {
+            // The catalog primary key is (tenant, locale, key). Within these
+            // locales a key appears once per locale or is not assignable.
+            let locale_count = i64::try_from(locales.len())
+                .map_err(|_| PagesError::validation("Too many page translations"))?;
+            layout_keys.extend(
+                page_template::Entity::find()
+                    .select_only()
+                    .column(page_template::Column::TemplateKey)
+                    .filter(page_template::Column::TenantId.eq(tenant_id))
+                    .filter(page_template::Column::Locale.is_in(locales.iter().cloned()))
+                    .filter(page_template::Column::TemplateKey.ne("default"))
+                    .group_by(page_template::Column::TemplateKey)
+                    .having(Func::count(Expr::col(page_template::Column::Locale)).eq(locale_count))
+                    .order_by_asc(page_template::Column::TemplateKey)
+                    .into_tuple::<String>()
+                    .all(&snapshot)
+                    .await?,
+            );
+        }
+        snapshot.commit().await?;
+        Ok(PageLayoutAssignmentOptions {
+            page_id,
+            version: page.version,
+            current_layout: page.template,
+            locales,
+            layout_keys,
+        })
+    }
+
     #[instrument(skip(self, input, security))]
     pub async fn patch_metadata(
         &self,
@@ -46,16 +129,8 @@ impl PageService {
         }
 
         let observed = self.find_page(tenant_id, page_id).await?;
-        enforce_owned_scope(
-            &security,
-            Resource::Pages,
-            Action::Update,
-            observed.author_id,
-        )?;
+        require_metadata_edit(&security, &observed)?;
         enforce_expected_version(Some(input.expected_version), observed.version)?;
-        if storage_to_status(&observed.status)? == ContentStatus::Published {
-            enforce_scope(&security, Resource::Pages, Action::Publish)?;
-        }
 
         let channel_slugs = input
             .channel_slugs
@@ -70,11 +145,7 @@ impl PageService {
         let txn = self.begin_page_write_transaction().await?;
         let locked = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         enforce_expected_version(Some(input.expected_version), locked.version)?;
-        enforce_owned_scope(&security, Resource::Pages, Action::Update, locked.author_id)?;
-        let locked_status = storage_to_status(&locked.status)?;
-        if locked_status == ContentStatus::Published {
-            enforce_scope(&security, Resource::Pages, Action::Publish)?;
-        }
+        let locked_status = require_metadata_edit(&security, &locked)?;
         let template = input.template.unwrap_or_else(|| locked.template.clone());
         let changes_layout = template != locked.template;
         if !template.is_empty()

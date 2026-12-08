@@ -1263,6 +1263,26 @@ fn PageWorkspace(
 
     let page_for_builder = page.clone();
     let history_page_id = page.id.clone();
+    let layout_assignment_href = StoredValue::new(core::page_layout_assignment_href(
+        &page.id,
+        ui_locale.as_deref(),
+    ));
+    let layout_assignment_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.assignLayout.title",
+        "Change page layout",
+    ));
+    let layout_editor = use_current_user();
+    let can_edit_layout = move || {
+        layout_editor.get().is_some_and(|user| {
+            let grants = |permission| {
+                crate::access::effective_permissions_grant(&user.permissions, permission)
+            };
+            !user.email_verification_required
+                && grants("pages:update")
+                && (!is_published || grants("pages:publish"))
+        })
+    };
     let starter_page_id = page.id.clone();
     let starter_locale = locale.clone();
     let replacement_source =
@@ -1327,6 +1347,10 @@ fn PageWorkspace(
                     <span>{translations_label.clone()}</span>
                     {locale_links}
                 </nav>
+                <Show when=can_edit_layout>
+                    <a class="mt-2 inline-block text-sm text-primary underline" href=layout_assignment_href.get_value()
+                        rel="noopener noreferrer" target="_blank">{layout_assignment_label.get_value()}</a>
+                </Show>
                 {move || action_error.get().map(|message| view! {
                     <div class="mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">
                         {message}

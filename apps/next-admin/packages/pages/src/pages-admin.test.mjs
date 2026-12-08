@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
-import { builderUrlForLayoutUsage, builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
+import { builderUrlForLayoutAssignment, builderUrlForLayoutUsage, builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
 import { createPageFromStarter, LayoutSelectionError, suggestedLayoutChoice } from './model/create-page.ts';
 
 // Load api/pages.ts by injecting mock graphqlRequest
@@ -53,7 +53,7 @@ const createApiModule = (mockGraphqlRequest) => {
       listPages,
       listPageStarters,
       listPageLayoutKeys,
-      canManagePageStarters,
+      pageAdminPermissions,
       instantiatePageStarter,
       previewPageStarter,
       saveStarterFromPage,
@@ -83,6 +83,12 @@ compileFunction(`${cleanNavSource}\nnavModule.pagesNavItems = pagesNavItems;`, [
   'navModule'
 ])(navModule);
 const { pagesNavItems } = navModule;
+
+test('layout assignment link uses the Pages native endpoint and carries only the UI language', () => {
+  const url = new URL(builderUrlForLayoutAssignment('https://builder.example/', 'page&123', 'fr-CA'));
+  assert.equal(url.pathname, '/api/admin/pages/page%26123/layout-assignment');
+  assert.deepEqual([...url.searchParams], [['ui_locale', 'fr-CA']]);
+});
 
 test('layout publication link preserves the exact key and locale', () => {
   const url = new URL(builderUrlForLayoutUsage('https://builder.example/', 'Site Layout', 'fr-CA'));
@@ -536,12 +542,14 @@ test('starter flow reports a possibly completed create when context changes duri
   await assert.rejects(() => createPageFromStarter(input, ports, { layout: 'layout', context: 'context', contextAfterCreate: 'may be created' }), /may be created/);
 });
 
-test('starter management reads permissions for the bound session', async () => {
+test('Pages management, update and publish permissions are read for the bound session', async () => {
   const opts = { expectedSessionId, tenantId: 'tenant', tenantSlug: 'demo' };
-  for (const [permissions, allowed] of [
-    [['pages:read'], false],
-    [['pages:manage'], true],
-    [['pages:*'], true]
+  for (const [permissions, expected] of [
+    [['pages:read'], { manage: false, update: false, publish: false }],
+    [['pages:update'], { manage: false, update: true, publish: false }],
+    [['pages:update', 'pages:publish'], { manage: false, update: true, publish: true }],
+    [['pages:manage'], { manage: true, update: true, publish: true }],
+    [['pages:*'], { manage: true, update: true, publish: true }]
   ]) {
     const api = createApiModule(async (query, variables, bearer, slug, options) => {
       assert.match(query, /me\s*\{\s*permissions\s*\}/);
@@ -551,6 +559,6 @@ test('starter management reads permissions for the bound session', async () => {
       assert.deepEqual(options, { tenantId: opts.tenantId, expectedSessionId });
       return { me: { permissions } };
     });
-    assert.equal(await api.canManagePageStarters(opts), allowed);
+    assert.deepEqual(await api.pageAdminPermissions(opts), expected);
   }
 });

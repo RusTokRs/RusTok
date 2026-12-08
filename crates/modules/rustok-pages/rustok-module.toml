@@ -154,13 +154,6 @@ required = false
 max_bytes = 4096
 
 [[fba.builder_consumer.contribution_manifest.admin.property_editors.property_schema.fields]]
-id = "template"
-label = "Template"
-kind = "text"
-required = false
-max_bytes = 256
-
-[[fba.builder_consumer.contribution_manifest.admin.property_editors.property_schema.fields]]
 id = "channel_slugs"
 label = "Channels"
 kind = "string_list"

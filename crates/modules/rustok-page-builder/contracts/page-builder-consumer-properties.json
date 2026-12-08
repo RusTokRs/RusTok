@@ -59,7 +59,6 @@
       "slug",
       "meta_title",
       "meta_description",
-      "template",
       "channel_slugs"
     ],
     "load": "fetch_current_page",

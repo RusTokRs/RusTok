@@ -38,6 +38,13 @@ export function builderUrlForLayoutUsage(builderBaseUrl: string, key: string, lo
   return `${base}/modules/pages?${query.toString()}#layout-published-usage`;
 }
 
+/** Open the native Pages layout assignment form without unmounting the source editor. */
+export function builderUrlForLayoutAssignment(builderBaseUrl: string, pageId: string, uiLocale: string): string {
+  const base = builderBaseUrl.replace(/\/+$/, '');
+  const query = new URLSearchParams({ ui_locale: uiLocale });
+  return `${base}/api/admin/pages/${encodeURIComponent(pageId)}/layout-assignment?${query.toString()}`;
+}
+
 /**
  * Storefront URL of a published page.
  *

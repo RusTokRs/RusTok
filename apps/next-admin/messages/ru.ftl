@@ -1514,6 +1514,7 @@ pages-layout-loading = Загрузка макетов...
 pages-layout-unavailable = Каталог макетов недоступен
 pages-layout-selectionError = Выберите макет, доступный для этой локали. При необходимости обновите каталог.
 pages-layout-reload = Обновить макеты
+pages-layout-changeAssignment = Сменить макет страницы
 pages-layout-publicationUsage = Проверить опубликованный макет
 pages-layout-suggestionAvailable = Доступен вам для этой локали
 pages-layout-suggestionMissing = Недоступен вам для этой локали

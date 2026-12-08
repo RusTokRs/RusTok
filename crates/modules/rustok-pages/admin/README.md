@@ -80,6 +80,18 @@ not provide this visual editor.
 
 - `PagesAdmin`
 
+## Changing an existing page layout
+
+**Change page layout** opens a native form in a separate tab from the
+Pages workspace or the Next Admin page row. It lists only alternatives
+available in every exact language of that page. It does not silently
+replace an unavailable legacy assignment, edit content, or publish.
+The form binds the current page version and tenant, and requires the
+standalone Rust admin's authenticated, CSRF-protected layout assignment
+route. The general metadata panel no longer accepts a free-form layout
+key. Reload the page workspace to see the new assignment; the open Fly
+editor is not closed or modified by the form.
+
 ## Shared symbol review list
 
 The interactive symbol catalog shows affected saved pages after a successful save

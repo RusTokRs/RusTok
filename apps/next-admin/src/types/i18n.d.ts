@@ -1126,6 +1126,8 @@ export type AppMessageKey =
   | 'modules.toast.disabled'
   | 'modules-toast-enabled'
   | 'modules.toast.enabled'
+  | 'pages-layout-changeAssignment'
+  | 'pages.layout.changeAssignment'
   | 'pages-layout-contextAfterCreate'
   | 'pages.layout.contextAfterCreate'
   | 'pages-layout-label'
@@ -4102,6 +4104,8 @@ export interface AppMessageArgs {
   'modules.toast.disabled'?: Record<string, never>;
   'modules-toast-enabled'?: Record<string, never>;
   'modules.toast.enabled'?: Record<string, never>;
+  'pages-layout-changeAssignment'?: Record<string, never>;
+  'pages.layout.changeAssignment'?: Record<string, never>;
   'pages-layout-contextAfterCreate'?: Record<string, never>;
   'pages.layout.contextAfterCreate'?: Record<string, never>;
   'pages-layout-label'?: Record<string, never>;
@@ -7079,6 +7083,8 @@ export interface AppMessages {
   'modules.toast.disabled': Record<string, never>;
   'modules-toast-enabled': Record<string, never>;
   'modules.toast.enabled': Record<string, never>;
+  'pages-layout-changeAssignment': Record<string, never>;
+  'pages.layout.changeAssignment': Record<string, never>;
   'pages-layout-contextAfterCreate': Record<string, never>;
   'pages.layout.contextAfterCreate': Record<string, never>;
   'pages-layout-label': Record<string, never>;

@@ -15,6 +15,9 @@ pub use graphql_adapter::fetch_layout_draft_preview;
 #[cfg(feature = "ssr")]
 pub(crate) use graphql_adapter::{fetch_saved_page_preview, preview_assigned_page_layout};
 
+#[cfg(feature = "ssr")]
+pub(crate) use graphql_adapter::{fetch_layout_assignment_options, save_page_layout_assignment};
+
 use crate::model::{
     CreatePageDraft, PageBuilderScenarioReleaseStatus, PageDetail, PageList, PageMetadataPatch,
     PageMutationResult, PagePublicationResult, PagePublishSchedule,

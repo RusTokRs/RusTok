@@ -23,6 +23,11 @@ locales (PostgreSQL/SQLite; non-default assignment fails closed on MySQL).
 Creation validates existence, not a layout revision. This integration has not yet
 been verified against a running server or in a browser.
 
+**Change page layout** opens the canonical native Pages picker in the
+configured Rust admin for an eligible editor. The picker shows only
+options available in every page language and never changes the body
+or publishes the page.
+
 Managers can open **Check published layout** from a published row to view the
 canonical Pages report in the configured Rust admin. The report compares the
 live composition to the same released body and today's layout and shared

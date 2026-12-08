@@ -520,15 +520,19 @@ export async function deletePage(
 
 export { builderUrlForPage, storefrontUrlForPage } from './urls';
 
-export async function canManagePageStarters(opts: GqlOpts): Promise<boolean> {
+export async function pageAdminPermissions(opts: GqlOpts): Promise<{ manage: boolean; update: boolean; publish: boolean }> {
   const { me } = await graphqlRequest<undefined, { me: { permissions: string[] } }>(
-    'query PageStarterPermissions { me { permissions } }',
+    'query PageAdminPermissions { me { permissions } }',
     undefined,
     undefined,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  return me.permissions.some((value) =>
-    ['pages:manage', 'pages:*'].includes(value.trim().toLowerCase())
-  );
+  const permissions = new Set(me.permissions.map((value) => value.trim().toLowerCase()));
+  const manage = permissions.has('pages:manage') || permissions.has('pages:*');
+  return {
+    manage,
+    update: manage || permissions.has('pages:update'),
+    publish: manage || permissions.has('pages:publish')
+  };
 }

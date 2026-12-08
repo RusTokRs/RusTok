@@ -98,6 +98,14 @@ Existing free-form assignments are not rewritten; new creations and copies
 cannot introduce one. Checks validate existence, not a catalog revision.
 Reviewed publish still checks every published body locale.
 
+`pageLayoutAssignmentOptions(pageId[, tenantId])` reads the current
+assignment, page version, and exact translation locales in one snapshot.
+It lists the virtual default and, for managers, only catalog keys present
+in every page locale on a supported database. The same ownership and
+published-page permission checks as the metadata write apply. Assignment
+uses `patchPageMetadata` with the observed page version and no translations
+or channels; the write still checks the exact catalog entries transactionally.
+
 `pageTemplatePublishedUsage(key, locale, after)` reports live translations
 assigned to the exact layout, with UUID cursor pagination. Managers can
 inspect `compositionState` without writing anything. It compares the

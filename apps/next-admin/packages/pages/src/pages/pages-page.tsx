@@ -6,13 +6,13 @@ import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import type { GqlOpts } from '../api/pages';
 import {
   builderUrlForPage,
-  canManagePageStarters,
+  pageAdminPermissions,
   listPages,
   listPageLayoutKeys,
   listPageStarters,
   storefrontUrlForPage
 } from '../api/pages';
-import { builderUrlForLayoutUsage } from '../api/urls';
+import { builderUrlForLayoutAssignment, builderUrlForLayoutUsage } from '../api/urls';
 import { PageActions } from '../components/page-actions';
 import { StarterCatalogManager } from '../components/starter-catalog-manager';
 
@@ -63,7 +63,7 @@ export default function PagesPage({
     return Promise.allSettled([
       listPageStarters(opts),
       listPageLayoutKeys(locale, opts),
-      canManagePageStarters(opts)
+      pageAdminPermissions(opts)
     ]);
   }, [opts, locale]);
   const { result, reload: reloadList } = useAdminQuery(load);
@@ -80,7 +80,8 @@ export default function PagesPage({
     catalogResult.status === 'ready' ? catalogResult.data : [];
   const starters = catalog?.status === 'fulfilled' ? catalog.value : [];
   const layoutKeys = layouts?.status === 'fulfilled' ? layouts.value : [];
-  const canManageStarters = access?.status === 'fulfilled' && access.value;
+  const permissions = access?.status === 'fulfilled' ? access.value : undefined;
+  const canManageStarters = permissions?.manage === true;
   const starterError = catalog ? readError(catalog, 'Failed to load starters') : null;
   const layoutError = layouts ? readError(layouts, 'Failed to load layouts') : null;
 
@@ -142,6 +143,11 @@ export default function PagesPage({
                 </td>
                 <td>
                   {page.template}
+                  {builderBaseUrl && permissions?.update && (page.status !== 'published' || permissions.publish) ? (
+                    <div><a className='underline' href={builderUrlForLayoutAssignment(builderBaseUrl, page.id, locale)} target='_blank' rel='noopener noreferrer'>
+                      {t('layout.changeAssignment')}
+                    </a></div>
+                  ) : null}
                   {canManageStarters && builderBaseUrl && page.status === 'published' && page.effectiveLocale ? (
                     <div><a className='underline' href={builderUrlForLayoutUsage(builderBaseUrl, page.template || 'default', page.effectiveLocale)} target='_blank' rel='noopener noreferrer'>
                       {t('layout.publicationUsage')}

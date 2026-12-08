@@ -175,6 +175,21 @@ pages-layoutEditor-catalogLoading = Загружаем компоненты…
 pages-layoutEditor-catalogUnavailable = Не удалось загрузить каталог компонентов. Сохранение отключено.
 pages-layoutEditor-missing = Уберите недоступные компоненты или восстановите их в этом языке перед сохранением.
 
+pages-assignLayout-title = Сменить макет страницы
+pages-assignLayout-current = Текущий макет
+pages-assignLayout-locales = Языки страницы
+pages-assignLayout-choice = Выберите другой макет
+pages-assignLayout-help = В списке только макеты, доступные на всех языках страницы. Сохранение не меняет содержимое страницы и ничего не публикует.
+pages-assignLayout-unavailable = Текущий макет недоступен для выбора.
+pages-assignLayout-save = Сохранить назначение макета
+pages-assignLayout-noAlternative = Других доступных макетов нет.
+pages-assignLayout-denied = Войдите под подтверждённой учётной записью с правом редактировать страницы.
+pages-assignLayout-loadFailed = Не удалось получить список макетов для этой страницы.
+pages-assignLayout-stale = Страница или список доступных макетов изменились. Откройте форму заново перед повтором.
+pages-assignLayout-unconfirmed = Нет подтверждения сохранения. Перед повтором проверьте текущий макет.
+pages-assignLayout-reopen = Открыть текущий макет
+pages-assignLayout-back = Открыть страницу в админке
+
 pages-layoutUsage-title = Опубликованные страницы с макетом
 pages-layoutUsage-key = Ключ макета
 pages-layoutUsage-view = Найти опубликованные страницы

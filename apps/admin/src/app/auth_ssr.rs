@@ -87,6 +87,9 @@ fn request_needs_snapshot(method: &Method, path: &str, headers: &HeaderMap) -> b
         return !page.is_empty()
             && match segments.next() {
                 Some("preview") => is_non_speculative_get(method, headers),
+                Some("layout-assignment") => {
+                    method == Method::POST || is_non_speculative_get(method, headers)
+                }
                 Some("builder/intents") => method == Method::POST,
                 _ => false,
             };
@@ -328,6 +331,23 @@ mod tests {
             "/api/admin/pages/123/builder/intents",
             &headers
         ));
+    }
+
+    #[test]
+    fn layout_assignment_uses_verified_get_and_post_snapshots_without_prefetch() {
+        let path = "/api/admin/pages/123/layout-assignment";
+        let mut headers = HeaderMap::new();
+        assert!(request_needs_snapshot(&Method::GET, path, &headers));
+        assert!(request_needs_snapshot(&Method::POST, path, &headers));
+        assert!(!request_needs_snapshot(&Method::HEAD, path, &headers));
+        headers.insert("sec-purpose", HeaderValue::from_static("prefetch"));
+        assert!(!request_needs_snapshot(&Method::GET, path, &headers));
+        headers.remove("sec-purpose");
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer explicit"),
+        );
+        assert!(!request_needs_snapshot(&Method::POST, path, &headers));
     }
 
     #[test]

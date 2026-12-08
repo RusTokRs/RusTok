@@ -126,7 +126,7 @@
         "owner_port_source": "crates/modules/rustok-pages/admin/src/metadata_properties.rs",
         "contribution_id": "rustok.pages.metadata",
         "property_editor_id": "rustok.pages.metadata.editor",
-        "fields": ["title", "slug", "meta_title", "meta_description", "template", "channel_slugs"],
+        "fields": ["title", "slug", "meta_title", "meta_description", "channel_slugs"],
         "load": "fetch_page",
         "save": "patch_page_metadata",
         "revision": "pages:{page_id}:metadata:v{version}",

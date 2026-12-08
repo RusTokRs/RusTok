@@ -306,7 +306,6 @@ pub struct PageMetadataPatch {
     pub slug: String,
     pub meta_title: Option<String>,
     pub meta_description: Option<String>,
-    pub template: Option<String>,
     pub channel_slugs: Vec<String>,
 }
 
@@ -319,6 +318,17 @@ pub struct PageTemplateSummary {
     #[serde(rename = "footerSymbolIds", default)]
     pub footer_symbol_ids: Vec<String>,
     pub revision: String,
+}
+
+#[cfg(feature = "ssr")]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PageLayoutAssignmentOptions {
+    pub(crate) page_id: String,
+    pub(crate) version: i32,
+    pub(crate) current_layout: String,
+    pub(crate) locales: Vec<String>,
+    pub(crate) layout_keys: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

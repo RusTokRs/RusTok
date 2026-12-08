@@ -30,6 +30,8 @@ mod model;
 #[cfg(feature = "ssr")]
 mod native_layout;
 #[cfg(feature = "ssr")]
+mod native_layout_assignment;
+#[cfg(feature = "ssr")]
 mod native_symbol_text;
 mod preview;
 mod rollback_control;
@@ -83,7 +85,7 @@ pub use contributions::{
     pages_landing_blocks_contribution, pages_metadata_contribution, pages_metadata_property_schema,
 };
 pub use core::DOCUMENT_LOCALE_QUERY_KEY;
-pub use core::LAYOUT_DRAFT_PREVIEW_PATH;
+pub use core::{LAYOUT_DRAFT_PREVIEW_PATH, PAGE_LAYOUT_ASSIGNMENT_PATH};
 pub use fly_browser::{
     BrowserIntentEnvelope, FLY_CSRF_HEADER_NAME, csrf_secret_from_access_token, derive_csrf_token,
     verify_csrf_token,
@@ -92,6 +94,10 @@ pub use fly_browser::{
 pub use native_layout::{
     NATIVE_LAYOUT_EDIT_PATH, NATIVE_LAYOUT_FORM_LIMIT, NativeLayoutEditorMounted,
     edit_native_layout,
+};
+#[cfg(feature = "ssr")]
+pub use native_layout_assignment::{
+    PAGE_LAYOUT_ASSIGNMENT_FORM_LIMIT, edit_layout_assignment, save_layout_assignment,
 };
 #[cfg(feature = "ssr")]
 pub use native_symbol_text::{

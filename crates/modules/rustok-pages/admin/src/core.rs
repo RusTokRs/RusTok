@@ -87,6 +87,19 @@ pub(crate) fn layout_draft_preview_href(locale: &str, slots: &LayoutSlots) -> St
     format!("{LAYOUT_DRAFT_PREVIEW_PATH}?{query}")
 }
 
+pub const PAGE_LAYOUT_ASSIGNMENT_PATH: &str = "/api/admin/pages/{page_id}/layout-assignment";
+
+pub(crate) fn page_layout_assignment_href(page_id: &str, ui_locale: Option<&str>) -> String {
+    let path = PAGE_LAYOUT_ASSIGNMENT_PATH.replace("{page_id}", page_id);
+    match ui_locale {
+        Some(locale) => format!(
+            "{path}?{}",
+            rustok_ui_core::encode_ui_query_pairs(&[("ui_locale", locale)])
+        ),
+        None => path,
+    }
+}
+
 pub(crate) const LAYOUT_USAGE_KEY: &str = "pages_layout_usage_key";
 pub(crate) const LAYOUT_USAGE_LOCALE: &str = "pages_layout_usage_locale";
 pub(crate) const LAYOUT_USAGE_AFTER: &str = "pages_layout_usage_after";
