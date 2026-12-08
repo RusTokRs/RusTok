@@ -391,17 +391,25 @@ test('topic editor never seeds a missing translation from fallback content or ta
   const detail = {
     requestedLocale: 'ru', effectiveLocale: 'en', categoryId: 'category-a',
     quoteRevisionId: '9223372036854775807',
+    savedQuotes: [{ targetKind: 'topic', targetId: 'target', revisionId: '42', locale: 'en' }],
     title: 'English', slug: 'english', tags: ['english-tag'], body: { document: body }
   };
   const fallback = topicEditor.topicEditorSeed(detail, 'ru', 'other');
   assert.deepEqual(fallback.fields, { locale: 'ru', categoryId: 'category-a', title: '', slug: '', tags: '' });
   assert.deepEqual(fallback.body, emptyRichTextDocument());
   assert.equal(fallback.expectedSourceRevisionId, '0');
+  assert.deepEqual(fallback.savedQuotes, []);
   assert.equal(topicEditor.topicEditorTagsPatch(fallback, ''), undefined);
   assert.throws(() => topicEditor.topicEditorSeed(detail, 'de', 'other'), /requested locale/);
   const exact = topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru' }, 'ru', 'other');
   assert.equal(exact.body, body);
   assert.equal(exact.expectedSourceRevisionId, '9223372036854775807');
+  assert.deepEqual(exact.savedQuotes, detail.savedQuotes);
+  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '42'), ['42']);
+  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, ['42'], '42'), []);
+  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(exact, [], '43'), []);
+  assert.deepEqual(topicEditor.toggleTopicQuoteRemoval(fallback, [], '42'), []);
+  assert.equal(topicEditor.topicEditorIsDirty(exact, exact.fields, exact.body, true, ['42']), true);
   for (const quoteRevisionId of [null, undefined, '0', '01', '9223372036854775808', 42]) {
     assert.equal(topicEditor.topicEditorSeed({ ...detail, effectiveLocale: 'ru', quoteRevisionId }, 'ru', 'other').expectedSourceRevisionId, null);
   }

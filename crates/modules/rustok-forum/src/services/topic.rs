@@ -1819,6 +1819,13 @@ impl TopicService {
             super::relation_quote_input::InlineQuoteExpectation::from_editor(
                 input.expected_source_revision_id.as_deref(),
             )?;
+        let mut input = input;
+        let quote_removals = input.remove_quote_revision_ids.take();
+        if quote_removals.is_some() && input.quotes.is_some() {
+            return Err(ForumError::Validation(
+                "Quote removal and replacement cannot be combined".into(),
+            ));
+        }
         let (input, quote_inputs) = input.into_parts();
         let locale = normalize_locale(&input.locale)?;
         let topic = self.find_topic(tenant_id, topic_id).await?;
@@ -1868,7 +1875,7 @@ impl TopicService {
         let mut prepared_relation_body = self
             .prepare_topic_relation_body_for_update(tenant_id, topic_id, &locale, &input)
             .await?;
-        if prepared_relation_body.is_none() && quote_inputs.is_some() {
+        if prepared_relation_body.is_none() && (quote_inputs.is_some() || quote_removals.is_some()) {
             let existing = forum_topic_translation::Entity::find()
                 .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
                 .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
@@ -1888,14 +1895,15 @@ impl TopicService {
         );
         let (prepared_relations, quote_expectation) =
             if let Some(body) = prepared_relation_body.as_ref() {
-                let resolved = super::relation_quote_input::resolve_inline_update_quotes(
-                    &self.db,
-                    tenant_id,
-                    crate::mentions::ForumContentTarget::topic(topic_id),
-                    &locale,
-                    quote_inputs,
-                )
-                .await?;
+                let source = crate::mentions::ForumContentTarget::topic(topic_id);
+                let resolved = match quote_removals {
+                    Some(removals) => super::relation_quote_input::resolve_inline_quote_removals(
+                        &self.db, tenant_id, source, &locale, editor_expectation, removals,
+                    ).await?,
+                    None => super::relation_quote_input::resolve_inline_update_quotes(
+                        &self.db, tenant_id, source, &locale, quote_inputs,
+                    ).await?,
+                };
                 let (quotes, expectation) = resolved.into_parts();
                 (
                     Some(

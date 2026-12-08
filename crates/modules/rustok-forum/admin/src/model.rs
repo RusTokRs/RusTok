@@ -274,10 +274,19 @@ fn is_descendant(
     false
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct SavedQuoteReference {
+    pub target_kind: String,
+    pub target_id: String,
+    pub revision_id: String,
+    pub locale: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TopicDetail {
     pub id: String,
     pub quote_revision_id: Option<String>,
+    pub saved_quotes: Vec<SavedQuoteReference>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -348,6 +357,7 @@ pub struct CategoryDraft {
 pub struct TopicDraft {
     pub locale: String,
     pub expected_source_revision_id: Option<String>,
+    pub remove_quote_revision_ids: Vec<String>,
     pub category_id: String,
     pub title: String,
     pub slug: String,

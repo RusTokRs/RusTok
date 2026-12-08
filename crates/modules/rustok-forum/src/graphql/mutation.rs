@@ -131,6 +131,7 @@ impl ForumContentMutation {
                     channel_slugs: input.channel_slugs,
                     quotes: None,
                     expected_source_revision_id: input.expected_source_revision_id,
+                    remove_quote_revision_ids: input.remove_quote_revision_ids,
                 },
             )
             .await?;

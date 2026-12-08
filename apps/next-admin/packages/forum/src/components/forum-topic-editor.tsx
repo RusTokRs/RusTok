@@ -38,7 +38,8 @@ import {
   topicEditorIsDirty,
   topicEditorSeed,
   topicEditorTags,
-  topicEditorTagsPatch
+  topicEditorTagsPatch,
+  toggleTopicQuoteRemoval
 } from '../core/topic-editor';
 
 const formSchema = z.object({
@@ -68,6 +69,7 @@ export function ForumTopicEditor({
     topicEditorSeed(initialData, initialData?.requestedLocale ?? hostLocale, categories[0]?.id ?? '')
   );
   const [body, setBody] = useState<RichTextDocument>(seed.body);
+  const [removedQuoteIds, setRemovedQuoteIds] = useState<string[]>([]);
   const documentRef = useRef(body);
   const operationRef = useRef(false);
   const mountedRef = useRef(true);
@@ -109,7 +111,7 @@ export function ForumTopicEditor({
       form.setValue('locale', contentLocale);
       return;
     }
-    const dirty = () => topicEditorIsDirty(seed, form.getValues(), documentRef.current, isEditing);
+    const dirty = () => topicEditorIsDirty(seed, form.getValues(), documentRef.current, isEditing, removedQuoteIds);
     if (dirty()) {
       form.setValue('locale', contentLocale);
       toast.error('Save or reset unsaved changes before switching content locale.');
@@ -129,6 +131,7 @@ export function ForumTopicEditor({
       if (dirty()) throw new Error('Save or reset unsaved changes before switching content locale.');
       const next = topicEditorSeed(detail, requested, form.getValues('categoryId'));
       setSeed(next);
+      setRemovedQuoteIds([]);
       form.reset(next.fields);
       updateBody(next.body);
     } catch (error) {
@@ -278,6 +281,7 @@ export function ForumTopicEditor({
             {
               locale: contentLocale,
               expectedSourceRevisionId,
+              removeQuoteRevisionIds: removedQuoteIds.length ? removedQuoteIds : undefined,
               title: values.title,
               body: submittedBody,
               tags: topicEditorTagsPatch(seed, values.tags)
@@ -300,6 +304,7 @@ export function ForumTopicEditor({
       if (initialData) {
         const next = topicEditorSeed(topic, contentLocale, values.categoryId);
         setSeed(next);
+        setRemovedQuoteIds([]);
         form.reset(next.fields);
         if (JSON.stringify(documentRef.current) === JSON.stringify(submittedBody)) {
           updateBody(next.body);
@@ -513,6 +518,24 @@ export function ForumTopicEditor({
             disabled={editorBusy}
             onChange={updateBody}
           />
+
+          {seed.savedQuotes.length > 0 && (
+            <fieldset className='space-y-2 rounded-lg border p-3' disabled={editorBusy || !seed.expectedSourceRevisionId || seed.expectedSourceRevisionId === '0'}>
+              <legend className='px-1 text-sm font-medium'>Saved quotes</legend>
+              <p className='text-muted-foreground text-xs'>Select references to remove when you save. Historical revisions are not deleted.</p>
+              {seed.savedQuotes.map((quote) => (
+                <label key={quote.revisionId} className='flex items-start gap-2 text-sm'>
+                  <input type='checkbox' className='mt-1' checked={removedQuoteIds.includes(quote.revisionId)}
+                    onChange={() => {
+                      if (!operationRef.current) setRemovedQuoteIds((ids) => toggleTopicQuoteRemoval(seed, ids, quote.revisionId));
+                    }} />
+                  <span className='min-w-0 break-all' dir='auto'>
+                    {quote.targetKind} · {quote.locale} · #{quote.revisionId}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
 
           <Button
             type='submit'

@@ -91,6 +91,58 @@ pub(crate) async fn resolve_inline_update_quotes(
     }
 }
 
+/// Subtract only references already attached to the exact asserted source revision.
+/// Target revision IDs are globally unique (the relation revision primary key).
+/// This operation cannot admit a new target or replace an unrelated reference.
+pub(crate) async fn resolve_inline_quote_removals(
+    db: &DatabaseConnection,
+    tenant_id: uuid::Uuid,
+    source: ForumContentTarget,
+    locale: &str,
+    expected: Option<InlineQuoteExpectation>,
+    removals: Vec<String>,
+) -> ForumResult<ResolvedInlineUpdateQuotes> {
+    let Some(InlineQuoteExpectation::Exact(Some(expected_id))) = expected else {
+        return Err(ForumError::Validation(
+            "Removing saved quotes requires an existing source revision assertion".into(),
+        ));
+    };
+    if removals.is_empty() || removals.len() > FORUM_MAX_QUOTE_REFERENCES_PER_REVISION {
+        return Err(ForumError::Validation("Invalid saved quote removal count".into()));
+    }
+    let mut ids = BTreeSet::new();
+    for removal in &removals {
+        let Some(InlineQuoteExpectation::Exact(Some(id))) =
+            InlineQuoteExpectation::from_editor(Some(removal.as_str()))?
+        else {
+            return Err(ForumError::Validation("Invalid saved quote revision ID".into()));
+        };
+        if !ids.insert(id) {
+            return Err(ForumError::Validation("Duplicate saved quote removal".into()));
+        }
+    }
+    let (actual, quotes) = load_latest_quotes(db, tenant_id, source, locale).await?;
+    if actual != Some(expected_id) {
+        return Err(ForumError::RelationRevisionConflict);
+    }
+    let quotes = subtract_saved_quotes(quotes, ids)?;
+    Ok(ResolvedInlineUpdateQuotes {
+        quotes,
+        expectation: InlineQuoteExpectation::Exact(actual),
+    })
+}
+
+fn subtract_saved_quotes(
+    quotes: Vec<ForumQuoteReference>,
+    mut removals: BTreeSet<i64>,
+) -> ForumResult<Vec<ForumQuoteReference>> {
+    let retained = quotes.into_iter().filter(|quote| !removals.remove(&quote.revision_id())).collect();
+    if !removals.is_empty() {
+        return Err(ForumError::Validation("Quote removal is not attached to the asserted source revision".into()));
+    }
+    Ok(retained)
+}
+
 pub(crate) async fn lock_source_and_assert_latest_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: uuid::Uuid,
@@ -281,5 +333,23 @@ mod tests {
             InlineQuoteExpectation::Any,
             InlineQuoteExpectation::Exact(None)
         );
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    #[test]
+    fn removal_only_subtracts_the_selected_existing_revision() {
+        let target = ForumContentTarget::topic(uuid::Uuid::new_v4());
+        let first = ForumQuoteReference::new(target, 7).unwrap();
+        let second = ForumQuoteReference::new(target, i64::MAX).unwrap();
+        assert_eq!(
+            subtract_saved_quotes(vec![first.clone(), second.clone()], BTreeSet::from([7])).unwrap(),
+            vec![second.clone()]
+        );
+        assert!(subtract_saved_quotes(vec![first.clone()], BTreeSet::from([8])).is_err());
+        assert!(subtract_saved_quotes(vec![first, second], BTreeSet::from([7, i64::MAX])).unwrap().is_empty());
     }
 }

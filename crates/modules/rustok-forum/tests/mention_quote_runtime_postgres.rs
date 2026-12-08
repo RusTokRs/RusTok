@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
-    CreateReplyCommandInput, CreateTopicInput, ForumQuoteCommandService, ForumQuoteReferenceInput,
+    CreateReplyCommandInput, CreateTopicCommandInput, CreateTopicInput, ForumQuoteCommandService, ForumQuoteReferenceInput,
     ForumQuoteTargetKindInput, ReplyService, SetForumQuotesInput, TopicService, UpdateReplyInput,
     UpdateTopicCommandInput,
 };
@@ -849,6 +849,111 @@ async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> T
         let current = service.get(tenant_id, security, topic_id, "ru").await?;
         assert_eq!(current.quote_revision_id, new_locale.quote_revision_id);
         assert_eq!(current.body_plain_text, "Russian body");
+        Ok(())
+    }.await;
+    context.cleanup().await?;
+    outcome
+}
+
+#[tokio::test]
+async fn topic_editor_removes_only_selected_saved_quotes_on_postgres() -> TestResult<()> {
+    let Some(context) = PostgresForumTestDb::setup("topic_quote_removal").await? else {
+        return Ok(());
+    };
+    let outcome = async {
+        let fixture = create_quote_fixture(&context).await?;
+        let tenant_id = fixture.tenant_id;
+        let security = admin_security(fixture.author_id);
+        let service = TopicService::new(context.db.clone(), event_bus(context.db.clone()))
+            .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+        let target = service.get(tenant_id, security.clone(), fixture.topic_id, LOCALE).await?;
+        let reply_revision = latest_relation_revision_id(&context.db, tenant_id, "reply", fixture.reply_id).await?;
+        let first = fixture.quoted_topic_revision_id.to_string();
+        let second = reply_revision.to_string();
+        let mut create = CreateTopicCommandInput::from(CreateTopicInput {
+            locale: LOCALE.into(),
+            category_id: target.category_id,
+            title: "Topic with two saved quotes".into(),
+            slug: Some("two-saved-quotes".into()),
+            body: rustok_api::RichTextDocument::single_paragraph("Retain this body"),
+            metadata: serde_json::json!({}),
+            tags: Vec::new(),
+            channel_slugs: None,
+        });
+        create.quotes = vec![
+            ForumQuoteReferenceInput {
+                target_kind: ForumQuoteTargetKindInput::Topic,
+                target_id: fixture.topic_id,
+                revision_id: fixture.quoted_topic_revision_id,
+            },
+            ForumQuoteReferenceInput {
+                target_kind: ForumQuoteTargetKindInput::Reply,
+                target_id: fixture.reply_id,
+                revision_id: reply_revision,
+            },
+        ];
+        let source = service.create_command(tenant_id, security.clone(), create).await?;
+        let original = source.quote_revision_id.clone().expect("source revision");
+        assert_eq!(source.saved_quotes.len(), 2);
+
+        for (expected, removals, replacement) in [
+            (None, vec![first.clone()], None),
+            (Some("0".to_string()), vec![first.clone()], None),
+            (Some(original.clone()), vec![], None),
+            (Some(original.clone()), vec![first.clone(), first.clone()], None),
+            (Some(original.clone()), vec![original.clone()], None),
+            (Some(original.clone()), vec![first.clone()], Some(Vec::new())),
+        ] {
+            let error = service.update_command(
+                tenant_id, source.id, security.clone(),
+                UpdateTopicCommandInput {
+                    locale: LOCALE.into(),
+                    expected_source_revision_id: expected,
+                    remove_quote_revision_ids: Some(removals),
+                    quotes: replacement,
+                    ..Default::default()
+                },
+            ).await.expect_err("invalid removal must not commit");
+            assert!(matches!(error, rustok_forum::error::ForumError::Validation(_)), "{error}");
+        }
+
+        let saved = service.update_command(
+            tenant_id, source.id, security.clone(),
+            UpdateTopicCommandInput {
+                locale: LOCALE.into(),
+                expected_source_revision_id: Some(original.clone()),
+                remove_quote_revision_ids: Some(vec![first.clone()]),
+                ..Default::default()
+            },
+        ).await?;
+        assert_eq!(saved.body_plain_text, "Retain this body");
+        assert_eq!(saved.saved_quotes.len(), 1);
+        assert_eq!(saved.saved_quotes[0].revision_id, second);
+        assert_ne!(saved.quote_revision_id, source.quote_revision_id);
+        assert_eq!(latest_quote_count(&context.db, tenant_id, "topic", source.id).await?, 1);
+
+        let error = service.update_command(
+            tenant_id, source.id, security.clone(),
+            UpdateTopicCommandInput {
+                locale: LOCALE.into(),
+                expected_source_revision_id: Some(original),
+                remove_quote_revision_ids: Some(vec![second.clone()]),
+                ..Default::default()
+            },
+        ).await.expect_err("stale removal must not clear retained quotes");
+        assert_eq!(error.stable_code(), "FORUM_RELATION_REVISION_CONFLICT");
+
+        let cleared = service.update_command(
+            tenant_id, source.id, security,
+            UpdateTopicCommandInput {
+                locale: LOCALE.into(),
+                expected_source_revision_id: saved.quote_revision_id,
+                remove_quote_revision_ids: Some(vec![second]),
+                ..Default::default()
+            },
+        ).await?;
+        assert!(cleared.saved_quotes.is_empty());
+        assert_eq!(cleared.body_plain_text, "Retain this body");
         Ok(())
     }.await;
     context.cleanup().await?;

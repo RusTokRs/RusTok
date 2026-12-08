@@ -192,6 +192,7 @@ pub struct CreateForumTopicInput {
 pub struct UpdateForumTopicInput {
     pub locale: String,
     pub expected_source_revision_id: Option<String>,
+    pub remove_quote_revision_ids: Option<Vec<String>>,
     pub title: Option<String>,
     pub body: Option<RichTextDocument>,
     pub metadata: Option<Value>,

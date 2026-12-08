@@ -233,3 +233,5 @@ forum-categories-dropBefore = إفلات قبل
 forum-categories-dropInside = إفلات داخل
 forum-categories-dropRoot = أفلت هنا للنقل إلى نهاية الفئات الجذرية
 forum-error-moveCategory = تعذّر نقل الفئة
+forum-quotes-saved = الاقتباسات المحفوظة
+forum-quotes-removeHint = حدد المراجع لإزالتها عند الحفظ. لا تُحذف المراجعات التاريخية.

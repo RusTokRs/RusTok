@@ -96,6 +96,9 @@ pub struct UpdateTopicCommandInput {
     /// Decimal ID of the localized source revision read by the editor; "0" asserts
     /// that the requested locale has no revision. Omission makes no client assertion.
     pub expected_source_revision_id: Option<String>,
+    /// Remove only these existing target revision IDs from the asserted source revision.
+    /// Mutually exclusive with `quotes`; requires a positive source revision assertion.
+    pub remove_quote_revision_ids: Option<Vec<String>>,
 }
 
 impl UpdateTopicCommandInput {
@@ -125,6 +128,7 @@ impl From<UpdateTopicInput> for UpdateTopicCommandInput {
             channel_slugs: input.channel_slugs,
             quotes: None,
             expected_source_revision_id: None,
+            remove_quote_revision_ids: None,
         }
     }
 }
