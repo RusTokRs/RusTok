@@ -329,10 +329,23 @@ pub(crate) struct LayoutUsagePage {
     pub(crate) next_after: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(crate) enum PublishedCompositionState {
+    Current,
+    Different,
+    Blocked,
+    #[default]
+    #[serde(other)]
+    Unverified,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct LayoutUsageEntry {
     pub(crate) id: String,
     pub(crate) title: String,
+    #[serde(rename = "compositionState", default)]
+    pub(crate) composition_state: PublishedCompositionState,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

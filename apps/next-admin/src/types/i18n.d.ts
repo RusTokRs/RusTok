@@ -1134,6 +1134,8 @@ export type AppMessageKey =
   | 'pages.layout.loading'
   | 'pages-layout-permissionsHint'
   | 'pages.layout.permissionsHint'
+  | 'pages-layout-publicationUsage'
+  | 'pages.layout.publicationUsage'
   | 'pages-layout-reload'
   | 'pages.layout.reload'
   | 'pages-layout-selectionError'
@@ -4108,6 +4110,8 @@ export interface AppMessageArgs {
   'pages.layout.loading'?: Record<string, never>;
   'pages-layout-permissionsHint'?: Record<string, never>;
   'pages.layout.permissionsHint'?: Record<string, never>;
+  'pages-layout-publicationUsage'?: Record<string, never>;
+  'pages.layout.publicationUsage'?: Record<string, never>;
   'pages-layout-reload'?: Record<string, never>;
   'pages.layout.reload'?: Record<string, never>;
   'pages-layout-selectionError'?: Record<string, never>;
@@ -7083,6 +7087,8 @@ export interface AppMessages {
   'pages.layout.loading': Record<string, never>;
   'pages-layout-permissionsHint': Record<string, never>;
   'pages.layout.permissionsHint': Record<string, never>;
+  'pages-layout-publicationUsage': Record<string, never>;
+  'pages.layout.publicationUsage': Record<string, never>;
   'pages-layout-reload': Record<string, never>;
   'pages.layout.reload': Record<string, never>;
   'pages-layout-selectionError': Record<string, never>;

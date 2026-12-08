@@ -181,7 +181,11 @@ pages-layoutUsage-view = Найти опубликованные страниц�
 pages-layoutUsage-loading = Проверяем, где используется макет…
 pages-layoutUsage-empty = В выбранной локали нет опубликованных страниц с этим макетом.
 pages-layoutUsage-failed = Не удалось проверить, где используется макет
-pages-layoutUsage-help = Проверьте эти страницы после изменения макета. Отчёт ничего не публикует и не проверяет, актуальны ли публикации.
+pages-layoutUsage-help = Отчёт сравнивает опубликованное содержимое с текущим макетом и общими секциями. Черновики и изменения неиспользуемых секций не учитываются. Отчёт ничего не публикует.
+pages-layoutUsage-current = Композиция совпадает
+pages-layoutUsage-different = Проверить и перепубликовать
+pages-layoutUsage-blocked = Текущий макет или секции не готовы к публикации
+pages-layoutUsage-unverified = Не удалось проверить композицию
 pages-layoutUsage-next = Следующие результаты
 pages-layoutUsage-first = Вернуться к началу
 

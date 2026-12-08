@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
-import { builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
+import { builderUrlForLayoutUsage, builderUrlForPage, builderUrlForStarter, storefrontUrlForPage } from './api/urls.ts';
 import { createPageFromStarter, LayoutSelectionError, suggestedLayoutChoice } from './model/create-page.ts';
 
 // Load api/pages.ts by injecting mock graphqlRequest
@@ -83,6 +83,15 @@ compileFunction(`${cleanNavSource}\nnavModule.pagesNavItems = pagesNavItems;`, [
   'navModule'
 ])(navModule);
 const { pagesNavItems } = navModule;
+
+test('layout publication link preserves the exact key and locale', () => {
+  const url = new URL(builderUrlForLayoutUsage('https://builder.example/', 'Site Layout', 'fr-CA'));
+  assert.equal(url.pathname, '/modules/pages');
+  assert.equal(url.searchParams.get('pages_layout_usage_key'), 'Site Layout');
+  assert.equal(url.searchParams.get('pages_layout_usage_locale'), 'fr-CA');
+  assert.equal(url.searchParams.get('page_id'), null);
+  assert.equal(url.hash, '#layout-published-usage');
+});
 
 test('starter link opens the observed revision without selecting a Page', () => {
   const url = new URL(builderUrlForStarter('http://localhost:5150/', 'my&starter', 'observed'));

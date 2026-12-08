@@ -52,7 +52,7 @@ const UNPUBLISH_PAGE_MUTATION: &str = "mutation UnpublishPage($id: UUID!) { unpu
 const DELETE_PAGE_MUTATION: &str = "mutation DeletePage($id: UUID!) { deletePage(id: $id) }";
 const PAGE_TEMPLATE_KEYS_QUERY: &str =
     "query PageTemplateKeys($locale: String!) { pageTemplateKeys(locale: $locale) }";
-const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUsage($key: String!, $locale: String!, $after: UUID) { pageTemplatePublishedUsage(key: $key, locale: $locale, after: $after) { locale items { id title } nextAfter } }";
+const PAGE_TEMPLATE_PUBLISHED_USAGE_QUERY: &str = "query PageTemplatePublishedUsage($key: String!, $locale: String!, $after: UUID) { pageTemplatePublishedUsage(key: $key, locale: $locale, after: $after) { locale items { id title compositionState } nextAfter } }";
 const PAGE_TEMPLATES_QUERY: &str = "query PageTemplates($locale: String!) { pageTemplates(locale: $locale) { key locale headerSymbolIds footerSymbolIds revision } }";
 #[cfg(feature = "ssr")]
 const PREVIEW_ASSIGNED_PAGE_LAYOUT_QUERY: &str = "query PreviewAssignedPageLayout($id: UUID!, $locale: String!, $document: String!) { previewAssignedPageLayout(id: $id, locale: $locale, document: $document) }";

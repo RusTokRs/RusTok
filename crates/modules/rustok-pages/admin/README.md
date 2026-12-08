@@ -263,6 +263,13 @@ the pages listed in the published-usage report. When the saved revision has
 changed or the outcome is uncertain, the catalog reloads without retrying
 the deletion or clearing the current editor draft.
 
+**Find published pages** shows whether the retained published composition
+matches the same body with today's assigned layout and shared sections.
+Rows can match, require review and republication, be blocked by the current
+catalog, or lack verifiable source evidence. No draft is read and no page
+is automatically published. Next Admin opens the same report from a
+published row's layout, using its displayed translation locale.
+
 **Find pages blocking deletion** opens a read-only list in a separate tab
 from either layout editor. Unlike **Find published pages**, it includes
 current assignments to the exact key in every locale, including drafts and

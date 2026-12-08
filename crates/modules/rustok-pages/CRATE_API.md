@@ -81,6 +81,18 @@ serialized. This is not a revision pin: a changed or recreated layout under the 
 key may be selected. Concurrency and database behavior need integration verification. Reviewed publish resolves
 non-default keys for every published body locale and fails when a definition is missing.
 
+`pageTemplatePublishedUsage(key, locale, after)` reports live translations
+assigned to the exact layout, with UUID cursor pagination. Managers can
+inspect `compositionState` without writing anything. It compares the
+retained published source with the same released body composed using the
+current layout and exact-locale shared sections. Unpublished drafts are
+not read. `DIFFERENT` calls for review and republication, `CURRENT` means
+the compositions match, and `BLOCKED` means the current composition cannot
+pass the source-policy checks. Unavailable or incompatible publication
+proof, or a released body that no longer matches the recorded revision,
+reports `UNVERIFIED`. This does not claim that runtime output, draft edits or
+storefront caches are up to date.
+
 ## Starter catalog contract
 
 `PageStarterService` and the `pageStarters`, `pageStarter`, `savePageStarter`,

@@ -25,6 +25,11 @@ use uuid::Uuid;
 use crate::entities::{page, page_published_landing_artifact, page_template, page_translation};
 use crate::error::{PagesError, PagesResult};
 
+use super::page::{
+    begin_page_read_snapshot,
+    layout_freshness::{PublishedCompositionState, load_layout_freshness},
+};
+
 pub const MAX_TEMPLATE_SECTIONS: usize = 16;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -56,8 +61,14 @@ impl TryFrom<page_template::Model> for PageTemplateRecord {
 
 pub(crate) struct PageTemplateUsagePage {
     pub(crate) locale: String,
-    pub(crate) items: Vec<(Uuid, String)>,
+    pub(crate) items: Vec<PublishedLayoutUsage>,
     pub(crate) next_after: Option<Uuid>,
+}
+
+pub(crate) struct PublishedLayoutUsage {
+    pub(crate) id: Uuid,
+    pub(crate) title: String,
+    pub(crate) composition_state: PublishedCompositionState,
 }
 
 #[derive(Debug, sea_orm::FromQueryResult)]
@@ -113,7 +124,7 @@ impl PageTemplateService {
     }
 
     /// Bounded report of live translations with this currently assigned key.
-    /// This is a review list, not a claim that the artifact is stale.
+    /// Compares the released body against current layout and section definitions.
     pub(crate) async fn published_usage(
         &self,
         tenant_id: Uuid,
@@ -125,7 +136,14 @@ impl PageTemplateService {
         require_all(security, Action::Manage)?;
         let key = normalize_key(key)?;
         let locale = normalize_locale(locale)?;
-        let pages = pages_assigned_layout(tenant_id, &key)
+        let assigned = if key == "default" {
+            page::Entity::find()
+                .filter(page::Column::TenantId.eq(tenant_id))
+                .filter(page::Column::Template.is_in(["default", ""]))
+        } else {
+            pages_assigned_layout(tenant_id, &key)
+        };
+        let pages = assigned
             .select_only()
             .column(page::Column::Id)
             .filter(page::Column::Status.eq(super::page::status_to_storage(
@@ -151,11 +169,12 @@ impl PageTemplateService {
         if let Some(after) = after {
             translations = translations.filter(page_translation::Column::PageId.gt(after));
         }
+        let snapshot = begin_page_read_snapshot(&self.db).await?;
         let mut items = translations
             .order_by_asc(page_translation::Column::PageId)
             .limit(LAYOUT_USAGE_PAGE_SIZE as u64 + 1)
             .into_tuple::<(Uuid, String)>()
-            .all(&self.db)
+            .all(&snapshot)
             .await?;
         let has_next = items.len() > LAYOUT_USAGE_PAGE_SIZE;
         items.truncate(LAYOUT_USAGE_PAGE_SIZE);
@@ -164,6 +183,33 @@ impl PageTemplateService {
         } else {
             None
         };
+        let batch = if items.is_empty() {
+            None
+        } else {
+            Some(
+                load_layout_freshness(
+                    &snapshot,
+                    tenant_id,
+                    &locale,
+                    &key,
+                    items.iter().map(|(id, _)| *id).collect(),
+                )
+                .await?,
+            )
+        };
+        snapshot.commit().await?;
+        let states = batch.map(|batch| batch.compare()).unwrap_or_default();
+        let items = items
+            .into_iter()
+            .map(|(id, title)| PublishedLayoutUsage {
+                id,
+                title,
+                composition_state: states
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(PublishedCompositionState::Unverified),
+            })
+            .collect();
         Ok(PageTemplateUsagePage {
             locale,
             items,

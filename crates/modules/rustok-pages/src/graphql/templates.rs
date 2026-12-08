@@ -1,6 +1,6 @@
 //! Authenticated authoring surface for Pages-owned layout definitions.
 //! Exact-locale definitions participate in preview and reviewed publication.
-use async_graphql::{Context, Object, Result, SimpleObject};
+use async_graphql::{Context, Enum, Object, Result, SimpleObject};
 use rustok_api::{
     AuthContext, Permission, TenantContext, graphql::require_module_enabled,
     has_any_effective_permission,
@@ -31,10 +31,34 @@ impl From<PageTemplateRecord> for GqlPageTemplate {
     }
 }
 
+/// Result of comparing immutable live source and today's layout/section composition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Enum)]
+pub enum GqlPublishedCompositionState {
+    Current,
+    Different,
+    Blocked,
+    Unverified,
+}
+
+impl From<crate::services::page::layout_freshness::PublishedCompositionState>
+    for GqlPublishedCompositionState
+{
+    fn from(state: crate::services::page::layout_freshness::PublishedCompositionState) -> Self {
+        use crate::services::page::layout_freshness::PublishedCompositionState;
+        match state {
+            PublishedCompositionState::Current => Self::Current,
+            PublishedCompositionState::Different => Self::Different,
+            PublishedCompositionState::Blocked => Self::Blocked,
+            PublishedCompositionState::Unverified => Self::Unverified,
+        }
+    }
+}
+
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlPageTemplateUsageEntry {
     pub id: Uuid,
     pub title: String,
+    pub composition_state: GqlPublishedCompositionState,
 }
 
 #[derive(Clone, Debug, SimpleObject)]
@@ -180,7 +204,11 @@ impl PageTemplateQuery {
             items: page
                 .items
                 .into_iter()
-                .map(|(id, title)| GqlPageTemplateUsageEntry { id, title })
+                .map(|row| GqlPageTemplateUsageEntry {
+                    id: row.id,
+                    title: row.title,
+                    composition_state: row.composition_state.into(),
+                })
                 .collect(),
             next_after: page.next_after,
         })

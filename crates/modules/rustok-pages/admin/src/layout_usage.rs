@@ -7,7 +7,7 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core::{self, LAYOUT_USAGE_AFTER, LAYOUT_USAGE_KEY, LAYOUT_USAGE_LOCALE};
-use crate::{i18n::t, transport};
+use crate::{i18n::t, model::PublishedCompositionState, transport};
 
 #[component]
 pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
@@ -38,41 +38,49 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
     let failed = message("pages.layoutUsage.failed", "Could not check layout usage");
     let help = message(
         "pages.layoutUsage.help",
-        "Review these pages after a layout change. This report does not publish or check whether a page is already up to date.",
+        "Compares the released page body with today’s layout and shared sections. Unsaved drafts and unrelated catalog changes are not counted. Nothing is published automatically.",
+    );
+    let current = message("pages.layoutUsage.current", "Composition matches");
+    let different = message("pages.layoutUsage.different", "Review and republish");
+    let blocked = message(
+        "pages.layoutUsage.blocked",
+        "Current layout or sections cannot be published",
+    );
+    let unverified = message(
+        "pages.layoutUsage.unverified",
+        "Composition could not be verified",
     );
     let next = message("pages.layoutUsage.next", "Next results");
     let first = message("pages.layoutUsage.first", "Back to first results");
 
-    let fallback_locale = default_locale.clone();
+    let fallback_locale = StoredValue::new(default_locale.clone());
+    let report_scope = move || {
+        if !allowed() {
+            return None;
+        }
+        let actor = user.get()?.id;
+        Some((
+            actor,
+            tenant.get(),
+            layout_key.get()?,
+            locale.get().unwrap_or_else(|| fallback_locale.get_value()),
+            after.get(),
+        ))
+    };
     let report = Resource::new(
-        move || {
-            if !allowed() {
-                return None;
-            }
-            layout_key.get().map(|key| {
-                (
-                    token.get(),
-                    tenant.get(),
-                    key,
-                    locale.get().unwrap_or_else(|| fallback_locale.clone()),
-                    after.get(),
-                )
-            })
-        },
-        |request| async move {
-            let Some((token, tenant, key, locale, after)) = request else {
-                return Ok(None);
-            };
-            transport::fetch_page_template_published_usage(
+        move || (token.get(), report_scope()),
+        |(token, scope)| async move {
+            let (_, tenant, key, locale, after) = scope.as_ref()?;
+            let result = transport::fetch_page_template_published_usage(
                 token,
-                tenant,
+                tenant.clone(),
                 key.clone(),
-                locale,
-                after,
+                locale.clone(),
+                after.clone(),
             )
             .await
-            .map(|report| Some((key, report)))
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
+            Some((scope?, result))
         },
     );
     let default_locale = StoredValue::new(default_locale);
@@ -80,7 +88,7 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
 
     view! {
         <Show when=allowed>
-            <details class="space-y-3 rounded-xl border border-border bg-card p-4" open=move || layout_key.get().is_some()>
+            <details id="layout-published-usage" class="space-y-3 rounded-xl border border-border bg-card p-4" open=move || layout_key.get().is_some()>
                 <summary class="cursor-pointer font-semibold">{title.get_value()}</summary>
                 <form method="get" class="flex flex-wrap items-end gap-3">
                     <label class="flex flex-col gap-1">
@@ -97,9 +105,10 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
                     move || view! { <p role="status">{loading.get_value()}</p> }
                 }>
                     {{
-                        move || report.get().map(|result| match result {
+                        move || report.get().flatten().filter(|(loaded, _)| Some(loaded) == report_scope().as_ref()).map(|(scope, result)| match result {
                             Err(error) => view! { <p role="alert">{format!("{}: {error}", failed.get_value())}</p> }.into_any(),
-                            Ok(Some((key, page))) => {
+                            Ok(page) => {
+                                let key = scope.2;
                                 let first_href = after.get().map(|_| core::layout_usage_href(&key, &page.locale, None));
                                 let next_href = page.next_after.as_deref()
                                     .map(|after| core::layout_usage_href(&key, &page.locale, Some(after)));
@@ -108,7 +117,18 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
                                 } else {
                                     let rows = page.items.into_iter().map(|entry| {
                                         let href = format!("{}{}", workspace_path.get_value(), core::page_document_href(&entry.id, &page.locale));
-                                        view! { <li><a class="text-primary underline" href=href rel="external">{entry.title}</a></li> }
+                                        let (class, label) = match entry.composition_state {
+                                            PublishedCompositionState::Current => ("text-muted-foreground", current.get_value()),
+                                            PublishedCompositionState::Different => ("font-semibold", different.get_value()),
+                                            PublishedCompositionState::Blocked => ("text-destructive", blocked.get_value()),
+                                            PublishedCompositionState::Unverified => ("text-muted-foreground", unverified.get_value()),
+                                        };
+                                        view! {
+                                            <li>
+                                                <a class="text-primary underline" href=href rel="external">{entry.title}</a>
+                                                <span class=format!("ml-2 text-sm {class}")>{label}</span>
+                                            </li>
+                                        }
                                     }).collect_view();
                                     view! {
                                         <p>{help.get_value()}</p>
@@ -120,7 +140,6 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
                                     }.into_any()
                                 }
                             }
-                            Ok(None) => ().into_any(),
                         })
                     }}
                 </Suspense>

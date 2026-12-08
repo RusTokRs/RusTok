@@ -9,6 +9,7 @@ mod inline_edit;
 mod inline_edit_feature;
 mod inline_edit_runtime;
 mod layout;
+pub(crate) mod layout_freshness;
 mod lifecycle;
 pub(crate) use layout::compose_layout_document;
 mod metadata;

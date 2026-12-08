@@ -1524,6 +1524,7 @@ pages-layout-loading = Loading layouts...
 pages-layout-unavailable = Layout catalog unavailable
 pages-layout-selectionError = Choose a layout available for this locale. Reload the catalog if needed.
 pages-layout-reload = Reload layouts
+pages-layout-publicationUsage = Check published layout
 pages-layout-suggestionAvailable = Available to you for this locale
 pages-layout-suggestionMissing = Not available to you for this locale
 pages-layout-useSuggestion = Use suggested layout

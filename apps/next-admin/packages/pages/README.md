@@ -23,6 +23,11 @@ layout selection (PostgreSQL/SQLite; non-default selection fails closed on MySQL
 It validates existence, not a layout revision. This integration has not yet
 been verified against a running server or in a browser.
 
+Managers can open **Check published layout** from a published row to view the
+canonical Pages report in the configured Rust admin. The report compares the
+live composition to the same released body and today's layout and shared
+sections in the displayed locale; the link neither saves nor republishes.
+
 The create-page flow can include an initial document through `createPage`.
 It sends a stable idempotency key; Next Admin persists the pending key in
 tab-scoped `sessionStorage` when available (with an in-memory fallback)

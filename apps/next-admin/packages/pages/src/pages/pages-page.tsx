@@ -12,6 +12,7 @@ import {
   listPageStarters,
   storefrontUrlForPage
 } from '../api/pages';
+import { builderUrlForLayoutUsage } from '../api/urls';
 import { PageActions } from '../components/page-actions';
 import { StarterCatalogManager } from '../components/starter-catalog-manager';
 
@@ -139,7 +140,14 @@ export default function PagesPage({
                     {page.status}
                   </span>
                 </td>
-                <td>{page.template}</td>
+                <td>
+                  {page.template}
+                  {canManageStarters && builderBaseUrl && page.status === 'published' && page.effectiveLocale ? (
+                    <div><a className='underline' href={builderUrlForLayoutUsage(builderBaseUrl, page.template || 'default', page.effectiveLocale)} target='_blank' rel='noopener noreferrer'>
+                      {t('layout.publicationUsage')}
+                    </a></div>
+                  ) : null}
+                </td>
                 <td>{page.updatedAt}</td>
                 <td>
                   {builderBaseUrl ? (

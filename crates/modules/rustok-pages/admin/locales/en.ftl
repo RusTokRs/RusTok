@@ -185,7 +185,11 @@ pages-layoutUsage-view = Find published pages
 pages-layoutUsage-loading = Checking layout usage…
 pages-layoutUsage-empty = No published pages use this layout in this locale.
 pages-layoutUsage-failed = Could not check layout usage
-pages-layoutUsage-help = Review these pages after a layout change. This report does not publish or check whether a page is already up to date.
+pages-layoutUsage-help = Compares the released page body with today’s layout and shared sections. Unsaved drafts and unrelated catalog changes are not counted. Nothing is published automatically.
+pages-layoutUsage-current = Composition matches
+pages-layoutUsage-different = Review and republish
+pages-layoutUsage-blocked = Current layout or sections cannot be published
+pages-layoutUsage-unverified = Composition could not be verified
 pages-layoutUsage-next = Next results
 pages-layoutUsage-first = Back to first results
 
