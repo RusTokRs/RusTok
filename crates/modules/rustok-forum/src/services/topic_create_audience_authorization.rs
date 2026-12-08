@@ -64,6 +64,7 @@ impl ForumTopicCreateAudienceAuthorizationService {
         context: Option<PortContext>,
     ) -> ForumResult<ForumTopicCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumTopics, Action::Create)?;
+        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
         let policy = load_category_topic_create_audience_policy(
             self.taxonomy_port.as_ref(),
             &self.db,
@@ -84,6 +85,7 @@ impl ForumTopicCreateAudienceAuthorizationService {
         context: Option<PortContext>,
     ) -> ForumResult<ForumTopicCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumTopics, Action::Create)?;
+        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
         let policy = load_category_topic_create_audience_policy(
             self.taxonomy_port.as_ref(),
             txn,

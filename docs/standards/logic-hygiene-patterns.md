@@ -20,6 +20,22 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-FORUM-CREATE-CONTEXT-BINDING — Authenticate supplied context independently of fact selection
+
+- **Category / dimensions:** authorization; preconditions and branch completeness.
+- **Failure:** topic and reply create validated the transport tenant and actor only
+  while resolving external owner facts. An empty audience, matching role or explicit
+  allow could skip that validation entirely.
+- **Canonical correction:** bind every supplied transport context to the requested
+  tenant and the authenticated user before policy or provider preparation, and
+  repeat the invariant at preview/transactional owner admission. A contextless
+  internal command remains distinct from a malformed supplied context.
+  `validate_create_transport_context(tenant_id, &security, context.as_ref())?;`
+- **Detection:** `rg -n 'validate_create_transport_context|owner_facts_still_required' crates/modules/rustok-forum/src`.
+- **Evidence:** [shared validator](../../crates/modules/rustok-forum/src/audience.rs),
+  [owner admission regression](../../crates/modules/rustok-forum/src/services/create_audience_authorization_tests.rs).
+  Source regression authored, not executed.
+
 ### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
 
 - **Failure:** selected-topic and bulk storefront read-state paths evaluated the

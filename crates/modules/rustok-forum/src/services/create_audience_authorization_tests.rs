@@ -4,7 +4,7 @@ use crate::{
     ForumError, ForumReplyCreateAudienceAuthorizationService,
     ForumTopicCreateAudienceAuthorizationService,
 };
-use rustok_api::Permission;
+use rustok_api::{Permission, PortActor, PortContext};
 use rustok_core::SecurityContext;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseBackend, DatabaseConnection,
@@ -125,5 +125,55 @@ async fn transactional_require_enforces_topic_local_reply_denial_without_blockin
             .unwrap()
             .allowed
     );
+    txn.rollback().await.unwrap();
+}
+
+// Both preview and transactional admission must bind a supplied context even
+// with zero effective audience layers and without a facts provider.
+#[tokio::test]
+async fn create_admission_rejects_mismatched_context_before_policy_reads() {
+    let (db, port, topic) = fixture().await;
+    let user = Uuid::new_v4();
+    let principal = security(user);
+    let topics = ForumTopicCreateAudienceAuthorizationService::new(db.clone(), None)
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let replies = ForumReplyCreateAudienceAuthorizationService::new(db.clone(), None)
+        .with_taxonomy_port(Arc::new(port.clone()));
+    let context = |tenant: Uuid, actor: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "forum-create-context-regression",
+        )
+    };
+    for invalid in [
+        context(Uuid::new_v4(), user),
+        context(port.tenant, Uuid::new_v4()),
+    ] {
+        assert!(matches!(
+            topics.evaluate(port.tenant, port.category, &principal, Some(invalid.clone())).await,
+            Err(ForumError::Validation(_))
+        ));
+        assert!(matches!(
+            replies.evaluate(port.tenant, topic.id, &principal, Some(invalid.clone())).await,
+            Err(ForumError::Validation(_))
+        ));
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(
+            topics.require_in_tx(&txn, port.tenant, port.category, &principal, Some(invalid.clone())).await,
+            Err(ForumError::Validation(_))
+        ));
+        assert!(matches!(
+            replies.require_in_tx(&txn, port.tenant, &topic, &principal, Some(invalid)).await,
+            Err(ForumError::Validation(_))
+        ));
+        txn.rollback().await.unwrap();
+    }
+    assert!(port.calls.lock().unwrap().is_empty(), "invalid identity must not reach Taxonomy");
+    let txn = db.begin().await.unwrap();
+    let valid = context(port.tenant, user);
+    assert!(topics.require_in_tx(&txn, port.tenant, port.category, &principal, Some(valid.clone())).await.unwrap().allowed);
+    assert!(replies.require_in_tx(&txn, port.tenant, &topic, &principal, Some(valid)).await.unwrap().allowed);
     txn.rollback().await.unwrap();
 }

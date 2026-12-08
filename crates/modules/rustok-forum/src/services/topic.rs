@@ -1620,6 +1620,7 @@ impl TopicService {
     ) -> ForumResult<TopicResponse> {
         let (input, quote_inputs) = input.into_parts();
         enforce_scope(&security, Resource::ForumTopics, Action::Create)?;
+        crate::audience::validate_create_transport_context(tenant_id, &security, context.as_ref())?;
         validate_topic_title(&input.title)?;
         let content_limits = ForumContentLimits::resolve(&self.settings, tenant_id).await?;
         content_limits.validate_title(&input.title)?;

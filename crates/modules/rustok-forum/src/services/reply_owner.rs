@@ -1462,6 +1462,7 @@ impl ReplyService {
     ) -> ForumResult<ReplyResponse> {
         let (input, quote_inputs) = input.into_parts();
         enforce_scope(&security, Resource::ForumReplies, Action::Create)?;
+        crate::audience::validate_create_transport_context(tenant_id, &security, context.as_ref())?;
         let locale = normalize_locale(&input.locale)?;
         let document = crate::richtext::normalize_discussion(input.content)?;
         let content_limits = ForumContentLimits::resolve(&self.settings, tenant_id).await?;

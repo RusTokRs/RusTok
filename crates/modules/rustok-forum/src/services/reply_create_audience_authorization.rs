@@ -69,6 +69,7 @@ impl ForumReplyCreateAudienceAuthorizationService {
         context: Option<PortContext>,
     ) -> ForumResult<ForumReplyCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumReplies, Action::Create)?;
+        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
         let topic = forum_topic::Entity::find_by_id(topic_id)
             .filter(forum_topic::Column::TenantId.eq(tenant_id))
             .one(&self.db)
@@ -94,6 +95,7 @@ impl ForumReplyCreateAudienceAuthorizationService {
         context: Option<PortContext>,
     ) -> ForumResult<ForumReplyCreateAudienceAuthorization> {
         enforce_scope(security, Resource::ForumReplies, Action::Create)?;
+        crate::audience::validate_create_transport_context(tenant_id, security, context.as_ref())?;
         // INVARIANT: database query filtered by tenant_id precedes in-memory topic tenant verification.
         if topic.tenant_id != tenant_id {
             return Err(ForumError::TopicNotFound(topic.id));

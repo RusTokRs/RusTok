@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_core::{SecurityContext, UserRole};
+use rustok_core::{SecurityActorKind, SecurityContext, UserRole};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -414,6 +414,30 @@ fn validate_identity(id: Uuid, label: &str) -> ForumResult<()> {
         )));
     }
     Ok(())
+}
+
+/// Bind a supplied create-command context even when no owner facts are needed.
+/// Internal callers may omit the transport context; supplying one never grants
+/// authority to a different tenant or actor.
+pub(crate) fn validate_create_transport_context(
+    tenant_id: Uuid,
+    security: &SecurityContext,
+    context: Option<&PortContext>,
+) -> ForumResult<()> {
+    let Some(context) = context else {
+        return Ok(());
+    };
+    validate_identity(tenant_id, "tenant")?;
+    if security.actor_kind != SecurityActorKind::User {
+        return Err(ForumError::Validation(
+            "Forum create transport requires a user security actor".to_string(),
+        ));
+    }
+    let user_id = security.user_id.ok_or_else(|| {
+        ForumError::Validation("Forum create transport requires a user identity".to_string())
+    })?;
+    validate_identity(user_id, "user")?;
+    validate_port_context(context, tenant_id, user_id)
 }
 
 fn validate_port_context(context: &PortContext, tenant_id: Uuid, user_id: Uuid) -> ForumResult<()> {
