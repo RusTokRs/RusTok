@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use unicode_normalization::char::is_combining_mark;
+
 use rustok_translation_targets::{
     FieldKey, TranslationPatchIssue, TranslationPatchIssueSeverity, TranslationPatchRequest,
     TranslationPatchValidation, TranslationResourceLifecycle, TranslationResourceSnapshot,
@@ -10,6 +12,7 @@ use crate::{
     TranslationError, TranslationResult,
     glossary::{
         GlossaryConcept, GlossaryMatchKind, GlossaryRecord, GlossaryTermPolicy, GlossaryVariant,
+        canonical_term,
     },
 };
 
@@ -22,6 +25,19 @@ pub fn evaluate_patch_qa(
     owner_validation
         .validate()
         .map_err(|error| TranslationError::InvalidProviderValidation(error.to_string()))?;
+
+    patch
+        .validate()
+        .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
+    if patch.identity != snapshot.summary.identity
+        || patch.source_locale != snapshot.source_locale
+        || patch.target_locale != snapshot.target_locale
+        || patch.expected_resource_revision != snapshot.summary.resource_revision
+        || patch.expected_source_revision != snapshot.source_revision
+        || patch.expected_target_revision != snapshot.target_revision
+    {
+        return Err(TranslationError::WorkflowRevisionConflict);
+    }
 
     let mut issues = Vec::new();
     if snapshot.summary.lifecycle != TranslationResourceLifecycle::Active {
@@ -66,6 +82,13 @@ pub fn evaluate_patch_qa(
             continue;
         };
 
+        if field_patch.expected_source_hash != field.source_hash {
+            issues.push(error_issue(
+                Some(field_patch.key.clone()),
+                "translation.qa.source_hash_mismatch",
+                "the proposal field does not match the owner source snapshot",
+            ));
+        }
         if field.descriptor.strategy == TranslationStrategy::Excluded {
             issues.push(error_issue(
                 Some(field_patch.key.clone()),
@@ -313,29 +336,31 @@ fn term_matches(
     match_kind: GlossaryMatchKind,
     case_sensitive: bool,
 ) -> bool {
-    let (value, term) = if case_sensitive {
-        (value.to_string(), term.to_string())
-    } else {
-        (value.to_lowercase(), term.to_lowercase())
-    };
+    let value = canonical_term(value, case_sensitive);
+    let term = canonical_term(term, case_sensitive);
+    if term.is_empty() {
+        return false;
+    }
     match match_kind {
         GlossaryMatchKind::Exact => value == term,
         GlossaryMatchKind::Substring => value.contains(&term),
-        GlossaryMatchKind::WholeWord => value.match_indices(&term).any(|(start, matched)| {
-            let end = start + matched.len();
-            let starts_at_boundary = start == 0
-                || value[..start]
-                    .chars()
-                    .next_back()
-                    .is_none_or(|character| !character.is_alphanumeric());
-            let ends_at_boundary = end == value.len()
-                || value[end..]
-                    .chars()
-                    .next()
-                    .is_none_or(|character| !character.is_alphanumeric());
-            starts_at_boundary && ends_at_boundary
+        GlossaryMatchKind::WholeWord => value.char_indices().any(|(start, _)| {
+            if start != 0
+                && value[..start].chars().next_back().is_some_and(is_word_character)
+            {
+                return false;
+            }
+            if !value[start..].starts_with(&term) {
+                return false;
+            }
+            let end = start + term.len();
+            value[end..].chars().next().is_none_or(|character| !is_word_character(character))
         }),
     }
+}
+
+fn is_word_character(character: char) -> bool {
+    character.is_alphanumeric() || is_combining_mark(character) || character == '_'
 }
 
 fn severity_order(severity: TranslationPatchIssueSeverity) -> u8 {
@@ -376,11 +401,39 @@ mod tests {
     };
     use uuid::Uuid;
 
-    use super::evaluate_patch_qa;
+    use super::{evaluate_patch_qa, term_matches};
     use crate::glossary::{
         GlossaryConcept, GlossaryMatchKind, GlossaryRecord, GlossaryScope, GlossaryTermPolicy,
         GlossaryVariant,
     };
+
+    #[test]
+    fn glossary_matching_respects_canonical_equivalence_and_combining_boundaries() {
+        assert!(term_matches("Cafe\u{301}", "Café", GlossaryMatchKind::Exact, true));
+        assert!(term_matches("Un CAFE\u{301} noir", "café", GlossaryMatchKind::WholeWord, false));
+        assert!(!term_matches("a\u{0338}", "a", GlossaryMatchKind::WholeWord, true));
+        assert!(!term_matches("hero_name", "hero", GlossaryMatchKind::WholeWord, false));
+        assert!(term_matches("x-a-a-a", "a-a", GlossaryMatchKind::WholeWord, true));
+        assert!(!term_matches("Cafe\u{301}", "CAFÉ", GlossaryMatchKind::Exact, true));
+        assert!(!term_matches("text", "", GlossaryMatchKind::Substring, false));
+    }
+
+    #[test]
+    fn qa_rejects_mismatched_snapshot_binding_and_source_hash() {
+        let snapshot = single_field_snapshot("Hello");
+        let mut request = patch(vec![field_patch("title", "Hallo")]);
+        request.expected_source_revision = OpaqueRevision::new("other-source").unwrap();
+        assert!(matches!(
+            evaluate_patch_qa(&snapshot, &request, accepted_owner_validation(), None),
+            Err(crate::TranslationError::WorkflowRevisionConflict)
+        ));
+        request.expected_source_revision = snapshot.source_revision.clone();
+        request.fields[0].expected_source_hash = "sha256:wrong".to_string();
+        let validation =
+            evaluate_patch_qa(&snapshot, &request, accepted_owner_validation(), None).unwrap();
+        assert!(!validation.accepted);
+        assert!(validation.issues.iter().any(|issue| issue.code == "translation.qa.source_hash_mismatch"));
+    }
 
     #[test]
     fn deterministic_qa_blocks_required_length_token_whitespace_and_excluded_failures() {

@@ -688,7 +688,7 @@ impl TranslationWorkflowService {
             return Err(TranslationError::WorkflowRevisionConflict);
         }
         let snapshot = load_item_snapshot(&self.database, &item).await?;
-        let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
+        let values = validated_proposal_fields(&proposal)?;
         let patch = patch_from_persisted(
             &snapshot,
             values,
@@ -818,7 +818,7 @@ impl TranslationWorkflowService {
 
         let approval_receipt_id = format!("translation-approval:{}", generate_id());
         let snapshot = load_item_snapshot(&self.database, &item).await?;
-        let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
+        let values = validated_proposal_fields(&proposal)?;
         let patch = patch_from_persisted(&snapshot, values, proposal.id, &approval_receipt_id)?;
         let provider = proposal_provider(&self.providers, &patch.identity)?;
         let owner_validation = provider
@@ -1397,7 +1397,7 @@ impl TranslationWorkflowService {
             .as_deref()
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         let snapshot = load_item_snapshot(&self.database, &item).await?;
-        let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
+        let values = validated_proposal_fields(&proposal)?;
         let patch = patch_from_persisted(&snapshot, values, proposal.id, approval_receipt_id)?;
         apply_provider(&self.providers, &patch.identity)?;
 
@@ -2836,12 +2836,29 @@ fn build_patch(
     patch_from_persisted(snapshot, fields, proposal_id, approval_receipt_id)
 }
 
+fn validated_proposal_fields(
+    proposal: &proposal::Model,
+) -> TranslationResult<Vec<TranslationFieldPatch>> {
+    let values: Vec<TranslationFieldPatch> = serde_json::from_value(proposal.values.clone())?;
+    if hash_manifest(&values)? != proposal.values_digest {
+        return Err(TranslationError::WorkflowRevisionConflict);
+    }
+    Ok(values)
+}
+
 fn patch_from_persisted(
     snapshot: &TranslationResourceSnapshot,
     fields: Vec<TranslationFieldPatch>,
     proposal_id: Uuid,
     approval_receipt_id: &str,
 ) -> TranslationResult<TranslationPatchRequest> {
+    for field in &fields {
+        let source = snapshot.fields.iter().find(|source| source.descriptor.key == field.key)
+            .ok_or(TranslationError::WorkflowRevisionConflict)?;
+        if source.source_hash != field.expected_source_hash {
+            return Err(TranslationError::WorkflowRevisionConflict);
+        }
+    }
     let request = TranslationPatchRequest {
         identity: snapshot.summary.identity.clone(),
         source_locale: snapshot.source_locale.clone(),

@@ -230,6 +230,37 @@ async fn term_replacement_preserves_revision_snapshots() {
 }
 
 #[tokio::test]
+async fn glossary_rejects_canonically_equivalent_conflicting_terms() {
+    let tenant_id = Uuid::new_v4();
+    let fixture = fixture(&[tenant_id]).await;
+    let created = create_glossary(&fixture.glossary, tenant_id, "unicode-conflicts").await;
+    for (key, concepts) in [
+        ("canonical-source", vec![
+            concept("first", "Café", vec![variant("Kaffee", GlossaryTermPolicy::Preferred)]),
+            concept("second", "CAFE\u{301}", vec![variant("Cafe", GlossaryTermPolicy::Preferred)]),
+        ]),
+        ("canonical-target", vec![
+            concept("coffee", "coffee", vec![
+                variant("Café", GlossaryTermPolicy::Preferred),
+                variant("Cafe\u{301}", GlossaryTermPolicy::Forbidden),
+            ]),
+        ]),
+    ] {
+        assert!(matches!(
+            fixture.glossary.replace_terms(
+                write_context(tenant_id, key),
+                ReplaceGlossaryTermsInput {
+                    glossary_id: created.id,
+                    expected_revision: 1,
+                    concepts,
+                },
+            ).await.unwrap_err(),
+            TranslationError::GlossaryTermConflict(_)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn glossary_rejects_term_conflicts_stale_writes_and_invalid_lifecycle_changes() {
     let tenant_id = Uuid::new_v4();
     let fixture = fixture(&[tenant_id]).await;

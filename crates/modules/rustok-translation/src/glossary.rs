@@ -17,6 +17,7 @@ use sea_orm::{
     sea_query::{Expr, OnConflict, SimpleExpr},
 };
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use crate::{
@@ -787,6 +788,16 @@ fn validate_scope(scope: &GlossaryScope) -> TranslationResult<()> {
     Ok(())
 }
 
+/// Canonical matching form shared by glossary admission and QA. Preserve
+/// compatibility distinctions and the stored/displayed spelling of terms.
+pub(crate) fn canonical_term(value: &str, case_sensitive: bool) -> String {
+    if case_sensitive {
+        value.nfc().collect()
+    } else {
+        value.nfc().collect::<String>().to_lowercase().nfc().collect()
+    }
+}
+
 fn normalize_concepts(concepts: &mut [GlossaryConcept]) -> TranslationResult<()> {
     if concepts.len() > MAX_CONCEPTS {
         return Err(TranslationError::GlossaryTermConflict(format!(
@@ -806,7 +817,7 @@ fn normalize_concepts(concepts: &mut [GlossaryConcept]) -> TranslationResult<()>
         }
         concept.source_term =
             bounded_text(&concept.source_term, "source_term", MAX_TERM_BYTES, false)?;
-        let canonical_source = concept.source_term.to_lowercase();
+        let canonical_source = canonical_term(&concept.source_term, false);
         if !source_terms.insert(canonical_source) {
             return Err(TranslationError::GlossaryTermConflict(format!(
                 "source term `{}` belongs to more than one concept",
@@ -832,7 +843,7 @@ fn normalize_concepts(concepts: &mut [GlossaryConcept]) -> TranslationResult<()>
         let mut do_not_translate_count = 0usize;
         for variant in &mut concept.variants {
             variant.value = bounded_text(&variant.value, "target_term", MAX_TERM_BYTES, false)?;
-            if !target_terms.insert(variant.value.to_lowercase()) {
+            if !target_terms.insert(canonical_term(&variant.value, false)) {
                 return Err(TranslationError::GlossaryTermConflict(format!(
                     "concept `{}` contains a duplicate target term",
                     concept.concept_key
@@ -849,7 +860,9 @@ fn normalize_concepts(concepts: &mut [GlossaryConcept]) -> TranslationResult<()>
             )));
         }
         if do_not_translate_count > 0
-            && (concept.variants.len() != 1 || concept.variants[0].value != concept.source_term)
+            && (concept.variants.len() != 1
+                || canonical_term(&concept.variants[0].value, true)
+                    != canonical_term(&concept.source_term, true))
         {
             return Err(TranslationError::GlossaryTermConflict(format!(
                 "do-not-translate concept `{}` must contain only its exact source value",

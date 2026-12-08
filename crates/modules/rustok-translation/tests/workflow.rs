@@ -2058,6 +2058,38 @@ async fn jobs_reject_tenant_disabled_locales() {
 }
 
 #[tokio::test]
+async fn apply_refuses_corrupted_proposal_evidence_before_owner_call() {
+    let (database, service, tenant_id, state) = fixture_with_apply_state().await;
+    let (item_id, proposal_id) = create_approved_item(&service, tenant_id, "corrupt-proposal").await;
+    let original = proposal::Entity::find_by_id(proposal_id)
+        .one(&database).await.unwrap().unwrap();
+    let mut fields: Vec<rustok_translation_targets::TranslationFieldPatch> =
+        serde_json::from_value(original.values.clone()).unwrap();
+    fields[0].expected_source_hash = "sha256:wrong".to_string();
+    let altered_digest = hash_manifest(&fields).unwrap();
+    for digest in [original.values_digest, altered_digest] {
+        proposal::Entity::update_many()
+            .col_expr(proposal::Column::Values, Expr::value(serde_json::to_value(&fields).unwrap()))
+            .col_expr(proposal::Column::ValuesDigest, Expr::value(digest))
+            .filter(proposal::Column::Id.eq(proposal_id))
+            .exec(&database).await.unwrap();
+        assert!(matches!(
+            service.apply_proposal(
+                write_context(tenant_id, "apply-corrupt-proposal"),
+                ApplyProposalInput { item_id, proposal_id },
+            ).await.unwrap_err(),
+            TranslationError::WorkflowRevisionConflict
+        ));
+    }
+    assert_eq!(state.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(apply_operation::Entity::find().count(&database).await.unwrap(), 0);
+    assert_eq!(
+        job_item::Entity::find_by_id(item_id).one(&database).await.unwrap().unwrap().status,
+        "approved"
+    );
+}
+
+#[tokio::test]
 async fn deterministic_qa_is_persisted_on_save_and_blocks_review_submission() {
     let (database, service, tenant_id) = fixture().await;
     let job = service

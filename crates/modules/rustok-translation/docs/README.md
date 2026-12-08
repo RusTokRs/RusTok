@@ -128,8 +128,13 @@ The implemented persistence foundation owns:
   empty required values, maximum character counts, excluded fields,
   protected-token multiplicity, owner-declared whitespace shape, forbidden
   glossary terms, missing preferred terms, and changed do-not-translate terms.
-  Allowed non-preferred terms produce warnings. Every pass reads the immutable
-  historical glossary revision captured by the job;
+  Allowed non-preferred terms produce warnings. Glossary admission and matching
+  share NFC canonical equivalence and Unicode lowercase comparison; whole-word
+  matching treats combining marks and underscores as word constituents. Original
+  term spelling remains unchanged. QA binds the patch identity, locales, revisions,
+  and field source hashes to the snapshot. Submit, approve, and apply reject a
+  mismatched persisted proposal digest or source hash before an owner call.
+  Every pass reads the immutable historical glossary revision captured by the job;
 - durable owner-apply intents that preserve the exact approved patch before the
   external call, reconcile retryable unknown outcomes under the same actor and
   idempotency key, and transition to `applied` only with a validated stable
