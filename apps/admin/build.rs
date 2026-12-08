@@ -193,7 +193,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
-    let manifest_path = workspace_root().join("modules.toml");
+    println!("cargo::rerun-if-env-changed=RUSTOK_MODULES_MANIFEST");
+    let root = workspace_root();
+    let manifest_path = match std::env::var_os("RUSTOK_MODULES_MANIFEST") {
+        Some(path) => root.join(path),
+        None => root.join("modules.toml"),
+    };
     println!("cargo::rerun-if-changed={}", manifest_path.display());
 
     let modules: ModulesManifest = toml::from_str(&fs::read_to_string(&manifest_path)?)?;

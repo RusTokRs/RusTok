@@ -18,6 +18,13 @@
 - module wiring generated through `build.rs`
 - generic module route `/modules/:module_slug`
 
+## Build composition
+
+The module registry generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
+when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
+no longer contribute to the generated registry for that build. This does not
+change which crates Cargo compiles; that still follows the Cargo feature graph.
+
 ## Interactions
 
 - Uses `apps/server` through GraphQL and Leptos `#[server]` transport paths.

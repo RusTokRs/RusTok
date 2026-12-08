@@ -25,6 +25,12 @@
 - Consumes tenant-aware SEO runtime from `rustok-seo` through the shared Rust renderer `rustok-seo-render`.
 - Stays in architectural parity with `apps/next-frontend` while remaining the Rust-first storefront host.
 
+## Build composition
+
+The SSR module UI generator reads the build job’s `RUSTOK_MODULES_MANIFEST`
+when supplied, or workspace `modules.toml` for ordinary builds. The snapshot
+selects generated UI registrations, not the Cargo dependency graph.
+
 ## Standalone CSR tenant
 
 Set `RUSTOK_TENANT_SLUG` (or `NEXT_PUBLIC_TENANT_SLUG` /
