@@ -111,6 +111,16 @@ install capture before body writes, include the journal composite uniqueness
 constraint, and no longer expect legacy backfill. Added SQLite removed-locale
 and PostgreSQL owner-lock regressions; neither was executed in this session.
 
+Snapshot insertion now binds the content event to the live localized title/body,
+change scope and nondeleted owner status at capture on both databases. A new
+transition admission additionally requires the latest status event, a real
+status change and a currently public, nondeleted owner. Already admitted
+history remains immutable and readable under the existing current-access rules;
+no historical read compares the pinned body to the current text. Added SQLite
+and PostgreSQL regressions for mismatched capture body, status and scope, and a
+SQLite regression rejecting a later publication event while the owner is still
+pending. Runtime verification remains pending.
+
 The initial capture schema now also rejects in-place changes to the localized
 tenant/owner/locale identity on PostgreSQL and SQLite, even when the body is
 unchanged. New localized rows still use the normal insert capture path; no-op

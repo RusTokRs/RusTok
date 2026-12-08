@@ -656,3 +656,60 @@ async fn quote_capture_serializes_with_postgres_owner_status_lock() -> TestResul
     context.cleanup().await?;
     outcome
 }
+
+#[tokio::test]
+async fn quote_snapshot_capture_rejects_mismatched_live_content_postgres() -> TestResult<()> {
+    let Some(context) = PostgresForumTestDb::setup("quote_capture_evidence").await? else {
+        return Ok(());
+    };
+    let outcome = async {
+        let fixture = create_quote_fixture(&context).await?;
+        let tenant = fixture.tenant_id;
+        let reply = fixture.reply_id;
+        let row = context.db.query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("SELECT topic_id FROM forum_replies WHERE tenant_id = '{tenant}' AND id = '{reply}'"),
+        )).await?.ok_or_else(|| test_error("reply fixture is missing"))?;
+        let topic: Uuid = row.try_get("", "topic_id")?;
+        for (kind, target, status, scope) in [
+            ("topic", topic, "open", "translation"),
+            ("reply", reply, "approved", "body"),
+        ] {
+            for (capture_status, body_suffix, capture_scope) in [
+                (status, "different body", scope),
+                ("pending", "", scope),
+                (status, "", "wrong scope"),
+            ] {
+                let txn = context.db.begin().await?;
+                let row = txn.query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "INSERT INTO forum_domain_events
+                        (tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                     VALUES ($1, $2, $3, $4, jsonb_build_object(
+                         'locale', 'en', 'quote_content_snapshot', true,
+                         'capture_status', $5::text, 'change_scope', $6::text))
+                     RETURNING sequence_no",
+                    [tenant.into(), kind.into(), target.into(), format!("forum.{kind}.updated").into(),
+                     capture_status.into(), capture_scope.into()],
+                )).await?.ok_or_else(|| test_error("capture event fixture missing"))?;
+                let sequence: i64 = row.try_get("", "sequence_no")?;
+                let result = txn.execute_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "INSERT INTO forum_quote_content_snapshots
+                        (tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
+                     SELECT tenant_id, target_kind, target_id, locale, title, body || $1::text, $2
+                     FROM forum_quote_content_snapshots
+                     WHERE tenant_id = $3 AND target_kind = $4 AND target_id = $5 AND locale = 'en'
+                     ORDER BY snapshot_id DESC LIMIT 1",
+                    [body_suffix.into(), sequence.into(), tenant.into(), kind.into(), target.into()],
+                )).await;
+                txn.rollback().await?;
+                let error = result.expect_err("capture event does not describe the exact live content");
+                assert!(error.to_string().contains("forum quote content snapshot event mismatch"), "{error}");
+            }
+        }
+        Ok(())
+    }.await;
+    context.cleanup().await?;
+    outcome
+}

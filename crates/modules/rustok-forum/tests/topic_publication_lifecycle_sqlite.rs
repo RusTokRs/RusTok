@@ -713,6 +713,28 @@ async fn moderated_reply_edit_records_pending_before_localized_body_change() -> 
     )).await?;
     assert!(pending_admission.is_none());
 
+    // Even an unused later status event cannot admit a still-pending owner.
+    // Roll back the injected journal row before exercising genuine approval.
+    let txn = db.begin().await?;
+    txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO forum_domain_events
+            (event_id, tenant_id, aggregate_type, aggregate_id, event_type, payload)
+         VALUES (randomblob(16), ?, 'reply', ?, 'forum.reply.status_changed',
+                 json_object('old_status', 'pending', 'new_status', 'approved'))",
+        [tenant.into(), reply.id.into()],
+    )).await?;
+    let error = txn.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO forum_quote_content_publications
+            (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
+         SELECT ?, ?, 'status_transition', MAX(sequence_no), 'approved'
+         FROM forum_domain_events",
+        [tenant.into(), snapshot_id.into()],
+    )).await.expect_err("an event cannot admit a still-pending owner");
+    assert!(error.to_string().contains("forum quote content publication evidence mismatch"), "{error}");
+    txn.rollback().await?;
+
     assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 0);
     assert_eq!(user_stat(&db, tenant, author_id, "reply_count").await?, 0);
     assert_eq!(replied_events(&db).await?, 1);
@@ -961,6 +983,61 @@ async fn quote_history_rejects_localized_identity_changes_sqlite() -> TestResult
         )).await?;
         assert_eq!(revisions.current_quote_revision(tenant, target, "en").await?, Some(before));
         assert!(revisions.current_quote_revision(tenant, target, "fr").await?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn quote_snapshot_capture_rejects_mismatched_live_content_sqlite() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let category_id = category(&db, tenant, admin.clone(), false).await?;
+    let topic_id = topic(&db, &events, tenant, admin.clone(), category_id, false).await?;
+    let reply = ReplyService::new(db.clone(), events)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .create(tenant, admin, topic_id, CreateReplyInput {
+            locale: "en".into(),
+            content: rustok_api::RichTextDocument::single_paragraph("Actual reply"),
+            parent_reply_id: None,
+        }).await?;
+
+    for (kind, target, status, scope) in [
+        ("topic", topic_id, "open", "translation"),
+        ("reply", reply.id, "approved", "body"),
+    ] {
+        let txn = db.begin().await?;
+        // Simulate an otherwise correctly identified, unused capture event.
+        // Neither a different body nor a different capture status is evidence.
+        for (capture_status, body_suffix, capture_scope) in [
+            (status, "different body", scope),
+            ("pending", "", scope),
+            (status, "", "wrong scope"),
+        ] {
+            txn.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO forum_domain_events
+                    (event_id, tenant_id, aggregate_type, aggregate_id, event_type, payload)
+                 VALUES (randomblob(16), ?, ?, ?, ?, json_object(
+                     'locale', 'en', 'quote_content_snapshot', 1,
+                     'capture_status', ?, 'change_scope', ?))",
+                [tenant.into(), kind.into(), target.into(), format!("forum.{kind}.updated").into(),
+                 capture_status.into(), capture_scope.into()],
+            )).await?;
+            let result = txn.execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Sqlite,
+                "INSERT INTO forum_quote_content_snapshots
+                    (tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
+                 SELECT tenant_id, target_kind, target_id, locale, title, body || ?,
+                        (SELECT MAX(sequence_no) FROM forum_domain_events)
+                 FROM forum_quote_content_snapshots
+                 WHERE tenant_id = ? AND target_kind = ? AND target_id = ? AND locale = 'en'
+                 ORDER BY snapshot_id DESC LIMIT 1",
+                [body_suffix.into(), tenant.into(), kind.into(), target.into()],
+            )).await.expect_err("capture event does not describe the exact live content");
+            assert!(result.to_string().contains("forum quote content snapshot event mismatch"), "{result}");
+        }
+        txn.rollback().await?;
     }
     Ok(())
 }

@@ -881,6 +881,11 @@ Status-transition admission considers only still-present localized bodies and
 validates that the exact latest snapshot matches the live locale/title/body.
 A removed pending locale cannot acquire publication proof on later approval.
 Previously admitted immutable snapshots and their quote references are retained.
+Capture guards also require the exact live localized title/body and owner status
+recorded by the content event, with the expected change scope and a nondeleted
+owner. Transition admission requires the latest actual status change and a
+currently public owner at admission; historical reads do not reapply those
+capture-time comparisons.
 Localized topic translations and reply bodies cannot be rekeyed in place
 to another tenant, owner or locale. A new locale must be inserted as a new
 localized row so capture and mapping cannot be bypassed by an identity-only

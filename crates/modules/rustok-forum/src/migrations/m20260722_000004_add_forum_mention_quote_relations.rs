@@ -210,34 +210,50 @@ CREATE TABLE forum_quote_content_publications (
 
 
 CREATE OR REPLACE FUNCTION forum_validate_quote_content_snapshot_event()
-RETURNS trigger AS $$
-DECLARE
-    event_aggregate_type text;
-    event_aggregate_id uuid;
-    event_type text;
-    event_locale text;
-    event_snapshot text;
+RETURNS trigger AS $
 BEGIN
-    SELECT event.aggregate_type, event.aggregate_id, event.event_type,
-           event.payload->>'locale', event.payload->>'quote_content_snapshot'
-      INTO event_aggregate_type, event_aggregate_id, event_type,
-           event_locale, event_snapshot
-    FROM forum_domain_events event
-    WHERE event.tenant_id = NEW.tenant_id
-      AND event.sequence_no = NEW.content_event_sequence_no;
-
-    IF event_aggregate_type IS DISTINCT FROM NEW.target_kind
-       OR event_aggregate_id IS DISTINCT FROM NEW.target_id
-       OR event_locale IS DISTINCT FROM NEW.locale
-       OR event_snapshot IS DISTINCT FROM 'true'
-       OR (NEW.target_kind = 'topic' AND event_type <> 'forum.topic.updated')
-       OR (NEW.target_kind = 'reply' AND event_type <> 'forum.reply.updated')
-    THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM forum_domain_events event
+        WHERE event.tenant_id = NEW.tenant_id
+          AND event.sequence_no = NEW.content_event_sequence_no
+          AND event.aggregate_type = NEW.target_kind
+          AND event.aggregate_id = NEW.target_id
+          AND event.payload->>'locale' = NEW.locale
+          AND event.payload->'quote_content_snapshot' = 'true'::jsonb
+          AND (
+              (NEW.target_kind = 'topic'
+               AND event.event_type = 'forum.topic.updated'
+               AND event.payload->>'change_scope' = 'translation'
+               AND EXISTS (
+                   SELECT 1 FROM forum_topic_translations translation
+                   JOIN forum_topics topic
+                     ON topic.tenant_id = translation.tenant_id AND topic.id = translation.topic_id
+                   WHERE translation.tenant_id = NEW.tenant_id
+                     AND translation.topic_id = NEW.target_id AND translation.locale = NEW.locale
+                     AND translation.title = NEW.title AND translation.body = NEW.body
+                     AND topic.status = event.payload->>'capture_status'
+                     AND topic.deleted_at IS NULL
+               ))
+              OR (NEW.target_kind = 'reply'
+                  AND event.event_type = 'forum.reply.updated'
+                  AND event.payload->>'change_scope' = 'body'
+                  AND EXISTS (
+                      SELECT 1 FROM forum_reply_bodies body
+                      JOIN forum_replies reply
+                        ON reply.tenant_id = body.tenant_id AND reply.id = body.reply_id
+                      WHERE body.tenant_id = NEW.tenant_id
+                        AND body.reply_id = NEW.target_id AND body.locale = NEW.locale
+                        AND body.body = NEW.body
+                        AND reply.status = event.payload->>'capture_status'
+                        AND reply.deleted_at IS NULL
+                  ))
+          )
+    ) THEN
         RAISE EXCEPTION 'forum quote content snapshot event mismatch';
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION forum_validate_quote_content_publication()
 RETURNS trigger AS $$
@@ -247,8 +263,9 @@ DECLARE
     content_event_sequence_no bigint;
     event_aggregate_type text;
     event_aggregate_id uuid;
-    event_type text;
+    evidence_event_type text;
     event_new_status text;
+    event_old_status text;
     event_capture_status text;
 BEGIN
     SELECT snapshot.target_kind, snapshot.target_id,
@@ -265,9 +282,9 @@ BEGIN
     END IF;
 
     SELECT event.aggregate_type, event.aggregate_id, event.event_type,
-           event.payload->>'new_status', event.payload->>'capture_status'
-      INTO event_aggregate_type, event_aggregate_id, event_type,
-           event_new_status, event_capture_status
+           event.payload->>'new_status', event.payload->>'old_status', event.payload->>'capture_status'
+      INTO event_aggregate_type, event_aggregate_id, evidence_event_type,
+           event_new_status, event_old_status, event_capture_status
     FROM forum_domain_events event
     WHERE event.tenant_id = NEW.tenant_id
       AND event.sequence_no = NEW.evidence_event_sequence_no;
@@ -282,16 +299,26 @@ BEGIN
         IF NEW.evidence_event_sequence_no <> content_event_sequence_no
            OR event_new_status IS NOT NULL
            OR event_capture_status IS DISTINCT FROM NEW.public_status
-           OR (target_kind = 'topic' AND event_type <> 'forum.topic.updated')
-           OR (target_kind = 'reply' AND event_type <> 'forum.reply.updated')
+           OR (target_kind = 'topic' AND evidence_event_type <> 'forum.topic.updated')
+           OR (target_kind = 'reply' AND evidence_event_type <> 'forum.reply.updated')
         THEN
             RAISE EXCEPTION 'forum quote content capture evidence mismatch';
         END IF;
     ELSIF NEW.evidence_kind = 'status_transition' THEN
-        IF event_type IS DISTINCT FROM (CASE WHEN target_kind = 'topic'
+        IF evidence_event_type IS DISTINCT FROM (CASE WHEN target_kind = 'topic'
             THEN 'forum.topic.status_changed' ELSE 'forum.reply.status_changed' END)
            OR event_new_status IS DISTINCT FROM NEW.public_status
+           OR event_old_status IS NULL
+           OR event_old_status = event_new_status
            OR NEW.evidence_event_sequence_no <= content_event_sequence_no
+           OR EXISTS (
+               SELECT 1 FROM forum_domain_events later
+               WHERE later.tenant_id = NEW.tenant_id
+                 AND later.aggregate_type = event_aggregate_type
+                 AND later.aggregate_id = event_aggregate_id
+                 AND later.event_type = evidence_event_type
+                 AND later.sequence_no > NEW.evidence_event_sequence_no
+           )
            OR EXISTS (
                SELECT 1 FROM forum_quote_content_snapshots newer
                JOIN forum_quote_content_snapshots pinned
@@ -308,18 +335,26 @@ BEGIN
                  AND (
                      (pinned.target_kind = 'topic' AND EXISTS (
                          SELECT 1 FROM forum_topic_translations translation
+                         JOIN forum_topics topic
+                           ON topic.tenant_id = translation.tenant_id AND topic.id = translation.topic_id
                          WHERE translation.tenant_id = pinned.tenant_id
                            AND translation.topic_id = pinned.target_id
                            AND translation.locale = pinned.locale
                            AND translation.title = pinned.title
                            AND translation.body = pinned.body
+                           AND topic.status = NEW.public_status
+                           AND topic.deleted_at IS NULL
                      ))
                      OR (pinned.target_kind = 'reply' AND EXISTS (
                          SELECT 1 FROM forum_reply_bodies body
+                         JOIN forum_replies reply
+                           ON reply.tenant_id = body.tenant_id AND reply.id = body.reply_id
                          WHERE body.tenant_id = pinned.tenant_id
                            AND body.reply_id = pinned.target_id
                            AND body.locale = pinned.locale
                            AND body.body = pinned.body
+                           AND reply.status = NEW.public_status
+                           AND reply.deleted_at IS NULL
                      ))
                  )
            )
@@ -715,10 +750,36 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                   AND event.sequence_no = NEW.content_event_sequence_no
                   AND event.aggregate_type = NEW.target_kind
                   AND event.aggregate_id = NEW.target_id
-                  AND event.event_type = CASE WHEN NEW.target_kind = 'topic'
-                      THEN 'forum.topic.updated' ELSE 'forum.reply.updated' END
                   AND json_extract(event.payload, '$.locale') = NEW.locale
                   AND json_extract(event.payload, '$.quote_content_snapshot') = 1
+                  AND (
+                      (NEW.target_kind = 'topic'
+                       AND event.event_type = 'forum.topic.updated'
+                       AND json_extract(event.payload, '$.change_scope') = 'translation'
+                       AND EXISTS (
+                           SELECT 1 FROM forum_topic_translations translation
+                           JOIN forum_topics topic
+                             ON topic.tenant_id = translation.tenant_id AND topic.id = translation.topic_id
+                           WHERE translation.tenant_id = NEW.tenant_id
+                             AND translation.topic_id = NEW.target_id AND translation.locale = NEW.locale
+                             AND translation.title = NEW.title AND translation.body = NEW.body
+                             AND topic.status = json_extract(event.payload, '$.capture_status')
+                             AND topic.deleted_at IS NULL
+                       ))
+                      OR (NEW.target_kind = 'reply'
+                          AND event.event_type = 'forum.reply.updated'
+                          AND json_extract(event.payload, '$.change_scope') = 'body'
+                          AND EXISTS (
+                              SELECT 1 FROM forum_reply_bodies body
+                              JOIN forum_replies reply
+                                ON reply.tenant_id = body.tenant_id AND reply.id = body.reply_id
+                              WHERE body.tenant_id = NEW.tenant_id
+                                AND body.reply_id = NEW.target_id AND body.locale = NEW.locale
+                                AND body.body = NEW.body
+                                AND reply.status = json_extract(event.payload, '$.capture_status')
+                                AND reply.deleted_at IS NULL
+                          ))
+                  )
             )
             BEGIN SELECT RAISE(ABORT, 'forum quote content snapshot event mismatch'); END"#,
         "DROP TRIGGER IF EXISTS forum_quote_content_snapshots_immutable_update_guard",
@@ -769,7 +830,17 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                        AND event.event_type = CASE WHEN snapshot.target_kind = 'topic'
                            THEN 'forum.topic.status_changed' ELSE 'forum.reply.status_changed' END
                        AND json_extract(event.payload, '$.new_status') = NEW.public_status
+                       AND json_extract(event.payload, '$.old_status') IS NOT NULL
+                       AND json_extract(event.payload, '$.old_status') <> NEW.public_status
                        AND NEW.evidence_event_sequence_no > snapshot.content_event_sequence_no
+                       AND NOT EXISTS (
+                           SELECT 1 FROM forum_domain_events later
+                           WHERE later.tenant_id = event.tenant_id
+                             AND later.aggregate_type = event.aggregate_type
+                             AND later.aggregate_id = event.aggregate_id
+                             AND later.event_type = event.event_type
+                             AND later.sequence_no > event.sequence_no
+                       )
                        AND NOT EXISTS (
                            SELECT 1 FROM forum_quote_content_snapshots newer
                            WHERE newer.tenant_id = snapshot.tenant_id
@@ -781,18 +852,26 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                        AND (
                            (snapshot.target_kind = 'topic' AND EXISTS (
                                SELECT 1 FROM forum_topic_translations translation
+                               JOIN forum_topics topic
+                                 ON topic.tenant_id = translation.tenant_id AND topic.id = translation.topic_id
                                WHERE translation.tenant_id = snapshot.tenant_id
                                  AND translation.topic_id = snapshot.target_id
                                  AND translation.locale = snapshot.locale
                                  AND translation.title = snapshot.title
                                  AND translation.body = snapshot.body
+                                 AND topic.status = NEW.public_status
+                                 AND topic.deleted_at IS NULL
                            ))
                            OR (snapshot.target_kind = 'reply' AND EXISTS (
                                SELECT 1 FROM forum_reply_bodies body
+                               JOIN forum_replies reply
+                                 ON reply.tenant_id = body.tenant_id AND reply.id = body.reply_id
                                WHERE body.tenant_id = snapshot.tenant_id
                                  AND body.reply_id = snapshot.target_id
                                  AND body.locale = snapshot.locale
                                  AND body.body = snapshot.body
+                                 AND reply.status = NEW.public_status
+                                 AND reply.deleted_at IS NULL
                            ))
                        ))
                   )

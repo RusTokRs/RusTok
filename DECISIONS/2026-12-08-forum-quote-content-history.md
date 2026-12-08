@@ -124,6 +124,12 @@ The host `sys_events` outbox is not a historical source of truth.
 - Database constraints bind tenant, target kind, target ID and locale to both the
   relation revision and content snapshot.
 - Snapshot, mapping and publication rows are append-only and deletion-restricted.
+- At snapshot insertion, the content event must match the exact live localized
+  title/body, expected change scope and actual nondeleted owner status. A new
+  transition admission must name the latest genuine status transition to the
+  live public owner state. These are write-time checks, not read-time checks
+  against historical content. The Forum database writer remains trusted; the
+  journal is not a cryptographic proof against privileged database tampering.
 - The tenant/target/locale identity of a localized source row is immutable.
   A new localized identity is inserted and captured, never produced by rekeying
   an existing source row in place.
