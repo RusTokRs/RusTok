@@ -293,19 +293,25 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
             .id
     };
 
+    let facts = Arc::new(TrustFactsPort {
+        low_trust_user_id: fixture.low_trust_user_id,
+    });
     let service = ForumTopicAudienceReadService::with_audience_facts(
         fixture.db.clone(),
         fixture.event_bus.clone(),
-        Arc::new(TrustFactsPort {
-            low_trust_user_id: fixture.low_trust_user_id,
-        }),
+        facts.clone(),
+    );
+    let list_service = ForumTopicAudienceListService::with_audience_facts(
+        fixture.db.clone(),
+        fixture.event_bus.clone(),
+        facts,
     );
 
     let low_security = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
     let denied = service
         .get_authenticated_owner_visible_with_audience_context(
             fixture.tenant_id,
-            low_security,
+            low_security.clone(),
             read_context(
                 fixture.tenant_id,
                 fixture.low_trust_user_id,
@@ -320,7 +326,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
         "owner read must deny a topic whose category audience the viewer does not satisfy"
     );
 
-    let normal_first = service
+    let normal_first = list_service
         .list_authenticated_owner_visible_with_unread_audience_context(
             fixture.tenant_id,
             low_security.clone(),
@@ -341,7 +347,7 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
     assert_eq!(normal_first.items.len(), 1);
     assert_eq!(normal_first.items[0].topic.category_id, fixture.public_category);
     assert!(normal_first.has_more);
-    let normal_second = service
+    let normal_second = list_service
         .list_authenticated_owner_visible_with_unread_audience_context(
             fixture.tenant_id,
             low_security,
