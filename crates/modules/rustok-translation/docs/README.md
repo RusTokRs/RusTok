@@ -159,8 +159,13 @@ The implemented persistence foundation owns:
   recovery transitions, including job completion and explicit item retry,
   persisted through the Core outbox in the same transaction as their state
   change;
-- content-free machine-operation status, stable-key provider cancellation, and
-  one actor/idempotency-bound recovery receipt per operation. Recovery is
+- content-free machine-operation status and stable-key provider cancellation.
+  Local cancellation, its receipt, and memory-pin release commit atomically
+  before any remote cancellation. Pending provider evidence can be retried
+  with the same receipt; concurrent observations cannot overwrite terminal
+  evidence. Status and cancellation are routed only to the registered adapter;
+  generation and recovery additionally require the original adapter policy.
+  One actor/idempotency-bound recovery receipt is allowed per operation. Recovery is
   accepted only for the exact observed `saving` revision, revalidates the
   original generation command and reconstructed request digest, retrieves only
   an already completed provider result whose content-free execution binding

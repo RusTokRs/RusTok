@@ -47,6 +47,7 @@ use crate::{
 struct CancellationMachinePort {
     descriptor: MachineTranslationProviderDescriptor,
     calls: AtomicUsize,
+    durable_cancel: Option<(DatabaseConnection, Uuid, Uuid)>,
 }
 
 struct InProgressMachinePort {
@@ -125,6 +126,7 @@ impl CancellationMachinePort {
         Self {
             descriptor: descriptor(100),
             calls: AtomicUsize::new(0),
+            durable_cancel: None,
         }
     }
 }
@@ -185,6 +187,13 @@ impl MachineTranslationPort for CancellationMachinePort {
         execution_idempotency_key: String,
     ) -> Result<MachineTranslationExecutionStatusEvidence, rustok_api::PortError> {
         assert!(execution_idempotency_key.starts_with("translation-machine:machine-port:"));
+        if let Some((database, tenant_id, operation_id)) = &self.durable_cancel {
+            assert_eq!(find_operation(database, *tenant_id, *operation_id).await.unwrap().status, "cancelled");
+            assert!(find_cancellation_by_operation(database, *tenant_id, *operation_id).await.unwrap().is_some());
+            assert_eq!(machine_memory_binding::Entity::find()
+                .filter(machine_memory_binding::Column::OperationId.eq(*operation_id))
+                .count(database).await.unwrap(), 0);
+        }
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(MachineTranslationExecutionStatusEvidence {
             execution_id: Some("execution-a".to_string()),
@@ -1224,7 +1233,8 @@ async fn cancellation_propagation_is_retried_by_the_same_receipt() {
         operation_id,
         reason: "Operator cancelled the pending generation".to_string(),
     };
-    let machine_port = CancellationMachinePort::new();
+    let mut machine_port = CancellationMachinePort::new();
+    machine_port.durable_cancel = Some((database.clone(), tenant_id, operation_id));
 
     let first = cancel_machine_operation(
         &database,
@@ -1243,6 +1253,49 @@ async fn cancellation_propagation_is_retried_by_the_same_receipt() {
     assert_eq!(replay.cancellation_id, first.cancellation_id);
     assert_eq!(replay.provider_status, "cancelled");
     assert_eq!(machine_port.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn cancellation_does_not_contact_provider_when_local_receipt_write_fails() {
+    let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
+    database.execute_unprepared("DROP TABLE translation_machine_cancellations").await.unwrap();
+    let port = CancellationMachinePort::new();
+    let result = cancel_machine_operation(
+        &database,
+        Some(&port),
+        machine_control_context(tenant_id, actor_id, "cancel-failed-write"),
+        CancelMachineOperationInput {
+            operation_id,
+            reason: "Cancel the pending generation".to_string(),
+        },
+    ).await;
+    assert!(result.is_err());
+    assert_eq!(port.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(find_operation(&database, tenant_id, operation_id).await.unwrap().status, "registered");
+}
+
+#[tokio::test]
+async fn machine_controls_do_not_route_to_a_replacement_adapter() {
+    let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
+    let mut port = CancellationMachinePort::new();
+    port.descriptor.slug = "replacement".to_string();
+    let context = machine_control_context(tenant_id, actor_id, "cancel-wrong-adapter")
+        .with_claim(Permission::new(Resource::Translations, Action::Read).to_string());
+    let status = read_machine_operation_status(
+        &database, Some(&port), context.clone(), operation_id,
+    ).await.unwrap();
+    assert_eq!(status.provider_status, "unavailable");
+    assert_eq!(status.provider_error_code.as_deref(), Some("translation.machine.adapter_mismatch"));
+    let cancelled = cancel_machine_operation(
+        &database, Some(&port), context,
+        CancelMachineOperationInput {
+            operation_id,
+            reason: "Cancel the pending generation".to_string(),
+        },
+    ).await.unwrap();
+    assert_eq!(cancelled.provider_status, "unavailable");
+    assert_eq!(cancelled.provider_error_code.as_deref(), Some("translation.machine.adapter_mismatch"));
+    assert_eq!(port.calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

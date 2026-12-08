@@ -62,14 +62,14 @@ pub async fn cancel_machine_operation(
         let existing = find_cancellation_by_operation(database, tenant_id, operation.id)
             .await?
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
-        return replay_machine_cancellation(existing, &context, &request_hash);
+        validate_machine_cancellation_replay(&existing, &context, &request_hash)?;
+        return refresh_machine_cancellation_provider_evidence(
+            database, machine_port, &context, existing,
+        ).await;
     }
     if operation.status != "registered" {
         return Err(TranslationError::MachineOperationTerminal(operation.status));
     }
-    let provider_evidence =
-        propagate_machine_cancellation(machine_port, &context, &operation).await;
-
     let transaction = database.begin().await?;
     {
         use sea_orm::{ConnectionTrait as _, DbBackend};
@@ -92,10 +92,12 @@ pub async fn cancel_machine_operation(
         requested_by_actor_id: Set(context.actor.id.clone()),
         idempotency_key: Set(idempotency_key.clone()),
         request_hash: Set(request_hash.clone()),
-        provider_execution_id: Set(provider_evidence.execution_id),
-        provider_status: Set(provider_evidence.status),
-        provider_error_code: Set(provider_evidence.error_code),
-        provider_observed_at: Set(provider_evidence.observed_at),
+        // Initial durable receipt precedes remote propagation. A lost response
+        // or process crash can retry the same provider execution key.
+        provider_execution_id: Set(None),
+        provider_status: Set("unavailable".to_string()),
+        provider_error_code: Set(None),
+        provider_observed_at: Set(now),
         created_at: Set(now),
     })
     .on_conflict(OnConflict::new().do_nothing().to_owned())
@@ -110,9 +112,18 @@ pub async fn cancel_machine_operation(
         let existing = find_cancellation_by_operation(database, tenant_id, operation.id)
             .await?
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
-        return replay_machine_cancellation(existing, &context, &request_hash);
+        validate_machine_cancellation_replay(&existing, &context, &request_hash)?;
+        return refresh_machine_cancellation_provider_evidence(
+            database, machine_port, &context, existing,
+        ).await;
     };
     validate_machine_cancellation_replay(&persisted, &context, &request_hash)?;
+    if persisted.id != cancellation_id {
+        transaction.rollback().await?;
+        return refresh_machine_cancellation_provider_evidence(
+            database, machine_port, &context, persisted,
+        ).await;
+    }
     let update = machine_operation::Entity::update_many()
         .col_expr(machine_operation::Column::Status, Expr::value("cancelled"))
         .col_expr(machine_operation::Column::UpdatedAt, Expr::value(now))
@@ -132,7 +143,8 @@ pub async fn cancel_machine_operation(
         .exec(&transaction)
         .await?;
     transaction.commit().await?;
-    Ok(machine_cancellation_record(persisted))
+    refresh_machine_cancellation_provider_evidence(database, machine_port, &context, persisted)
+        .await
 }
 
 pub async fn read_machine_operation_status(
@@ -185,6 +197,17 @@ pub async fn read_machine_operation_status(
             updated_at: operation.updated_at,
         });
     };
+    if machine_port.descriptor().slug != operation.adapter_slug {
+        return Ok(MachineOperationStatusRecord {
+            operation_id: operation.id,
+            item_id: operation.item_id,
+            status: operation.status,
+            provider_execution_id: None,
+            provider_status: "unavailable".to_string(),
+            provider_error_code: Some("translation.machine.adapter_mismatch".to_string()),
+            updated_at: operation.updated_at,
+        });
+    }
     let execution_idempotency_key =
         child_idempotency_key(&operation.idempotency_key, "machine-port")?;
     let (provider_execution_id, provider_status, provider_error_code) = match machine_port
@@ -256,15 +279,6 @@ pub(crate) fn validate_machine_recovery_replay(
     Ok(())
 }
 
-pub(crate) fn replay_machine_cancellation(
-    model: machine_cancellation::Model,
-    context: &PortContext,
-    request_hash: &str,
-) -> TranslationResult<MachineCancellationRecord> {
-    validate_machine_cancellation_replay(&model, context, request_hash)?;
-    Ok(machine_cancellation_record(model))
-}
-
 pub(crate) fn validate_machine_cancellation_replay(
     model: &machine_cancellation::Model,
     context: &PortContext,
@@ -322,6 +336,14 @@ pub(crate) async fn propagate_machine_cancellation(
             observed_at,
         };
     };
+    if machine_port.descriptor().slug != operation.adapter_slug {
+        return ProviderCancellationEvidence {
+            execution_id: None,
+            status: "unavailable".to_string(),
+            error_code: Some("translation.machine.adapter_mismatch".to_string()),
+            observed_at,
+        };
+    }
     let execution_idempotency_key =
         match child_idempotency_key(&operation.idempotency_key, "machine-port") {
             Ok(key) => key,
@@ -414,6 +436,12 @@ pub(crate) async fn refresh_machine_cancellation_provider_evidence(
         )
         .filter(machine_cancellation::Column::TenantId.eq(existing.tenant_id))
         .filter(machine_cancellation::Column::Id.eq(existing.id))
+        // Never regress terminal evidence when concurrent remote calls return
+        // in a different order. Ignore older nonterminal observations as well.
+        .filter(machine_cancellation::Column::ProviderStatus.is_not_in([
+            "completed", "failed", "cancelled",
+        ]))
+        .filter(machine_cancellation::Column::ProviderObservedAt.lte(evidence.observed_at))
         .exec(database)
         .await?;
     find_cancellation_by_idempotency(database, existing.tenant_id, &existing.idempotency_key)

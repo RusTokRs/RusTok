@@ -37,6 +37,22 @@ fn require_idempotency_key(context: &PortContext) -> crate::TranslationResult<St
     Ok(crate::idempotency::IdempotencyKey::require(context)?.into_string())
 }
 
+fn validate_operation_adapter(
+    operation: &machine_operation::Model,
+    descriptor: &crate::MachineTranslationProviderDescriptor,
+) -> TranslationResult<()> {
+    if operation.adapter_slug != descriptor.slug
+        || operation.provider_policy_digest != descriptor.policy_digest
+    {
+        return Err(TranslationError::Provider {
+            code: "translation.machine.adapter_mismatch".to_string(),
+            message: "the original machine translation adapter or policy is unavailable".to_string(),
+            retryable: true,
+        });
+    }
+    Ok(())
+}
+
 pub struct TranslationMachineControlService {
     database: DatabaseConnection,
     machine_port: Option<Arc<dyn MachineTranslationPort>>,
@@ -126,6 +142,7 @@ impl TranslationMachineService {
             if existing.status == "cancelled" {
                 return Err(TranslationError::MachineOperationCancelled);
             }
+            validate_operation_adapter(existing, self.machine_port.descriptor())?;
         }
 
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
@@ -166,6 +183,9 @@ impl TranslationMachineService {
         )
         .await?;
         validate_operation_replay(&operation, &context, &command_hash)?;
+        if !matches!(operation.status.as_str(), "completed" | "cancelled") {
+            validate_operation_adapter(&operation, self.machine_port.descriptor())?;
+        }
         if !created && operation.machine_request_digest != machine_request_digest {
             request = self
                 .build_request(tenant_id, &item, &snapshot, &input, Some(&operation))
@@ -449,6 +469,7 @@ impl TranslationMachineService {
         operation: &machine_operation::Model,
         input: &GenerateMachineProposalInput,
     ) -> TranslationResult<MachineTranslationBatchRequest> {
+        validate_operation_adapter(operation, self.machine_port.descriptor())?;
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
         let snapshot = crate::workflow::load_item_snapshot(&self.database, &item).await?;
         let request = self
