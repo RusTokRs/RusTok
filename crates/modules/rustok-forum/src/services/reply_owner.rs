@@ -585,6 +585,7 @@ pub struct ReplyService {
     relations: MentionRelationService,
     settings: ForumSettingsProviders,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    quote_facts: Option<crate::SharedForumAudienceFactsPort>,
     posting_policy_facts: Option<crate::SharedForumPostingPolicyFactsComposer>,
     inner: reply::ReplyService,
 }
@@ -596,6 +597,7 @@ impl ReplyService {
             relations: MentionRelationService::new(db.clone(), Some(event_bus.clone())),
             settings: ForumSettingsProviders::default(),
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
+            quote_facts: None,
             posting_policy_facts: None,
             db,
             event_bus,
@@ -606,7 +608,22 @@ impl ReplyService {
         mut self,
         port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     ) -> Self {
+        self.inner = self.inner.with_taxonomy_port(port.clone());
         self.taxonomy_port = port;
+        self
+    }
+
+    pub(crate) fn with_quote_audience_facts(
+        mut self,
+        facts: Option<crate::SharedForumAudienceFactsPort>,
+    ) -> Self {
+        self.inner = self.inner.with_quote_audience_facts(facts.clone());
+        self.quote_facts = facts;
+        self
+    }
+
+    pub(crate) fn with_quote_audience_context(mut self, context: rustok_api::PortContext) -> Self {
+        self.inner = self.inner.with_quote_audience_context(context);
         self
     }
 
@@ -1464,7 +1481,10 @@ impl ReplyService {
                 &security,
                 quotes,
             )
-            .await?;
+            .await?
+            .with_quote_audience(
+                self.taxonomy_port.clone(), self.quote_facts.clone(), context.clone(),
+            );
 
         // Compose posting-policy facts before the transaction so fact reads
         // never race the writer lock; the decision itself is enforced below,

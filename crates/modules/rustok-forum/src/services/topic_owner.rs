@@ -80,6 +80,19 @@ impl TopicService {
         self
     }
 
+    pub(crate) fn with_quote_audience_facts(
+        mut self,
+        facts: Option<crate::SharedForumAudienceFactsPort>,
+    ) -> Self {
+        self.inner = self.inner.with_quote_audience_facts(facts);
+        self
+    }
+
+    pub(crate) fn with_quote_audience_context(mut self, context: PortContext) -> Self {
+        self.inner = self.inner.with_quote_audience_context(context);
+        self
+    }
+
     pub fn with_posting_policy_facts(
         mut self,
         composer: crate::SharedForumPostingPolicyFactsComposer,

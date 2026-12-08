@@ -11,7 +11,7 @@ use crate::mentions::{
 };
 use chrono::Utc;
 use rustok_api::{
-    Action, PLATFORM_FALLBACK_LOCALE, Resource, RichTextDocument, normalize_locale_tag,
+    Action, PLATFORM_FALLBACK_LOCALE, PortContext, Resource, RichTextDocument, normalize_locale_tag,
 };
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
@@ -142,6 +142,9 @@ impl MentionRelationService {
                     tenant_id,
                     actor_id,
                     quote_security: None,
+                    quote_context: None,
+                    quote_facts: None,
+                    quote_taxonomy: Arc::new(crate::NoopForumTaxonomyPort),
                     target: relation.target,
                     locale,
                     projection_fingerprint,
@@ -152,6 +155,7 @@ impl MentionRelationService {
                 let result = match event_mode {
                     crate::import_relation_preparation::ForumImportRelationEventMode::SuppressAddedTargetEvents => {
                         let persistence = MentionRelationService {
+                            db: self.db.clone(),
                             profiles: self.profiles.clone(),
                             event_bus: None,
                         };
@@ -201,6 +205,7 @@ fn validate_import_relation_source(
 }
 
 pub(crate) struct MentionRelationService {
+    db: DatabaseConnection,
     profiles: Arc<dyn ProfilesReader>,
     event_bus: Option<TransactionalEventBus>,
 }
@@ -209,11 +214,28 @@ pub(crate) struct PreparedMentionRelations {
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
     quote_security: Option<SecurityContext>,
+    quote_context: Option<PortContext>,
+    quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    quote_taxonomy: Arc<dyn crate::ForumTaxonomyPort>,
     target: ForumContentTarget,
     locale: String,
     projection_fingerprint: String,
     resolved: ForumResolvedMentions,
     quotes: Vec<ForumQuoteReference>,
+}
+
+impl PreparedMentionRelations {
+    pub(crate) fn with_quote_audience(
+        mut self,
+        taxonomy: Arc<dyn crate::ForumTaxonomyPort>,
+        facts: Option<crate::SharedForumAudienceFactsPort>,
+        context: Option<PortContext>,
+    ) -> Self {
+        self.quote_taxonomy = taxonomy;
+        self.quote_facts = facts;
+        self.quote_context = context;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,14 +280,16 @@ impl MentionRelationSyncResult {
 impl MentionRelationService {
     pub(crate) fn new(db: DatabaseConnection, event_bus: Option<TransactionalEventBus>) -> Self {
         Self {
-            profiles: Arc::new(ProfileService::new(db)),
+            profiles: Arc::new(ProfileService::new(db.clone())),
+            db,
             event_bus,
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn with_profiles(profiles: Arc<dyn ProfilesReader>) -> Self {
+    pub(crate) fn with_profiles(db: DatabaseConnection, profiles: Arc<dyn ProfilesReader>) -> Self {
         Self {
+            db,
             profiles,
             event_bus: None,
         }
@@ -375,6 +399,9 @@ impl MentionRelationService {
             tenant_id,
             actor_id: security.user_id,
             quote_security: Some(security.clone()),
+            quote_context: None,
+            quote_facts: None,
+            quote_taxonomy: Arc::new(crate::NoopForumTaxonomyPort),
             target,
             locale,
             projection_fingerprint,
@@ -402,7 +429,7 @@ impl MentionRelationService {
         } else {
             ProjectionSnapshot::default()
         };
-        validate_new_quote_read_access_in_tx(txn, &prepared, &previous_snapshot).await?;
+        validate_new_quote_read_access_in_tx(&self.db, txn, &prepared, &previous_snapshot).await?;
         validate_quote_targets_in_tx(txn, prepared.tenant_id, &prepared.quotes).await?;
         let current_snapshot = ProjectionSnapshot::from_prepared(&prepared);
 
@@ -769,6 +796,7 @@ async fn load_snapshot_in_tx(
 // Preserve previously admitted immutable references on an ordinary edit, but
 // never let a newly added reference use a revision ID as read authority.
 async fn validate_new_quote_read_access_in_tx(
+    db: &DatabaseConnection,
     txn: &DatabaseTransaction,
     prepared: &PreparedMentionRelations,
     previous: &ProjectionSnapshot,
@@ -776,7 +804,11 @@ async fn validate_new_quote_read_access_in_tx(
     use crate::services::pending_visibility::can_read_non_public;
     use crate::services::rbac::enforce_owned_scope;
     use crate::state_machine::{ReplyStatus, TopicStatus};
+    use super::topic_audience_visibility::{ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService};
 
+    let visibility = ForumTopicAudienceVisibilityService::new(db.clone(), prepared.quote_facts.clone())
+        .with_taxonomy_port(prepared.quote_taxonomy.clone());
+    let mut admitted_topics = BTreeSet::new();
     for quote in &prepared.quotes {
         let target = quote.target();
         if previous.quotes.contains(&(target, quote.revision_id())) {
@@ -821,6 +853,16 @@ async fn validate_new_quote_read_access_in_tx(
             && !can_read_non_public(security, Resource::ForumTopics, topic.author_id)
         {
             return Err(ForumError::quote_target_unavailable());
+        }
+        if admitted_topics.insert(topic_id) {
+            let viewer = ForumTopicAudienceViewer::for_owner_command(
+                security.clone(), prepared.quote_context.clone(),
+            ).map_err(|_| ForumError::quote_target_unavailable())?;
+            if !visibility.is_topic_owner_visible_in_tx(
+                txn, prepared.tenant_id, topic_id, &viewer,
+            ).await.map_err(|_| ForumError::quote_target_unavailable())? {
+                return Err(ForumError::quote_target_unavailable());
+            }
         }
     }
     Ok(())

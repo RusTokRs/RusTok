@@ -77,6 +77,18 @@ impl ForumTopicAudienceViewer {
         })
     }
 
+    /// Internal write caller. Without a real transport context, only local
+    /// audience facts can be evaluated; no external facts are invented.
+    pub(crate) fn for_owner_command(
+        security: SecurityContext,
+        context: Option<PortContext>,
+    ) -> ForumResult<Self> {
+        if let Some(context) = context {
+            return Self::authenticated(security, context);
+        }
+        Ok(Self { security, port_context: None })
+    }
+
     pub fn is_authenticated(&self) -> bool {
         !self.security.is_public_read()
     }
@@ -326,15 +338,23 @@ impl ForumTopicAudienceVisibilityService {
             .allowed);
         }
 
-        let context = viewer.port_context.as_ref().ok_or_else(|| {
-            ForumError::Validation(
-                "Forum topic audience authenticated viewer is missing facts context".to_string(),
-            )
-        })?;
-        let mut facts = self
-            .facts_resolver
-            .resolve_for_constraints(tenant_id, context.clone(), &viewer.security, constraints)
-            .await?;
+        let mut facts = match viewer.port_context.as_ref() {
+            Some(context) => self.facts_resolver
+                .resolve_for_constraints(tenant_id, context.clone(), &viewer.security, constraints)
+                .await?,
+            None => {
+                // A contextless owner command may satisfy explicit or role
+                // selectors, but an absent trust/membership fact never grants.
+                let local = viewer.security.user_id.map(|user_id| ForumAudienceFacts {
+                    tenant_id,
+                    user_id,
+                    ..ForumAudienceFacts::default()
+                }).unwrap_or_default();
+                return Ok(ForumAudienceEvaluator::decide(
+                    tenant_id, constraints, &viewer.security, &local,
+                )?.allowed);
+            }
+        };
 
         // Local allow/deny/role resolution intentionally skips owner-port calls.
         // Bind an empty local result to the exact viewer so a nonmatching local

@@ -57,6 +57,9 @@ pub struct ForumQuoteCommandService {
     event_bus: Option<rustok_core::events::TransactionalEventBus>,
     db: DatabaseConnection,
     settings: ForumSettingsProviders,
+    quote_taxonomy: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    quote_context: Option<rustok_api::PortContext>,
 }
 
 impl ForumQuoteCommandService {
@@ -65,6 +68,9 @@ impl ForumQuoteCommandService {
             event_bus: None,
             db,
             settings: ForumSettingsProviders::default(),
+            quote_taxonomy: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
+            quote_facts: None,
+            quote_context: None,
         }
     }
 
@@ -75,6 +81,24 @@ impl ForumQuoteCommandService {
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
         self.settings = settings;
+        self
+    }
+
+    pub fn with_quote_audience_facts(
+        mut self,
+        facts: Option<crate::SharedForumAudienceFactsPort>,
+    ) -> Self {
+        self.quote_facts = facts;
+        self
+    }
+
+    pub fn with_taxonomy_port(mut self, port: std::sync::Arc<dyn crate::ForumTaxonomyPort>) -> Self {
+        self.quote_taxonomy = port;
+        self
+    }
+
+    pub fn with_quote_audience_context(mut self, context: rustok_api::PortContext) -> Self {
+        self.quote_context = Some(context);
         self
     }
 
@@ -150,7 +174,10 @@ impl ForumQuoteCommandService {
         let relations = MentionRelationService::new(self.db.clone(), Some(event_bus));
         let prepared = relations
             .prepare(tenant_id, target, &locale, &document, &security, quotes)
-            .await?;
+            .await?
+            .with_quote_audience(
+                self.quote_taxonomy.clone(), self.quote_facts.clone(), self.quote_context.clone(),
+            );
         let txn = self.db.begin().await?;
         crate::services::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         self.enforce_source_edit_in_tx(&txn, tenant_id, source, &security)

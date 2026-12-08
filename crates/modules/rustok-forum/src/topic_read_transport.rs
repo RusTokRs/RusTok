@@ -35,6 +35,7 @@ pub enum ForumTopicReadOperation {
     Subscription,
     WidgetPreview,
     Report,
+    QuoteTarget,
 }
 
 impl ForumTopicReadOperation {
@@ -49,6 +50,7 @@ impl ForumTopicReadOperation {
             Self::Subscription => "subscription",
             Self::WidgetPreview => "widget-preview",
             Self::Report => "report",
+            Self::QuoteTarget => "quote-target",
         }
     }
 }

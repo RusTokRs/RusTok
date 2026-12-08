@@ -179,6 +179,26 @@ async fn setup_db() -> DatabaseConnection {
             .await
             .expect("source table should be created");
     }
+    let schema = sea_orm::Schema::new(sea_orm::DbBackend::Sqlite);
+    macro_rules! audience_table {
+        ($module:ident) => {
+            db.execute_raw(sea_orm::DbBackend::Sqlite.build(
+                &schema.create_table_from_entity(crate::entities::$module::Entity),
+            )).await.expect("audience fixture table");
+        };
+    }
+    audience_table!(forum_category);
+    audience_table!(forum_category_policy);
+    audience_table!(forum_category_audience_policy);
+    audience_table!(forum_category_audience_role);
+    audience_table!(forum_category_audience_channel);
+    audience_table!(forum_category_audience_group);
+    audience_table!(forum_category_audience_user);
+    audience_table!(forum_topic_audience_policy);
+    audience_table!(forum_topic_audience_role);
+    audience_table!(forum_topic_audience_channel);
+    audience_table!(forum_topic_audience_group);
+    audience_table!(forum_topic_audience_user);
     db
 }
 
@@ -196,6 +216,15 @@ async fn insert_topic_source(db: &DatabaseConnection, tenant_id: Uuid, topic_id:
     let body = stored_document(body);
     let category_id = Uuid::new_v4();
     let now = Utc::now().into();
+    crate::entities::forum_category::ActiveModel {
+        id: Set(category_id),
+        tenant_id: Set(tenant_id),
+        moderated: Set(false),
+        topic_count: Set(0),
+        reply_count: Set(0),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }.insert(db).await.expect("category fixture");
     forum_topic::ActiveModel {
         id: Set(topic_id),
         tenant_id: Set(tenant_id),
@@ -333,7 +362,7 @@ async fn relation_revision_replay_diff_quotes_and_guards_are_atomic() {
         .into_iter()
         .collect(),
     };
-    let service = MentionRelationService::with_profiles(Arc::new(reader));
+    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(reader));
     let security = SecurityContext::system();
 
     let first_prepared = service
@@ -502,7 +531,7 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
         Some(actor),
         &[Permission::FORUM_REPLIES_UPDATE, Permission::FORUM_TOPICS_READ],
     );
-    let service = MentionRelationService::with_profiles(Arc::new(FakeProfilesReader {
+    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
         records: HashMap::new(),
     }));
     let before = relation_revision_count(&db, tenant).await;
@@ -555,6 +584,136 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
     );
     txn.commit().await.unwrap();
     assert_eq!(relation_revision_count(&db, tenant).await, before + 1);
+}
+
+struct QuoteTrustFacts {
+    allowed: Uuid,
+}
+
+#[async_trait]
+impl crate::ForumAudienceFactsPort for QuoteTrustFacts {
+    async fn resolve_forum_audience_facts(
+        &self,
+        context: rustok_api::PortContext,
+        request: crate::ForumAudienceFactsRequest,
+    ) -> Result<crate::ForumAudienceFacts, rustok_api::PortError> {
+        assert_eq!(context.tenant_id, request.tenant_id.to_string());
+        assert_eq!(context.actor.id, request.user_id.to_string());
+        assert!(request.include_trust_level);
+        Ok(crate::ForumAudienceFacts {
+            tenant_id: request.tenant_id,
+            user_id: request.user_id,
+            trust_level: Some(if request.user_id == self.allowed { 8 } else { 1 }),
+            channel_memberships: vec![],
+            group_memberships: vec![],
+        })
+    }
+}
+
+#[tokio::test]
+async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transaction() {
+    use crate::entities::{forum_category, forum_category_audience_policy,
+        forum_topic_audience_policy, forum_topic_audience_user,
+        forum_category_audience_user::ForumCategoryAudienceUserEffect};
+    use rustok_api::{Permission, PortActor, PortContext};
+    use crate::services::test_taxonomy_reads::TestTaxonomy;
+
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let quoted_reply = Uuid::new_v4();
+    let consumer_topic = Uuid::new_v4();
+    let consumer = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Quoted topic").await;
+    insert_reply_source(&db, tenant, topic, quoted_reply, "Quoted reply").await;
+    insert_topic_source(&db, tenant, consumer_topic, "Consumer topic").await;
+    insert_reply_source(&db, tenant, consumer_topic, consumer, "Consumer").await;
+    apply_relation_migrations(&db).await;
+
+    let mut taxonomy = TestTaxonomy::new();
+    taxonomy.tenant = tenant;
+    taxonomy.category = forum_topic::Entity::find_by_id(topic).one(&db).await.unwrap().unwrap().category_id;
+    taxonomy.require_transaction = true;
+    forum_category::ActiveModel {
+        id: Set(taxonomy.parent),
+        tenant_id: Set(tenant),
+        moderated: Set(false),
+        topic_count: Set(0),
+        reply_count: Set(0),
+        created_at: Set(Utc::now().into()),
+        updated_at: Set(Utc::now().into()),
+    }.insert(&db).await.unwrap();
+    let allowed = Uuid::new_v4();
+    let denied = Uuid::new_v4();
+    let low_trust = Uuid::new_v4();
+    forum_category_audience_policy::ActiveModel {
+        tenant_id: Set(tenant),
+        category_id: Set(taxonomy.parent),
+        minimum_trust_level: Set(Some(5)),
+        updated_at: Set(Utc::now().into()),
+    }.insert(&db).await.unwrap();
+    forum_topic_audience_policy::ActiveModel {
+        tenant_id: Set(tenant),
+        topic_id: Set(topic),
+        minimum_trust_level: Set(None),
+        updated_at: Set(Utc::now().into()),
+    }.insert(&db).await.unwrap();
+    // A topic-local explicit deny must still win after an inherited trust grant.
+    forum_topic_audience_user::ActiveModel {
+        tenant_id: Set(tenant),
+        topic_id: Set(topic),
+        user_id: Set(denied),
+        effect: Set(ForumCategoryAudienceUserEffect::Deny),
+    }.insert(&db).await.unwrap();
+
+    let mut quotes = Vec::new();
+    for (kind, target, target_id) in [
+        ("topic", ForumContentTarget::topic(topic), topic),
+        ("reply", ForumContentTarget::reply(quoted_reply), quoted_reply),
+    ] {
+        let revision = forum_relation_revision::Entity::find()
+            .filter(forum_relation_revision::Column::TenantId.eq(tenant))
+            .filter(forum_relation_revision::Column::TargetKind.eq(kind))
+            .filter(forum_relation_revision::Column::TargetId.eq(target_id))
+            .one(&db).await.unwrap().unwrap();
+        quotes.push(ForumQuoteReference::new(target, revision.revision_id).unwrap());
+    }
+    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
+        records: HashMap::new(),
+    }));
+    let before = relation_revision_count(&db, tenant).await;
+    for (actor, context_actor, fact_actor, admit) in [
+        (low_trust, Some(low_trust), allowed, false),
+        (denied, Some(denied), denied, false),
+        (allowed, None, allowed, false),
+        (allowed, Some(low_trust), allowed, false),
+        (allowed, Some(allowed), allowed, true),
+    ] {
+        let security = SecurityContext::from_permission_snapshot(
+            Some(actor),
+            &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ,
+              Permission::FORUM_REPLIES_UPDATE],
+        );
+        let context = context_actor.map(|id| PortContext::new(
+            tenant.to_string(), PortActor::user(id.to_string()), "en", "quote-audience-regression",
+        ).with_deadline(std::time::Duration::from_secs(5)));
+        let prepared = service.prepare(
+            tenant, ForumContentTarget::reply(consumer), "en", &document("Consumer"),
+            &security, quotes.clone(),
+        ).await.unwrap().with_quote_audience(
+            Arc::new(taxonomy.clone()), Some(Arc::new(QuoteTrustFacts { allowed: fact_actor })), context,
+        );
+        let txn = db.begin().await.unwrap();
+        let result = service.persist_in_tx(&txn, prepared).await;
+        if admit {
+            assert_eq!(result.unwrap().quote_count(), 2);
+        } else {
+            assert_eq!(result.unwrap_err().stable_code(), "FORUM_QUOTE_TARGET_UNAVAILABLE");
+        }
+        txn.commit().await.unwrap();
+        assert_eq!(relation_revision_count(&db, tenant).await, before + if admit { 1 } else { 0 });
+    }
+    assert!(taxonomy.calls.lock().unwrap().iter().any(|call| *call == "parents"));
 }
 
 #[tokio::test]
@@ -619,7 +778,7 @@ async fn new_source_rows_must_receive_one_legacy_relation_identity_before_forum_
         .into_iter()
         .collect(),
     };
-    let service = MentionRelationService::with_profiles(Arc::new(reader));
+    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(reader));
     let prepared = service
         .prepare(
             tenant_id,
@@ -657,7 +816,7 @@ async fn quote_owner_replace_replay_clear_and_cross_tenant_rejection_are_atomic(
     insert_topic_source(&db, other_tenant_id, other_topic_id, "Foreign source").await;
     apply_relation_migrations(&db).await;
 
-    let relation_service = MentionRelationService::with_profiles(Arc::new(FakeProfilesReader {
+    let relation_service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
         records: HashMap::new(),
     }));
     let security = SecurityContext::system();
@@ -1023,7 +1182,7 @@ async fn inline_quote_preserve_detects_concurrent_relation_replacement() {
     apply_relation_migrations(&db).await;
 
     let security = SecurityContext::system();
-    let relation_service = MentionRelationService::with_profiles(Arc::new(FakeProfilesReader {
+    let relation_service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
         records: HashMap::new(),
     }));
     let prepared = relation_service

@@ -73,6 +73,8 @@ impl ForumHttpRuntime {
         crate::ForumQuoteCommandService::new(self.db_clone())
             .with_event_bus(self.event_bus())
             .with_settings_providers(self.settings_providers.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_quote_audience_facts(self.audience_facts.clone())
     }
 
     fn topic_service(&self) -> crate::TopicService {

@@ -7,6 +7,9 @@ use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+};
 use crate::reply_create_transport::{
     ForumReplyCreateTransport, reply_create_audience_port_context,
 };
@@ -140,8 +143,19 @@ impl ForumContentCommandMutation {
         )?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let request = ctx.data_opt::<rustok_api::RequestContext>();
+        let quote_context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Graphql,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant_id,
+            auth,
+            request,
+            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+                .unwrap_or(tenant.default_locale.as_str()),
+        )?;
         let topic = super::forum_graphql_runtime(ctx)
             .topic_service(db.clone(), event_bus.clone())
+            .with_quote_audience_context(quote_context)
             .update_command(
                 tenant_id,
                 topic_id,
@@ -227,8 +241,19 @@ impl ForumContentCommandMutation {
         )?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let request = ctx.data_opt::<rustok_api::RequestContext>();
+        let quote_context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Graphql,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant_id,
+            auth,
+            request,
+            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+                .unwrap_or(tenant.default_locale.as_str()),
+        )?;
         let reply = super::forum_graphql_runtime(ctx)
             .reply_service(db.clone(), event_bus.clone())
+            .with_quote_audience_context(quote_context)
             .update_command(
                 tenant_id,
                 reply_id,

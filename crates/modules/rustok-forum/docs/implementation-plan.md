@@ -89,8 +89,10 @@ This is ordinary scoped remediation, not advancement of an audit ledger.
 - Historical revision and relation snapshot reads now require resource Read plus Manage-All;
   ordinary readers cannot enumerate old content. Newly added quotes require target Read and
   current non-public target/parent admission before relation writes; unchanged exact references
-  remain preservable. Full quote-target audience and historical publication checks remain open.
-  SQLite regressions authored, unrun.
+  remain preservable. New quote references now use the transaction-local canonical parent-topic
+  audience with host Taxonomy/facts and the authenticated transport context; missing or denied
+  external facts do not authorize a new quote. Existing references remain preservable.
+  Historical publication checks remain open. SQLite regressions authored, unrun.
 - Owner reply hydration now preserves non-public bodies for the admitted author or
   moderation-All reader, rejects unauthorized selected rows before loading bodies,
   and rejects a selected audience response with a changed parent/author/status.

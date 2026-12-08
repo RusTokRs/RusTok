@@ -212,8 +212,12 @@ impl ForumGraphqlRuntimeData {
         &self,
         db: DatabaseConnection,
     ) -> crate::ForumQuoteCommandService {
-        let service = crate::ForumQuoteCommandService::new(db)
-            .with_settings_providers(self.settings_providers.clone());
+        let mut service = crate::ForumQuoteCommandService::new(db)
+            .with_settings_providers(self.settings_providers.clone())
+            .with_quote_audience_facts(self.audience_facts.clone());
+        if let Some(taxonomy) = self.taxonomy_port.clone() {
+            service = service.with_taxonomy_port(taxonomy);
+        }
         match self.event_bus.clone() {
             Some(event_bus) => service.with_event_bus(event_bus),
             None => service,

@@ -342,6 +342,8 @@ pub struct TopicService {
     event_bus: TransactionalEventBus,
     settings: ForumSettingsProviders,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
+    quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    quote_context: Option<rustok_api::PortContext>,
     posting_policy_facts: Option<crate::SharedForumPostingPolicyFactsComposer>,
 }
 
@@ -352,6 +354,8 @@ impl TopicService {
             event_bus,
             settings: ForumSettingsProviders::default(),
             taxonomy_port: Arc::new(NoopForumTaxonomyPort),
+            quote_facts: None,
+            quote_context: None,
             posting_policy_facts: None,
         }
     }
@@ -363,6 +367,19 @@ impl TopicService {
 
     pub fn with_taxonomy_port(mut self, port: Arc<dyn ForumTaxonomyPort>) -> Self {
         self.taxonomy_port = port;
+        self
+    }
+
+    pub(crate) fn with_quote_audience_facts(
+        mut self,
+        facts: Option<crate::SharedForumAudienceFactsPort>,
+    ) -> Self {
+        self.quote_facts = facts;
+        self
+    }
+
+    pub(crate) fn with_quote_audience_context(mut self, context: rustok_api::PortContext) -> Self {
+        self.quote_context = Some(context);
         self
     }
 
@@ -1610,7 +1627,10 @@ impl TopicService {
                 &security,
                 quotes,
             )
-            .await?;
+            .await?
+            .with_quote_audience(
+                self.taxonomy_port.clone(), self.quote_facts.clone(), context.clone(),
+            );
 
         // Compose posting-policy facts before the transaction so fact reads
         // never race the writer lock; the decision itself is enforced below,
@@ -1863,7 +1883,10 @@ impl TopicService {
                                 &security,
                                 quotes,
                             )
-                            .await?,
+                            .await?
+                            .with_quote_audience(
+                                self.taxonomy_port.clone(), self.quote_facts.clone(), self.quote_context.clone(),
+                            ),
                     ),
                     Some(expectation),
                 )

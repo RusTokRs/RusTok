@@ -4,6 +4,9 @@ use rustok_api::{Permission, TenantContext};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+};
 use crate::{
     ForumQuoteReferenceInput, ForumQuoteTargetKindInput, ForumRelationSnapshotResponse,
     SetForumQuotesInput,
@@ -70,8 +73,19 @@ impl ForumQuoteCommandMutation {
         )?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let request = ctx.data_opt::<rustok_api::RequestContext>();
+        let quote_context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Graphql,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant_id,
+            auth,
+            request,
+            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+                .unwrap_or(tenant.default_locale.as_str()),
+        )?;
         let response = super::forum_graphql_runtime(ctx)
             .quote_command_service(db.clone())
+            .with_quote_audience_context(quote_context)
             .set_topic_quotes(
                 tenant_id,
                 topic_id,
@@ -101,8 +115,19 @@ impl ForumQuoteCommandMutation {
         )?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let request = ctx.data_opt::<rustok_api::RequestContext>();
+        let quote_context = topic_read_audience_port_context(
+            ForumTopicReadTransport::Graphql,
+            ForumTopicReadOperation::QuoteTarget,
+            tenant_id,
+            auth,
+            request,
+            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+                .unwrap_or(tenant.default_locale.as_str()),
+        )?;
         let response = super::forum_graphql_runtime(ctx)
             .quote_command_service(db.clone())
+            .with_quote_audience_context(quote_context)
             .set_reply_quotes(
                 tenant_id,
                 reply_id,

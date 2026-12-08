@@ -34,6 +34,9 @@ pub struct ReplyService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     settings: ForumSettingsProviders,
+    taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    quote_context: Option<rustok_api::PortContext>,
 }
 
 impl ReplyService {
@@ -42,11 +45,32 @@ impl ReplyService {
             db,
             event_bus,
             settings: ForumSettingsProviders::default(),
+            taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
+            quote_facts: None,
+            quote_context: None,
         }
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
         self.settings = settings;
+        self
+    }
+
+    pub(crate) fn with_taxonomy_port(mut self, port: std::sync::Arc<dyn crate::ForumTaxonomyPort>) -> Self {
+        self.taxonomy_port = port;
+        self
+    }
+
+    pub(crate) fn with_quote_audience_facts(
+        mut self,
+        facts: Option<crate::SharedForumAudienceFactsPort>,
+    ) -> Self {
+        self.quote_facts = facts;
+        self
+    }
+
+    pub(crate) fn with_quote_audience_context(mut self, context: rustok_api::PortContext) -> Self {
+        self.quote_context = Some(context);
         self
     }
 
@@ -679,7 +703,10 @@ impl ReplyService {
                 &security,
                 quotes,
             )
-            .await?;
+            .await?
+            .with_quote_audience(
+                self.taxonomy_port.clone(), self.quote_facts.clone(), self.quote_context.clone(),
+            );
 
         let initial_topic_id = existing.topic_id;
         let txn = self.db.begin().await?;

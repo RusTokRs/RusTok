@@ -2,7 +2,11 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use rustok_api::{AuthContext, Permission, TenantContext, has_any_effective_permission};
+use rustok_api::{AuthContext, Permission, RequestContext, TenantContext, has_any_effective_permission};
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+};
+
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
@@ -62,6 +66,7 @@ pub async fn set_topic_quotes(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(topic_id): Path<Uuid>,
     Json(input): Json<SetForumQuotesInput>,
 ) -> HttpResult<Json<ForumRelationSnapshotResponse>> {
@@ -95,8 +100,22 @@ pub async fn set_topic_quotes(
         Permission::FORUM_TOPICS_UPDATE,
         "Permission denied: forum_topics:update required",
     )?;
+    let quote_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::Rest,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant.id,
+        &auth,
+        Some(&request_context),
+        if request_context.locale.trim().is_empty() {
+            tenant.default_locale.as_str()
+        } else {
+            request_context.locale.as_str()
+        },
+    )
+    .map_err(quote_command_error)?;
     let response = runtime
         .quote_command_service()
+        .with_quote_audience_context(quote_context)
         .set_topic_quotes(tenant.id, topic_id, forum_security(&auth), input)
         .await
         .map_err(quote_command_error)?;
@@ -121,6 +140,7 @@ pub async fn set_reply_quotes(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(reply_id): Path<Uuid>,
     Json(input): Json<SetForumQuotesInput>,
 ) -> HttpResult<Json<ForumRelationSnapshotResponse>> {
@@ -154,8 +174,22 @@ pub async fn set_reply_quotes(
         Permission::FORUM_REPLIES_UPDATE,
         "Permission denied: forum_replies:update required",
     )?;
+    let quote_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::Rest,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant.id,
+        &auth,
+        Some(&request_context),
+        if request_context.locale.trim().is_empty() {
+            tenant.default_locale.as_str()
+        } else {
+            request_context.locale.as_str()
+        },
+    )
+    .map_err(quote_command_error)?;
     let response = runtime
         .quote_command_service()
+        .with_quote_audience_context(quote_context)
         .set_reply_quotes(tenant.id, reply_id, forum_security(&auth), input)
         .await
         .map_err(quote_command_error)?;

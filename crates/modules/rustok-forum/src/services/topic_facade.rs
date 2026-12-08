@@ -59,6 +59,12 @@ impl TopicService {
         self
     }
 
+    /// Request context for new quote admission on edit commands.
+    pub fn with_quote_audience_context(mut self, context: PortContext) -> Self {
+        self.inner = self.inner.with_quote_audience_context(context);
+        self
+    }
+
     pub fn with_posting_policy_facts(
         mut self,
         composer: crate::SharedForumPostingPolicyFactsComposer,
@@ -83,7 +89,8 @@ impl TopicService {
         facts_port: Option<SharedForumAudienceFactsPort>,
     ) -> Self {
         Self {
-            inner: topic_owner::TopicService::new(db.clone(), event_bus),
+            inner: topic_owner::TopicService::new(db.clone(), event_bus)
+                .with_quote_audience_facts(facts_port.clone()),
             create_audience: ForumTopicCreateAudienceAuthorizationService::new(
                 db.clone(),
                 facts_port,

@@ -9,6 +9,9 @@ use rustok_api::{
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+};
 use crate::reply_create_transport::{
     ForumReplyCreateTransport, reply_create_audience_port_context,
 };
@@ -104,6 +107,7 @@ pub async fn update_topic(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(topic_id): Path<Uuid>,
     Json(input): Json<UpdateTopicCommandInput>,
 ) -> HttpResult<Json<TopicResponse>> {
@@ -126,8 +130,22 @@ pub async fn update_topic(
         Permission::FORUM_TOPICS_UPDATE,
         "Permission denied: forum_topics:update required",
     )?;
+    let quote_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::Rest,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant.id,
+        &auth,
+        Some(&request_context),
+        if request_context.locale.trim().is_empty() {
+            tenant.default_locale.as_str()
+        } else {
+            request_context.locale.as_str()
+        },
+    )
+    .map_err(command_error)?;
     let topic = runtime
         .topic_service()
+        .with_quote_audience_context(quote_context)
         .update_command(tenant.id, topic_id, forum_security(&auth), input)
         .await
         .map_err(command_error)?;
@@ -215,6 +233,7 @@ pub async fn update_reply(
     State(runtime): State<crate::controllers::ForumHttpRuntime>,
     tenant: TenantContext,
     auth: AuthContext,
+    request_context: RequestContext,
     Path(reply_id): Path<Uuid>,
     Json(input): Json<UpdateReplyCommandInput>,
 ) -> HttpResult<Json<ReplyResponse>> {
@@ -237,8 +256,22 @@ pub async fn update_reply(
         Permission::FORUM_REPLIES_UPDATE,
         "Permission denied: forum_replies:update required",
     )?;
+    let quote_context = topic_read_audience_port_context(
+        ForumTopicReadTransport::Rest,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant.id,
+        &auth,
+        Some(&request_context),
+        if request_context.locale.trim().is_empty() {
+            tenant.default_locale.as_str()
+        } else {
+            request_context.locale.as_str()
+        },
+    )
+    .map_err(command_error)?;
     let reply = runtime
         .reply_service()
+        .with_quote_audience_context(quote_context)
         .update_command(tenant.id, reply_id, forum_security(&auth), input)
         .await
         .map_err(command_error)?;

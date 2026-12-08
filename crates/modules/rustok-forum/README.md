@@ -577,7 +577,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   Topic revision history has services but no API or UI. History and relation snapshot services require
   resource Read plus Manage-All; ordinary current-content read is not historical access. Newly added
   quote references require target Read and non-public target/parent admission, while exact existing
-  references remain preservable. Full target audience and historical publication checks remain open.
+  references remain preservable. New targets use the canonical transactional parent-topic audience,
+  including inherited category and topic-local restrictions, with host facts and the actual caller context.
+  Contextless owner commands cannot satisfy external-fact-only rules. Historical publication checks remain open.
 - Attachment relations have a service but no transport or UI.
 - Widget list previews (`forum.topic_list`) run under owner read semantics, which
   `DECISIONS/2026-10-09-forum-widget-preview-owner-audience.md` chose deliberately: the candidate
