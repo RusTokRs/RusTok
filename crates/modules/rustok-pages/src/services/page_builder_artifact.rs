@@ -267,6 +267,7 @@ impl PageBuilderArtifactService {
             locale,
             fallback_locale,
             channel_slug,
+            None,
         )
         .await?;
         let resolved = match binding {
@@ -300,11 +301,41 @@ impl PageBuilderArtifactService {
             locale,
             fallback_locale,
             channel_slug,
+            None,
         )
         .await?
         .is_some();
         txn.commit().await?;
         Ok(bound)
+    }
+
+    /// Choose a channel-less sitemap landing from actual translated locales.
+    /// The caller orders additional locales deterministically; the normal default
+    /// and platform candidates still come first when they have a translation.
+    pub(crate) async fn load_sitemap_bound_artifact(
+        &self,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        default_locale: &str,
+        translated_locales: &[String],
+    ) -> PagesResult<Option<PublishedLandingArtifact>> {
+        let txn = self.db.begin().await?;
+        let binding = resolve_public_binding_in_tx(
+            &txn,
+            tenant_id,
+            page_id,
+            default_locale,
+            None,
+            None,
+            Some(translated_locales),
+        )
+        .await?;
+        let artifact = match binding {
+            Some(binding) => Some(self.load_public_artifact_in_tx(&txn, &binding).await?),
+            None => None,
+        };
+        txn.commit().await?;
+        Ok(artifact)
     }
 
     async fn load_public_artifact_in_tx(
@@ -354,6 +385,7 @@ async fn resolve_public_binding_in_tx(
     locale: &str,
     fallback_locale: Option<&str>,
     channel_slug: Option<&str>,
+    sitemap_locales: Option<&[String]>,
 ) -> PagesResult<Option<page_published_landing_artifact::Model>> {
     let Some(candidates) = public_landing_locale_candidates_in_tx(
         txn,
@@ -366,6 +398,23 @@ async fn resolve_public_binding_in_tx(
     .await?
     else {
         return Ok(None);
+    };
+    let candidates = if let Some(locales) = sitemap_locales {
+        // A sitemap URL must name an actual translation of this same page.
+        let mut preferred: Vec<_> = candidates
+            .iter()
+            .filter(|locale| locales.contains(locale))
+            .cloned()
+            .collect();
+        preferred.extend(
+            locales
+                .iter()
+                .filter(|locale| !candidates.contains(locale))
+                .cloned(),
+        );
+        preferred
+    } else {
+        candidates
     };
     let mut bindings =
         find_landing_bindings_batch_in_tx(txn, tenant_id, page_id, &candidates).await?;

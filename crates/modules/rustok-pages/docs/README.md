@@ -61,7 +61,9 @@ channel visibility and deterministic published artifacts.
   description and primary image still come from the current published landing.
 - The search document of a page carries the text of the landing bound to the
   page locale. A published page without a bound landing has no search document
-  and no sitemap entry.
+  and no sitemap entry. The sitemap prefers the tenant default and platform
+  languages, then checks the other translations in locale order. Its primary
+  URL and image describe the same bound translation.
 - The revision journal of a document is readable under the document read rule
   (`pages:update` or `pages:publish` over the page); restoring a revision
   requires `pages:update`.

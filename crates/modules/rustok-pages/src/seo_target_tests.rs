@@ -226,6 +226,22 @@ async fn the_sitemap_lists_a_page_with_its_landing_image_and_omits_a_page_withou
 }
 
 #[tokio::test]
+async fn sitemap_uses_the_published_translation_when_the_default_locale_is_missing()
+-> TestResult<()> {
+    let fixture = reviewed_published_page_in_locale(None, None, "fr").await?;
+    let candidates = sitemap(&fixture).await?;
+    assert_eq!(candidates.len(), 1);
+    let candidate = &candidates[0];
+    assert_eq!(candidate.target_id, fixture.page_id);
+    assert_eq!(candidate.locale, "fr");
+    assert_eq!(candidate.route, "/fr/modules/pages?slug=shop");
+    assert_eq!(candidate.images[0].url, PUBLISHED_IMAGE);
+    assert_eq!(candidate.alternates.len(), 1);
+    assert_eq!(candidate.alternates[0].route, candidate.route);
+    Ok(())
+}
+
+#[tokio::test]
 async fn seo_reads_do_not_depend_on_the_working_document() -> TestResult<()> {
     let fixture = reviewed_published_page_on(None, None).await?;
     let body = page_body::Entity::find_by_id(fixture.body_id)
@@ -366,6 +382,14 @@ async fn reviewed_published_page_on(
     meta_description: Option<&str>,
     channel_slugs: Option<Vec<String>>,
 ) -> TestResult<Fixture> {
+    reviewed_published_page_in_locale(meta_description, channel_slugs, "en").await
+}
+
+async fn reviewed_published_page_in_locale(
+    meta_description: Option<&str>,
+    channel_slugs: Option<Vec<String>>,
+    locale: &str,
+) -> TestResult<Fixture> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
@@ -377,7 +401,7 @@ async fn reviewed_published_page_on(
             SecurityContext::system(),
             CreatePageInput {
                 translations: vec![PageTranslationInput {
-                    locale: "en".to_string(),
+                    locale: locale.to_string(),
                     title: PAGE_TITLE.to_string(),
                     slug: Some("shop".to_string()),
                     meta_title: None,
@@ -385,7 +409,7 @@ async fn reviewed_published_page_on(
                 }],
                 template: Some("default".to_string()),
                 body: Some(PageBodyInput {
-                    locale: "en".to_string(),
+                    locale: locale.to_string(),
                     document: landing_project(PUBLISHED_HEADING, PUBLISHED_IMAGE),
                 }),
                 channel_slugs,
@@ -402,7 +426,7 @@ async fn reviewed_published_page_on(
     let body_id = page_body::Entity::find()
         .filter(page_body::Column::TenantId.eq(tenant_id))
         .filter(page_body::Column::PageId.eq(draft.id))
-        .filter(page_body::Column::Locale.eq("en"))
+        .filter(page_body::Column::Locale.eq(locale))
         .one(&db)
         .await?
         .ok_or("draft body is missing from owner storage")?
@@ -420,7 +444,7 @@ async fn reviewed_published_page_on(
             PublishPageInput {
                 expected_version: draft.version,
                 expected_body_revisions: vec![PageBodyRevisionInput {
-                    locale: "en".to_string(),
+                    locale: locale.to_string(),
                     revision: body_revision,
                 }],
                 idempotency_key: "pages-seo-target-v1".to_string(),

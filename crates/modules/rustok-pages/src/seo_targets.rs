@@ -79,7 +79,12 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         )
         .await?;
 
-        Ok(Some(map_page_metadata(&page, landing_markup.as_deref())))
+        Ok(Some(map_page_metadata(
+            &page,
+            &page.effective_locale,
+            seo_translation(&page),
+            landing_markup.as_deref(),
+        )))
     }
 
     async fn resolve_route(
@@ -197,16 +202,35 @@ async fn load_page_sitemap_candidate(
     default_locale: &str,
     page: &PageSeoMetadata,
 ) -> AnyResult<Option<SeoSitemapCandidateRecord>> {
-    // Sitemap candidates come from `scan_public_published_pages`: pages without a channel
-    // restriction, so the landing is the one a visitor without a channel gets.
-    let landing_markup =
-        load_published_landing_markup(runtime, tenant_id, page, default_locale, None).await?;
-    // A published page without a published landing has no storefront route. Listing its URL
-    // would send crawlers to "not found".
-    let Some(landing_markup) = landing_markup else {
+    // A sitemap is not a request in the tenant default locale. Try the default
+    // and platform locales first, then other translations of this page.
+    let mut locales: Vec<_> = page
+        .translations
+        .iter()
+        .map(|item| item.locale.clone())
+        .collect();
+    locales.sort_unstable();
+    locales.dedup();
+    let landing = PageBuilderArtifactService::new(runtime.db.clone())
+        .load_sitemap_bound_artifact(tenant_id, page.id, default_locale, &locales)
+        .await
+        .map_err(SeoTargetError::provider)?;
+    let Some(landing) = landing else {
         return Ok(None);
     };
-    let mapped = map_page_metadata(page, Some(landing_markup.as_str()));
+    let Some(translation) = page
+        .translations
+        .iter()
+        .find(|item| item.locale == landing.locale)
+    else {
+        return Ok(None);
+    };
+    let mapped = map_page_metadata(
+        page,
+        &landing.locale,
+        Some(translation),
+        Some(&landing.body_html),
+    );
     Ok(Some(SeoSitemapCandidateRecord {
         target_kind: mapped.target_kind,
         target_id: mapped.target_id,
@@ -283,10 +307,10 @@ fn seo_title(translation: Option<&PageTranslationResponse>) -> String {
 /// Build the SEO record using metadata and, for content-derived values, the published landing.
 fn map_page_metadata(
     page: &PageSeoMetadata,
+    effective_locale: &str,
+    translation: Option<&PageTranslationResponse>,
     landing_markup: Option<&str>,
 ) -> SeoLoadedTargetRecord {
-    let effective_locale = &page.effective_locale;
-    let translation = seo_translation(page);
     let title = seo_title(translation);
     let description = translation
         .and_then(|item| item.meta_description.clone())
@@ -310,7 +334,7 @@ fn map_page_metadata(
     let mut template_fields = SeoTemplateFieldMap::default();
     template_fields.insert("title", title.clone());
     template_fields.insert("description", description.clone().unwrap_or_default());
-    template_fields.insert("locale", effective_locale.clone());
+    template_fields.insert("locale", effective_locale.to_string());
     template_fields.insert("route", canonical_route.clone());
     if let Some(slug) = slug {
         template_fields.insert("slug", slug);
@@ -325,7 +349,7 @@ fn map_page_metadata(
         target_kind,
         target_id: page.id,
         requested_locale: Some(page.requested_locale.clone()),
-        effective_locale: effective_locale.clone(),
+        effective_locale: effective_locale.to_string(),
         title: title.clone(),
         description: description.clone(),
         canonical_route: canonical_route.clone(),
@@ -345,14 +369,14 @@ fn map_page_metadata(
             kind: Some("website".to_string()),
             site_name: None,
             url: None,
-            locale: Some(effective_locale.clone()),
+            locale: Some(effective_locale.to_string()),
             images: open_graph_images,
         },
         structured_data: schema::web_page_with_image(
             structured_name,
             description.as_deref(),
             primary_image.as_ref(),
-            effective_locale.as_str(),
+            effective_locale,
         ),
         fallback_source: "pages".to_string(),
         template_fields,
