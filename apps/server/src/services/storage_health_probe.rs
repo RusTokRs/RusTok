@@ -70,37 +70,78 @@ async fn probe_storage_backend(
     let storage = storage.clone();
     let driver = storage.kind.as_str();
     let stop = StopHandle::ensure(ctx);
-    let operation = async move {
-        let data = bytes::Bytes::from_static(b"ok");
-        let write = tokio::time::timeout(
-            STORAGE_PROBE_IO_TIMEOUT,
-            storage
-                .objects
-                .put_opts(&probe, data.into(), storage.put_options("text/plain")),
-        )
-        .await;
-        // Both a reported error and a timeout can leave an object behind.
-        // Reuse the key on the next probe even if this cleanup also fails.
-        let cleanup =
-            tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(&probe)).await;
-        if !matches!(write, Ok(Ok(_))) {
-            if !matches!(cleanup, Ok(Ok(()))) {
-                tracing::warn!(
-                    error_code = "storage_health_probe_ambiguous_write_cleanup_failed",
-                    "Storage health probe cleanup after an ambiguous write failure did not complete"
-                );
-            }
-            return Err("storage health probe write failed".to_string());
-        }
-        if !matches!(cleanup, Ok(Ok(()))) {
-            return Err("storage health probe cleanup failed".to_string());
-        }
-        Ok(())
-    };
+    let operation = async move { probe_storage_io(&storage, &probe).await };
     run_owned_storage_probe(&state, &stop, operation, move |healthy| {
         rustok_telemetry::metrics::update_storage_health(driver, healthy);
     })
     .await
+}
+
+async fn probe_storage_io(
+    storage: &StorageRuntime,
+    probe: &object_store::path::Path,
+) -> std::result::Result<(), String> {
+    // Use a new payload on the reused key so a stale read cannot prove that
+    // this write was readable.
+    let expected = bytes::Bytes::copy_from_slice(Uuid::new_v4().as_bytes());
+    let deadline = tokio::time::Instant::now() + STORAGE_PROBE_IO_TIMEOUT;
+    let round_trip = async {
+        tokio::time::timeout_at(
+            deadline,
+            storage.objects.put_opts(
+                probe,
+                expected.clone().into(),
+                storage.put_options("application/octet-stream"),
+            ),
+        )
+        .await
+        .map_err(|_| "storage health probe write timed out")?
+        .map_err(|_| "storage health probe write failed")?;
+
+        tokio::time::timeout_at(
+            deadline,
+            verify_storage_probe_read(storage, probe, &expected),
+        )
+        .await
+        .map_err(|_| "storage health probe read timed out")?
+    }
+    .await;
+
+    // A failed or timed-out write may have created an object, and a failed
+    // read does not remove it. Reserve a separate cleanup budget in all cases.
+    let cleanup =
+        tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(probe)).await;
+    if !matches!(cleanup, Ok(Ok(()))) {
+        if let Err(reason) = round_trip {
+            tracing::warn!(
+                error_code = "storage_health_probe_cleanup_after_failure",
+                reason,
+                "Storage health probe cleanup did not complete"
+            );
+        } else {
+            return Err("storage health probe cleanup failed".to_string());
+        }
+    }
+    round_trip.map_err(str::to_owned)
+}
+
+async fn verify_storage_probe_read(
+    storage: &StorageRuntime,
+    probe: &object_store::path::Path,
+    expected: &[u8],
+) -> std::result::Result<(), &'static str> {
+    const READ_FAILED: &str = "storage health probe read failed";
+    const UNEXPECTED_CONTENT: &str = "storage health probe returned unexpected content";
+
+    let object = storage.objects.get(probe).await.map_err(|_| READ_FAILED)?;
+    if object.meta.size != expected.len() as u64 {
+        return Err(UNEXPECTED_CONTENT);
+    }
+    let bytes = object.bytes().await.map_err(|_| READ_FAILED)?;
+    if bytes.as_ref() != expected {
+        return Err(UNEXPECTED_CONTENT);
+    }
+    Ok(())
 }
 
 async fn run_owned_storage_probe(
@@ -118,7 +159,7 @@ async fn run_owned_storage_probe(
     .ok_or_else(|| "storage health probe unavailable during shutdown".to_string())?;
 
     // A cancelled caller drops only its join handle. The retained guard
-    // gives the bounded task ownership until the write and cleanup finish.
+    // gives the bounded task ownership until the round trip and cleanup finish.
     tokio::spawn(async move {
         let _guard = guard;
         let result = operation.await;
@@ -200,6 +241,55 @@ mod tests {
         )
         .await;
         assert!(rejected.is_err());
+    }
+
+    #[tokio::test]
+    async fn storage_probe_cleans_up_after_the_read_body_times_out() {
+        use object_store::throttle::{ThrottleConfig, ThrottledStore};
+
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        let mut storage = StorageRuntime::in_memory();
+        let backend = Arc::clone(&storage.objects);
+        let throttled = Arc::new(ThrottledStore::new(
+            Arc::clone(&backend),
+            ThrottleConfig {
+                wait_get_per_byte: STORAGE_PROBE_IO_TIMEOUT,
+                ..ThrottleConfig::default()
+            },
+        ));
+        storage.objects = throttled.clone();
+        let key = storage_health_probe_key(&storage_health_probe_state(&ctx)).unwrap();
+
+        let error = probe_storage_backend(&ctx, &storage).await.unwrap_err();
+        assert_eq!(error, "storage health probe read timed out");
+        assert!(matches!(
+            backend.head(&key).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+
+        throttled.config_mut(|config| config.wait_get_per_byte = Duration::ZERO);
+        probe_storage_backend(&ctx, &storage).await.unwrap();
+        assert!(matches!(
+            backend.head(&key).await,
+            Err(object_store::Error::NotFound { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn storage_probe_rejects_stale_bytes_of_the_expected_length() {
+        let storage = StorageRuntime::in_memory();
+        let key = object_store::path::Path::from("stale-probe");
+        storage
+            .objects
+            .put(&key, bytes::Bytes::from_static(b"old").into())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            verify_storage_probe_read(&storage, &key, b"new").await,
+            Err("storage health probe returned unexpected content")
+        );
     }
 
     #[test]

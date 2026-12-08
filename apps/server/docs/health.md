@@ -93,6 +93,10 @@ their selected surface.
   independently.
 - `storage` — non-critical object-store check in Media-enabled runtimes.
   HTTP readiness and GraphQL `systemHealth` share the same serialized probe.
+  It writes and reads back a fresh payload on a runtime-owned staging key,
+  then deletes the object even if the read failed or returned stale bytes.
+  Write and read-back share a two-second deadline; cleanup gets its own
+  two-second budget. A write-only backend cannot report healthy.
   The probe task publishes `rustok_media_storage_health` before releasing its
   lock, even if the original request times out or is cancelled. Admission
   delays and shutdown rejections can degrade a response without replacing the

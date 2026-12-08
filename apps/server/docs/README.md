@@ -690,9 +690,10 @@ Local documentation for the main RusToK backend host application. This file capt
   Its non-nil object identity and operation lock are scoped to the
   `ServerRuntimeContext`, so concurrent probes cannot overwrite or delete
   each other's staging object. After admission, a bounded task keeps the lock
-  through the write and cleanup even if its HTTP/GraphQL waiter is cancelled.
-  Both I/O steps have a two-second deadline; a write error or timeout still
-  attempts cleanup, and later probes reuse the same key. Shutdown closes
+  through the write, read-back and cleanup even if its HTTP/GraphQL waiter
+  is cancelled. The write and exact read-back of a fresh payload share a
+  two-second deadline. Cleanup has its own two-second budget after either
+  success or failure, and later probes reuse the same key. Shutdown closes
   admission and waits up to five seconds for an admitted probe. This does not
   guarantee cleanup after process death or a delayed backend commit. Both health
   transports resolve storage from
