@@ -116,7 +116,13 @@ pages-starter-visualLocale = Язык общих секций
 pages-starter-visualOpen = Открыть редактор
 pages-starter-visualSave = Сохранить содержимое шаблона
 pages-starter-visualSaved = Содержимое шаблона сохранено
-pages-starter-visualFailed = Нет подтверждения сохранения. Правки остались в редакторе. Перед обновлением проверьте каталог в другой вкладке.
+pages-starter-visualFailed = Сохранение не подтверждено. Скопируйте черновик перед обновлением и проверьте каталог в другой вкладке.
+pages-starter-visualUnsaved = Несохранённые изменения
+pages-starter-visualShowCopy = Показать JSON черновика
+pages-starter-visualHideCopy = Скрыть JSON черновика
+pages-starter-visualDraftJson = JSON черновика стартового шаблона
+pages-starter-visualCopyHelp = Перед закрытием или обновлением вкладки выделите и скопируйте весь JSON в безопасное место. В нём только содержимое шаблона, без настроек каталога и определений общих секций.
+pages-starter-visualCopyFailed = Не удалось подготовить JSON черновика.
 pages-starter-visualInvalidLocale = Введите корректный код языка.
 pages-starter-visualRequiresClient = Для этого редактора нужен интерактивный клиент Fly.
 

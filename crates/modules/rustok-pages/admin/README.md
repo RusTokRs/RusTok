@@ -32,9 +32,13 @@ active page of the blueprint in a sandboxed preview with no external media.
 The selected language is only used to read and validate shared sections;
 the starter itself is not locale-scoped. The preview does not load a layout.
 A document save changes neither catalog metadata, shared definitions, nor pages.
-Conflicting or uncertain saves keep the draft in the open workspace; there
-is no draft persistence after the tab closes. No-JavaScript admin builds do
-not provide this visual editor.
+Conflicting or uncertain saves keep the draft in the open workspace.
+**Show draft JSON** exposes the latest unsaved starter body as read-only
+text to copy before refreshing or closing the tab. It includes all pages and
+keeps shared-section references without exporting the projected catalog or
+its settings. It does not save to the server or to browser storage. A save
+acknowledges only the submitted body; later edits still count as unsaved.
+No-JavaScript admin builds do not provide this visual editor.
 
 > **For contributors and AI agents — choose the relevant guide before modifying this package:**
 > [Architecture](../../../../docs/UI/module-package-architecture.md) |
@@ -170,6 +174,11 @@ receipt lookup from pairing a committed acknowledgement with pre-commit draft
 metadata. Unknown receipts remain read-only and do not resubmit operations.
 
 ## Known Limitations / Pending Implementation
+
+- **Starter recovery is manual.** The visual starter editor does not persist
+  unsaved changes across reloads or support reimporting or merging a copied
+  draft. Copy the draft before leaving and reapply changes against the latest
+  catalog revision.
 
 - **A failed draft save is not retried on its own.** When the save that follows an applied edit is
   rejected, the browser intent still succeeds: the response carries `save_failure` and asks for a

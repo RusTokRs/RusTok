@@ -6,9 +6,9 @@ use leptos::task::spawn_local;
 use leptos_ui_routing::use_route_query_value;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::{UiCspNonce, UiRouteContext, encode_ui_query_pairs};
-use rustok_ui_leptos::{Button, ButtonVariant, Input};
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Textarea};
 
-use crate::{access::effective_permissions_grant, i18n::t, transport};
+use crate::{access::effective_permissions_grant, core::starter_draft_json, i18n::t, transport};
 
 const KEY: &str = "pages_starter_key";
 const REVISION: &str = "pages_starter_revision";
@@ -96,7 +96,19 @@ fn StarterDocumentEditor(
     let saved = message("pages.starter.visualSaved", "Starter content saved");
     let failed = message(
         "pages.starter.visualFailed",
-        "Save not confirmed. Your edits are still open. Check the catalog in another tab before reloading.",
+        "Save not confirmed. Copy your draft before reloading, then check the catalog in another tab.",
+    );
+    let unsaved = message("pages.starter.visualUnsaved", "Unsaved changes");
+    let show_copy = message("pages.starter.visualShowCopy", "Show draft JSON");
+    let hide_copy = message("pages.starter.visualHideCopy", "Hide draft JSON");
+    let draft_label = message("pages.starter.visualDraftJson", "Starter draft JSON");
+    let copy_help = message(
+        "pages.starter.visualCopyHelp",
+        "Select all and copy this JSON somewhere safe before closing or reloading. It contains the starter body, not its catalog settings or the definitions of shared sections.",
+    );
+    let copy_failed = message(
+        "pages.starter.visualCopyFailed",
+        "Could not prepare draft JSON.",
     );
     let invalid_locale = message(
         "pages.starter.visualInvalidLocale",
@@ -113,6 +125,10 @@ fn StarterDocumentEditor(
     let opened = RwSignal::new(None::<(String, ProjectDocument)>);
     let draft = RwSignal::new(None::<ProjectDocument>);
     let saved_document = RwSignal::new(None::<ProjectDocument>);
+    let dirty = Memo::new(move |_| {
+        draft.with(|draft| saved_document.with(|saved| draft.is_some() && draft != saved))
+    });
+    let copy_open = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let feedback = RwSignal::new(None::<(bool, String)>);
     let open = move || {
@@ -152,14 +168,16 @@ fn StarterDocumentEditor(
         });
     };
     let on_change = Callback::new(move |document: ProjectDocument| {
+        // The editor may finish a queued change while a save is in flight.
+        // The acknowledgement updates only the snapshot sent with that request.
+        draft.set(Some(document));
         if !busy.get_untracked() {
-            draft.set(Some(document));
             feedback.set(None);
         }
     });
     let on_error = Callback::new(move |error: String| feedback.set(Some((false, error))));
     let save = move || {
-        if busy.get_untracked() || draft.get_untracked() == saved_document.get_untracked() {
+        if busy.get_untracked() || !dirty.get_untracked() {
             return;
         }
         let Some(owner) = scope() else { return };
@@ -199,11 +217,13 @@ fn StarterDocumentEditor(
             if opened.is_disposed() || scope() != Some(owner) {
                 return;
             }
-            busy.set(false);
             match result {
                 Ok(new_revision) => {
                     revision.set(new_revision);
                     saved_document.set(Some(document));
+                    if !dirty.get_untracked() {
+                        copy_open.set(false);
+                    }
                     starter_generation.update(|value| *value = value.wrapping_add(1));
                     feedback.set(Some((true, saved.get_value())));
                 }
@@ -211,6 +231,7 @@ fn StarterDocumentEditor(
                     feedback.set(Some((false, format!("{} {}", error, failed.get_value()))))
                 }
             }
+            busy.set(false);
         });
     };
     view! {
@@ -235,9 +256,31 @@ fn StarterDocumentEditor(
             {move || opened.get().map(|(locale, document)| view! {
                 <div class="space-y-3">
                     <p class="text-sm">{locale_label.get_value()}{": "}{locale}</p>
-                    <Button variant=ButtonVariant::Default loading=move || busy.get()
-                        disabled=move || draft.get() == saved_document.get()
-                        on_click=Box::new(save)>{save_label.get_value()}</Button>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <Button variant=ButtonVariant::Default loading=move || busy.get()
+                            disabled=move || !dirty.get()
+                            on_click=Box::new(save)>{save_label.get_value()}</Button>
+                        <Show when=move || dirty.get()>
+                            <span class="text-sm">{unsaved.get_value()}</span>
+                            <Button variant=ButtonVariant::Outline
+                                attr:aria-expanded=move || if copy_open.get() { "true" } else { "false" }
+                                on_click=Box::new(move || copy_open.update(|open| *open = !*open))>
+                                {move || if copy_open.get() { hide_copy.get_value() } else { show_copy.get_value() }}
+                            </Button>
+                        </Show>
+                    </div>
+                    <Show when=move || copy_open.get() && dirty.get()>
+                        {move || draft.with(|draft| draft.as_ref().map(starter_draft_json)).map(|result| match result {
+                            Ok(json) => view! {
+                                <div class="space-y-2">
+                                    <p class="text-sm">{copy_help.get_value()}</p>
+                                    <Textarea aria_label=draft_label.get_value() default_value=json
+                                        rows=8 class="font-mono text-xs" attr:readonly=true />
+                                </div>
+                            }.into_any(),
+                            Err(_) => view! { <p role="alert">{copy_failed.get_value()}</p> }.into_any(),
+                        })}
+                    </Show>
                     <fieldset disabled=move || busy.get()>
                         <fly_leptos::FlyEditorWorkspace document instance_id="pages-starter-editor".to_string()
                             on_change on_error messages=messages.get_value()

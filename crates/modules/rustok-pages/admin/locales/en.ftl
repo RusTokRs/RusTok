@@ -120,7 +120,13 @@ pages-starter-visualLocale = Language for shared sections
 pages-starter-visualOpen = Open editor
 pages-starter-visualSave = Save starter content
 pages-starter-visualSaved = Starter content saved
-pages-starter-visualFailed = Save not confirmed. Your edits are still open. Check the catalog in another tab before reloading.
+pages-starter-visualFailed = Save not confirmed. Copy your draft before reloading, then check the catalog in another tab.
+pages-starter-visualUnsaved = Unsaved changes
+pages-starter-visualShowCopy = Show draft JSON
+pages-starter-visualHideCopy = Hide draft JSON
+pages-starter-visualDraftJson = Starter draft JSON
+pages-starter-visualCopyHelp = Select all and copy this JSON somewhere safe before closing or reloading. It contains the starter body, not its catalog settings or the definitions of shared sections.
+pages-starter-visualCopyFailed = Could not prepare draft JSON.
 pages-starter-visualInvalidLocale = Enter a valid language code.
 pages-starter-visualRequiresClient = This workspace needs the interactive Fly client.
 

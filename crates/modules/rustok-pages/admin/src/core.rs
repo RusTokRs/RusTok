@@ -3,6 +3,14 @@ use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_ui_core::{AdminQueryKey, normalize_ui_text, parse_ui_csv};
 use serde_json::{Value, json};
 
+/// Export the draft body, not the shared catalog projected into the starter editor.
+pub(crate) fn starter_draft_json(document: &fly::ProjectDocument) -> fly::FlyResult<String> {
+    let mut body = document.clone();
+    fly::set_symbol_descriptors(&mut body, Vec::new());
+    body.project_mut().extensions.remove("flySymbolsRevision");
+    fly::GrapesJsCodec::encode_pretty(&body)
+}
+
 /// Draft sessions belong to a page. A page change must clear the previous
 /// page's route token in the same query update without deleting its session.
 /// Pages document locale, separate from the host UI language and from Fly runtime locale.
@@ -852,5 +860,42 @@ pub fn compute_symbol_usage(
         symbol_id: symbol_id.to_owned(),
         dependent_templates,
         dependent_page_ids: pages,
+    }
+}
+
+#[cfg(test)]
+mod starter_draft_tests {
+    use super::*;
+
+    #[test]
+    fn recovery_keeps_the_whole_blueprint_without_copying_shared_definitions() {
+        let draft = json!({
+            "pages": [
+                {"id": "home", "component": {"type": "wrapper", "components": [
+                    {"type": "default", "symbolId": "shared-header"}
+                ]}},
+                {"id": "contact", "component": {"type": "wrapper", "components": [
+                    {"type": "text", "content": "Несохранённый текст"}
+                ]}}
+            ],
+            "flySymbols": [{"id": "shared-header", "components": []}],
+            "flySymbolsRevision": "catalog-only",
+            "futureField": {"preserve": true}
+        });
+        let mut document = fly::GrapesJsCodec::decode_ref(&draft).unwrap();
+        document.set_document_kind(fly::DocumentKind::StarterPreset);
+        let before = fly::GrapesJsCodec::encode_value(&document).unwrap();
+        let exported: Value =
+            serde_json::from_str(&starter_draft_json(&document).unwrap()).unwrap();
+
+        let mut expected = before.clone();
+        let fields = expected.as_object_mut().unwrap();
+        fields.remove("flySymbols");
+        fields.remove("flySymbolsRevision");
+        assert_eq!(exported, expected);
+        let restored = fly::GrapesJsCodec::decode_value(exported).unwrap();
+        assert_eq!(restored.document_kind(), fly::DocumentKind::StarterPreset);
+        assert!(fly::document_has_symbol_instances(&restored));
+        assert_eq!(fly::GrapesJsCodec::encode_value(&document).unwrap(), before);
     }
 }
