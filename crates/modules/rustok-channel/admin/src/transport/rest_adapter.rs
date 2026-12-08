@@ -45,6 +45,23 @@ fn http_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(reqwest::Client::new)
 }
 
+pub(super) fn bootstrap_path(request: crate::model::ChannelAdminBootstrapRequest) -> String {
+    let mut path = format!(
+        "/api/channels/bootstrap?channel_page={}&policy_page={}",
+        request.channel_page, request.policy_page,
+    );
+    // All interpolated values are typed numeric pages or UUIDs, never raw query text.
+    if let Some(id) = request.channel_id {
+        path.push_str("&channel_id=");
+        path.push_str(&id.to_string());
+    }
+    if let Some(id) = request.policy_set_id {
+        path.push_str("&policy_set_id=");
+        path.push_str(&id.to_string());
+    }
+    path
+}
+
 pub(super) async fn get_json<T>(
     path: &str,
     token: Option<String>,
@@ -196,4 +213,27 @@ async fn extract_api_error(response: reqwest::Response) -> String {
     }
 
     trimmed.to_string()
+}
+
+#[cfg(test)]
+mod pagination_tests {
+    use super::bootstrap_path;
+    use crate::model::ChannelAdminBootstrapRequest;
+
+    #[test]
+    fn bootstrap_sends_independent_pages_and_selected_ids() {
+        let channel = uuid::Uuid::from_u128(1);
+        let policy = uuid::Uuid::from_u128(2);
+        assert_eq!(
+            bootstrap_path(ChannelAdminBootstrapRequest {
+                channel_page: 3,
+                policy_page: 2,
+                channel_id: Some(channel),
+                policy_set_id: Some(policy),
+            }),
+            format!(
+                "/api/channels/bootstrap?channel_page=3&policy_page=2&channel_id={channel}&policy_set_id={policy}"
+            ),
+        );
+    }
 }

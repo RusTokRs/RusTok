@@ -161,3 +161,9 @@ channel-trace-stage-query = Query
 common-cancel = Cancel
 common-delete = Delete
 common-edit = Edit
+
+channel-pagination-page = Page { $page } of { $total }
+channel-pagination-previous = Previous
+channel-pagination-next = Next
+channel-pagination-policies = Policy set pages
+channel-pagination-channels = Channel pages

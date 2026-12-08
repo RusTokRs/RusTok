@@ -1315,6 +1315,7 @@ fn channel_rest_control_plane_dto_is_owned_by_channel_crate() {
         .expect("server channel controller should read");
 
     let owner_markers = [
+        "pub struct ChannelBootstrapRequest",
         "pub struct ChannelBootstrapResponse",
         "pub struct CreateResolutionPolicySetRequest",
         "pub struct CreateResolutionRuleRequest",
@@ -1356,6 +1357,8 @@ fn channel_rest_control_plane_dto_is_owned_by_channel_crate() {
 
     for marker in [
         "ChannelBootstrapResponse::<crate::context::ChannelContext>",
+        "Query(request): Query<ChannelBootstrapRequest>",
+        ".read_admin_catalog(tenant.id, request)",
         "create_resolution_policy_set_input(tenant.id, input)",
         "create_resolution_rule_input(input)",
         "update_resolution_rule_input(input)",

@@ -4,7 +4,7 @@ use rustok_ui_leptos::{Button, Checkbox, Input};
 #[component]
 pub(super) fn PolicyWorkbench(
     policy_sets: Vec<ChannelResolutionPolicySetDetail>,
-    channels: Vec<ChannelDetail>,
+    channels: Vec<ChannelAdminOption>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
     tenant: Option<String>,
@@ -37,36 +37,8 @@ pub(super) fn PolicyWorkbench(
         "channel.policies.emptyBody",
         "Create the first policy set when channel selection should depend on locale, OAuth app, or richer host matching instead of only explicit selectors and host targets.",
     );
-    let selected_policy_set_query = use_route_query_value(AdminQueryKey::PolicySetId.as_str());
-    let selected_policy_rule_query = use_route_query_value(AdminQueryKey::PolicyRuleId.as_str());
     let policy_query_writer = use_route_query_writer();
-    let policy_sets_for_selection = policy_sets.clone();
     let create_policy_ctx = StoredValue::new((token.clone(), tenant.clone(), ui_locale.clone()));
-
-    Effect::new(move |_| {
-        let selected_policy_set_id = selected_policy_set_query.get();
-        let selected_policy_rule_id = selected_policy_rule_query.get();
-
-        match channel_policy_selection_cleanup(
-            &policy_sets_for_selection,
-            selected_policy_set_id.as_deref(),
-            selected_policy_rule_id.as_deref(),
-        ) {
-            ChannelPolicySelectionCleanup::None => {}
-            ChannelPolicySelectionCleanup::ClearRule => {
-                policy_query_writer.clear_key(AdminQueryKey::PolicyRuleId.as_str());
-            }
-            ChannelPolicySelectionCleanup::ClearPolicySetAndRule => {
-                policy_query_writer.update(
-                    vec![
-                        (AdminQueryKey::PolicySetId.as_str().to_string(), None),
-                        (AdminQueryKey::PolicyRuleId.as_str().to_string(), None),
-                    ],
-                    false,
-                );
-            }
-        }
-    });
 
     let on_create = move |ev: SubmitEvent| {
         ev.prevent_default();
@@ -74,6 +46,7 @@ pub(super) fn PolicyWorkbench(
         set_feedback.set(None);
         set_error.set(None);
         let (token, tenant, ui_locale) = create_policy_ctx.get_value();
+        let policy_query_writer = policy_query_writer.clone();
 
         spawn_local({
             async move {
@@ -101,6 +74,16 @@ pub(super) fn PolicyWorkbench(
                         create_slug.set(String::new());
                         create_name.set(String::new());
                         create_is_active.set(false);
+                        policy_query_writer.update(
+                            vec![
+                                (
+                                    AdminQueryKey::PolicySetId.as_str().to_string(),
+                                    Some(policy_set.id),
+                                ),
+                                (AdminQueryKey::PolicyRuleId.as_str().to_string(), None),
+                            ],
+                            true,
+                        );
                         set_refresh_nonce.update(|value| *value += 1);
                     }
                     Err(err) => set_error.set(Some(err.to_string())),

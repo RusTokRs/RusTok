@@ -13,8 +13,6 @@
   execution evidence. See the [owner plan](docs/implementation-plan.md#selected-commerce-channel-reads-2026-10-30-source-work).
   This does not certify the pre-existing cache/routing flows or promote their readiness.
 
-- Channel bootstrap still loads all channel details and policy sets for the tenant;
-  the bounded owner channel list is not yet wired into either admin bootstrap transport.
 - Channel and policy-set display names still live in base rows. Locale-attributed
   storage and exact-locale/fallback projections are tracked in the
   [owner plan](docs/implementation-plan.md#open-results).
@@ -109,6 +107,12 @@ Paged owner catalog reads accept one-based pages of 1–250 channels and reject
 offsets outside the signed 64-bit database range. Catalog reads sort by default
 first, then creation timestamp and UUID. Policy rules are evaluated in ascending
 priority, creation timestamp and UUID order, which also governs admin reads.
+
+The native and REST admin bootstrap read independent 20-row pages of channel details
+and policy sets. A selected channel or policy set outside its page is pinned once,
+after the page rows, and excluded from pagination totals. Missing or foreign selections
+are omitted. The rule editor receives a separate id/slug/name projection so that all
+tenant channels remain selectable regardless of the visible catalog page.
 
 Rule predicates are a conjunction. An exact host and a host suffix may coexist
 only when the exact host equals the suffix or is its subdomain on a label

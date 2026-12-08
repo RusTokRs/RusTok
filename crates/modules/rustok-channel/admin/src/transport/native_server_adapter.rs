@@ -2,13 +2,14 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::{
-    AvailableModuleItem, AvailableOauthAppItem, ChannelDetail, ChannelResolutionActionRecord,
-    ChannelResolutionPolicySetDetail, ChannelResolutionPredicateRecord,
-    ChannelResolutionRuleDefinitionRecord, ResolvedChannelContext,
+    AvailableModuleItem, AvailableOauthAppItem, ChannelAdminOption, ChannelAdminPage,
+    ChannelDetail, ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
+    ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
+    ResolvedChannelContext,
 };
 use crate::model::{
     BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminBootstrap,
-    ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
+    ChannelAdminBootstrapRequest, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
     ChannelResolutionPolicySetRecord, ChannelResolutionRuleRecord, ChannelTargetRecord,
     CreateChannelPayload, CreateChannelTargetPayload, CreateResolutionPolicySetPayload,
     CreateResolutionRulePayload, ReorderResolutionRulesPayload, UpdateChannelPayload,
@@ -372,8 +373,19 @@ fn map_oauth_app_record(value: rustok_channel::ChannelOauthAppResponse) -> Chann
     }
 }
 
+#[cfg(feature = "ssr")]
+fn map_admin_page(page: rustok_channel::ChannelAdminPage) -> ChannelAdminPage {
+    ChannelAdminPage {
+        page: page.page,
+        per_page: page.per_page,
+        total: page.total,
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "channel/bootstrap")]
-pub(super) async fn channel_bootstrap_native() -> Result<ChannelAdminBootstrap, ServerFnError> {
+pub(super) async fn channel_bootstrap_native(
+    request: ChannelAdminBootstrapRequest,
+) -> Result<ChannelAdminBootstrap, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
@@ -405,20 +417,18 @@ pub(super) async fn channel_bootstrap_native() -> Result<ChannelAdminBootstrap, 
         ensure_manage_permission(&auth, tenant.id)?;
 
         let service = ChannelService::new(db.clone());
-        let channels = service
-            .list_channel_details(tenant.id)
+        let catalog = service
+            .read_admin_catalog(
+                tenant.id,
+                rustok_channel::ChannelBootstrapRequest {
+                    channel_page: request.channel_page,
+                    policy_page: request.policy_page,
+                    channel_id: request.channel_id,
+                    policy_set_id: request.policy_set_id,
+                },
+            )
             .await
-            .map_err(ServerFnError::new)?
-            .into_iter()
-            .map(map_channel_detail)
-            .collect();
-        let policy_sets = service
-            .list_resolution_policy_sets(tenant.id)
-            .await
-            .map_err(ServerFnError::new)?
-            .into_iter()
-            .map(map_policy_set_detail)
-            .collect();
+            .map_err(ServerFnError::new)?;
 
         let mut available_modules = registry
             .list()
@@ -592,8 +602,27 @@ pub(super) async fn channel_bootstrap_native() -> Result<ChannelAdminBootstrap, 
 
         Ok(ChannelAdminBootstrap {
             current_channel: current_channel.map(map_current_channel),
-            channels,
-            policy_sets,
+            channels: catalog
+                .channels
+                .into_iter()
+                .map(map_channel_detail)
+                .collect(),
+            channel_page: map_admin_page(catalog.channel_page),
+            policy_sets: catalog
+                .policy_sets
+                .into_iter()
+                .map(map_policy_set_detail)
+                .collect(),
+            policy_page: map_admin_page(catalog.policy_page),
+            channel_options: catalog
+                .channel_options
+                .into_iter()
+                .map(|option| ChannelAdminOption {
+                    id: option.id.to_string(),
+                    slug: option.slug,
+                    name: option.name,
+                })
+                .collect(),
             available_modules,
             oauth_apps,
         })

@@ -119,11 +119,14 @@ async fn dispatch<T, N, NFut, R, RFut>(surface: &'static str, native: N, rest: R
     result
 }
 
-pub async fn fetch_bootstrap() {
+pub async fn fetch_bootstrap(request: ChannelAdminBootstrapRequest) {
     dispatch(
         "channel.admin.bootstrap",
-        || native_server_adapter::channel_bootstrap_native(),
-        || rest_adapter::get_json("/api/channels/bootstrap", None, None),
+        || native_server_adapter::channel_bootstrap_native(request),
+        || async move {
+            let path = rest_adapter::bootstrap_path(request);
+            rest_adapter::get_json(&path, None, None).await
+        },
     ).await;
 }
 ${includeServerEndpoint ? '#[server(prefix = "/api/fn", endpoint = "bad")] async fn bad() {}' : ""}
@@ -136,9 +139,10 @@ function nativeAdapterSource({ includeRest = false } = {}) {
 use leptos::prelude::*;
 use rustok_api::HostRuntimeContext;
 #[server(prefix = "/api/fn", endpoint = "channel/bootstrap")]
-pub(super) async fn channel_bootstrap_native() -> Result<(), ServerFnError> {
+pub(super) async fn channel_bootstrap_native(request: ChannelAdminBootstrapRequest) -> Result<(), ServerFnError> {
     let runtime_ctx = expect_context::<HostRuntimeContext>();
     let _db = runtime_ctx.db_clone();
+    let _catalog = service.read_admin_catalog(tenant.id, request).await;
     ${includeRest ? "reqwest::Client::new();" : ""}
     Ok(())
 }
@@ -153,6 +157,9 @@ fn api_url(path: &str) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::Rest("cannot resolve origin".to_string()))?;
     let _ = path;
     Err(ApiError::Rest("the channel REST transport is browser-only".to_string()))
+}
+fn bootstrap_path(request: ChannelAdminBootstrapRequest) -> String {
+    format!("/api/channels/bootstrap?channel_page={}&policy_page={}", request.channel_page, request.policy_page)
 }
 pub(super) async fn get_json<T>(path: &str, token: Option<String>, tenant_slug: Option<String>) -> Result<T, ApiError> {
     let client = reqwest::Client::new();

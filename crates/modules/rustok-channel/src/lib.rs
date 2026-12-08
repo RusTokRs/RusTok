@@ -27,7 +27,8 @@ mod contract_tests;
 
 pub use dto::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
-    BindChannelOauthAppInput, ChannelBootstrapResponse, ChannelDetailResponse,
+    BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
+    ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelDetailResponse,
     ChannelModuleBindingResponse, ChannelOauthAppResponse,
     ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
     ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,

@@ -4,10 +4,40 @@
 //! future host adapters instead of being embedded in a framework render layer.
 
 use crate::model::{
-    ChannelAdminBootstrap, ChannelDetail, ChannelResolutionPolicySetDetail,
-    ChannelResolutionPredicateRecord, ChannelResolutionRuleRecord, CreateResolutionRulePayload,
-    UpdateChannelPayload, UpdateResolutionRulePayload,
+    ChannelAdminBootstrap, ChannelAdminBootstrapRequest, ChannelAdminOption, ChannelAdminPage,
+    ChannelResolutionPolicySetDetail, ChannelResolutionPredicateRecord,
+    ChannelResolutionRuleRecord, CreateResolutionRulePayload, UpdateChannelPayload,
+    UpdateResolutionRulePayload,
 };
+
+pub(crate) fn admin_bootstrap_request(
+    channel_page: u32,
+    policy_page: u32,
+    channel_id: Option<&str>,
+    policy_set_id: Option<&str>,
+) -> ChannelAdminBootstrapRequest {
+    let parse_id = |id: Option<&str>| {
+        id.and_then(|id| uuid::Uuid::parse_str(id.trim()).ok())
+            .filter(|id| !id.is_nil())
+    };
+    ChannelAdminBootstrapRequest {
+        channel_page,
+        policy_page,
+        channel_id: parse_id(channel_id),
+        policy_set_id: parse_id(policy_set_id),
+    }
+}
+
+pub(crate) fn admin_pagination(page: ChannelAdminPage) -> rustok_ui_core::UiPaginationState {
+    rustok_ui_core::UiPaginationState::new(page.page, page.per_page, Some(page.total))
+}
+
+pub(crate) fn selection_matches(record_id: &str, selected: &str) -> bool {
+    let selected = selected.trim();
+    record_id == selected
+        || uuid::Uuid::parse_str(selected)
+            .is_ok_and(|id| uuid::Uuid::parse_str(record_id).is_ok_and(|record| record == id))
+}
 
 /// Returns whether a URL-selected channel id is still present in the current
 /// admin bootstrap payload.
@@ -18,7 +48,7 @@ pub(crate) fn channel_selection_exists(
     bootstrap
         .channels
         .iter()
-        .any(|channel| channel.channel.id == channel_id)
+        .any(|channel| selection_matches(&channel.channel.id, channel_id))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +80,18 @@ pub(crate) fn channel_policy_selection_cleanup(
 
     let Some(policy_set) = policy_sets
         .iter()
-        .find(|policy_set| policy_set.policy_set.id == policy_set_id)
+        .find(|policy_set| selection_matches(&policy_set.policy_set.id, policy_set_id))
     else {
         return ChannelPolicySelectionCleanup::ClearPolicySetAndRule;
     };
 
     match selected_policy_rule_id {
-        Some(rule_id) if !policy_set.rules.iter().any(|rule| rule.id == rule_id) => {
+        Some(rule_id)
+            if !policy_set
+                .rules
+                .iter()
+                .any(|rule| selection_matches(&rule.id, rule_id)) =>
+        {
             ChannelPolicySelectionCleanup::ClearRule
         }
         _ => ChannelPolicySelectionCleanup::None,
@@ -235,14 +270,17 @@ pub(crate) fn policy_rule_active_update_payload(is_active: bool) -> UpdateResolu
 
 pub(crate) fn policy_rule_create_form_state(
     rules: &[ChannelResolutionRuleRecord],
-    channels: &[ChannelDetail],
+    channels: &[ChannelAdminOption],
 ) -> PolicyRuleFormState {
     PolicyRuleFormState {
-        priority: rules.last().map(|rule| rule.priority + 10).unwrap_or(10),
+        priority: rules
+            .last()
+            .map(|rule| rule.priority.saturating_add(10))
+            .unwrap_or(10),
         is_active: true,
         action_channel_id: channels
             .first()
-            .map(|channel| channel.channel.id.clone())
+            .map(|channel| channel.id.clone())
             .unwrap_or_default(),
         host_equals: String::new(),
         host_suffix: String::new(),
@@ -254,24 +292,11 @@ pub(crate) fn policy_rule_create_form_state(
 
 pub(crate) fn policy_rule_edit_form_state(
     rule: &ChannelResolutionRuleRecord,
-    channels: &[ChannelDetail],
 ) -> PolicyRuleFormState {
-    let fallback_action_channel_id = channels
-        .first()
-        .map(|channel| channel.channel.id.clone())
-        .unwrap_or_else(|| rule.action_channel_id.clone());
-
     let mut state = PolicyRuleFormState {
         priority: rule.priority,
         is_active: rule.is_active,
-        action_channel_id: if channels
-            .iter()
-            .any(|channel| channel.channel.id == rule.action_channel_id)
-        {
-            rule.action_channel_id.clone()
-        } else {
-            fallback_action_channel_id
-        },
+        action_channel_id: rule.action_channel_id.clone(),
         host_equals: String::new(),
         host_suffix: String::new(),
         oauth_app_id: String::new(),
@@ -448,10 +473,31 @@ mod tests {
                 oauth_apps: vec![],
             }],
             current_channel: None,
+            channel_page: ChannelAdminPage {
+                page: 1,
+                per_page: 20,
+                total: 1,
+            },
             policy_sets: vec![],
+            policy_page: ChannelAdminPage {
+                page: 1,
+                per_page: 20,
+                total: 0,
+            },
+            channel_options: vec![],
             available_modules: vec![],
             oauth_apps: vec![],
         }
+    }
+
+    #[test]
+    fn bootstrap_selection_accepts_equivalent_uuid_spelling() {
+        let id = uuid::Uuid::from_u128(0xabcdef);
+        let uppercase = id.simple().to_string().to_uppercase();
+        let scoped = admin_bootstrap_request(2, 3, Some(&uppercase), Some("invalid"));
+        assert_eq!(scoped.channel_id, Some(id));
+        assert_eq!(scoped.policy_set_id, None);
+        assert!(selection_matches(&id.to_string(), &uppercase));
     }
 
     #[test]
@@ -610,21 +656,10 @@ mod tests {
 
     #[test]
     fn policy_rule_create_form_state_initializes_with_next_priority_and_default_channel() {
-        let channels = vec![ChannelDetail {
-            channel: ChannelRecord {
-                id: "channel_01".to_string(),
-                tenant_id: "tenant_01".to_string(),
-                slug: "web".to_string(),
-                name: "Web".to_string(),
-                is_active: true,
-                is_default: true,
-                settings: serde_json::json!({}),
-                created_at: "2026-01-01T00:00:00Z".to_string(),
-                updated_at: "2026-01-01T00:00:00Z".to_string(),
-            },
-            targets: Vec::new(),
-            module_bindings: Vec::new(),
-            oauth_apps: Vec::new(),
+        let channels = vec![ChannelAdminOption {
+            id: "channel_01".to_string(),
+            slug: "web".to_string(),
+            name: "Web".to_string(),
         }];
 
         let empty_rules = Vec::new();
@@ -677,24 +712,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".to_string(),
             updated_at: "2026-01-01T00:00:00Z".to_string(),
         };
-        let channels = vec![ChannelDetail {
-            channel: ChannelRecord {
-                id: "channel_01".to_string(),
-                tenant_id: "tenant_01".to_string(),
-                slug: "web".to_string(),
-                name: "Web".to_string(),
-                is_active: true,
-                is_default: true,
-                settings: serde_json::json!({}),
-                created_at: "2026-01-01T00:00:00Z".to_string(),
-                updated_at: "2026-01-01T00:00:00Z".to_string(),
-            },
-            targets: Vec::new(),
-            module_bindings: Vec::new(),
-            oauth_apps: Vec::new(),
-        }];
-
-        let form_state = policy_rule_edit_form_state(&rule, &channels);
+        let form_state = policy_rule_edit_form_state(&rule);
 
         assert_eq!(form_state.priority, 30);
         assert!(!form_state.is_active);

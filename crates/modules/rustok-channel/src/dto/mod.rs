@@ -138,11 +138,47 @@ pub struct ReorderChannelResolutionRulesInput {
     pub rule_ids: Vec<Uuid>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct ChannelBootstrapRequest {
+    pub channel_page: u32,
+    pub policy_page: u32,
+    pub channel_id: Option<Uuid>,
+    pub policy_set_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAdminPage {
+    pub page: u32,
+    pub per_page: u32,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAdminOption {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+}
+
+/// Each detail list contains its page and at most one extra, tenant-scoped
+/// selection from the URL. The totals count catalog entries, not pinned rows.
+pub struct ChannelAdminCatalog {
+    pub channels: Vec<ChannelDetailResponse>,
+    pub channel_page: ChannelAdminPage,
+    pub policy_sets: Vec<ChannelResolutionPolicySetDetailResponse>,
+    pub policy_page: ChannelAdminPage,
+    pub channel_options: Vec<ChannelAdminOption>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelBootstrapResponse<C> {
     pub current_channel: Option<C>,
     pub channels: Vec<ChannelDetailResponse>,
+    pub channel_page: ChannelAdminPage,
     pub policy_sets: Vec<ChannelResolutionPolicySetDetailResponse>,
+    pub policy_page: ChannelAdminPage,
+    pub channel_options: Vec<ChannelAdminOption>,
     pub available_modules: Vec<AvailableChannelModuleItem>,
     pub oauth_apps: Vec<AvailableChannelOauthAppItem>,
 }

@@ -1,7 +1,9 @@
 use super::*;
 
 #[component]
-pub(super) fn RuntimeContext(bootstrap: ChannelAdminBootstrap) -> impl IntoView {
+pub(super) fn RuntimeContext(
+    current_channel: Option<crate::model::ResolvedChannelContext>,
+) -> impl IntoView {
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     view! {
         <section class="rounded-2xl border border-border bg-card p-6 shadow-sm">
@@ -17,7 +19,7 @@ pub(super) fn RuntimeContext(bootstrap: ChannelAdminBootstrap) -> impl IntoView 
                     )}
                 </p>
             </div>
-            {match bootstrap.current_channel {
+            {match current_channel {
                 Some(current) => view! {
                     <div class="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
                         <InfoPill label=t(ui_locale.as_deref(), "channel.runtime.slug", "Slug") value=current.slug />

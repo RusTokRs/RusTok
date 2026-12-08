@@ -4,7 +4,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Checkbox, Input, Select, SelectOpt
 #[component]
 pub(super) fn PolicySetCard(
     policy_set: ChannelResolutionPolicySetDetail,
-    channels: Vec<ChannelDetail>,
+    channels: Vec<ChannelAdminOption>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
     tenant: Option<String>,
@@ -16,7 +16,6 @@ pub(super) fn PolicySetCard(
     let selected_policy_set_query = use_route_query_value(AdminQueryKey::PolicySetId.as_str());
     let selected_policy_rule_query = use_route_query_value(AdminQueryKey::PolicyRuleId.as_str());
     let query_writer = use_route_query_writer();
-    let policy_selection_query_writer = query_writer.clone();
     let has_channels = !channels.is_empty();
     let busy = RwSignal::new(false);
     let editing_rule_id = RwSignal::new(Option::<String>::None);
@@ -27,7 +26,6 @@ pub(super) fn PolicySetCard(
         .collect::<Vec<_>>();
     let create_form_state = policy_rule_create_form_state(&policy_rules, &channels);
     let policy_rules_for_selection = policy_rules.clone();
-    let channels_for_selection = channels.clone();
     let create_form_state_for_selection = create_form_state.clone();
     let priority = RwSignal::new(create_form_state.priority);
     let is_active = RwSignal::new(create_form_state.is_active);
@@ -161,8 +159,8 @@ pub(super) fn PolicySetCard(
         .iter()
         .map(|channel| {
             SelectOption::new(
-                channel.channel.id.clone(),
-                format!("{} ({})", channel.channel.name, channel.channel.slug),
+                channel.id.clone(),
+                format!("{} ({})", channel.name, channel.slug),
             )
         })
         .collect::<Vec<_>>();
@@ -193,7 +191,10 @@ pub(super) fn PolicySetCard(
             .get()
             .filter(|value| !value.trim().is_empty());
 
-        if selected_policy_set_id.as_deref() != Some(policy_set_id.as_str()) {
+        if !selected_policy_set_id
+            .as_deref()
+            .is_some_and(|id| selection_matches(&policy_set_id, id))
+        {
             editing_rule_id.set(None);
             form_signals.apply(&create_form_state_for_selection);
             return;
@@ -203,14 +204,12 @@ pub(super) fn PolicySetCard(
             Some(rule_id) => {
                 if let Some(rule) = policy_rules_for_selection
                     .iter()
-                    .find(|rule| rule.id == rule_id)
+                    .find(|rule| selection_matches(&rule.id, &rule_id))
                 {
                     editing_rule_id.set(Some(rule.id.clone()));
-                    let edit_form_state =
-                        policy_rule_edit_form_state(rule, &channels_for_selection);
+                    let edit_form_state = policy_rule_edit_form_state(rule);
                     form_signals.apply(&edit_form_state);
                 } else {
-                    policy_selection_query_writer.clear_key(AdminQueryKey::PolicyRuleId.as_str());
                     editing_rule_id.set(None);
                     form_signals.apply(&create_form_state_for_selection);
                 }
@@ -311,7 +310,7 @@ pub(super) fn PolicySetCard(
                                 host_suffix.set(String::new());
                                 locale.set(String::new());
                                 oauth_app_id.set(String::new());
-                                priority.update(|value| *value += 10);
+                                priority.update(|value| *value = value.saturating_add(10));
                                 query_writer.replace_value(
                                     AdminQueryKey::PolicySetId.as_str(),
                                     policy_set_id.clone(),

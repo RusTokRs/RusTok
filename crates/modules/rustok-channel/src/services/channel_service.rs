@@ -13,13 +13,13 @@ use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelDetailResponse,
-    ChannelModuleBindingResponse, ChannelOauthAppResponse,
-    ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
-    ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
-    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, UpdateChannelInput,
-    UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminOption,
+    ChannelAdminPage, ChannelBootstrapRequest, ChannelDetailResponse, ChannelModuleBindingResponse,
+    ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
+    ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
+    ChannelTargetResponse, CreateChannelInput, CreateChannelResolutionPolicySetInput,
+    CreateChannelResolutionRuleInput, CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
+    UpdateChannelInput, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
 use crate::entities::channel_module_binding::{
@@ -56,6 +56,26 @@ const CHANNEL_MODULE_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_POLICY_SET_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_TARGET_VALUE_MAX_CHARS: usize = 500;
 const CHANNEL_SETTINGS_MAX_BYTES: usize = 64 * 1024;
+
+const ADMIN_CATALOG_PAGE_SIZE: u32 = 20;
+
+fn channel_catalog(tenant_id: Uuid) -> sea_orm::Select<channel::Entity> {
+    channel::Entity::find()
+        .filter(channel::Column::TenantId.eq(tenant_id))
+        .order_by_desc(channel::Column::IsDefault)
+        .order_by_asc(channel::Column::CreatedAt)
+        .order_by_asc(channel::Column::Id)
+}
+
+fn admin_catalog_page(requested: u32, total: u64) -> ChannelAdminPage {
+    let last = total.div_ceil(u64::from(ADMIN_CATALOG_PAGE_SIZE)).max(1);
+    let last = u32::try_from(last).unwrap_or(u32::MAX);
+    ChannelAdminPage {
+        page: requested.clamp(1, last),
+        per_page: ADMIN_CATALOG_PAGE_SIZE,
+        total,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelIdentity {
@@ -540,12 +560,7 @@ impl ChannelService {
         }
         super::validate_channel_page(page, per_page)
             .map_err(|message| ChannelError::Validation(message.to_string()))?;
-        let paginator = channel::Entity::find()
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .order_by_desc(channel::Column::IsDefault)
-            .order_by_asc(channel::Column::CreatedAt)
-            .order_by_asc(channel::Column::Id)
-            .paginate(&self.db, per_page);
+        let paginator = channel_catalog(tenant_id).paginate(&self.db, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
         let items = models.into_iter().map(to_channel_response).collect();
@@ -571,11 +586,7 @@ impl ChannelService {
                 "channel tenant_id must not be nil".to_string(),
             ));
         }
-        let query = channel::Entity::find()
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .order_by_desc(channel::Column::IsDefault)
-            .order_by_asc(channel::Column::CreatedAt)
-            .order_by_asc(channel::Column::Id);
+        let query = channel_catalog(tenant_id);
         let query = if include_inactive {
             query
         } else {
@@ -599,11 +610,7 @@ impl ChannelService {
         }
         super::validate_channel_page(page, per_page)
             .map_err(|message| ChannelError::Validation(message.to_string()))?;
-        let query = channel::Entity::find()
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .order_by_desc(channel::Column::IsDefault)
-            .order_by_asc(channel::Column::CreatedAt)
-            .order_by_asc(channel::Column::Id);
+        let query = channel_catalog(tenant_id);
         let query = if include_inactive {
             query
         } else {
@@ -617,24 +624,77 @@ impl ChannelService {
         Ok((items, total))
     }
 
-    pub async fn list_channel_details(
+    /// Reads the admin detail pages plus any explicitly requested off-page
+    /// selection. The rule editor gets a separate, narrow selector projection.
+    pub async fn read_admin_catalog(
         &self,
         tenant_id: Uuid,
-    ) -> ChannelResult<Vec<ChannelDetailResponse>> {
+        request: ChannelBootstrapRequest,
+    ) -> ChannelResult<ChannelAdminCatalog> {
         if tenant_id.is_nil() {
             return Err(ChannelError::Validation(
                 "channel tenant_id must not be nil".to_string(),
             ));
         }
-        let models = channel::Entity::find()
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .order_by_desc(channel::Column::IsDefault)
-            .order_by_asc(channel::Column::CreatedAt)
-            .order_by_asc(channel::Column::Id)
-            .all(&self.db)
-            .await?;
 
-        self.build_channel_details(models).await
+        let channel_query = channel_catalog(tenant_id);
+        let channels = channel_query
+            .clone()
+            .paginate(&self.db, u64::from(ADMIN_CATALOG_PAGE_SIZE));
+        let channel_page = admin_catalog_page(request.channel_page, channels.num_items().await?);
+        let mut channel_models = channels
+            .fetch_page(u64::from(channel_page.page - 1))
+            .await?;
+        if let Some(id) = request.channel_id
+            && !channel_models.iter().any(|channel| channel.id == id)
+            && let Some(model) = channel::Entity::find_by_id(id)
+                .filter(channel::Column::TenantId.eq(tenant_id))
+                .one(&self.db)
+                .await?
+        {
+            channel_models.push(model);
+        }
+        let channels = self.build_channel_details(channel_models).await?;
+
+        let policy_sets = channel_resolution_policy_set::Entity::find()
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
+            .order_by_desc(channel_resolution_policy_set::Column::IsActive)
+            .order_by_asc(channel_resolution_policy_set::Column::CreatedAt)
+            .order_by_asc(channel_resolution_policy_set::Column::Id)
+            .paginate(&self.db, u64::from(ADMIN_CATALOG_PAGE_SIZE));
+        let policy_page = admin_catalog_page(request.policy_page, policy_sets.num_items().await?);
+        let mut policy_models = policy_sets
+            .fetch_page(u64::from(policy_page.page - 1))
+            .await?;
+        if let Some(id) = request.policy_set_id
+            && !policy_models.iter().any(|policy| policy.id == id)
+            && let Some(model) = channel_resolution_policy_set::Entity::find_by_id(id)
+                .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
+                .one(&self.db)
+                .await?
+        {
+            policy_models.push(model);
+        }
+        let policy_sets = self.build_policy_set_details(policy_models).await?;
+        let channel_options = channel_query
+            .select_only()
+            .column(channel::Column::Id)
+            .column(channel::Column::Slug)
+            .column(channel::Column::Name)
+            .into_tuple::<(Uuid, String, String)>()
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|(id, slug, name)| ChannelAdminOption { id, slug, name })
+            .collect();
+
+        Ok(ChannelAdminCatalog {
+            channels,
+            channel_page,
+            policy_sets,
+            policy_page,
+            channel_options,
+        })
     }
 
     #[instrument(skip(self), fields(channel_id = %channel_id))]
@@ -1561,25 +1621,10 @@ impl ChannelService {
         Ok(to_channel_resolution_policy_set_response(model))
     }
 
-    pub async fn list_resolution_policy_sets(
+    async fn build_policy_set_details(
         &self,
-        tenant_id: Uuid,
+        policy_sets: Vec<channel_resolution_policy_set::Model>,
     ) -> ChannelResult<Vec<ChannelResolutionPolicySetDetailResponse>> {
-        if tenant_id.is_nil() {
-            return Err(ChannelError::Validation(
-                "policy set tenant_id must not be nil".to_string(),
-            ));
-        }
-        let policy_sets = channel_resolution_policy_set::Entity::find()
-            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-            .order_by_desc(channel_resolution_policy_set::Column::IsActive)
-            .order_by_asc(channel_resolution_policy_set::Column::CreatedAt)
-            .order_by_asc(channel_resolution_policy_set::Column::Id)
-            .all(&self.db)
-            .await?;
-
-        // One set-based rule query for the whole tenant instead of one per policy
-        // set: the bootstrap read used to issue 1 + N queries.
         let policy_set_ids: Vec<Uuid> =
             policy_sets.iter().map(|policy_set| policy_set.id).collect();
         let mut rules_by_set: HashMap<Uuid, Vec<ChannelResolutionRuleResponse>> = HashMap::new();
@@ -2298,7 +2343,8 @@ mod tests {
     };
     use crate::migrations;
     use crate::{
-        ChannelError, ChannelResolutionRuleDefinition, ResolutionAction, ResolutionPredicate,
+        ChannelBootstrapRequest, ChannelError, ChannelResolutionRuleDefinition, ResolutionAction,
+        ResolutionPredicate,
     };
     use rustok_test_utils::setup_test_db;
     use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -2436,8 +2482,8 @@ mod tests {
             .get_channel(second_channel_id)
             .await
             .expect("second channel should load");
-        let listed = service
-            .list_channel_details(tenant_id)
+        let (listed, _) = service
+            .list_channel_details_page(tenant_id, 1, 20, true)
             .await
             .expect("channel list should load");
         let default = service
@@ -2815,9 +2861,10 @@ mod tests {
             .await
             .expect("policy rule should be created");
         let listed = service
-            .list_resolution_policy_sets(tenant_id)
+            .read_admin_catalog(tenant_id, ChannelBootstrapRequest::default())
             .await
-            .expect("policy sets should load");
+            .expect("policy sets should load")
+            .policy_sets;
         let active_rules = service
             .list_active_resolution_rules(tenant_id)
             .await
@@ -2881,9 +2928,10 @@ mod tests {
         .expect("align rule timestamps");
 
         let sets = service
-            .list_resolution_policy_sets(tenant_id)
+            .read_admin_catalog(tenant_id, ChannelBootstrapRequest::default())
             .await
-            .expect("admin policy read");
+            .expect("admin policy read")
+            .policy_sets;
         let admin_ids: Vec<_> = sets[0].rules.iter().map(|rule| rule.id).collect();
         let runtime_ids: Vec<_> = service
             .list_active_resolution_rules(tenant_id)
@@ -3452,6 +3500,105 @@ mod tests {
             assert_eq!(total, 3);
             assert_eq!(details[0].channel.id, id);
         }
+    }
+
+    #[tokio::test]
+    async fn admin_catalog_pages_details_but_keeps_tenant_selections_and_rule_choices() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "admin-catalog").await;
+        seed_tenant(&db, other_tenant, "another-catalog").await;
+        let service = ChannelService::new(db);
+        let mut channel_ids = Vec::new();
+        let mut policy_ids = Vec::new();
+
+        for index in 0..=super::ADMIN_CATALOG_PAGE_SIZE {
+            channel_ids
+                .push(create_channel(&service, tenant_id, &format!("channel-{index}")).await);
+            policy_ids.push(
+                service
+                    .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                        tenant_id,
+                        slug: format!("policy-{index}"),
+                        name: format!("Policy {index}"),
+                        is_active: index == 0,
+                    })
+                    .await
+                    .expect("catalog policy")
+                    .id,
+            );
+        }
+        let foreign_channel = create_channel(&service, other_tenant, "foreign").await;
+        let foreign_policy = service
+            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                tenant_id: other_tenant,
+                slug: "foreign".to_string(),
+                name: "Foreign".to_string(),
+                is_active: true,
+            })
+            .await
+            .expect("foreign policy");
+
+        let first = service
+            .read_admin_catalog(
+                tenant_id,
+                ChannelBootstrapRequest {
+                    channel_id: Some(foreign_channel),
+                    policy_set_id: Some(foreign_policy.id),
+                    ..ChannelBootstrapRequest::default()
+                },
+            )
+            .await
+            .expect("first page with foreign selections");
+        let page_size = super::ADMIN_CATALOG_PAGE_SIZE as usize;
+        assert_eq!(first.channels.len(), page_size);
+        assert_eq!(first.policy_sets.len(), page_size);
+        assert_eq!(first.channel_page.total, (page_size + 1) as u64);
+        assert_eq!(first.policy_page.total, (page_size + 1) as u64);
+        assert_eq!(first.channel_options.len(), page_size + 1);
+        assert!(
+            !first
+                .channel_options
+                .iter()
+                .any(|option| option.id == foreign_channel)
+        );
+
+        let last = service
+            .read_admin_catalog(
+                tenant_id,
+                ChannelBootstrapRequest {
+                    channel_page: u32::MAX,
+                    policy_page: 2,
+                    channel_id: Some(channel_ids[0]),
+                    policy_set_id: Some(policy_ids[0]),
+                },
+            )
+            .await
+            .expect("last page with pinned selections");
+        assert_eq!(last.channel_page.page, 2);
+        assert_eq!(last.policy_page.page, 2);
+        assert_eq!(last.channels.len(), 2);
+        assert_eq!(last.policy_sets.len(), 2);
+        assert_eq!(last.channels[1].channel.id, channel_ids[0]);
+        assert_eq!(last.policy_sets[1].policy_set.id, policy_ids[0]);
+
+        service
+            .delete_channel(tenant_id, last.channels[0].channel.id)
+            .await
+            .expect("delete last-page entry");
+        let after_delete = service
+            .read_admin_catalog(
+                tenant_id,
+                ChannelBootstrapRequest {
+                    channel_page: 2,
+                    ..ChannelBootstrapRequest::default()
+                },
+            )
+            .await
+            .expect("clamp after deletion");
+        assert_eq!(after_delete.channel_page.page, 1);
+        assert_eq!(after_delete.channels.len(), page_size);
     }
 
     #[tokio::test]

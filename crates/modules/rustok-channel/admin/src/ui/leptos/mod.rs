@@ -10,14 +10,15 @@ use rustok_ui_leptos::{Alert, AlertVariant, Button, Input};
 
 use crate::core::{
     CHANNEL_DELETE_FEEDBACK, ChannelAdminSection, ChannelPolicySelectionCleanup,
-    PolicyRuleFormState, channel_admin_section_for_subpath, channel_lifecycle_toggle,
-    channel_policy_selection_cleanup, channel_rename_command, channel_selection_exists,
-    channel_status_badge, policy_rule_active_update_payload, policy_rule_create_form_state,
-    policy_rule_edit_form_state, reorder_policy_rule_ids,
+    PolicyRuleFormState, admin_bootstrap_request, admin_pagination,
+    channel_admin_section_for_subpath, channel_lifecycle_toggle, channel_policy_selection_cleanup,
+    channel_rename_command, channel_selection_exists, channel_status_badge,
+    policy_rule_active_update_payload, policy_rule_create_form_state, policy_rule_edit_form_state,
+    reorder_policy_rule_ids, selection_matches,
 };
 use crate::i18n::t;
 use crate::model::{
-    BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelDetail,
+    BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, CreateChannelPayload, CreateChannelTargetPayload,
     CreateResolutionPolicySetPayload, ReorderResolutionRulesPayload,
 };
@@ -59,6 +60,8 @@ pub fn ChannelAdmin() -> impl IntoView {
     let is_landing_workspace = matches!(section, ChannelAdminSection::Channels);
     let ui_locale = route_context.locale.clone();
     let selected_channel_query = use_route_query_value(AdminQueryKey::ChannelId.as_str());
+    let selected_policy_set_query = use_route_query_value(AdminQueryKey::PolicySetId.as_str());
+    let selected_policy_rule_query = use_route_query_value(AdminQueryKey::PolicyRuleId.as_str());
     let query_writer = use_route_query_writer();
     let token = rustok_auth_ui::ui::leptos::hooks::use_token();
     let tenant = rustok_auth_ui::ui::leptos::hooks::use_tenant();
@@ -124,28 +127,68 @@ pub fn ChannelAdmin() -> impl IntoView {
     let create_name = RwSignal::new(String::new());
     let create_busy = RwSignal::new(false);
 
+    let channel_page = RwSignal::new(1_u32);
+    let policy_page = RwSignal::new(1_u32);
+    let selection = move || {
+        admin_bootstrap_request(
+            channel_page.get(),
+            policy_page.get(),
+            selected_channel_query.get().as_deref(),
+            is_landing_workspace
+                .then(|| selected_policy_set_query.get())
+                .flatten()
+                .as_deref(),
+        )
+    };
     let bootstrap = loaded_resource(
-        move || (token.get(), tenant.get(), refresh_nonce.get()),
-        move |(token_value, tenant_value, _)| async move {
-            let request = transport::fetch_bootstrap(token_value, tenant_value);
+        move || (token.get(), tenant.get(), refresh_nonce.get(), selection()),
+        move |(token_value, tenant_value, refresh, input)| async move {
+            let request = transport::fetch_bootstrap(token_value, tenant_value.clone(), input);
             // Leptos polls browser resources on the JS thread. Keep fetch state
             // on that thread without changing the server's Resource semantics.
             #[cfg(target_arch = "wasm32")]
             let request = send_wrapper::SendWrapper::new(request);
-            request.await
+            ((tenant_value, refresh, input), request.await)
         },
     );
     let create_channel_query_writer = query_writer.clone();
 
     Effect::new(move |_| {
+        let expected = (tenant.get(), refresh_nonce.get(), selection());
         let selected_channel_id = selected_channel_query.get();
-        match (selected_channel_id.as_deref(), bootstrap.get()) {
-            (Some(channel_id), Some(Ok(ref bootstrap)))
-                if !channel_selection_exists(bootstrap, channel_id) =>
-            {
-                query_writer.clear_key(AdminQueryKey::ChannelId.as_str());
+        let selected_policy_set_id = selected_policy_set_query.get();
+        let selected_policy_rule_id = selected_policy_rule_query.get();
+        let Some((loaded, Ok(data))) = bootstrap.get() else {
+            return;
+        };
+        // A previous page is not evidence that a newly selected id is gone.
+        if loaded != expected {
+            return;
+        }
+        let mut updates = Vec::new();
+        if let Some(id) = selected_channel_id.as_deref()
+            && !channel_selection_exists(&data, id)
+        {
+            updates.push((AdminQueryKey::ChannelId.as_str().to_string(), None));
+        }
+        if is_landing_workspace {
+            match channel_policy_selection_cleanup(
+                &data.policy_sets,
+                selected_policy_set_id.as_deref(),
+                selected_policy_rule_id.as_deref(),
+            ) {
+                ChannelPolicySelectionCleanup::None => {}
+                ChannelPolicySelectionCleanup::ClearRule => {
+                    updates.push((AdminQueryKey::PolicyRuleId.as_str().to_string(), None));
+                }
+                ChannelPolicySelectionCleanup::ClearPolicySetAndRule => {
+                    updates.push((AdminQueryKey::PolicySetId.as_str().to_string(), None));
+                    updates.push((AdminQueryKey::PolicyRuleId.as_str().to_string(), None));
+                }
             }
-            _ => {}
+        }
+        if !updates.is_empty() {
+            query_writer.update(updates, true);
         }
     });
 
@@ -276,15 +319,15 @@ pub fn ChannelAdmin() -> impl IntoView {
 
             <Suspense fallback=move || view! { <div class="h-48 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
-                    bootstrap.get().map(|result| match result {
+                    bootstrap.get().map(|(_, result)| match result {
                         Ok(bootstrap) => view! {
                             <div class="space-y-6">
-                                <RuntimeContext bootstrap=bootstrap.clone() />
+                                <RuntimeContext current_channel=bootstrap.current_channel />
                                 {if is_landing_workspace {
                                     view! {
                                         <PolicyWorkbench
                                             policy_sets=bootstrap.policy_sets.clone()
-                                            channels=bootstrap.channels.clone()
+                                            channels=bootstrap.channel_options.clone()
                                             oauth_apps=bootstrap.oauth_apps.clone()
                                             token=token.get()
                                             tenant=tenant.get()
@@ -292,6 +335,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                             set_error=set_error
                                             set_refresh_nonce=set_refresh_nonce
                                         />
+                                        <CatalogPagination page=bootstrap.policy_page set_page=policy_page.write_only() policy=true />
                                     }.into_any()
                                 } else {
                                     ().into_any()
@@ -321,6 +365,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                         </div>
                                     }.into_any()
                                 }}
+                                <CatalogPagination page=bootstrap.channel_page set_page=channel_page.write_only() />
                             </div>
                         }.into_any(),
                         Err(err) => view! {
@@ -333,6 +378,63 @@ pub fn ChannelAdmin() -> impl IntoView {
             </Suspense>
         </div>
     }
+}
+
+#[component]
+fn CatalogPagination(
+    page: ChannelAdminPage,
+    set_page: WriteSignal<u32>,
+    #[prop(default = false)] policy: bool,
+) -> impl IntoView {
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let state = admin_pagination(page);
+    let nav_label = if policy {
+        t(
+            locale.as_deref(),
+            "channel.pagination.policies",
+            "Policy set pages",
+        )
+    } else {
+        t(
+            locale.as_deref(),
+            "channel.pagination.channels",
+            "Channel pages",
+        )
+    };
+    let previous = state.previous_page();
+    let next = state.next_page();
+    if previous.is_none() && next.is_none() {
+        return ().into_any();
+    }
+    let previous_label = t(locale.as_deref(), "channel.pagination.previous", "Previous");
+    let next_label = t(locale.as_deref(), "channel.pagination.next", "Next");
+    let label = crate::i18n::format(
+        locale.as_deref(),
+        "channel.pagination.page",
+        Some(&rustok_ui_i18n::fluent_args!(
+            "page" => state.page.to_string(),
+            "total" => state.total_pages().unwrap_or(1).to_string()
+        )),
+        "Page {page} of {total}",
+    );
+
+    view! {
+            <nav aria-label=nav_label.clone() class="flex items-center justify-between gap-3">
+                <Button
+                    disabled=previous.is_none()
+                    on_click=Box::new(move || { if let Some(page) = previous { set_page.set(page.page); } })
+                >
+                    {previous_label.clone()}
+                </Button>
+                <span aria-live="polite" class="text-sm text-muted-foreground">{label.clone()}</span>
+                <Button
+                    disabled=next.is_none()
+                    on_click=Box::new(move || { if let Some(page) = next { set_page.set(page.page); } })
+                >
+                    {next_label.clone()}
+                </Button>
+            </nav>
+    }.into_any()
 }
 
 #[component]
@@ -382,12 +484,12 @@ impl PolicyRuleFormSignals {
 
 fn policy_rule_summary(
     rule: &crate::model::ChannelResolutionRuleRecord,
-    channels: &[ChannelDetail],
+    channels: &[ChannelAdminOption],
 ) -> String {
     let action_channel = channels
         .iter()
-        .find(|channel| channel.channel.id == rule.action_channel_id)
-        .map(|channel| channel.channel.slug.clone())
+        .find(|channel| channel.id == rule.action_channel_id)
+        .map(|channel| channel.slug.clone())
         .unwrap_or_else(|| short_id(rule.action_channel_id.as_str()));
     let predicates = rule
         .definition

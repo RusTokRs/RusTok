@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::ChannelDetail;
 use rustok_ui_leptos::{Button, ButtonVariant, Checkbox, Input, Select, SelectOption, Size};
 
 #[component]
@@ -256,7 +257,12 @@ pub(super) fn ChannelCard(
     let channel_oauth_bindings = channel.oauth_apps.clone();
     let is_selected_channel = Signal::derive({
         let channel_id = channel_id.clone();
-        move || selected_channel_query.get().as_deref() == Some(channel_id.as_str())
+        move || {
+            selected_channel_query
+                .get()
+                .as_deref()
+                .is_some_and(|id| selection_matches(&channel_id, id))
+        }
     });
     let cancel_query_writer = StoredValue::new(query_writer.clone());
     let select_channel_query_writer = query_writer.clone();
@@ -556,7 +562,13 @@ pub(super) fn ChannelCard(
                         CHANNEL_DELETE_FEEDBACK.feedback_fallback,
                     )));
                     confirming_delete.set(false);
-                    query_writer.clear_key(AdminQueryKey::ChannelId.as_str());
+                    if selected_channel_query
+                        .get_untracked()
+                        .as_deref()
+                        .is_some_and(|id| selection_matches(&channel_id, id))
+                    {
+                        query_writer.clear_key(AdminQueryKey::ChannelId.as_str());
+                    }
                     set_refresh_nonce.update(|value| *value += 1);
                 }
                 Err(err) => set_error.set(Some(err.to_string())),

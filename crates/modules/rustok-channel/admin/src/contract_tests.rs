@@ -4,13 +4,14 @@ use serde_json::json;
 use crate::core::reorder_policy_rule_ids;
 use crate::model::{
     AvailableModuleItem, AvailableOauthAppItem, BindChannelModulePayload,
-    BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelDetail, ChannelModuleBindingRecord,
-    ChannelOauthAppRecord, ChannelRecord, ChannelResolutionActionRecord,
-    ChannelResolutionPolicySetDetail, ChannelResolutionPolicySetRecord,
-    ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
-    ChannelResolutionRuleRecord, ChannelTargetRecord, CreateChannelPayload,
-    CreateChannelTargetPayload, CreateResolutionPolicySetPayload, CreateResolutionRulePayload,
-    ReorderResolutionRulesPayload, ResolvedChannelContext, UpdateResolutionRulePayload,
+    BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminOption, ChannelAdminPage,
+    ChannelDetail, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
+    ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
+    ChannelResolutionPolicySetRecord, ChannelResolutionPredicateRecord,
+    ChannelResolutionRuleDefinitionRecord, ChannelResolutionRuleRecord, ChannelTargetRecord,
+    CreateChannelPayload, CreateChannelTargetPayload, CreateResolutionPolicySetPayload,
+    CreateResolutionRulePayload, ReorderResolutionRulesPayload, ResolvedChannelContext,
+    UpdateResolutionRulePayload,
 };
 use crate::transport::ApiError;
 
@@ -153,6 +154,21 @@ fn model_dto_serde_roundtrips() {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-01T00:00:00Z".to_string(),
             }],
+        }],
+        channel_page: ChannelAdminPage {
+            page: 2,
+            per_page: 20,
+            total: 21,
+        },
+        policy_page: ChannelAdminPage {
+            page: 1,
+            per_page: 20,
+            total: 1,
+        },
+        channel_options: vec![ChannelAdminOption {
+            id: "chan-1".to_string(),
+            slug: "default".to_string(),
+            name: "Default Channel".to_string(),
         }],
         available_modules: vec![AvailableModuleItem {
             slug: "commerce".to_string(),

@@ -31,10 +31,10 @@ use std::future::Future;
 
 use crate::model::{
     BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminBootstrap,
-    ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord, ChannelTargetRecord,
-    CreateChannelPayload, CreateChannelTargetPayload, CreateResolutionPolicySetPayload,
-    CreateResolutionRulePayload, ReorderResolutionRulesPayload, UpdateChannelPayload,
-    UpdateResolutionRulePayload,
+    ChannelAdminBootstrapRequest, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
+    ChannelTargetRecord, CreateChannelPayload, CreateChannelTargetPayload,
+    CreateResolutionPolicySetPayload, CreateResolutionRulePayload, ReorderResolutionRulesPayload,
+    UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 /// Transport that a build can actually use for admin calls.
@@ -126,13 +126,17 @@ where
 pub async fn fetch_bootstrap(
     token: Option<String>,
     tenant_slug: Option<String>,
+    request: ChannelAdminBootstrapRequest,
 ) -> Result<ChannelAdminBootstrap, ApiError> {
     let rest_token = token.clone();
     let rest_tenant = tenant_slug.clone();
     dispatch(
         "channel.admin.bootstrap",
-        native_server_adapter::channel_bootstrap_native,
-        || rest_adapter::get_json("/api/channels/bootstrap", rest_token, rest_tenant),
+        || native_server_adapter::channel_bootstrap_native(request),
+        || async move {
+            let path = rest_adapter::bootstrap_path(request);
+            rest_adapter::get_json(&path, rest_token, rest_tenant).await
+        },
     )
     .await
 }

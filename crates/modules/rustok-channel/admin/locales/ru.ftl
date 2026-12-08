@@ -161,3 +161,9 @@ channel-trace-stage-query = Параметр запроса
 common-cancel = Отмена
 common-delete = Удалить
 common-edit = Редактировать
+
+channel-pagination-page = Страница { $page } из { $total }
+channel-pagination-previous = Назад
+channel-pagination-next = Далее
+channel-pagination-policies = Страницы наборов правил
+channel-pagination-channels = Страницы каналов

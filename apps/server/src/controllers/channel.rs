@@ -1,6 +1,6 @@
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::Response,
     routing::{delete, get, patch, post},
@@ -8,8 +8,8 @@ use axum::{
 use rustok_api::{Permission, has_effective_permission};
 use rustok_channel::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
-    BindChannelOauthAppInput, ChannelBootstrapResponse, ChannelResponse, ChannelService,
-    ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetInput,
+    BindChannelOauthAppInput, ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelResponse,
+    ChannelService, ChannelTargetResponse, CreateChannelRequest, CreateChannelTargetInput,
     ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
     UpdateChannelRequest, UpdateChannelTargetInput, create_channel_input,
     create_resolution_policy_set_input, create_resolution_rule_input, update_resolution_rule_input,
@@ -33,6 +33,7 @@ async fn bootstrap(
     resolved_locale: Option<Extension<rustok_api::ResolvedRequestLocale>>,
     current: CurrentUser,
     OptionalChannel(current_channel): OptionalChannel,
+    Query(request): Query<ChannelBootstrapRequest>,
 ) -> Result<Response> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -44,12 +45,8 @@ async fn bootstrap(
     ensure_channel_manage_access(tenant.id, &current)?;
 
     let service = ChannelService::new(ctx.db_clone());
-    let channels = service
-        .list_channel_details(tenant.id)
-        .await
-        .map_err(map_channel_error)?;
-    let policy_sets = service
-        .list_resolution_policy_sets(tenant.id)
+    let catalog = service
+        .read_admin_catalog(tenant.id, request)
         .await
         .map_err(map_channel_error)?;
 
@@ -93,8 +90,11 @@ async fn bootstrap(
         crate::context::ChannelContext,
     > {
         current_channel,
-        channels,
-        policy_sets,
+        channels: catalog.channels,
+        channel_page: catalog.channel_page,
+        policy_sets: catalog.policy_sets,
+        policy_page: catalog.policy_page,
+        channel_options: catalog.channel_options,
         available_modules,
         oauth_apps,
     }))

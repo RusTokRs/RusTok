@@ -318,10 +318,15 @@ contracts documented and source-locked.
    **Done when:** a new type has resolution semantics, migration ownership,
    operator UI implications, and focused contract tests.
 
-7. **Paginate admin bootstrap.** The owner catalog page has bounded inputs and
-   deterministic ordering, but REST and native admin bootstrap still load every
-   detail and policy set. Replace the unbounded bootstrap reads with matching
-   paged operator flows, preserving actions and selection across pages.
+## Admin catalog pagination
+
+Native and REST bootstrap now call the same owner read. `channel_page` and
+`policy_page` are independent one-based page numbers (20 rows each); an omitted
+or zero page starts at one, and an out-of-range page clamps to the last page.
+Optional `channel_id` and `policy_set_id` retain tenant-owned URL selections as
+one additional row per list, without changing totals or fetching any foreign rows.
+The rule editor separately reads the lightweight channel choices, without settings
+or relations. Mounted browser verification for both transport profiles is pending.
 
 ## Verification
 

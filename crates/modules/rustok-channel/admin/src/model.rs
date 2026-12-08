@@ -2,11 +2,36 @@ use rustok_api::context::{ChannelResolutionSource, ChannelResolutionTraceStep};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChannelAdminBootstrapRequest {
+    pub channel_page: u32,
+    pub policy_page: u32,
+    pub channel_id: Option<uuid::Uuid>,
+    pub policy_set_id: Option<uuid::Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChannelAdminPage {
+    pub page: u32,
+    pub per_page: u32,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChannelAdminOption {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ChannelAdminBootstrap {
     pub current_channel: Option<ResolvedChannelContext>,
     pub channels: Vec<ChannelDetail>,
+    pub channel_page: ChannelAdminPage,
     pub policy_sets: Vec<ChannelResolutionPolicySetDetail>,
+    pub policy_page: ChannelAdminPage,
+    pub channel_options: Vec<ChannelAdminOption>,
     pub available_modules: Vec<AvailableModuleItem>,
     pub oauth_apps: Vec<AvailableOauthAppItem>,
 }

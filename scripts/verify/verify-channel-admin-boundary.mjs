@@ -150,6 +150,8 @@ function assertChannelAdminBoundary() {
   assertContains(transportMod, "mod native_server_adapter;", `${transportModPath}: transport facade must wire native server adapter`);
   assertContains(transportMod, "mod rest_adapter;", `${transportModPath}: transport facade must wire the browser REST adapter`);
   assertContains(transportMod, "native_server_adapter::channel_bootstrap_native", `${transportModPath}: facade must prefer native bootstrap path`);
+  assertContains(transportMod, "native_server_adapter::channel_bootstrap_native(request)", `${transportModPath}: native bootstrap must receive the current page request`);
+  assertContains(transportMod, "rest_adapter::bootstrap_path(request)", `${transportModPath}: REST bootstrap must encode the current page request`);
   assertContains(transportMod, "rest_adapter::get_json", `${transportModPath}: facade must keep the browser REST path`);
   assertContains(transportMod, "fn selected_transport_path()", `${transportModPath}: facade must select exactly one transport per build`);
   assertContains(transportMod, "async fn dispatch", `${transportModPath}: facade must route every call through one transport policy`);
@@ -168,6 +170,8 @@ function assertChannelAdminBoundary() {
   assertContains(nativeAdapter, "db_clone()", `${nativeAdapterPath}: native adapter must use host runtime DB clone`);
   assertNotContains(nativeAdapter, "reqwest::", `${nativeAdapterPath}: native adapter must not own REST fallback HTTP calls`);
 
+  assertContains(restAdapter, "channel_page={}&policy_page={}", `${restAdapterPath}: REST bootstrap must send independent page numbers`);
+  assertContains(nativeAdapter, ".read_admin_catalog(", `${nativeAdapterPath}: native bootstrap must use the paginated owner read`);
   assertContains(restAdapter, "reqwest::Client::new", `${restAdapterPath}: REST adapter must own raw HTTP fallback calls`);
   // The REST transport is browser-only and resolves against the origin that
   // served the bundle; a server-side base URL (`RUSTOK_API_URL`, defaulting to
