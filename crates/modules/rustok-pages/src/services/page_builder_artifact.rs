@@ -52,6 +52,12 @@ pub struct PublishedLandingArtifact {
     pub content_hash: String,
 }
 
+/// Publication facts used by SEO, sampled under one page visibility decision.
+pub(crate) struct SeoLandingProjection {
+    pub(crate) primary: Option<PublishedLandingArtifact>,
+    pub(crate) bound_locales: HashSet<String>,
+}
+
 #[derive(Clone)]
 pub struct PageBuilderArtifactService {
     db: DatabaseConnection,
@@ -307,6 +313,45 @@ impl PageBuilderArtifactService {
         Ok(bound)
     }
 
+    /// Keep a route's existing fallback order for the primary artifact. Report
+    /// exact bindings separately so a fallback is never an alternate language.
+    pub(crate) async fn load_seo_route_landing(
+        &self,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        locale: &str,
+        fallback_locale: &str,
+        channel_slug: Option<&str>,
+        translated_locales: &[String],
+    ) -> PagesResult<Option<SeoLandingProjection>> {
+        let txn = self.db.begin().await?;
+        let projection = if let Some(preferred_locales) = public_landing_locale_candidates_in_tx(
+            &txn,
+            tenant_id,
+            page_id,
+            locale,
+            Some(fallback_locale),
+            channel_slug,
+        )
+        .await?
+        {
+            Some(
+                self.load_seo_bindings_in_tx(
+                    &txn,
+                    tenant_id,
+                    page_id,
+                    &preferred_locales,
+                    translated_locales,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        txn.commit().await?;
+        Ok(projection)
+    }
+
     /// Return the primary sitemap landing and the exact locales with public
     /// bindings from the same transaction. Unlike normal route lookup, a
     /// sitemap can consider any actual translation, not just request fallbacks.
@@ -331,23 +376,46 @@ impl PageBuilderArtifactService {
             txn.commit().await?;
             return Ok(None);
         };
-        let bindings =
-            find_landing_bindings_batch_in_tx(&txn, tenant_id, page_id, translated_locales).await?;
-        // A preferred locale without a translated route cannot have a binding in this map.
-        // Fall back to the caller's deterministic ordering of the other actual locales.
-        let primary = preferred_locales
-            .iter()
-            .chain(translated_locales)
-            .find_map(|locale| bindings.get(locale));
-        let result = match primary {
-            Some(binding) => {
-                let artifact = self.load_public_artifact_in_tx(&txn, binding).await?;
-                Some((artifact, bindings.into_keys().collect()))
-            }
+        let mut primary_order: Vec<_> = preferred_locales
+            .into_iter()
+            .filter(|locale| translated_locales.contains(locale))
+            .collect();
+        primary_order.extend_from_slice(translated_locales);
+        let projection = self
+            .load_seo_bindings_in_tx(&txn, tenant_id, page_id, &primary_order, translated_locales)
+            .await?;
+        txn.commit().await?;
+        Ok(projection
+            .primary
+            .map(|artifact| (artifact, projection.bound_locales)))
+    }
+
+    async fn load_seo_bindings_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        primary_order: &[String],
+        translated_locales: &[String],
+    ) -> PagesResult<SeoLandingProjection> {
+        let mut locales = translated_locales.to_vec();
+        locales.extend_from_slice(primary_order);
+        locales.sort_unstable();
+        locales.dedup();
+        let bindings = find_landing_bindings_batch_in_tx(txn, tenant_id, page_id, &locales).await?;
+        let primary = match primary_order.iter().find_map(|locale| bindings.get(locale)) {
+            Some(binding) => Some(self.load_public_artifact_in_tx(txn, binding).await?),
             None => None,
         };
-        txn.commit().await?;
-        Ok(result)
+        let bound_locales = translated_locales
+            .iter()
+            .filter(|locale| bindings.contains_key(*locale))
+            .cloned()
+            .collect();
+        Ok(SeoLandingProjection {
+            primary,
+            bound_locales,
+        })
     }
 
     async fn load_public_artifact_in_tx(

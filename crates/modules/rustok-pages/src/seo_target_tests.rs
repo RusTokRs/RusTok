@@ -226,8 +226,7 @@ async fn the_sitemap_lists_a_page_with_its_landing_image_and_omits_a_page_withou
 }
 
 #[tokio::test]
-async fn sitemap_uses_only_bound_translations_when_the_default_locale_has_no_landing()
--> TestResult<()> {
+async fn public_seo_and_sitemap_only_link_bound_translations() -> TestResult<()> {
     let fixture = reviewed_published_page_in_locale(None, None, "fr").await?;
     let pages = PageService::new(fixture.db.clone(), fixture.event_bus.clone());
     let published = pages
@@ -278,6 +277,26 @@ async fn sitemap_uses_only_bound_translations_when_the_default_locale_has_no_lan
     assert_eq!(candidate.images[0].url, PUBLISHED_IMAGE);
     assert_eq!(candidate.alternates.len(), 1);
     assert_eq!(candidate.alternates[0].route, candidate.route);
+    let public = load_in_locale(&fixture, SeoTargetLoadScope::PublicRoute, None, "fr")
+        .await?
+        .ok_or("public French SEO record missing")?;
+    assert_eq!(public.canonical_route, candidate.route);
+    assert_eq!(public.open_graph.images[0].url, PUBLISHED_IMAGE);
+    assert_eq!(public.alternates.len(), 1);
+    assert_eq!(public.alternates[0].route, candidate.route);
+
+    let public_without_landing = load(&fixture, SeoTargetLoadScope::PublicRoute, None)
+        .await?
+        .ok_or("public English metadata missing")?;
+    assert!(public_without_landing.open_graph.images.is_empty());
+    assert_eq!(public_without_landing.alternates.len(), 1);
+    assert_eq!(public_without_landing.alternates[0].locale, "fr");
+
+    let authoring = load(&fixture, SeoTargetLoadScope::Authoring, None)
+        .await?
+        .ok_or("authoring SEO record missing")?;
+    assert!(authoring.alternates.iter().any(|item| item.locale == "en"));
+    assert!(authoring.alternates.iter().any(|item| item.locale == "fr"));
     Ok(())
 }
 
@@ -361,6 +380,15 @@ async fn load(
     scope: SeoTargetLoadScope,
     channel_slug: Option<&str>,
 ) -> TestResult<Option<SeoLoadedTargetRecord>> {
+    load_in_locale(fixture, scope, channel_slug, "en").await
+}
+
+async fn load_in_locale(
+    fixture: &Fixture,
+    scope: SeoTargetLoadScope,
+    channel_slug: Option<&str>,
+    locale: &str,
+) -> TestResult<Option<SeoLoadedTargetRecord>> {
     let runtime = SeoTargetRuntimeContext {
         runtime_extensions: Default::default(),
         db: fixture.db.clone(),
@@ -373,7 +401,7 @@ async fn load(
             SeoTargetLoadRequest {
                 tenant_id: fixture.tenant_id,
                 default_locale: "en",
-                locale: "en",
+                locale,
                 target_id: fixture.page_id,
                 scope,
                 channel_slug,

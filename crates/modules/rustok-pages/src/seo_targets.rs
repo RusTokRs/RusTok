@@ -66,25 +66,52 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
             return Ok(None);
         }
 
-        let landing_markup = load_published_landing_markup(
-            runtime,
-            request.tenant_id,
-            &page,
-            request.default_locale,
-            landing_channel(
-                request.scope,
-                page.channel_slugs.as_slice(),
-                request.channel_slug,
-            ),
-        )
-        .await?;
-
-        Ok(Some(map_page_metadata(
+        let artifacts = PageBuilderArtifactService::new(runtime.db.clone());
+        let channel = landing_channel(request.scope, &page.channel_slugs, request.channel_slug);
+        let (landing, bound_locales) = match request.scope {
+            SeoTargetLoadScope::PublicRoute => {
+                let Some(projection) = artifacts
+                    .load_seo_route_landing(
+                        request.tenant_id,
+                        page.id,
+                        &page.effective_locale,
+                        request.default_locale,
+                        channel,
+                        &translated_locales(&page),
+                    )
+                    .await
+                    .map_err(SeoTargetError::provider)?
+                else {
+                    return Ok(None);
+                };
+                (projection.primary, Some(projection.bound_locales))
+            }
+            SeoTargetLoadScope::Authoring => {
+                let landing = artifacts
+                    .load_public_bound_artifact_with_fallback(
+                        request.tenant_id,
+                        page.id,
+                        &page.effective_locale,
+                        Some(request.default_locale),
+                        channel,
+                    )
+                    .await
+                    .map_err(SeoTargetError::provider)?;
+                (landing, None)
+            }
+        };
+        let mut record = map_page_metadata(
             &page,
             &page.effective_locale,
             seo_translation(&page),
-            landing_markup.as_deref(),
-        )))
+            landing.as_ref().map(|landing| landing.body_html.as_str()),
+        );
+        if let Some(bound_locales) = bound_locales {
+            record
+                .alternates
+                .retain(|alternate| bound_locales.contains(&alternate.locale));
+        }
+        Ok(Some(record))
     }
 
     async fn resolve_route(
@@ -204,15 +231,13 @@ async fn load_page_sitemap_candidate(
 ) -> AnyResult<Option<SeoSitemapCandidateRecord>> {
     // A sitemap is not a request in the tenant default locale. Try the default
     // and platform locales first, then other translations of this page.
-    let mut locales: Vec<_> = page
-        .translations
-        .iter()
-        .map(|item| item.locale.clone())
-        .collect();
-    locales.sort_unstable();
-    locales.dedup();
     let landing = PageBuilderArtifactService::new(runtime.db.clone())
-        .load_sitemap_bound_artifact(tenant_id, page.id, default_locale, &locales)
+        .load_sitemap_bound_artifact(
+            tenant_id,
+            page.id,
+            default_locale,
+            &translated_locales(page),
+        )
         .await
         .map_err(SeoTargetError::provider)?;
     let Some((landing, bound_locales)) = landing else {
@@ -269,30 +294,15 @@ fn landing_channel<'a>(
     }
 }
 
-/// Body markup of the landing a visitor of `channel_slug` gets for this page, if any.
-///
-/// SEO values that describe page content (the fallback description and the primary image) are
-/// derived from this markup only. The page body is the authoring document: for a published
-/// page it can hold unpublished edits, and the publish sanitizer has not processed it. Page
-/// status, channel visibility and the locale binding are decided by the artifact owner.
-async fn load_published_landing_markup(
-    runtime: &SeoTargetRuntimeContext,
-    tenant_id: uuid::Uuid,
-    page: &PageSeoMetadata,
-    default_locale: &str,
-    channel_slug: Option<&str>,
-) -> AnyResult<Option<String>> {
-    let landing = PageBuilderArtifactService::new(runtime.db.clone())
-        .load_public_bound_artifact_with_fallback(
-            tenant_id,
-            page.id,
-            &page.effective_locale,
-            Some(default_locale),
-            channel_slug,
-        )
-        .await
-        .map_err(SeoTargetError::provider)?;
-    Ok(landing.map(|landing| landing.body_html))
+fn translated_locales(page: &PageSeoMetadata) -> Vec<String> {
+    let mut locales: Vec<_> = page
+        .translations
+        .iter()
+        .map(|item| item.locale.clone())
+        .collect();
+    locales.sort_unstable();
+    locales.dedup();
+    locales
 }
 
 fn seo_translation(page: &PageSeoMetadata) -> Option<&PageTranslationResponse> {
