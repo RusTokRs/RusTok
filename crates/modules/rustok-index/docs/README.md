@@ -8,7 +8,7 @@
 
 - Schema-agnostic PostgreSQL JSONB storage and derived secondary indexes;
 - Checkpointed ingestion, keyset cursor pagination, and consistency drift discovery;
-- Durable rebuilds, outbox event deduplication, and schema contracts.
+- Durable rebuilds, delivery deduplication, and schema contracts.
 
 ## Integration
 
@@ -56,7 +56,7 @@ validation execute. It does not establish FS-07 Index crate audit completion.
 | **Traditional SQL JOINs** | Low | Slow (Multi-table JOIN bottlenecks) | No (N+1 HTTP calls across microservices) | Immediate | Single DB |
 | **EAV Tables (Magento / Legacy CMS)** | High DDL & Row Bloat | Complex self-JOINs & lock contention | No (N+1 HTTP calls across microservices) | Immediate | Single DB |
 | **External Search Sync (Elasticsearch / Algolia)** | High DDL & Row Bloat | Fast | Yes | Eventual (Lag & drift risks) | Heavy JVM/Cloud cluster |
-| **`rustok-index` (JSONB + Keyset Engine)** | **Low (Transactional Outbox Inbox)** | **Ultra-Fast (Derived B-Tree / GIN Indexes)** | **Yes (Single REPEATABLE READ query)** | **Immediate (Transactional Outbox)** | **Pure Rust + PostgreSQL (Zero external dependencies)** |
+| **`rustok-index` (JSONB + Keyset Engine)** | **Low (Event-driven ingestion)** | **Ultra-Fast (Derived B-Tree / GIN Indexes)** | **Yes (Single REPEATABLE READ query)** | **Eventual ingestion; consistent query snapshot** | **Pure Rust + PostgreSQL (Zero external dependencies)** |
 
 ---
 

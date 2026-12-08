@@ -12,7 +12,7 @@ use crate::{
     MarketplaceListingEvent, MarketplaceSellerEvent, ProductIndexRefreshEvent,
     RbacArtifactPermissionEvent, RbacRoleMutationEvent, ReactionsEvent,
     SalesChannelIndexRefreshEvent, SocialGraphRelationEvent, TranslationWorkflowEvent,
-    ValidateEvent,
+    ValidateEvent, WorkflowSignalEvent,
 };
 
 pub(crate) mod sealed {
@@ -74,6 +74,8 @@ pub enum ContractEventPayload {
     LocalizedIndexRefresh(LocalizedIndexRefreshEvent),
     #[serde(rename = "sales_channel_index_refresh")]
     SalesChannelIndexRefresh(SalesChannelIndexRefreshEvent),
+    #[serde(rename = "workflow_signal")]
+    WorkflowSignal(WorkflowSignalEvent),
 }
 
 impl ContractEventPayload {
@@ -86,6 +88,7 @@ impl ContractEventPayload {
                 | Self::InventorySource(_)
                 | Self::LocalizedIndexRefresh(_)
                 | Self::SalesChannelIndexRefresh(_)
+                | Self::WorkflowSignal(_)
         )
     }
 
@@ -109,6 +112,7 @@ impl ContractEventPayload {
             Self::InventorySource(event) => event.event_type(),
             Self::LocalizedIndexRefresh(event) => event.event_type(),
             Self::SalesChannelIndexRefresh(event) => event.event_type(),
+            Self::WorkflowSignal(event) => event.event_type(),
         }
     }
 
@@ -132,6 +136,7 @@ impl ContractEventPayload {
             Self::InventorySource(event) => event.schema_version(),
             Self::LocalizedIndexRefresh(event) => event.schema_version(),
             Self::SalesChannelIndexRefresh(event) => event.schema_version(),
+            Self::WorkflowSignal(event) => event.schema_version(),
         }
     }
 }
@@ -157,6 +162,7 @@ impl ValidateEvent for ContractEventPayload {
             Self::InventorySource(event) => event.validate(),
             Self::LocalizedIndexRefresh(event) => event.validate(),
             Self::SalesChannelIndexRefresh(event) => event.validate(),
+            Self::WorkflowSignal(event) => event.validate(),
         }
     }
 }

@@ -39,7 +39,7 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 | **Traditional SQL JOINs**                          | Low                                  | Slow (Multi-table JOIN bottlenecks)           | No (N+1 HTTP calls across microservices) | Immediate                                         | Single DB                                               |
 | **EAV Tables (Magento / Legacy CMS)**              | High DDL & Row Bloat                 | Complex self-JOINs & lock contention          | No                                       | Immediate                                         | Single DB                                               |
 | **External Search Sync (Elasticsearch / Algolia)** | High (Outbox / Event Relay)          | Fast                                          | Yes                                      | Eventual (Lag & drift risks)                      | Heavy JVM/Cloud cluster                                 |
-| **`rustok-index` (JSONB + Keyset Engine)**         | **Low (Transactional Outbox Inbox)** | **Ultra-Fast (Derived B-Tree / GIN Indexes)** | **Yes (Single REPEATABLE READ query)**   | **Eventual ingestion; consistent query snapshot** | **Pure Rust + PostgreSQL (Zero external dependencies)** |
+| **`rustok-index` (JSONB + Keyset Engine)**         | **Low (Event-driven ingestion)**      | **Ultra-Fast (Derived B-Tree / GIN Indexes)** | **Yes (Single REPEATABLE READ query)**   | **Eventual ingestion; consistent query snapshot** | **Pure Rust + PostgreSQL (Zero external dependencies)** |
 
 ---
 
@@ -61,8 +61,9 @@ revisions, add Inventory SQL to Index/host code or infer historical delivery fro
 - Source modules register generic schemas, mutations, links, and bounded replay
   sources without exposing their tables to Index.
 - `PostgresMutationStore::apply_in_transaction` lets an owner compose an Index
-  projection with its own durable receipt/Outbox acknowledgement transaction; the
-  caller retains commit and rollback ownership.
+  projection with its durable delivery receipt. The legacy Outbox route can
+  also record its source acknowledgement in that transaction. The caller
+  retains commit and rollback ownership.
 - `has_terminal_delivery` verifies an exact applied inbox receipt by tenant, source,
   delivery ID, and mutation payload hash. `terminal_delivery_identities_after` exposes
   bounded keyset pages for trusted startup Outbox receipt backfill.

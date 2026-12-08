@@ -103,8 +103,12 @@ added by this local lifecycle fix.
 
 ### Events / Outbox Side Effects
 
-- Workflows may emit domain events through `emit_event` steps via `TransactionalEventBus`.
-- Workflow lifecycle events (started, completed, failed) publish execution telemetry.
+- `emit_event` publishes the sealed `WorkflowSignalEvent` through the host-supplied
+  `TransactionalEventBus`. The event ID equals the step execution ID.
+- `WorkflowTriggerHandler` accepts the sealed signal for exact
+  `workflow.signal.<name>` selectors in the same tenant. It skips any Workflow
+  already in the signal chain and stops dispatch at the chain limit.
+- Execution lifecycle status remains in the Workflow journal.
 
 ### Errors / Failure Codes
 

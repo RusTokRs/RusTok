@@ -482,8 +482,22 @@ Contract tests cover public event-contract use cases.
    login with two acknowledgements, and activated Iggy through GraphQL. A login
    committed with its WAL publisher stopped then completed once after restart
    with zero extra Outbox rows.
+   A scoped stock-installer regression on `9c65cccbc5` passed on PostgreSQL
+   16.13. It exercised the owner phase, an interrupted remaining-schema step,
+   and retry through the complete default composition. A local review also
+   cross-checked the 48 displaced migration source files against that commit
+   and verified their saved SQL trace digests. The candidate kept 685 original
+   declarations in order. The reverse provisioning fixture kept its exact
+   687-step prerequisite and applied 47 further steps.
 
 ### Outbox and Iggy cutover status
+
+Local verification closed on 2026-12-08. The closing run reused the existing
+installer candidate, runtime fixtures, and Leptos test executables. It passed
+Outbox delivery on SQLite and PostgreSQL, the stock installer retry on its
+default composition, the fresh Iggy candidate and its Outbox provisioning
+retry, and live Iggy retirement with both broker modes. The Leptos and Next.js
+admin suites passed 16 and 17 tests respectively.
 
 - [x] Exercise the three delivery modes. Outbox passed on SQLite and
   PostgreSQL. Standalone Iggy passed on PostgreSQL 16.13 with the bundled and
@@ -496,10 +510,22 @@ Contract tests cover public event-contract use cases.
   completed the return to Outbox after interrupted provisioning resumed.
   Restart checks confirmed delivery through the selected route and preserved
   the prior Iggy completion evidence.
+- [x] Reconcile the current publisher and consumer documentation with the
+  [Events flow contract](../../../../docs/architecture/event-flow-contract.md).
+  Owner receipt storage, legacy drain consumers, and Workflow signal
+  publication remain documented at their owning boundaries.
+
+#### Before the first stable release
+
 - [ ] Admit the migration replacement and replay the production installer on
-  the admitted release inputs. The first-release history check reached GHCR
-  on 2026-12-07 and stopped at authenticated package access. Protected release
-  identity and replacement admission remain open under the
+  the admitted release inputs. On 2026-12-08 GHCR issued a registry bearer
+  token for the exact image read scope, then returned HTTP 404 for its tag
+  list. The authenticated GitHub organization endpoint returned zero visible
+  container packages. The maintainer confirmed the image has never been
+  published. The official `main` at `279ca4eb3e` declares the first-release
+  bootstrap state, and the repository returned zero GitHub Releases and
+  zero Git tag refs. Protected release identity and replacement admission
+  still require the evidence in the
   [migration contract](../../../../docs/guides/safe-database-migrations-and-squashing.md).
 
 ## Verification

@@ -12,6 +12,7 @@ use crate::error::WorkflowResult;
 #[derive(Clone)]
 pub struct WorkflowHttpRuntime {
     db: DatabaseConnection,
+    events: Option<rustok_core::events::TransactionalEventBus>,
 }
 
 impl WorkflowHttpRuntime {
@@ -24,7 +25,12 @@ impl WorkflowHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
         Self {
             db: runtime.db_clone(),
+            events: runtime.shared_get(),
         }
+    }
+
+    fn execution_service(&self) -> crate::WorkflowService {
+        crate::WorkflowService::new(self.db_clone()).with_event_bus(self.events.clone())
     }
 }
 

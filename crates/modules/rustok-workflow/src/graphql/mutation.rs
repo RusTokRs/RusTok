@@ -203,8 +203,11 @@ impl WorkflowMutation {
             "Permission denied: workflows:execute required",
         )?;
 
-        let service = WorkflowService::new(db.clone());
-        service
+        WorkflowService::new(db.clone())
+            .with_event_bus(
+                ctx.data_opt::<rustok_core::events::TransactionalEventBus>()
+                    .cloned(),
+            )
             .trigger_manual(
                 tenant.id,
                 id,

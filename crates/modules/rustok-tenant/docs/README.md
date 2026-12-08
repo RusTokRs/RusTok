@@ -44,7 +44,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
   projection, not a snapshot or authorization decision. Activation behind the
   cursor is observed on the next sweep; administrative offset pagination is unchanged.
 - tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, and installer provisioning/verification uses slug projection before create-candidate decisions and verify step;
-- Events owns delivery selection. The host supplies its transactional publisher to Tenant for lifecycle and locale-policy writes. The installer explicitly composes Outbox for bootstrap before Events starts;
+- Events owns delivery selection. The host supplies its transactional publisher to Tenant for lifecycle and locale-policy writes. The installer resolves the database publisher through Events before seeding the tenant;
 - `TenantService::new` supports readers. `TenantService::with_event_bus` admits event-producing writes. A missing or failing publisher rolls back the mutation and any locale receipt;
 - installer/bootstrap callers delegate tenant creation to `ensure_tenant`; its owner-side replay keeps independent provisioning calls idempotent without host-local retries;
 - tenant admin read paths must go through tenant-scoped RBAC checks (`tenants:(read|list|manage)` + `modules:(read|list|manage)`) and remain synchronized with server adapters;

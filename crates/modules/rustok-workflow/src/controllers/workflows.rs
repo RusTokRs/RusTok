@@ -315,8 +315,8 @@ pub async fn trigger_manual(
         "Permission denied: workflows:execute required",
     )?;
 
-    let service = WorkflowService::new(runtime.db_clone());
-    let execution_id = service
+    let execution_id = runtime
+        .execution_service()
         .trigger_manual(
             tenant.id,
             id,

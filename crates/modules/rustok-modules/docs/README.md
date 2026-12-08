@@ -469,10 +469,10 @@ serialization cannot bypass the owner facade.
 
 The caller-supplied SeaORM connection and owner-opened transaction form the
 transactional storage boundary. `ControlPlaneInfrastructure` carries the
-object-safe `rustok-outbox::TransactionalEventWriter`; owner commands append
+object-safe `rustok_core::events::TransactionalEventWriter`; owner commands publish
 their envelope through that port in the same transaction as state and audit
 facts. Redacted runtime audit remains behind `ExecutionObserver`, and domain
-audit facts remain owner rows/outbox events rather than a second audit journal.
+audit facts live in owner rows and Events envelopes.
 Platform-scope artifact and static-distribution events use the root event
 contract's nil-tenant sentinel only through its explicit event allow-list;
 tenant-scoped events fail closed if that sentinel is supplied.

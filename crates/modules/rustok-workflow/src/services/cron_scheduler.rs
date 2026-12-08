@@ -27,7 +27,14 @@ pub struct WorkflowCronScheduler {
 
 impl WorkflowCronScheduler {
     pub fn new(db: DatabaseConnection) -> Self {
-        let engine = Arc::new(WorkflowEngine::new(db.clone()));
+        Self::with_event_bus(db, None)
+    }
+
+    pub fn with_event_bus(
+        db: DatabaseConnection,
+        events: Option<rustok_core::events::TransactionalEventBus>,
+    ) -> Self {
+        let engine = Arc::new(WorkflowEngine::new(db.clone()).with_event_bus(events));
         let service = Arc::new(WorkflowService::new(db.clone()));
         Self {
             db,

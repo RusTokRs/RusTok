@@ -145,10 +145,12 @@ RusToK enforces strict system-wide invariants across all layers:
 
 ### 3. Event Delivery, Replay, and Idempotent Read Models
 
-- Outbox atomically records events in `sys_events` and delivers to local handlers.
-- The accepted Iggy route records events in PostgreSQL logical WAL and delivers
-  through a bundled or external broker. The current `outbox_iggy` route still
-  publishes from Outbox. See the [event flow contract](./event-flow-contract.md).
+- Owners publish durable domain events through the host-selected Events writer
+  in the transaction that changes owner state.
+- The Outbox profile records events in `sys_events` and delivers to local
+  handlers. The Iggy profile records events in PostgreSQL logical WAL and
+  delivers through a bundled or external broker. The legacy `outbox_iggy`
+  route drains previously accepted work. See the [event flow contract](./event-flow-contract.md).
 - Read projections (`rustok-index`) enforce checksummed keyset pagination (`CursorCodec`) and deterministic idempotency across process restarts.
 
 ### 4. Dual Database Isolation (PostgreSQL + Turso / libSQL)

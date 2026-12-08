@@ -124,15 +124,33 @@ events and must not become a second event bus or transport runtime.
 
 ## Integration
 
-- uses platform `EventBus` / `EventTransport` contracts from the foundation layer and does not own transport delivery;
+- consumes committed event envelopes through the platform `EventHandler` contract;
 - may use `alloy` as a capability for individual workflow steps without a hard registry dependency;
 - `apps/server` for workflow remains a composition root, not the owner of transport business logic;
 - event-driven trigger handling is published through `WorkflowModule::register_event_listeners(...)`, and `WorkflowCronScheduler` remains a separate host background runtime and is not considered an `event_listener`;
-- workflow-generated events are published through the outbox path, not through a separate internal loop.
+- The `emit_event` step publishes the registered `workflow.signal.emitted`
+  contract through the host-selected Events writer. The event and completed
+  step receipt share one transaction and one UUID.
 - event-triggered execution is idempotent by `(workflow_id, trigger_event_id)`: repeated
   delivery of a *terminal* execution returns the existing result without
   re-running steps; an unresolved running or reconciliation-required journal
   fails closed and keeps its durable event source unacknowledged.
+
+## Workflow signals
+
+Set `event_type` in an `emit_event` step to a signal name such as
+`integration.crm.synced`. A receiving Workflow uses an Event trigger with
+`event_type` set to `workflow.signal.integration.crm.synced`. Signal selectors
+match exactly in tenants with Workflow enabled. The envelope carries execution
+and step identities, the signal name and the bounded Workflow chain. It carries no step configuration or
+workflow context. The receiving Workflow can read the signal and source IDs
+under `context.event`.
+
+The host supplies the same Events publisher to manual, webhook, cron and
+event-driven executions. A chain stops before repeating a Workflow identity
+and at a maximum of 16 emitting Workflows. Delivery retries use the source
+event ID to find the original execution. A confirmed rollback follows the
+step's error policy. An uncertain commit requires reconciliation.
 
 ## Verification
 

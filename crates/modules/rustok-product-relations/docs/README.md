@@ -24,7 +24,7 @@ The module boundary strictly owns:
 - Complete ordering and reordering within a relation type. Valid stored positions are contiguous and non-negative; reorder input must contain the complete group exactly once.
 - Durable owner receipts for create, update, delete, and reorder. The command response is stored in the same local transaction as the relation mutation and replays for the same tenant-scoped caller key.
 
-The module does **not** currently emit transactional lifecycle outbox events. Names such as `product_relation.created`, `product_relation.deleted`, and `product_relations.reordered` are not an implemented event contract. Any future event publication requires a shared registered `rustok-events` design.
+Product Relation mutations currently complete in the owner transaction with a durable command receipt. Future lifecycle publication requires a registered `rustok-events` contract for a named external consumer.
 
 ## Integration
 
@@ -32,7 +32,7 @@ The module does **not** currently emit transactional lifecycle outbox events. Na
   the source Product inside the Relation write transaction. Create, update, delete,
   and reorder share the lock. PostgreSQL uses `FOR NO KEY UPDATE` so reciprocal
   inserts can still take the foreign-key locks. SQLite acquires its write lock.
-- **`rustok-outbox`**: Supplies the shared durable receipt ledger for all Relation writes; it does not carry Product Relation lifecycle events today.
+- **`rustok-outbox-storage`**: Supplies the shared SQL receipt ledger for all Relation writes.
 - **`rustok-commerce`**: Exposes relations via `productRelations`, `addProductRelation`, `removeProductRelation`, and `reorderProductRelations`; every mutation carries a required idempotency key.
 - **`rustok-product-relations-admin`**: Provides the dedicated Leptos FFA administration package.
 

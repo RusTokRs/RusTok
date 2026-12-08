@@ -110,33 +110,12 @@ async function verifyGithubReleaseAbsent(options) {
   console.log(`✔ GitHub Release ${tag} does not exist`);
 }
 
-function parseBearerChallenge(value) {
-  const match = /^Bearer\s+(.+)$/i.exec(value || "");
-  if (!match) throw new Error("GHCR authentication challenge is missing a Bearer scheme");
-  const parameters = {};
-  for (const item of match[1].matchAll(/([A-Za-z][A-Za-z0-9_-]*)="([^"]*)"/g)) {
-    parameters[item[1].toLowerCase()] = item[2];
-  }
-  if (!parameters.realm || !parameters.service || !parameters.scope) {
-    throw new Error("GHCR authentication challenge is incomplete");
-  }
-  let realm;
-  try {
-    realm = new URL(parameters.realm);
-  } catch {
-    throw new Error("GHCR authentication realm is not a valid URL");
-  }
-  if (realm.origin !== "https://ghcr.io" || realm.username || realm.password
-    || realm.pathname !== "/token" || realm.search || realm.hash) {
-    throw new Error("GHCR authentication realm must be https://ghcr.io");
-  }
-  return { ...parameters, realm };
-}
-
-async function requestRegistryToken(challenge, basic, request) {
-  const url = new URL(challenge.realm);
-  url.searchParams.set("service", challenge.service);
-  url.searchParams.set("scope", challenge.scope);
+async function requestRegistryToken(repositoryPath, basic, request) {
+  // GHCR can advertise a placeholder scope in its challenge to Basic auth.
+  // Request the exact read scope derived from the validated image path.
+  const url = new URL("https://ghcr.io/token");
+  url.searchParams.set("service", "ghcr.io");
+  url.searchParams.set("scope", `repository:${repositoryPath}:pull`);
   const response = await request(
     url,
     requestOptions({
@@ -164,25 +143,21 @@ async function requestRegistryToken(challenge, basic, request) {
 
 function registryRequester(repositoryPath, actor, token, request = checkedFetch) {
   const basic = `Basic ${Buffer.from(`${actor}:${token}`, "utf8").toString("base64")}`;
-  let authorization = basic;
+  let bearer;
   return async (url, method, accept, label) => {
     const fetchResource = () => request(url, {
       ...requestOptions({
         Accept: accept,
-        Authorization: authorization,
+        Authorization: `Bearer ${bearer}`,
         "User-Agent": "rustok-release-collision-probe/1",
       }),
       method,
     }, label);
+    bearer ??= await requestRegistryToken(repositoryPath, basic, request);
     const first = await fetchResource();
     if (first.status !== 401) return first;
 
-    const challenge = parseBearerChallenge(first.headers.get("www-authenticate"));
-    if (challenge.scope !== `repository:${repositoryPath}:pull` || challenge.service !== "ghcr.io") {
-      throw new Error("GHCR authentication challenge does not match the requested repository");
-    }
-    const bearer = await requestRegistryToken(challenge, basic, request);
-    authorization = `Bearer ${bearer}`;
+    bearer = await requestRegistryToken(repositoryPath, basic, request);
     return fetchResource();
   };
 }
@@ -260,16 +235,6 @@ async function runSelfTest() {
   assert.doesNotThrow(() => assertAbsentStatus(404, "sample"));
   assert.throws(() => assertAbsentStatus(200, "sample"), /already exists/);
   assert.throws(() => assertAbsentStatus(401, "sample"), /unexpected HTTP 401/);
-  const challenge = parseBearerChallenge(
-    'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:rustokrs/rustok:pull"',
-  );
-  assert.equal(challenge.realm.href, "https://ghcr.io/token");
-  assert.equal(challenge.service, "ghcr.io");
-  assert.equal(challenge.scope, "repository:rustokrs/rustok:pull");
-  assert.throws(
-    () => parseBearerChallenge('Bearer realm="https://example.com/token",service="ghcr.io",scope="x"'),
-    /must be https:\/\/ghcr.io/,
-  );
   assert.deepEqual(requireImage("ghcr.io/rustokrs/rustok"), {
     image: "ghcr.io/rustokrs/rustok",
     repositoryPath: "rustokrs/rustok",
@@ -286,20 +251,16 @@ async function runSelfTest() {
     const request = new URL(url);
     switch (calls++) {
       case 0:
-        assert.equal(request.pathname, endpoint);
-        assert.match(options.headers.Authorization, /^Basic /);
-        return new Response(null, { status: 401, headers: {
-          "www-authenticate": 'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:rustokrs/rustok:pull"',
-        } });
-      case 1:
         assert.equal(request.pathname, "/token");
+        assert.equal(request.searchParams.get("service"), "ghcr.io");
         assert.equal(request.searchParams.get("scope"), "repository:rustokrs/rustok:pull");
         assert.match(options.headers.Authorization, /^Basic /);
         return new Response('{"token":"fixture-bearer"}');
-      case 2:
+      case 1:
+        assert.equal(request.pathname, endpoint);
         assert.equal(options.headers.Authorization, "Bearer fixture-bearer");
         return page(["1.0.0-rc.1"], `<${endpoint}?last=1.0.0-rc.1>; rel="next"`);
-      case 3:
+      case 2:
         assert.equal(options.headers.Authorization, "Bearer fixture-bearer");
         assert.equal(request.searchParams.get("last"), "1.0.0-rc.1");
         assert.equal(request.searchParams.get("n"), "100");
@@ -324,13 +285,23 @@ async function runSelfTest() {
   ]) {
     await assert.rejects(readRegistryTags(repositoryPath, async () => page(["sample"], `<${next}>; rel="next"`)), /pagination link does not match/);
   }
-  const badChallenge = registryRequester(repositoryPath, "release-bot", "fixture-secret", async (url) => {
-    assert.equal(new URL(url).pathname, endpoint);
+  let refreshes = 0;
+  const unauthorized = registryRequester(repositoryPath, "release-bot", "fixture-secret", async (url, options) => {
+    const request = new URL(url);
+    assert.equal(request.origin, "https://ghcr.io");
+    if (request.pathname === "/token") {
+      assert.equal(request.searchParams.get("scope"), `repository:${repositoryPath}:pull`);
+      assert.match(options.headers.Authorization, /^Basic /);
+      return Response.json({ token: `fixture-bearer-${++refreshes}` });
+    }
+    assert.equal(request.pathname, endpoint);
+    assert.equal(options.headers.Authorization, `Bearer fixture-bearer-${refreshes}`);
     return new Response(null, { status: 401, headers: {
-      "www-authenticate": 'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:other/package:pull"',
+      "www-authenticate": 'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:user/image:pull"',
     } });
   });
-  await assert.rejects(readRegistryTags(repositoryPath, badChallenge), /challenge does not match/);
+  await assert.rejects(readRegistryTags(repositoryPath, unauthorized), /HTTP 401/);
+  assert.equal(refreshes, 2);
   console.log("✔ release collision probe self-test passed");
 }
 

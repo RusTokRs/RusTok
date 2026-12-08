@@ -151,7 +151,7 @@ a separate local-only host hook; the server clears the namespace cache and
 request scope without a membership lookup. An unconfirmed generation is never
 published or acknowledged. The original error still reaches the caller;
 standalone replacement hides retryable driver conflicts at the commit boundary.
-Transactional Outbox writes remain before commit and the durable watchdog
+Transactional event publication remains before commit and the durable watchdog
 recovers remote caches if the transaction actually committed. This is not a
 proof of rollback or immediate cross-process revocation. Regression sources
 cover the local settlement fence and GraphQL host hook, not a real lost
@@ -530,7 +530,7 @@ TRUNCATE and SQLite replacement fail closed. Forward-only recovery jumps
 are permitted; normal owner reservation remains UPDATE RETURNING +1. Upgrade
 validates existing storage under a writer fence. Privileged DDL and restore
 are outside ordinary DML enforcement. User-admin update resolves response role
-and tenant before reservation. The generation-bearing outbox insert and final
+and tenant before reservation. The generation-bearing Events write and final
 live credential deadline check remain after reservation and must not acquire
 new domain identities. SQLite and opt-in PostgreSQL regressions are unrun.
 
@@ -945,7 +945,7 @@ static `user_roles` and `role_permissions` rows before native parent FK
 actions. The normal membership/grant revision and deferred permission
 invalidation-generation triggers observe those real mutations; no second
 counter or synthetic generation path is introduced. A future tenant-delete
-command must flush the deferred generation before writing Outbox.
+command must flush the deferred generation before publishing through Events.
 
 Artifact-role grants are owner-managed rows without a parent FK. Deleting a
 role or tenant while one remains is rejected until the grant is explicitly

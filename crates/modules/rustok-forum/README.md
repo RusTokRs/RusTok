@@ -548,15 +548,15 @@ wrappers. Each one has an owner decision or a follow-up task in
   files the same mutations from topic and reply report actions. Not yet implemented: automatic flags
   (a `rustok-moderation` policy, not a forum setting), free-text descriptions, report rate limits, and REST transport.
   See [`DECISIONS/2026-10-09-forum-user-reports-via-moderation.md`](../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
-- Reply notifications are delivered. `forum.topic.replied` is claimed by the host outbox
-  intake decoder, described against the approved reply, and fanned out to topic-level
+- The host's Notifications intake decoder handles `forum.topic.replied` through
+  the selected Events route. It describes the approved reply and fans out to topic-level
   watchers first and to the owning category's watchers second: an explicit topic-level row
   always wins (so `Normal` with replies off suppresses the category default), `Muted` rows
   and the reply author are never recipients, and each candidate is rechecked against that
   recipient's current topic and reply visibility before a notification is materialized,
   with a pending reply retried rather than dropped. Opening the notification re-authorizes
-  the reply and deep-links `/modules/forum?category=…&topic=…&reply=…`. The intake selects
-  rows from the host decoder's claimed types, so this needed no Notifications change. See
+  the reply and deep-links `/modules/forum?category=…&topic=…&reply=…`. The intake handles
+  event types claimed by the host decoder. See
   [`DECISIONS/2026-10-11-notifications-outbox-intake-decoder-claims.md`](../../../DECISIONS/2026-10-11-notifications-outbox-intake-decoder-claims.md).
 - Reply deep links address one post. `target_route` and the search projection emit
   `?reply=<reply-uuid>`, and the Next.js forum section and topic page validate that id, page

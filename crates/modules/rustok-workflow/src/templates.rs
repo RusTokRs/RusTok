@@ -46,8 +46,7 @@ fn blog_published_notify() -> WorkflowTemplate {
             TemplateStep {
                 step_type: StepType::EmitEvent,
                 config: json!({
-                    "event_type": "workflow.blog_notify.completed",
-                    "payload": { "post_id": "{{context.post_id}}" }
+                    "event_type": "workflow.blog_notify.completed"
                 }),
                 on_error: OnError::Skip,
                 timeout_ms: None,
@@ -195,8 +194,7 @@ fn webhook_crm_sync() -> WorkflowTemplate {
             TemplateStep {
                 step_type: StepType::EmitEvent,
                 config: json!({
-                    "event_type": "integration.crm.synced",
-                    "payload": { "contact_id": "{{context.contact_id}}" }
+                    "event_type": "integration.crm.synced"
                 }),
                 on_error: OnError::Skip,
                 timeout_ms: None,

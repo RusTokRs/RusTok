@@ -426,7 +426,7 @@ Quote owner commands and inline quote preservation intentionally use an exact ex
 - ID-based content APIs remain available. Public topic-route resolution uses the stable short ID plus localized slug through `ForumTopicRouteService`, retaining shared locale fallback and audience admission; slug text alone is not topic identity.
 
 ## Events
-Publishes forum domain events through the outbox pipeline:
+Forum publishes domain events through the host-selected transactional Events writer:
 - `ForumTopicCreated` — when a topic is created
 - `ForumTopicReplied` — when a reply is added
 - `ForumTopicStatusChanged` — when topic status changes (close/archive)
@@ -435,7 +435,10 @@ Publishes forum domain events through the outbox pipeline:
 - `forum.mention.user_added` — once for each newly added resolved user target
 - `forum.mention.audience_added` — once for each newly added typed audience target
 
-Legacy Forum lifecycle events remain root `DomainEvent` variants. Mention events use the sealed `ForumMentionEvent` typed family in `rustok-events`. Forum publishes through Events and retains direct Outbox writes in selected moderation and projection helpers and never invokes Notifications synchronously.
+Forum lifecycle events use root `DomainEvent` variants. Mention events use the
+sealed `ForumMentionEvent` family in `rustok-events`. Moderation, mention and
+Search invalidation publishers use the same Events boundary. The host delivers
+notification source events to Notifications asynchronously.
 
 ## Owner Service Boundary
 - Public topic and reply workflows use the root `TopicService` and `ReplyService` facade exports.

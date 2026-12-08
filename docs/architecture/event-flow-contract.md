@@ -27,6 +27,11 @@ The module build dispatcher and installer commands use this resolution for their
 outgoing events. The Blog Comments audit handoff uses the host-injected
 publisher and preserves the audit request UUID and source transaction.
 
+Use the owner service and its database transaction for local operations. Use a
+typed owner port for cross-owner reads and commands that need an immediate
+response. Publish a fact through Events when a named external consumer needs a
+durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
+
 ## Sources of truth
 
 - `rustok-events` owns typed envelopes, payload schemas and validation.
@@ -165,12 +170,18 @@ rather than endlessly extending the shared helper surface.
 Translation workflow lifecycle uses the sealed
 `TranslationWorkflowEvent` family. Job creation/cancellation/completion,
 assignment changes, explicit blocked-item retry, proposal submission/approval,
-apply request/completion/failure, and privileged recovery are written to the
-outbox in the same transaction as the Translation control-plane mutation.
+apply request/completion/failure, and privileged recovery are published through
+the selected Events writer in the same transaction as the Translation control-plane mutation.
 Payloads contain stable workflow identity, revisions, counts, assignment actor
 identity, and bounded technical outcome codes only. Source/target text,
 proposal values, operator reasons, claims, roles, and owner receipts remain in
 their owning records.
+
+Workflow steps emit the sealed `WorkflowSignalEvent` using the step execution
+ID as the envelope ID. The event and step receipt commit together through
+Events. A receiving Workflow uses an exact `workflow.signal.<name>` selector.
+The signal carries a bounded owner chain for cycle prevention, with workflow
+configuration and context kept in the owner journal.
 
 ## Comments Lifecycle Events
 
@@ -253,8 +264,8 @@ user data must use the owning service's authorized read contract.
 
 ## What Not To Do
 
-- do not publish cross-module events bypassing the outbox if transactional
-  consistency is needed
+- use the selected transactional Events writer for cross-module events that
+  must commit with an owner mutation
 - do not treat event payload as the only long-lived storage format
 - do not transfer canonical ownership of events to the host layer
 - do not build a new consumer path without updating local docs and the central contract

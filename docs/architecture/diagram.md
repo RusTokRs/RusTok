@@ -181,17 +181,24 @@ sequenceDiagram
     participant Host as apps/server
     participant Module as Module service
     participant DB as Write model
-    participant Outbox as rustok-outbox
+    participant Events as Events publisher
+    participant Delivery as Selected delivery runtime
     participant Consumer as Consumers / indexers
     participant Read as Read model
 
     Client->>Host: request
     Host->>Module: validated call
     Module->>DB: write transaction
-    Module->>Outbox: publish_in_tx(...)
-    Outbox->>DB: persist sys_events
-    DB-->>Host: committed result
-    Outbox-->>Consumer: domain event
+    Module->>Events: publish_in_tx(...)
+    alt Outbox profile
+        Events->>DB: record sys_events row in owner transaction
+    else Iggy profile
+        Events->>DB: record logical WAL message in owner transaction
+    end
+    Module->>DB: commit owner transaction
+    Module-->>Host: committed result
+    DB-->>Delivery: committed event
+    Delivery-->>Consumer: domain event
     Consumer->>Read: update projections / indexes
     Host-->>Client: response
 ```

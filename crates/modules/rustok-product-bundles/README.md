@@ -23,14 +23,14 @@ The module boundary strictly owns:
 - Durable idempotency receipts for every Bundle mutation (create, update, delete, add item, and remove item); Native FFA and Commerce GraphQL derive one owner key through the exported Bundle scoping function.
 - Database-enforced unique-claim races are surfaced as terminal owner conflicts rather than storage outages, so receipt retries replay a stable outcome.
 
-The module does **not** currently publish Bundle lifecycle outbox events. Adding such events requires an intentional registered `rustok-events` contract (event variants, schemas, and contract digests); it is not a local outbox-row convention.
+Bundle mutations currently complete in the owner transaction with a durable command receipt. Future lifecycle publication requires a registered `rustok-events` contract for a named external consumer.
 
 ## Integration
 
 - **`rustok-product`**: Provides tenant-scoped catalog Product and Variant references for owners and component items.
 - **`rustok-product-bundles-admin`**: Dedicated FFA/FBA administration UI package.
 - **`rustok-commerce`**: Exposes Bundle queries and receipt-bound mutations via GraphQL.
-- **`rustok-outbox`**: Supplies durable receipt infrastructure; it does not currently carry Bundle lifecycle events.
+- **`rustok-outbox-storage`**: Supplies the shared SQL command receipt ledger.
 
 ## Verification
 

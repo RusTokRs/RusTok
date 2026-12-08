@@ -182,8 +182,8 @@ The implemented persistence foundation owns:
   arithmetic, and reports the worst target freshness;
 - typed content-free workflow events for job, assignment, proposal, apply, and
   recovery transitions, including job completion and explicit item retry,
-  persisted through the Core outbox in the same transaction as their state
-  change;
+  published through the selected Events writer in the same transaction as
+  their state change;
 - content-free machine-operation status and stable-key provider cancellation.
   Local cancellation, its receipt, and memory-pin release commit atomically
   before any remote cancellation. Pending provider evidence can be retried
@@ -287,10 +287,9 @@ mutation key. This lets a separately authorized recovery operator reconcile an
 unknown owner outcome without creating a second write identity; recovery audit
 and authorization remain actor-specific in the Translation control plane.
 
-`TranslationWorkflowService` requires `TransactionalEventBus`; it has no
-non-transactional or eventless constructor. Outbox failure rolls back the local
-workflow mutation. If the owner call already completed, durable apply
-reconciliation retries the same owner mutation identity before recording the
+`TranslationWorkflowService` requires `TransactionalEventBus`. A publication
+failure rolls back the local workflow mutation. If the owner call already
+completed, durable apply reconciliation retries the same owner mutation identity before recording the
 Translation receipt and completion event. Blank provider error codes are
 replaced with a bounded fallback before durable failure publication; invalid
 metadata must not prevent lease release. Job completion telemetry is emitted

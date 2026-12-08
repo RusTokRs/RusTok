@@ -243,13 +243,15 @@ blob, with migration replacement still blocked.
 `node scripts/release/resolve-release-history.mjs --check-container-history`
 lists the stable tags seen in GHCR independently of the bootstrap record.
 Both commands authenticate to GHCR using `GITHUB_ACTOR` and `GHCR_TOKEN`
-or the workflow token `GITHUB_TOKEN` with package read access. A failed tag
-list request, including HTTP 404, leaves container history unverified. The
+or the workflow token `GITHUB_TOKEN` with package read access. The tool
+exchanges the credential at `https://ghcr.io/token` for the exact image's
+pull scope and uses the resulting bearer token to read the registry. A failed
+tag list request, including HTTP 404, leaves container history unverified. The
 list covers current tags. Earlier exposures with deleted tags, independent
 module seals and the atomic publication reservation require separate evidence.
-Release tooling tests exercise the GHCR authentication exchange, short pages
-with continuation links, full pages without links, stable aliases and failed
-reads. The live check still needs a credential with access to the package.
+Release tooling tests exercise the scoped GHCR exchange, bounded retry after
+an unauthorized response, short pages with continuation links, full pages
+without links, stable aliases and failed reads.
 
 A local declaration check takes the ordered inventory projection of one
 composition's protected prefix and a full candidate export.

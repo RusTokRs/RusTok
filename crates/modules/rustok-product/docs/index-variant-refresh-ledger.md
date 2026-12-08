@@ -45,7 +45,7 @@ event may record a variant at most once.
 For `ProductCreated`, `ProductUpdated`, `ProductPublished`, and `ProductDeleted`,
 `ProductWriteTransaction::publish` now:
 
-1. writes the existing root event through the transactional outbox;
+1. publishes the existing root event through Events in the Product transaction;
 2. retains its exact envelope UUID;
 3. records Product locale refresh rows;
 4. records all live and parent-aware retained ProductVariant identities for that Product;

@@ -24,6 +24,8 @@
 - Exposes its own GraphQL, REST and webhook adapters; `apps/server` acts only as their composition root.
 - Keeps webhook ingress as a module-owned transport surface via `controllers::axum_webhook_router`,
   while `WorkflowCronScheduler` remains a separate background runtime path.
+- Publishes `emit_event` signals through the host's transactional Events writer.
+  The signal and its step completion commit together.
 - Declares permissions via `rustok-core::Permission`.
 - REST and GraphQL adapters enforce permissions from `AuthContext.permissions` before invoking
   workflow services.

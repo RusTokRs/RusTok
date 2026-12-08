@@ -127,7 +127,12 @@ Global `rustok-migrations` composition remains a maintainer verification gate.
 
 ## Runtime pipeline
 
-### 1. Outbox intake
+### 1. Event intake
+
+The host selects the intake adapter from the active Events profile. In the Iggy
+profile the acknowledged consumer calls `NotificationEventIntake` for the
+delivered envelope and commits its broker offset after the delivery chain succeeds.
+Both profiles keep the same Notifications receipt identity.
 
 `NotificationOutboxIntakeWorker` selects committed supported `sys_events` rows in
 stable `created_at/id` order, 32 by default and 64 maximum. It does not inspect or
@@ -135,7 +140,7 @@ mutate relay status. Platform envelope decoding is injected by the executable
 server; the owner has no direct `rustok-events`, `rustok-outbox`, or Forum
 dependency.
 
-Current mappings are:
+Example mappings are:
 
 - root `forum.topic.created` → source identity `topic_id/1`;
 - sealed `forum.mention.user_added` → envelope ID and `source_revision_id`.

@@ -13,7 +13,7 @@
 ## Integration
 
 - Transactional event publication through the host-selected Events writer;
-- The optional Index worker uses the Iggy broker configured by Events and
+- The optional Index worker uses the Iggy broker selected by Iggy Connector and
   requires a durable Index or DLQ result before acknowledging delivery.
   Standalone Iggy uses those owner receipts and broker offsets. The transitional
   `outbox_iggy` route also records the source-row acknowledgement for Outbox

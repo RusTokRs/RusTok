@@ -181,8 +181,8 @@ See also `docs/README.md` and [CRATE_API.md](CRATE_API.md).
 
 ## Native stock invalidations (2026-11-01; source only)
 
-Native shipment/restore/reconsume and new returned stock now couple the existing root
-`InventoryUpdated` outbox invalidation with their local physical mutation transaction.
+Native shipment/restore/reconsume and new returned stock publish the root
+`InventoryUpdated` fact through Events in their local physical mutation transaction.
 Preparation/replay/SKU-less emit none; equal available counters after physical shipment still
 invalidate. Quantities remain descriptive global availability, not location deltas. Canonical
 publication failure requires rollback; missing/foreign locations and unrepresentable v1

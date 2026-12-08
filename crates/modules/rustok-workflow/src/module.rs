@@ -62,7 +62,10 @@ impl RusToKModule for WorkflowModule {
         registry: &mut ModuleEventListenerRegistry,
         ctx: &ModuleEventListenerContext<'_>,
     ) {
-        registry.register(WorkflowTriggerHandler::new(ctx.db.clone()));
+        registry.register(WorkflowTriggerHandler::with_event_bus(
+            ctx.db.clone(),
+            ctx.extensions.get().cloned(),
+        ));
     }
 }
 

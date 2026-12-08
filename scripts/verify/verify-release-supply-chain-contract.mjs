@@ -270,7 +270,8 @@ requireMarkers("scripts/release/verify-release-collisions.mjs", [
   "AbortSignal.timeout(15_000)",
   "api.github.com/repos/${repository}/releases/tags",
   "https://ghcr.io/v2/${repositoryPath}/manifests",
-  "GHCR authentication challenge is incomplete",
+  'new URL("https://ghcr.io/token")',
+  'url.searchParams.set("scope", `repository:${repositoryPath}:pull`)',
   "function runSelfTest",
 ]);
 requireMarkers("scripts/release/generate-spdx-sbom.mjs", [

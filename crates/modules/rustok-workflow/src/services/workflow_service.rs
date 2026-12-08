@@ -24,11 +24,20 @@ use tracing::instrument;
 
 pub struct WorkflowService {
     db: DatabaseConnection,
+    events: Option<rustok_core::events::TransactionalEventBus>,
 }
 
 impl WorkflowService {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, events: None }
+    }
+
+    pub fn with_event_bus(
+        mut self,
+        events: Option<rustok_core::events::TransactionalEventBus>,
+    ) -> Self {
+        self.events = events;
+        self
     }
 
     // ── Workflows ──────────────────────────────────────────────────────────────
@@ -265,6 +274,9 @@ impl WorkflowService {
             return Err(WorkflowError::NotFound(workflow_id));
         }
         super::engine::validate_step_timeout_ms(input.timeout_ms)?;
+        if input.step_type == crate::entities::StepType::EmitEvent {
+            crate::steps::emit_event::signal_name(&input.config)?;
+        }
         let transaction = self.db.begin().await?;
         // Lock the parent workflow so concurrent workflow updates/restores cannot
         // interleave with step creation.
@@ -307,6 +319,13 @@ impl WorkflowService {
             .one(&transaction)
             .await?
             .ok_or(WorkflowError::StepNotFound(step_id))?;
+
+        let step_type = input.step_type.as_ref().unwrap_or(&existing.step_type);
+        if *step_type == crate::entities::StepType::EmitEvent {
+            crate::steps::emit_event::signal_name(
+                input.config.as_ref().unwrap_or(&existing.config),
+            )?;
+        }
 
         let mut model: WorkflowStepActiveModel = existing.into();
         if let Some(pos) = input.position {
@@ -404,9 +423,20 @@ impl WorkflowService {
             "payload": payload
         });
 
-        let engine = crate::services::WorkflowEngine::new(self.db.clone());
+        let engine = crate::services::WorkflowEngine::new(self.db.clone())
+            .with_event_bus(self.events.clone());
         let execution_id = engine
-            .execute(workflow_id, tenant_id, None, steps, initial_context)
+            .execute_with_origin(
+                workflow_id,
+                tenant_id,
+                None,
+                steps,
+                initial_context,
+                super::engine::WorkflowEventOrigin {
+                    actor_id,
+                    ..Default::default()
+                },
+            )
             .await?;
 
         Ok(execution_id)
@@ -589,7 +619,8 @@ impl WorkflowService {
         let payload: serde_json::Value = serde_json::from_slice(body).unwrap_or_else(|_| {
             serde_json::Value::String(String::from_utf8_lossy(body).into_owned())
         });
-        let engine = std::sync::Arc::new(crate::services::WorkflowEngine::new(self.db.clone()));
+        let engine = crate::services::WorkflowEngine::new(self.db.clone())
+            .with_event_bus(self.events.clone());
         let initial_context = serde_json::json!({
             "webhook": { "slug": webhook_slug, "payload": payload }
         });
@@ -600,8 +631,6 @@ impl WorkflowService {
             let wf_id = wf.id;
             let steps = self.load_steps(wf_id).await?;
             let ctx = initial_context.clone();
-            let engine = engine.clone();
-
             let execution_id = engine.execute(wf_id, tenant_id, None, steps, ctx).await?;
             execution_ids.push(execution_id);
         }
@@ -667,16 +696,21 @@ impl WorkflowService {
         };
         ver.insert(conn).await?;
 
-        let old_versions = WorkflowVersionEntity::find()
+        // Use a bounded cutoff so SQLite can apply OFFSET with LIMIT.
+        let oldest_retained = WorkflowVersionEntity::find()
             .filter(workflow_version::Column::WorkflowId.eq(workflow_id))
             .order_by(workflow_version::Column::Version, Order::Desc)
-            .offset(20)
-            .all(conn)
+            .offset(19)
+            .limit(1)
+            .one(conn)
             .await?;
 
-        for old in old_versions {
-            let am: WorkflowVersionActiveModel = old.into();
-            am.delete(conn).await?;
+        if let Some(oldest_retained) = oldest_retained {
+            WorkflowVersionEntity::delete_many()
+                .filter(workflow_version::Column::WorkflowId.eq(workflow_id))
+                .filter(workflow_version::Column::Version.lt(oldest_retained.version))
+                .exec(conn)
+                .await?;
         }
 
         Ok(version)
@@ -836,6 +870,9 @@ impl WorkflowService {
                     .unwrap_or(crate::entities::OnError::Stop);
                 let timeout_ms = step.get("timeout_ms").and_then(|v| v.as_i64());
                 super::engine::validate_step_timeout_ms(timeout_ms)?;
+                if step_type == crate::entities::StepType::EmitEvent {
+                    crate::steps::emit_event::signal_name(&config)?;
+                }
 
                 let am = WorkflowStepActiveModel {
                     id: Set(step_id),

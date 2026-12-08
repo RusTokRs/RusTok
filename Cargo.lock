@@ -19431,6 +19431,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustok-api",
  "rustok-core",
+ "rustok-events",
  "rustok-tenant",
  "rustok-web",
  "sea-orm",

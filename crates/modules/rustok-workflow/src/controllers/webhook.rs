@@ -7,7 +7,6 @@ use axum::{
 use rustok_web::{HttpError, HttpResult};
 use tracing::info;
 
-use crate::WorkflowService;
 use rustok_tenant::{
     PortActor, PortContext, PortError, PortErrorKind, TenantReadRequest, TenantReadSelector,
     in_process_tenant_storefront_ports,
@@ -42,8 +41,8 @@ pub async fn receive(
         .get("x-webhook-signature")
         .and_then(|value| value.to_str().ok());
 
-    let service = WorkflowService::new(db);
-    let executions = service
+    let executions = runtime
+        .execution_service()
         .trigger_by_webhook(tenant.id, &webhook_slug, &body, signature)
         .await
         .map_err(|err| match err {

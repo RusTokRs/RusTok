@@ -89,7 +89,7 @@ Phase D is a productionization and integration-parity wave.
 
 Completed baseline (`D1..D6`):
 
-- typed SEO domain events + outbox delivery foundations (live `seo_event_deliveries` tracking with outbox envelope ids and duplicate-emission guard)
+- typed SEO domain events through Events, with `seo_event_deliveries` tracking envelope IDs and guarding against duplicate publication
 - SEO-to-index consumer seam with bounded retry/dead-letter behavior
 - GraphQL/REST control-plane parity completion (additive `v1` only; REST diagnostics/sitemaps/bulk job parity endpoints are live and share GraphQL-compatible error codes)
 - owner-module admin integrations and Next admin operator parity

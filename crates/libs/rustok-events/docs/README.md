@@ -22,6 +22,8 @@ repository-owned replacement is recorded in the
 
 - `DomainEvent` and `EventEnvelope` for the established root event family;
 - sealed `EventContract` implementations for module event families;
+- `WorkflowSignalEvent` for a named signal with a bounded Workflow chain and
+  execution and step identities;
 - `ContractEventPayload` as the typed family wrapper used by durable and streaming transports;
 - `ContractEventEnvelope` with validation of payload, registered schema, and envelope metadata;
 - `EventSchema`, `FieldSchema`, schema lookup, combined schema iteration, and

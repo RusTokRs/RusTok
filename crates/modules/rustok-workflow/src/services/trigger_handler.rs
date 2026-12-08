@@ -6,7 +6,9 @@ use serde_json::json;
 use tracing::{error, info};
 
 use rustok_core::events::{EventEnvelope, EventHandler, HandlerResult};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, MAX_WORKFLOW_SIGNAL_CHAIN};
 
+use super::engine::WorkflowEventOrigin;
 use crate::entities::{WorkflowEntity, WorkflowStatus, workflow};
 use crate::services::{WorkflowEngine, WorkflowService};
 
@@ -19,7 +21,14 @@ pub struct WorkflowTriggerHandler {
 
 impl WorkflowTriggerHandler {
     pub fn new(db: DatabaseConnection) -> Self {
-        let engine = Arc::new(WorkflowEngine::new(db.clone()));
+        Self::with_event_bus(db, None)
+    }
+
+    pub(crate) fn with_event_bus(
+        db: DatabaseConnection,
+        events: Option<rustok_core::events::TransactionalEventBus>,
+    ) -> Self {
+        let engine = Arc::new(WorkflowEngine::new(db.clone()).with_event_bus(events));
         let service = Arc::new(WorkflowService::new(db.clone()));
         Self {
             db,
@@ -41,10 +50,86 @@ impl EventHandler for WorkflowTriggerHandler {
     }
 
     async fn handle(&self, envelope: &EventEnvelope) -> HandlerResult {
-        let event_type = &envelope.event_type;
-        let tenant_id = envelope.tenant_id;
+        let initial_context = json!({
+            "event": {
+                "id": envelope.id,
+                "type": envelope.event_type,
+                "tenant_id": envelope.tenant_id,
+                "timestamp": envelope.timestamp,
+                "actor_id": envelope.actor_id,
+            }
+        });
+        self.dispatch(
+            envelope.tenant_id,
+            envelope.id,
+            &envelope.event_type,
+            initial_context,
+            WorkflowEventOrigin {
+                actor_id: envelope.actor_id,
+                causation_id: Some(envelope.id),
+                ..Default::default()
+            },
+        )
+        .await
+    }
 
-        // Find all active workflows for this tenant with an event trigger matching this event type
+    fn handles_contract(&self, payload: &ContractEventPayload) -> bool {
+        matches!(payload, ContractEventPayload::WorkflowSignal(_))
+    }
+
+    async fn handle_contract(&self, envelope: &ContractEventEnvelope) -> HandlerResult {
+        let payload = envelope
+            .payload()
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        let ContractEventPayload::WorkflowSignal(signal) = payload else {
+            return Err(rustok_core::Error::Validation(
+                "Expected a Workflow signal envelope".into(),
+            ));
+        };
+        if signal.workflow_chain.len() >= MAX_WORKFLOW_SIGNAL_CHAIN {
+            return Ok(());
+        }
+        if !rustok_api::is_tenant_module_enabled(&self.db, envelope.tenant_id(), "workflow")
+            .await
+            .map_err(|error| {
+                rustok_core::Error::External(format!("Workflow signal module policy: {error}"))
+            })?
+        {
+            return Ok(());
+        }
+        let selector = format!("workflow.signal.{}", signal.signal);
+        self.dispatch(
+            envelope.tenant_id(),
+            envelope.id(),
+            &selector,
+            json!({"event": {
+                "id": envelope.id(),
+                "type": envelope.event_type(),
+                "tenant_id": envelope.tenant_id(),
+                "actor_id": envelope.actor_id(),
+                "signal": signal.signal,
+                "execution_id": signal.execution_id,
+                "step_id": signal.step_id,
+            }}),
+            WorkflowEventOrigin {
+                actor_id: envelope.actor_id(),
+                causation_id: Some(envelope.id()),
+                workflow_chain: signal.workflow_chain.clone(),
+            },
+        )
+        .await
+    }
+}
+
+impl WorkflowTriggerHandler {
+    async fn dispatch(
+        &self,
+        tenant_id: uuid::Uuid,
+        event_id: uuid::Uuid,
+        event_type: &str,
+        initial_context: serde_json::Value,
+        origin: WorkflowEventOrigin,
+    ) -> HandlerResult {
         let workflows = WorkflowEntity::find()
             .filter(workflow::Column::TenantId.eq(tenant_id))
             .filter(workflow::Column::Status.eq(WorkflowStatus::Active.to_string()))
@@ -57,8 +142,15 @@ impl EventHandler for WorkflowTriggerHandler {
         let matching: Vec<_> = workflows
             .into_iter()
             .filter(|w| {
-                // Check if trigger_config matches: {"type": "event", "event_type": "<pattern>"}
-                matches_event_trigger(&w.trigger_config, event_type)
+                if origin.workflow_chain.is_empty() {
+                    matches_event_trigger(&w.trigger_config, event_type)
+                } else {
+                    // Signal subscribers opt in by exact name. Ancestors already ran.
+                    !origin.workflow_chain.contains(&w.id)
+                        && w.trigger_config.get("type").and_then(|v| v.as_str()) == Some("event")
+                        && w.trigger_config.get("event_type").and_then(|v| v.as_str())
+                            == Some(event_type)
+                }
             })
             .collect();
 
@@ -72,17 +164,6 @@ impl EventHandler for WorkflowTriggerHandler {
             count = matching.len(),
             "Triggering workflows for event"
         );
-
-        // Build initial context from the event envelope
-        let initial_context = json!({
-            "event": {
-                "id": envelope.id,
-                "type": envelope.event_type,
-                "tenant_id": envelope.tenant_id,
-                "timestamp": envelope.timestamp,
-                "actor_id": envelope.actor_id,
-            }
-        });
 
         // An unresolved workflow must not permanently starve other matching
         // workflows for the same source event. Attempt all owner journal writes
@@ -102,18 +183,19 @@ impl EventHandler for WorkflowTriggerHandler {
                     continue;
                 }
             };
-            // A source Outbox event is acknowledged only after its matching
+            // A source event is acknowledged only after its matching
             // workflow executions reach durable terminal states. Unresolved
             // receipts fail closed, while other independent workflows still
             // make progress in this same delivery attempt.
             if let Err(error) = self
                 .engine
-                .execute(
+                .execute_with_origin(
                     workflow_id,
                     tenant_id,
-                    Some(envelope.id),
+                    Some(event_id),
                     steps,
                     initial_context.clone(),
+                    origin.clone(),
                 )
                 .await
             {

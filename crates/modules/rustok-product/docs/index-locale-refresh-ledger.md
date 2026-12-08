@@ -1,7 +1,8 @@
 # Product Index locale refresh ledger
 
-Product publishes the ledger through its transactional outbox. The Index refresh consumer
-loads the current replay record through the Product owner port before applying a mutation.
+Product owns the refresh ledger and publishes the committed refresh fact
+through the selected Events writer. The Index refresh consumer loads the
+current replay record through the Product owner port before applying a mutation.
 
 ## Purpose
 
@@ -63,13 +64,13 @@ clock/refresh guarantee.
 For `ProductCreated`, `ProductUpdated`, `ProductPublished`, and `ProductDeleted`, the established
 transaction order remains:
 
-1. write the existing root event through the transactional outbox and retain its envelope UUID;
+1. publish the existing root event through Events and retain its envelope UUID;
 2. query exact Product locale state after all owner writes and trigger execution;
 3. insert bounded append-only Product locale refresh rows;
 4. capture ProductVariant refresh rows for the same lifecycle/Product command;
 5. allow the caller to commit the Product transaction.
 
-A clock update, source query, ledger insert, or outbox failure rolls back the entire owner transaction.
+A clock update, source query, ledger insert, or publication failure rolls back the entire owner transaction.
 No refresh row can commit independently from its owner command.
 
 ## Live and delete versions

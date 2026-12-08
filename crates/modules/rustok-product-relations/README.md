@@ -10,12 +10,12 @@ Merchandising Product associations for cross-sells, up-sells, related Products, 
 - Complete durable owner receipts in the same transaction as create, update, delete, and reorder commands, replaying their stored result for the same tenant-scoped caller key. Native FFA and Commerce GraphQL derive that owner key through the exported Relation scoping function.
 - Provide indexed source-product and reverse-target lookup.
 
-The module does **not** currently publish Product Relation lifecycle outbox events. Event publication must not be inferred from this module until a shared `rustok-events` contract is intentionally designed and registered.
+Product Relation mutations currently complete in the owner transaction with a durable command receipt. Future lifecycle publication requires a registered `rustok-events` contract for a named external consumer.
 
 ## Interactions
 
 - **`rustok-product`**: Owns the source and target Product records referenced by a relation.
-- **`rustok-outbox`**: Provides the shared receipt ledger for every Relation write command; it does not currently receive Product Relation lifecycle events.
+- **`rustok-outbox-storage`**: Provides the shared SQL receipt ledger for every Relation write command.
 - **`rustok-commerce`**: Exposes relations through GraphQL queries and mutations.
 
 ## Entry points

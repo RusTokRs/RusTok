@@ -53,8 +53,8 @@ the [central implementation plan](../../../docs/modules/rich-text-implementation
   Redirects live in the owner tables: `blog_post_routes` (Blog, keyed by
   `(tenant_id, source_route)` because Blog slugs are global) and
   `forum_topic_routes` (Forum, keyed by `(tenant_id, locale, source_route)`).
-  Every change publishes `CanonicalUrlChanged` / `UrlAliasPurged` through the
-  outbox contract.
+  Blog and Forum publish `CanonicalUrlChanged` and `UrlAliasPurged` through the
+  Events writer in the transaction that changes their routes.
 - `rustok-content` owns the read port `CanonicalRouteResolver`.
   `rustok-content-orchestration` implements it over the owner tables.
   Consumers (SEO, storefront, GraphQL) receive the port as

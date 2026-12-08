@@ -63,7 +63,7 @@ Reviewed through `main@5c283707cef13da9a99c665e3cf1b3c2ebddba78`.
 | Surface | Current source/persistence | Current owner boundary | Status |
 | --- | --- | --- | --- |
 | Server deployment configuration | `apps/server/src/common/settings.rs`, YAML/environment, `ServerRuntimeContext` | Host composition | Live; typed in many areas, but not a tenant settings source |
-| Generic tenant platform settings | `platform_settings(tenant_id, category, settings, schema_version)` and `apps/server::SettingsService` | Server-owned generic service | Resolved: atomic DB transaction and transactional outbox `publish_in_tx`; monotonic `schema_version` increment; GraphQL reads return `schemaVersion` and updates require `expectedSchemaVersion` (stale writes map to `CONFLICT`) |
+| Generic tenant platform settings | `platform_settings(tenant_id, category, settings, schema_version)` and `apps/server::SettingsService` | Server-owned generic service | Resolved: atomic DB transaction and Events `publish_in_tx`; monotonic `schema_version` increment; GraphQL reads return `schemaVersion` and updates require `expectedSchemaVersion` (stale writes map to `CONFLICT`) |
 | Event delivery / Iggy | Dedicated settings services and tables | Dedicated platform control-plane services | Live owner-specific direction; activation can require restart |
 | Search settings | `rustok-search::SearchSettingsService` and `search_settings` | Search owner | Live owner-specific reference direction |
 | Static/native module settings | `[settings]` in `rustok-module.toml`; value in `tenant_modules.settings` | Manifest schema resolved by host, normalization/persistence through `rustok-modules` | Partially live |
@@ -447,7 +447,7 @@ Owners must document:
 | P0 | Re-enable may validate retained settings against incomplete schema evidence | The lifecycle claim runs schema preflight and reports `SettingsMigrationRequired`, but the host still needs exact release-bound schema evidence when package manifests are absent |
 | P0 | Static N/N+1 schema evidence and an atomic rollout fence are absent | Resolve exact schemas through the owner and guard all writes atomically against static rollout transitions |
 | P0 | Generic email settings can diverge from runtime and historically hold secrets | Email-owned typed settings, secret handles, data scrub/rotation, `snake_case` cutover |
-| P0 | Platform settings event is published after save on a best-effort path | Resolved: Owner transaction and transactional outbox `publish_in_tx` in `SettingsService::update` |
+| P0 | Platform settings event is published after save on a best-effort path | Resolved: Owner transaction and Events `publish_in_tx` in `SettingsService::update` |
 | P0 | Unknown manifest schema keywords are ignored; live SEO metadata uses unsupported nested-shape names | Resolved: `deny_unknown_fields` on `ModuleSettingSpec`, strict `snake_case` guardrails, SEO manifest migration, and negative tests |
 | P1 | `platform_settings.schema_version` is decorative | Resolved: Monotonically increment `schema_version` on every platform settings update in `SettingsService::update` |
 | P1 | Static settings still lack complete owner-port/effective-integration coverage | Resolved for SEO: direct SQL on `tenant_modules` replaced by `SharedStaticModuleSettingsReader`; dormant edits supported |

@@ -632,7 +632,10 @@ async fn init_workflow_runtime(ctx: &ServerRuntimeContext) -> Result<()> {
     // The Workflow owner supervises each cron execution in a JoinSet and
     // drains accepted tasks before its scheduler JoinHandle completes. The
     // host's existing bounded shutdown may still force-abort a stalled task.
-    let scheduler = WorkflowCronScheduler::new(ctx.db_clone());
+    let scheduler = WorkflowCronScheduler::with_event_bus(
+        ctx.db_clone(),
+        Some(crate::services::event_bus::transactional_event_bus_from_context(ctx)),
+    );
     let Some(validation) =
         await_worker_startup_or_stop(&stop, scheduler.validate_persistence()).await
     else {

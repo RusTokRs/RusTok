@@ -42,7 +42,7 @@ The real bridge is compiled only when the crate features `mod-content`, `mod-blo
 
 - Consumes orchestration contracts from `rustok-content`.
 - Reads and writes owner-owned storage through `rustok-blog`, `rustok-forum`, `rustok-comments`, and `rustok-taxonomy` entities.
-- Uses `rustok-outbox::TransactionalEventBus` supplied by the host.
+- Publishes through the host-supplied `rustok_core::events::TransactionalEventBus`.
 - Is initialized by `apps/server`, but `apps/server` must not own the bridge implementation.
 - Uses no host-framework runtime types; host wiring passes explicit DB, event bus and GraphQL data handles.
 - Passes the selected Events publisher into Blog promotion, demotion and

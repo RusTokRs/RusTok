@@ -32,7 +32,7 @@ The module does not currently publish `bundle.created`, `bundle.updated`, or `bu
   Variant parent identity in the Bundle write transaction. Composite foreign keys
   enforce the same tenant and parent constraints on persisted Bundle references.
 - **`rustok-pricing`**: Applies Bundle and item discounts when pricing consumes this data.
-- **`rustok-outbox`**: Supplies durable command receipt infrastructure; it does not currently emit Bundle lifecycle events.
+- **`rustok-outbox-storage`**: Supplies the shared SQL command receipt ledger.
 - **`rustok-commerce`**: Exposes Bundle queries and receipt-bound mutations via GraphQL.
 - **`rustok-product-bundles-admin`**: Dedicated Leptos FFA admin package for Bundle management.
 

@@ -39,6 +39,7 @@ mod social_graph;
 mod translation_workflow;
 mod types;
 pub mod validation;
+mod workflow_signal;
 
 pub use blog_comments_schedule_audit::{
     BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_SCHEMAS, BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_TYPE,
@@ -126,6 +127,10 @@ pub use translation_workflow::{
 };
 pub use types::{DomainEvent, EventEnvelope, EventEnvelopeError};
 pub use validation::{EventValidationError, ValidateEvent};
+pub use workflow_signal::{
+    MAX_WORKFLOW_SIGNAL_CHAIN, WORKFLOW_SIGNAL_EVENT_SCHEMA, WORKFLOW_SIGNAL_EVENT_TYPE,
+    WorkflowSignalEvent,
+};
 
 pub use DomainEvent as RootDomainEvent;
 pub use EventEnvelope as RootEventEnvelope;
@@ -156,6 +161,9 @@ pub fn event_schema(event_type: &str) -> Option<&'static EventSchema> {
         })
         .or_else(|| social_graph_relation_event_schema(event_type))
         .or_else(|| translation_workflow_event_schema(event_type))
+        .or_else(|| {
+            (event_type == WORKFLOW_SIGNAL_EVENT_TYPE).then_some(&WORKFLOW_SIGNAL_EVENT_SCHEMA)
+        })
 }
 
 pub fn event_schemas() -> impl Iterator<Item = &'static EventSchema> {
@@ -178,6 +186,7 @@ pub fn event_schemas() -> impl Iterator<Item = &'static EventSchema> {
         .chain(std::iter::once(&SALES_CHANNEL_INDEX_EVENT_SCHEMA))
         .chain(SOCIAL_GRAPH_RELATION_EVENT_SCHEMAS.iter())
         .chain(TRANSLATION_WORKFLOW_EVENT_SCHEMAS.iter())
+        .chain(std::iter::once(&WORKFLOW_SIGNAL_EVENT_SCHEMA))
 }
 
 #[cfg(test)]

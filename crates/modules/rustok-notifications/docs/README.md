@@ -12,7 +12,7 @@
 
 ## Integration
 
-- Consumes domain events from Outbox to trigger notification delivery;
+- Consumes domain events delivered through the selected Events profile to trigger notification delivery;
 - Provides GraphQL and native ports for in-app inbox and settings.
 
 ## Verification
@@ -70,7 +70,7 @@ subscriptions, group-key population, the group-summary access path and email enr
 8. `m20261204_000017_fix_notification_tenant_guard`;
 9. `m20261206_000018_create_mention_email_enrollment`.
 
-Accepted and rejected intake outcomes are keyed by outbox event ID and mutually
+Accepted and rejected intake outcomes are keyed by the delivered event ID and mutually
 exclusive. Source inbox and accepted receipt commit in one transaction. Permanent
 invalid envelopes are quarantined; retryable failures retain no terminal intake
 record. Accepted replay re-decodes the current envelope and must match persisted
@@ -95,13 +95,14 @@ maintainer verification gate.
 The host decodes registered notification source events from root and sealed
 envelopes. `NotificationEventIntake` commits an accepted inbox reference and
 receipt, or a permanent rejection, using only Notifications tables. The
-acknowledged Iggy module consumer can compose this intake before the remaining
-effects. It commits the broker offset after the chain succeeds. A retry of the
+acknowledged Iggy module consumer composes this intake before the remaining
+effects when intake is enabled. It commits the broker offset after the chain
+succeeds. A retry of the
 same event reuses the owner receipt even if a subsequent effect or the offset
 commit failed. PostgreSQL serializes terminal decisions on the existing
 event-identity lock in both delivery paths.
 
-The current server profile still uses the Outbox intake worker. That adapter
+The Outbox profile uses the Outbox intake worker. That adapter
 verifies the Outbox row and includes the Outbox acknowledgement in the
 owner transaction. Both paths share the same owner tables and event identities.
 For compatibility the receipt tables and their delivered-event ID column retain

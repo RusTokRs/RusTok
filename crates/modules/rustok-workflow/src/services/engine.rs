@@ -2,10 +2,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Utc;
+use rustok_core::events::{ContractEventWriteOnceError, TransactionalEventBus};
+use rustok_events::{ContractEventEnvelope, WorkflowSignalEvent};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, Set, TransactionTrait,
 };
 use serde_json::Value;
 use tracing::{error, info, instrument, warn};
@@ -16,7 +18,7 @@ use crate::entities::{
     WorkflowStepExecutionActiveModel, workflow_cron_firing, workflow_execution,
     workflow_step_execution,
 };
-use crate::error::WorkflowResult;
+use crate::error::{WorkflowError, WorkflowResult};
 use crate::steps::{
     ActionStep, AlloyScriptStep, ConditionStep, DelayStep, EmitEventStep, HttpStep, NotifyStep,
     StepContext, StepOutput, WorkflowStep,
@@ -63,7 +65,7 @@ async fn execute_with_step_timeout(
 fn potentially_external_step(step_type: &StepType) -> bool {
     matches!(
         step_type,
-        StepType::Http | StepType::Notify | StepType::AlloyScript | StepType::EmitEvent
+        StepType::Http | StepType::Notify | StepType::AlloyScript
     )
 }
 
@@ -87,6 +89,21 @@ fn default_registry() -> StepRegistry {
 pub struct WorkflowEngine {
     db: DatabaseConnection,
     steps: StepRegistry,
+    events: Option<TransactionalEventBus>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct WorkflowEventOrigin {
+    pub actor_id: Option<Uuid>,
+    pub causation_id: Option<Uuid>,
+    pub workflow_chain: Vec<Uuid>,
+}
+
+struct StepAttempt<'a> {
+    execution_id: Uuid,
+    step_execution_id: Uuid,
+    cron_fence: Option<(Uuid, Uuid)>,
+    origin: &'a WorkflowEventOrigin,
 }
 
 impl WorkflowEngine {
@@ -94,7 +111,13 @@ impl WorkflowEngine {
         Self {
             db,
             steps: default_registry(),
+            events: None,
         }
+    }
+
+    pub(crate) fn with_event_bus(mut self, events: Option<TransactionalEventBus>) -> Self {
+        self.events = events;
+        self
     }
 
     pub fn register_step<S: WorkflowStep + 'static>(&mut self, step: S) {
@@ -110,6 +133,26 @@ impl WorkflowEngine {
         trigger_event_id: Option<Uuid>,
         steps: Vec<crate::entities::WorkflowStep>,
         initial_context: Value,
+    ) -> WorkflowResult<Uuid> {
+        self.execute_with_origin(
+            workflow_id,
+            tenant_id,
+            trigger_event_id,
+            steps,
+            initial_context,
+            WorkflowEventOrigin::default(),
+        )
+        .await
+    }
+
+    pub(super) async fn execute_with_origin(
+        &self,
+        workflow_id: Uuid,
+        tenant_id: Uuid,
+        trigger_event_id: Option<Uuid>,
+        steps: Vec<crate::entities::WorkflowStep>,
+        initial_context: Value,
+        origin: WorkflowEventOrigin,
     ) -> WorkflowResult<Uuid> {
         if let Some(event_id) = trigger_event_id
             && let Some(existing) = self.event_execution(workflow_id, event_id).await?
@@ -141,7 +184,7 @@ impl WorkflowEngine {
             return Err(error.into());
         }
 
-        self.run_recorded_execution(execution_id, steps, initial_context, None)
+        self.run_recorded_execution(execution_id, steps, initial_context, None, &origin)
             .await
     }
 
@@ -162,6 +205,7 @@ impl WorkflowEngine {
             steps,
             initial_context,
             Some((firing_id, attempt_token)),
+            &WorkflowEventOrigin::default(),
         )
         .await
     }
@@ -172,6 +216,7 @@ impl WorkflowEngine {
         steps: Vec<crate::entities::WorkflowStep>,
         initial_context: Value,
         cron_fence: Option<(Uuid, Uuid)>,
+        origin: &WorkflowEventOrigin,
     ) -> WorkflowResult<Uuid> {
         info!(
             execution_id = %execution_id,
@@ -193,6 +238,12 @@ impl WorkflowEngine {
                 self.assert_cron_attempt(firing_id, token).await?;
             }
             let step_execution_id = Uuid::new_v4();
+            let attempt = StepAttempt {
+                execution_id,
+                step_execution_id,
+                cron_fence,
+                origin,
+            };
             let step_input = context.data.clone();
 
             // Record step as running
@@ -247,18 +298,22 @@ impl WorkflowEngine {
                 }
             };
 
-            let result = execute_with_step_timeout(executor.as_ref(), step, context.clone()).await;
+            let result = self
+                .execute_step(executor.as_ref(), step, context.clone(), &attempt)
+                .await;
 
             match result {
                 Ok(output) => {
-                    self.finish_step_execution(
-                        step_execution_id,
-                        StepExecutionStatus::Completed,
-                        step_input,
-                        output.data.clone(),
-                        None,
-                    )
-                    .await?;
+                    if step.step_type != StepType::EmitEvent {
+                        self.finish_step_execution(
+                            step_execution_id,
+                            StepExecutionStatus::Completed,
+                            step_input,
+                            output.data.clone(),
+                            None,
+                        )
+                        .await?;
+                    }
 
                     context = output.context;
 
@@ -268,6 +323,15 @@ impl WorkflowEngine {
                     }
                 }
                 Err(err) => {
+                    if step.step_type == StepType::EmitEvent
+                        && matches!(
+                            err,
+                            WorkflowError::ExecutionOutcomeUncertain(_)
+                                | WorkflowError::CronReconciliationConflict(_)
+                        )
+                    {
+                        return Err(err);
+                    }
                     let err_msg = err.to_string();
                     let step_timed_out =
                         matches!(err, crate::error::WorkflowError::StepTimedOut { .. });
@@ -360,42 +424,55 @@ impl WorkflowEngine {
                             let mut succeeded = false;
                             let mut stop_after_success = false;
 
-                            for attempt in 1..=max_retries {
+                            for retry_index in 1..=max_retries {
                                 let multiplier = 2u64
-                                    .checked_pow(attempt.saturating_sub(1))
+                                    .checked_pow(retry_index.saturating_sub(1))
                                     .unwrap_or(u64::MAX);
                                 let backoff = retry_base_ms.saturating_mul(multiplier).min(300_000);
                                 warn!(
                                     step_id = %step.id,
-                                    attempt = attempt,
+                                    attempt = retry_index,
                                     backoff_ms = backoff,
                                     "Retrying step after failure"
                                 );
                                 tokio::time::sleep(tokio::time::Duration::from_millis(backoff))
                                     .await;
 
-                                match execute_with_step_timeout(
-                                    executor.as_ref(),
-                                    step,
-                                    context.clone(),
-                                )
-                                .await
+                                match self
+                                    .execute_step(
+                                        executor.as_ref(),
+                                        step,
+                                        context.clone(),
+                                        &attempt,
+                                    )
+                                    .await
                                 {
                                     Ok(out) => {
                                         stop_after_success = !out.should_continue;
-                                        self.finish_step_execution(
-                                            step_execution_id,
-                                            StepExecutionStatus::Completed,
-                                            step_input.clone(),
-                                            out.data,
-                                            None,
-                                        )
-                                        .await?;
+                                        if step.step_type != StepType::EmitEvent {
+                                            self.finish_step_execution(
+                                                step_execution_id,
+                                                StepExecutionStatus::Completed,
+                                                step_input.clone(),
+                                                out.data,
+                                                None,
+                                            )
+                                            .await?;
+                                        }
                                         context = out.context;
                                         succeeded = true;
                                         break;
                                     }
                                     Err(retry_err) => {
+                                        if step.step_type == StepType::EmitEvent
+                                            && matches!(
+                                                retry_err,
+                                                WorkflowError::ExecutionOutcomeUncertain(_)
+                                                    | WorkflowError::CronReconciliationConflict(_)
+                                            )
+                                        {
+                                            return Err(retry_err);
+                                        }
                                         last_timed_out = matches!(
                                             retry_err,
                                             crate::error::WorkflowError::StepTimedOut { .. }
@@ -465,6 +542,137 @@ impl WorkflowEngine {
         info!(execution_id = %execution_id, success = !failed, "Workflow execution finished");
 
         Ok(execution_id)
+    }
+
+    async fn execute_step(
+        &self,
+        executor: &dyn WorkflowStep,
+        step: &crate::entities::WorkflowStep,
+        context: StepContext,
+        attempt: &StepAttempt<'_>,
+    ) -> WorkflowResult<StepOutput> {
+        if step.step_type != StepType::EmitEvent {
+            return execute_with_step_timeout(executor, step, context).await;
+        }
+        validate_step_timeout_ms(step.timeout_ms)?;
+        let publication = async {
+            let output = executor.execute(&step.config, context).await?;
+            self.publish_signal(step, output, attempt).await
+        };
+        match step.timeout_ms {
+            Some(ms) => {
+                tokio::time::timeout(std::time::Duration::from_millis(ms as u64), publication)
+                    .await
+                    .map_err(|_| WorkflowError::ExecutionOutcomeUncertain(attempt.execution_id))?
+            }
+            None => publication.await,
+        }
+    }
+
+    async fn publish_signal(
+        &self,
+        step: &crate::entities::WorkflowStep,
+        mut output: StepOutput,
+        attempt: &StepAttempt<'_>,
+    ) -> WorkflowResult<StepOutput> {
+        let events = self.events.as_ref().ok_or_else(|| {
+            WorkflowError::StepFailed("Workflow Events publisher is unavailable".into())
+        })?;
+        let signal = crate::steps::emit_event::signal_name(&step.config)?;
+        let mut workflow_chain = attempt.origin.workflow_chain.clone();
+        workflow_chain.push(step.workflow_id);
+        let event = WorkflowSignalEvent {
+            execution_id: attempt.execution_id,
+            step_id: step.id,
+            signal: signal.to_owned(),
+            workflow_chain,
+        };
+        let event_id = attempt.step_execution_id;
+        let transaction = self.db.begin().await?;
+        let result = async {
+            if let Some((firing_id, token)) = attempt.cron_fence {
+                Self::lock_cron_attempt(&transaction, attempt.execution_id, firing_id, token)
+                    .await?;
+            }
+            let execution = workflow_execution::Entity::find_by_id(attempt.execution_id)
+                .filter(workflow_execution::Column::WorkflowId.eq(step.workflow_id))
+                .filter(workflow_execution::Column::Status.eq(ExecutionStatus::Running.to_string()))
+                .one(&transaction)
+                .await?
+                .ok_or(WorkflowError::ExecutionOutcomeUncertain(
+                    attempt.execution_id,
+                ))?;
+            let envelope = match attempt.origin.causation_id {
+                Some(cause) => ContractEventEnvelope::new_with_envelope_id_and_causation(
+                    event_id,
+                    execution.tenant_id,
+                    attempt.origin.actor_id,
+                    cause,
+                    event,
+                ),
+                None => ContractEventEnvelope::new_with_envelope_id(
+                    event_id,
+                    execution.tenant_id,
+                    attempt.origin.actor_id,
+                    event,
+                ),
+            }
+            .map_err(|error| WorkflowError::InvalidStepConfig(error.to_string()))?;
+            output.data = serde_json::json!({
+                "event_type": signal,
+                "event_id": event_id,
+                "status": "emitted",
+            });
+            use crate::entities::workflow_step_execution::Column;
+            let completed = workflow_step_execution::Entity::update_many()
+                .col_expr(
+                    Column::Status,
+                    Expr::value(StepExecutionStatus::Completed.to_string()),
+                )
+                .col_expr(Column::Output, Expr::value(output.data.clone()))
+                .col_expr(Column::Error, Expr::value(Option::<String>::None))
+                .col_expr(Column::CompletedAt, Expr::value(Utc::now().fixed_offset()))
+                .filter(Column::Id.eq(event_id))
+                .filter(Column::ExecutionId.eq(attempt.execution_id))
+                .filter(Column::StepId.eq(step.id))
+                .filter(Column::Status.is_in([
+                    StepExecutionStatus::Running.to_string(),
+                    StepExecutionStatus::Failed.to_string(),
+                ]))
+                .exec(&transaction)
+                .await?
+                .rows_affected;
+            if completed != 1 {
+                return Err(WorkflowError::ExecutionOutcomeUncertain(
+                    attempt.execution_id,
+                ));
+            }
+            match events
+                .publish_contract_once_in_tx(&transaction, envelope)
+                .await
+            {
+                Ok(written_id) if written_id == event_id => Ok(()),
+                Err(ContractEventWriteOnceError::Unavailable) => Err(WorkflowError::StepFailed(
+                    "Workflow signal publication failed".into(),
+                )),
+                Ok(_) | Err(ContractEventWriteOnceError::Conflict) => Err(
+                    WorkflowError::ExecutionOutcomeUncertain(attempt.execution_id),
+                ),
+            }
+        }
+        .await;
+        if let Err(error) = result {
+            transaction
+                .rollback()
+                .await
+                .map_err(|_| WorkflowError::ExecutionOutcomeUncertain(attempt.execution_id))?;
+            return Err(error);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|_| WorkflowError::ExecutionOutcomeUncertain(attempt.execution_id))?;
+        Ok(output)
     }
 
     async fn assert_cron_attempt(&self, firing_id: Uuid, token: Uuid) -> WorkflowResult<()> {
@@ -580,23 +788,7 @@ impl WorkflowEngine {
         error: Option<String>,
     ) -> WorkflowResult<()> {
         let transaction = self.db.begin().await?;
-        let owns = workflow_cron_firing::Entity::update_many()
-            .col_expr(
-                workflow_cron_firing::Column::ClaimedAt,
-                Expr::value(Utc::now().fixed_offset()),
-            )
-            .filter(workflow_cron_firing::Column::Id.eq(firing_id))
-            .filter(workflow_cron_firing::Column::Status.eq(workflow_cron_firing::RUNNING))
-            .filter(workflow_cron_firing::Column::AttemptToken.eq(token))
-            .filter(workflow_cron_firing::Column::ExecutionId.eq(execution_id))
-            .exec(&transaction)
-            .await?
-            .rows_affected;
-        if owns != 1 {
-            return Err(crate::error::WorkflowError::CronReconciliationConflict(
-                firing_id,
-            ));
-        }
+        Self::lock_cron_attempt(&transaction, execution_id, firing_id, token).await?;
         let completed = workflow_execution::Entity::update_many()
             .col_expr(
                 workflow_execution::Column::Status,
@@ -615,11 +807,35 @@ impl WorkflowEngine {
             .await?
             .rows_affected;
         if completed != 1 {
+            return Err(WorkflowError::CronReconciliationConflict(firing_id));
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn lock_cron_attempt(
+        transaction: &DatabaseTransaction,
+        execution_id: Uuid,
+        firing_id: Uuid,
+        token: Uuid,
+    ) -> WorkflowResult<()> {
+        let owns = workflow_cron_firing::Entity::update_many()
+            .col_expr(
+                workflow_cron_firing::Column::ClaimedAt,
+                Expr::value(Utc::now().fixed_offset()),
+            )
+            .filter(workflow_cron_firing::Column::Id.eq(firing_id))
+            .filter(workflow_cron_firing::Column::Status.eq(workflow_cron_firing::RUNNING))
+            .filter(workflow_cron_firing::Column::AttemptToken.eq(token))
+            .filter(workflow_cron_firing::Column::ExecutionId.eq(execution_id))
+            .exec(transaction)
+            .await?
+            .rows_affected;
+        if owns != 1 {
             return Err(crate::error::WorkflowError::CronReconciliationConflict(
                 firing_id,
             ));
         }
-        transaction.commit().await?;
         Ok(())
     }
 
@@ -657,9 +873,192 @@ mod durable_external_step_tests {
     use crate::entities::{WorkflowStatus, workflow, workflow_step};
     use crate::error::WorkflowError;
     use crate::steps::{StepOutput, WorkflowStep};
+    use rustok_core::events::{EventEnvelope, EventHandler, EventTransport, ReliabilityLevel};
+    use rustok_events::ContractEventPayload;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
     use sea_orm::{Database, EntityTrait};
     use sea_orm_migration::SchemaManager;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SignalTransport {
+        attempts: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl EventTransport for SignalTransport {
+        async fn publish(&self, _: EventEnvelope) -> rustok_core::Result<()> {
+            panic!("a signal must use its sealed, transactional publisher")
+        }
+
+        fn supports_transactional_writes(&self) -> bool {
+            true
+        }
+
+        async fn write_contract_once_in_transaction(
+            &self,
+            transaction: &DatabaseTransaction,
+            envelope: ContractEventEnvelope,
+        ) -> Result<Uuid, ContractEventWriteOnceError> {
+            let id = envelope.id();
+            let receipt = workflow_step_execution::Entity::find_by_id(id)
+                .one(transaction)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.status, StepExecutionStatus::Completed);
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO test_signals (id, envelope) VALUES (?, ?)",
+                    [
+                        id.to_string().into(),
+                        serde_json::to_string(&envelope).unwrap().into(),
+                    ],
+                ))
+                .await
+                .unwrap();
+            if self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(ContractEventWriteOnceError::Unavailable);
+            }
+            Ok(id)
+        }
+
+        fn reliability_level(&self) -> ReliabilityLevel {
+            ReliabilityLevel::Outbox
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    async fn signal_workflow(
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+        trigger: &str,
+        signal: &str,
+    ) -> Uuid {
+        let id = Uuid::new_v4();
+        let now = Utc::now().fixed_offset();
+        workflow::ActiveModel {
+            id: Set(id),
+            tenant_id: Set(tenant_id),
+            name: Set(trigger.to_owned()),
+            description: Set(None),
+            status: Set(WorkflowStatus::Active),
+            trigger_config: Set(serde_json::json!({"type":"event","event_type":trigger})),
+            created_by: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            failure_count: Set(0),
+            auto_disabled_at: Set(None),
+            webhook_slug: Set(None),
+            webhook_secret: Set(None),
+        }
+        .insert(db)
+        .await
+        .unwrap();
+        workflow_step::ActiveModel {
+            id: Set(Uuid::new_v4()), workflow_id: Set(id), position: Set(1),
+            step_type: Set(StepType::EmitEvent),
+            config: Set(serde_json::json!({"event_type":signal,"payload":{"private":"must stay local"},"max_retries":1,"retry_base_ms":0})),
+            on_error: Set(OnError::Retry), timeout_ms: Set(None),
+        }.insert(db).await.unwrap();
+        id
+    }
+
+    async fn recorded_signals(db: &DatabaseConnection) -> Vec<ContractEventEnvelope> {
+        db.query_all_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT envelope FROM test_signals ORDER BY rowid",
+        ))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| serde_json::from_str(&row.try_get::<String>("", "envelope").unwrap()).unwrap())
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn emit_event_commits_with_receipt_and_dispatches_only_exact_acyclic_signal_triggers() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for migration in crate::migrations::migrations() {
+            migration.up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        db.execute_unprepared(
+            "CREATE TABLE test_signals (id text PRIMARY KEY, envelope text NOT NULL);
+             CREATE TABLE tenant_modules (tenant_id text, module_slug text, enabled integer)",
+        )
+        .await
+        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let first =
+            signal_workflow(&db, tenant_id, "workflow.signal.next.done", "order.created").await;
+        let second =
+            signal_workflow(&db, tenant_id, "workflow.signal.order.created", "next.done").await;
+        signal_workflow(&db, tenant_id, "order.created", "unexpected").await;
+        signal_workflow(&db, tenant_id, "workflow.signal.*", "unexpected").await;
+        signal_workflow(
+            &db,
+            Uuid::new_v4(),
+            "workflow.signal.order.created",
+            "unexpected",
+        )
+        .await;
+
+        let transport = Arc::new(SignalTransport {
+            attempts: AtomicUsize::new(0),
+        });
+        let events = TransactionalEventBus::new(transport.clone());
+        let service = crate::WorkflowService::new(db.clone()).with_event_bus(Some(events.clone()));
+        let execution_id = service
+            .trigger_manual(tenant_id, first, Some(actor), Value::Null, false)
+            .await
+            .unwrap();
+        let envelopes = recorded_signals(&db).await;
+        assert_eq!(
+            envelopes.len(),
+            1,
+            "the failed insert and receipt rolled back before retry"
+        );
+        assert_eq!(transport.attempts.load(Ordering::SeqCst), 2);
+        let envelope = &envelopes[0];
+        assert_eq!(envelope.actor_id(), Some(actor));
+        let ContractEventPayload::WorkflowSignal(signal) = envelope.payload().unwrap() else {
+            panic!("expected a signal")
+        };
+        assert_eq!(signal.execution_id, execution_id);
+        assert_eq!(signal.workflow_chain, vec![first]);
+        assert!(
+            !serde_json::to_string(envelope)
+                .unwrap()
+                .contains("must stay local")
+        );
+
+        let handler = crate::WorkflowTriggerHandler::with_event_bus(db.clone(), Some(events));
+        handler.handle_contract(envelope).await.unwrap();
+        assert_eq!(recorded_signals(&db).await.len(), 1);
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?, 'workflow', 1)",
+            [tenant_id.to_string().into()],
+        ))
+        .await
+        .unwrap();
+        handler.handle_contract(envelope).await.unwrap();
+        handler.handle_contract(envelope).await.unwrap();
+        let envelopes = recorded_signals(&db).await;
+        assert_eq!(envelopes.len(), 2);
+        assert_eq!(envelopes[1].causation_id(), Some(envelope.id()));
+        let ContractEventPayload::WorkflowSignal(signal) = envelopes[1].payload().unwrap() else {
+            panic!("expected a signal")
+        };
+        assert_eq!(signal.workflow_chain, vec![first, second]);
+        handler.handle_contract(&envelopes[1]).await.unwrap();
+        assert_eq!(recorded_signals(&db).await.len(), 2);
+        assert_eq!(transport.attempts.load(Ordering::SeqCst), 3);
+    }
 
     struct AmbiguousHttp {
         calls: Arc<AtomicUsize>,
