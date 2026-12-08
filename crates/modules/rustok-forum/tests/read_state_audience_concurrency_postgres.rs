@@ -17,7 +17,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
     TransactionTrait,
 };
-use tokio::time::{timeout, Duration as TokioDuration};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use support::TestResult;
@@ -148,7 +148,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
                         body: rustok_api::RichTextDocument::single_paragraph("Body"),
                         metadata: serde_json::json!({}),
                         tags: Vec::new(),
-                        channel_slugs: Vec::new(),
+                        channel_slugs: None,
                     },
                 )
                 .await?;

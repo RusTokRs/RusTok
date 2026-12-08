@@ -153,6 +153,8 @@ impl ForumTopicReadStateService {
 
     /// Marks the latest storefront-visible position in the same transaction
     /// that checks the topic's open status and exact route-channel access.
+    /// Marks the latest storefront-visible canonical topic position read in
+    /// the same transaction that checks route and channel visibility.
     pub async fn mark_topic_read_current_storefront_visible(
         &self,
         tenant_id: Uuid,
@@ -169,28 +171,40 @@ impl ForumTopicReadStateService {
 
         let txn = self.db.begin().await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let topic = lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &[topic_id])
-            .await?
-            .pop()
-            .ok_or(ForumError::TopicNotFound(topic_id))?;
-        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
+        let resolution =
+            super::topic_canonical_resolution::ForumTopicCanonicalResolutionService::resolve_unchecked_in(
+                &txn,
+                tenant_id,
+                topic_id,
+            )
+            .await?;
+        let canonical_topic_id = resolution.canonical_topic_id;
+        let mut topic_ids = vec![topic_id, canonical_topic_id];
+        topic_ids.sort_unstable();
+        topic_ids.dedup();
+        let _locked_topics =
+            lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &topic_ids).await?;
 
-        let visible = apply_storefront_visibility(
-            forum_topic::Entity::find()
-                .filter(forum_topic::Column::TenantId.eq(tenant_id))
-                .filter(forum_topic::Column::Id.eq(topic.id)),
-            tenant_id,
-            &route_scope,
-            &[],
-        )
-        .one(&txn)
-        .await?
-        .is_some();
-        if !visible {
-            return Err(ForumError::TopicNotFound(topic_id));
+        for visible_topic_id in &topic_ids {
+            let visible = apply_storefront_visibility(
+                forum_topic::Entity::find()
+                    .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                    .filter(forum_topic::Column::Id.eq(*visible_topic_id)),
+                tenant_id,
+                &route_scope,
+                &[],
+            )
+            .one(&txn)
+            .await?
+            .is_some();
+            if !visible {
+                return Err(ForumError::TopicNotFound(topic_id));
+            }
         }
 
-        let state = mark_topic_read_in_tx(&txn, tenant_id, topic.id, user_id, None).await?;
+        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[canonical_topic_id]).await?;
+        let state =
+            mark_topic_read_in_tx(&txn, tenant_id, canonical_topic_id, user_id, None).await?;
         txn.commit().await?;
         Ok(explicit_state(state))
     }
@@ -917,30 +931,44 @@ impl ForumVisibilityScopedReadStateService {
         // Category and topic audience policy writers acquire this same tree
         // scope before changing inherited or topic-local policy.
         lock_category_tree_in_tx(&txn, tenant_id).await?;
-        let topic = if storefront_scope.is_some() {
-            lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &[topic_id])
-                .await?
-                .pop()
-                .ok_or(ForumError::TopicNotFound(topic_id))?
+
+        let (read_topic_id, visibility_topic_ids) = if storefront_scope.is_some() {
+            let resolution =
+                super::topic_canonical_resolution::ForumTopicCanonicalResolutionService::resolve_unchecked_in(
+                    &txn,
+                    tenant_id,
+                    topic_id,
+                )
+                .await?;
+            let canonical_topic_id = resolution.canonical_topic_id;
+            let mut ids = vec![topic_id, canonical_topic_id];
+            ids.sort_unstable();
+            ids.dedup();
+            let _locked_topics =
+                lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &ids).await?;
+            (canonical_topic_id, ids)
         } else {
-            lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?
+            let topic =
+                lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;
+            (topic.id, vec![topic.id])
         };
-        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
 
         if let Some(route_scope) = storefront_scope.as_ref() {
-            let route_visible = apply_storefront_visibility(
-                forum_topic::Entity::find()
-                    .filter(forum_topic::Column::TenantId.eq(tenant_id))
-                    .filter(forum_topic::Column::Id.eq(topic.id)),
-                tenant_id,
-                route_scope,
-                &[],
-            )
-            .one(&txn)
-            .await?
-            .is_some();
-            if !route_visible {
-                return Err(ForumError::TopicNotFound(topic_id));
+            for visible_topic_id in &visibility_topic_ids {
+                let route_visible = apply_storefront_visibility(
+                    forum_topic::Entity::find()
+                        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                        .filter(forum_topic::Column::Id.eq(*visible_topic_id)),
+                    tenant_id,
+                    route_scope,
+                    &[],
+                )
+                .one(&txn)
+                .await?
+                .is_some();
+                if !route_visible {
+                    return Err(ForumError::TopicNotFound(topic_id));
+                }
             }
         }
 
@@ -950,15 +978,18 @@ impl ForumVisibilityScopedReadStateService {
                 self.audience_facts.clone(),
             )
             .with_taxonomy_port(self.taxonomy_port.clone());
-        if !visibility
-            .is_topic_owner_visible_in_tx(&txn, tenant_id, topic.id, &viewer)
-            .await?
-        {
-            return Err(ForumError::TopicNotFound(topic_id));
+        for visible_topic_id in &visibility_topic_ids {
+            if !visibility
+                .is_topic_owner_visible_in_tx(&txn, tenant_id, *visible_topic_id, &viewer)
+                .await?
+            {
+                return Err(ForumError::TopicNotFound(topic_id));
+            }
         }
 
+        lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[read_topic_id]).await?;
         let state =
-            mark_topic_read_in_tx(&txn, tenant_id, topic.id, user_id, input.as_ref()).await?;
+            mark_topic_read_in_tx(&txn, tenant_id, read_topic_id, user_id, input.as_ref()).await?;
         txn.commit().await?;
         Ok(explicit_state(state))
     }
