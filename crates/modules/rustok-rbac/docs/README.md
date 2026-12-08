@@ -51,9 +51,11 @@ grants. Next Admin and both Leptos transports send that original value as
 compares it after locking the exact role in the transaction, before changing
 metadata or grants, and returns a conflict on mismatch without retrying the
 editor's intent. Successful mutations return the resulting snapshot. Metadata
-only edits do not send a grant replacement. Other GraphQL callers can still
-request an unconditional replacement by omitting the optional precondition;
-their live owner authority and transaction rules are unchanged.
+only edits omit both fields. Direct callers must also supply
+`expectedGrantSnapshot` for every non-null `permissions` replacement,
+including an empty list. A missing, null, malformed or orphaned snapshot
+does not authorize a write. Live owner authority and transaction rules
+continue to apply.
 
 ## RBAC navigation admission
 

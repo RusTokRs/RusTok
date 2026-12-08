@@ -74,7 +74,7 @@ pub struct UpdateRoleInput {
     pub name: Option<String>,
     pub description: MaybeUndefined<String>,
     pub permissions: Option<Vec<String>>,
-    /// When supplied, replace grants only if this exact snapshot is still current.
+    /// Required with permissions, including an empty list; omit for metadata-only edits.
     pub expected_grant_snapshot: Option<String>,
 }
 

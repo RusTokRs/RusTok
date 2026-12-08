@@ -766,27 +766,37 @@ impl RbacMutation {
             ));
         }
 
-        let parsed_update_permissions = match &input.permissions {
-            Some(raw) => Some(parse_role_permissions(raw)?),
-            None => None,
-        };
-
-        let expected_grant_snapshot = input.expected_grant_snapshot.as_deref();
-        if let Some(snapshot) = expected_grant_snapshot {
-            let valid = snapshot.len() <= 56
-                && snapshot.split_once(':').is_some_and(|(id, revision)| {
-                    let (Ok(id), Ok(revision)) = (id.parse::<Uuid>(), revision.parse::<i64>()) else {
-                        return false;
-                    };
-                    crate::control_plane::role_grant_snapshot(id, revision)
-                        .is_ok_and(|canonical| canonical == snapshot)
-                });
-            if parsed_update_permissions.is_none() || !valid {
+        let grant_replacement = match (&input.permissions, input.expected_grant_snapshot.as_deref())
+        {
+            (None, None) => None,
+            (Some(_), None) => {
                 return Err(<FieldError as GraphQLError>::bad_user_input(
-                    "A valid expected grant snapshot can only accompany a permission replacement",
+                    "expectedGrantSnapshot is required when replacing role permissions",
                 ));
             }
-        }
+            (None, Some(_)) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedGrantSnapshot can only accompany a permission replacement",
+                ));
+            }
+            (Some(raw), Some(snapshot)) => {
+                let valid = snapshot.len() <= 56
+                    && snapshot.split_once(':').is_some_and(|(id, revision)| {
+                        let (Ok(id), Ok(revision)) = (id.parse::<Uuid>(), revision.parse::<i64>())
+                        else {
+                            return false;
+                        };
+                        crate::control_plane::role_grant_snapshot(id, revision)
+                            .is_ok_and(|canonical| canonical == snapshot)
+                    });
+                if !valid {
+                    return Err(<FieldError as GraphQLError>::bad_user_input(
+                        "expectedGrantSnapshot is not a valid RBAC grant snapshot",
+                    ));
+                }
+                Some((parse_role_permissions(raw)?, snapshot))
+            }
+        };
 
         // Dormant grants already on the role are preserved across saves;
         // adding a *new* grant of a disabled module is refused. The existing
@@ -794,7 +804,7 @@ impl RbacMutation {
         // permission replacement racing this check.
         // Resolve the optional host notifier before the transaction. The durable
         // generation remains mandatory even when no fast-path notifier exists.
-        let role_writer = if parsed_update_permissions.is_some() {
+        let role_writer = if grant_replacement.is_some() {
             ctx.data_opt::<RbacGraphqlRoleWriterHandle>()
                 .map(|handle| handle.0.clone())
         } else {
@@ -808,16 +818,15 @@ impl RbacMutation {
             let authority_handle = prepare_role_authority(ctx).await?;
             // The grant revoker must see credentials committed by issuance
             // that won the tenant lock before this transaction.
-            let tx =
-                if backend == sea_orm::DbBackend::Postgres && parsed_update_permissions.is_some() {
-                    db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
-                        .await
-                } else {
-                    db.begin().await
-                }
-                .map_err(|e| internal_db_error("rbac role mutation", e))?;
+            let tx = if backend == sea_orm::DbBackend::Postgres && grant_replacement.is_some() {
+                db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                    .await
+            } else {
+                db.begin().await
+            }
+            .map_err(|e| internal_db_error("rbac role mutation", e))?;
 
-            if parsed_update_permissions.is_some()
+            if grant_replacement.is_some()
                 && let Err(error) = authority_handle
                     .0
                     .lock_role_grant_replacement_fence_on(&tx, tenant.id)
@@ -878,21 +887,19 @@ impl RbacMutation {
                 let is_system: bool = tx_role
                     .try_get("", "is_system")?;
 
-                if let Some(expected) = expected_grant_snapshot {
+                let mut previous_grant_count = 0;
+                let mut unchanged_grants = None;
+                if let Some((new_permissions, expected)) = grant_replacement.as_ref() {
                     let actual = crate::control_plane::role_grant_snapshot(
                         role_id,
                         tx_role.try_get("", "grant_revision")?,
                     )?;
-                    if actual != expected {
+                    if actual != *expected {
                         return Err(<FieldError as GraphQLError>::conflict(
                             "Role permissions changed. Reload the page and reconcile your draft before saving again.",
                         ).into());
                     }
-                }
 
-                let mut previous_grant_count = 0;
-                let mut unchanged_grants = None;
-                if let Some(new_permissions) = parsed_update_permissions.as_ref() {
                     let current_rows = tx
                         .query_all_raw(prepare_statement(
                             backend,
@@ -928,7 +935,7 @@ impl RbacMutation {
                         unchanged_grants = Some(current_grants);
                     }
                 }
-                let permissions_updated = parsed_update_permissions.is_some() && unchanged_grants.is_none();
+                let permissions_updated = grant_replacement.is_some() && unchanged_grants.is_none();
 
                 let name_updated = requested_name.is_some();
                 let desc_updated = requested_desc_patch.is_some();
@@ -977,7 +984,7 @@ impl RbacMutation {
 
                 let final_permissions = if let Some(grants) = unchanged_grants {
                     verify_role_grants_in_tx(&tx, backend, tenant.id, role_id, &grants).await?
-                } else if let Some(new_permissions) = parsed_update_permissions.as_ref()
+                } else if let Some((new_permissions, _)) = grant_replacement.as_ref()
                 {
                     let del_links_sql = "DELETE FROM role_permissions WHERE role_id = ?";
                     let deleted = tx.execute_raw(prepare_statement(

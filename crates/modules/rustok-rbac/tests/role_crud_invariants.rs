@@ -477,16 +477,20 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
 
     // Try to restrict super_admin permissions -> MUST FAIL
     let update_superadmin_mutation = r#"
-        mutation {
+        mutation($snapshot: String!) {
             updateRole(input: {
                 slug: "super_admin",
-                permissions: ["users:read"]
+                expectedGrantSnapshot: $snapshot, permissions: ["users:read"]
             }) {
                 success
             }
         }
     "#;
-    let res = schema.execute(update_superadmin_mutation).await;
+    let res = schema
+        .execute(
+            role_grant_update_request(&schema, "super_admin", update_superadmin_mutation).await,
+        )
+        .await;
     assert!(
         !res.errors.is_empty(),
         "Modifying super_admin permissions must fail"
@@ -532,11 +536,11 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
 
     // 3. Update custom role -> MUST SUCCEED
     let update_custom_mutation = r#"
-        mutation {
+        mutation($snapshot: String!) {
             updateRole(input: {
                 slug: "content_editor",
                 name: "Senior Content Editor",
-                permissions: ["posts:create", "posts:read", "posts:update", "posts:delete"]
+                expectedGrantSnapshot: $snapshot, permissions: ["posts:create", "posts:read", "posts:update", "posts:delete"]
             }) {
                 success
                 role {
@@ -546,7 +550,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
             }
         }
     "#;
-    let res = schema.execute(update_custom_mutation).await;
+    let res = schema
+        .execute(role_grant_update_request(&schema, "content_editor", update_custom_mutation).await)
+        .await;
     assert!(res.errors.is_empty(), "Errors: {:?}", res.errors);
     let data = res.data.into_json().expect("json data");
     assert_eq!(
@@ -942,6 +948,27 @@ async fn create_editor(schema: &Schema<RbacQuery, RbacMutation, EmptySubscriptio
     assert!(response.errors.is_empty(), "{:?}", response.errors);
 }
 
+/// Read the same owner snapshot available to a real client before writing.
+async fn role_grant_update_request(
+    schema: &Schema<RbacQuery, RbacMutation, EmptySubscription>,
+    slug: &str,
+    document: &str,
+) -> async_graphql::Request {
+    let result = schema.execute("{ roles { slug grantSnapshot } }").await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let response = result.data.into_json().expect("role directory data");
+    let snapshot = response["roles"]
+        .as_array()
+        .expect("role directory")
+        .iter()
+        .find(|role| role["slug"] == slug)
+        .and_then(|role| role["grantSnapshot"].as_str())
+        .expect("current grant snapshot");
+    async_graphql::Request::new(document).variables(async_graphql::Variables::from_json(
+        serde_json::json!({ "snapshot": snapshot }),
+    ))
+}
+
 async fn editor_state(db: &DatabaseConnection) -> (String, Vec<String>) {
     let row = db
         .query_one_raw(sea_orm::Statement::from_string(
@@ -1004,9 +1031,13 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
     );
     assert!(observations.lock().unwrap().is_empty());
 
-    let update = "mutation { updateRole(input: {slug: \"editor\", name: \"Changed\", permissions: [\"posts:update\"]}) { success } }";
+    let update = "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Changed\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }";
     let response = schema
-        .execute(async_graphql::Request::new(update).data(writer.clone()))
+        .execute(
+            role_grant_update_request(&schema, "editor", update)
+                .await
+                .data(writer.clone()),
+        )
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
@@ -1022,19 +1053,22 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         4
     );
 
-    // Exact replay must not touch the relation, even when the input contains
+    // Reapplying the same grants from the latest snapshot must not touch
+    // the relation, even when the input contains
     // duplicate canonical keys. Rejecting DML makes a hidden rewrite fail.
     db.execute_unprepared(
         "CREATE TRIGGER reject_replay_insert BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(ABORT, 'unexpected replay insert'); END;
          CREATE TRIGGER reject_replay_delete BEFORE DELETE ON role_permissions BEGIN SELECT RAISE(ABORT, 'unexpected replay delete'); END"
     ).await.unwrap();
     let repeated = schema
-        .execute(async_graphql::Request::new(update).data(writer.clone()))
+        .execute(
+            role_grant_update_request(&schema, "editor", update)
+                .await
+                .data(writer.clone()),
+        )
         .await;
     assert!(repeated.errors.is_empty(), "{:?}", repeated.errors);
-    let duplicate = schema.execute(async_graphql::Request::new(
-        r#"mutation { updateRole(input: {slug: "editor", permissions: ["posts:update", "posts:update"]}) { success } }"#
-    ).data(writer.clone())).await;
+    let duplicate = schema.execute(role_grant_update_request(&schema, "editor", r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", expectedGrantSnapshot: $snapshot, permissions: ["posts:update", "posts:update"]}) { success } }"#).await.data(writer.clone())).await;
     assert!(duplicate.errors.is_empty(), "{:?}", duplicate.errors);
     assert_eq!(*observations.lock().unwrap(), vec![(4, 4)]);
     assert_eq!(
@@ -1047,10 +1081,14 @@ async fn role_grant_edit_commits_generation_and_notifies_after_commit() {
         .await
         .unwrap();
 
-    let clear = "mutation { updateRole(input: {slug: \"editor\", permissions: []}) { success } }";
+    let clear = "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", expectedGrantSnapshot: $snapshot, permissions: []}) { success } }";
     for _ in 0..2 {
         let response = schema
-            .execute(async_graphql::Request::new(clear).data(writer.clone()))
+            .execute(
+                role_grant_update_request(&schema, "editor", clear)
+                    .await
+                    .data(writer.clone()),
+            )
             .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         assert!(editor_state(&db).await.1.is_empty());
@@ -1092,7 +1130,7 @@ async fn role_grant_edit_rolls_back_if_generation_is_missing_or_exhausted() {
             .await
             .unwrap();
         }
-        let response = schema.execute(async_graphql::Request::new("mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }").data(writer)).await;
+        let response = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }").await.data(writer)).await;
         assert!(!response.errors.is_empty());
         assert!(observations.lock().unwrap().is_empty());
         assert!(
@@ -1134,9 +1172,7 @@ async fn role_grant_write_failure_rolls_back_without_advancing_generation() {
     db.execute_unprepared(
         "CREATE TRIGGER reject_role_grant BEFORE INSERT ON role_permissions BEGIN SELECT RAISE(ABORT, 'simulated grant write failure'); END",
     ).await.unwrap();
-    let response = schema.execute(
-        "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }",
-    ).await;
+    let response = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }").await).await;
     assert!(!response.errors.is_empty());
     assert!(
         !response.errors[0]
@@ -1169,9 +1205,7 @@ async fn suppressed_role_grant_insert_or_delete_rolls_back() {
         db.execute_unprepared(&format!(
             "CREATE TRIGGER suppress_role_grant BEFORE {event} ON role_permissions BEGIN SELECT RAISE(IGNORE); END",
         )).await.unwrap();
-        let response = schema.execute(
-            "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }",
-        ).await;
+        let response = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }").await).await;
         assert!(!response.errors.is_empty(), "{event}");
         assert_eq!(
             editor_state(&db).await,
@@ -1240,12 +1274,17 @@ async fn role_grant_readback_rejects_successful_insert_with_missing_effect() {
         db.execute_unprepared(
             "CREATE TRIGGER erase_grant AFTER INSERT ON role_permissions BEGIN DELETE FROM role_permissions WHERE id = NEW.id; END",
         ).await.unwrap();
-        let mutation = if create {
-            r#"mutation { createRole(input: {name: "Editor", slug: "editor", permissions: ["posts:read"]}) { success } }"#
+        let request = if create {
+            async_graphql::Request::new(
+                r#"mutation { createRole(input: {name: "Editor", slug: "editor", permissions: ["posts:read"]}) { success } }"#,
+            )
         } else {
-            r#"mutation { updateRole(input: {slug: "editor", name: "Must Roll Back", permissions: ["posts:update"]}) { success } }"#
+            role_grant_update_request(
+                &schema, "editor",
+                r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Must Roll Back", expectedGrantSnapshot: $snapshot, permissions: ["posts:update"]}) { success } }"#,
+            ).await
         };
-        let response = schema.execute(mutation).await;
+        let response = schema.execute(request).await;
         assert!(!response.errors.is_empty(), "create={create}");
         if create {
             let roles = schema.execute("{ roles { slug } }").await;
@@ -1284,9 +1323,7 @@ async fn role_update_rejects_rewritten_definition() {
     db.execute_unprepared(
         "CREATE TRIGGER rewrite_name AFTER UPDATE OF name ON roles WHEN NEW.name = 'Requested' BEGIN UPDATE roles SET name = 'Rewritten' WHERE id = NEW.id; END",
     ).await.unwrap();
-    let response = schema.execute(
-        r#"mutation { updateRole(input: {slug: "editor", name: "Requested", permissions: ["posts:update"]}) { success } }"#,
-    ).await;
+    let response = schema.execute(role_grant_update_request(&schema, "editor", r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Requested", expectedGrantSnapshot: $snapshot, permissions: ["posts:update"]}) { success } }"#).await).await;
     assert!(!response.errors.is_empty());
     assert_eq!(
         editor_state(&db).await,
@@ -1317,9 +1354,7 @@ async fn role_grant_edit_callback_failure_does_not_undo_commit() {
         observations: observations.clone(),
         fail: true,
     }));
-    let response = schema.execute(async_graphql::Request::new(
-        "mutation { updateRole(input: {slug: \"editor\", permissions: [\"posts:update\"]}) { success } }",
-    ).data(writer)).await;
+    let response = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }").await.data(writer)).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(
         response.data.into_json().unwrap()["updateRole"]["success"],
@@ -1556,19 +1591,17 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     // 1. Saving with existing dormant grant + active grant succeeds, AND description can be cleared with null.
     let res = schema
         .execute(
-            async_graphql::Request::new(
-                r#"mutation {
+            role_grant_update_request(&schema, "content_editor", r#"mutation($snapshot: String!) {
                     updateRole(input: {
                         slug: "content_editor",
                         name: "Editorial Lead",
                         description: null,
-                        permissions: ["blog_posts:create", "products:read"]
+                        expectedGrantSnapshot: $snapshot, permissions: ["blog_posts:create", "products:read"]
                     }) {
                         success
                         role { displayName description permissions inactivePermissions }
                     }
-                }"#,
-            )
+                }"#).await
             .data(availability.clone())
             .data(locked_authority.clone()),
         )
@@ -1621,9 +1654,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     // 4. Adding a *new* dormant permission or an active permission not held by actor still fails.
     let new_dormant = schema
         .execute(
-            async_graphql::Request::new(
-                r#"mutation { updateRole(input: { slug: "content_editor", permissions: ["blog_posts:create", "blog_categories:create"] }) { success } }"#,
-            )
+            role_grant_update_request(&schema, "content_editor", r#"mutation($snapshot: String!) { updateRole(input: { slug: "content_editor", expectedGrantSnapshot: $snapshot, permissions: ["blog_posts:create", "blog_categories:create"] }) { success } }"#).await
             .data(availability.clone()).data(locked_authority.clone()),
         )
         .await;
@@ -1634,9 +1665,7 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
 
     let unheld_active = schema
         .execute(
-            async_graphql::Request::new(
-                r#"mutation { updateRole(input: { slug: "content_editor", permissions: ["blog_posts:create", "orders:manage"] }) { success } }"#,
-            )
+            role_grant_update_request(&schema, "content_editor", r#"mutation($snapshot: String!) { updateRole(input: { slug: "content_editor", expectedGrantSnapshot: $snapshot, permissions: ["blog_posts:create", "orders:manage"] }) { success } }"#).await
             .data(availability).data(locked_authority),
         )
         .await;
@@ -1924,9 +1953,7 @@ async fn role_mutations_require_live_ceiling_and_rollback_on_credential_expiry()
     assert!(!expired.errors.is_empty());
     create_editor(&schema).await;
     let before = editor_state(&db).await;
-    let expired_update = schema.execute(async_graphql::Request::new(
-        "mutation { updateRole(input: {slug: \"editor\", name: \"Changed\", permissions: []}) { success } }",
-    ).data(test_authority(permissions.clone(), None, true))).await;
+    let expired_update = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Changed\", expectedGrantSnapshot: $snapshot, permissions: []}) { success } }").await.data(test_authority(permissions.clone(), None, true))).await;
     assert!(!expired_update.errors.is_empty());
     assert_eq!(editor_state(&db).await, before);
     let expired_delete = schema
@@ -1957,14 +1984,26 @@ async fn role_mutations_deny_disjoint_admitted_and_live_management_grants() {
         None,
         false,
     );
-    for mutation in [
-        r#"mutation { createRole(input: {name: "New role", slug: "new_role", permissions: ["posts:read"]}) { success } }"#,
-        r#"mutation { updateRole(input: {slug: "editor", name: "Changed", permissions: ["posts:read"]}) { success } }"#,
-        r#"mutation { deleteRole(slug: "editor") { success } }"#,
+    for (mutation, grant_replacement) in [
+        (
+            r#"mutation { createRole(input: {name: "New role", slug: "new_role", permissions: ["posts:read"]}) { success } }"#,
+            false,
+        ),
+        (
+            r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Changed", expectedGrantSnapshot: $snapshot, permissions: ["posts:read"]}) { success } }"#,
+            true,
+        ),
+        (
+            r#"mutation { deleteRole(slug: "editor") { success } }"#,
+            false,
+        ),
     ] {
-        let response = schema
-            .execute(async_graphql::Request::new(mutation).data(authority.clone()))
-            .await;
+        let request = if grant_replacement {
+            role_grant_update_request(&schema, "editor", mutation).await
+        } else {
+            async_graphql::Request::new(mutation)
+        };
+        let response = schema.execute(request.data(authority.clone())).await;
         assert!(!response.errors.is_empty(), "{mutation} must fail closed");
         assert_eq!(editor_state(&db).await, before);
     }
@@ -1978,9 +2017,15 @@ async fn role_mutations_deny_disjoint_admitted_and_live_management_grants() {
 
 #[tokio::test]
 async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
-    for mutation in [
-        r#"mutation { updateRole(input: {slug: "editor", name: "Changed", permissions: []}) { success } }"#,
-        r#"mutation { deleteRole(slug: "editor") { success } }"#,
+    for (mutation, grant_replacement) in [
+        (
+            r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Changed", expectedGrantSnapshot: $snapshot, permissions: []}) { success } }"#,
+            true,
+        ),
+        (
+            r#"mutation { deleteRole(slug: "editor") { success } }"#,
+            false,
+        ),
     ] {
         let db = setup_test_db().await;
         let tenant_id = Uuid::new_v4();
@@ -1995,9 +2040,12 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
             deny_commit: false,
             rename_before_lock: Some(db.clone()),
         }));
-        let response = schema
-            .execute(async_graphql::Request::new(mutation).data(authority))
-            .await;
+        let request = if grant_replacement {
+            role_grant_update_request(&schema, "editor", mutation).await
+        } else {
+            async_graphql::Request::new(mutation)
+        };
+        let response = schema.execute(request.data(authority)).await;
         assert!(
             response
                 .errors
@@ -2126,6 +2174,11 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
             id UUID PRIMARY KEY, user_id UUID NOT NULL, role_id UUID NOT NULL,
             UNIQUE (user_id, role_id)
         );
+        CREATE TABLE rbac_localized_presentations (
+            tenant_id UUID NOT NULL, resource_kind TEXT NOT NULL, resource_key TEXT NOT NULL,
+            locale TEXT NOT NULL, name TEXT NOT NULL, description TEXT,
+            PRIMARY KEY (tenant_id, resource_kind, resource_key, locale)
+        );
         CREATE TABLE rbac_invalidation_state (
             scope TEXT PRIMARY KEY, generation BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL
         );
@@ -2164,9 +2217,7 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
         }));
     let response = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        schema.execute(async_graphql::Request::new(
-            "mutation { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", permissions: [\"posts:update\"]}) { success } }"
-        ).data(RbacMutationAuthorityHandle(authority.clone())).data(writer)),
+        schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Must Roll Back\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }").await.data(RbacMutationAuthorityHandle(authority.clone())).data(writer)),
     ).await.expect("generation contention must not block GraphQL retry");
     assert_eq!(response.errors.len(), 1);
     assert!(response.errors[0].message.contains("credential revoked"));
@@ -2199,9 +2250,7 @@ async fn postgres_role_update_retries_authority_after_generation_conflict() {
 
     // With contention gone, the real deferred triggers must be flushed
     // before notifying the host, without a redundant explicit increment.
-    let response = schema.execute(async_graphql::Request::new(
-        "mutation { updateRole(input: {slug: \"editor\", permissions: [\"posts:update\"]}) { success } }"
-    ).data(rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(
+    let response = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", expectedGrantSnapshot: $snapshot, permissions: [\"posts:update\"]}) { success } }").await.data(rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(Arc::new(
         RecordingGrantNotifier { db: db.clone(), observations: observations.clone(), fail: false }
     )))).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
@@ -2391,4 +2440,67 @@ async fn role_grant_snapshot_rejects_stale_editor_and_different_identity() {
         assert!(stale.errors[0].message.contains("Role permissions changed"));
     }
     assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:update".to_string()]));
+}
+
+#[tokio::test]
+async fn role_grant_replacement_requires_a_paired_snapshot() {
+    let db = setup_test_db().await;
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+    let before = editor_state(&db).await;
+    let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await
+        .unwrap();
+
+    for (fields, message) in [
+        ("permissions: []", "is required"),
+        (
+            "permissions: [], expectedGrantSnapshot: null",
+            "is required",
+        ),
+        (
+            r#"permissions: [], expectedGrantSnapshot: "invalid""#,
+            "is not a valid",
+        ),
+        (
+            r#"expectedGrantSnapshot: "11111111-1111-4111-8111-111111111111:0""#,
+            "can only accompany",
+        ),
+    ] {
+        let response = schema
+            .execute(format!(
+                r#"
+                mutation {{
+                    updateRole(input: {{slug: "editor", name: "Do not save", {fields}}}) {{
+                        success
+                    }}
+                }}
+            "#
+            ))
+            .await;
+        assert_eq!(response.errors.len(), 1);
+        assert!(
+            response.errors[0].message.contains(message),
+            "{:?}",
+            response.errors
+        );
+        assert_eq!(editor_state(&db).await, before);
+        assert_eq!(
+            rustok_rbac::read_permission_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation,
+        );
+    }
+
+    let response = schema
+        .execute(r#"mutation { updateRole(input: {slug: "editor", name: "Renamed"}) { success } }"#)
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(editor_state(&db).await, ("Renamed".to_string(), before.1));
 }

@@ -332,6 +332,7 @@ supplies that snapshot on grant replacement. The owner checks it after
 acquiring the existing role lock and before metadata or grant writes. A
 mismatch returns a conflict without automatic rebase or retry. This uses the
 existing revision, not an additional counter, and does not change module
-policy or artifact grant revisions. GraphQL callers can omit the opt-in
-precondition for an intentional unconditional replacement; browser editors
-always submit it when changing the grant set.
+policy or artifact grant revisions. The GraphQL owner requires the
+precondition for every static grant replacement, including an empty list,
+and rejects it on metadata-only edits. There is no unconditional GraphQL
+replacement; native and browser transports use the same owner contract.
