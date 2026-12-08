@@ -5,20 +5,22 @@
 - Uses `rustok-blog` and the shared CLI runtime. Standalone publication resolves the PostgreSQL journal or local Outbox writer.
 
 ## Domain Collaborations
-- Collaborates with `rustok-blog` services for scheduled post publication and preview token cleanup.
+- Collaborates with `rustok-blog` services for scheduled post publication, preview token cleanup and authoritative comment-count reconciliation through the host Comments port.
 - Dispatched by platform operator tooling and CLI runners.
 
 ## Public surface
-- `pub struct BlogCommandProvider`: Command provider implementing `CommandProvider` trait for `blog` namespace (`publish-scheduled`, `cleanup-tokens`).
+- `pub struct BlogCommandProvider`: Command provider implementing `CommandProvider` trait for `blog` namespace (`publish-scheduled`, `cleanup-tokens`, `reconcile-comment-counts`).
 - `pub fn command_provider(runtime: &RuntimeComposition) -> Box<dyn CommandProvider>`: Registration factory.
 - `PublishScheduledOptions` and `parse_publish_scheduled_options` provide typed options for scheduled publishing.
 - `CleanupTokensOptions` and `parse_cleanup_tokens_options` provide typed options for preview token cleanup.
+- `ReconcileCommentCountsOptions` and `parse_reconcile_comment_counts_options` provide a required tenant, optional post-ID cursor and bounded limit for count repair.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 - `blog publish-scheduled`: Command publishing due scheduled blog posts (accepts `--limit`, `--tenant-id`, `--dry-run`).
 - `blog cleanup-tokens`: Command removing expired preview tokens (accepts `--limit`, `--tenant-id`, `--dry-run`).
+- `blog reconcile-comment-counts`: Bounded, cursor-based repair of persisted Blog public comment counts from the host-composed Comments owner port (requires `--tenant-id`; accepts `--after-post-id`, `--limit`, `--dry-run`).
 
 ### Domain Invariants
 - Bounded batch operations enforced (`DEFAULT_LIMIT`, `MAX_LIMIT`).
@@ -29,6 +31,7 @@
 ### Events / Outbox Side Effects
 - Publishing scheduled posts emits canonical `BlogPostPublished` events through the selected `TransactionalEventBus`.
 - Preview token cleanup deletes expired token rows without side effects on post content.
+- Comment count reconciliation reads only through CommentsThreadPort, updates Blog-owned counts without changing post business version or `updated_at`, and emits a targeted Search reindex only when the count changes.
 
 ### Errors / Failure Codes
 - Validation, database, and transaction errors map to typed `CliCoreError` outcomes.

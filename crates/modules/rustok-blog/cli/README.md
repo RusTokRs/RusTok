@@ -5,14 +5,16 @@ Operational command adapters for the Blog module.
 ## Responsibilities
 
 - Parse Blog maintenance commands through the shared CLI runtime.
-- Invoke Blog post and preview token owner services.
+- Invoke Blog post, preview token and comment-count reconciliation owner services.
 - Emit structured command results and support `--dry-run`.
 
 ## Interactions
 
 Scheduled publication uses the host Events publisher when supplied. A standalone
 CLI uses the admitted PostgreSQL journal when present and local Outbox before
-journal initialization. Dry runs and preview token cleanup only use Blog owner storage.
+journal initialization. Count reconciliation requires the host-composed Comments
+owner port; it never reads Comments-owned tables. Dry runs do not mutate Blog or
+Comments state.
 
 ## Source layout
 
@@ -20,8 +22,10 @@ journal initialization. Dry runs and preview token cleanup only use Blog owner s
 - [`src/provider.rs`](src/provider.rs) declares and dispatches the `blog` commands.
 - [`src/commands/`](src/commands/) contains one adapter per operation and the
   shared option parsing for tenant IDs and batch limits.
-- [`src/runtime.rs`](src/runtime.rs) resolves the database and event bus for the
-  owner service calls.
+- `blog reconcile-comment-counts` repairs persisted public reply counts through
+  the host-composed Comments owner port, in bounded tenant-scoped cursor pages.
+- [`src/runtime.rs`](src/runtime.rs) resolves the database, event bus and host-composed
+  Comments owner port for the owner service calls.
 - [`src/tests/`](src/tests/) covers the public contract, option parsing and
   dispatch through the provider factory.
 
