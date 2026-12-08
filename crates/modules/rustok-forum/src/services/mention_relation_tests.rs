@@ -1616,3 +1616,48 @@ async fn new_quote_links_and_owner_reads_reject_deleted_targets_and_parents() {
         txn.rollback().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn quote_capture_initial_schema_rejects_existing_content_without_backfill() {
+    let db = setup_db().await;
+    let manager = SchemaManager::new(&db);
+    let capture = crate::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20260722_000005_seed_forum_relation_revisions")
+        .expect("capture migration");
+    capture.down(&manager).await.expect("empty history can roll back");
+
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Preexisting content").await;
+    let error = capture.up(&manager).await.expect_err("capture cannot reconstruct history");
+    assert!(error.to_string().contains("historical backfill is unsupported"), "{error}");
+    assert_eq!(
+        forum_topic_translation::Entity::find()
+            .filter(forum_topic_translation::Column::TenantId.eq(tenant))
+            .count(&db).await.unwrap(),
+        1,
+    );
+    assert_eq!(relation_revision_count(&db, tenant).await, 0);
+}
+
+#[tokio::test]
+async fn quote_history_schema_and_capture_refuse_rollback_after_first_snapshot() {
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Immutable history").await;
+    let manager = SchemaManager::new(&db);
+    for migration in crate::migrations::migrations().into_iter().filter(|migration| {
+        matches!(migration.name(),
+            "m20260722_000004_add_forum_mention_quote_relations"
+            | "m20260722_000005_seed_forum_relation_revisions")
+    }) {
+        let error = migration.down(&manager).await.expect_err("history cannot be dropped");
+        assert!(error.to_string().contains("rollback is refused"), "{error}");
+    }
+    assert_eq!(relation_revision_count(&db, tenant).await, 1);
+    assert_eq!(crate::entities::forum_quote_content_snapshot::Entity::find()
+        .filter(crate::entities::forum_quote_content_snapshot::Column::TenantId.eq(tenant))
+        .count(&db).await.unwrap(), 1);
+}

@@ -8,10 +8,20 @@ pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
-            DatabaseBackend::Postgres => up_postgres(manager).await,
-            DatabaseBackend::Sqlite => up_sqlite(manager).await,
+            DatabaseBackend::Postgres => {
+                ensure_initial_quote_schema_is_empty(manager).await?;
+                up_postgres(manager).await
+            }
+            DatabaseBackend::Sqlite => {
+                ensure_initial_quote_schema_is_empty(manager).await?;
+                up_sqlite(manager).await
+            }
             backend => Err(DbErr::Custom(format!(
                 "rustok-forum quote content snapshot setup does not support {backend:?}"
             ))),
@@ -29,7 +39,31 @@ impl MigrationTrait for Migration {
     }
 }
 
-async fn ensure_no_quote_content_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+// This is an initial-schema step, not a reconstruction of historical content.
+async fn ensure_initial_quote_schema_is_empty(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    let backend = manager.get_database_backend();
+    let row = manager
+        .get_connection()
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT COUNT(*) AS existing_count FROM (
+                SELECT 1 WHERE EXISTS (SELECT 1 FROM forum_topic_translations)
+                    OR EXISTS (SELECT 1 FROM forum_reply_bodies)
+                    OR EXISTS (SELECT 1 FROM forum_relation_revisions)
+                    OR EXISTS (SELECT 1 FROM forum_quote_content_snapshots)
+            ) existing_content",
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("forum quote schema preflight returned no row".into()))?;
+    if row.try_get::<i64>("", "existing_count")? != 0 {
+        return Err(DbErr::Custom(
+            "forum quote content capture requires an empty initial schema; historical backfill is unsupported".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn ensure_no_quote_content_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let backend = manager.get_database_backend();
     let row = manager.get_connection().query_one_raw(Statement::from_string(
         backend,
@@ -37,7 +71,7 @@ async fn ensure_no_quote_content_snapshots(manager: &SchemaManager<'_>) -> Resul
     )).await?;
     let count = match row {
         Some(row) => row.try_get::<i64>("", "snapshot_count")?,
-        None => 0,
+        None => return Err(DbErr::Custom("forum quote snapshot rollback preflight returned no row".into())),
     };
     if count > 0 {
         return Err(DbErr::Custom(
@@ -276,16 +310,24 @@ BEGIN
 
     INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
-    SELECT DISTINCT ON (locale)
-        tenant_id, snapshot_id, 'status_transition', event_sequence_no, 'open'
-    FROM forum_quote_content_snapshots snapshot
-    WHERE tenant_id = NEW.tenant_id AND target_kind = 'topic' AND target_id = NEW.id
-      AND EXISTS (
-          SELECT 1 FROM forum_topic_translations live
-          WHERE live.tenant_id = snapshot.tenant_id
-            AND live.topic_id = snapshot.target_id AND live.locale = snapshot.locale
-      )
-    ORDER BY locale, snapshot_id DESC
+    SELECT latest.tenant_id, latest.snapshot_id, 'status_transition', event_sequence_no, 'open'
+    FROM (
+        SELECT DISTINCT ON (snapshot.locale) snapshot.tenant_id, snapshot.snapshot_id
+        FROM forum_quote_content_snapshots snapshot
+        WHERE snapshot.tenant_id = NEW.tenant_id
+          AND snapshot.target_kind = 'topic' AND snapshot.target_id = NEW.id
+          AND EXISTS (
+              SELECT 1 FROM forum_topic_translations live
+              WHERE live.tenant_id = snapshot.tenant_id
+                AND live.topic_id = snapshot.target_id AND live.locale = snapshot.locale
+          )
+        ORDER BY snapshot.locale, snapshot.snapshot_id DESC
+    ) latest
+    WHERE NOT EXISTS (
+        SELECT 1 FROM forum_quote_content_publications admitted
+        WHERE admitted.tenant_id = latest.tenant_id
+          AND admitted.snapshot_id = latest.snapshot_id
+    )
     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
     RETURN NEW;
 END;
@@ -314,16 +356,24 @@ BEGIN
 
     INSERT INTO forum_quote_content_publications
         (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
-    SELECT DISTINCT ON (locale)
-        tenant_id, snapshot_id, 'status_transition', event_sequence_no, 'approved'
-    FROM forum_quote_content_snapshots snapshot
-    WHERE tenant_id = NEW.tenant_id AND target_kind = 'reply' AND target_id = NEW.id
-      AND EXISTS (
-          SELECT 1 FROM forum_reply_bodies live
-          WHERE live.tenant_id = snapshot.tenant_id
-            AND live.reply_id = snapshot.target_id AND live.locale = snapshot.locale
-      )
-    ORDER BY locale, snapshot_id DESC
+    SELECT latest.tenant_id, latest.snapshot_id, 'status_transition', event_sequence_no, 'approved'
+    FROM (
+        SELECT DISTINCT ON (snapshot.locale) snapshot.tenant_id, snapshot.snapshot_id
+        FROM forum_quote_content_snapshots snapshot
+        WHERE snapshot.tenant_id = NEW.tenant_id
+          AND snapshot.target_kind = 'reply' AND snapshot.target_id = NEW.id
+          AND EXISTS (
+              SELECT 1 FROM forum_reply_bodies live
+              WHERE live.tenant_id = snapshot.tenant_id
+                AND live.reply_id = snapshot.target_id AND live.locale = snapshot.locale
+          )
+        ORDER BY snapshot.locale, snapshot.snapshot_id DESC
+    ) latest
+    WHERE NOT EXISTS (
+        SELECT 1 FROM forum_quote_content_publications admitted
+        WHERE admitted.tenant_id = latest.tenant_id
+          AND admitted.snapshot_id = latest.snapshot_id
+    )
     ON CONFLICT (tenant_id, snapshot_id) DO NOTHING;
     RETURN NEW;
 END;

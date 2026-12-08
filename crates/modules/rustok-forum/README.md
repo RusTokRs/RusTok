@@ -873,7 +873,12 @@ reopening.
 SQLite rejects conflicting inserts into immutable quote history and the event
 journal even when recursive triggers are disabled. Mapping and admission
 tables use only their declared composite primary keys, not hidden row IDs.
-Repeated approval skips existing admissions without rewriting evidence.
+Repeated approval skips existing admissions without rewriting evidence on both
+backends; PostgreSQL filters admitted snapshots only after selecting the latest
+snapshot per locale. The initial capture migration refuses preexisting localized
+content or relation revisions rather than leaving unmapped history or synthesizing
+publication evidence. Both schema steps refuse rollback after the first snapshot
+and request transactional migration execution.
 
 PostgreSQL content capture and localized-content deletion serialize on the
 target owner row against moderation status changes; SQLite serializes writers.

@@ -6,6 +6,10 @@ pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => up_postgres(manager).await,
@@ -17,6 +21,10 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        super::m20260722_000005_seed_forum_relation_revisions::ensure_no_quote_content_snapshots(
+            manager,
+        )
+        .await?;
         match manager.get_database_backend() {
             DatabaseBackend::Postgres => down_postgres(manager).await,
             DatabaseBackend::Sqlite => down_sqlite(manager).await,
