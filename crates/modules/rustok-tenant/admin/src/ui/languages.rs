@@ -57,10 +57,10 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
             <Suspense fallback=|| ()>
                 {move || policy.get().map(|result| match result {
                     Err(err) => view! { <p role="alert">{err.to_string()}</p> }.into_any(),
-                    Ok(policy) => {
-                        let revision = policy.revision;
-                        let can_manage = policy.can_manage;
-                        let all = std::sync::Arc::new(policy.languages);
+                    Ok(snapshot) => {
+                        let revision = snapshot.revision;
+                        let can_manage = snapshot.can_manage;
+                        let all = std::sync::Arc::new(snapshot.languages);
                         let form_languages = all.clone();
                         let form_add = add_language.clone();
                         let form_save = save_language.clone();
