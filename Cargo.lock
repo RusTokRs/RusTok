@@ -17977,6 +17977,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "flex",
+ "flex-migrations",
  "flex-ports",
  "hex",
  "regex",
