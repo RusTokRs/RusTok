@@ -160,6 +160,60 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn commerce_and_marketplace_presets_cover_declared_package_closure() {
+        use rustok_modules::ModulePresetId;
+
+        let mut core = ManifestManager::load().unwrap();
+        core.modules.retain(|_, spec| spec.required);
+        core.settings.default_enabled.clear();
+        let catalog = rustok_modules::module_preset_catalog();
+        let build_candidate = |id| {
+            let preset = catalog.presets.iter().find(|preset| preset.id == id).unwrap();
+            let mut candidate = core.clone();
+            for &root in preset.roots {
+                if !candidate.modules.contains_key(root) {
+                    let additions = builtin_install_specs(&candidate, root).unwrap();
+                    candidate.modules.extend(additions);
+                }
+            }
+            // Exercise the existing owner package/version and deployment
+            // co-requisite admission paths, without publishing any selection.
+            candidate.settings.default_enabled = candidate.modules.iter()
+                .filter(|(_, spec)| !spec.required)
+                .map(|(slug, _)| slug.clone())
+                .collect();
+            ManifestManager::validate(&candidate).unwrap();
+            ManifestManager::validate_deployment_selection(&candidate).unwrap();
+            candidate
+        };
+        let store = build_candidate(ModulePresetId::Commerce);
+        let market = build_candidate(ModulePresetId::Marketplace);
+        for slug in [
+            "commerce", "cart", "customer", "product", "region", "pricing",
+            "inventory", "order", "payment", "fulfillment", "taxonomy", "media",
+            "brand", "product_relations", "product_bundles",
+        ] {
+            assert!(store.modules.contains_key(slug), "{slug}");
+            assert!(market.modules.contains_key(slug), "{slug}");
+        }
+        for slug in [
+            "marketplace", "marketplace_seller", "marketplace_listing",
+            "marketplace_allocation", "marketplace_commission", "marketplace_balance",
+            "marketplace_payout", "accounting",
+        ] {
+            assert!(!store.modules.contains_key(slug), "{slug}");
+            assert!(market.modules.contains_key(slug), "{slug}");
+        }
+        assert!(store.modules.keys().all(|slug| market.modules.contains_key(slug)));
+        for slug in ["ai", "alloy", "iggy_connector"] {
+            assert!(!store.modules.contains_key(slug), "{slug}");
+            assert!(!market.modules.contains_key(slug), "{slug}");
+        }
+        assert_eq!(core.modules.len(), 12);
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn forum_install_selects_all_missing_packages_and_preserves_existing_selection() {
         let mut manifest = ManifestManager::load().unwrap();
         manifest.modules.retain(|slug, _| slug == "events");

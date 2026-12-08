@@ -49,8 +49,10 @@ pub struct ModulePresetCatalog {
     pub options: &'static [ModulePresetOption],
 }
 
-/// The single first-party functional preset catalog. Defaults apply only to a
-/// new selection, never to existing installations or explicit exclusions.
+/// The single first-party functional preset catalog. Media is a selected root
+/// for each functional set, not a mandatory kernel member or an assertion that
+/// every domain implements asset ports. Defaults apply only to a new selection,
+/// never to existing installations or explicit exclusions.
 pub const fn module_preset_catalog() -> ModulePresetCatalog {
     ModulePresetCatalog {
         presets: &[
@@ -65,19 +67,22 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
             ModulePreset {
                 id: ModulePresetId::Blog,
                 label: "Blog",
-                roots: &["blog", "comments"],
+                roots: &["blog", "comments", "media"],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Commerce,
                 label: "Online store",
-                roots: &["commerce", "brand", "product_relations", "product_bundles"],
+                roots: &["commerce", "brand", "product_relations", "product_bundles", "media"],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Marketplace,
                 label: "Marketplace",
-                roots: &["commerce", "marketplace"],
+                roots: &[
+                    "commerce", "brand", "product_relations", "product_bundles",
+                    "media", "marketplace",
+                ],
                 default_selected: false,
             },
             ModulePreset {
@@ -85,38 +90,38 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
                 label: "Forum and community",
                 roots: &[
                     "forum", "profiles", "groups", "reactions", "notifications", "comments",
-                    "moderation",
+                    "moderation", "media",
                 ],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Crm,
                 label: "CRM",
-                roots: &["party", "customer", "deal", "tasks", "calendar"],
+                roots: &["party", "customer", "deal", "tasks", "calendar", "media"],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Communications,
                 label: "Communications",
-                roots: &["messenger", "calls", "newsletter", "notifications"],
+                roots: &["messenger", "calls", "newsletter", "notifications", "media"],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Finance,
                 label: "Finance",
-                roots: &["billing", "accounting", "finance"],
+                roots: &["billing", "accounting", "finance", "media"],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Automation,
                 label: "Automation and low-code",
-                roots: &["workflow", "flex"],
+                roots: &["workflow", "flex", "media"],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Documents,
                 label: "Documents and knowledge base",
-                roots: &["docs"],
+                roots: &["docs", "media"],
                 default_selected: false,
             },
         ],
@@ -263,6 +268,22 @@ mod tests {
     }
 
     #[test]
+    fn functional_presets_include_media_and_marketplace_includes_store_roots() {
+        let catalog = module_preset_catalog();
+        for preset in catalog.presets {
+            assert!(preset.roots.contains(&"media"), "{:?}", preset.id);
+        }
+        let store = catalog.presets.iter()
+            .find(|preset| preset.id == ModulePresetId::Commerce).unwrap();
+        let marketplace = catalog.presets.iter()
+            .find(|preset| preset.id == ModulePresetId::Marketplace).unwrap();
+        for &root in store.roots {
+            assert!(marketplace.roots.contains(&root), "{root}");
+        }
+        assert!(marketplace.roots.contains(&"marketplace"));
+    }
+
+    #[test]
     fn shipped_manifests_preserve_exact_core_membership() {
         // Regression fixture for the accepted twelve-module kernel. Production
         // membership remains sourced from the authoritative manifest/catalog.
@@ -306,7 +327,7 @@ mod tests {
         assert_eq!(
             catalog.presets.iter().find(|preset| preset.id == ModulePresetId::Automation)
                 .unwrap().roots,
-            &["workflow", "flex"]
+            &["workflow", "flex", "media"]
         );
     }
 

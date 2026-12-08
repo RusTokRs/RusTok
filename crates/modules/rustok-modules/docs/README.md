@@ -42,7 +42,7 @@ This Core module owns the module platform control plane and artifact lifecycle.
 
 ## Functional preset selection
 
-The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. No dependency resolution, installation, availability, HTTP, GraphQL or UI integration is implied. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).
+The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. Media is selected by all functional sets without becoming Core; Marketplace extends the Online Store roots. This does not assert universal asset integration. No dependency resolution, installation, availability, HTTP, GraphQL or UI integration is implied. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).
 
 ## Responsibility Zone
 
