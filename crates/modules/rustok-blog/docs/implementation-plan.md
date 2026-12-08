@@ -85,17 +85,21 @@ a ULID is never a causal frontier. Delayed body edits, approvals, spam
 transitions and deletes therefore converge to the same current owner state.
 
 The delivery row remains an exact event-identity receipt and records the
-resulting count delta for diagnostics. The independent Blog post projection
-revision advances in processing order under the post lock. Retention preserves
-the maximum projection revision per tenant/post, not the greatest ULID or one
-frontier per comment. Search reindex is published only when the authoritative
+resulting count delta for diagnostics. The durable Blog post generation lives
+in `blog_posts.comment_projection_revision` and advances under the post lock
+for every accepted event or non-dry-run reconciliation, even when the count is
+unchanged. Retention preserves the highest actual delivery receipt for now,
+but does not own the generation. Search reindex is published only when the authoritative
 count changes. The handler uses the host-selected transactional Events writer;
 it creates no second event type, Outbox or transport.
 
 The owner read runs outside a Blog transaction. Blog captures the current
 per-post projection revision, reads Comments with a bounded port deadline,
 then locks the Blog post and compares the revision again. If another delivery
-committed during the read, Blog retries with a fresh owner read. This prevents
+or reconciliation committed during the read, Blog retries with a fresh owner read.
+The forward migration seeds the post generation from the maximum existing
+receipt revision. Old projection writers must be stopped before migration;
+mixed-version projection writes and downgrade are not supported. This prevents
 holding a pooled Blog database connection across a port call and prevents an
 older concurrent read from overwriting a newer completed projection.
 

@@ -2,8 +2,9 @@ use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Exact-delivery receipt and per-post projection-generation witness for
-/// Comments lifecycle invalidations processed by Blog. `delta` is the
+/// Exact-delivery receipt for Comments lifecycle invalidations processed by Blog.
+/// The recorded revision is the generation assigned at delivery commit; the
+/// current generation belongs to the Blog post, not the receipt ledger. `delta` is the
 /// difference between the authoritative public count before and after this
 /// delivery; it is diagnostic only and never a causal frontier.
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]

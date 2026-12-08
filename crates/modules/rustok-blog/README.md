@@ -506,8 +506,12 @@ The following limitations are tracked in the module backlog:
 
 - Comment lifecycle events now invalidate the Blog count projection; the handler
   reads the current approved/non-deleted total from CommentsThreadPort and writes
-  an absolute count. ULIDs are exact-delivery identities only, and retention
-  preserves the maximum per-post projection revision. Existing persisted counts
+  an absolute count. ULIDs are exact-delivery identities only. The durable
+  `blog_posts.comment_projection_revision` fences both event delivery and
+  reconciliation, including unchanged counts; receipt retention does not own
+  the generation. The forward migration seeds it from the maximum receipt
+  revision. Stop old Blog projection writers before migration and start only
+  the upgraded writers afterward. Existing persisted counts
   are repaired by the bounded `blog reconcile-comment-counts` operator command;
   running the command for every tenant and verifying the resulting counts
   remains a deployment acceptance task.
