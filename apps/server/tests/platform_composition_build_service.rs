@@ -382,6 +382,13 @@ async fn blog_membership_buttons_queue_candidate_builds_without_mutating_the_ser
                 .any(|feature| feature == "mod-blog"),
             !currently_installed
         );
+        let binding = &outcome.build.modules_delta.as_ref().unwrap()["candidate_binding"];
+        assert_eq!(binding["base_revision"], base.revision);
+        assert_eq!(binding["base_manifest_hash"], base.manifest_hash);
+        assert_eq!(
+            binding["target_manifest_hash"],
+            outcome.snapshot.manifest_hash
+        );
         let replay = enqueue().await.unwrap();
         assert!(replay.replayed);
         assert_eq!(outcome.build.id, replay.build.id);

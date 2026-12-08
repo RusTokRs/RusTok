@@ -349,7 +349,7 @@ impl SeaOrmModuleCompositionService {
     where
         E: ModuleCompositionBuildEnqueuer,
     {
-        self.enqueue_build(update, enqueuer, lease, false).await
+        self.enqueue_build(update, enqueuer, lease, None).await
     }
 
     /// Queue a target pinned to the current serving base without replacing it.
@@ -357,13 +357,15 @@ impl SeaOrmModuleCompositionService {
     pub async fn enqueue_candidate_build<E>(
         &self,
         update: ModuleCompositionUpdate,
+        expected_base_hash: &str,
         enqueuer: &E,
         lease: ModuleCompositionBuildLease,
     ) -> Result<ModuleCompositionBuildEnqueueResult<E::Output>, ModuleCompositionError>
     where
         E: ModuleCompositionBuildEnqueuer,
     {
-        self.enqueue_build(update, enqueuer, lease, true).await
+        self.enqueue_build(update, enqueuer, lease, Some(expected_base_hash))
+            .await
     }
 
     async fn enqueue_build<E>(
@@ -371,7 +373,7 @@ impl SeaOrmModuleCompositionService {
         update: ModuleCompositionUpdate,
         enqueuer: &E,
         lease: ModuleCompositionBuildLease,
-        candidate: bool,
+        candidate_base_hash: Option<&str>,
     ) -> Result<ModuleCompositionBuildEnqueueResult<E::Output>, ModuleCompositionError>
     where
         E: ModuleCompositionBuildEnqueuer,
@@ -385,13 +387,16 @@ impl SeaOrmModuleCompositionService {
             .await
             .map_err(|error| ModuleCompositionError::Store(error.to_string()))?;
         let result = async {
-            let snapshot = if candidate {
+            let snapshot = if let Some(expected_base_hash) = candidate_base_hash {
                 let base = Self::lock_active_snapshot_in_transaction(&transaction).await?;
                 if update.operation.expected_revision != base.revision {
                     return Err(ModuleCompositionError::RevisionConflict {
                         expected: update.operation.expected_revision,
                         current: base.revision,
                     });
+                }
+                if base.manifest_hash != expected_base_hash {
+                    return Err(ModuleCompositionError::ManifestHashMismatch);
                 }
                 let manifest = canonical_manifest_snapshot_json(&update.manifest)
                     .map_err(|error| ModuleCompositionError::Serialize(error.to_string()))?;
@@ -1193,7 +1198,12 @@ mod tests {
         let lease = admit_recording_operation(&service, &operation, &request).await;
         let target = serde_json::json!({"modules": {}});
         let candidate = service
-            .enqueue_candidate_build(update(operation.clone(), target.clone()), &enqueuer, lease)
+            .enqueue_candidate_build(
+                update(operation.clone(), target.clone()),
+                &base.manifest_hash,
+                &enqueuer,
+                lease,
+            )
             .await
             .unwrap();
         assert_eq!(candidate.snapshot.revision, base.revision);
@@ -1213,12 +1223,35 @@ mod tests {
         let stale = self::operation(base.revision + 1, Uuid::new_v4());
         let stale_lease = admit_recording_operation(&service, &stale, &request).await;
         let error = service
-            .enqueue_candidate_build(update(stale, target), &enqueuer, stale_lease)
+            .enqueue_candidate_build(
+                update(stale, target.clone()),
+                &base.manifest_hash,
+                &enqueuer,
+                stale_lease,
+            )
             .await
             .unwrap_err();
         assert!(matches!(
             error,
             ModuleCompositionError::RevisionConflict { .. }
+        ));
+        assert_eq!(enqueuer.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(service.active_snapshot().await.unwrap(), base);
+
+        let wrong_base = self::operation(base.revision, Uuid::new_v4());
+        let lease = admit_recording_operation(&service, &wrong_base, &request).await;
+        let error = service
+            .enqueue_candidate_build(
+                update(wrong_base, target),
+                &"0".repeat(64),
+                &enqueuer,
+                lease,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ModuleCompositionError::ManifestHashMismatch
         ));
         assert_eq!(enqueuer.calls.load(Ordering::SeqCst), 1);
         assert_eq!(service.active_snapshot().await.unwrap(), base);

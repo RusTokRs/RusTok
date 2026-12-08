@@ -79,7 +79,49 @@ impl BuildService {
     where
         C: sea_orm::ConnectionTrait,
     {
-        let manifest_hash = compute_build_request_hash(&request);
+        Self::request_bound_build_on_connection(db, request, None).await
+    }
+
+    pub async fn request_candidate_on_connection<C>(
+        db: &C,
+        request: BuildRequest,
+        binding: crate::BuildCandidateBinding,
+    ) -> anyhow::Result<(Build, bool)>
+    where
+        C: sea_orm::ConnectionTrait,
+    {
+        Self::request_bound_build_on_connection(db, request, Some(binding)).await
+    }
+
+    async fn request_bound_build_on_connection<C>(
+        db: &C,
+        request: BuildRequest,
+        candidate: Option<crate::BuildCandidateBinding>,
+    ) -> anyhow::Result<(Build, bool)>
+    where
+        C: sea_orm::ConnectionTrait,
+    {
+        let manifest_hash = match &candidate {
+            Some(binding) => {
+                binding.validate_for(
+                    &request.manifest_ref,
+                    request.manifest_revision,
+                    &request.manifest_snapshot,
+                )?;
+                anyhow::ensure!(
+                    request.artifact_identity == binding.target_manifest_hash,
+                    "candidate target identity is inconsistent"
+                );
+                binding.request_hash(&request.profile, &request.execution_plan)
+            }
+            None => {
+                anyhow::ensure!(
+                    !crate::candidate::is_candidate_ref(&request.manifest_ref),
+                    "composition candidates require an immutable binding"
+                );
+                compute_build_request_hash(&request)
+            }
+        };
 
         if let Some(existing) = Self::find_build_by_hash_on(db, &manifest_hash)
             .await?
@@ -101,11 +143,15 @@ impl BuildService {
             request.profile,
         );
 
-        let modules_delta = serde_json::json!({
+        let mut modules_delta = serde_json::json!({
             "summary": request.modules_delta,
             "modules": request.modules,
             "execution_plan": request.execution_plan,
         });
+
+        if let Some(binding) = candidate {
+            binding.add_to(&mut modules_delta);
+        }
 
         let active_model = BuildActiveModel {
             id: Set(build.id),
@@ -138,6 +184,17 @@ impl BuildService {
 
     pub async fn get_build(&self, build_id: Uuid) -> anyhow::Result<Option<Build>> {
         Ok(BuildEntity::find_by_id(build_id).one(&self.db).await?)
+    }
+
+    pub async fn read_candidate_handoff(
+        &self,
+        build_id: Uuid,
+    ) -> anyhow::Result<crate::BuildCandidateHandoff> {
+        let build = self
+            .get_build(build_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Build not found"))?;
+        crate::candidate::completed_candidate_handoff(&build)
     }
 
     pub async fn active_build(&self) -> anyhow::Result<Option<Build>> {

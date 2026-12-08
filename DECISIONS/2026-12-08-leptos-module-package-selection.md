@@ -58,3 +58,15 @@ Queued, failed, and successful compilation leave the live selection unchanged.
 The deployed release must separately prove artifact identity, readiness, and a
 current base revision before activation. A local executor success does not
 constitute that proof. This pilot does not alter other native lifecycle commands.
+
+## Build-input handoff
+
+New candidate jobs bind the active base revision and canonical base manifest
+hash to the canonical target manifest hash, deployment profile, and exact
+execution plan. The owner checks the base inside the queue transaction; the
+executor checks the target and plan before running a command. Old unbound
+candidate jobs must be re-requested. A completed local build can export these
+identities via `core rebuild --handoff --build_id <uuid>` without running any
+command or exposing the manifest in CLI output. This handoff is an input to
+release preparation, not a signed build receipt. It carries neither a deployed
+artifact digest nor permission to change the active composition.

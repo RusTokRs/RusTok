@@ -3,6 +3,8 @@
 //! Platform-owned immutable build-plan and build-history contracts.
 
 pub mod build;
+mod candidate;
+pub use candidate::BuildCandidateBinding;
 pub mod control;
 pub mod events;
 pub mod execution;
@@ -30,7 +32,7 @@ pub use plan::{
     BuildExecutionPlan, BuildRuntimeMode, FrontendArtifactKind, FrontendBuildPlan,
     FrontendBuildTool, RoleBuildPlan, parse_execution_plan,
 };
-pub use report::BuildExecutionReport;
+pub use report::{BuildCandidateHandoff, BuildExecutionReport};
 pub use request::{BuildRequest, ModuleSpec};
 pub use service::BuildService;
 pub use snapshot::build_snapshot;

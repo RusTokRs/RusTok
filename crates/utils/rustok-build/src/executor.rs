@@ -139,6 +139,7 @@ impl BuildExecutionService {
         dry_run: bool,
     ) -> anyhow::Result<BuildExecutionReport> {
         let plan = parse_execution_plan(build.id, build.modules_delta.as_ref())?;
+        let candidate_binding = crate::candidate::validated_candidate(&build, &plan)?;
         let manifest_path = build_manifest_snapshot_path(build.id);
         let server_spec =
             BuildCommandSpec::from_server_plan(&plan, &self.workspace_root, manifest_path.clone());
@@ -216,13 +217,16 @@ impl BuildExecutionService {
                 Some(100),
             )
             .await?;
-        Ok(report_for(
+        let mut report = report_for(
             build.id,
             "success",
             &server_spec,
             admin_spec.as_ref(),
             storefront_spec.as_ref(),
-        ))
+        );
+        report.candidate_handoff = candidate_binding
+            .map(|binding| crate::candidate::handoff(build.id, build.manifest_hash, binding));
+        Ok(report)
     }
 }
 
@@ -271,6 +275,7 @@ fn report_for(
         cargo_command: server.render(),
         admin_command: admin.map(BuildCommandSpec::render),
         storefront_command: storefront.map(BuildCommandSpec::render),
+        candidate_handoff: None,
     }
 }
 
