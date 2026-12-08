@@ -37,6 +37,7 @@ rustok-auth-ui = { workspace = true, default-features = false }
 rustok-graphql.workspace = true
 leptos-ui-routing.workspace = true
 serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
 rustok-api = { workspace = true, default-features = false }
 rustok-core = { workspace = true, optional = true }
 rustok-media = { workspace = true, optional = true }
@@ -46,8 +47,10 @@ rustok-storage = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 uuid.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["AbortSignal", "Blob", "File", "FileList", "FormData", "Headers", "HtmlInputElement", "Request", "RequestCache", "RequestCredentials", "RequestInit", "RequestMode", "RequestRedirect", "Response", "Window"] }
 
 [lints]
 workspace = true

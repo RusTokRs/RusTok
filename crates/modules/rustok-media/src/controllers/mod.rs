@@ -22,6 +22,7 @@ use crate::{
 };
 
 const MULTIPART_OVERHEAD_BYTES: u64 = 1024 * 1024;
+const PROFILE_IMAGE_BODY_LIMIT: usize = crate::PROFILE_IMAGE_MAX_BYTES as usize + 8 * 1024;
 const PUBLIC_IMAGE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 const PUBLIC_IMAGE_VARY: &str = "X-Tenant-ID, X-Tenant-Slug";
 
@@ -271,6 +272,68 @@ pub async fn upload(
     ))
 }
 
+/// Accept one small profile image from a human who already has Media create.
+async fn upload_profile_image(
+    State(runtime): State<MediaHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    mut multipart: Multipart,
+) -> HttpResult<impl axum::response::IntoResponse> {
+    require_media_permission(&tenant, &auth, Action::Create)?;
+    let owner = auth.human_user_id().ok_or_else(|| {
+        HttpError::forbidden(
+            "media_access_denied",
+            "A profile image requires a human uploader",
+        )
+    })?;
+    for module in ["media", "profiles"] {
+        let enabled = rustok_api::is_tenant_module_enabled(&runtime.db, tenant.id, module)
+            .await
+            .map_err(|_| {
+                HttpError::service_unavailable(
+                    "media_unavailable",
+                    "Module availability could not be verified",
+                )
+            })?;
+        if !enabled {
+            return Err(HttpError::forbidden(
+                "media_access_denied",
+                "Profile image upload is unavailable",
+            ));
+        }
+    }
+
+    let invalid = || HttpError::bad_request("media_bad_request", "Expected exactly one image file");
+    let field = multipart
+        .next_field()
+        .await
+        .map_err(|_| invalid())?
+        .ok_or_else(invalid)?;
+    if field.name() != Some("file") {
+        return Err(invalid());
+    }
+    let file_name = field.file_name().ok_or_else(invalid)?.to_string();
+    let mime = field.content_type().ok_or_else(invalid)?.to_string();
+    let data = field.bytes().await.map_err(|_| invalid())?;
+    if multipart
+        .next_field()
+        .await
+        .map_err(|_| invalid())?
+        .is_some()
+    {
+        return Err(invalid());
+    }
+    let item = MediaService::new(runtime.db_clone(), runtime.storage())
+        .upload_profile_image(tenant.id, owner, file_name, mime, data)
+        .await
+        .map_err(media_error)?;
+    Ok((
+        StatusCode::CREATED,
+        [(CACHE_CONTROL, "no-store")],
+        Json(item),
+    ))
+}
+
 /// List media assets for the current tenant.
 pub async fn list(
     State(runtime): State<MediaHttpRuntime>,
@@ -403,12 +466,16 @@ pub async fn upsert_translation(
 }
 
 pub fn axum_router(runtime: &HostRuntimeContext) -> Result<axum::Router, MediaError> {
-    use axum::routing::{get, put};
+    use axum::routing::{get, post, put};
 
     let state = MediaHttpRuntime::from_host(runtime)?;
     let body_limit = DEFAULT_MAX_SIZE.saturating_add(MULTIPART_OVERHEAD_BYTES) as usize;
     Ok(axum::Router::new()
         .route("/api/media/", get(list).post(upload))
+        .route(
+            "/api/media/profile-images",
+            post(upload_profile_image).layer(DefaultBodyLimit::max(PROFILE_IMAGE_BODY_LIMIT)),
+        )
         .route(
             "/api/media/public/images/{id}/{checksum_sha256}",
             get(public_image),

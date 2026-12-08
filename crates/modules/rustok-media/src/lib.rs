@@ -8,6 +8,8 @@
 
 pub use rustok_media_ports::*;
 
+pub const PROFILE_IMAGE_MAX_BYTES: u64 = 512 * 1024;
+
 pub mod controllers;
 pub mod dto;
 pub mod entities;

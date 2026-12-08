@@ -626,7 +626,40 @@ fn ProfileAvatarEditor(
         "profiles.storefront.avatarUnavailable",
         "Your images could not be loaded.",
     );
+    let upload_label = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarUpload",
+        "Upload an image",
+    );
+    let upload_hint = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarUploadHint",
+        "PNG, JPEG or WebP, up to 512 KiB. Media create permission is required.",
+    );
     let auth = use_context::<AuthContext>();
+    #[cfg(target_arch = "wasm32")]
+    let upload_auth = auth.clone();
+    #[cfg(target_arch = "wasm32")]
+    let upload_user_id = user_id.clone();
+    #[cfg(target_arch = "wasm32")]
+    let upload_saved = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarUploaded",
+        "Image uploaded. Save the avatar to use it.",
+    );
+    #[cfg(target_arch = "wasm32")]
+    let upload_invalid = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarUploadInvalid",
+        "Choose a PNG, JPEG or WebP image up to 512 KiB.",
+    );
+    #[cfg(target_arch = "wasm32")]
+    let upload_failed = t(
+        locale.as_deref(),
+        "profiles.storefront.avatarUploadFailed",
+        "Image upload could not be confirmed.",
+    );
+    let uploaded = RwSignal::new(Vec::<crate::model::ProfileAvatarChoice>::new());
     let (choice, set_choice) = signal(initial.clone().unwrap_or_default());
     let (confirmed, set_confirmed) = signal(initial);
     let (busy, set_busy) = signal(false);
@@ -669,6 +702,10 @@ fn ProfileAvatarEditor(
         };
         let selected = choice.get_untracked();
         if !selected.is_empty()
+            && !uploaded
+                .get_untracked()
+                .iter()
+                .any(|item| item.id == selected)
             && !choices
                 .get_untracked()
                 .flatten()
@@ -709,8 +746,84 @@ fn ProfileAvatarEditor(
         });
     };
 
+    #[cfg(target_arch = "wasm32")]
+    let on_upload = move |ev: leptos::ev::Event| {
+        use crate::transport::avatar_upload::{AvatarUploadError, upload_avatar_image};
+        use leptos::wasm_bindgen::JsCast;
+
+        if busy.get_untracked() {
+            return;
+        }
+        let Some(input) = ev
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        input.set_value("");
+        let Some(auth) = upload_auth.as_ref().filter(|auth| {
+            auth.is_authenticated()
+                && auth
+                    .user()
+                    .try_get_untracked()
+                    .flatten()
+                    .is_some_and(|user| user.id == upload_user_id)
+        }) else {
+            set_status.set(Some((false, upload_failed.clone())));
+            return;
+        };
+        let (Some(token), Some(tenant)) = (auth.get_token(), auth.get_tenant()) else {
+            set_status.set(Some((false, upload_failed.clone())));
+            return;
+        };
+        let scope = auth.client_scope_untracked();
+        let auth = auth.clone();
+        let messages = (
+            upload_saved.clone(),
+            upload_invalid.clone(),
+            upload_failed.clone(),
+        );
+        set_busy.set(true);
+        set_status.set(None);
+        spawn_local(async move {
+            let result = if auth.client_scope_untracked() == scope {
+                upload_avatar_image(file, &token, &tenant).await
+            } else {
+                Err(AvatarUploadError::Unconfirmed)
+            };
+            if set_busy.try_update(|busy| *busy = false).is_none()
+                || auth.client_scope_untracked() != scope
+            {
+                return;
+            }
+            match result {
+                Ok(item) => {
+                    set_choice.set(item.id.clone());
+                    uploaded.update(|items| {
+                        items.insert(0, item);
+                        items.truncate(50);
+                    });
+                    set_status.set(Some((true, messages.0)));
+                }
+                Err(AvatarUploadError::Invalid) => set_status.set(Some((false, messages.1))),
+                Err(AvatarUploadError::Unconfirmed) => set_status.set(Some((false, messages.2))),
+            }
+        });
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let on_upload = |_: leptos::ev::Event| {};
+
     view! {
         <form on:submit=on_submit class="mt-4 space-y-3 rounded-xl border border-border p-4">
+            <label class="block text-sm font-medium">
+                <span class="mb-1 block">{upload_label}</span>
+                <input type="file" accept="image/png,image/jpeg,image/webp"
+                    class="block w-full text-sm" disabled=move || busy.get() on:change=on_upload />
+            </label>
+            <p class="text-sm text-muted-foreground">{upload_hint}</p>
             <label class="block text-sm font-medium">
                 <span class="mb-1 block">{label}</span>
                 <select
@@ -720,7 +833,12 @@ fn ProfileAvatarEditor(
                 >
                     <option value="" prop:selected=move || choice.get().is_empty()>{clear}</option>
                     {move || {
-                        let items = choices.get().flatten().unwrap_or_default();
+                        let mut items = uploaded.get();
+                        for item in choices.get().flatten().unwrap_or_default() {
+                            if !items.iter().any(|entry| entry.id == item.id) {
+                                items.push(item);
+                            }
+                        }
                         let selected = confirmed.get();
                         let existing = selected.filter(|id| !items.iter().any(|item| &item.id == id));
                         let current = current.clone();

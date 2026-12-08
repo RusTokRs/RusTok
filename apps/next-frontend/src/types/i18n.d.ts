@@ -806,6 +806,16 @@ export type AppMessageKey =
   | 'ProfilesSettings.avatarSaved'
   | 'ProfilesSettings-avatarUnavailable'
   | 'ProfilesSettings.avatarUnavailable'
+  | 'ProfilesSettings-avatarUpload'
+  | 'ProfilesSettings.avatarUpload'
+  | 'ProfilesSettings-avatarUploaded'
+  | 'ProfilesSettings.avatarUploaded'
+  | 'ProfilesSettings-avatarUploadFailed'
+  | 'ProfilesSettings.avatarUploadFailed'
+  | 'ProfilesSettings-avatarUploadHint'
+  | 'ProfilesSettings.avatarUploadHint'
+  | 'ProfilesSettings-avatarUploadInvalid'
+  | 'ProfilesSettings.avatarUploadInvalid'
   | 'ProfilesSettings-failed'
   | 'ProfilesSettings.failed'
   | 'ProfilesSettings-hint'
@@ -1702,6 +1712,16 @@ export interface AppMessageArgs {
   'ProfilesSettings.avatarSaved'?: Record<string, never>;
   'ProfilesSettings-avatarUnavailable'?: Record<string, never>;
   'ProfilesSettings.avatarUnavailable'?: Record<string, never>;
+  'ProfilesSettings-avatarUpload'?: Record<string, never>;
+  'ProfilesSettings.avatarUpload'?: Record<string, never>;
+  'ProfilesSettings-avatarUploaded'?: Record<string, never>;
+  'ProfilesSettings.avatarUploaded'?: Record<string, never>;
+  'ProfilesSettings-avatarUploadFailed'?: Record<string, never>;
+  'ProfilesSettings.avatarUploadFailed'?: Record<string, never>;
+  'ProfilesSettings-avatarUploadHint'?: Record<string, never>;
+  'ProfilesSettings.avatarUploadHint'?: Record<string, never>;
+  'ProfilesSettings-avatarUploadInvalid'?: Record<string, never>;
+  'ProfilesSettings.avatarUploadInvalid'?: Record<string, never>;
   'ProfilesSettings-failed'?: Record<string, never>;
   'ProfilesSettings.failed'?: Record<string, never>;
   'ProfilesSettings-hint'?: Record<string, never>;
@@ -2599,6 +2619,16 @@ export interface AppMessages {
   'ProfilesSettings.avatarSaved': Record<string, never>;
   'ProfilesSettings-avatarUnavailable': Record<string, never>;
   'ProfilesSettings.avatarUnavailable': Record<string, never>;
+  'ProfilesSettings-avatarUpload': Record<string, never>;
+  'ProfilesSettings.avatarUpload': Record<string, never>;
+  'ProfilesSettings-avatarUploaded': Record<string, never>;
+  'ProfilesSettings.avatarUploaded': Record<string, never>;
+  'ProfilesSettings-avatarUploadFailed': Record<string, never>;
+  'ProfilesSettings.avatarUploadFailed': Record<string, never>;
+  'ProfilesSettings-avatarUploadHint': Record<string, never>;
+  'ProfilesSettings.avatarUploadHint': Record<string, never>;
+  'ProfilesSettings-avatarUploadInvalid': Record<string, never>;
+  'ProfilesSettings.avatarUploadInvalid': Record<string, never>;
   'ProfilesSettings-failed': Record<string, never>;
   'ProfilesSettings.failed': Record<string, never>;
   'ProfilesSettings-hint': Record<string, never>;

@@ -21,7 +21,7 @@ import {
   fetchProfileAvatarChoices, fetchProfileAvatarSettings, fetchProfileLocaleSettings,
   ProfileAvatarForm, ProfileLocaleForm
 } from '@rustok/profiles-frontend';
-import { saveAccountProfileAvatar } from './profile-avatar-action';
+import { saveAccountProfileAvatar, uploadAccountProfileAvatar } from './profile-avatar-action';
 import { saveAccountProfileLocale } from './profile-locale-action';
 import { ADMIN_TOKEN_KEY, ADMIN_USER_KEY, type AuthUser } from '@/shared/lib/auth';
 import {
@@ -176,6 +176,10 @@ export default async function AccountPage({ params }: AccountPageProps) {
               userId: avatarSettings.profile.userId,
               tenantId: avatarSettings.profile.tenantId
             })}
+            uploadAction={uploadAccountProfileAvatar.bind(null, {
+              userId: avatarSettings.profile.userId,
+              tenantId: avatarSettings.profile.tenantId
+            })}
             text={{
               label: profileText('avatarLabel'),
               hint: profileText('avatarHint'),
@@ -185,7 +189,12 @@ export default async function AccountPage({ params }: AccountPageProps) {
               saved: profileText('avatarSaved'),
               invalid: profileText('avatarInvalid'),
               failed: profileText('avatarFailed'),
-              unavailable: profileText('avatarUnavailable')
+              unavailable: profileText('avatarUnavailable'),
+              upload: profileText('avatarUpload'),
+              uploadHint: profileText('avatarUploadHint'),
+              uploaded: profileText('avatarUploaded'),
+              uploadInvalid: profileText('avatarUploadInvalid'),
+              uploadFailed: profileText('avatarUploadFailed')
             }}
           />
         )}

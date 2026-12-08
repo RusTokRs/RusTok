@@ -18152,6 +18152,7 @@ dependencies = [
 name = "rustok-profiles-storefront"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -18170,6 +18171,8 @@ dependencies = [
  "serde_json",
  "tracing",
  "uuid",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

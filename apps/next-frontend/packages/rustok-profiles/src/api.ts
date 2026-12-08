@@ -345,3 +345,33 @@ export async function saveProfileAvatarSettings(
   }
   return saved;
 }
+
+const PROFILE_IMAGE_UPLOAD_PATH = '/api/media/profile-images';
+
+export function acceptsProfileAvatarFile(file: File): boolean {
+  return file.size > 0 && file.size <= 512 * 1024
+    && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type);
+}
+
+export async function uploadProfileAvatarImage(
+  baseUrl: string, token: string, tenant: string, file: File
+): Promise<ProfileAvatarChoice> {
+  const data = new FormData();
+  data.append('file', file, file.name);
+  const response = await fetch(new URL(PROFILE_IMAGE_UPLOAD_PATH, baseUrl), {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'X-Tenant-Slug': tenant },
+    body: data,
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15_000)
+  });
+  if (response.status !== 201) throw new Error('Avatar image upload could not be confirmed');
+  const item: unknown = await response.json();
+  if (!item || typeof item !== 'object' ||
+      !('id' in item) || !isProfileMediaId(item.id) ||
+      !('original_name' in item) || typeof item.original_name !== 'string' || !item.original_name.trim()) {
+    throw new Error('Invalid avatar image receipt');
+  }
+  return { id: item.id, originalName: item.original_name };
+}

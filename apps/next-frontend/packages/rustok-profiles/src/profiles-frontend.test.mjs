@@ -26,6 +26,7 @@ import {
   PROFILE_AVATAR_QUERY,
   PROFILE_AVATAR_MUTATION,
   PROFILE_AVATAR_CHOICES_QUERY,
+  acceptsProfileAvatarFile,
 } from "./api.ts";
 
 test("getProfileInitials handles various displayName and handle formats", () => {
@@ -211,4 +212,12 @@ test("avatar removal sends explicit null without patching the banner", async () 
   };
   assert.deepEqual(await saveProfileAvatarSettings(graphql, "bearer", "store", own, null),
     { ...own, avatarMediaId: null });
+});
+
+test("avatar upload accepts only small supported image files", () => {
+  const file = (length, type) => new File([new Uint8Array(length)], "avatar", { type });
+  assert.equal(acceptsProfileAvatarFile(file(1, "image/png")), true);
+  assert.equal(acceptsProfileAvatarFile(file(0, "image/png")), false);
+  assert.equal(acceptsProfileAvatarFile(file(512 * 1024 + 1, "image/webp")), false);
+  assert.equal(acceptsProfileAvatarFile(file(10, "image/svg+xml")), false);
 });

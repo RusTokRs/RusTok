@@ -1,3 +1,6 @@
+#[cfg(target_arch = "wasm32")]
+#[path = "transport/avatar_upload.rs"]
+pub(crate) mod avatar_upload;
 #[path = "transport/graphql_adapter.rs"]
 mod graphql_adapter;
 #[path = "transport/native_server_adapter.rs"]

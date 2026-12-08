@@ -36,4 +36,6 @@ export { fetchProfileLocaleSettings, saveProfileLocaleSettings, type ProfileLoca
 export { ProfileLocaleForm, type ProfileLocaleActionState } from './components/profile-locale-form';
 
 export { fetchProfileAvatarSettings, fetchProfileAvatarChoices, saveProfileAvatarSettings, isProfileMediaId, type ProfileAvatarChoice, type ProfileAvatarSettings } from './api';
-export { ProfileAvatarForm, type ProfileAvatarActionState } from './components/profile-avatar-form';
+export { ProfileAvatarForm, type ProfileAvatarActionState, type ProfileAvatarUploadState } from './components/profile-avatar-form';
+
+export { acceptsProfileAvatarFile, uploadProfileAvatarImage } from './api';

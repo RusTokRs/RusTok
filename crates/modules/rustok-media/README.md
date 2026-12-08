@@ -140,3 +140,10 @@ Self-service image pickers use `myMediaImages` (GraphQL) or
 50 active assets with ready image blobs uploaded by the verified actor
 in the current tenant, and return only asset IDs and original names.
 The general tenant media library still requires Media list permission.
+
+`POST /api/media/profile-images` accepts one multipart `file` for the
+authenticated human in the current tenant. It requires the existing Media
+create permission and both modules to be enabled. Only verified PNG, JPEG
+and WebP images up to 512 KiB and 2048 × 2048 are accepted. The response is
+uncacheable and contains only the new asset ID and filename. Upload does not
+change any profile fields.

@@ -18,7 +18,10 @@ Module-owned storefront surface for public profiles and follow/unfollow controls
 - a profile language does not change the interface language;
 - owners can pick or clear their avatar without changing their banner. The
   picker shows the newest 50 eligible images from their own Media uploads
-  in this tenant, and does not upload files or expose private storage URLs;
+  in this tenant without exposing private storage URLs. Uploading from the
+  picker uses the same-origin Media multipart route and requires Media
+  create permission. A successful upload selects an image but does not save
+  it as the avatar;
 - missing, restricted, hidden, blocked, and cross-tenant profiles share one unavailable state;
 - native and GraphQL transports are selected explicitly and never fall back to each other;
 - the native public profile read stays anonymous; for a ready browser session

@@ -36,7 +36,10 @@ the account page in Next, using the Profiles owner mutation. Blank input
 clears the preference; a change that would hide the only localized profile
 copy is rejected before the write. The same two storefront entry points
 now select or clear an avatar through a Media-owned list of recent ready
-uploads; banner editing and file upload are not exposed by this picker.
+uploads. The same form now uploads PNG, JPEG or WebP up to 512 KiB for
+users with Media create permission, through the Media owner endpoint.
+A successful upload selects a draft only; saving the avatar is a separate
+Profiles mutation. Banner editing is not exposed.
 
 The storefront mounts `/modules/profiles?handle=<handle>`, supports SSR-first
 native and explicit GraphQL transports, package i18n, approved avatar/banner

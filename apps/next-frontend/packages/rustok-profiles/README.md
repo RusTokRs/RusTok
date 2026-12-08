@@ -41,4 +41,6 @@ setting does not replace the interface locale or add avatar editing.
 The account page also mounts the avatar picker for a provisioned Profile.
 It lists only the viewer's newest 50 ready Media uploads and saves or removes
 the avatar via the same server-held bearer and owner recheck. The write omits
-the banner field and does not accept a URL or upload bytes.
+the banner field and never accepts a URL or file bytes. A separate server
+action uploads PNG, JPEG or WebP up to 512 KiB through Media for users with
+create permission; the uploaded image is selected but not applied.

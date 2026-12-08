@@ -80,6 +80,82 @@ fn context(tenant_id: Uuid) -> PortContext {
 }
 
 #[tokio::test]
+async fn profile_image_upload_is_bounded_image_only_and_attributed() {
+    let (database, storage, _directory, tenant_id) = setup().await;
+    let owner = Uuid::new_v4();
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id) VALUES (?)",
+            [owner.into()],
+        ))
+        .await
+        .unwrap();
+    let service = MediaService::new(database, storage);
+
+    assert!(matches!(
+        service
+            .upload_profile_image(
+                tenant_id,
+                owner,
+                "large.png".into(),
+                "image/png".into(),
+                Bytes::from(vec![0; rustok_media::PROFILE_IMAGE_MAX_BYTES as usize + 1])
+            )
+            .await,
+        Err(rustok_media::MediaError::FileTooLarge { .. })
+    ));
+    assert!(matches!(
+        service
+            .upload_profile_image(
+                tenant_id,
+                owner,
+                "document.pdf".into(),
+                "application/pdf".into(),
+                Bytes::from_static(b"%PDF-1.7\n")
+            )
+            .await,
+        Err(rustok_media::MediaError::UnsupportedMimeType(_))
+    ));
+    assert!(matches!(
+        service
+            .upload_profile_image(
+                tenant_id,
+                owner,
+                "spoof.png".into(),
+                "image/png".into(),
+                Bytes::from_static(b"%PDF-1.7\n")
+            )
+            .await,
+        Err(rustok_media::MediaError::InvalidMediaContent { .. })
+    ));
+    assert!(
+        service
+            .list_own_ready_images(tenant_id, owner)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let receipt = service
+        .upload_profile_image(
+            tenant_id,
+            owner,
+            "actual.png".into(),
+            "image/png".into(),
+            png_bytes(),
+        )
+        .await
+        .unwrap();
+    let item = service
+        .get_own_ready_image(tenant_id, owner, receipt.id)
+        .await
+        .unwrap();
+    assert_eq!(item.owner_module, "profiles");
+    assert_eq!(item.uploaded_by, Some(owner));
+    assert_eq!(receipt.original_name, item.original_name);
+}
+
+#[tokio::test]
 async fn non_image_without_public_base_has_no_public_url() {
     let (database, storage, _directory, tenant_id) = setup().await;
     let item = MediaService::new(database, storage)

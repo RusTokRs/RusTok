@@ -454,6 +454,62 @@ impl MediaService {
         load_media_usage_snapshot(&self.db, tenant_id).await
     }
 
+    /// The profile flow is image-only, small, and permanently bound to the
+    /// Profiles module and the authenticated uploader by the HTTP adapter.
+    pub async fn upload_profile_image(
+        &self,
+        tenant_id: Uuid,
+        uploader_id: Uuid,
+        original_name: String,
+        content_type: String,
+        data: bytes::Bytes,
+    ) -> Result<crate::OwnMediaImageChoice> {
+        if uploader_id.is_nil() {
+            return Err(MediaError::Forbidden);
+        }
+        let size = data.len() as u64;
+        if size > crate::PROFILE_IMAGE_MAX_BYTES {
+            return Err(MediaError::FileTooLarge {
+                size,
+                max: crate::PROFILE_IMAGE_MAX_BYTES,
+            });
+        }
+        let verified = verify_media_type(&content_type, &data)?;
+        if !matches!(
+            verified.mime_type,
+            "image/png" | "image/jpeg" | "image/webp"
+        ) {
+            return Err(MediaError::UnsupportedMimeType(
+                verified.mime_type.to_string(),
+            ));
+        }
+        inspect_image(
+            &data,
+            ImageProcessingLimits {
+                max_input_bytes: crate::PROFILE_IMAGE_MAX_BYTES as usize,
+                max_width: 2048,
+                max_height: 2048,
+                max_pixels: 2048 * 2048,
+                max_decoded_bytes: 32 * 1024 * 1024,
+                ..ImageProcessingLimits::default()
+            },
+        )?;
+        let image = self
+            .upload(UploadInput {
+                tenant_id,
+                owner_module: Some("profiles".to_string()),
+                uploaded_by: Some(uploader_id),
+                original_name,
+                content_type: verified.mime_type.to_string(),
+                data,
+            })
+            .await?;
+        Ok(crate::OwnMediaImageChoice {
+            id: image.id,
+            original_name: image.original_name,
+        })
+    }
+
     /// Validate, store, and record a new media upload.
     pub async fn upload(&self, input: UploadInput) -> Result<MediaItem> {
         self.persist_upload(input, None).await
