@@ -1788,37 +1788,65 @@ and translating content are distinct operations.
    Do not require a separate switch per module and do not add a site-wide
    bulk action for this slice. AI suggestions are a separate deliverable;
    this action does not call an AI provider.
-4. **Publish two distinct artifact families in Fluent.** For interface text, use versioned
-   Fluent (`.ftl`) bundles distributed through the shared catalog delivery
-   path. Package validated module strings by namespace; activation must not
-   depend on every namespace having every locale. For tenant content,
-   publish a private downloadable Fluent (`.ftl`) artifact of approved and
-   applied values with exact locale and owner revision provenance. Do not
-   introduce a JSON file format. Reuse authenticated, bounded, checksum-
-   verified interchange storage and lifecycle, not its current document
-   encoding. The present job export is a source snapshot for translators,
-   not an export of published values. Keep the two contracts separate;
-   content files do not become runtime database truth, and editorial
-   writes do not modify build assets or the app filesystem. Artifact
-   publication should be replay-safe and must expose retryable failures
-   separately from successfully saving the owner translation.
-5. **Verify the operator flow across clients.** Start with `en` and `ru`
-   enabled and exercise both. Add `fr` once; verify the same enabled list
-   in both admin clients and both storefronts, with tenant isolation. Check
-   that a French field stays French, a missing one reads from English with
-   `en` as default, and the same missing field now reads from Russian after
-   choosing `ru`. If it is also missing in Russian, do not show English
-   merely because it exists. Also verify choosing the newly added language
-   as default and that configuration changes do not rewrite stored values.
-   With an exact French title and an inherited description, verify that
-   **Translate** appears only beside the description, with the current
-   default as reference, and disappears after saving an exact French value.
-   Change or disable the old default and verify that the French title is
-   still complete. Check the no-source and read-only states as well.
-   Save French product and category content; verify exact rendering and
-   authorized download of the resulting artifact. Verify partial Fluent
-   catalogs, switch-off and re-enable without data loss, duplicate saves,
-   and artifact failure/retry.
+4. **Ship interface languages with the platform.** Bundle versioned Fluent
+   (`.ftl`) files in the host and module builds. Editors never upload or edit
+   interface catalogs in the Translation workspace. An enabled site content
+   language does not imply a complete interface catalog, and content saves
+   never modify UI assets. Check catalog coverage, variable/selector parity,
+   and rendered copy before advertising an interface language. Expand to 20+
+   interface languages only after the four-language pilot works. Machine
+   translation and downloadable tenant-content artifacts are not required for
+   this pilot; add interchange for published content only when needed.
+5. **Verify the operator flow across clients.** Use a disposable PostgreSQL
+   tenant and the matching build of each admin and storefront client. Begin
+   with `en` and `ru`, then enable `fr` and `de` once from site settings.
+   Verify interface labels independently from content selection, including the
+   sign-in screen, dashboard, navigation, editor actions, and public pages.
+   Check requested copy in both new languages, not merely a successful HTTP
+   response or an enabled-language entry.
+   - Through the owner editors, create and reopen manual translations for a
+     blog post, public forum category and supported editorial fields, product
+     title/description, taxonomy category/subcategory, localized attribute
+     label/options and text value, and page metadata/content. Verify each on
+     its published owner read surface. Do not equate an owner edit with
+     registration in the optional Translation job workspace. Keep arbitrary
+     user-authored forum messages out of the pilot until their editorial
+     policy permits translation. Use the
+     [translation surface registry](translation-surfaces.json) to inventory
+     remaining owners and record explicit exclusions or gaps.
+   - For each editable surface, save one exact French value and leave a
+     neighboring field untranslated. Check that the French field remains
+     exact while the missing field inherits from the current site default
+     only. Switch the default from English to Russian and then German;
+     missing in both requested and default must not display a third language.
+     The inline **Translate** action must target only the missing field,
+     preserve already translated fields, and disappear after a successful
+     manual save.
+   - Disable and re-enable a non-default language, verify visibility and
+     unchanged translations, and reject disabling the current default.
+     Repeat in a second tenant to check isolation. Record per-surface
+     browser, owner API, and persistence evidence separately. Do not use
+     source/catalog parity alone as proof that end-to-end editing works.
+
+### Four-language pilot evidence
+
+- Baseline on the disposable embedded Leptos stand: `/en` and `/ru` render
+  the correct storefront shell headings. `/fr` and `/de` both render the
+  English heading; a localized URL is not French or German UI coverage.
+  The embedded admin selector offers only EN/RU. Selecting RU persisted the
+  preference but left the login form in English. The embedded-host browser
+  suite now requires the form to react in place and to retain the locale on
+  reload.
+- On that baseline, Chromium rendered an existing French Product title
+  even while the storefront shell stayed English. The embedded Product
+  editor, categories, attributes, Blog, Forum, and Pages screens opened,
+  but that navigation did not prove a French/German edit-and-save workflow.
+- The existing Fluent key and structural parity checks pass for shipped
+  bundles; they do not prove that all four languages are shipped.
+- The blog/forum/catalog/page editor round trips are a separate release gate.
+  The Translation registry records blocked Blog post and forum UGC
+  providers, so a taxonomy translation or a direct Product API write is not
+  proof of an end-to-end job or editor flow for those content kinds.
 
 ## Verification matrix
 

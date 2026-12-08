@@ -111,3 +111,24 @@ test('embedded admin assets hydrate from the admin mount under strict CSP', asyn
   expect(pageErrors).toEqual([]);
   expect(failures).toEqual([]);
 });
+
+test('embedded login updates its copy when toggling the interface language', async ({
+  page
+}) => {
+  await page.goto('/admin/login');
+  const select = page.getByRole('combobox', { name: 'Language' });
+  const email = page.locator('#signin-email');
+
+  await expect(page.getByRole('heading', { name: 'Sign in to admin' })).toBeVisible();
+  await email.fill('translator@example.invalid');
+  await select.selectOption('ru');
+  await expect(page.getByRole('heading', { name: 'Вход в админ-панель' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Продолжить' })).toBeVisible();
+  await expect(email).toHaveValue('translator@example.invalid');
+
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Язык' })).toHaveValue('ru');
+  await expect(page.getByRole('button', { name: 'Продолжить' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Язык' }).selectOption('en');
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+});
