@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use rustok_api::{Permission, PortActor, PortError, TenantLocale};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_tenant::{
-    ReplaceTenantLocalePolicyRequest, TenantLocalePolicyEntry, TenantLocalePolicyProjection,
+    TenantLocalePolicyEntry, TenantLocalePolicyProjection,
 };
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueRevision, OwnerSlug, ReadTranslationResourceRequest,
@@ -110,14 +110,6 @@ impl TenantLocalePolicyPort for RecoveryTenantLocalePolicies {
                 })
                 .collect(),
         })
-    }
-
-    async fn replace_locale_policy(
-        &self,
-        _context: PortContext,
-        _request: ReplaceTenantLocalePolicyRequest,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        unreachable!("machine recovery test does not replace locale policy")
     }
 }
 

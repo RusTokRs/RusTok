@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
 use rustok_tenant::{
-    ReplaceTenantLocalePolicyRequest, TenantLocalePolicyEntry, TenantLocalePolicyPort,
+    TenantLocalePolicyEntry, TenantLocalePolicyPort,
     TenantLocalePolicyProjection,
 };
 use rustok_translation::{
@@ -59,14 +59,6 @@ impl TenantLocalePolicyPort for TestTenantLocalePolicies {
                 })
                 .collect(),
         })
-    }
-
-    async fn replace_locale_policy(
-        &self,
-        _context: PortContext,
-        _request: ReplaceTenantLocalePolicyRequest,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        Err(unavailable())
     }
 }
 

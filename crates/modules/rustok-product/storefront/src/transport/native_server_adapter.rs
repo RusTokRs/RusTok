@@ -6,8 +6,6 @@ use std::fmt::{Display, Formatter};
 
 #[cfg(feature = "ssr")]
 use crate::core::pricing_quote_matches_request;
-#[cfg(feature = "ssr")]
-use crate::core::resolve_requested_locale;
 
 use crate::model::{ProductCatalogSearchOptions, ProductDetail, ProductPricingDetail};
 #[cfg(feature = "ssr")]
@@ -350,7 +348,20 @@ pub(super) struct ProductBuyerScope {
     pub(super) request: rustok_api::RequestContext,
     pub(super) events: rustok_core::events::TransactionalEventBus,
     auth: rustok_api::OptionalAuthContext,
+    site_locales: Option<rustok_api::SiteLocaleAdmission>,
     deadline: tokio::time::Instant,
+}
+
+#[cfg(feature = "ssr")]
+impl ProductBuyerScope {
+    pub(super) fn locale(&self, requested: Option<&str>) -> String {
+        rustok_api::SiteLocaleAdmission::resolve(
+            self.site_locales.as_ref(),
+            requested,
+            Some(&self.request.locale),
+            &self.tenant.default_locale,
+        )
+    }
 }
 
 #[cfg(feature = "ssr")]
@@ -380,6 +391,9 @@ pub(super) async fn product_buyer_scope(
             request,
             events,
             auth,
+            site_locales: leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+                .await
+                .ok(),
             deadline,
         })
     })
@@ -482,11 +496,7 @@ async fn storefront_product_detail_native(
             _ => return Err(ServerFnError::new("Invalid Product identifier or handle")),
         };
         let scope = product_buyer_scope("storefront_product_detail").await?;
-        let locale = resolve_requested_locale(
-            locale,
-            Some(&scope.request.locale),
-            &scope.tenant.default_locale,
-        );
+        let locale = scope.locale(locale.as_deref());
         product_read_call(
             &scope,
             product_read_port(&scope).read_storefront_product_projection(
@@ -523,11 +533,7 @@ async fn storefront_buyer_quote_native(
         use rustok_pricing::{PriceResolutionContext, ResolveProductPricesRequest};
         use std::collections::{BTreeMap, BTreeSet};
         let scope = product_buyer_scope("storefront_buyer_quote").await?;
-        let locale = resolve_requested_locale(
-            request.locale.clone(),
-            Some(&scope.request.locale),
-            &scope.tenant.default_locale,
-        );
+        let locale = scope.locale(request.locale.as_deref());
         let parse = |id: &str| uuid::Uuid::parse_str(id).map_err(|_| map_product_internal_error());
         let product_id = parse(&request.product_id)?;
         let pricing = &request.pricing;

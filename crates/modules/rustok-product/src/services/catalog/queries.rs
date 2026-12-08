@@ -356,7 +356,7 @@ impl CatalogService {
             .into_iter()
             .map(|product| {
                 let translation = translations_by_product.get(&product.id).and_then(|items| {
-                    pick_product_translation(items.as_slice(), locale, fallback_locale)
+                    pick_public_product_translation(items.as_slice(), locale, fallback_locale)
                 });
                 StorefrontProductListItem {
                     id: product.id,
@@ -482,7 +482,7 @@ impl CatalogService {
             .into_iter()
             .map(|product| {
                 let translation = translations_by_product.get(&product.id).and_then(|items| {
-                    pick_product_translation(items.as_slice(), locale, fallback_locale)
+                    pick_public_product_translation(items.as_slice(), locale, fallback_locale)
                 });
                 let shipping_profile_slug = product
                     .shipping_profile_slug

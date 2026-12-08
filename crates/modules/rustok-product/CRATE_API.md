@@ -91,6 +91,10 @@ moves them into `rustok-product-ports` with a runtime-independent build.
 - The typed filtered storefront list counts and fetches in one Product read snapshot, together with
   Product-owned card data, embedded category reads and native Pricing. Tag names are resolved after
   commit for the selected attachment IDs. This is not a multi-request or external-store snapshot.
+- Public Product list and detail copy selects the requested locale or current site default, never
+  an arbitrary stored locale. In public detail, absent descriptions and SEO text inherit
+  from the default independently; a stored empty string remains exact. The projected translation
+  entry is for presentation, not an exact-locale edit snapshot.
 - Product catalog faceting reads definitions, labels, selected attribute filters, totals and buckets in
   one PostgreSQL read-only repeatable-read transaction. Embedded Taxonomy shares that transaction;
   the contract does not promise a shared snapshot with external stores or Index.

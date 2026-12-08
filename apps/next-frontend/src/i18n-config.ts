@@ -1,6 +1,6 @@
 import { canonicalizeLocale, matchSupportedLocale as matchCatalogLocale } from "@rustok/next-fluent/utils";
 
-export const locales = ["en", "ru"] as const;
+export const locales = ["en", "ru", "fr"] as const;
 export type Locale = (typeof locales)[number];
 export const defaultLocale = "en";
 

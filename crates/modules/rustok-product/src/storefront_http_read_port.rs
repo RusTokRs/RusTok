@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError, locale_tags_match};
+use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_product_ports::{LegacyStorefrontHttpProductsRequest, ProductStorefrontHttpReadPort};
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 use uuid::Uuid;
@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::entities::{product, product_translation};
 use crate::ports::{LegacyStorefrontProductList, LegacyStorefrontProductListItem};
 use crate::ports::{product_owner_error_facts, product_port_context_facts};
+use crate::services::catalog::helpers::pick_public_product_translation;
 use crate::services::catalog::{
     catalog_page_offset, product_title_search_condition, types::effective_product_title_search,
 };
@@ -203,7 +204,7 @@ async fn list_legacy_storefront_http_products(
         .into_iter()
         .map(|product| {
             let translation = translations_by_product.get(&product.id).and_then(|items| {
-                pick_product_translation(items.as_slice(), locale, fallback_locale)
+                pick_public_product_translation(items.as_slice(), locale, fallback_locale)
             });
             LegacyStorefrontProductListItem {
                 id: product.id,
@@ -235,24 +236,6 @@ async fn list_legacy_storefront_http_products(
             .checked_add(items_len)
             .is_some_and(|through| through < total),
     })
-}
-
-fn pick_product_translation<'a>(
-    translations: &'a [product_translation::Model],
-    locale: &str,
-    fallback_locale: &str,
-) -> Option<&'a product_translation::Model> {
-    translations
-        .iter()
-        .find(|translation| locale_tags_match(&translation.locale, locale))
-        .or_else(|| {
-            (!locale_tags_match(fallback_locale, locale)).then(|| {
-                translations
-                    .iter()
-                    .find(|translation| locale_tags_match(&translation.locale, fallback_locale))
-            })?
-        })
-        .or_else(|| translations.iter().min_by(|a, b| a.locale.cmp(&b.locale)))
 }
 
 fn shipping_profile_slug_from_metadata(metadata: &serde_json::Value) -> String {

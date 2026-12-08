@@ -94,7 +94,9 @@ fn locale_port_context(tenant_id: uuid::Uuid, idempotency_key: Option<&str>) -> 
     )
     .with_deadline(Duration::from_secs(5));
     if let Some(idempotency_key) = idempotency_key {
-        context = context.with_idempotency_key(idempotency_key);
+        context = context
+            .with_idempotency_key(idempotency_key)
+            .with_claim(rustok_api::Permission::TENANTS_MANAGE.to_string());
     }
     context
 }
@@ -608,13 +610,21 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
         .expect("initial locale policy should load");
     assert_eq!(initial.revision, 1);
     assert_eq!(initial.default_locale.as_str(), "en");
-    assert_eq!(initial.locales.len(), 1);
+    assert_eq!(
+        initial
+            .locales
+            .iter()
+            .map(|locale| (locale.locale.as_str(), locale.is_enabled, locale.is_default))
+            .collect::<Vec<_>>(),
+        vec![("en", true, true), ("ru", true, false)]
+    );
 
     let request = ReplaceTenantLocalePolicyRequest {
         expected_revision: initial.revision,
         locales: vec![
             locale_entry("en", true, true, None),
             locale_entry("pt_br", false, true, Some("en")),
+            locale_entry("ru", false, true, None),
         ],
     };
     let applied = service
@@ -631,7 +641,7 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
             .iter()
             .map(|entry| entry.locale.as_str())
             .collect::<Vec<_>>(),
-        vec!["en", "pt-BR"]
+        vec!["en", "pt-BR", "ru"]
     );
 
     let replay = service
@@ -654,6 +664,242 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
         .await
         .expect_err("stale revision must conflict");
     assert_eq!(stale.kind, PortErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_languages() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Multilingual site".into(),
+            slug: "multilingual-site".into(),
+            domain: None,
+        })
+        .await
+        .expect("create site");
+    let initial = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .expect("read startup languages");
+
+    let mut languages = initial.locales.clone();
+    languages.push(locale_entry("fr", false, true, None));
+    let mut module_context = locale_port_context(tenant.id, Some("module-add-fr"));
+    module_context.actor = PortActor::service("product");
+    assert_eq!(
+        service
+            .replace_locale_policy(
+                module_context,
+                ReplaceTenantLocalePolicyRequest {
+                    expected_revision: initial.revision,
+                    locales: languages.clone(),
+                },
+            )
+            .await
+            .expect_err("module actors may not install site languages")
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let mut reader_context = locale_port_context(tenant.id, Some("reader-add-fr"));
+    reader_context.claims.clear();
+    assert_eq!(
+        service
+            .replace_locale_policy(
+                reader_context,
+                ReplaceTenantLocalePolicyRequest {
+                    expected_revision: initial.revision,
+                    locales: languages.clone(),
+                },
+            )
+            .await
+            .expect_err("readers may not install site languages")
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let reader: &dyn TenantLocalePolicyPort = &service;
+    assert_eq!(
+        reader
+            .read_locale_policy(locale_port_context(tenant.id, None))
+            .await
+            .unwrap(),
+        initial,
+    );
+    let added = service
+        .replace_locale_policy(
+            locale_port_context(tenant.id, Some("add-fr")),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: initial.revision,
+                locales: languages,
+            },
+        )
+        .await
+        .expect("enable French once for the site");
+    assert_eq!(added.default_locale.as_str(), "en");
+
+    let mut languages = added.locales.clone();
+    for language in &mut languages {
+        language.is_default = language.locale.as_str() == "fr";
+        if language.locale.as_str() == "en" {
+            language.is_enabled = false;
+        }
+    }
+    let changed = service
+        .replace_locale_policy(
+            locale_port_context(tenant.id, Some("make-fr-default")),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: added.revision,
+                locales: languages,
+            },
+        )
+        .await
+        .expect("change default and retire English in one revision");
+    let mut reread = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .expect("a consumer reads the updated site policy");
+    reread
+        .locales
+        .sort_by(|left, right| left.locale.cmp(&right.locale));
+    assert_eq!(reread, changed);
+    assert_eq!(reread.default_locale.as_str(), "fr");
+    assert_eq!(
+        reread
+            .locales
+            .iter()
+            .map(|locale| (locale.locale.as_str(), locale.is_enabled))
+            .collect::<Vec<_>>(),
+        vec![("en", false), ("fr", true), ("ru", true)]
+    );
+    let events = SysEvents::find()
+        .all(&db)
+        .await
+        .expect("read locale events");
+    for (event_type, locale) in [("locale.enabled", "fr"), ("locale.disabled", "en")] {
+        let matching = events
+            .iter()
+            .filter(|event| event.event_type == event_type)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].payload["event"]["data"]["locale"], locale);
+        assert_eq!(
+            matching[0].payload["tenant_id"],
+            serde_json::json!(tenant.id)
+        );
+    }
+}
+
+async fn edit_language_policy(
+    service: &TenantService,
+    previous: &rustok_tenant::TenantLocalePolicyProjection,
+    key: &str,
+    edit: impl FnOnce(&mut Vec<TenantLocalePolicyEntry>),
+) -> Result<rustok_tenant::TenantLocalePolicyProjection, rustok_tenant::PortError> {
+    let mut locales = previous.locales.clone();
+    edit(&mut locales);
+    service
+        .replace_locale_policy(
+            locale_port_context(previous.tenant_id, Some(key)),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: previous.revision,
+                locales,
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn tenant_locale_policy_rejects_removing_default_and_can_reenable_renamed_language() {
+    let service = outbox_service(setup_db().await);
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Site language lifecycle".into(),
+            slug: "site-language-lifecycle".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let initial = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .unwrap();
+
+    let blocked = edit_language_policy(&service, &initial, "disable-default", |rows| {
+        rows.iter_mut()
+            .find(|row| row.is_default)
+            .unwrap()
+            .is_enabled = false;
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(blocked.kind, PortErrorKind::Validation);
+    assert_eq!(
+        edit_language_policy(&service, &initial, "remove-all", Vec::clear)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    assert_eq!(
+        service
+            .read_locale_policy(locale_port_context(tenant.id, None))
+            .await
+            .unwrap(),
+        initial
+    );
+
+    let french_on = edit_language_policy(&service, &initial, "add-fr", |rows| {
+        rows.push(locale_entry("FR", false, true, None));
+    })
+    .await
+    .unwrap();
+    assert_eq!(french_on.revision, initial.revision + 1);
+    let rejected = edit_language_policy(&service, &french_on, "duplicate-fr", |rows| {
+        rows.push(locale_entry("fr", false, true, None));
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(rejected.kind, PortErrorKind::Validation);
+
+    let renamed = edit_language_policy(&service, &french_on, "rename-fr", |rows| {
+        let french = rows
+            .iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap();
+        french.name = "French (site)".into();
+        french.native_name = "Français (site)".into();
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.revision, french_on.revision + 1);
+
+    let french_off = edit_language_policy(&service, &renamed, "disable-fr", |rows| {
+        rows.iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap()
+            .is_enabled = false;
+    })
+    .await
+    .unwrap();
+    let french = french_off
+        .locales
+        .iter()
+        .find(|row| row.locale.as_str() == "fr")
+        .unwrap();
+    assert!(!french.is_enabled);
+    assert_eq!(french.native_name, "Français (site)");
+
+    let restored = edit_language_policy(&service, &french_off, "reenable-fr", |rows| {
+        rows.iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap()
+            .is_enabled = true;
+    })
+    .await
+    .unwrap();
+    assert_eq!(restored.default_locale, renamed.default_locale);
+    assert_eq!(restored.locales, renamed.locales);
+    assert_eq!(restored.revision, french_off.revision + 1);
 }
 
 #[tokio::test]
@@ -806,6 +1052,7 @@ async fn tenant_locale_changes_and_receipt_roll_back_with_selected_publisher_wit
         locales: vec![
             locale_entry("en", true, true, None),
             locale_entry("fr", false, true, Some("en")),
+            locale_entry("ru", false, true, None),
         ],
     };
 

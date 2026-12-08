@@ -21,7 +21,7 @@ Storefront-chips =
     .item4 = Tailwind
 
 Storefront-alertTitle = Localization
-Storefront-alertDescription = Localization is wired via Project Fluent (ru/en).
+Storefront-alertDescription = The interface uses Project Fluent and ships in English, Russian, and French.
 Blog-latest-title = Latest from the Blog
 Blog-latest-subtitle = Recent posts and updates
 Blog-comments-title = Comments & Discussion

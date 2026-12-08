@@ -656,8 +656,21 @@ test('Product preserves live host URL state and refuses purchase from an outdate
     history.replaceState(null, '', url);
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  await expect(buyer.getByRole('link', { name: 'buyerSelectionLink' }))
-    .toHaveAttribute('href', /campaign=live#current$/);
+  const selectionLink = buyer.getByRole('link', { name: 'buyerSelectionLink' });
+  await expect.poll(async () => {
+    const href = await selectionLink.getAttribute('href');
+    if (!href) return null;
+    const url = new URL(href, page.url());
+    return {
+      campaign: url.searchParams.getAll('campaign'),
+      variant: url.searchParams.getAll('variant_id'),
+      hash: url.hash,
+    };
+  }).toEqual({
+    campaign: ['live'],
+    variant: ['11111111-1111-4111-8111-111111111111'],
+    hash: '#current',
+  });
 
   const newerHref = await add.evaluate((button) => {
     const url = new URL(location.href);

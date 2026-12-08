@@ -24,7 +24,7 @@ use rustok_storage::{
     object_store::{ObjectStoreExt, path::Path},
 };
 use rustok_tenant::{
-    ReplaceTenantLocalePolicyRequest, TenantLocalePolicyEntry, TenantLocalePolicyPort,
+    TenantLocalePolicyEntry, TenantLocalePolicyPort,
     TenantLocalePolicyProjection,
 };
 use rustok_translation::{
@@ -112,14 +112,6 @@ impl TenantLocalePolicyPort for TestTenantLocalePolicies {
                 })
                 .collect(),
         })
-    }
-
-    async fn replace_locale_policy(
-        &self,
-        _context: PortContext,
-        _request: ReplaceTenantLocalePolicyRequest,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        Err(unavailable())
     }
 }
 

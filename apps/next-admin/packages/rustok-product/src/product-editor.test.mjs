@@ -489,3 +489,12 @@ test('recovered Variant deletion advances only when this page still has the pre-
   assert.equal(alreadyReflected.state.revision, 8);
   assert.equal(alreadyReflected.state.refreshed, true);
 });
+
+test('editor bootstrap requests exact rows beyond the interface locale', () => {
+  const productApi = readFileSync(new URL('./api/products.ts', import.meta.url), 'utf8');
+  const query = productApi.match(/export const PRODUCT_DETAIL_QUERY = `([^`]+)`/)?.[1];
+  assert.ok(query);
+  assert.match(query, /product\(tenantId: \$tenantId, id: \$id, locale: \$locale, includeAllTranslations: true\)/);
+  assert.match(query, /translations\s*\{\s*locale\s+title\s+handle\s+description/);
+  assert.match(productRoute, /item\.locale === languageSelection\?\.defaultLocale/);
+});

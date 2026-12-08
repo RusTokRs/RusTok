@@ -8,7 +8,8 @@
 - **Tenant Management**: Exposes `TenantService` for tenant CRUD, domain resolution, and module state inspection.
 - **Port Capabilities**:
   - `TenantReadPort` (`tenant.read_projection.v1`): Transport-neutral read projections by tenant id, slug, or domain.
-  - `TenantLocalePolicyPort`: Revisioned reads and CAS/idempotent atomic replacement of locale policies.
+  - `TenantLocalePolicyPort`: Read-only revisioned locale policy for module consumers.
+  - `TenantService::replace_locale_policy`: Tenant admin command only; requires `tenants:manage`.
   - In-process factory `in_process_tenant_storefront_ports(db)`.
 
 ## Domain Collaborations

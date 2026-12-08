@@ -12,7 +12,10 @@ use crate::core::{
 use crate::i18n::t;
 
 #[component]
-pub fn Login<F, IV>(language_toggle: F) -> impl IntoView
+pub fn Login<F, IV>(
+    language_toggle: F,
+    #[prop(optional)] interface_locale: Option<Signal<String>>,
+) -> impl IntoView
 where
     F: Fn() -> IV + 'static,
     IV: IntoView + 'static,
@@ -20,7 +23,14 @@ where
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale_stored = StoredValue::new(route_context.locale);
     let t_local = move |key: &str, fallback: &str| {
-        locale_stored.with_value(|l| t(l.as_deref(), key, fallback))
+        let selected = interface_locale.map(|locale| locale.get());
+        locale_stored.with_value(|route_locale| {
+            t(
+                selected.as_deref().or(route_locale.as_deref()),
+                key,
+                fallback,
+            )
+        })
     };
 
     let auth = use_auth();
@@ -30,9 +40,6 @@ where
     let (email, set_email) = signal(String::new());
     let (password, set_password) = signal(String::new());
     let (form_state, set_form_state) = signal(FormState::idle());
-
-    let error_required_msg =
-        StoredValue::new(t_local("auth.errorRequired", "Please fill in all fields"));
 
     let on_submit = Callback::new(move |_| {
         if form_state
@@ -44,7 +51,10 @@ where
         let request = match prepare_login_request(tenant.get(), email.get(), password.get()) {
             Ok(request) => request,
             Err(AuthFormInputError::MissingRequiredFields) => {
-                set_form_state.set(FormState::with_form_error(error_required_msg.get_value()));
+                set_form_state.set(FormState::with_form_error(t_local(
+                    "auth.errorRequired",
+                    "Please fill in all fields",
+                )));
                 return;
             }
         };
@@ -138,15 +148,15 @@ where
                 <div class="flex w-full max-w-md flex-col items-center justify-center space-y-6">
                     <div class="flex flex-col space-y-2 text-center">
                         <h1 class="text-2xl font-semibold tracking-tight">
-                            {t_local("auth.title", "Sign in to admin")}
+                            {move || t_local("auth.title", "Sign in to admin")}
                         </h1>
                         <p class="text-sm text-muted-foreground">
-                            {t_local("auth.subtitle", "Enter your credentials to access the control panel.")}
+                            {move || t_local("auth.subtitle", "Enter your credentials to access the control panel.")}
                         </p>
                     </div>
 
                     <div class="flex w-full items-center justify-center gap-3 text-sm text-muted-foreground">
-                        <span>{t_local("auth.languageLabel", "Language")}</span>
+                        <span>{move || t_local("auth.languageLabel", "Language")}</span>
                         {language_toggle()}
                     </div>
 
@@ -160,41 +170,41 @@ where
                             </div>
                         </Show>
                         <fieldset disabled=move || form_state.get().is_submitting class="space-y-4">
-                            <label for="signin-tenant">{t_local("auth.tenantLabel", "Tenant Slug")}</label>
+                            <label for="signin-tenant">{move || t_local("auth.tenantLabel", "Tenant Slug")}</label>
                             <Input id="signin-tenant" name="tenant" required=true render_value=true
                                 value=tenant
                                 set_value=set_tenant
                                 placeholder="demo"
                             />
-                            <label for="signin-email">{t_local("auth.emailLabel", "Email")}</label>
+                            <label for="signin-email">{move || t_local("auth.emailLabel", "Email")}</label>
                             <Input id="signin-email" name="email" required=true r#type="email"
                                 value=email
                                 set_value=set_email
                                 placeholder="admin@rustok.io"
                             />
-                            <label for="signin-password">{t_local("auth.passwordLabel", "Password")}</label>
+                            <label for="signin-password">{move || t_local("auth.passwordLabel", "Password")}</label>
                             <Input id="signin-password" name="password" required=true r#type="password"
                                 value=password
                                 set_value=set_password
                                 placeholder="********"
                             />
                             <Button r#type="submit" disabled=move || form_state.get().is_submitting class="w-full">
-                                {t_local("auth.submit", "Continue")}
+                                {move || t_local("auth.submit", "Continue")}
                             </Button>
                         </fieldset>
                     </form>
 
                     <p class="px-8 text-center text-sm text-muted-foreground">
                         <a class="hover:text-primary underline underline-offset-4" href="./register">
-                            {t_local("auth.registerLink", "Create account")}
+                            {move || t_local("auth.registerLink", "Create account")}
                         </a>
                         " · "
                         <a class="hover:text-primary underline underline-offset-4" href="./reset">
-                            {t_local("auth.resetLink", "Forgot password?")}
+                            {move || t_local("auth.resetLink", "Forgot password?")}
                         </a>
                         " · "
                         <a class="hover:text-primary underline underline-offset-4" href="./verify-email">
-                            {t_local("auth.verifyEmailLink", "Verify email")}
+                            {move || t_local("auth.verifyEmailLink", "Verify email")}
                         </a>
                     </p>
                 </div>

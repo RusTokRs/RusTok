@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
 use rustok_tenant::{
-    ReplaceTenantLocalePolicyRequest, TenantLocalePolicyEntry, TenantLocalePolicyPort,
+    TenantLocalePolicyEntry, TenantLocalePolicyPort,
     TenantLocalePolicyProjection,
 };
 use rustok_translation::{
@@ -55,17 +55,6 @@ impl TenantLocalePolicyPort for FakeTenantLocalePolicies {
                     "test tenant locale policy is missing",
                 )
             })
-    }
-
-    async fn replace_locale_policy(
-        &self,
-        _context: PortContext,
-        _request: ReplaceTenantLocalePolicyRequest,
-    ) -> Result<TenantLocalePolicyProjection, PortError> {
-        Err(PortError::unavailable(
-            "translation.test_tenant_policy_write_unavailable",
-            "test port is read-only",
-        ))
     }
 }
 

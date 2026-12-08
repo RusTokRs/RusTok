@@ -10,6 +10,19 @@ test('next storefront host renders without browser runtime errors', async ({ pag
   await expect.poll(() => pageErrors).toEqual([]);
 });
 
+test('the French storefront route renders the bundled French catalog', async ({ page }) => {
+  const response = await page.goto('/fr');
+  expect(response?.status()).toBe(200);
+  expect(new URL(page.url()).pathname).toBe('/fr');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  // The smoke environment may omit the tenant's GraphQL backend. Verify the French
+  // catalog in both the storefront home and the localized unavailable-policy state.
+  await expect(page.getByRole('heading', {
+    name: /^(Une vitrine facile à personnaliser|Impossible de vérifier la disponibilité des modules)$/,
+    level: 1,
+  })).toBeVisible();
+});
+
 test('storefront search keeps one request per submit and discards stale results', async ({ page }) => {
   test.skip(
     !process.env.RUSTOK_NEXT_FRONTEND_E2E_URL &&

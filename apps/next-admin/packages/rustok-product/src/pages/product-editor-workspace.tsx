@@ -12,6 +12,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { PageContainer } from '@/widgets/app-shell';
+import { fetchSiteLanguageSelection } from '@/shared/api/site-languages-api';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
@@ -46,10 +47,11 @@ async function loadEditor(
 ) {
   const { locale } = session;
   const isNew = productId === 'new';
-  const [categoriesResult, brandsResult, productResult] = await Promise.allSettled([
+  const [categoriesResult, brandsResult, productResult, languagesResult] = await Promise.allSettled([
     listCatalogCategories(session, locale),
     availability.brand ? listBrands(session, undefined, locale) : null,
-    isNew ? null : fetchProductDetail(session, productId, locale)
+    isNew ? null : fetchProductDetail(session, productId, locale),
+    fetchSiteLanguageSelection(session)
   ]);
   const categories = categoriesResult.status === 'fulfilled' ? categoriesResult.value : [];
   const brands = brandsResult.status === 'fulfilled' ? brandsResult.value?.items : undefined;
@@ -73,6 +75,7 @@ async function loadEditor(
   if (bundles?.status === 'rejected') warnings.push('Product bundles could not be loaded.');
   return {
     categories, brands, product, effectiveForm, attributeValues, relations, bundles, warnings,
+    languageSelection: languagesResult.status === 'fulfilled' ? languagesResult.value : null,
     productReadFailed: productResult.status === 'rejected'
   };
 }
@@ -112,7 +115,10 @@ export function ProductEditorWorkspace({
   const hasVariantRecovery = isProductEditorIntent(variantIntent);
   const writeScope = { tenantId: session.tenantId, actorId: session.actorId };
   const editorKey = JSON.stringify([session.expectedSessionId, productId, editorIntent ?? null, variantIntent ?? null]);
-  const { categories, brands, product, productReadFailed, warnings } = result.data;
+  const { categories, brands, product, productReadFailed, warnings, languageSelection } = result.data;
+  if (!languageSelection && (isNew || product)) {
+    return <p role='alert'>Site languages could not be loaded. Product editing is unavailable.</p>;
+  }
   const {
     saveProductAction,
     changeProductStatusAction,
@@ -153,6 +159,7 @@ export function ProductEditorWorkspace({
           key={editorKey}
           resourceId={productId}
           writeScope={writeScope}
+          languageSelection={languageSelection}
           isNew={true}
           categories={categories}
           brands={availability.brand ? brands : undefined}
@@ -178,6 +185,7 @@ export function ProductEditorWorkspace({
           key={editorKey}
           resourceId={productId}
           writeScope={writeScope}
+          languageSelection={languageSelection}
           recoveryOnly
           variantRecoveryOnly={!hasProductRecovery && hasVariantRecovery}
           categories={[]}
@@ -205,7 +213,10 @@ export function ProductEditorWorkspace({
   const bundles = availability.bundles && result.data.bundles?.status === 'fulfilled'
     ? result.data.bundles.value ?? undefined : undefined;
 
-  const primaryTranslation = product.translations[0] || null;
+  const primaryTranslation =
+    product.translations.find((item) => item.locale === locale) ??
+    product.translations.find((item) => item.locale === languageSelection?.defaultLocale) ??
+    null;
 
   return (
     <PageContainer
@@ -217,6 +228,7 @@ export function ProductEditorWorkspace({
         key={editorKey}
         resourceId={productId}
         writeScope={writeScope}
+        languageSelection={languageSelection}
         isNew={false}
         initialProduct={product}
         categories={categories}

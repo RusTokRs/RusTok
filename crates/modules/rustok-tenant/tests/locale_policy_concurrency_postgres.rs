@@ -116,6 +116,7 @@ async fn postgres_concurrent_locale_policy_requests_replay_one_durable_receipt()
             locales: vec![
                 locale_entry("en", true, true, None),
                 locale_entry("pt_br", false, true, Some("en")),
+                locale_entry("ru", false, true, None),
             ],
         };
 
@@ -191,14 +192,14 @@ async fn postgres_concurrent_locale_policy_requests_replay_one_durable_receipt()
                 .iter()
                 .map(|entry| entry.locale.as_str())
                 .collect::<Vec<_>>(),
-            vec!["en", "pt-BR"]
+            vec!["en", "pt-BR", "ru"]
         );
 
         let locales = tenant_locale::Entity::find()
             .filter(tenant_locale::Column::TenantId.eq(tenant.id))
             .all(&test_db.db_a)
             .await?;
-        assert_eq!(locales.len(), 2);
+        assert_eq!(locales.len(), 3);
         assert!(locales.iter().all(|locale| locale.policy_revision == 2));
 
         let receipt_count = tenant_locale_policy_receipt::Entity::find()
@@ -279,6 +280,130 @@ async fn postgres_concurrent_locale_policy_requests_replay_one_durable_receipt()
     outcome
 }
 
+#[tokio::test]
+async fn postgres_site_language_lifecycle_is_visible_to_a_second_connection() -> TestResult<()> {
+    let Some(test_db) = PostgresTenantTestDb::setup("site_locale_lifecycle").await? else {
+        return Ok(());
+    };
+
+    let outcome = async {
+        let writer = outbox_service(test_db.db_a.clone());
+        let observer = TenantService::new(test_db.db_b.clone());
+        let tenant = writer
+            .create_tenant(CreateTenantInput {
+                name: "Site language lifecycle".into(),
+                slug: format!("site-locale-lifecycle-{}", Uuid::new_v4().simple()),
+                domain: None,
+            })
+            .await?;
+        let read = || locale_port_context(tenant.id, "read-site-languages", "reader");
+        let initial = observer.read_locale_policy(read()).await?;
+        assert_eq!(initial.default_locale.as_str(), "en");
+        assert!(
+            initial
+                .locales
+                .iter()
+                .any(|row| row.locale.as_str() == "ru" && row.is_enabled)
+        );
+
+        let source = |key| locale_port_context(tenant.id, key, "tenant-admin");
+        let save = |previous: &rustok_tenant::TenantLocalePolicyProjection, locales| {
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: previous.revision,
+                locales,
+            }
+        };
+        let mut languages = initial.locales.clone();
+        let mut french = locale_entry("fr", false, true, None);
+        french.name = "French".into();
+        french.native_name = "Français".into();
+        languages.push(french);
+        let installed = writer
+            .replace_locale_policy(source("install-fr"), save(&initial, languages))
+            .await?;
+
+        let mut languages = installed.locales.clone();
+        for entry in &mut languages {
+            entry.is_default = entry.locale.as_str() == "fr";
+            if entry.is_default {
+                entry.native_name = "Français (renamed)".into();
+            }
+        }
+        let renamed = writer
+            .replace_locale_policy(source("rename-default-fr"), save(&installed, languages))
+            .await?;
+        let observed = observer.read_locale_policy(read()).await?;
+        assert_eq!(observed.default_locale.as_str(), "fr");
+        assert_eq!(observed.revision, renamed.revision);
+        assert_eq!(observed.locales[0].native_name, "Français (renamed)");
+
+        let mut languages = renamed.locales.clone();
+        languages
+            .iter_mut()
+            .find(|row| row.is_default)
+            .unwrap()
+            .is_enabled = false;
+        let denied = writer
+            .replace_locale_policy(source("disable-default"), save(&renamed, languages))
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind, PortErrorKind::Validation);
+        assert_eq!(observer.read_locale_policy(read()).await?, observed);
+
+        let mut languages = renamed.locales.clone();
+        for entry in &mut languages {
+            entry.is_default = entry.locale.as_str() == "en";
+            if entry.locale.as_str() == "fr" {
+                entry.is_enabled = false;
+            }
+        }
+        let disabled = writer
+            .replace_locale_policy(source("disable-fr"), save(&renamed, languages))
+            .await?;
+        let mut languages = disabled.locales.clone();
+        let fr = languages
+            .iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap();
+        assert!(!fr.is_enabled);
+        assert_eq!(fr.native_name, "Français (renamed)");
+        fr.is_enabled = true;
+        let restored = writer
+            .replace_locale_policy(source("reenable-fr"), save(&disabled, languages))
+            .await?;
+        let observed = observer.read_locale_policy(read()).await?;
+        assert_eq!(observed.revision, restored.revision);
+        assert_eq!(observed.default_locale.as_str(), "en");
+        assert!(observed.locales.iter().any(|row| {
+            row.locale.as_str() == "fr" && row.is_enabled && row.native_name == "Français (renamed)"
+        }));
+        let events = SysEvents::find().all(&test_db.db_a).await?;
+        let french_events: Vec<_> = events
+            .iter()
+            .filter(|event| event.payload["event"]["data"]["locale"] == "fr")
+            .collect();
+        assert_eq!(
+            french_events
+                .iter()
+                .filter(|row| row.event_type == "locale.enabled")
+                .count(),
+            2
+        );
+        assert_eq!(
+            french_events
+                .iter()
+                .filter(|row| row.event_type == "locale.disabled")
+                .count(),
+            1
+        );
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    }
+    .await;
+
+    test_db.cleanup().await?;
+    outcome
+}
+
 fn locale_port_context(tenant_id: Uuid, key: &str, actor: &str) -> PortContext {
     PortContext::new(
         tenant_id.to_string(),
@@ -287,6 +412,7 @@ fn locale_port_context(tenant_id: Uuid, key: &str, actor: &str) -> PortContext {
         format!("tenant-locale-policy-{actor}-{tenant_id}"),
     )
     .with_idempotency_key(key)
+    .with_claim(rustok_api::Permission::TENANTS_MANAGE.to_string())
     .with_deadline(Duration::from_secs(15))
 }
 

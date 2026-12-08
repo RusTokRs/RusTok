@@ -254,6 +254,43 @@ walkDirectory(
   },
 );
 
+const localePorts = readWorkspaceFile("crates/modules/rustok-tenant/src/ports.rs");
+const sharedLocalePort = localePorts.match(
+  /pub trait TenantLocalePolicyPort[^\{]*\{([^}]*)\}/s,
+)?.[1];
+if (!sharedLocalePort?.includes("read_locale_policy") || sharedLocalePort.includes("replace_locale_policy")) {
+  failures.push("TenantLocalePolicyPort must expose only the read-only locale policy to modules");
+}
+
+const siteLanguageWriter = path.join(
+  "crates", "modules", "rustok-tenant", "admin", "src", "transport", "locale_policy.rs",
+);
+for (const root of ["apps", "crates"]) {
+  walkDirectory(root, ({ absolutePath, relativePath }) => {
+    const parts = relativePath.split(path.sep);
+    if (!absolutePath.endsWith(".rs") || !parts.includes("src") ||
+        parts.includes("tests") || relativePath.endsWith("_tests.rs") ||
+        relativePath === siteLanguageWriter) {
+      return;
+    }
+    const source = fs.readFileSync(absolutePath, "utf8");
+    if (/[.:]\s*replace_locale_policy\s*\(/.test(source)) {
+      failures.push(`${relativePath}: only Tenant admin may replace site languages`);
+    }
+  });
+}
+
+expectNotContains(
+  "apps/next-admin/packages/rustok-product/src/components/products/product-general-card.tsx",
+  "onAddLocale",
+  "a product-local language creation control",
+);
+expectContains(
+  "apps/next-admin/packages/rustok-product/src/pages/product-editor-workspace.tsx",
+  "fetchSiteLanguageSelection(session)",
+  "the shared site language projection",
+);
+
 failures.push(...collectDbMultilingualContractFailures(workspaceRoot));
 
 if (failures.length > 0) {

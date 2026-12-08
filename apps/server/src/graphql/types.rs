@@ -26,10 +26,64 @@ use rustok_build::BuildEvent;
 use rustok_build::build::{BuildStage, BuildStatus};
 
 #[derive(SimpleObject, Clone)]
+#[graphql(complex)]
 pub struct Tenant {
     pub id: Uuid,
     pub name: String,
     pub slug: String,
+}
+
+#[derive(SimpleObject)]
+pub struct EnabledSiteLanguage {
+    pub locale: String,
+    pub name: String,
+    pub native_name: String,
+}
+
+#[derive(SimpleObject)]
+pub struct SiteLanguageSelection {
+    pub default_locale: String,
+    pub enabled_languages: Vec<EnabledSiteLanguage>,
+}
+
+#[ComplexObject]
+impl Tenant {
+    /// Public language options for the resolved site. Only the Tenant admin
+    /// command can change the policy; consumers do not receive disabled rows.
+    async fn site_language_selection(&self, ctx: &Context<'_>) -> Result<SiteLanguageSelection> {
+        use rustok_api::{PortActor, PortContext};
+        use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+        let db = ctx.data::<DatabaseConnection>()?;
+        let context = PortContext::new(
+            self.id.to_string(),
+            PortActor::service("rustok-server.site-language-selection"),
+            rustok_api::PLATFORM_FALLBACK_LOCALE,
+            format!("site-language-selection:{}", self.id),
+        )
+        .with_deadline(std::time::Duration::from_secs(2));
+        let policy = TenantService::new(db.clone())
+            .read_locale_policy(context)
+            .await
+            .map_err(|error| {
+                tracing::warn!(code = %error.code, "Site language selection read failed");
+                <async_graphql::Error as GraphQLError>::internal_error(
+                    "Site language selection is temporarily unavailable",
+                )
+            })?;
+        Ok(SiteLanguageSelection {
+            default_locale: policy.default_locale.into_inner(),
+            enabled_languages: policy
+                .locales
+                .into_iter()
+                .filter(|locale| locale.is_enabled)
+                .map(|locale| EnabledSiteLanguage {
+                    locale: locale.locale.into_inner(),
+                    name: locale.name,
+                    native_name: locale.native_name,
+                })
+                .collect(),
+        })
+    }
 }
 
 #[derive(SimpleObject, Debug, Clone)]

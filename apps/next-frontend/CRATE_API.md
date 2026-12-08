@@ -53,6 +53,14 @@ export function getModulesForSlot(slot: StorefrontSlot, enabledModules?: Iterabl
 - **Customer Account:** `/[locale]/account`, `/[locale]/account/orders`, `/[locale]/orders/[id]` — Order history, details, and tracking.
 - **Search:** `/[locale]/search` — Instant search autocomplete and filter matrix.
 
+### Storefront UI locales
+
+The Next host bundles Fluent catalogs for `en`, `ru`, and `fr`. The catalog list in
+`src/i18n-config.ts` defines supported UI route prefixes, not the tenant’s enabled
+content languages. Adding a bundled catalog does not install a language for a tenant
+or change the tenant’s default. Product data reads still use the server’s site-language
+policy. UI text not yet moved into Fluent may still use its existing fallback.
+
 ### Layout Hierarchy
 1. **`RootLayout` (`src/app/layout.tsx`)**: Global HTML wrapper, theme styles, `FluentProvider` with Project Fluent catalogs, and `EnabledModulesProvider`.
 2. **`LocaleLayout` (`src/app/[locale]/layout.tsx`)**: Enforces active locale via `setRequestLocale(locale)` and wraps children in tenant-scoped `CartProvider`, `CartTrigger`, and `CartDrawer`.

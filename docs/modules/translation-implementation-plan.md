@@ -1730,6 +1730,135 @@ tenant export/delete, remote-provider, and multi-replica evidence.
 Done when tenant business translation and release-time product localization are
 both truthful, separately owned, and never share an implicit fallback store.
 
+## Delivery slice — Add one site language and publish translation files
+
+This is an operator workflow, not a new locale authority. Follow the
+[platform i18n contract](../architecture/i18n.md) and the
+[Tenant owner plan](../../crates/modules/rustok-tenant/docs/implementation-plan.md).
+In Drupal's terms, adding a language to the site, translating the interface,
+and translating content are distinct operations.
+
+1. **Register the language once.** Add a site Languages screen, independent
+   of whether the optional Translation workspace is enabled. Expose one
+   tenant-scoped management contract through the Tenant owner port, with
+   explicit permission, authenticated tenant binding, revision checking and
+   idempotency. Reuse the owner's transactional `LocaleEnabled` and
+   `LocaleDisabled` events and the host's locale-policy projection. Use the
+   same enabled languages in admin and storefront content selectors. Modules
+   declare translatable resources and supply messages; no module can require
+   its own language activation. An enabled language without copy is
+   supported but untranslated, not a failed installation. The initial test
+   configuration enables English (`en`) and Russian (`ru`), with English
+   as the default, with at least one active default storefront channel.
+   The channel consumes the site's locale policy rather than owning a
+   second enabled-language list. The operator can make any enabled
+   language the single site default from this same screen, including Russian or a newly added
+   language. Use the existing revisioned Tenant policy. A default change
+   updates selection, not the language labels or bytes of stored content.
+2. **Fill missing fields from the site default only.** Keep exact values
+   in the requested language wherever they exist. At field granularity,
+   show the exact value in the current site default only when the requested
+   value is missing. In the editor, distinguish inherited values from stored
+   translations. If both values are missing, preserve the owner's missing
+   value behavior; do not select a third language. Do not copy inherited
+   values into translation rows, count them as translated, or export them
+   as exact translations. No separate fallback-language setting is exposed.
+   This target differs from the current shared content selector, which can
+   descend through additional fallback candidates. Reconcile the owning
+   i18n contract, existing fallback configuration and shared consumers
+   before cutover, rather than adding a second selector per module.
+   The Translation workspace can separately choose which enabled languages
+   are required. Preserve existing translations on disable; check eligibility
+   again before starting or applying work intended for a disabled locale.
+   Disabling the current default requires choosing another enabled default
+   in the same policy update. Recompute inherited values after the change,
+   but do not reset existing exact translations or treat the disabled
+   language as an active source.
+3. **Offer manual translation for missing fields.** In both admin clients,
+   use a shared field-level completeness state and an inline **Translate**
+   action. For an enabled target language and an editable, translatable
+   field, show the action only when the exact target value is missing and
+   the current default supplies source text. An inherited display value
+   never hides the action. If source text is missing too, show that it
+   needs to be added instead of offering to translate an empty value. Use
+   the owner's field semantics to distinguish missing from intentionally
+   empty. An exact translation removes the prompt without disabling normal
+   edits. The action opens manual editing with the current default value as
+   a reference and saves only the requested target field through the owner.
+   Do not require a separate switch per module and do not add a site-wide
+   bulk action for this slice. AI suggestions are a separate deliverable;
+   this action does not call an AI provider.
+4. **Ship interface languages with the platform.** Bundle versioned Fluent
+   (`.ftl`) files in the host and module builds. Editors never upload or edit
+   interface catalogs in the Translation workspace. An enabled site content
+   language does not imply a complete interface catalog, and content saves
+   never modify UI assets. Check catalog coverage, variable/selector parity,
+   and rendered copy before advertising an interface language. Keep the
+   development pilot to English, Russian and French. Defer a larger language
+   rollout until the platform is stable; German, Arabic, Chinese and Japanese
+   are outside the pilot. Machine
+   translation and downloadable tenant-content artifacts are not required for
+   this pilot; add interchange for published content only when needed.
+5. **Verify the operator flow across clients.** Use a disposable PostgreSQL
+   tenant and the matching build of each admin and storefront client. Begin
+   with `en` and `ru`, then enable `fr` once from site settings.
+   Verify interface labels independently from content selection, including the
+   sign-in screen, dashboard, navigation, editor actions, and public pages.
+   Check localized copy in all three languages, not merely a successful HTTP
+   response or an enabled-language entry.
+   - Through the owner editors, create and reopen manual translations for a
+     blog post, public forum category and supported editorial fields, product
+     title/description, taxonomy category/subcategory, localized attribute
+     label/options and text value, and page metadata/content. Verify each on
+     its published owner read surface. Do not equate an owner edit with
+     registration in the optional Translation job workspace. Keep arbitrary
+     user-authored forum messages out of the pilot until their editorial
+     policy permits translation. Use the
+     [translation surface registry](translation-surfaces.json) to inventory
+     remaining owners and record explicit exclusions or gaps.
+   - For each editable surface, save one exact French value and leave a
+     neighboring field untranslated. Check that the French field remains
+     exact while the missing field inherits from the current site default
+     only. Switch the default from English to Russian while viewing French.
+     Then set French as the default and test a different requested locale.
+     Missing in both requested and default must not display a third language.
+     The inline **Translate** action must target only the missing field,
+     preserve already translated fields, and disappear after a successful
+     manual save.
+   - Disable and re-enable a non-default language, verify visibility and
+     unchanged translations, and reject disabling the current default.
+     Repeat in a second tenant to check isolation. Record per-surface
+     browser, owner API, and persistence evidence separately. Do not use
+     source/catalog parity alone as proof that end-to-end editing works.
+
+### Pilot evidence
+
+- Baseline on the disposable embedded Leptos stand: `/en` and `/ru` render
+  the correct storefront shell headings. `/fr` and `/de` both render the
+  English heading; a localized URL is not French or German UI coverage.
+  The embedded admin selector offers only EN/RU. Selecting RU persisted the
+  preference but left the login form in English. The embedded-host browser
+  suite now requires the form to react in place and to retain the locale on
+  reload.
+- On that baseline, Chromium rendered an existing French Product title
+  even while the storefront shell stayed English. The embedded Product
+  editor, categories, attributes, Blog, Forum, and Pages screens opened,
+  but that navigation did not prove an edit-and-save workflow.
+- The existing Fluent key and structural parity checks pass for shipped
+  bundles; they do not prove that all three pilot languages are shipped
+  across every client.
+- The blog/forum/catalog/page editor round trips are a separate release gate.
+  The Translation registry records blocked Blog post and forum UGC
+  providers, so a taxonomy translation or a direct Product API write is not
+  proof of an end-to-end job or editor flow for those content kinds.
+
+- Candidate pilot changes: the Leptos storefront shell includes a bundled
+  French catalog. The Product public read paths select only the requested
+  locale or site default for title/handle. Detail descriptions and SEO copy
+  inherit independently when absent; intentionally empty values survive.
+  This does not certify locale-aware search, Taxonomy or attribute fallback,
+  admin editing, or the end-to-end publish path.
+
 ## Verification matrix
 
 | Area | Required evidence |

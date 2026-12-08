@@ -87,18 +87,12 @@ pub struct ReplaceTenantLocalePolicyRequest {
     pub locales: Vec<TenantLocalePolicyEntry>,
 }
 
-/// Tenant-owned locale-policy boundary.
+/// Read-only locale policy shared with other modules.
 #[async_trait]
 pub trait TenantLocalePolicyPort: Send + Sync {
     async fn read_locale_policy(
         &self,
         context: PortContext,
-    ) -> Result<TenantLocalePolicyProjection, PortError>;
-
-    async fn replace_locale_policy(
-        &self,
-        context: PortContext,
-        request: ReplaceTenantLocalePolicyRequest,
     ) -> Result<TenantLocalePolicyProjection, PortError>;
 }
 
@@ -173,13 +167,26 @@ impl TenantLocalePolicyPort for crate::TenantService {
             .await
             .map_err(map_tenant_error)
     }
+}
 
-    async fn replace_locale_policy(
+impl crate::TenantService {
+    /// Owner command for the Tenant administration boundary. Module consumers
+    /// receive the read-only locale-policy port, never a writer.
+    pub async fn replace_locale_policy(
         &self,
         context: PortContext,
         request: ReplaceTenantLocalePolicyRequest,
     ) -> Result<TenantLocalePolicyProjection, PortError> {
         context.require_policy(PortCallPolicy::write())?;
+        let required = rustok_api::Permission::TENANTS_MANAGE.to_string();
+        if context.actor.kind != rustok_api::PortActorKind::User
+            || !context.claims.contains(&required)
+        {
+            return Err(PortError::forbidden(
+                "tenant.locale_policy_manage_required",
+                "Site language management requires tenant management permission",
+            ));
+        }
         let tenant_id = parse_context_tenant_id(&context)?;
         let idempotency_key = context
             .idempotency_key

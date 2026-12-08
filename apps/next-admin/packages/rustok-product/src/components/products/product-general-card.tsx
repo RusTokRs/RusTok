@@ -31,33 +31,17 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/shadcn/tabs';
-import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/shadcn/popover';
-import { Sparkles, X, Plus } from 'lucide-react';
-import { toast } from 'sonner';
+import { Sparkles, X } from 'lucide-react';
+import type { EnabledSiteLanguage } from '@/shared/api/site-languages-api';
 import type { ProductTranslation, ProductBrandItem } from '../../api/types';
 import type { BrandSummary } from '@rustok/brand-admin/api';
 import { SearchableSelect } from '../shared/searchable-select';
-
-/** Friendly labels for the well-known locale tabs; unknown tags fall back to upper case. */
-const LOCALE_LABELS: Record<string, string> = {
-  en: 'English (EN)',
-  ru: 'Русский (RU)',
-  fr: 'Français (FR)',
-  de: 'Deutsch (DE)',
-  es: 'Español (ES)',
-  it: 'Italiano (IT)',
-  pt: 'Português (PT)',
-  'pt-BR': 'Português (BR)',
-  uk: 'Українська (UK)',
-  pl: 'Polski (PL)'
-};
 
 interface ProductGeneralCardProps {
   translations: Record<string, ProductTranslation>;
   activeLocale: string;
   onActiveLocaleChange: (locale: string) => void;
-  /** Adds an empty translation entry for a new locale and activates it. */
-  onAddLocale?: (locale: string) => void;
+  enabledLanguages: readonly EnabledSiteLanguage[];
   onTranslationChange: (
     locale: string,
     field: keyof ProductTranslation,
@@ -87,7 +71,7 @@ export function ProductGeneralCard({
   translations,
   activeLocale,
   onActiveLocaleChange,
-  onAddLocale,
+  enabledLanguages,
   onTranslationChange,
   vendor,
   onVendorChange,
@@ -106,34 +90,6 @@ export function ProductGeneralCard({
   disabled = false
 }: ProductGeneralCardProps) {
   const [tagInput, setTagInput] = React.useState('');
-
-  const [addLocaleOpen, setAddLocaleOpen] = React.useState(false);
-  const [newLocale, setNewLocale] = React.useState('');
-
-  // Locale tabs follow the translations map instead of a fixed en/ru pair;
-  // the backend accepts arbitrary canonical locale tags.
-  const localeKeys = React.useMemo(() => {
-    const priority = (locale: string) =>
-      locale === 'en' ? 0 : locale === 'ru' ? 1 : 2;
-    return Object.keys(translations).sort(
-      (a, b) => priority(a) - priority(b) || a.localeCompare(b)
-    );
-  }, [translations]);
-
-  const handleAddLocale = () => {
-    const tag = newLocale.trim().toLowerCase();
-    if (!/^[a-z]{2}(-[a-z0-9]{2,8})?$/i.test(tag)) {
-      toast.error('Locale must look like a BCP-47 tag, e.g. fr or pt-BR.');
-      return;
-    }
-    if (translations[tag]) {
-      toast.error('That locale already has a tab.');
-      return;
-    }
-    onAddLocale?.(tag);
-    setNewLocale('');
-    setAddLocaleOpen(false);
-  };
 
   const brandById = React.useMemo(() => {
     const map = new Map<string, BrandSummary>();
@@ -232,62 +188,17 @@ export function ProductGeneralCard({
               className='w-auto'
             >
               <TabsList className='bg-muted/60 h-8 rounded-lg p-0.5'>
-                {localeKeys.map((locale) => (
+                {enabledLanguages.map(({ locale, nativeName }) => (
                   <TabsTrigger
                     key={locale}
                     value={locale}
                     className='rounded-md px-2.5 py-1 text-xs'
                   >
-                    {LOCALE_LABELS[locale] ?? locale.toUpperCase()}
+                    {nativeName}
                   </TabsTrigger>
                 ))}
               </TabsList>
             </Tabs>
-            {onAddLocale && (
-              <Popover open={addLocaleOpen} onOpenChange={setAddLocaleOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='icon'
-                    aria-label='Add locale'
-                    className='h-8 w-8 rounded-lg'
-                  >
-                    <Plus className='h-3.5 w-3.5' />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className='w-56 p-3' align='end'>
-                  <div className='space-y-2'>
-                    <Label htmlFor='new-locale-tag'>New locale tag</Label>
-                    <Input
-                      id='new-locale-tag'
-                      value={newLocale}
-                      onChange={(e) => setNewLocale(e.target.value)}
-                      placeholder='fr, de, pt-BR…'
-                      className='h-8 text-xs'
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddLocale();
-                        }
-                      }}
-                    />
-                    <Button
-                      type='button'
-                      size='sm'
-                      className='w-full rounded-lg text-xs'
-                      onClick={handleAddLocale}
-                    >
-                      Add locale
-                    </Button>
-                    <p className='text-muted-foreground text-[10px]'>
-                      Only translations with a title are saved; an empty locale
-                      tab is dropped on save.
-                    </p>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            )}
           </div>
         </div>
       </CardHeader>

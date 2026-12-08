@@ -349,6 +349,20 @@ impl From<StorefrontCatalogFacet> for GqlAdminCatalogFacet {
     }
 }
 
+pub(super) fn storefront_catalog_locale(
+    ctx: &Context<'_>,
+    requested: Option<&str>,
+    tenant: &TenantContext,
+) -> String {
+    rustok_api::SiteLocaleAdmission::resolve(
+        ctx.data_opt::<rustok_api::SiteLocaleAdmission>(),
+        requested,
+        ctx.data_opt::<RequestContext>()
+            .map(|context| context.locale.as_str()),
+        &tenant.default_locale,
+    )
+}
+
 #[derive(Default)]
 pub struct ProductCatalogQuery;
 
@@ -365,11 +379,7 @@ impl ProductCatalogQuery {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data_opt::<RequestContext>();
-        let requested_locale = locale
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .or_else(|| request_context.map(|context| context.locale.clone()))
-            .unwrap_or_else(|| tenant.default_locale.clone());
+        let requested_locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let public_channel_slug = request_context
             .and_then(|context| context.channel_slug.as_deref())
             .map(str::trim)
@@ -517,11 +527,7 @@ impl ProductCatalogQuery {
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data_opt::<RequestContext>();
-        let requested_locale = locale
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .or_else(|| request_context.map(|context| context.locale.clone()))
-            .unwrap_or_else(|| tenant.default_locale.clone());
+        let requested_locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let public_channel_slug = request_context
             .and_then(|context| context.channel_slug.as_deref())
             .map(str::trim)

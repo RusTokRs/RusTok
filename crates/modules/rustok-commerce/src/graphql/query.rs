@@ -3,6 +3,7 @@ use self::{
 };
 use async_graphql::{Context, FieldError, Json, Object, Result};
 use super::query_error_boundary::BoundaryError;
+use crate::graphql::product_catalog::storefront_catalog_locale;
 use rustok_api::Permission;
 use rustok_api::locale_tags_match;
 use rustok_api::{
@@ -377,7 +378,7 @@ impl CommerceQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale =
-            resolve_commerce_graphql_locale(ctx, locale.as_deref(), &tenant.default_locale);
+            storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let request_context = ctx.data_opt::<RequestContext>();
         let explicit_scope = channel_id.is_some() || channel_slug.is_some();
         let selected_id = if explicit_scope {
@@ -451,13 +452,8 @@ impl CommerceQuery {
         }
         let tenant_id = tenant.id;
         let request_context = ctx.data_opt::<RequestContext>();
-        let requested_locale = locale
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| request_context.map(|item| item.locale.clone()))
-            .unwrap_or_else(|| tenant.default_locale.clone());
+        let requested_locale =
+            storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let explicit_channel = channel_id.is_some() || channel_slug.is_some();
         let selected_channel_id = if explicit_channel {
             channel_id
@@ -1807,6 +1803,7 @@ impl CommerceQuery {
         tenant_id: Uuid,
         id: Uuid,
         locale: Option<String>,
+        include_all_translations: Option<bool>,
     ) -> Result<Option<GqlProduct>> {
         require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
         let tenant_id = product_query_tenant(ctx, tenant_id)?;
@@ -1865,9 +1862,12 @@ impl CommerceQuery {
             }
         };
 
-        Ok(Some(
-            localized_product_response(product, &locale, tenant.default_locale.as_str()).into(),
-        ))
+        let product = if include_all_translations.unwrap_or(false) {
+            product
+        } else {
+            localized_product_response(product, &locale, tenant.default_locale.as_str())
+        };
+        Ok(Some(product.into()))
     }
 
     async fn products(
@@ -2333,6 +2333,7 @@ impl CommerceQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
+        let locale = storefront_catalog_locale(ctx, Some(&locale), tenant);
         let port_context = product_schema_read_port_context(
             ctx,
             tenant.id,
@@ -2406,7 +2407,7 @@ impl CommerceQuery {
         }
         let tenant_id = tenant.id;
         let locale =
-            resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
+            storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let public_channel_slug = request_public_channel_slug(ctx);
         let subject = match (id, handle.as_deref().map(str::trim)) {
             (Some(product_id), _) => {
@@ -2482,7 +2483,7 @@ impl CommerceQuery {
         }
         let tenant_id = tenant.id;
         let locale =
-            resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
+            storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let filter = filter.unwrap_or(StorefrontProductsFilter {
             vendor: None,
             product_type: None,

@@ -75,11 +75,7 @@ async fn storefront_catalog_facets_native(
         let scope =
             super::native_server_adapter::product_buyer_scope(PRODUCT_STOREFRONT_FACETS_OPERATION)
                 .await?;
-        let requested_locale = crate::core::resolve_requested_locale(
-            locale,
-            Some(&scope.request.locale),
-            &scope.tenant.default_locale,
-        );
+        let requested_locale = scope.locale(locale.as_deref());
         let public_channel_slug = scope.request.channel_slug.clone();
         let list_query = StorefrontProductListQuery::try_from_transport_with_attribute_filters(
             search,
