@@ -33,6 +33,7 @@ struct ProgressProvider {
     facts: Arc<Mutex<TranslationTargetProgressFacts>>,
     aggregate_capability: bool,
     provider_error: bool,
+    alternate_target_cursor: Option<Arc<Mutex<Option<OpaqueCursor>>>>,
 }
 
 struct TestTenantLocalePolicies;
@@ -118,7 +119,7 @@ impl TranslationTargetProvider for ProgressProvider {
     async fn read_progress(
         &self,
         _context: PortContext,
-        _request: TranslationTargetProgressRequest,
+        request: TranslationTargetProgressRequest,
     ) -> Result<TranslationTargetProgressFacts, PortError> {
         if self.provider_error {
             return Err(PortError::unavailable(
@@ -126,7 +127,16 @@ impl TranslationTargetProvider for ProgressProvider {
                 "provider progress is unavailable",
             ));
         }
-        Ok(self.facts.lock().unwrap().clone())
+        let mut facts = self.facts.lock().unwrap().clone();
+        if request.target_locale.as_str() == "fr"
+            && let Some(cursor) = self
+                .alternate_target_cursor
+                .as_ref()
+                .and_then(|cursor| cursor.lock().unwrap().clone())
+        {
+            facts.owner_change_cursor = Some(cursor);
+        }
+        Ok(facts)
     }
 }
 
@@ -192,6 +202,7 @@ async fn provider_progress_reports_unknown_current_and_behind_without_comparing_
             facts: facts.clone(),
             aggregate_capability: true,
             provider_error: false,
+            alternate_target_cursor: None,
         })
         .unwrap();
     let service = TranslationProgressService::new(
@@ -343,12 +354,14 @@ async fn required_policy_drives_cross_locale_provider_denominators_and_freshness
         .unwrap();
 
     let facts = Arc::new(Mutex::new(valid_facts("owner-1")));
+    let alternate_target_cursor = Arc::new(Mutex::new(None));
     let mut registry = TranslationTargetRegistry::default();
     registry
         .register(ProgressProvider {
             facts: facts.clone(),
             aggregate_capability: true,
             provider_error: false,
+            alternate_target_cursor: Some(Arc::clone(&alternate_target_cursor)),
         })
         .unwrap();
     provider_checkpoint::ActiveModel {
@@ -392,6 +405,25 @@ async fn required_policy_drives_cross_locale_provider_denominators_and_freshness
     assert_eq!(current.complete_resource_locale_pairs, 4);
     assert_eq!(current.targets.len(), 2);
     assert_eq!(current.freshness, ProviderProjectionFreshness::Current);
+    assert!(
+        current
+            .targets
+            .iter()
+            .all(|target| target.checkpoint_revision == Some(4))
+    );
+
+    *alternate_target_cursor.lock().unwrap() = Some(OpaqueCursor::new("owner-2").unwrap());
+    let mixed = service
+        .read_required_provider_progress(
+            context(tenant_id),
+            OwnerSlug::new("media").unwrap(),
+            ResourceKind::new("asset").unwrap(),
+            TenantLocale::new("en").unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(mixed, TranslationError::ProviderProgressChanged));
+    *alternate_target_cursor.lock().unwrap() = None;
 
     *facts.lock().unwrap() = valid_facts("owner-2");
     let behind = service
@@ -424,6 +456,7 @@ async fn provider_progress_rejects_invalid_facts_and_missing_capability() {
             facts: invalid_facts,
             aggregate_capability: true,
             provider_error: false,
+            alternate_target_cursor: None,
         })
         .unwrap();
     let service = TranslationProgressService::new(
@@ -452,6 +485,7 @@ async fn provider_progress_rejects_invalid_facts_and_missing_capability() {
             facts: Arc::new(Mutex::new(valid_facts("owner-1"))),
             aggregate_capability: false,
             provider_error: false,
+            alternate_target_cursor: None,
         })
         .unwrap();
     let service = TranslationProgressService::new(
@@ -484,6 +518,7 @@ async fn provider_progress_propagates_provider_failure_and_rejects_corrupt_check
             facts: Arc::new(Mutex::new(valid_facts("owner-1"))),
             aggregate_capability: true,
             provider_error: true,
+            alternate_target_cursor: None,
         })
         .unwrap();
     let service = TranslationProgressService::new(
@@ -528,6 +563,7 @@ async fn provider_progress_propagates_provider_failure_and_rejects_corrupt_check
             facts: Arc::new(Mutex::new(valid_facts("owner-1"))),
             aggregate_capability: true,
             provider_error: false,
+            alternate_target_cursor: None,
         })
         .unwrap();
     let service = TranslationProgressService::new(

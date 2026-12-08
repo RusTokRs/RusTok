@@ -198,7 +198,9 @@ The implemented persistence foundation owns:
   cursors are never treated as numeric distances;
 - required-target progress that reads the Translation policy, omits the current
   source locale, sums every required source/target provider fact with checked
-  arithmetic, and reports the worst target freshness;
+  arithmetic, and reports the worst target freshness. It uses one inventory
+  checkpoint for all targets and returns a retryable error instead of totals
+  when owner cursors disagree between locales;
 - typed content-free workflow events for job, assignment, proposal, apply, and
   recovery transitions, including job completion and explicit item retry,
   published through the selected Events writer in the same transaction as

@@ -22,6 +22,8 @@ pub enum TranslationError {
     AggregateProgressUnavailable,
     #[error("translation provider returned invalid aggregate progress: {0}")]
     InvalidProviderProgress(String),
+    #[error("translation provider changed while collecting required-target progress")]
+    ProviderProgressChanged,
     #[error("translation provider checkpoint is invalid: {0}")]
     InvalidProviderCheckpoint(String),
     #[error("translation full-rescan change drain did not converge")]

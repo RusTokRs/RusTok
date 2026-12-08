@@ -365,6 +365,37 @@ impl TranslationProgressService {
         target_locale: TenantLocale,
     ) -> TranslationResult<ProviderProgressRecord> {
         let tenant_id = authorize_translation(&context, PortCallPolicy::read(), Action::Read)?;
+        let facts = self
+            .read_provider_facts(
+                context,
+                &owner_slug,
+                &resource_kind,
+                &source_locale,
+                &target_locale,
+            )
+            .await?;
+        let checkpoint = self
+            .read_provider_checkpoint(tenant_id, &owner_slug, &resource_kind)
+            .await?;
+        Ok(provider_progress_record(
+            owner_slug,
+            resource_kind,
+            source_locale,
+            target_locale,
+            facts,
+            checkpoint.as_ref(),
+        ))
+    }
+
+    async fn read_provider_facts(
+        &self,
+        context: PortContext,
+        owner_slug: &OwnerSlug,
+        resource_kind: &ResourceKind,
+        source_locale: &TenantLocale,
+        target_locale: &TenantLocale,
+    ) -> TranslationResult<TranslationTargetProgressFacts> {
+        context.require_policy(PortCallPolicy::read())?;
         let request = TranslationTargetProgressRequest {
             source_locale: source_locale.clone(),
             target_locale: target_locale.clone(),
@@ -374,7 +405,7 @@ impl TranslationProgressService {
             .map_err(|error| TranslationError::InvalidRequest(error.to_string()))?;
         let provider = self
             .providers
-            .get(&owner_slug, &resource_kind)
+            .get(owner_slug, resource_kind)
             .ok_or_else(|| TranslationError::ProviderNotFound {
                 owner_slug: owner_slug.as_str().to_string(),
                 resource_kind: resource_kind.as_str().to_string(),
@@ -391,42 +422,37 @@ impl TranslationProgressService {
         facts
             .validate()
             .map_err(|error| TranslationError::InvalidProviderProgress(error.to_string()))?;
-        let checkpoint = provider_checkpoint::Entity::find()
+        Ok(facts)
+    }
+
+    async fn read_provider_checkpoint(
+        &self,
+        tenant_id: Uuid,
+        owner_slug: &OwnerSlug,
+        resource_kind: &ResourceKind,
+    ) -> TranslationResult<Option<ProviderCheckpointSnapshot>> {
+        provider_checkpoint::Entity::find()
             .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
             .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
             .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()))
             .one(&self.database)
-            .await?;
-        let projected_cursor = checkpoint
-            .as_ref()
-            .and_then(|checkpoint| checkpoint.cursor.as_deref())
-            .map(OpaqueCursor::new)
+            .await?
+            .map(|checkpoint| {
+                let cursor = checkpoint
+                    .cursor
+                    .as_deref()
+                    .map(OpaqueCursor::new)
+                    .transpose()
+                    .map_err(|error| {
+                        TranslationError::InvalidProviderCheckpoint(error.to_string())
+                    })?;
+                Ok(ProviderCheckpointSnapshot {
+                    cursor,
+                    revision: checkpoint.revision,
+                    updated_at: checkpoint.updated_at,
+                })
+            })
             .transpose()
-            .map_err(|error| TranslationError::InvalidProviderCheckpoint(error.to_string()))?;
-        let freshness = match checkpoint.as_ref() {
-            None => ProviderProjectionFreshness::Unknown,
-            Some(_) if projected_cursor == facts.owner_change_cursor => {
-                ProviderProjectionFreshness::Current
-            }
-            Some(_) => ProviderProjectionFreshness::Behind,
-        };
-
-        let progress = ProviderProgressRecord {
-            owner_slug,
-            resource_kind,
-            source_locale,
-            target_locale,
-            facts,
-            projected_cursor,
-            checkpoint_revision: checkpoint.as_ref().map(|checkpoint| checkpoint.revision),
-            checkpoint_updated_at: checkpoint.map(|checkpoint| checkpoint.updated_at),
-            freshness,
-        };
-        observability::record_provider_projection(
-            progress.freshness,
-            progress.checkpoint_updated_at,
-        );
-        Ok(progress)
     }
 
     pub async fn read_required_provider_progress(
@@ -453,7 +479,38 @@ impl TranslationProgressService {
             .into_iter()
             .filter(|locale| locale != &source_locale)
             .collect::<Vec<_>>();
-        let mut targets = Vec::with_capacity(required_target_locales.len());
+        let mut facts_by_target: Vec<(TenantLocale, TranslationTargetProgressFacts)> =
+            Vec::with_capacity(required_target_locales.len());
+        for target_locale in &required_target_locales {
+            let facts = observability::observe_provider_operation(
+                ProviderOperation::AggregateProgress,
+                self.read_provider_facts(
+                    context.clone(),
+                    &owner_slug,
+                    &resource_kind,
+                    &source_locale,
+                    target_locale,
+                ),
+            )
+            .await?;
+            if facts_by_target
+                .first()
+                .is_some_and(|(_, first)| first.owner_change_cursor != facts.owner_change_cursor)
+            {
+                return Err(TranslationError::ProviderProgressChanged);
+            }
+            facts_by_target.push((target_locale.clone(), facts));
+        }
+        // Every locale compares to one inventory checkpoint, even if a sync
+        // advances it while the owner calls are in flight.
+        let checkpoint = if facts_by_target.is_empty() {
+            None
+        } else {
+            self.read_provider_checkpoint(policy.tenant_id, &owner_slug, &resource_kind)
+                .await?
+        };
+
+        let mut targets = Vec::with_capacity(facts_by_target.len());
         let mut required_units = 0_u64;
         let mut exact_required_units = 0_u64;
         let mut optional_units = 0_u64;
@@ -461,16 +518,15 @@ impl TranslationProgressService {
         let mut resource_locale_pairs = 0_u64;
         let mut complete_resource_locale_pairs = 0_u64;
 
-        for target_locale in &required_target_locales {
-            let progress = self
-                .read_provider_progress(
-                    context.clone(),
-                    owner_slug.clone(),
-                    resource_kind.clone(),
-                    source_locale.clone(),
-                    target_locale.clone(),
-                )
-                .await?;
+        for (target_locale, facts) in facts_by_target {
+            let progress = provider_progress_record(
+                owner_slug.clone(),
+                resource_kind.clone(),
+                source_locale.clone(),
+                target_locale,
+                facts,
+                checkpoint.as_ref(),
+            );
             required_units = checked_progress_add(required_units, progress.facts.required_units)?;
             exact_required_units =
                 checked_progress_add(exact_required_units, progress.facts.exact_required_units)?;
@@ -504,6 +560,42 @@ impl TranslationProgressService {
             targets,
         })
     }
+}
+
+struct ProviderCheckpointSnapshot {
+    cursor: Option<OpaqueCursor>,
+    revision: i64,
+    updated_at: DateTime<FixedOffset>,
+}
+
+fn provider_progress_record(
+    owner_slug: OwnerSlug,
+    resource_kind: ResourceKind,
+    source_locale: TenantLocale,
+    target_locale: TenantLocale,
+    facts: TranslationTargetProgressFacts,
+    checkpoint: Option<&ProviderCheckpointSnapshot>,
+) -> ProviderProgressRecord {
+    let freshness = match checkpoint {
+        None => ProviderProjectionFreshness::Unknown,
+        Some(checkpoint) if checkpoint.cursor == facts.owner_change_cursor => {
+            ProviderProjectionFreshness::Current
+        }
+        Some(_) => ProviderProjectionFreshness::Behind,
+    };
+    let progress = ProviderProgressRecord {
+        owner_slug,
+        resource_kind,
+        source_locale,
+        target_locale,
+        facts,
+        projected_cursor: checkpoint.and_then(|checkpoint| checkpoint.cursor.clone()),
+        checkpoint_revision: checkpoint.map(|checkpoint| checkpoint.revision),
+        checkpoint_updated_at: checkpoint.map(|checkpoint| checkpoint.updated_at),
+        freshness,
+    };
+    observability::record_provider_projection(progress.freshness, progress.checkpoint_updated_at);
+    progress
 }
 
 fn checked_progress_add(left: u64, right: u64) -> TranslationResult<u64> {

@@ -113,6 +113,7 @@ pub fn map_translation_public_error(
         | TranslationError::InterchangeArtifactInProgress
         | TranslationError::ApplyInProgress
         | TranslationError::CheckpointConflict
+        | TranslationError::ProviderProgressChanged
         | TranslationError::MachineRecoveryResultUnavailable
         | TranslationError::Database(_) => (
             TranslationPublicErrorKind::Internal,
@@ -181,7 +182,11 @@ mod tests {
 
     #[test]
     fn concurrent_apply_and_checkpoint_conflicts_are_retryable() {
-        for error in [TranslationError::ApplyInProgress, TranslationError::CheckpointConflict] {
+        for error in [
+            TranslationError::ApplyInProgress,
+            TranslationError::CheckpointConflict,
+            TranslationError::ProviderProgressChanged,
+        ] {
             let public = map_translation_public_error(&error, "test", "translation_test");
             assert_eq!(public.kind, TranslationPublicErrorKind::Internal);
             assert_eq!(public.code, "TRANSLATION_TEMPORARILY_UNAVAILABLE");

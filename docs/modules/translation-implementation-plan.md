@@ -115,7 +115,9 @@ This is the active cross-cutting implementation plan. As of 2026-09-13:
   absent because owner cursors are opaque. Translation owns a revisioned
   required-target-locale subset validated through the Tenant locale-policy
   port, and required-target progress aggregates checked exact-locale totals
-  with worst-target freshness. A stale policy remains readable with CAS and
+  with worst-target freshness. All targets compare against one inventory
+  checkpoint; different owner cursors across the locale reads cause a retry
+  instead of mixing totals. A stale policy remains readable with CAS and
   disabled-locale evidence, while progress fails closed until revalidation.
   The module publishes manifest-composed GraphQL queries and mutations for
   target discovery, policy, job/provider progress, inventory
