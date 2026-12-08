@@ -1,6 +1,10 @@
 # M7 Product Storefront Index parity gate
 
-Status: `local_evidence_passed_serving_admission_pending`.
+Status: `local_evidence_passed_serving_admission_pending` for materialized Index serving.
+
+The bounded **Direct** list passed on an isolated instance of the selected
+PostgreSQL 16 / C.UTF-8 / standalone gRPC profile. That result does not admit a
+materialized Index route or authorize production rollout.
 
 ## Current boundary
 
@@ -76,6 +80,122 @@ stopped, both returned unavailable rather than an empty or locally served list.
 The counting Product fixture also passed again. Both tests use loopback and an
 isolated host; they are not browser rendering, a separate-process deployment,
 or production qualification.
+
+### Embedded binding, trace and failure regressions
+
+The mounted HTTP fixture in `product_remote_storefront_http.rs` passed both
+embedded and loopback gRPC Product bindings. Each exercised the real Leptos
+server function and Commerce GraphQL endpoint, checking one Product call per
+request, list and page parity, validated trace forwarding, remaining deadlines,
+and empty, denied, unavailable and timed-out results. The cases passed in 16.46
+seconds after building `rustok-server` with one job and disabling incremental
+compilation for that package. This is not a mounted browser/deployment check
+and does not establish server-side SQL cancellation for all direct reads.
+
+```bash
+cargo --config 'profile.test.package.rustok-server.incremental=false' \
+  --config 'profile.test.package.rustok-server.codegen-units=256' \
+  test --locked -j 1 -p rustok-server --no-default-features \
+  --features mod-commerce,embed-storefront --test product_remote_storefront_http \
+  mounted_native_and_graphql_catalog_use_ -- --test-threads=1
+```
+
+### Standalone Product and Taxonomy — Direct HTTP evidence
+
+The PostgreSQL 16.16 fixture `postgres_imports_versioned_flex_schemas_across_databases`
+passed with Product and Taxonomy in separate processes and separate disposable
+databases. Its mounted Commerce host used the `mod-commerce,embed-storefront`
+profile and the authenticated gRPC Product provider. Both Direct HTTP entry points
+returned the same filtered page, exact total and localized Product tags. After
+stopping Taxonomy, both rejected the tagged page; an unrelated search still
+returned an empty page without requiring Taxonomy. The same run retained the
+legacy HTTP/GraphQL checks, and completed both provider-available and
+provider-unavailable branches. See the [host setup](../../../../apps/server/README.md#mounted-product-storefront-evidence)
+and [standalone fixture command](../../rustok-taxonomy/docs/README.md#verification).
+
+### Repeatable CI reference profile
+
+Run the manual [M7 Direct PostgreSQL evidence workflow](../../../../.github/workflows/m7-direct-postgres.yml)
+from the candidate revision. It provisions its own pinned PostgreSQL 16 image,
+requires the libc `C.UTF-8`/UTF-8 database profile, and records the exact source SHA,
+toolchain and PostgreSQL settings with its test logs. It builds the mounted
+`mod-commerce,embed-storefront` host test and runs two packets:
+
+1. Both mounted HTTP entry points with embedded and loopback gRPC Product, checking
+   one selected owner call, preserved deadlines, and no retry on owner failures.
+2. Standalone Product and Taxonomy on separate databases, checking list parity,
+   PostgreSQL cancellation under a real lock, recovery, and a Taxonomy outage.
+
+The [runner](../../../../scripts/ci/run-m7-direct-postgres.sh) requires an explicit
+loopback disposable database and fails if a required case or success marker is
+missing. It also writes `bounded-first-page.json` with metadata and one loopback
+HTTP duration per caller for the unfiltered first page. The in-fixture
+[baseline probe](../../../../scripts/ci/probe-m7-direct-baseline.py) calls the
+real HTTP routes; it is not a browser run.
+
+### Selected Direct profile — isolated run passed
+
+On 2026-12-08, the prebuilt-executable mode reproduced all three fixture cases
+on Debian PostgreSQL 16.14 (`16.14-1.pgdg12+1`), UTF-8, libc, with both collation
+and character classification set to `C.UTF-8`. PostgreSQL ran in an isolated
+filesystem from the exact digest named in the workflow; the Linux amd64
+manifest was `sha256:eac82980276bf5dd7ac9bb330e99950da0ef178002ff08279a4a708a5e373b7a`.
+The app fixtures ran on loopback with standalone Product and Taxonomy processes
+and separate disposable databases.
+
+The unfiltered published first page used channel `web`, requested locale
+`de` with Product fallback `en`, and the default published order. Leptos and
+GraphQL returned the same two identities in the same order, matching titles,
+handles, tags and exact pagination. The measured fixture requests were about
+51 ms for Leptos and 69 ms for GraphQL. These are single loopback samples, not a
+production latency percentile or load result.
+
+The mounted one-owner checks, real Product statement cancellation and recovery,
+and the Taxonomy outage branches passed. Eleven retained Index PostgreSQL cases
+also passed on a separate disposable instance of the same PostgreSQL build,
+including reference parity, nested admission, and reconciliation/lease hardening.
+This qualifies the bounded Direct contract on the selected isolated profile.
+The GitHub-hosted workflow has not run on this change set; production SLOs,
+rollout authorization, and materialized Index admission remain separate.
+
+### Product owner SQL cancellation
+
+The typed filtered-list port now enforces the request budget inside Product's
+PostgreSQL read transaction. It refreshes the transaction-local statement
+timeout from the remaining budget before each Product SQL phase and leaves time
+to roll back and return a typed, retryable timeout. It does not lengthen a
+stricter timeout already set on the connection. Count, page and card fields
+still share one snapshot; Product resolves tag names after commit using the
+remaining budget and the originating trace context. No legacy list entry point
+or route selection changes.
+
+The existing separate-process PostgreSQL fixture holds a lock on `products`
+and observes the list count waiting in PostgreSQL. It requires the embedded
+owner and the actual gRPC Product provider to return
+`product.storefront_list_sql_deadline`, verifies that the wait ended while the
+lock is still held, and checks that the same provider recovers after release.
+Both lock probes passed on disposable PostgreSQL 16.16. PostgreSQL logged a
+statement timeout for each count, and the same run retained the mounted Leptos
+and GraphQL parity checks with Taxonomy running and stopped. Reproduce with
+the [standalone fixture command](../../rustok-taxonomy/docs/README.md#verification).
+
+This is a Product SQL cancellation probe, not a deployment SLO or proof of
+cancellation for all remote collaborators.
+
+### Browser catalog evidence
+
+The same separate-process fixture passed the Playwright Chromium catalog probe
+with `RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE` enabled. Leptos and Next displayed the
+matching Product and its link, then submitted a different search and showed the
+empty result after the URL updated. The run used Chromium 158.0.8127.0 via
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE` against disposable PostgreSQL 16.16. Both HTTP
+outage checks also passed after Taxonomy stopped; the browser probe ran only
+with Taxonomy available.
+
+This is local catalog-list evidence, not Product-detail or target-deployment
+evidence. The browser prefetched a Product detail whose variant-axis table is
+absent from the minimal fixture. No detail render, deployment-specific latency
+or admission to production serving is claimed.
 
 ## Request-shape policy — source complete
 

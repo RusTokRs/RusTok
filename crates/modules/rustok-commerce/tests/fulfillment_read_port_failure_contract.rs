@@ -874,8 +874,7 @@ impl rustok_product::ProductStorefrontCatalogListPort for StorefrontListProbe {
         context: PortContext,
         request: rustok_product::FilteredPublishedProductsRequest,
     ) -> Result<rustok_product::StorefrontProductList, PortError> {
-        let mut calls = self.0.lock().unwrap();
-        let unavailable = !calls.is_empty();
+        let stall = request.query.search.as_deref() == Some("stall");
         let page = rustok_product::StorefrontProductList {
             applied_brand_id: request.brand_id,
             items: vec![],
@@ -884,7 +883,15 @@ impl rustok_product::ProductStorefrontCatalogListPort for StorefrontListProbe {
             per_page: request.query.per_page,
             has_next: false,
         };
-        calls.push((context, request));
+        let unavailable = {
+            let mut calls = self.0.lock().unwrap();
+            let unavailable = !calls.is_empty();
+            calls.push((context, request));
+            unavailable
+        };
+        if stall {
+            return std::future::pending().await;
+        }
         if unavailable {
             Err(PortError::unavailable(
                 "product.offline",
@@ -925,8 +932,14 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
         .finish()
     };
     let query = r#"{ storefrontProductCatalog(locale: "fi", filter: { page: 835, perPage: 12, search: "50%" }) { total page perPage } }"#;
+    const TRACE_PARENT: &str = "00-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01";
+    let with_traceparent = |query: &str, traceparent: &str| {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("traceparent", traceparent.parse().unwrap());
+        async_graphql::Request::new(query).data(headers)
+    };
     let mounted = schema(bound);
-    let first = mounted.execute(query).await;
+    let first = mounted.execute(with_traceparent(query, TRACE_PARENT)).await;
     assert!(first.errors.is_empty(), "{:?}", first.errors);
     assert_eq!(
         first.data.into_json().unwrap(),
@@ -934,9 +947,10 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
             "storefrontProductCatalog": {"total": 0, "page": 835, "perPage": 12}
         })
     );
-    let owner_error = mounted.execute(query).await;
+    let owner_error = mounted.execute(with_traceparent(query, "malformed")).await;
     let absent_binding = schema(host).execute(query).await;
-    for response in [owner_error, absent_binding] {
+    let stalled_owner = mounted.execute(query.replace("50%", "stall")).await;
+    for response in [owner_error, absent_binding, stalled_owner] {
         assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
         assert_eq!(
             response.errors[0].message,
@@ -944,12 +958,20 @@ async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without
         );
     }
     let calls = probe.0.lock().unwrap();
-    assert_eq!(calls.len(), 2);
-    for (context, request) in calls.iter() {
+    assert_eq!(calls.len(), 3);
+    for (index, (context, request)) in calls.iter().enumerate() {
         assert_eq!(context.tenant_id, tenant_id.to_string());
-        assert_eq!(context.deadline_ms, Some(2_000));
+        assert_eq!(
+            context.traceparent.as_deref(),
+            (index == 0).then_some(TRACE_PARENT)
+        );
+        // The resolver already spent part of the deadline on admission.
+        assert!(context.deadline_ms.is_some_and(|ms| ms > 0 && ms < 2_000));
         assert_eq!(request.locale.as_deref(), Some("fi"));
         assert_eq!(request.query.page, 835);
-        assert_eq!(request.query.search.as_deref(), Some("50%"));
+        assert_eq!(
+            request.query.search.as_deref(),
+            Some(if index == 2 { "stall" } else { "50%" })
+        );
     }
 }

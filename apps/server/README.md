@@ -160,7 +160,12 @@ It sends HTTP requests through the production router and middleware on loopback.
 The consumer uses a fresh SQLite database for platform state, while Product and
 Taxonomy use separate PostgreSQL databases and run in their own processes.
 The successful run covered localized tags and retryable errors after Taxonomy
-shutdown through Commerce REST and GraphQL. [Provider fixture setup](../../crates/modules/rustok-taxonomy/docs/README.md#verification),
+shutdown through Commerce REST and GraphQL. The fixture also exercises the Direct
+`storefrontProductCatalog` GraphQL list against that live Product process, and
+the real Leptos catalog server function when compiled with `embed-storefront`.
+It verifies filtered results, exact totals and tags, an empty search result,
+and fail-closed behavior for tagged pages after Taxonomy shutdown.
+[Provider fixture setup](../../crates/modules/rustok-taxonomy/docs/README.md#verification),
 [Product verification record](../../crates/modules/rustok-product/docs/implementation-plan.md#mounted-commerce-storefront-lists-2026-11-25).
 
 For browser parity, compile the same test with `mod-commerce,embed-storefront`.

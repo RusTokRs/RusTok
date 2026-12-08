@@ -147,6 +147,50 @@ fn aliases_do_not_depend_on_reference_encounter_order() {
 }
 
 #[test]
+fn explicit_links_to_the_same_schema_keep_distinct_plan_paths() {
+    let source = registry();
+    let mut product = source.get(&schema_ref("product")).unwrap().schema.clone();
+    let channel = source
+        .get(&schema_ref("sales_channel"))
+        .unwrap()
+        .schema
+        .clone();
+    let alternate = LinkName::new("other_channels").unwrap();
+    let mut alternate_link = product.links[0].clone();
+    alternate_link.name = alternate.clone();
+    alternate_link.source_fields = vec![FieldName::new("other_channel_id").unwrap()];
+    alternate_link.cardinality = LinkCardinality::Many;
+    product.fields.push(field("other_channel_id", false));
+    product.links.push(alternate_link);
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch([product, channel]).unwrap();
+
+    let mut query = query();
+    let primary_id = query.fields[0].clone();
+    let alternate_id = FieldPath::linked([alternate], FieldName::new("id").unwrap());
+    query.fields.push(alternate_id.clone());
+    let plan = registry.plan_query(&query).unwrap();
+    assert_eq!(plan.joins.len(), 2);
+    assert_eq!(plan.joins[0].target_schema, plan.joins[1].target_schema);
+    assert_ne!(plan.joins[0].source_fields, plan.joins[1].source_fields);
+    assert_ne!(
+        plan.relation_alias(&primary_id),
+        plan.relation_alias(&alternate_id)
+    );
+    assert!(!plan.field(&primary_id).unwrap().traverses_many);
+    assert!(plan.field(&alternate_id).unwrap().traverses_many);
+    assert_eq!(plan.many_projections[0].path, alternate_id.links());
+
+    query.order_by[0].field = alternate_id.clone();
+    assert!(matches!(
+        registry.plan_query(&query),
+        Err(QueryPlanError::Validation(
+            super::QueryValidationError::AmbiguousManyLinkSort(path)
+        )) if path == alternate_id
+    ));
+}
+
+#[test]
 fn many_traversal_propagates_through_descendant_joins_and_fields() {
     let registry = many_registry();
     let channel_id = FieldPath::linked(

@@ -3,11 +3,10 @@ use std::{sync::Arc, time::Duration};
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_index::application::{DirectQueryPlan, DirectQueryTimeout};
 use rustok_product::{
-    FilteredPublishedProductsRequest, ProductCatalogReadPort, ProductCatalogReadRuntime,
-    ProductStorefrontCatalogListPort, ProductStorefrontCatalogListRuntime, StorefrontProductList,
+    FilteredPublishedProductsRequest, LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION,
+    ProductCatalogReadPort, ProductCatalogReadRuntime, ProductStorefrontCatalogListPort,
+    ProductStorefrontCatalogListRuntime, StorefrontProductList,
 };
-
-const OPERATION: &str = "list_filtered_published_products";
 
 /// Binds the one Product list operation to the owner already selected by host composition.
 /// An external Product runtime stays external. Nothing in this binding can query Index storage.
@@ -51,7 +50,7 @@ impl ProductStorefrontCatalogListPort for ProductDirectList {
             ));
         }
         let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
-        let plan = DirectQueryPlan::within(OPERATION, budget)
+        let plan = DirectQueryPlan::within(LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION, budget)
             .ok_or_else(|| ProductDirectError::from(DirectQueryTimeout).0)?;
         plan.execute(|remaining| async move {
             context = context.with_deadline(remaining);
@@ -71,8 +70,10 @@ mod tests {
 
     use rustok_api::{PortActor, PortErrorKind};
     use rustok_product::{
-        ProductCatalogReadProfile, ProductProjectionRequest, PublishedProductsRequest,
-        StorefrontProductListQuery, VariantProductProjectionRequest, dto::ProductResponse,
+        ProductCatalogReadProfile, ProductProjectionRequest, ProductStatus,
+        PublishedProductsRequest, StorefrontProductListImage, StorefrontProductListItem,
+        StorefrontProductListPrice, StorefrontProductListQuery, VariantProductProjectionRequest,
+        dto::ProductResponse,
     };
     use rustok_product_ports::grpc::{
         GrpcProductCatalogReadProvider, ProductCatalogGrpcOperation, ProductCatalogGrpcService,
@@ -134,6 +135,7 @@ mod tests {
                     "product.test_unavailable",
                     "owner unavailable",
                 )),
+                "success" => Ok(full_page(&request)),
                 _ => Ok(StorefrontProductList {
                     applied_brand_id: request.brand_id,
                     items: vec![],
@@ -143,6 +145,40 @@ mod tests {
                     has_next: false,
                 }),
             }
+        }
+    }
+
+    fn full_page(request: &FilteredPublishedProductsRequest) -> StorefrontProductList {
+        StorefrontProductList {
+            applied_brand_id: request.brand_id,
+            items: vec![StorefrontProductListItem {
+                id: Uuid::from_u128(36),
+                status: ProductStatus::Active,
+                title: "Ääni".into(),
+                handle: "aani".into(),
+                seller_id: Some("seller".into()),
+                vendor: Some("Maker".into()),
+                product_type: Some("Audio".into()),
+                tags: vec!["Kotimainen".into()],
+                primary_image: Some(StorefrontProductListImage {
+                    media_id: Uuid::from_u128(37),
+                    url: "/media/aani.webp".into(),
+                    alt_text: Some("Ääni".into()),
+                    position: 0,
+                }),
+                price_from: Some(StorefrontProductListPrice {
+                    currency_code: "EUR".into(),
+                    amount: rust_decimal::Decimal::new(1999, 2),
+                    compare_at_amount: Some(rust_decimal::Decimal::new(2500, 2)),
+                    on_sale: true,
+                }),
+                created_at: chrono::DateTime::UNIX_EPOCH,
+                published_at: Some(chrono::DateTime::UNIX_EPOCH),
+            }],
+            total: 25,
+            page: request.query.page,
+            per_page: request.query.per_page,
+            has_next: true,
         }
     }
 
@@ -215,6 +251,20 @@ mod tests {
             assert_eq!(result.kind, kind);
             assert_eq!(result.code, code);
         }
+        let mut channel_query = input.clone();
+        channel_query.public_channel_slug = Some("online".into());
+        channel_query.query.page = 1;
+        let result = route
+            .list_filtered_published_products(
+                context(tenant, "success").with_channel("online"),
+                channel_query.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            serde_json::to_value(full_page(&channel_query)).unwrap(),
+        );
         let mismatch = route
             .list_filtered_published_products(
                 context(tenant, "bad_channel").with_channel("online"),
@@ -232,7 +282,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(expired.kind, PortErrorKind::Timeout);
         let calls = probe.0.lock().unwrap();
-        assert_eq!(calls.len(), 4);
+        assert_eq!(calls.len(), 5);
         let (mut seen, routed) = calls[0].clone();
         assert!(seen.deadline_ms.is_some_and(|ms| ms > 0 && ms <= 2_000));
         seen.deadline_ms = expected.deadline_ms;
@@ -241,6 +291,8 @@ mod tests {
         assert_eq!(calls[1].0.correlation_id, "denial");
         assert_eq!(calls[2].0.correlation_id, "unavailable");
         assert_eq!(calls[3].0.correlation_id, "timeout");
+        assert_eq!(calls[4].0.channel.as_deref(), Some("online"));
+        assert_eq!(calls[4].1, channel_query);
     }
 
     #[tokio::test]
@@ -281,15 +333,23 @@ mod tests {
         let route = compose_product_storefront_catalog_list(&ProductCatalogReadRuntime::external(
             Arc::new(provider),
         ));
-        let input = request();
+        let mut input = request();
+        input.query.page = 1;
+        input.public_channel_slug = Some("online".into());
+        let expected = context(tenant, "success").with_channel("online");
         let result = route
-            .list_filtered_published_products(context(tenant, "empty"), input.clone())
+            .list_filtered_published_products(expected.clone(), input.clone())
             .await
             .unwrap();
-        assert_eq!(result.applied_brand_id, input.brand_id);
-        assert_eq!(result.page, input.query.page);
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            serde_json::to_value(full_page(&input)).unwrap(),
+        );
         let error = route
-            .list_filtered_published_products(context(tenant, "unavailable"), input.clone())
+            .list_filtered_published_products(
+                context(tenant, "unavailable").with_channel("online"),
+                input.clone(),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind, PortErrorKind::Unavailable);
@@ -297,7 +357,10 @@ mod tests {
         shutdown.send(()).unwrap();
         server.await.unwrap();
         let post_shutdown = route
-            .list_filtered_published_products(context(tenant, "offline"), input.clone())
+            .list_filtered_published_products(
+                context(tenant, "offline").with_channel("online"),
+                input.clone(),
+            )
             .await
             .unwrap_err();
         assert_eq!(post_shutdown.kind, PortErrorKind::Unavailable);
@@ -306,6 +369,10 @@ mod tests {
         for (ctx, req) in calls.iter() {
             assert_eq!(ctx.tenant_id, tenant.to_string());
             assert_eq!(ctx.actor, PortActor::service("trusted-product-owner"));
+            assert_eq!(ctx.channel, expected.channel);
+            assert_eq!(ctx.locale, expected.locale);
+            assert_eq!(ctx.traceparent, expected.traceparent);
+            assert!(ctx.deadline_ms.is_some_and(|ms| ms > 0 && ms < 2_000));
             assert_eq!(req, &input);
         }
     }

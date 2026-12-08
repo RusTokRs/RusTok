@@ -500,6 +500,37 @@ mod tests {
     }
 
     #[test]
+    fn rejects_duplicate_batch_registration_atomically() {
+        let product = schema("product", 1);
+        let mut registry = SchemaRegistry::new();
+        assert_eq!(
+            registry.register_batch([product.clone(), product.clone()]),
+            Err(SchemaRegistryError::DuplicateBatchReference(
+                product.reference
+            ))
+        );
+        assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn rejects_a_dangling_target_without_installing_the_source() {
+        let target = reference("variant", 1);
+        let mut product = schema("product", 1);
+        let relation = link("variants", target.clone());
+        product.links.push(relation.clone());
+        let mut registry = SchemaRegistry::new();
+        assert_eq!(
+            registry.register(product.clone()),
+            Err(SchemaRegistryError::UnknownTargetSchema {
+                source_schema: product.reference,
+                link: relation.name,
+                target,
+            })
+        );
+        assert!(registry.is_empty());
+    }
+
+    #[test]
     fn rejects_unknown_target_field_atomically() {
         let channel = schema("sales_channel", 1);
         let mut product = schema("product", 1);

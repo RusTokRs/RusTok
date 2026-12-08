@@ -38,9 +38,15 @@ impl DirectQueryPlan {
             strategy = "direct",
             "Query Graph selected root"
         );
-        timeout_at(self.deadline, owner(remaining))
+        let outcome = timeout_at(self.deadline, owner(remaining))
             .await
-            .map_err(|_| DirectQueryTimeout)?
+            .map_err(|_| DirectQueryTimeout)?;
+        // Tokio can poll a ready owner before the timer when both become ready
+        // in the same poll. The absolute request deadline still wins.
+        if Instant::now() >= self.deadline {
+            return Err(DirectQueryTimeout.into());
+        }
+        outcome
     }
 }
 
@@ -83,6 +89,24 @@ mod tests {
             assert_eq!(response, result);
             assert_eq!(calls.get(), 1);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn result_ready_at_the_deadline_is_not_admitted() {
+        let calls = Cell::new(0);
+        let budget = Duration::from_millis(50);
+        let plan = DirectQueryPlan::within("test", budget).unwrap();
+        let response = plan
+            .execute(|remaining| {
+                calls.set(calls.get() + 1);
+                async move {
+                    tokio::time::sleep(remaining).await;
+                    Ok::<_, Error>(vec![1])
+                }
+            })
+            .await;
+        assert_eq!(response, Err(Error::Timeout));
+        assert_eq!(calls.get(), 1);
     }
 
     #[tokio::test(start_paused = true)]

@@ -362,12 +362,7 @@ impl ProductCatalogQuery {
         // Exact Product-owned brand membership, including non-primary assignments.
         brand_id: Option<Uuid>,
     ) -> Result<GqlProductList> {
-        require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
-        require_storefront_channel_enabled(ctx).await?;
-        if brand_id.is_some() {
-            require_module_enabled(ctx, "brand").await?;
-        }
-
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data_opt::<RequestContext>();
         let requested_locale = locale
@@ -380,6 +375,42 @@ impl ProductCatalogQuery {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|value| value.to_ascii_lowercase());
+        let port_context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::service("commerce-storefront-graphql"),
+            requested_locale.as_str(),
+            product_catalog_correlation_id(request_context),
+        );
+        let mut port_context = match public_channel_slug.as_deref() {
+            Some(channel) => port_context.with_channel(channel),
+            None => port_context,
+        };
+        port_context.traceparent = ctx
+            .data_opt::<axum::http::HeaderMap>()
+            .and_then(rustok_api::extract_traceparent)
+            .map(str::to_owned);
+        let timeout = || {
+            product_catalog_port_error(
+                &port_context,
+                PortError::timeout(
+                    "product.storefront_read_timeout",
+                    "Product storefront read exceeded its request budget",
+                ),
+                "storefront_product_catalog",
+            )
+        };
+        // Scope admission and the one selected owner call spend the same resolver budget.
+        tokio::time::timeout_at(deadline, async {
+            require_module_enabled(ctx, PRODUCT_MODULE_SLUG).await?;
+            require_storefront_channel_enabled(ctx).await?;
+            if brand_id.is_some() {
+                require_module_enabled(ctx, "brand").await?;
+            }
+            Ok::<(), async_graphql::Error>(())
+        })
+        .await
+        .map_err(|_| timeout())??;
+
         let filter = filter.unwrap_or_default();
         let page = filter.page.unwrap_or(1);
         let per_page = filter.per_page.unwrap_or(12);
@@ -395,17 +426,6 @@ impl ProductCatalogQuery {
         .with_currency_code(filter.currency_code)
         .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?;
 
-        let port_context = PortContext::new(
-            tenant.id.to_string(),
-            PortActor::service("commerce-storefront-graphql"),
-            requested_locale.as_str(),
-            product_catalog_correlation_id(request_context),
-        )
-        .with_deadline(std::time::Duration::from_secs(2));
-        let port_context = match public_channel_slug.as_deref() {
-            Some(channel) => port_context.with_channel(channel),
-            None => port_context,
-        };
         let list_runtime = ctx.data_opt::<crate::graphql_runtime::CommerceGraphqlRuntimeData>()
             .and_then(crate::graphql_runtime::CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime)
             .ok_or_else(|| {
@@ -415,9 +435,16 @@ impl ProductCatalogQuery {
                     "storefront_product_catalog",
                 )
             })?;
-        let products = list_runtime
-            .list_filtered_published_products(
-                port_context.clone(),
+        let owner_context = port_context
+            .clone()
+            .with_deadline(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        if owner_context.deadline_ms == Some(0) {
+            return Err(timeout());
+        }
+        let products = tokio::time::timeout_at(
+            deadline,
+            list_runtime.list_filtered_published_products(
+                owner_context,
                 rustok_product::FilteredPublishedProductsRequest {
                     brand_id,
                     locale: Some(requested_locale),
@@ -425,11 +452,13 @@ impl ProductCatalogQuery {
                     public_channel_slug,
                     query: list_query,
                 },
-            )
-            .await
-            .map_err(|error| {
-                product_catalog_port_error(&port_context, error, "storefront_product_catalog")
-            })?;
+            ),
+        )
+        .await
+        .map_err(|_| timeout())?
+        .map_err(|error| {
+            product_catalog_port_error(&port_context, error, "storefront_product_catalog")
+        })?;
 
         if products.applied_brand_id != brand_id {
             return Err(product_catalog_port_error(

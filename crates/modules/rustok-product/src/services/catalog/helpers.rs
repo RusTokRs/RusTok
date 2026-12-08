@@ -116,11 +116,23 @@ pub(crate) async fn begin_catalog_read_snapshot(
     }
 }
 
-const CARD_DETAILS_SQL_DEADLINE: &str = "Product card details SQL deadline elapsed";
+const CATALOG_READ_SQL_DEADLINE: &str = "Product catalog read SQL deadline elapsed";
 
-/// Only the bounded post-page card read applies this helper, on its own
-/// transaction. Ordinary catalog listing retains its existing behavior.
-pub(crate) async fn configure_card_read_sql(
+/// Compute an owner SQL deadline with time left for rollback and the response.
+pub(crate) fn catalog_sql_deadline(
+    started: std::time::Instant,
+    budget_ms: Option<u64>,
+) -> Option<std::time::Instant> {
+    budget_ms.map(|budget| {
+        let reserve = (budget / 4).clamp(1, 25);
+        started
+            .checked_add(std::time::Duration::from_millis(budget.saturating_sub(reserve)))
+            .unwrap_or(started)
+    })
+}
+
+/// Set only this transaction's PostgreSQL statement timeout to the remaining owner budget.
+pub(crate) async fn configure_catalog_read_sql(
     connection: &impl ConnectionTrait,
     deadline: Option<std::time::Instant>,
 ) -> Result<(), DbErr> {
@@ -137,24 +149,28 @@ pub(crate) async fn configure_card_read_sql(
     };
     let milliseconds = remaining().min(30_000);
     if milliseconds == 0 {
-        return Err(DbErr::Custom(CARD_DETAILS_SQL_DEADLINE.into()));
+        return Err(DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()));
     }
     connection
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT set_config('statement_timeout', $1, true)",
-            [format!("{milliseconds}ms").into()],
+            "SELECT set_config(
+                'statement_timeout',
+                LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)::text,
+                true
+             ) FROM pg_settings WHERE name = 'statement_timeout'",
+            [(milliseconds as i64).into()],
         ))
         .await?;
     if remaining() == 0 {
-        return Err(DbErr::Custom(CARD_DETAILS_SQL_DEADLINE.into()));
+        return Err(DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()));
     }
     Ok(())
 }
 
-pub(crate) fn is_card_read_sql_timeout(error: &DbErr) -> bool {
+pub(crate) fn is_catalog_read_sql_timeout(error: &DbErr) -> bool {
     match error {
-        DbErr::Custom(message) => message == CARD_DETAILS_SQL_DEADLINE,
+        DbErr::Custom(message) => message == CATALOG_READ_SQL_DEADLINE,
         DbErr::Query(RuntimeErr::SqlxError(driver))
         | DbErr::Exec(RuntimeErr::SqlxError(driver)) => {
             driver

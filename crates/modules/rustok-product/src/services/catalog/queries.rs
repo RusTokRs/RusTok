@@ -139,11 +139,13 @@ impl CatalogService {
             public_channel_slug,
             list_query,
             None,
+            None,
         )
         .await
     }
 
-    #[instrument(skip(self))]
+    #[instrument(skip(self, context))]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn list_published_products_in_brand_scope(
         &self,
         tenant_id: Uuid,
@@ -152,7 +154,11 @@ impl CatalogService {
         public_channel_slug: Option<&str>,
         list_query: StorefrontProductListQuery,
         brand_id: Option<Uuid>,
+        context: Option<&rustok_api::PortContext>,
     ) -> CommerceResult<StorefrontProductList> {
+        let started = std::time::Instant::now();
+        let budget_ms = context.and_then(|context| context.deadline_ms);
+        let sql_deadline = catalog_sql_deadline(started, budget_ms);
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         let page = list_query.page;
         let per_page = list_query.per_page;
@@ -171,125 +177,168 @@ impl CatalogService {
 
         let tx = helpers::begin_catalog_read_snapshot(&self.db).await?;
 
-        let mut query = entities::product::Entity::find()
-            .filter(entities::product::Column::TenantId.eq(tenant_id))
-            .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
-            .filter(entities::product::Column::PublishedAt.is_not_null())
-            .filter(product_channel_visibility_condition(
-                tx.get_database_backend(),
-                public_channel_slug,
-            ));
-        if let Some(brand_id) = brand_id {
-            use entities::product_brand::{Column, Entity};
-            use sea_orm::sea_query::Query;
+        let snapshot = async {
+            let mut query = entities::product::Entity::find()
+                .filter(entities::product::Column::TenantId.eq(tenant_id))
+                .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
+                .filter(entities::product::Column::PublishedAt.is_not_null())
+                .filter(product_channel_visibility_condition(
+                    tx.get_database_backend(),
+                    public_channel_slug,
+                ));
+            if let Some(brand_id) = brand_id {
+                use entities::product_brand::{Column, Entity};
+                use sea_orm::sea_query::Query;
 
-            let members = Query::select()
-                .column(Column::ProductId)
-                .from(Entity)
-                .and_where(Column::TenantId.eq(tenant_id))
-                .and_where(Column::BrandId.eq(brand_id))
-                .to_owned();
-            query = query.filter(entities::product::Column::Id.in_subquery(members));
-        }
-        if let Some(category_id) = list_query.category_id {
-            // A storefront category filter selects the category and its live
-            // descendant subtree, mirroring the storefront navigation tree.
-            let taxonomy_port = self.taxonomy();
-            let subtree =
-                load_category_filter_subtree(&tx, taxonomy_port.as_ref(), tenant_id, category_id)
-                    .await?;
-            query = if subtree.is_empty() {
-                // Unknown or deleted category: the filter matches no products.
-                query.filter(sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust("1 = 0")))
-            } else {
-                query.filter(entities::product::Column::PrimaryCategoryId.is_in(subtree))
-            };
-        }
-        if let Some(search) = types::effective_product_title_search(list_query.search.as_deref()) {
-            query = query.filter(product_title_search_condition(
-                tx.get_database_backend(),
-                tenant_id,
-                search,
-            ));
-        }
-        for condition in attribute_filters::load_catalog_attribute_filter_conditions(
-            &tx,
-            tenant_id,
-            locale,
-            fallback_locale,
-            list_query.attribute_filters.as_slice(),
-        )
-        .await?
-        {
-            query = query.filter(condition);
-        }
-        let total = query.clone().count(&tx).await?;
-        let query = match (list_query.sort_by, list_query.sort_direction) {
-            (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => query
-                .order_by_asc(entities::product::Column::PublishedAt)
-                .order_by_asc(entities::product::Column::CreatedAt)
-                .order_by_asc(entities::product::Column::Id),
-            (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Desc) => query
-                .order_by_desc(entities::product::Column::PublishedAt)
-                .order_by_desc(entities::product::Column::CreatedAt)
-                .order_by_desc(entities::product::Column::Id),
-            (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Asc) => query
-                .order_by_asc(entities::product::Column::CreatedAt)
-                .order_by_asc(entities::product::Column::PublishedAt)
-                .order_by_asc(entities::product::Column::Id),
-            (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Desc) => query
-                .order_by_desc(entities::product::Column::CreatedAt)
-                .order_by_desc(entities::product::Column::PublishedAt)
-                .order_by_desc(entities::product::Column::Id),
-        };
-        let products = query.offset(offset).limit(per_page).all(&tx).await?;
-        let product_ids = products
-            .iter()
-            .map(|product| product.id)
-            .collect::<Vec<_>>();
-
-        let translations = if product_ids.is_empty() {
-            Vec::new()
-        } else {
-            entities::product_translation::Entity::find()
-                .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
-                .filter(entities::product_translation::Column::ProductId.is_in(product_ids.clone()))
-                .all(&tx)
+                let members = Query::select()
+                    .column(Column::ProductId)
+                    .from(Entity)
+                    .and_where(Column::TenantId.eq(tenant_id))
+                    .and_where(Column::BrandId.eq(brand_id))
+                    .to_owned();
+                query = query.filter(entities::product::Column::Id.in_subquery(members));
+            }
+            if let Some(category_id) = list_query.category_id {
+                // A storefront category filter selects the category and its live
+                // descendant subtree, mirroring the storefront navigation tree.
+                let taxonomy_port = self.taxonomy();
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                let subtree =
+                    load_category_filter_subtree(&tx, taxonomy_port.as_ref(), tenant_id, category_id)
+                        .await?;
+                query = if subtree.is_empty() {
+                    // Unknown or deleted category: the filter matches no products.
+                    query.filter(sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust("1 = 0")))
+                } else {
+                    query.filter(entities::product::Column::PrimaryCategoryId.is_in(subtree))
+                };
+            }
+            if let Some(search) = types::effective_product_title_search(list_query.search.as_deref()) {
+                query = query.filter(product_title_search_condition(
+                    tx.get_database_backend(),
+                    tenant_id,
+                    search,
+                ));
+            }
+            if !list_query.attribute_filters.is_empty() {
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                for condition in attribute_filters::load_catalog_attribute_filter_conditions(
+                    &tx,
+                    tenant_id,
+                    locale,
+                    fallback_locale,
+                    list_query.attribute_filters.as_slice(),
+                )
                 .await?
-        };
-        let mut translations_by_product: HashMap<Uuid, Vec<entities::product_translation::Model>> =
-            HashMap::new();
-        for translation in translations {
-            translations_by_product
-                .entry(translation.product_id)
-                .or_default()
-                .push(translation);
-        }
-        let tag_attachments = self
-            .load_product_tag_attachments(&tx, tenant_id, &product_ids)
-            .await?;
-        let media_summaries = self
-            .load_storefront_product_list_media(
-                &tx,
-                tenant_id,
-                product_ids.as_slice(),
-                locale,
-                fallback_locale,
-                None,
-            )
-            .await?;
-        let price_from_by_product = self
-            .load_storefront_product_list_prices(
-                &tx,
-                tenant_id,
-                &product_ids,
-                list_query.currency_code.as_deref(),
-                public_channel_slug,
-                None,
-            )
-            .await?;
+                {
+                    query = query.filter(condition);
+                }
+            }
+            configure_catalog_read_sql(&tx, sql_deadline).await?;
+            let total = query.clone().count(&tx).await?;
+            let query = match (list_query.sort_by, list_query.sort_direction) {
+                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => query
+                    .order_by_asc(entities::product::Column::PublishedAt)
+                    .order_by_asc(entities::product::Column::CreatedAt)
+                    .order_by_asc(entities::product::Column::Id),
+                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Desc) => query
+                    .order_by_desc(entities::product::Column::PublishedAt)
+                    .order_by_desc(entities::product::Column::CreatedAt)
+                    .order_by_desc(entities::product::Column::Id),
+                (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Asc) => query
+                    .order_by_asc(entities::product::Column::CreatedAt)
+                    .order_by_asc(entities::product::Column::PublishedAt)
+                    .order_by_asc(entities::product::Column::Id),
+                (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Desc) => query
+                    .order_by_desc(entities::product::Column::CreatedAt)
+                    .order_by_desc(entities::product::Column::PublishedAt)
+                    .order_by_desc(entities::product::Column::Id),
+            };
+            configure_catalog_read_sql(&tx, sql_deadline).await?;
+            let products = query.offset(offset).limit(per_page).all(&tx).await?;
+            let product_ids = products
+                .iter()
+                .map(|product| product.id)
+                .collect::<Vec<_>>();
 
-        tx.commit().await?;
+            let translations = if product_ids.is_empty() {
+                Vec::new()
+            } else {
+                configure_catalog_read_sql(&tx, sql_deadline).await?;
+                entities::product_translation::Entity::find()
+                    .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
+                    .filter(entities::product_translation::Column::ProductId.is_in(product_ids.clone()))
+                    .all(&tx)
+                    .await?
+            };
+            let mut translations_by_product: HashMap<Uuid, Vec<entities::product_translation::Model>> =
+                HashMap::new();
+            for translation in translations {
+                translations_by_product
+                    .entry(translation.product_id)
+                    .or_default()
+                    .push(translation);
+            }
+            configure_catalog_read_sql(&tx, sql_deadline).await?;
+            let tag_attachments = self
+                .load_product_tag_attachments(&tx, tenant_id, &product_ids)
+                .await?;
+            let media_summaries = self
+                .load_storefront_product_list_media(
+                    &tx,
+                    tenant_id,
+                    product_ids.as_slice(),
+                    locale,
+                    fallback_locale,
+                    sql_deadline,
+                )
+                .await?;
+            let price_from_by_product = self
+                .load_storefront_product_list_prices(
+                    &tx,
+                    tenant_id,
+                    &product_ids,
+                    list_query.currency_code.as_deref(),
+                    public_channel_slug,
+                    sql_deadline,
+                )
+                .await?;
+            Ok::<_, CommerceError>((
+                products,
+                translations_by_product,
+                tag_attachments,
+                media_summaries,
+                price_from_by_product,
+                total,
+            ))
+        }
+        .await;
+        let (
+            products,
+            translations_by_product,
+            tag_attachments,
+            media_summaries,
+            price_from_by_product,
+            total,
+        ) = match snapshot {
+            Ok(snapshot) => {
+                tx.commit().await?;
+                snapshot
+            }
+            Err(error) => {
+                tx.rollback().await?;
+                return Err(error);
+            }
+        };
+        let tag_context = context.map(|origin| {
+            let mut context = origin.clone();
+            if let Some(budget_ms) = budget_ms {
+                context = context.with_deadline(
+                    std::time::Duration::from_millis(budget_ms).saturating_sub(started.elapsed()),
+                );
+            }
+            context
+        });
 
         // Tag names may come from a separate owner transport. Resolve the already-read
         // attachment identities after commit; never hold the Product connection across it.
@@ -299,7 +348,7 @@ impl CatalogService {
                 tag_attachments,
                 locale,
                 Some(fallback_locale),
-                None,
+                tag_context.as_ref(),
             )
             .await?;
 
@@ -662,7 +711,7 @@ impl CatalogService {
         if product_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        configure_card_read_sql(conn, sql_deadline).await?;
+        configure_catalog_read_sql(conn, sql_deadline).await?;
         let variants = entities::product_variant::Entity::find()
             .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
             .filter(entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()))
@@ -679,7 +728,7 @@ impl CatalogService {
             .into_iter()
             .map(|variant| (variant.id, variant.product_id))
             .collect();
-        configure_card_read_sql(conn, sql_deadline).await?;
+        configure_catalog_read_sql(conn, sql_deadline).await?;
         port.load_storefront_list_prices(
             conn.as_pricing_connection(),
             &variant_to_product,
@@ -709,7 +758,7 @@ impl CatalogService {
             return Ok(HashMap::new());
         }
 
-        configure_card_read_sql(conn, sql_deadline).await?;
+        configure_catalog_read_sql(conn, sql_deadline).await?;
         let images = storefront_primary_images_query(tenant_id, product_ids)
             .all(conn)
             .await?;
@@ -717,7 +766,7 @@ impl CatalogService {
         let translations = if image_ids.is_empty() {
             Vec::new()
         } else {
-            configure_card_read_sql(conn, sql_deadline).await?;
+            configure_catalog_read_sql(conn, sql_deadline).await?;
             entities::product_image_translation::Entity::find()
                 .filter(
                     entities::product_image_translation::Column::ImageId.is_in(image_ids.clone()),
