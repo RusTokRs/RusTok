@@ -26,6 +26,7 @@ pub struct ArtifactStorageCutoverStatus {
     pub publication_reservations: u64,
     pub deleting_gc_candidates: u64,
     pub active_node_claims: u64,
+    pub unresolved_legacy_effects: u64,
 }
 
 impl ArtifactStorageCutoverStatus {
@@ -33,6 +34,7 @@ impl ArtifactStorageCutoverStatus {
         self.publication_reservations != 0
             || self.deleting_gc_candidates != 0
             || self.active_node_claims != 0
+            || self.unresolved_legacy_effects != 0
     }
 }
 
@@ -57,7 +59,8 @@ const DRAINED_PREDICATE: &str =
     "NOT EXISTS (SELECT 1 FROM module_artifact_blob_publication_reservations)
      AND NOT EXISTS (SELECT 1 FROM module_artifact_blob_gc_candidates WHERE state='deleting')
      AND NOT EXISTS (SELECT 1 FROM module_artifact_node_reconciliation_assignments
-                     WHERE active_claim_id IS NOT NULL)";
+                     WHERE active_claim_id IS NOT NULL)
+     AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_effects WHERE returned_at IS NULL)";
 
 async fn ensure_complete_visibility(
     db: &DatabaseTransaction,
@@ -70,6 +73,7 @@ async fn ensure_complete_visibility(
                  OR row_security_active('module_artifact_blob_publication_reservations'::regclass)
                  OR row_security_active('module_artifact_blob_gc_candidates'::regclass)
                  OR row_security_active('module_artifact_node_reconciliation_assignments'::regclass)
+                 OR row_security_active('module_artifact_legacy_cas_effects'::regclass)
                  AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
@@ -89,7 +93,9 @@ async fn read_status(
           (SELECT COUNT(*) FROM module_artifact_blob_publication_reservations) AS publication_reservations,
           (SELECT COUNT(*) FROM module_artifact_blob_gc_candidates WHERE state='deleting') AS deleting_gc_candidates,
           (SELECT COUNT(*) FROM module_artifact_node_reconciliation_assignments
-           WHERE active_claim_id IS NOT NULL) AS active_node_claims
+           WHERE active_claim_id IS NOT NULL) AS active_node_claims,
+          (SELECT COUNT(*) FROM module_artifact_legacy_cas_effects
+           WHERE returned_at IS NULL) AS unresolved_legacy_effects
          FROM module_artifact_storage_cutover WHERE state_id='current'",
     )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
     let phase: String = row.try_get("", "phase").map_err(store_error)?;
@@ -113,6 +119,7 @@ async fn read_status(
         publication_reservations: count("publication_reservations")?,
         deleting_gc_candidates: count("deleting_gc_candidates")?,
         active_node_claims: count("active_node_claims")?,
+        unresolved_legacy_effects: count("unresolved_legacy_effects")?,
     };
     let has_drain = status.drain_id.is_some_and(|id| !id.is_nil())
         && status.drain_started_at.is_some();
@@ -214,11 +221,120 @@ impl ArtifactStorageCutoverService {
         }
         if status.phase != ArtifactStorageCutoverPhase::DatabaseDrained {
             return Err(conflict(format!(
-                "CAS database drain is not settled: {} publication reservations, {} deleting GC claims, {} active node claims",
+                "CAS database drain is not settled: {} publication reservations, {} deleting GC claims, {} active node claims, {} unresolved legacy effects",
                 status.publication_reservations, status.deleting_gc_candidates, status.active_node_claims,
+                status.unresolved_legacy_effects,
             )));
         }
         transaction.commit().await.map_err(store_error)?;
         Ok(status)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LegacyCasEffectKind {
+    Put,
+    Delete,
+}
+
+impl LegacyCasEffectKind {
+    fn as_str(self) -> &'static str {
+        match self { Self::Put => "put", Self::Delete => "delete" }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LegacyCasEffectOutcome {
+    Success,
+    AlreadyExists,
+    Precondition,
+    NotFound,
+}
+
+impl LegacyCasEffectOutcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::AlreadyExists => "already_exists",
+            Self::Precondition => "precondition",
+            Self::NotFound => "not_found",
+        }
+    }
+}
+
+/// A non-replayable dispatch permit, minted only after SQL commits.
+/// Dropping it deliberately does not settle the effect.
+pub(crate) struct LegacyCasEffect {
+    id: Uuid,
+    kind: LegacyCasEffectKind,
+    digest: String,
+    key: String,
+    started_at: DateTime<Utc>,
+}
+
+impl ArtifactStorageCutoverService {
+    pub(crate) async fn admit_legacy_effect(
+        &self,
+        kind: LegacyCasEffectKind,
+        digest: &str,
+        key: &str,
+    ) -> Result<LegacyCasEffect, ModuleInstallationError> {
+        if !crate::installation::valid_digest(digest) {
+            return Err(conflict("invalid legacy CAS effect digest"));
+        }
+        let expected = format!("module-artifact/objects/platform/sha256/{}/{}/{}",
+            &digest[7..9], &digest[9..11], &digest[7..]);
+        if key != expected {
+            return Err(conflict("invalid legacy CAS effect physical key"));
+        }
+        let id = self.infrastructure.new_id();
+        if id.is_nil() { return Err(conflict("nil legacy CAS effect identity")); }
+        let started_at = self.infrastructure.now();
+        let (transaction, backend) = self.transaction().await?;
+        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "INSERT INTO module_artifact_legacy_cas_effects
+                 (effect_id,kind,digest,storage_key,admission_revision,started_at,returned_at,outcome)
+                 VALUES ({},{},{},{},0,{},NULL,NULL)",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                backend.placeholder(4), backend.placeholder(5),
+            ),
+            vec![backend.uuid_value(id), kind.as_str().into(), digest.into(),
+                 key.into(), backend.datetime_value(started_at)],
+        )).await.map_err(store_error)?;
+        if inserted.rows_affected()!=1 {
+            return Err(store_error("legacy CAS effect was not admitted"));
+        }
+        transaction.commit().await.map_err(store_error)?;
+        Ok(LegacyCasEffect { id, kind, digest: digest.to_owned(), key: key.to_owned(), started_at })
+    }
+
+    /// The caller observed a terminal provider response. This is not a
+    /// receipt for a verified payload or for whole-fleet quiescence.
+    pub(crate) async fn record_legacy_effect_returned(
+        &self,
+        effect: LegacyCasEffect,
+        outcome: LegacyCasEffectOutcome,
+    ) -> Result<(), ModuleInstallationError> {
+        let (transaction, backend) = self.transaction().await?;
+        let updated = transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_artifact_legacy_cas_effects SET returned_at={},outcome={}
+                 WHERE effect_id={} AND kind={} AND digest={} AND storage_key={}
+                   AND admission_revision=0 AND started_at={} AND returned_at IS NULL",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
+                backend.placeholder(7),
+            ),
+            vec![backend.datetime_value(self.infrastructure.now()), outcome.as_str().into(),
+                 backend.uuid_value(effect.id), effect.kind.as_str().into(), effect.digest.into(),
+                 effect.key.into(), backend.datetime_value(effect.started_at)],
+        )).await.map_err(store_error)?;
+        if updated.rows_affected()!=1 {
+            return Err(store_error("legacy CAS effect settlement identity changed"));
+        }
+        transaction.commit().await.map_err(store_error)
     }
 }

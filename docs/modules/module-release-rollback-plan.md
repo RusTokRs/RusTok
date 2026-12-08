@@ -1920,6 +1920,15 @@ backend preflight.
   the frozen/activated phase; external worker and unreserved effect
   quiescence, full inventory and coordinated production activation remain
   open. Migration and concurrency regression sources are unrun.
+  Migration 000238 extends the admission barrier to physical published-key
+  legacy PUT/DELETE through the owner-composed adapter. Commit one immutable
+  attempt before dispatch; settle only the exact attempt on a returned
+  terminal response, never on a timeout or a later retry. Unresolved effects
+  block database-drained confirmation. Node-agent composition is read-only.
+  This is not a provider quiescence or fleet-shutdown certificate: rollout,
+  worker/credential fences, reconciliation of unresolved effects, inventory
+  and activation remain open. Staging/generation keys and unbound clients
+  are outside this published-key journal.
 - [x] Replace first-install per-role activation with one base-bundle install
   operation that consumes an admitted bundle, pre-stages candidate-only roles,
   verifies the pre-install recovery boundary, then applies schema/seed/admin and

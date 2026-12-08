@@ -4476,3 +4476,18 @@ Category: maintenance cutover. Dimensions: concurrency, evidence, destructive ef
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000237](../../crates/modules/rustok-modules/src/migrations/m20261208_000237_artifact_storage_cutover_drain.rs).
 SQLite and PostgreSQL regression sources are authored, not executed.
+
+The published legacy CAS path additionally requires per-dispatch effect
+evidence (migration 000238). A pre-I/O phase read alone leaves a gap after
+the read, while a reservation row may disappear independently of the
+provider call. Commit a fresh effect UUID with exact kind/digest/key and
+phase revision before dispatch; only a terminal returned response settles
+that receipt. Cancellation or an unknown outcome is not settlement. An
+unresolved receipt blocks SQL-drained confirmation independently of ordinary
+reservation/GC/node claims. Never treat a successful retry as completion of
+another attempt. The journal cannot fence an older binary or a direct
+provider client; external credential/process quiescence is still required.
+Detect: `rg -n 'admit_legacy_effect|record_legacy_effect_returned|module_artifact_legacy_cas_effects' crates/modules/rustok-modules`.
+Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
+[migration 000238](../../crates/modules/rustok-modules/src/migrations/m20261208_000238_legacy_cas_effect_journal.rs).
+Regression sources authored, not executed.

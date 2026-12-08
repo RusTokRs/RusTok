@@ -136,8 +136,15 @@ database confirmation requires the actual durable admission sets to be empty.
 Existing claims can settle; no expiry-driven completion is introduced.
 Operation identity and phase cannot reset or skip. The migration remains
 legacy until explicitly invoked; this is not a complete fleet-drain proof.
-The remaining cutover must fence old processes and unreserved legacy storage
-effects, reconcile outstanding claims without timeout takeover, freeze and
+Migration 000238 binds owner-composed published legacy PUT/DELETE to a
+committed per-attempt receipt under the phase fence; terminal responses
+settle the exact receipt, unknown effects remain unresolved, and the drain
+cannot confirm while any such receipt remains. The node agent now has a
+read-only CAS adapter. Staging/generation keys are separate, and unbound
+constructors or old/direct provider clients do not share the journal.
+The remaining cutover must establish worker identities, shutdown evidence
+and provider/credential fencing, reconcile unresolved effects and outstanding
+claims without timeout takeover, freeze and
 re-verify complete retained/referenced bytes and copy evidence, switch
 production readers/writers/claims/GC under durable monotonic authority, and
 only then permit separately authorized legacy cleanup. Reserved orphan

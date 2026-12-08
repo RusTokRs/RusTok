@@ -162,6 +162,37 @@ The maintenance boundary is intentionally irreversible; do not begin it
 against a serving fleet without the complete cutover runbook and release
 verification.
 
+## Durable legacy published-object effects
+
+Migration 000238 adds a permanent per-attempt receipt for every legacy
+published-key PUT or DELETE issued through the owner-composed CAS adapter.
+Before dispatch the owner commits a fresh effect UUID, kind, digest, exact
+canonical key, admission revision and start time under the same phase
+admission fence. No database transaction spans remote I/O. Only legacy
+phase may admit another attempt; a committed attempt can return after drain
+starts. The adapter records a terminal returned outcome on the exact
+receipt for successful requests or definitive provider responses (create
+collision/precondition and delete NotFound). It still verifies content or
+propagates the original storage error as applicable. Unknown errors,
+cancellation, crash or ambiguous settlement leave unresolved evidence;
+no TTL, retry, receipt deletion or another attempt clears it. Returned
+means the adapter observed a terminal response, not independent proof that
+every provider-side retry has quiesced.
+
+Database-drained now also requires absence of unresolved effect receipts.
+An already issued durable reservation or delete claim whose storage call
+was not admitted before drain must be reconciled, not dispatched under a
+new legacy attempt after closure. The production node agent composes a
+read-only CAS adapter; existing low-level unbound constructors are retained
+for isolated storage/test composition and do not provide the owner fence.
+No legacy storage permission can be inferred from those constructors.
+The journal covers published digest keys, not separate staging or generation
+keys. Older binaries and direct provider clients can bypass this software
+boundary; coordinated rollout, worker identity/credential fencing, provider
+quiescence and explicit reconciliation of unresolved effects are still
+required before a future frozen state. Do not equate an empty receipt set
+with a fleet shutdown acknowledgement.
+
 ## Context and projections
 
 Private allocations use tenant/owner/namespace context and PostgreSQL tenant

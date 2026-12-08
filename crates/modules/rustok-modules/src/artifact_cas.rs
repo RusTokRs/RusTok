@@ -25,6 +25,8 @@ pub struct StorageArtifactBlobStore {
     prefix: String,
     infrastructure: ControlPlaneInfrastructure,
     generation_authority: Option<SeaOrmArtifactInstallationStore>,
+    legacy_effect_authority: Option<crate::ArtifactStorageCutoverService>,
+    read_only: bool,
 }
 
 impl StorageArtifactBlobStore {
@@ -69,7 +71,33 @@ impl StorageArtifactBlobStore {
             prefix,
             infrastructure,
             generation_authority: None,
+            legacy_effect_authority: None,
+            read_only: false,
         })
+    }
+
+    /// Read-only materialization adapter: cannot stage, publish or delete.
+    pub fn for_assignment_reads(storage: StorageRuntime) -> Self {
+        let mut store = Self::new(storage);
+        store.read_only = true;
+        store
+    }
+
+    pub(crate) fn with_legacy_effect_authority(
+        storage: StorageRuntime,
+        infrastructure: ControlPlaneInfrastructure,
+        authority: crate::ArtifactStorageCutoverService,
+    ) -> Self {
+        let mut store = Self::with_infrastructure(storage, infrastructure);
+        store.legacy_effect_authority = Some(authority);
+        store
+    }
+
+    fn require_writable(&self) -> Result<(), ModuleInstallationError> {
+        if self.read_only {
+            return Err(ModuleInstallationError::Blob("read-only artifact CAS cannot mutate storage".into()));
+        }
+        Ok(())
     }
 
     /// Explicit owner-only composition for generation publication/read.
@@ -400,6 +428,7 @@ impl StorageArtifactBlobStore {
         expected_media_type: &str,
         bytes: bytes::Bytes,
     ) -> Result<StagedArtifactBlob, ModuleInstallationError> {
+        self.require_writable()?;
         if expected_media_type.trim().is_empty() {
             return Err(ModuleInstallationError::Blob(
                 "artifact media type is empty".into(),
@@ -450,20 +479,35 @@ impl StorageArtifactBlobStore {
         bytes: &[u8],
         media_type: &str,
     ) -> Result<(), ModuleInstallationError> {
+        use crate::storage_cutover::{LegacyCasEffectKind, LegacyCasEffectOutcome};
+        self.require_writable()?;
         Self::verify_bytes(digest, bytes)?;
         let path = self.blob_path(digest)?;
         let mut options = self.storage.put_options(media_type);
         options.mode = PutMode::Create;
-        let created = match self
-            .storage
-            .objects
-            .put_opts(
-                &Path::from(path.as_str()),
-                bytes::Bytes::copy_from_slice(bytes).into(),
-                options,
-            )
-            .await
+        let effect = match &self.legacy_effect_authority {
+            Some(authority) => Some(authority.admit_legacy_effect(LegacyCasEffectKind::Put, digest, &path).await?),
+            None => None,
+        };
+        let result = self.storage.objects.put_opts(
+            &Path::from(path.as_str()),
+            bytes::Bytes::copy_from_slice(bytes).into(),
+            options,
+        ).await;
+        // Only observed terminal provider responses settle the attempt.
+        // Cancellation/unknown errors leave its durable record unresolved.
+        let outcome = match &result {
+            Ok(_) => Some(LegacyCasEffectOutcome::Success),
+            Err(object_store::Error::AlreadyExists { .. }) => Some(LegacyCasEffectOutcome::AlreadyExists),
+            Err(object_store::Error::Precondition { .. }) => Some(LegacyCasEffectOutcome::Precondition),
+            Err(_) => None,
+        };
+        if let (Some(authority), Some(effect), Some(outcome)) =
+            (&self.legacy_effect_authority, effect, outcome)
         {
+            authority.record_legacy_effect_returned(effect, outcome).await?;
+        }
+        let created = match result {
             Ok(_) => true,
             Err(
                 object_store::Error::AlreadyExists { .. }
@@ -560,6 +604,7 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     }
 
     async fn publish(&self, staged: &StagedArtifactBlob) -> Result<(), ModuleInstallationError> {
+        self.require_writable()?;
         let stage_path = self.validated_stage_path(staged)?;
         let bytes = self
             .storage
@@ -589,6 +634,7 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     }
 
     async fn discard(&self, staged: &StagedArtifactBlob) -> Result<(), ModuleInstallationError> {
+        self.require_writable()?;
         let stage_path = self.validated_stage_path(staged)?;
         self.storage
             .objects
@@ -630,15 +676,28 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
     }
 
     async fn delete(&self, digest: &str) -> Result<(), ModuleInstallationError> {
+        use crate::storage_cutover::{LegacyCasEffectKind, LegacyCasEffectOutcome};
+        self.require_writable()?;
         if self.generation_authority.is_some() {
             return Err(ModuleInstallationError::Blob("generation GC requires an exact physical claim".into()));
         }
         let path = self.blob_path(digest)?;
-        self.storage
-            .objects
-            .delete(&Path::from(path))
-            .await
-            .map_err(Self::storage_error)
+        let effect = match &self.legacy_effect_authority {
+            Some(authority) => Some(authority.admit_legacy_effect(LegacyCasEffectKind::Delete, digest, &path).await?),
+            None => None,
+        };
+        let result = self.storage.objects.delete(&Path::from(path)).await;
+        let outcome = match &result {
+            Ok(_) => Some(LegacyCasEffectOutcome::Success),
+            Err(object_store::Error::NotFound { .. }) => Some(LegacyCasEffectOutcome::NotFound),
+            Err(_) => None,
+        };
+        if let (Some(authority), Some(effect), Some(outcome)) =
+            (&self.legacy_effect_authority, effect, outcome)
+        {
+            authority.record_legacy_effect_returned(effect, outcome).await?;
+        }
+        result.map_err(Self::storage_error)
     }
 }
 

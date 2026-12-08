@@ -226,7 +226,13 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   New publication reservations, GC claims and node claim identities are
   rejected once draining starts; existing durable admissions can settle.
   Only empty persisted admission sets allow database-drained confirmation.
-  This is not external quiescence. Fleet drain, frozen complete inventory,
+  Migration 000238 adds permanent attempt receipts for owner-composed
+  legacy published-key PUT/DELETE. The phase fence admits a fresh UUID before
+  dispatch; terminal responses settle the exact receipt, unknown outcomes
+  remain unresolved and block database-drained confirmation. The production
+  node agent now uses a read-only CAS adapter. These changes are not external
+  quiescence: old binaries, direct storage clients and unbound constructors
+  are not fenced by this journal. Fleet drain, frozen complete inventory,
   final re-verification, coordinated activation, legacy cleanup and reserved
   orphan reconciliation remain pending. The migration starts in legacy and
   does not invoke the drain. Migration and regression sources are unrun.

@@ -510,7 +510,9 @@ impl ModuleControlPlane {
     /// Returns the platform-storage-backed admitted artifact CAS using this
     /// facade's identity source for private staging objects.
     pub fn artifact_blob_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {
-        StorageArtifactBlobStore::with_infrastructure(storage, self.infrastructure.clone())
+        StorageArtifactBlobStore::with_legacy_effect_authority(
+            storage, self.infrastructure.clone(), self.artifact_storage_cutover(),
+        )
     }
 
     /// Explicit generation CAS composition for coordinated maintenance cutover

@@ -296,6 +296,40 @@ legacy cleanup remain separate gates. Regression sources include SQLite
 owner replay/guard checks and an opt-in PostgreSQL shared-lock race fixture;
 none have been executed.
 
+### Legacy published CAS external-effect journal
+
+Migration 000238 adds `module_artifact_legacy_cas_effects`. The normal
+`ModuleControlPlane::artifact_blob_store` and reconciler now register
+every published legacy digest-key PUT/DELETE before the external call:
+fresh non-nil effect UUID, kind, digest, canonical storage key, admission
+revision and owner timestamp. The insert shares the permanent phase fence
+with drain start. A failed insert or ambiguous commit never dispatches.
+No database transaction is held across remote storage. A returned terminal
+response is recorded on the exact immutable attempt, with its outcome
+(success, PUT AlreadyExists/Precondition or DELETE NotFound). The adapter
+retains its prior digest verification and error behavior. Unknown provider
+errors, cancelled futures, lost processes or failed settlement do not
+automatically retire an unresolved receipt. Neither retry, time expiry,
+identity replacement nor receipt deletion can erase it.
+
+Database-drained confirmation and status now also account for the unresolved
+effect set. A previously admitted effect may return during drain, but a
+new physical PUT/DELETE is denied even when the caller holds an existing
+SQL reservation or deleting claim. Such undispatched work requires explicit
+maintenance settlement. This is intentionally conservative: no generic
+operator command to clear uncertain effects is introduced. SQL records an
+observed response, not proof that all underlying provider requests finished.
+
+The node agent uses `StorageArtifactBlobStore::for_assignment_reads`,
+which rejects all adapter mutation methods. The owner journal covers
+published legacy digest keys only, not staging or generation objects.
+Unbound low-level storage constructors are retained for isolated composition
+and tests; they are not owner-fenced. Do not use them for production legacy
+mutation. Deployment must fence old binaries, storage credentials and other
+direct provider clients, establish external worker and provider quiescence,
+and explicitly reconcile unresolved effects before allowing a frozen
+inventory. Neither migration nor compilation/regression execution is certified.
+
 ### Durable CAS retention/collection admission
 
 Migration m20261208_000227 makes a durable published-blob delete claim and

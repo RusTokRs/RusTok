@@ -33,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         GrpcRhaiExecutor::connect_with_tls(config.sandbox_endpoint, sandbox_tls.tls_config())
             .await?;
     let materializer = Arc::new(StorageArtifactNodeMaterializer::new(
-        StorageArtifactBlobStore::new(storage),
+        StorageArtifactBlobStore::for_assignment_reads(storage),
         layout,
         rhai_worker,
     ));
