@@ -17643,6 +17643,7 @@ dependencies = [
  "rustok-page-builder-admin",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
  "serde",
  "serde_json",
  "sha2 0.11.3",

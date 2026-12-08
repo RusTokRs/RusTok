@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplatesTab {
@@ -584,13 +585,12 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                     view! {
                         <div class=format!("flex items-center justify-between rounded-xl border p-4 text-sm {border_class}") role="alert">
                             <span>{msg}</span>
-                            <button
-                                type="button"
-                                class="text-xs font-semibold underline hover:opacity-75"
-                                on:click=move |_| feedback.set(None)
+                            <Button
+                                variant=ButtonVariant::Ghost size=Size::Xs
+                                on_click=Box::new(move || feedback.set(None))
                             >
                                 "Dismiss"
-                            </button>
+                            </Button>
                         </div>
                     }
                 })
@@ -743,10 +743,9 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                 </div>
                                                             </div>
                                                             <div class="flex items-center gap-2 self-end sm:self-center">
-                                                                <button
-                                                                    type="button"
-                                                                    class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
-                                                                    on:click=move |_| {
+                                                                <Button
+                                                                    variant=ButtonVariant::Outline size=Size::Xs
+                                                                    on_click=Box::new(move || {
                                                                         if template_busy.get_untracked() || template_scope() != edit_scope {
                                                                             return;
                                                                         }
@@ -754,19 +753,18 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                         template_slots.set(edit_slots.clone());
                                                                         template_expected_revision.set(Some(edit_rev));
                                                                         template_is_editing.set(true);
-                                                                    }
+                                                                    })
                                                                 >
                                                                     "Edit"
-                                                                </button>
+                                                                </Button>
                                                                 {(!is_default).then(|| view! {
                                                                     <a class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted" href=layout_usage_href rel="external">{layout_usage_view}</a>
                                                                 })}
                                                                 {if !is_default {
                                                                     view! {
-                                                                        <button
-                                                                            type="button"
-                                                                            class="rounded-lg border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10"
-                                                                            on:click=move |_| {
+                                                                        <Button
+                                                                            variant=ButtonVariant::Destructive size=Size::Xs
+                                                                            on_click=Box::new(move || {
                                                                                 let k = delete_key.clone();
                                                                                 let t = tok.get_untracked();
                                                                                 let tn = ten.get_untracked();
@@ -782,10 +780,10 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                                         }
                                                                                     }
                                                                                 });
-                                                                            }
+                                                                            })
                                                                         >
                                                                             "Delete"
-                                                                        </button>
+                                                                        </Button>
                                                                     }.into_any()
                                                                 } else {
                                                                     ().into_any()
@@ -831,22 +829,20 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 </div>
                                 <LayoutSlotsEditor slots=template_slots catalog=layout_catalog busy=template_busy />
                                 <div class="flex items-center gap-2 pt-2">
-                                    <button
-                                        type="submit"
-                                        class="flex-1 rounded-lg bg-primary py-2 text-center text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                                        prop:disabled=move || template_busy.get() || !template_symbols_ready()
+                                    <Button
+                                        r#type="submit" class="flex-1"
+                                        disabled=move || template_busy.get() || !template_symbols_ready()
                                     >
                                         {move || if template_busy.get() { "Saving..." } else { "Save Template" }}
-                                    </button>
+                                    </Button>
                                     {move || if template_is_editing.get() {
                                         view! {
-                                            <button
-                                                type="button"
-                                                class="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted"
-                                                on:click=move |_| reset_template_form()
+                                            <Button
+                                                variant=ButtonVariant::Outline size=Size::Sm
+                                                on_click=Box::new(reset_template_form)
                                             >
                                                 "Cancel"
-                                            </button>
+                                            </Button>
                                         }.into_any()
                                     } else {
                                         ().into_any()

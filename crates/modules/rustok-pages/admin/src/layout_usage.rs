@@ -4,6 +4,7 @@ use leptos::prelude::*;
 use leptos_ui_routing::use_route_query_value;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core::{self, LAYOUT_USAGE_AFTER, LAYOUT_USAGE_KEY, LAYOUT_USAGE_LOCALE};
 use crate::{i18n::t, transport};
@@ -90,7 +91,7 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
                         {locale_label.get_value()}
                         <input name=LAYOUT_USAGE_LOCALE value=form_locale required maxlength=32 class="rounded border border-border bg-background px-2 py-1" />
                     </label>
-                    <button type="submit" class="rounded border border-border px-3 py-1">{show.get_value()}</button>
+                    <Button r#type="submit" variant=ButtonVariant::Outline size=Size::Sm>{show.get_value()}</Button>
                 </form>
                 <Suspense fallback={
                     move || view! { <p role="status">{loading.get_value()}</p> }

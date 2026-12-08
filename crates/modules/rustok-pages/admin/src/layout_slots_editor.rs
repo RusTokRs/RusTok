@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant, Select, SelectOption, Size};
 
 use crate::core::{LayoutMove, LayoutSlot, LayoutSlots};
 use crate::i18n::t;
@@ -108,14 +109,14 @@ fn SlotEditor(
                         <li class="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/40 p-2 text-xs">
                             <span title=id.clone()>{label}</span>
                             <div class="flex gap-2">
-                                <button type="button" class="rounded border border-border px-2 py-1 disabled:opacity-40"
-                                    title=up.get_value() aria-label=up.get_value() disabled=at_start
-                                    on:click=move |_| slots.update(|draft| { draft.shift(position, &up_id, LayoutMove::Up); })>"↑"</button>
-                                <button type="button" class="rounded border border-border px-2 py-1 disabled:opacity-40"
-                                    title=down.get_value() aria-label=down.get_value() disabled=at_end
-                                    on:click=move |_| slots.update(|draft| { draft.shift(position, &down_id, LayoutMove::Down); })>"↓"</button>
-                                <button type="button" class="rounded border border-border px-2 py-1"
-                                    on:click=move |_| slots.update(|draft| draft.remove(position, &remove_id))>{remove.get_value()}</button>
+                                <Button variant=ButtonVariant::Outline size=Size::Xs
+                                    aria_label=up.get_value() disabled=at_start
+                                    on_click=Box::new(move || slots.update(|draft| { draft.shift(position, &up_id, LayoutMove::Up); }))>"↑"</Button>
+                                <Button variant=ButtonVariant::Outline size=Size::Xs
+                                    aria_label=down.get_value() disabled=at_end
+                                    on_click=Box::new(move || slots.update(|draft| { draft.shift(position, &down_id, LayoutMove::Down); }))>"↓"</Button>
+                                <Button variant=ButtonVariant::Outline size=Size::Xs
+                                    on_click=Box::new(move || slots.update(|draft| draft.remove(position, &remove_id)))>{remove.get_value()}</Button>
                             </div>
                         </li>
                     }
@@ -123,32 +124,29 @@ fn SlotEditor(
                 view! { <ol class="space-y-2">{rows}</ol> }.into_any()
             }}
             <div class="flex flex-wrap gap-2">
-                <select class="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-xs"
-                    aria-label=choose.get_value()
+                <Select size=Size::Sm class="min-w-0 flex-1"
+                    aria_label=choose.get_value() placeholder=choose.get_value()
                     disabled=move || !catalog.get().is_some_and(|result| result.is_ok())
-                    prop:value=move || selected.get()
-                    on:change=move |event| selected.set(event_target_value(&event))
-                >
-                    <option value="">{choose.get_value()}</option>
-                    {move || {
+                    value=selected.read_only() set_value=selected.write_only()
+                    options=Signal::derive(move || {
                         let draft = slots.get();
                         catalog.get().and_then(Result::ok).unwrap_or_default()
                             .into_iter().map(|symbol| {
                                 let disabled = draft.contains(&symbol.symbol_id);
                                 let label = symbol.name.unwrap_or_else(|| symbol.symbol_id.clone());
-                                view! { <option disabled=disabled value=symbol.symbol_id>{label}</option> }
-                            }).collect_view()
-                    }}
-                </select>
-                <button type="button" class="rounded border border-border px-3 py-1 text-xs disabled:opacity-40"
+                                SelectOption { value: symbol.symbol_id, label, disabled }
+                            }).collect()
+                    })
+                />
+                <Button variant=ButtonVariant::Outline size=Size::Sm
                     disabled=move || !can_add()
-                    on:click=move |_| {
+                    on_click=Box::new(move || {
                         if can_add() {
                             let id = selected.get_untracked();
                             slots.update(|draft| { draft.add(position, id); });
                             selected.set(String::new());
                         }
-                    }>{add}</button>
+                    })>{add}</Button>
             </div>
         </fieldset>
     }
