@@ -10,7 +10,7 @@ use super::{
     ResetStandaloneFieldPolicyInput, SetAttachedFieldPolicyInput, SetStandaloneFieldPolicyInput,
     StandaloneFieldPolicyObject, UpdateAttachedValuesInput, UpdateFieldDefinitionInput,
     UpdateFlexEntryInput, UpdateFlexSchemaInput, bad_user_input, map_attached_field_policy_error,
-    map_flex_error, map_standalone_field_policy_error, require_access, resolve_entity_type,
+    map_flex_error, map_standalone_field_policy_error, require_access, require_attached_access,
     runtime::runtime,
 };
 use crate::{
@@ -31,7 +31,8 @@ impl FlexMutation {
         ctx: &Context<'_>,
         input: CreateFieldDefinitionInput,
     ) -> Result<FieldDefinitionObject> {
-        let (tenant, auth) = require_access(ctx, Permission::FLEX_SCHEMAS_CREATE).await?;
+        let (tenant, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_CREATE, input.entity_type).await?;
         let runtime = runtime(ctx)?;
 
         let field_type: FieldType =
@@ -57,7 +58,6 @@ impl FlexMutation {
             })
             .transpose()?;
 
-        let entity_type = resolve_entity_type(input.entity_type)?;
         let (view, _event) = crate::create_field_definition(
             runtime.field_registry(),
             runtime.db(),
@@ -91,7 +91,8 @@ impl FlexMutation {
         id: Uuid,
         input: UpdateFieldDefinitionInput,
     ) -> Result<FieldDefinitionObject> {
-        let (tenant, auth) = require_access(ctx, Permission::FLEX_SCHEMAS_UPDATE).await?;
+        let (tenant, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type).await?;
         let runtime = runtime(ctx)?;
 
         let label = input
@@ -118,7 +119,6 @@ impl FlexMutation {
             })
             .transpose()?;
 
-        let entity_type = resolve_entity_type(input.entity_type)?;
         let (view, _event) = crate::update_field_definition(
             runtime.field_registry(),
             runtime.db(),
@@ -152,9 +152,9 @@ impl FlexMutation {
         entity_type: Option<String>,
         id: Uuid,
     ) -> Result<DeleteFieldDefinitionPayload> {
-        let (tenant, auth) = require_access(ctx, Permission::FLEX_SCHEMAS_DELETE).await?;
+        let (tenant, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_DELETE, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
 
         let _event = crate::deactivate_field_definition(
             runtime.field_registry(),
@@ -179,9 +179,9 @@ impl FlexMutation {
         entity_type: Option<String>,
         ids: Vec<Uuid>,
     ) -> Result<Vec<FieldDefinitionObject>> {
-        let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_UPDATE).await?;
+        let (tenant, _, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
 
         let rows = crate::reorder_field_definitions(
             runtime.field_registry(),
@@ -204,9 +204,9 @@ impl FlexMutation {
         ctx: &Context<'_>,
         input: SetAttachedFieldPolicyInput,
     ) -> Result<AttachedFieldPolicyObject> {
-        let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_UPDATE).await?;
+        let (tenant, _, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(input.entity_type)?;
         ensure_attached_policy_field_exists(runtime, tenant.id, &entity_type, &input.field_key)
             .await?;
 
@@ -240,9 +240,9 @@ impl FlexMutation {
         ctx: &Context<'_>,
         input: ResetAttachedFieldPolicyInput,
     ) -> Result<AttachedFieldPolicyObject> {
-        let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_UPDATE).await?;
+        let (tenant, _, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(input.entity_type)?;
         ensure_attached_policy_field_exists(runtime, tenant.id, &entity_type, &input.field_key)
             .await?;
 
@@ -341,9 +341,9 @@ impl FlexMutation {
         input: UpdateAttachedValuesInput,
         idempotency_key: Option<String>,
     ) -> Result<AttachedValuesObject> {
-        let (_, auth) = require_access(ctx, Permission::FLEX_ENTRIES_UPDATE).await?;
+        let (_, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_ENTRIES_UPDATE, input.entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(input.entity_type)?;
         let values = runtime
             .attached_values()
             .update_values(
@@ -370,9 +370,9 @@ impl FlexMutation {
         entity_id: Uuid,
         idempotency_key: Option<String>,
     ) -> Result<DeleteFlexPayload> {
-        let (tenant, auth) = require_access(ctx, Permission::FLEX_ENTRIES_DELETE).await?;
+        let (tenant, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_ENTRIES_DELETE, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
 
         runtime
             .attached_values()

@@ -18,7 +18,7 @@ pub use query::FlexQuery;
 pub use runtime::{AttachedValuesCommandError, AttachedValuesGraphqlPort, FlexGraphqlRuntime};
 pub use types::*;
 
-async fn require_access(
+fn require_authenticated_access(
     ctx: &Context<'_>,
     permission: Permission,
 ) -> Result<(TenantContext, AuthContext)> {
@@ -38,9 +38,38 @@ async fn require_access(
         ));
     }
 
-    rustok_api::graphql::require_module_enabled(ctx, "flex").await?;
-
     Ok((tenant.clone(), auth.clone()))
+}
+
+async fn require_access(
+    ctx: &Context<'_>,
+    permission: Permission,
+) -> Result<(TenantContext, AuthContext)> {
+    let access = require_authenticated_access(ctx, permission)?;
+    rustok_api::graphql::require_module_enabled(ctx, "flex").await?;
+    Ok(access)
+}
+
+/// Administering attached fields requires both the capability and the donor.
+/// Neither historical storage nor a registered adapter grants tenant access.
+async fn require_attached_access(
+    ctx: &Context<'_>,
+    permission: Permission,
+    entity_type: Option<String>,
+) -> Result<(TenantContext, AuthContext, String)> {
+    let (tenant, auth) = require_authenticated_access(ctx, permission)?;
+    let entity_type = resolve_entity_type(entity_type)?;
+    let owner = crate::entity_type::attached_donor_module_slug(&entity_type).ok_or_else(|| {
+        map_flex_error(rustok_core::field_schema::FlexError::UnknownEntityType(
+            entity_type.clone(),
+        ))
+    })?;
+    rustok_api::graphql::require_modules_enabled(ctx, &["flex", owner]).await?;
+    runtime::runtime(ctx)?
+        .field_registry()
+        .get(&entity_type)
+        .map_err(map_flex_error)?;
+    Ok((tenant, auth, entity_type))
 }
 
 fn map_flex_error(error: rustok_core::field_schema::FlexError) -> FieldError {
@@ -159,6 +188,150 @@ mod tests {
             .cloned()
             .and_then(|value| value.into_json().ok())
             .and_then(|value| value.as_str().map(ToOwned::to_owned))
+    }
+
+    #[test]
+    fn attached_donor_owner_mapping_is_explicit() {
+        use crate::entity_type::attached_donor_module_slug;
+
+        for (donor, owner) in [
+            ("user", "auth"),
+            ("product", "product"),
+            ("order", "order"),
+            ("topic", "forum"),
+            ("taxonomy.category", "taxonomy"),
+        ] {
+            assert_eq!(attached_donor_module_slug(donor), Some(owner));
+        }
+        assert_eq!(attached_donor_module_slug("taxonomy.unknown"), None);
+    }
+
+    #[tokio::test]
+    async fn every_attached_graphql_operation_requires_both_modules_in_one_policy() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        use async_graphql::{EmptySubscription, Schema, Value};
+        use rustok_api::{
+            AuthContext, HostRuntimeContext, Permission, TenantContext,
+            graphql::GraphqlRuntimeInputs,
+            module_policy::{
+                ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+                ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
+                SharedModuleEffectivePolicyReader,
+            },
+        };
+        use uuid::Uuid;
+
+        struct Policy {
+            tenant_id: Uuid,
+            flex: bool,
+            product: bool,
+            calls: Arc<AtomicUsize>,
+        }
+
+        #[async_trait::async_trait]
+        impl ModuleEffectivePolicyReader for Policy {
+            async fn resolve(
+                &self,
+                tenant_id: Uuid,
+            ) -> std::result::Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError>
+            {
+                assert_eq!(tenant_id, self.tenant_id);
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ModuleEffectivePolicyView {
+                    policy_revision: "test".into(),
+                    decisions: [("flex", self.flex), ("product", self.product)]
+                        .into_iter()
+                        .map(|(slug, enabled)| ModuleEffectivePolicyDecisionView {
+                            module_slug: slug.into(),
+                            enabled,
+                            policy_revision: "test".into(),
+                            denial_reasons: vec![],
+                        })
+                        .collect(),
+                })
+            }
+        }
+
+        let tenant_id = Uuid::new_v4();
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("database fixture");
+        let documents = [
+            r#"{ fieldDefinitions(entityType: "product") { id } }"#,
+            r#"{ fieldDefinition(entityType: "product", id: "00000000-0000-4000-8000-000000000001") { id } }"#,
+            r#"{ attachedFieldPolicies(entityType: "product") { fieldKey } }"#,
+            r#"{ attachedValues(entityType: "product", entityId: "00000000-0000-4000-8000-000000000001", preferredLocale: "en") { entityId } }"#,
+            r#"mutation { createFieldDefinition(input: {entityType: "product", fieldKey: "test", fieldType: "text", label: {en: "Test"}}) { id } }"#,
+            r#"mutation { updateFieldDefinition(id: "00000000-0000-4000-8000-000000000001", input: {entityType: "product"}) { id } }"#,
+            r#"mutation { deleteFieldDefinition(entityType: "product", id: "00000000-0000-4000-8000-000000000001") { success } }"#,
+            r#"mutation { reorderFieldDefinitions(entityType: "product", ids: []) { id } }"#,
+            r#"mutation { setAttachedFieldPolicy(input: {entityType: "product", fieldKey: "test", classification: PUBLIC, aiExportAllowed: false}) { fieldKey } }"#,
+            r#"mutation { resetAttachedFieldPolicy(input: {entityType: "product", fieldKey: "test"}) { fieldKey } }"#,
+            r#"mutation { updateAttachedValues(input: {entityType: "product", entityId: "00000000-0000-4000-8000-000000000001", locale: "en"}) { entityId } }"#,
+            r#"mutation { deleteAttachedValues(entityType: "product", entityId: "00000000-0000-4000-8000-000000000001") { success } }"#,
+        ];
+        for (flex, product, denied) in [(true, false, "product"), (false, true, "flex")] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let host = HostRuntimeContext::new(db.clone()).with_shared_value(
+                SharedModuleEffectivePolicyReader(Arc::new(Policy {
+                    tenant_id,
+                    flex,
+                    product,
+                    calls: calls.clone(),
+                })),
+            );
+            // No Flex runtime or donor tables: denial must precede all adapter access.
+            let schema = Schema::build(super::FlexQuery, super::FlexMutation, EmptySubscription)
+                .data(GraphqlRuntimeInputs::new(host))
+                .data(TenantContext {
+                    id: tenant_id,
+                    name: "Tenant".into(),
+                    slug: "tenant".into(),
+                    domain: None,
+                    settings: serde_json::json!({}),
+                    default_locale: "en".into(),
+                    is_active: true,
+                })
+                .data(AuthContext {
+                    user_id: Uuid::new_v4(),
+                    session_id: Uuid::new_v4(),
+                    tenant_id,
+                    permissions: vec![
+                        Permission::FLEX_SCHEMAS_LIST,
+                        Permission::FLEX_SCHEMAS_READ,
+                        Permission::FLEX_SCHEMAS_CREATE,
+                        Permission::FLEX_SCHEMAS_UPDATE,
+                        Permission::FLEX_SCHEMAS_DELETE,
+                        Permission::FLEX_ENTRIES_READ,
+                        Permission::FLEX_ENTRIES_UPDATE,
+                        Permission::FLEX_ENTRIES_DELETE,
+                    ],
+                    client_id: None,
+                    scopes: vec![],
+                    grant_type: "direct".into(),
+                })
+                .finish();
+            for document in documents {
+                let before = calls.load(Ordering::SeqCst);
+                let response = schema.execute(document).await;
+                assert_eq!(response.errors.len(), 1, "{document}: {:?}", response.errors);
+                let error = &response.errors[0];
+                assert_eq!(
+                    error.extensions.as_ref().and_then(|ext| ext.get("code")),
+                    Some(&Value::from("MODULE_NOT_ENABLED")),
+                    "{document}: {error:?}",
+                );
+                assert_eq!(
+                    error.message,
+                    format!("Module '{denied}' is not enabled for this tenant"),
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), before + 1);
+            }
+        }
     }
 
     #[test]

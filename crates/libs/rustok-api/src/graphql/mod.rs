@@ -5,7 +5,7 @@ mod read_authority;
 
 pub use common::{
     PageInfo, PaginationInput, decode_cursor, encode_cursor, extract_graphql_context,
-    require_graphql_auth, require_module_enabled, resolve_graphql_locale,
+    require_graphql_auth, require_module_enabled, require_modules_enabled, resolve_graphql_locale,
     resolve_graphql_tenant_id,
 };
 pub use contribution::GraphqlContributionDescriptor;

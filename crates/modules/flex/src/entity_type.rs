@@ -7,6 +7,19 @@ pub const ORDER_ENTITY_TYPE: &str = "order";
 pub const TOPIC_ENTITY_TYPE: &str = "topic";
 pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";
 
+/// Explicit product donor identity to owning module, not a prefix heuristic.
+/// A new attached donor must declare its owner as well as register its adapter.
+pub(crate) fn attached_donor_module_slug(entity_type: &str) -> Option<&'static str> {
+    match entity_type {
+        USER_ENTITY_TYPE => Some("auth"),
+        PRODUCT_ENTITY_TYPE => Some("product"),
+        ORDER_ENTITY_TYPE => Some("order"),
+        TOPIC_ENTITY_TYPE => Some("forum"),
+        TAXONOMY_CATEGORY_ENTITY_TYPE => Some("taxonomy"),
+        _ => None,
+    }
+}
+
 /// Flex donor identifiers are product-contract names, not field keys. A donor
 /// may therefore be namespaced (`taxonomy.category`) while every segment keeps
 /// the same conservative identifier alphabet used by existing donors.

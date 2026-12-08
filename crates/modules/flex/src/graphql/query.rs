@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::{
     AttachedFieldPolicyObject, AttachedValuesObject, FieldDefinitionObject, FlexEntryObject,
     FlexSchemaObject, StandaloneFieldPolicyObject, attached_values_context, bad_user_input,
-    map_flex_error, map_standalone_field_policy_error, require_access, resolve_entity_type,
+    map_flex_error, map_standalone_field_policy_error, require_access, require_attached_access,
     runtime::runtime,
 };
 use crate::FieldDefinitionView;
@@ -22,9 +22,9 @@ impl FlexQuery {
         entity_type: Option<String>,
         #[graphql(default)] pagination: PaginationInput,
     ) -> Result<Vec<FieldDefinitionObject>> {
-        let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_LIST).await?;
+        let (tenant, _, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_LIST, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
 
         let rows = crate::list_field_definitions_with_cache(
             runtime.field_registry(),
@@ -46,9 +46,9 @@ impl FlexQuery {
         entity_type: Option<String>,
         id: Uuid,
     ) -> Result<Option<FieldDefinitionObject>> {
-        let (tenant, _) = require_access(ctx, Permission::FLEX_SCHEMAS_READ).await?;
+        let (tenant, _, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_READ, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
 
         crate::find_field_definition(
             runtime.field_registry(),
@@ -70,9 +70,9 @@ impl FlexQuery {
         ctx: &Context<'_>,
         entity_type: Option<String>,
     ) -> Result<Vec<AttachedFieldPolicyObject>> {
-        let (tenant, auth) = require_access(ctx, Permission::FLEX_SCHEMAS_LIST).await?;
+        let (tenant, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_LIST, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
         let definitions = crate::list_field_definitions_with_cache(
             runtime.field_registry(),
             runtime.db(),
@@ -121,9 +121,9 @@ impl FlexQuery {
         entity_id: Uuid,
         preferred_locale: String,
     ) -> Result<AttachedValuesObject> {
-        let (tenant, auth) = require_access(ctx, Permission::FLEX_ENTRIES_READ).await?;
+        let (tenant, auth, entity_type) =
+            require_attached_access(ctx, Permission::FLEX_ENTRIES_READ, entity_type).await?;
         let runtime = runtime(ctx)?;
-        let entity_type = resolve_entity_type(entity_type)?;
         let context = attached_values_context(&auth, preferred_locale, None);
         let values = runtime
             .attached_values()

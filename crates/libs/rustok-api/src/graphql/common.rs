@@ -188,13 +188,19 @@ fn module_check_error(source: impl std::error::Error + Send + Sync + 'static) ->
 }
 
 pub async fn require_module_enabled(ctx: &Context<'_>, slug: &str) -> Result<()> {
+    require_modules_enabled(ctx, &[slug]).await
+}
+
+/// Require every named module under the same effective tenant policy snapshot.
+/// This is request admission, not a transaction-held lifecycle fence.
+pub async fn require_modules_enabled(ctx: &Context<'_>, slugs: &[&str]) -> Result<()> {
     use crate::graphql::GraphqlRuntimeInputs;
     use crate::module_policy::{
         ModuleEffectivePolicyReaderError, SharedModuleEffectivePolicyReader,
     };
 
     let tenant = ctx.data::<TenantContext>()?;
-    let enabled = if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+    let denied = if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
         // A serving schema must never fall back to direct tenant override
         // reads: those omit default selection and dependency/maintenance policy.
         let reader = inputs
@@ -205,20 +211,30 @@ pub async fn require_module_enabled(ctx: &Context<'_>, slug: &str) -> Result<()>
             .resolve(tenant.id)
             .await
             .map_err(module_check_error)?;
-        policy
-            .decisions
-            .iter()
-            .any(|decision| decision.module_slug == slug && decision.enabled)
+        slugs.iter().copied().find(|slug| {
+            !policy
+                .decisions
+                .iter()
+                .any(|decision| decision.module_slug == *slug && decision.enabled)
+        })
     } else {
         // Detached domain schemas (without a host composition) can only check
         // explicit tenant intent. They do not represent platform availability.
         let db = ctx.data::<DatabaseConnection>()?;
-        crate::is_tenant_module_enabled(db, tenant.id, slug)
-            .await
-            .map_err(module_check_error)?
+        let mut denied = None;
+        for &slug in slugs {
+            if !crate::is_tenant_module_enabled(db, tenant.id, slug)
+                .await
+                .map_err(module_check_error)?
+            {
+                denied = Some(slug);
+                break;
+            }
+        }
+        denied
     };
 
-    if !enabled {
+    if let Some(slug) = denied {
         return Err(async_graphql::Error::new(format!(
             "Module '{slug}' is not enabled for this tenant"
         ))

@@ -148,6 +148,27 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .ok_or_else(|| test_error("source attached write did not publish a ChangeCursor"))?;
 
     let schema = graphql_schema(db.clone());
+    set_taxonomy_enabled(&db, tenant_id, false).await?;
+    let disabled_donor = execute_graphql(
+        &schema,
+        tenant_id,
+        actor_id,
+        &[Permission::FLEX_SCHEMAS_LIST],
+        policy_query(),
+    )
+    .await;
+    assert_graphql_error_code(&disabled_donor, "MODULE_NOT_ENABLED")?;
+    let disabled_mutation = execute_graphql(
+        &schema,
+        tenant_id,
+        actor_id,
+        &[Permission::FLEX_SCHEMAS_UPDATE],
+        set_policy_mutation("PUBLIC", true, FIELD_KEY),
+    )
+    .await;
+    assert_graphql_error_code(&disabled_mutation, "MODULE_NOT_ENABLED")?;
+    set_taxonomy_enabled(&db, tenant_id, true).await?;
+
     let default_policy = successful_graphql(
         execute_graphql(
             &schema,
@@ -360,10 +381,11 @@ fn graphql_schema(db: DatabaseConnection) -> FlexPolicySchema {
         db.clone(),
         field_registry,
         Arc::new(UncachedFieldDefinitions),
-        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db)),
+        Arc::new(FlexAttachedValuesGraphqlAdapter::new(db.clone())),
     );
 
     Schema::build(FlexQuery, FlexMutation, EmptySubscription)
+        .data(db)
         .data(runtime)
         .finish()
 }
@@ -615,6 +637,30 @@ async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid) -> TestResult<()>
             "Flex attached policy RBAC evidence".into(),
             format!("flex-attached-policy-{}", tenant_id.simple()).into(),
         ],
+    ))
+    .await?;
+    // This detached GraphQL fixture uses explicit tenant intent, not the
+    // serving host's effective-policy projection.
+    for slug in ["flex", "taxonomy"] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES ($1, $2, $3, true, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            vec![Uuid::new_v4().into(), tenant_id.into(), slug.into()],
+        ))
+        .await?;
+    }
+    Ok(())
+}
+
+async fn set_taxonomy_enabled(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    enabled: bool,
+) -> TestResult<()> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE tenant_modules SET enabled = $1 WHERE tenant_id = $2 AND module_slug = 'taxonomy'",
+        vec![enabled.into(), tenant_id.into()],
     ))
     .await?;
     Ok(())
