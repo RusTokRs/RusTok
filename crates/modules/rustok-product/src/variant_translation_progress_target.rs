@@ -307,6 +307,7 @@ fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
     crate::translation_change_cursor::decode_versioned(
         COMMIT_CURSOR_PREFIX,
+        "",
         cursor,
         "product.variant_translation_change_cursor_invalid",
         "Product Variant translation change cursor is invalid",

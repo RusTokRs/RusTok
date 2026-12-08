@@ -3,7 +3,8 @@ use std::{sync::Arc, time::Duration};
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
 use rustok_product::{
-    CatalogService, ProductImageTranslationTargetProvider, ProductTranslationTargetProvider,
+    CatalogService, ProductCatalogSchemaService, ProductImageTranslationTargetProvider,
+    ProductTranslationTargetProvider,
     ProductVariantTranslationTargetProvider, entities::product,
     index_channel_visibility::decode_product_visibility,
     services::catalog::helpers::product_channel_visibility_condition,
@@ -223,6 +224,137 @@ async fn product_child_translation_cursors_preserve_late_commits_in_both_streams
     })
     .await
     .expect("Product Variant and Image cursors must follow commit order");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn product_schema_translation_cursors_preserve_late_commits_in_every_stream() {
+    with_product_postgres_database("rustok_product_schema_translation_order", |db| async move {
+        let tenant_id = Uuid::new_v4();
+        let event_a = Uuid::new_v4();
+        let event_b = Uuid::new_v4();
+        let journals = [
+            ("product_attribute_translation_change_journal", "attribute_id"),
+            ("product_attribute_schema_translation_change_journal", "schema_id"),
+            ("product_category_form_translation_change_journal", "category_id"),
+            ("product_attribute_value_translation_change_journal", "product_id, value_id"),
+            ("product_variant_attribute_value_translation_change_journal", "product_id, variant_id, value_id"),
+            ("product_category_seo_translation_change_journal", "category_id"),
+        ];
+        let journal_insert = |table, columns: &str, event_id: Uuid, revision: &str| {
+            let ids = columns.split(',').count();
+            let placeholders = (1..=ids + 3)
+                .map(|index| format!("${index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut values: Vec<sea_orm::Value> = vec![event_id.into(), tenant_id.into()];
+            values.extend((0..ids).map(|_| sea_orm::Value::from(Uuid::new_v4())));
+            values.push(revision.to_owned().into());
+            Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!(
+                    "INSERT INTO {table}
+                     (root_event_id, tenant_id, {columns}, resource_revision, lifecycle)
+                     VALUES ({placeholders}, 'active')"
+                ),
+                values,
+            )
+        };
+        let slow = db.begin().await?;
+        for (table, columns) in journals {
+            slow.execute_raw(journal_insert(table, columns, event_a, "late-commit"))
+                .await?;
+        }
+        let fast = db.begin().await?;
+        for (table, columns) in journals.into_iter().rev() {
+            fast.execute_raw(journal_insert(table, columns, event_b, "early-commit"))
+                .await?;
+        }
+        tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+        let service = Arc::new(ProductCatalogSchemaService::new(
+            db.clone(),
+            rustok_test_utils::mock_transactional_event_bus(),
+        ));
+        let attribute = ProductCatalogSchemaService::attribute_translation_target_provider(
+            Arc::clone(&service),
+        );
+        let attribute_schema = ProductCatalogSchemaService::attribute_schema_translation_target_provider(
+            Arc::clone(&service),
+        );
+        let category_form = ProductCatalogSchemaService::category_form_translation_target_provider(
+            Arc::clone(&service),
+        );
+        let attribute_value = ProductCatalogSchemaService::attribute_value_translation_target_provider(
+            Arc::clone(&service),
+        );
+        let variant_attribute_value = ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
+            Arc::clone(&service),
+        );
+        let category_seo = ProductCatalogSchemaService::category_seo_translation_target_provider(
+            Arc::clone(&service),
+        );
+        let providers: [&dyn TranslationTargetProvider; 6] = [
+            &attribute,
+            &attribute_schema,
+            &category_form,
+            &attribute_value,
+            &variant_attribute_value,
+            &category_seo,
+        ];
+        let context = || {
+            PortContext::new(
+                tenant_id.to_string(),
+                PortActor::system(),
+                "en",
+                "product-schema-translation-commit-order",
+            )
+            .with_deadline(Duration::from_secs(5))
+        };
+        let mut checkpoints = Vec::new();
+        for provider in providers {
+            let page = provider
+                .read_changes(
+                    context(),
+                    TranslationTargetChangesRequest { after: None, limit: 1 },
+                )
+                .await?;
+            assert_eq!(page.changes.len(), 1);
+            assert_eq!(page.changes[0].resource_revision.as_str(), "early-commit");
+            assert!(page.next_cursor.is_some());
+            checkpoints.push(page.next_cursor);
+        }
+        slow.commit().await?;
+        for (provider, after) in providers.into_iter().zip(checkpoints) {
+            let page = provider
+                .read_changes(
+                    context(),
+                    TranslationTargetChangesRequest { after, limit: 1 },
+                )
+                .await?;
+            assert_eq!(page.changes.len(), 1);
+            assert_eq!(page.changes[0].resource_revision.as_str(), "late-commit");
+            let replay = provider
+                .read_changes(
+                    context(),
+                    TranslationTargetChangesRequest {
+                        after: Some(OpaqueCursor::new("v1:999:999")?),
+                        limit: 10,
+                    },
+                )
+                .await?;
+            let revisions: Vec<_> = replay
+                .changes
+                .iter()
+                .map(|change| change.resource_revision.as_str())
+                .collect();
+            assert_eq!(revisions, ["early-commit", "late-commit"]);
+            assert_eq!(replay.next_cursor, page.next_cursor);
+        }
+        Ok(())
+    })
+    .await
+    .expect("Product schema translation journals must follow commit order");
 }
 
 #[tokio::test]

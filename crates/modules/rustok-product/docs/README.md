@@ -15,21 +15,22 @@
 
 ## Product translation journal
 
-The Product, Variant, and Image translation providers expose tenant-scoped
-commit positions instead of identity sequences allocated at insert time.
-PostgreSQL assigns positions using one shared tenant head at commit, so a
-transaction writing several journals does not acquire allocator locks in
+The nine active Product translation providers expose tenant-scoped commit
+positions instead of identity sequences allocated at insert time. Product,
+Variant, Image, Attribute, Attribute Schema, Category Form, Attribute Value,
+Variant Attribute Value, and Category SEO share one PostgreSQL tenant head.
+A transaction writing several journals does not acquire allocator locks in
 different orders. Each target reads its own journal and may have gaps in its
 positions. Progress and bounded change pages use the same positions. A valid
 old checkpoint restarts the retained journal so previously skipped changes
 can be observed.
 
-Apply migrations `m20261208_000052_order_product_translation_change_commits`
-and `m20261208_000053_order_product_child_translation_change_commits` in a
-maintenance window before enabling the new readers. Drain older inventory
-readers before persisting versioned Product, Variant, or Image checkpoints.
-Other Product translation targets with separate journals are not part of this
-cutover.
+Apply Product migrations `m20261208_000052_order_product_translation_change_commits`,
+`m20261208_000053_order_product_child_translation_change_commits`, and
+`m20261208_000054_order_product_schema_translation_change_commits` in order
+in a maintenance window before enabling the new readers. Drain older
+inventory readers before persisting versioned checkpoints. The Option
+journal has no active Translation provider and is not part of this cutover.
 
 ## Scope
 

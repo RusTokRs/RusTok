@@ -47,7 +47,7 @@ const TRANSLATION_OWNER_SLUG: &str = "product";
 const TRANSLATION_RESOURCE_KIND: &str = "attribute_value";
 const VALUE_FIELD: &str = "value";
 const OPERATION_APPLY_PATCH: &str = "translation_target_apply_attribute_value_patch";
-const CHANGE_CURSOR_VERSION: &str = "v1";
+const COMMIT_CURSOR_PREFIX: &str = "product-attribute-value-2:";
 const MAX_CHANGE_PAGE: u16 = 200;
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
 
@@ -515,7 +515,7 @@ WHERE pav.tenant_id = $1
             .db
             .query_one_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "SELECT MAX(change_seq) AS highwater FROM product_attribute_value_translation_change_journal WHERE tenant_id = $1",
+                "SELECT MAX(commit_position) AS highwater FROM product_attribute_value_translation_change_journal WHERE tenant_id = $1",
                 vec![tenant_id.into()],
             ))
             .await?
@@ -553,12 +553,12 @@ WHERE pav.tenant_id = $1
             .query_all_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 r#"
-SELECT change_seq, value_id, resource_revision, lifecycle
+SELECT commit_position AS change_seq, value_id, resource_revision, lifecycle
 FROM product_attribute_value_translation_change_journal
 WHERE tenant_id = $1
-  AND change_seq > $2
-  AND change_seq <= $3
-ORDER BY change_seq ASC
+  AND commit_position > $2
+  AND commit_position <= $3
+ORDER BY commit_position ASC
 LIMIT $4
 "#,
                 vec![
@@ -1461,38 +1461,24 @@ fn parse_resource_cursor(value: &str) -> Result<Uuid, PortError> {
 }
 
 fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
-    OpaqueCursor::new(format!("{CHANGE_CURSOR_VERSION}:{through}:{after}")).map_err(|error| {
-        PortError::invariant_violation(
-            "product.attribute_value_translation_change_cursor_invalid",
-            error.to_string(),
-        )
-    })
+    crate::translation_change_cursor::encode_versioned(
+        COMMIT_CURSOR_PREFIX,
+        through,
+        after,
+        "product.attribute_value_translation_change_cursor_invalid",
+        "Product attribute-value translation change cursor bounds are invalid",
+    )
 }
 
 fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
-    let mut parts = cursor.as_str().split(':');
-    let version = parts.next();
-    let through = parts.next().and_then(|value| value.parse::<u64>().ok());
-    let after = parts.next().and_then(|value| value.parse::<u64>().ok());
-    if version != Some(CHANGE_CURSOR_VERSION)
-        || parts.next().is_some()
-        || through.is_none()
-        || after.is_none()
-    {
-        return Err(PortError::validation(
-            "product.attribute_value_translation_change_cursor_invalid",
-            "Product attribute-value translation change cursor is invalid",
-        ));
-    }
-    let through = through.unwrap_or_default();
-    let after = after.unwrap_or_default();
-    if through == 0 || after == 0 || after > through {
-        return Err(PortError::validation(
-            "product.attribute_value_translation_change_cursor_invalid",
-            "Product attribute-value translation change cursor bounds are invalid",
-        ));
-    }
-    Ok((through, after))
+    crate::translation_change_cursor::decode_versioned(
+        COMMIT_CURSOR_PREFIX,
+        "v1:",
+        cursor,
+        "product.attribute_value_translation_change_cursor_invalid",
+        "Product attribute-value translation change cursor is invalid",
+        "Product attribute-value translation change cursor bounds are invalid",
+    )
 }
 
 fn opaque_revision(value: String, field: &'static str) -> Result<OpaqueRevision, PortError> {

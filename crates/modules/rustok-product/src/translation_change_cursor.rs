@@ -59,6 +59,7 @@ pub(crate) fn encode_versioned(
 /// the retained journal rather than interpreting legacy bounds as positions.
 pub(crate) fn decode_versioned(
     prefix: &'static str,
+    legacy_prefix: &'static str,
     cursor: &OpaqueCursor,
     error_code: &'static str,
     invalid_message: &'static str,
@@ -70,7 +71,14 @@ pub(crate) fn decode_versioned(
                 .map_err(|_| PortError::validation(error_code, invalid_message))?;
             decode(&positions, error_code, invalid_message, bounds_message)
         }
-        None => decode(cursor, error_code, invalid_message, bounds_message).map(|_| (0, 0)),
+        None => {
+            let legacy_positions = cursor
+                .as_str()
+                .strip_prefix(legacy_prefix)
+                .and_then(|value| OpaqueCursor::new(value).ok())
+                .ok_or_else(|| PortError::validation(error_code, invalid_message))?;
+            decode(&legacy_positions, error_code, invalid_message, bounds_message).map(|_| (0, 0))
+        }
     }
 }
 

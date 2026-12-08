@@ -77,6 +77,7 @@ mod m20261202_000050_enforce_product_channel_visibility;
 mod m20261203_000051_create_product_index_refresh_causes;
 mod m20261208_000052_order_product_translation_change_commits;
 mod m20261208_000053_order_product_child_translation_change_commits;
+mod m20261208_000054_order_product_schema_translation_change_commits;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -164,11 +165,24 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261203_000051_create_product_index_refresh_causes::Migration),
         Box::new(m20261208_000052_order_product_translation_change_commits::Migration),
         Box::new(m20261208_000053_order_product_child_translation_change_commits::Migration),
+        Box::new(m20261208_000054_order_product_schema_translation_change_commits::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261208_000054_order_product_schema_translation_change_commits",
+            vec![
+                "m20261208_000053_order_product_child_translation_change_commits",
+                "m20260913_000026_add_product_attribute_translation_change_journal",
+                "m20260913_000027_add_product_attribute_schema_translation_change_journal",
+                "m20260913_000028_add_product_category_form_translation_change_journal",
+                "m20260913_000029_add_product_attribute_value_translation_target",
+                "m20260913_000030_add_product_variant_attribute_value_translation_target",
+                "m20260913_000031_add_product_category_seo_translation_target",
+            ],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261208_000053_order_product_child_translation_change_commits",
             vec![
