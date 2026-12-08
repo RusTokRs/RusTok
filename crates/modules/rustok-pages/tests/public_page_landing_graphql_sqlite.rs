@@ -91,6 +91,73 @@ struct PublishedFixture {
 }
 
 #[tokio::test]
+async fn starter_catalog_preserves_metadata_with_aliased_document_fragments() -> TestResult<()> {
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    enable_pages_module(&db, tenant).await?;
+    let document = json!({
+        "pages": [{"id": "p", "component": {"id": "root", "type": "wrapper"}}]
+    });
+    let starter = rustok_pages::PageStarterService::new(db.clone())
+        .save(
+            tenant,
+            &SecurityContext::system(),
+            rustok_pages::SavePageStarterInput {
+                key: "landing-product".into(),
+                name: "Tenant landing".into(),
+                category: "local".into(),
+                description: None,
+                thumbnail_url: None,
+                default_template_key: None,
+                expected_revision: None,
+                content: document.clone(),
+            },
+        )
+        .await?;
+    let schema = schema(
+        &db,
+        tenant,
+        None,
+        Some(auth(tenant, vec![Permission::PAGES_READ])),
+    );
+    let data = execute(
+        &schema,
+        r#"
+        query Catalog {
+            summaries: pageStarters(category: "LOCAL") { key name revision }
+            full: pageStarters(category: "local") { ...Body }
+            old: pageStarters(category: "landing") { key }
+        }
+        fragment Body on GqlPageStarter {
+            key
+            ... on GqlPageStarter { payload: contentJson }
+        }
+    "#,
+        json!({}),
+    )
+    .await?;
+    assert_eq!(
+        data["summaries"],
+        json!([{"key": "landing-product", "name": "Tenant landing", "revision": starter.revision}])
+    );
+    let full = data["full"].as_array().unwrap();
+    assert_eq!(full.len(), 1);
+    assert_eq!(full[0]["key"], "landing-product");
+    assert_eq!(
+        serde_json::from_str::<Value>(full[0]["payload"].as_str().unwrap())?,
+        document
+    );
+    assert!(
+        !data["old"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["key"] == "landing-product")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn page_lists_apply_the_same_bounds_to_authors_and_visitors() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;

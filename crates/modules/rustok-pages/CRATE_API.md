@@ -131,7 +131,11 @@ storefront caches are up to date.
 `PageStarterService` and the `pageStarters`, `pageStarter`, `savePageStarter`,
 `updatePageStarterMetadata`, `instantiatePageStarter`, and `deletePageStarter` GraphQL operations expose a
 tenant-local library. Listing merges built-ins and tenant records by key (tenant
-wins), orders by key, and filters category case-insensitively. Catalog access
+wins), orders by key, and filters category case-insensitively. A
+`pageStarters` selection without `contentJson` reads only tenant metadata and
+revision columns. Selecting `contentJson` (including under an alias or
+fragment) reads the body and its metadata from the same row. The schema and
+catalog filtering rules are identical for both selections. Catalog access
 requires an authenticated tenant-wide Pages grant; writes require `pages:manage`.
 Saving checks key and default layout key syntax and whether Fly can clone the
 document; instantiation reissues component identities. This is not full

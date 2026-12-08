@@ -1,6 +1,7 @@
 //! GraphQL query and mutation surface for starter presets.
 use async_graphql::{
-    Context, ErrorExtensions, InputObject, MaybeUndefined, Object, Result, SimpleObject,
+    ComplexObject, Context, ErrorExtensions, InputObject, MaybeUndefined, Object, Result,
+    SimpleObject,
 };
 use rustok_api::{
     AuthContext, Permission, TenantContext, graphql::require_module_enabled,
@@ -27,6 +28,7 @@ fn starter_error(error: PagesError) -> async_graphql::Error {
 }
 
 #[derive(Clone, Debug, SimpleObject)]
+#[graphql(complex)]
 pub struct GqlPageStarter {
     pub id: Uuid,
     pub key: String,
@@ -35,13 +37,33 @@ pub struct GqlPageStarter {
     pub description: Option<String>,
     pub thumbnail_url: Option<String>,
     pub default_template_key: String,
-    pub content_json: String,
+    #[graphql(skip)]
+    content: Option<serde_json::Value>,
     /// Null for built-ins; tenant records require this token for update or delete.
     pub revision: Option<Uuid>,
 }
 
+#[ComplexObject]
+impl GqlPageStarter {
+    async fn content_json(&self) -> Result<String> {
+        let content = self
+            .content
+            .as_ref()
+            .ok_or_else(|| async_graphql::Error::new("Starter document was not selected"))?;
+        serde_json::to_string(content).map_err(|error| {
+            async_graphql::Error::new(format!("Cannot serialize starter: {error}"))
+        })
+    }
+}
+
 impl From<PageStarterRecord> for GqlPageStarter {
     fn from(value: PageStarterRecord) -> Self {
+        value.map_content(Some).into()
+    }
+}
+
+impl From<PageStarterRecord<Option<serde_json::Value>>> for GqlPageStarter {
+    fn from(value: PageStarterRecord<Option<serde_json::Value>>) -> Self {
         Self {
             id: value.id,
             key: value.key,
@@ -54,7 +76,7 @@ impl From<PageStarterRecord> for GqlPageStarter {
                 .and_then(starter_thumbnail_link)
                 .map(str::to_owned),
             default_template_key: value.default_template_key,
-            content_json: serde_json::to_string(&value.content).unwrap_or_default(),
+            content: value.content,
             revision: value.revision,
         }
     }
@@ -190,10 +212,22 @@ impl PageStarterQuery {
     ) -> Result<Vec<GqlPageStarter>> {
         require_module_enabled(ctx, "pages").await?;
         let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_READ)?;
-        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
-            .list(tenant_id, &security, category.as_deref())
+        let service = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone());
+        if ctx.look_ahead().field("contentJson").exists() {
+            return service
+                .list(tenant_id, &security, category.as_deref())
+                .await
+                .map(|rows| rows.into_iter().map(Into::into).collect())
+                .map_err(starter_error);
+        }
+        service
+            .list_summaries(tenant_id, &security, category.as_deref())
             .await
-            .map(|rows| rows.into_iter().map(Into::into).collect())
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| row.map_content(|_| None).into())
+                    .collect()
+            })
             .map_err(starter_error)
     }
 

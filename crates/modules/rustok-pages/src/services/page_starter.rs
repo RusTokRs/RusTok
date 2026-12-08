@@ -3,7 +3,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use chrono::Utc;
 use sea_orm::{
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait, FromQueryResult,
+    QueryFilter, QueryResult, QuerySelect, Select,
     sea_query::{Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,7 @@ use crate::error::{PagesError, PagesResult};
 use crate::services::rbac::can_read_page_source;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PageStarterRecord {
+pub struct PageStarterRecord<Body = serde_json::Value> {
     pub id: Uuid,
     pub key: String,
     pub category: String,
@@ -32,9 +33,81 @@ pub struct PageStarterRecord {
     pub description: Option<String>,
     pub thumbnail_url: Option<String>,
     pub default_template_key: String,
-    pub content: serde_json::Value,
+    pub content: Body,
     /// None for built-ins; tenant-owned rows carry a compare-and-swap token.
     pub revision: Option<Uuid>,
+}
+
+impl<Body> PageStarterRecord<Body> {
+    pub(crate) fn map_content<Output>(
+        self,
+        map: impl FnOnce(Body) -> Output,
+    ) -> PageStarterRecord<Output> {
+        PageStarterRecord {
+            id: self.id,
+            key: self.key,
+            category: self.category,
+            name: self.name,
+            description: self.description,
+            thumbnail_url: self.thumbnail_url,
+            default_template_key: self.default_template_key,
+            revision: self.revision,
+            content: map(self.content),
+        }
+    }
+}
+
+impl FromQueryResult for PageStarterRecord<()> {
+    fn from_query_result(row: &QueryResult, prefix: &str) -> Result<Self, DbErr> {
+        Ok(Self {
+            id: row.try_get(prefix, "id")?,
+            key: row.try_get(prefix, "starter_key")?,
+            category: row.try_get(prefix, "category")?,
+            name: row.try_get(prefix, "name")?,
+            description: row.try_get(prefix, "description")?,
+            thumbnail_url: row.try_get(prefix, "thumbnail_url")?,
+            default_template_key: row.try_get(prefix, "default_template_key")?,
+            revision: Some(row.try_get(prefix, "revision")?),
+            content: (),
+        })
+    }
+}
+
+fn starter_rows(tenant_id: Uuid) -> Select<page_starter::Entity> {
+    page_starter::Entity::find().filter(page_starter::Column::TenantId.eq(tenant_id))
+}
+
+fn starter_summary_rows(tenant_id: Uuid) -> Select<page_starter::Entity> {
+    use page_starter::Column;
+    starter_rows(tenant_id).select_only().columns([
+        Column::Id,
+        Column::StarterKey,
+        Column::Category,
+        Column::Name,
+        Column::Description,
+        Column::ThumbnailUrl,
+        Column::DefaultTemplateKey,
+        Column::Revision,
+    ])
+}
+
+fn merge_catalog<Body>(
+    builtins: impl IntoIterator<Item = PageStarterRecord<Body>>,
+    tenant_rows: impl IntoIterator<Item = PageStarterRecord<Body>>,
+    category: Option<&str>,
+) -> Vec<PageStarterRecord<Body>> {
+    // Merge before filtering: a tenant override in a different category
+    // must hide the built-in instead of revealing it under the old category.
+    let catalog: std::collections::BTreeMap<_, _> = builtins
+        .into_iter()
+        .chain(tenant_rows)
+        .map(|starter| (starter.key.clone(), starter))
+        .collect();
+    let category = category.map(str::trim).filter(|value| !value.is_empty());
+    catalog
+        .into_values()
+        .filter(|starter| category.is_none_or(|value| starter.category.eq_ignore_ascii_case(value)))
+        .collect()
 }
 
 impl TryFrom<page_starter::Model> for PageStarterRecord {
@@ -161,28 +234,32 @@ impl PageStarterService {
         category: Option<&str>,
     ) -> PagesResult<Vec<PageStarterRecord>> {
         require_scope(security, Action::Read)?;
-        let custom_rows: Vec<PageStarterRecord> = page_starter::Entity::find()
-            .filter(page_starter::Column::TenantId.eq(tenant_id))
+        let custom_rows: Vec<PageStarterRecord> = starter_rows(tenant_id)
             .all(&self.db)
             .await?
             .into_iter()
             .map(TryInto::try_into)
             .collect::<PagesResult<Vec<_>>>()?;
 
-        let mut catalog = builtin_starters()?
+        Ok(merge_catalog(builtin_starters()?, custom_rows, category))
+    }
+
+    /// Lists the same catalog without reading tenant document bodies.
+    pub async fn list_summaries(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        category: Option<&str>,
+    ) -> PagesResult<Vec<PageStarterRecord<()>>> {
+        require_scope(security, Action::Read)?;
+        let rows = starter_summary_rows(tenant_id)
+            .into_model::<PageStarterRecord<()>>()
+            .all(&self.db)
+            .await?;
+        let builtins = builtin_starters()?
             .into_iter()
-            .map(|starter| (starter.key.clone(), starter))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        for starter in custom_rows {
-            catalog.insert(starter.key.clone(), starter);
-        }
-        let category = category.map(str::trim).filter(|value| !value.is_empty());
-        Ok(catalog
-            .into_values()
-            .filter(|starter| {
-                category.is_none_or(|value| starter.category.eq_ignore_ascii_case(value))
-            })
-            .collect())
+            .map(|row| row.map_content(|_| ()));
+        Ok(merge_catalog(builtins, rows, category))
     }
 
     /// Gets a single starter by key.
@@ -1194,6 +1271,17 @@ fn builtin_starters() -> PagesResult<Vec<PageStarterRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_summary_select_does_not_read_tenant_documents() {
+        use sea_orm::{DbBackend, QueryTrait};
+
+        let statement = starter_summary_rows(Uuid::new_v4()).build(DbBackend::Postgres);
+        assert!(statement.sql.contains("\"page_starters\".\"starter_key\""));
+        assert!(statement.sql.contains("\"page_starters\".\"revision\""));
+        assert!(statement.sql.contains("\"page_starters\".\"tenant_id\""));
+        assert!(!statement.sql.contains("\"content\""));
+    }
 
     #[test]
     fn builtin_starters_are_valid_and_non_empty() {
