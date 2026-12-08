@@ -452,7 +452,7 @@ impl RootQuery {
         metrics::record_read_path_budget(
             "graphql",
             "root.module_navigation",
-            requested_limit,
+            Some(requested_limit),
             limit as u64,
             page.enabled_slugs.len(),
         );
