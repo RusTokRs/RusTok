@@ -265,6 +265,9 @@ async fn refresh(
     tokens
         .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
         .await
+        .inspect_err(|error| {
+            crate::services::auth_lifecycle::report_refresh_storage_error("publish_rotation", error)
+        })
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
@@ -603,6 +606,9 @@ async fn session_refresh(
     tokens
         .revalidate_persisted_for_publication(runtime_ctx.db(), &config, &user)
         .await
+        .inspect_err(|error| {
+            crate::services::auth_lifecycle::report_refresh_storage_error("publish_rotation", error)
+        })
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &rotated.cookie_value(),
