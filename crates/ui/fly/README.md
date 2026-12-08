@@ -306,9 +306,10 @@ Consumers must honor runtime error diagnostics before publishing.
 Page identities remain optional for legacy documents, but a page patch that sets `id` must supply a non-empty string; use `PagePatch.remove_fields` to clear an ID. Public document mutation helpers invalidate the cached project hash and component index, and compound theme/symbol commands publish changes only after validation succeeds.
 
 Catalog owners that need a locale-independent preflight can call
-`validate_page_structure` for the same page-list, ID, root, and metadata checks
-used by full project validation. This does not resolve shared sections or
-validate component contents.
+`validate_source_structure`. It shares the page-list, root, metadata and
+component-tree checks (including opaque children, IDs, limits and layout slots)
+with full project validation, without resolving shared sections or applying
+host provider and runtime policy.
 
 Mutating commands, including component patches, run the same full project validation before committing. A cached report is reused only for selection or an empty transaction; it cannot authorize a changed document. The patch-target validation API delegates to the canonical validator until dependency-complete incremental verification is available.
 Typed patch builders reconcile set/remove operations in call order. If a raw serialized

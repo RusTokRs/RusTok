@@ -1770,6 +1770,17 @@ async fn raw_starter_writes_cannot_replace_a_usable_blueprint_with_an_invalid_on
         .await?;
 
     for invalid in [
+        json!({"flyDocumentKind": "starter_preset", "pages": [
+            page.clone(),
+            {"id": "p2", "component": {"id": "root2", "type": "wrapper", "components": [
+                {"id": "slot", "type": "page_content_slot"}
+            ]}}
+        ]}),
+        json!({"flyDocumentKind": "page", "pages": [
+            {"id": "p", "component": {"id": "root", "type": "wrapper", "components":
+                {"type": "default", "components": [{"id": "slot", "type": "page_content_slot"}]}
+            }}
+        ]}),
         json!({"flyDocumentKind": "layout_template", "pages": [page.clone()]}),
         json!({"flyDocumentKind": "section_symbol", "pages": [page.clone()]}),
         json!({"flyDocumentKind": "other", "pages": [page.clone()]}),

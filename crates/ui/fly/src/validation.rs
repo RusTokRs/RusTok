@@ -110,6 +110,20 @@ pub fn validate_project(
     validate_project_with_embed_registry(document, registries, limits, &embeds)
 }
 
+/// Validate the authored page tree before cloning a portable blueprint.
+/// Shared sections are left unresolved and no host provider policy is applied.
+pub fn validate_source_structure(
+    document: &ProjectDocument,
+    limits: ValidationLimits,
+) -> ValidationReport {
+    let mut report = validate_page_structure(document);
+    if report.page_count <= DEFAULT_MAXIMUM_PAGES {
+        validate_components(document, None, limits, &mut report);
+        validate_node_budget(limits, &mut report);
+    }
+    report
+}
+
 /// Validate a project with the host's embed-provider catalog.
 pub fn validate_project_with_embed_registry(
     document: &ProjectDocument,
@@ -167,11 +181,25 @@ pub fn validate_project_with_embed_registry(
     let index = effective_document.component_index();
     validate_theme_tokens(effective_document, &mut report);
     // Validate the effective page tree: shared symbols are materialized before publish too.
-    validate_components(effective_document, registries, embeds, limits, &mut report);
+    validate_components(
+        effective_document,
+        Some((registries, embeds)),
+        limits,
+        &mut report,
+    );
     validate_assets(effective_document, &mut report);
     validate_style_rules(effective_document, index, &mut report);
     validate_symbols(document, registries, embeds, limits, &mut report);
 
+    validate_node_budget(limits, &mut report);
+    report
+        .diagnostics
+        .extend(validate_runtime_extensions(effective_document));
+    deduplicate_diagnostics(&mut report.diagnostics);
+    report
+}
+
+fn validate_node_budget(limits: ValidationLimits, report: &mut ValidationReport) {
     if report.node_count > limits.maximum_nodes {
         report.diagnostics.push(ValidationDiagnostic {
             severity: ValidationSeverity::Error,
@@ -183,12 +211,6 @@ pub fn validate_project_with_embed_registry(
             ),
         });
     }
-
-    report
-        .diagnostics
-        .extend(validate_runtime_extensions(effective_document));
-    deduplicate_diagnostics(&mut report.diagnostics);
-    report
 }
 
 /// Validate a patched component against the complete current project.
@@ -245,7 +267,7 @@ fn validate_theme_tokens(document: &ProjectDocument, report: &mut ValidationRepo
 
 /// Validate the page list, navigation identity, editable roots, and page metadata
 /// without materializing shared sections or consulting a component registry.
-pub fn validate_page_structure(document: &ProjectDocument) -> ValidationReport {
+fn validate_page_structure(document: &ProjectDocument) -> ValidationReport {
     let mut report = ValidationReport {
         page_count: document.project().pages.len(),
         ..ValidationReport::default()
@@ -533,8 +555,7 @@ fn walk_opaque_value(
 /// the index is still built separately because `validate_style_rules` needs it before this runs.
 fn validate_components(
     document: &ProjectDocument,
-    registries: &RegistrySet,
-    embeds: &EmbedProviderRegistry,
+    providers: Option<(&RegistrySet, &EmbedProviderRegistry)>,
     limits: ValidationLimits,
     report: &mut ValidationReport,
 ) {
@@ -549,8 +570,7 @@ fn validate_components(
             root,
             0,
             &format!("pages[{page_index}].component"),
-            registries,
-            embeds,
+            providers,
             limits,
             document_kind,
             &mut ids,
@@ -584,8 +604,7 @@ fn walk_component(
     node: &ComponentNode,
     depth: usize,
     path: &str,
-    registries: &RegistrySet,
-    embeds: &EmbedProviderRegistry,
+    providers: Option<(&RegistrySet, &EmbedProviderRegistry)>,
     limits: ValidationLimits,
     document_kind: crate::DocumentKind,
     ids: &mut BTreeSet<String>,
@@ -681,6 +700,72 @@ fn walk_component(
         ));
     }
 
+    if let Some((registries, embeds)) = providers {
+        validate_component_content(component, path, registries, embeds, report);
+    }
+
+    // A *child list* can be opaque too (`ComponentChildren::Opaque`), and `children()` reports it
+    // as empty — a second blind spot of the same kind as an opaque node.
+    if let ComponentChildren::Opaque(value) = &component.components
+        && !value.is_null()
+    {
+        report.opaque_component_count += 1;
+        report.diagnostics.push(diagnostic(
+            ValidationSeverity::Warning,
+            "opaque_component_children",
+            format!("{path}.components"),
+            "child list does not match the typed model and is preserved verbatim; it is checked \
+             for ids, depth and node count but not for child rules",
+        ));
+        if let Some(children) = value.as_array() {
+            for (index, child) in children.iter().enumerate() {
+                walk_opaque_value(
+                    child,
+                    depth + 1,
+                    &format!("{path}.components[{index}]"),
+                    limits,
+                    document_kind,
+                    ids,
+                    slot_count,
+                    report,
+                );
+            }
+        } else {
+            walk_opaque_value(
+                value,
+                depth + 1,
+                &format!("{path}.components"),
+                limits,
+                document_kind,
+                ids,
+                slot_count,
+                report,
+            );
+        }
+    }
+
+    for (index, child) in component.children().iter().enumerate() {
+        walk_component(
+            child,
+            depth + 1,
+            &format!("{path}.components[{index}]"),
+            providers,
+            limits,
+            document_kind,
+            ids,
+            slot_count,
+            report,
+        );
+    }
+}
+
+fn validate_component_content(
+    component: &ComponentObject,
+    path: &str,
+    registries: &RegistrySet,
+    embeds: &EmbedProviderRegistry,
+    report: &mut ValidationReport,
+) {
     let component_type = component.component_type();
     let component_type_registered = registries.components.contains(component_type);
     if !component_type_registered {
@@ -734,61 +819,6 @@ fn walk_component(
             format!("{path}.{}", crate::FLY_EMBED_FIELD),
             reason,
         ));
-    }
-
-    // A *child list* can be opaque too (`ComponentChildren::Opaque`), and `children()` reports it
-    // as empty — a second blind spot of the same kind as an opaque node.
-    if let ComponentChildren::Opaque(value) = &component.components
-        && !value.is_null()
-    {
-        report.opaque_component_count += 1;
-        report.diagnostics.push(diagnostic(
-            ValidationSeverity::Warning,
-            "opaque_component_children",
-            format!("{path}.components"),
-            "child list does not match the typed model and is preserved verbatim; it is checked \
-             for ids, depth and node count but not for child rules",
-        ));
-        if let Some(children) = value.as_array() {
-            for (index, child) in children.iter().enumerate() {
-                walk_opaque_value(
-                    child,
-                    depth + 1,
-                    &format!("{path}.components[{index}]"),
-                    limits,
-                    document_kind,
-                    ids,
-                    slot_count,
-                    report,
-                );
-            }
-        } else {
-            walk_opaque_value(
-                value,
-                depth + 1,
-                &format!("{path}.components"),
-                limits,
-                document_kind,
-                ids,
-                slot_count,
-                report,
-            );
-        }
-    }
-
-    for (index, child) in component.children().iter().enumerate() {
-        walk_component(
-            child,
-            depth + 1,
-            &format!("{path}.components[{index}]"),
-            registries,
-            embeds,
-            limits,
-            document_kind,
-            ids,
-            slot_count,
-            report,
-        );
     }
 }
 
@@ -1202,8 +1232,7 @@ fn validate_symbols(
                     component,
                     1,
                     &format!("{path}.components[{component_index}]"),
-                    registries,
-                    embeds,
+                    Some((registries, embeds)),
                     limits,
                     crate::DocumentKind::Page,
                     &mut symbol_component_ids,
@@ -2337,6 +2366,36 @@ mod tests {
                 .iter()
                 .any(|d| d.code == "forbidden_page_content_slot")
         );
+    }
+
+    #[test]
+    fn source_structure_checks_opaque_slots_without_resolving_linked_sections() {
+        let mut source = json!({
+            "flyDocumentKind": "starter_preset",
+            "pages": [{
+                "id": "p",
+                "component": {
+                    "id": "root",
+                    "type": "wrapper",
+                    "components": [{ "id": "linked", "type": "symbol", "symbolId": "unbound" }]
+                }
+            }]
+        });
+        let thin = GrapesJsCodec::decode_ref(&source).expect("thin blueprint");
+        assert!(
+            validate_source_structure(&thin, ValidationLimits::default())
+                .errors()
+                .next()
+                .is_none()
+        );
+
+        source["pages"][0]["component"]["components"][0]["components"] =
+            json!({ "id": "slot", "type": "page_content_slot" });
+        let with_slot = GrapesJsCodec::decode_ref(&source).expect("blueprint with opaque children");
+        let report = validate_source_structure(&with_slot, ValidationLimits::default());
+        let error = report.errors().next().expect("layout-only slot");
+        assert_eq!(error.code, "forbidden_page_content_slot");
+        assert_eq!(error.path, "pages[0].component.components[0].components");
     }
 
     #[test]

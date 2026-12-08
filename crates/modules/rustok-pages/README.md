@@ -88,8 +88,10 @@ compatibility or drop migration is retained.
 - `rustok-content` supplies shared content status and locale helpers.
 - `rustok-page-builder` supplies capability contracts and rollout policy.
 - `fly` supplies the current project model, validation and deterministic
-  rendering. Starter instantiation handles the fallible `clone_as_page` identity remap: an
-  ambiguous starter returns a validation error rather than a partially remapped page.
+  rendering. Starter writes and instantiation check the authored Fly tree before cloning,
+  including layout-only slots inside typed or opaque children. The locale-independent
+  check leaves shared sections linked; locale-aware operations resolve them separately.
+  The fallible `clone_as_page` identity remap rejects ambiguous HTML and form IDs.
 - `rustok-channel` supplies channel module gating; Pages owns page-level channel
   visibility.
 - `rustok-api` supplies tenant/auth/request contracts.

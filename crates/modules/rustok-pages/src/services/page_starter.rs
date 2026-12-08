@@ -499,11 +499,7 @@ impl PageStarterService {
             .map_err(|_| PagesError::validation("Starter preview page index is out of range"))?;
         // Cloning enforces the same identity checks as creating a new starter and
         // turns the blueprint into the page shape consumed by the static renderer.
-        let page_document = document
-            .clone_as_page(&mut fly::UniqueIdGenerator::new("page"))
-            .map_err(|error| {
-                PagesError::validation(format!("Cannot instantiate starter: {error}"))
-            })?;
+        let page_document = clone_starter_document(&document)?;
         let mut resolved = fly::resolve_symbol_instances(&page_document)
             .map_err(|error| PagesError::validation(format!("Invalid starter symbols: {error}")))?;
         strip_site_symbol_projection(&mut resolved.project_mut().extensions);
@@ -972,7 +968,8 @@ impl PageStarterService {
     /// Clone a thin blueprint with new identities, but without a site symbol catalog.
     /// Use `instantiate_selected` before creating a page to bind the target locale's catalog.
     pub fn instantiate_starter(starter: &PageStarterRecord) -> PagesResult<String> {
-        let page_doc = clone_starter_blueprint(&starter.content)?;
+        let document = decode_thin_starter_blueprint(&starter.content)?;
+        let page_doc = clone_starter_document(&document)?;
         let value = fly::GrapesJsCodec::encode_value(&page_doc).map_err(|error| {
             PagesError::validation(format!("Cannot encode instantiated page: {error}"))
         })?;
@@ -1089,22 +1086,22 @@ fn decode_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::Pro
     Ok(document)
 }
 
-fn clone_starter_blueprint(content: &serde_json::Value) -> PagesResult<fly::ProjectDocument> {
-    let document = decode_thin_starter_blueprint(content)?;
+fn clone_starter_document(document: &fly::ProjectDocument) -> PagesResult<fly::ProjectDocument> {
     // Locale-independent structure is checked before cloning; exact-locale shared
     // references are validated by the owning operation when it has a locale.
-    let report = fly::validate_page_structure(&document);
+    let report = fly::validate_source_structure(document, fly::ValidationLimits::default());
     if let Some(error) = report.errors().next() {
         return Err(PagesError::validation(error.message.clone()));
     }
-    // Cloning performs the additional component, HTML ID and form identity checks.
+    // Cloning also checks whether HTML and form identities can be remapped safely.
     document
         .clone_as_page(&mut fly::UniqueIdGenerator::new("page"))
         .map_err(|error| PagesError::validation(format!("Cannot instantiate starter: {error}")))
 }
 
 fn validate_starter_content(content: &serde_json::Value) -> PagesResult<()> {
-    clone_starter_blueprint(content).map(|_| ())
+    let document = decode_thin_starter_blueprint(content)?;
+    clone_starter_document(&document).map(|_| ())
 }
 
 fn validate_metadata(category: &str, name: &str, layout: &str) -> PagesResult<()> {
