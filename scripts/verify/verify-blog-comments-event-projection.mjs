@@ -17,6 +17,9 @@ const files = {
   registry: 'crates/modules/rustok-blog/contracts/blog-fba-registry.json',
   handler: 'crates/modules/rustok-blog/src/services/comment_projection.rs',
   serviceExports: 'crates/modules/rustok-blog/src/services/mod.rs',
+  postEntity: 'crates/modules/rustok-blog/src/entities/blog_post.rs',
+  commentService: 'crates/modules/rustok-blog/src/services/comment.rs',
+  generationMigration: 'crates/modules/rustok-blog/src/migrations/m20261208_000001_add_blog_comment_projection_revision.rs',
   entity: 'crates/modules/rustok-blog/src/entities/blog_comment_projection_delivery.rs',
   migration: 'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs',
   migrationTable: 'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema/schema/tables/comment_projection_deliveries.rs',
@@ -65,6 +68,9 @@ const evidence = parse(files.evidence);
 const registry = parse(files.registry);
 const handler = read(files.handler);
 const serviceExports = read(files.serviceExports);
+const postEntity = read(files.postEntity);
+const commentService = read(files.commentService);
+const generationMigration = read(files.generationMigration);
 const entity = read(files.entity);
 const migration = read(files.migration);
 const migrationTable = read(files.migrationTable);
@@ -85,6 +91,9 @@ const sourceCases = [
   'stale_owner_read_retries_after_a_newer_projection_commits',
   'retained_event_identity_cannot_be_reused_for_another_post',
   'invalid_owner_count_rolls_back_without_acknowledging_delivery',
+  'comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent',
+  'stale_reconciliation_retries_after_newer_unchanged_reconciliation',
+  'stale_event_retries_after_reconciliation_commits',
 ];
 const postgresCases = [
   'duplicate_delivery_updates_counter_and_outbox_once',
@@ -119,11 +128,13 @@ if (
   evidence?.production_contract?.handler !== files.handler ||
   evidence?.production_contract?.delivery_entity !== files.entity ||
   evidence?.production_contract?.module_registration !== files.module ||
-  evidence?.production_contract?.delivery_migration !== files.migration
+  evidence?.production_contract?.delivery_migration !== files.migration ||
+  evidence?.production_contract?.cursor_revision_migration !== files.generationMigration
 ) failures.push(files.evidence + ': production source inventory drift');
 
 if (
   evidence?.production_contract?.snapshot_cursor?.field !== 'projection_revision' ||
+  evidence?.production_contract?.snapshot_cursor?.storage_field !== 'blog_posts.comment_projection_revision' ||
   evidence?.production_contract?.snapshot_cursor?.scope !== 'tenant/post' ||
   evidence?.production_contract?.snapshot_cursor?.event_id_role !== 'exact-delivery idempotency only; event IDs are never causal order' ||
   evidence?.production_contract?.snapshot_cursor?.out_of_order_cross_comment_safe !== true
@@ -186,8 +197,8 @@ if (
 
 const snapshotInvalidation = projection?.snapshot_invalidation ?? {};
 if (
-  snapshotInvalidation.source !== 'blog_comment_projection_deliveries' ||
-  snapshotInvalidation.cursor !== 'latest committed projection_revision for the tenant/post' ||
+  snapshotInvalidation.source !== 'blog_posts' ||
+  snapshotInvalidation.cursor !== 'latest committed comment_projection_revision for the tenant/post' ||
   snapshotInvalidation.keying !== 'public snapshot identity includes projection_revision' ||
   snapshotInvalidation.redis_enumeration !== false
 ) failures.push(files.registry + ': snapshot invalidation drift');
@@ -200,7 +211,7 @@ for (const marker of [
   'DomainEvent::CommentDeleted',
   'target_type == BLOG_POST_TARGET_TYPE',
   'fn authoritative_comment_count(total: u64) -> Result<i32, Error>',
-  'const MAX_PROJECTION_ATTEMPTS: usize = 5',
+  'const MAX_COMMENT_PROJECTION_ATTEMPTS: usize = 5',
   '.list_public_comments_for_target(',
   'ListCommentsFilter {',
   'page: 1,',
@@ -213,7 +224,10 @@ for (const marker of [
   'txn.rollback().await?;',
   'post.comment_count < 0',
   '.checked_sub(post.comment_count)',
-  'observed_revision.checked_add(1)',
+  'post.comment_projection_revision.checked_add(1)',
+  'blog_post::Column::CommentProjectionRevision',
+  'persist_comment_projection_in_tx',
+  'read_comment_projection_revision',
   'projection_revision: Set(next_projection_revision)',
   'blog_comment_projection_delivery::Entity::insert(',
   'DomainEvent::ReindexRequested',
@@ -234,11 +248,11 @@ for (const marker of [
 const projectStart = handler.indexOf('async fn project(');
 const projectEnd = handler.indexOf('#[async_trait]', projectStart);
 const projectBody = projectStart < 0 || projectEnd < 0 ? '' : handler.slice(projectStart, projectEnd);
-const ownerRead = projectBody.indexOf('.list_public_comments_for_target(');
+const ownerRead = projectBody.indexOf('read_authoritative_comment_count(');
 const transactionAfterRead = projectBody.indexOf('let txn = self.db.begin().await?;', ownerRead);
 const postLock = projectBody.indexOf('.lock_exclusive()', transactionAfterRead);
 const revisionCheck = projectBody.indexOf('if current_revision != observed_revision', postLock);
-const absoluteUpdate = projectBody.indexOf('let post_updated = if applied_delta == 0', revisionCheck);
+const absoluteUpdate = projectBody.indexOf('persist_comment_projection_in_tx(&txn, &post, authoritative_count)', revisionCheck);
 const receiptInsert = projectBody.indexOf('blog_comment_projection_delivery::Entity::insert(', absoluteUpdate);
 const reindexPublish = projectBody.indexOf('DomainEvent::ReindexRequested', receiptInsert);
 const commit = projectBody.indexOf('txn.commit().await?', reindexPublish);
@@ -254,8 +268,43 @@ if (
 ) failures.push(files.handler + ': owner read, optimistic row lock, absolute update, receipt, reindex and commit order drift');
 
 for (const marker of [
-  'pub use comment_projection::BlogCommentProjectionHandler;',
+  'pub use comment_projection::{',
+  'BlogCommentProjectionHandler,',
 ]) requireMarker(serviceExports, marker, files.serviceExports);
+
+for (const marker of sourceCases) requireMarker(handler, 'fn ' + marker + '(', files.handler);
+requireMarker(postEntity, 'pub comment_projection_revision: i64,', files.postEntity);
+requireMarker(commentService, 'read_comment_projection_revision(&self.db, tenant_id, post_id)', files.commentService);
+for (const marker of [
+  'ADD COLUMN comment_projection_revision BIGINT NOT NULL DEFAULT 0 CHECK (comment_projection_revision >= 0)',
+  'SELECT MAX(delivery.projection_revision)',
+  'delivery.tenant_id = blog_posts.tenant_id',
+  'delivery.post_id = blog_posts.id',
+]) requireMarker(generationMigration, marker, files.generationMigration);
+
+const reconcileStart = handler.indexOf('pub async fn reconcile_comment_counts(');
+const reconcileBody = handler.slice(reconcileStart, projectStart);
+const reconcileRead = reconcileBody.indexOf('read_authoritative_comment_count(');
+const reconcileLock = reconcileBody.indexOf('.lock_exclusive()', reconcileRead);
+const reconcileCheck = reconcileBody.indexOf('if current_revision != observed_revision', reconcileLock);
+const reconcileWrite = reconcileBody.indexOf('persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)', reconcileCheck);
+const reconcileReindex = reconcileBody.indexOf('DomainEvent::ReindexRequested', reconcileWrite);
+if (
+  reconcileStart < 0 ||
+  reconcileRead < 0 ||
+  reconcileLock <= reconcileRead ||
+  reconcileCheck <= reconcileLock ||
+  reconcileWrite <= reconcileCheck ||
+  reconcileReindex <= reconcileWrite
+) failures.push(files.handler + ': reconciliation must share the durable generation write after the owner read and row lock');
+
+const writeBody = handler.slice(handler.indexOf('async fn persist_comment_projection_in_tx('));
+for (const marker of [
+  'post.comment_projection_revision.checked_add(1)',
+  '.col_expr(blog_post::Column::CommentProjectionRevision, Expr::value(next))',
+  '.filter(blog_post::Column::CommentProjectionRevision.eq(post.comment_projection_revision))',
+  'result.rows_affected == 1',
+]) requireMarker(writeBody, marker, files.handler);
 
 for (const marker of [
   'pub event_id: Uuid,',
