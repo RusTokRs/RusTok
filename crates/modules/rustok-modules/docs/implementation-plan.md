@@ -905,10 +905,12 @@ complete recovery/retention contract.
 
 The canonical pending storage, broker, copy, snapshot, restore, and install
 paths use stable `data_owner_id` and opaque namespace-instance identity.
-Snapshot/restore copy intents now bind source and target physical namespaces,
-reserve target keys before writes, and publish those keys with the metadata
-commit. Collection retires snapshot keys before deletion and resumes only from
-the retired identity ledger. Remaining cutover evidence must cover every
+Snapshot/restore copy intents now bind source and target physical namespaces
+and immutable source/target keys, reserve target keys before writes, and
+publish those keys with the metadata commit. Their status can only progress
+from intent to staging to committed; the database forbids identity edits and
+deletion. Collection retires snapshot keys before deletion and resumes only
+from the retired identity ledger. Remaining cutover evidence must cover every
 host/runtime caller and the complete production recovery path. A purged
 instance stays tombstoned; restore verifies the full snapshot in a fresh empty
 non-serving instance before a separately authorized active-reference CAS.

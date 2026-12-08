@@ -189,16 +189,17 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
 
 - Direct private object uploads, upload chunks, snapshot copies and restore
   copies now reserve never-reused physical keys before writing bytes. Snapshot
-  intents bind both source and destination namespace identities; publication
-  commits with the exact owner metadata transaction. Snapshot collection and
-  object GC retire registered keys before external deletion, and only retired
-  identities make a missing object safe to treat as a completed delete.
-  Migration 000230 backfills surviving object, operation, chunk, GC-candidate,
-  snapshot and copy-intent evidence. It aborts on conflicting or reused
-  historical physical keys instead of guessing. Historical keys with no
-  surviving metadata evidence cannot be reconstructed and still require
-  offline recovery. Object migration and published CAS physical-generation
-  cutover remain pending.
+  intents bind immutable source and destination namespace/key identities;
+  only their monotonic intent -> staging -> committed lifecycle may change.
+  Snapshot collection and object GC retire registered keys before external
+  deletion, and only retired identities make a missing object safe to treat as
+  a completed delete. Migration 000230 backfills surviving object, operation,
+  chunk, GC-candidate, snapshot and copy-intent evidence and aborts on
+  conflicting or reused historical keys. Migration 000231 makes copy-intent
+  identity append-only and enforces its monotonic lifecycle. Historical keys
+  with no surviving metadata evidence cannot be reconstructed and still
+  require offline recovery. Object migration and published CAS
+  physical-generation cutover remain pending.
 - Published CAS staging uses create-only writes, validates the exact canonical
   staging identity before publish/discard, and rechecks the bytes buffered by
   file staging. Inventory rejects noncanonical digest paths. Permanent

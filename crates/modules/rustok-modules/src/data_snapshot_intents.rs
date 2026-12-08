@@ -544,6 +544,28 @@ pub(crate) async fn mark_copy_intent_committed_on<C: ConnectionTrait>(
     if !intent_metadata_committed(db, intent).await? {
         return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
     }
+    let backend = SupportedBackend::new(db.get_database_backend()).map_err(storage_error)?;
+    // Recovery may find metadata committed while the durable intent is still
+    // at its initial state. Advance through staging before committing; the
+    // database guard intentionally forbids an intent -> committed shortcut.
+    db.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "UPDATE module_artifact_data_snapshot_copy_intents SET status = 'staging'
+             WHERE tenant_id = {} AND intent_id = {} AND target_storage_key = {}
+               AND status = 'intent'",
+            backend.placeholder(1),
+            backend.placeholder(2),
+            backend.placeholder(3),
+        ),
+        vec![
+            backend.uuid_value(intent.tenant_id),
+            backend.uuid_value(intent.intent_id),
+            intent.target_storage_key.clone().into(),
+        ],
+    ))
+    .await
+    .map_err(storage_error)?;
     publish_private_object_key_idempotent(
         db,
         intent.tenant_id,
@@ -553,7 +575,6 @@ pub(crate) async fn mark_copy_intent_committed_on<C: ConnectionTrait>(
     )
     .await
     .map_err(storage_error)?;
-    let backend = SupportedBackend::new(db.get_database_backend()).map_err(storage_error)?;
     let updated = db
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),

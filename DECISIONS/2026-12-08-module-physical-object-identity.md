@@ -31,7 +31,10 @@ state and one-way retirement time. It is not a second object metadata index.
 The current live object/chunk/snapshot row remains the owner reference;
 allocation evidence remains after that row disappears. Snapshot copy intents
 also persist the source namespace identity so source bytes cannot be read from
-a different owner instance on replay.
+a different owner instance on replay. Their complete physical identity
+(source/target key and namespace, owner, operation, manifest evidence and
+idempotency digests) is immutable and the row cannot be deleted; only its
+intent -> staging -> committed state and one-time commit timestamp may advance.
 
 ## Invariants and transaction boundary
 
@@ -78,9 +81,11 @@ backfills known keys from live object rows, idempotency operations, upload
 chunks, GC candidates, snapshot objects and copy intents, and retires keys for
 snapshots already collecting. It aborts on conflicting owner mappings,
 repeated operation keys, or collisions between snapshot generations and other
-physical-key roles rather than guessing. Historical keys with no surviving
-database evidence cannot be reconstructed and still require offline
-reconciliation. Never prune the allocation table or downgrade it.
+physical-key roles rather than guessing. Migration 000231 makes copy-intent
+physical identity immutable, forbids deletion, and enforces monotonic status
+and commit-time transitions. Historical keys with no surviving database
+evidence cannot be reconstructed and still require offline reconciliation.
+Never prune the allocation table or downgrade it.
 
 New private object, chunk, snapshot and restore keys use disjoint suffixes
 `object`, `part`, `snapshot`, and `restore`. The remaining object-migration

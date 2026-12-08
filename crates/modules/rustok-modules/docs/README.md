@@ -130,16 +130,22 @@ the collecting decision, before crossing the object-store boundary. A resumed
 collector verifies the retired owner-scoped identity and accepts NotFound;
 it never recreates or republishes those bytes. Object GC similarly retires
 the key with its durable delete claim. Database guards prohibit key deletion,
-identity rewriting, state reset, and retirement reversal.
+identity rewriting, state reset, and retirement reversal. Snapshot-copy intent
+identity is also append-only: source/target keys, both namespace identities,
+owner, operation, manifest evidence and idempotency digests cannot change or
+be deleted. Its only lifecycle is intent -> staging -> committed, with a
+one-time committed timestamp.
 
 Migration 000230 adds retirement authority, binds source namespace identity
 to existing copy intents, and backfills surviving legacy evidence from live
 objects, idempotency receipts, upload chunks, GC candidates, snapshot rows and
 copy intents. It aborts on conflicting or reused physical keys rather than
-guessing. Existing collecting snapshots are retired during cutover. Keys with
-no surviving database evidence cannot be reconstructed; old writers and
-collectors must be drained before migration, and unknown orphan keys still
-require offline reconciliation. Reserved-only allocations remain retained.
+guessing. Migration 000231 makes copy-intent identity immutable and enforces
+the monotonic status/timestamp lifecycle. Existing collecting snapshots are
+retired during cutover. Keys with no surviving database evidence cannot be
+reconstructed; old writers and collectors must be drained before migration,
+and unknown orphan keys still require offline reconciliation. Reserved-only
+allocations remain retained.
 Object migration and published digest CAS physical-generation cutover remain
 pending. See [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
 Regression sources are authored; database and storage execution are pending.
