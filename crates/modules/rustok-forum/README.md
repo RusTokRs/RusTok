@@ -612,7 +612,12 @@ wrappers. Each one has an owner decision or a follow-up task in
   The Next.js QuoteTooltip now verifies selected text against the exact published snapshot;
   the existing Leptos full-reply button verifies its rendered effective locale and exact
   snapshot before pinning, and fences late completions against editor replacement.
-  No separate text-selection tooltip is added. Mounted runtime verification remains open.
+  No separate text-selection tooltip is added. Standalone quote replacement captures the
+  localized source body and relation revision together, then checks that revision again under
+  the owner transaction lock before persisting. A competing relation-only write therefore
+  causes a retryable conflict instead of overwriting newer references. This fences changes
+  during command execution, not drafts opened earlier by administrative editors.
+  Mounted runtime verification remains open.
 - Attachment relations have a service but no transport or UI.
 - Widget list previews (`forum.topic_list`) run under owner read semantics, which
   `DECISIONS/2026-10-09-forum-widget-preview-owner-audience.md` chose deliberately: the candidate

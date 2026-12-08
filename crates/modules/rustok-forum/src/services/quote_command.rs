@@ -27,6 +27,8 @@ use super::edit_window::enforce_author_edit_window;
 use super::engagement_mode::ForumSettingsProviders;
 use super::mention_relation::MentionRelationService;
 use super::rbac::enforce_owned_scope;
+use super::relation_quote_input::{InlineQuoteExpectation, lock_source_and_assert_latest_in_tx};
+use super::revision::{begin_localized_quote_read, localized_quote_revision_ids_in};
 use super::topic_engagement_guard::{TopicEngagementKind, enforce_topic_engagement};
 use super::topic_facade::TopicService;
 
@@ -153,8 +155,18 @@ impl ForumQuoteCommandService {
             return Err(ForumError::relation_revision_unavailable());
         }
 
-        let (owner_id, created_at, document) = self.load_source(tenant_id, source, &locale).await?;
+        // Capture the body and its relation revision from one database snapshot.
+        let read_txn = begin_localized_quote_read(&self.db).await?;
+        let (owner_id, created_at, document) =
+            self.load_source(&read_txn, tenant_id, source, &locale).await?;
         enforce_owned_scope(&security, source.resource(), Action::Update, owner_id)?;
+        let expected_revision =
+            localized_quote_revision_ids_in(&read_txn, tenant_id, target.kind(), &[target.id()])
+                .await?
+                .get(&(target.id(), locale.clone()))
+                .copied()
+                .ok_or_else(ForumError::relation_revision_unavailable)?;
+        read_txn.commit().await?;
         let settings = self.settings.module_settings(tenant_id).await?;
         enforce_author_edit_window(
             &security,
@@ -182,6 +194,15 @@ impl ForumQuoteCommandService {
         crate::services::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         self.enforce_source_edit_in_tx(&txn, tenant_id, source, &security)
             .await?;
+        // A competing relation-only edit can change the revision without changing the body.
+        lock_source_and_assert_latest_in_tx(
+            &txn,
+            tenant_id,
+            target,
+            &locale,
+            InlineQuoteExpectation::Exact(Some(expected_revision)),
+        )
+        .await?;
         let result = relations.persist_in_tx(&txn, prepared).await?;
         let response = load_snapshot_in_tx(
             &txn,
@@ -266,6 +287,7 @@ impl ForumQuoteCommandService {
 
     async fn load_source(
         &self,
+        db: &DatabaseTransaction,
         tenant_id: Uuid,
         source: ForumQuoteSource,
         locale: &str,
@@ -278,11 +300,11 @@ impl ForumQuoteCommandService {
             ForumQuoteSource::Topic(topic_id) => {
                 let topic = forum_topic::Entity::find_by_id(topic_id)
                     .filter(forum_topic::Column::TenantId.eq(tenant_id))
-                    .one(&self.db)
+                    .one(db)
                     .await?
                     .ok_or(ForumError::TopicNotFound(topic_id))?;
                 ensure_not_deleted(
-                    &self.db,
+                    db,
                     "forum_topics",
                     "id",
                     tenant_id,
@@ -294,7 +316,7 @@ impl ForumQuoteCommandService {
                     .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
                     .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
                     .filter(forum_topic_translation::Column::Locale.eq(locale))
-                    .one(&self.db)
+                    .one(db)
                     .await?
                     .ok_or_else(ForumError::relation_revision_unavailable)?;
                 let document = crate::richtext::project_stored_discussion(&translation.body)?
@@ -305,11 +327,11 @@ impl ForumQuoteCommandService {
             ForumQuoteSource::Reply(reply_id) => {
                 let reply = forum_reply::Entity::find_by_id(reply_id)
                     .filter(forum_reply::Column::TenantId.eq(tenant_id))
-                    .one(&self.db)
+                    .one(db)
                     .await?
                     .ok_or(ForumError::ReplyNotFound(reply_id))?;
                 ensure_not_deleted(
-                    &self.db,
+                    db,
                     "forum_replies",
                     "id",
                     tenant_id,
@@ -321,7 +343,7 @@ impl ForumQuoteCommandService {
                     .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
                     .filter(forum_reply_body::Column::ReplyId.eq(reply_id))
                     .filter(forum_reply_body::Column::Locale.eq(locale))
-                    .one(&self.db)
+                    .one(db)
                     .await?
                     .ok_or_else(ForumError::relation_revision_unavailable)?;
                 let document = crate::richtext::project_stored_discussion(&body.body)?

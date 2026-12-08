@@ -29,6 +29,8 @@ struct QuoteFixture {
     tenant_id: Uuid,
     reply_id: Uuid,
     author_id: Uuid,
+    topic_id: Uuid,
+    quoted_topic_revision_id: i64,
 }
 
 #[tokio::test]
@@ -44,6 +46,16 @@ async fn d1_replacement_wins_before_stale_d2_preserve_on_postgres() -> TestResul
             fixture.tenant_id,
             "reply",
             fixture.reply_id,
+        )
+        .await?;
+
+        let persisted_body_before = scalar_string(
+            &context.db,
+            format!(
+                "SELECT body AS value FROM forum_reply_bodies \
+                 WHERE tenant_id = '{}' AND reply_id = '{}' AND locale = '{}'",
+                fixture.tenant_id, fixture.reply_id, LOCALE
+            ),
         )
         .await?;
 
@@ -68,7 +80,9 @@ async fn d1_replacement_wins_before_stale_d2_preserve_on_postgres() -> TestResul
         let tenant_id = fixture.tenant_id;
         let reply_id = fixture.reply_id;
         let d1 = tokio::spawn(async move {
-            ForumQuoteCommandService::new(d1_db)
+            ForumQuoteCommandService::new(d1_db.clone())
+                .with_event_bus(event_bus(d1_db))
+                .with_settings_providers(posting_cooldown::zero_cooldown_providers())
                 .set_reply_quotes(
                     tenant_id,
                     reply_id,
@@ -113,6 +127,42 @@ async fn d1_replacement_wins_before_stale_d2_preserve_on_postgres() -> TestResul
         });
         wait_until_lock_wait(&context.db, &d2_name).await?;
 
+        // Another standalone replacement prepared from the same source revision
+        // must not resurrect the quote after D1 removes it.
+        let d3_name = unique_application_name("forum_d1_stale_replace");
+        let d3_db = context.peer().await?;
+        set_application_name(&d3_db, &d3_name).await?;
+        let d3_security = admin_security(fixture.author_id);
+        let tenant_id = fixture.tenant_id;
+        let reply_id = fixture.reply_id;
+        let topic_id = fixture.topic_id;
+        let quoted_topic_revision_id = fixture.quoted_topic_revision_id;
+        let d3 = tokio::spawn(async move {
+            let service = ForumQuoteCommandService::new(d3_db.clone())
+                .with_event_bus(event_bus(d3_db))
+                .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+            match service
+                .set_reply_quotes(
+                    tenant_id,
+                    reply_id,
+                    d3_security,
+                    SetForumQuotesInput {
+                        locale: LOCALE.to_string(),
+                        quotes: vec![ForumQuoteReferenceInput {
+                            target_kind: ForumQuoteTargetKindInput::Topic,
+                            target_id: topic_id,
+                            revision_id: quoted_topic_revision_id,
+                        }],
+                    },
+                )
+                .await
+            {
+                Ok(_) => Err("stale D1 replacement unexpectedly committed".to_string()),
+                Err(error) => Ok((error.stable_code().to_string(), error.is_retryable())),
+            }
+        });
+        wait_until_lock_wait(&context.db, &d3_name).await?;
+
         blocker.commit().await?;
 
         d1.await
@@ -128,6 +178,16 @@ async fn d1_replacement_wins_before_stale_d2_preserve_on_postgres() -> TestResul
             )));
         }
 
+        let (code, retryable) = d3
+            .await
+            .map_err(|error| test_error(format!("stale D1 task failed to join: {error}")))?
+            .map_err(test_error)?;
+        if code != "FORUM_RELATION_REVISION_CONFLICT" || !retryable {
+            return Err(test_error(format!(
+                "unexpected stale D1 conflict: code={code}, retryable={retryable}"
+            )));
+        }
+
         let persisted_body = scalar_string(
             &context.db,
             format!(
@@ -137,7 +197,7 @@ async fn d1_replacement_wins_before_stale_d2_preserve_on_postgres() -> TestResul
             ),
         )
         .await?;
-        if persisted_body != ORIGINAL_REPLY_BODY {
+        if persisted_body != persisted_body_before {
             return Err(test_error(format!(
                 "stale D2 body escaped rollback: {persisted_body}"
             )));
@@ -445,6 +505,8 @@ async fn create_quote_fixture(context: &PostgresForumTestDb) -> TestResult<Quote
         tenant_id,
         reply_id: reply.id,
         author_id,
+        topic_id: topic.id,
+        quoted_topic_revision_id,
     })
 }
 

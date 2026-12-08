@@ -129,12 +129,17 @@ for (const marker of [
 requireOrder(
   service,
   [
+    "begin_localized_quote_read(",
     ".load_source(",
     "enforce_owned_scope",
+    "localized_quote_revision_ids_in(",
+    "read_txn.commit().await?;",
     ".prepare(",
     "let txn = self.db.begin().await?;",
     "lock_category_tree_in_tx(&txn, tenant_id)",
     ".enforce_source_edit_in_tx(&txn, tenant_id, source, &security)",
+    "lock_source_and_assert_latest_in_tx(",
+    "InlineQuoteExpectation::Exact(Some(expected_revision))",
     ".persist_in_tx(&txn, prepared)",
     "load_snapshot_in_tx(",
     "txn.commit().await?;",
