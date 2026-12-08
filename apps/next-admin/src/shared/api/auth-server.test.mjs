@@ -112,7 +112,7 @@ test('a provisional logout receipt cannot start browser cookie cleanup', async (
 
 const subject = 'a3333333-3333-4333-8333-333333333333';
 
-function sessionReceipt(exp, expiresIn, refreshMaxAge = 3600) {
+function sessionReceipt(exp, expiresIn, refreshExpiresAtMs = 3_700_000) {
   const base64 = Buffer.from(JSON.stringify({
     grant_type: 'direct',
     session_id: scope[1],
@@ -135,7 +135,7 @@ function sessionReceipt(exp, expiresIn, refreshMaxAge = 3600) {
     headers: {
       'set-cookie': 'rustok-session=' +
         session.encodeRustokRefreshCredential(credential) +
-        '; Path=/api/auth/session; HttpOnly; Max-Age=' + refreshMaxAge
+        '; Path=/api/auth/session; HttpOnly; Expires=' + new Date(refreshExpiresAtMs).toUTCString()
     }
   });
 }
@@ -155,6 +155,7 @@ test('session cookies keep their receipt deadlines through decoding and publicat
   const writes = [];
   const owner = upstream(async () => {
     const response = sessionReceipt(220, 900);
+    nowMs = 102_000;
     const decode = response.json.bind(response);
     response.json = async () => {
       nowMs = 105_000;
@@ -216,7 +217,7 @@ test('invalid access expiry or expiry during publication cannot write cookies', 
 test('expired refresh lifetime cannot publish an otherwise usable access cookie', async () => {
   let nowMs = 100_000;
   const writes = [];
-  const owner = upstream(async () => sessionReceipt(220, 900, 30), {
+  const owner = upstream(async () => sessionReceipt(220, 900, 130_000), {
     Date: class extends Date {
       static now() { return nowMs; }
     },

@@ -78,8 +78,6 @@ export function notifyAdminSignInRequired(
   }
 }
 
-const MAX_SESSION_COOKIE_AGE_SECONDS = 90 * 24 * 60 * 60;
-
 /** Auth-owned HttpOnly envelope. The BFF relays both components unchanged. */
 export interface RustokRefreshCredential {
   token: string;
@@ -148,15 +146,16 @@ export async function retryAmbiguousRefresh<T>(
 
 export interface ParsedRustokSessionCookie {
   credential: RustokRefreshCredential;
-  maxAge: number;
+  expiresAtMs: number;
 }
 
 export function parseRustokSessionCookie(
-  setCookie: string | null
+  setCookies: readonly string[],
+  receivedAtMs: number
 ): ParsedRustokSessionCookie | null {
-  if (!setCookie) return null;
+  if (setCookies.length !== 1 || !Number.isSafeInteger(receivedAtMs)) return null;
 
-  const [pair, ...attributes] = setCookie.split(';');
+  const [pair, ...attributes] = setCookies[0].split(';');
   const separator = pair.indexOf('=');
   if (
     separator < 1 ||
@@ -169,23 +168,32 @@ export function parseRustokSessionCookie(
   const credential = parseRustokRefreshCredential(value);
   if (!credential) return null;
 
-  const maxAgeAttributes = attributes.filter((part) =>
-    /^\s*max-age=/i.test(part)
-  );
-  if (maxAgeAttributes.length !== 1) return null;
-  const maxAgeAttribute = maxAgeAttributes[0];
-  const rawAge = maxAgeAttribute.slice(maxAgeAttribute.indexOf('=') + 1).trim();
-  if (!/^[1-9][0-9]*$/.test(rawAge)) return null;
-  const maxAge = Number(rawAge);
+  let deadline: string | undefined;
+  for (const attribute of attributes) {
+    const separator = attribute.indexOf('=');
+    const name = (separator < 0 ? attribute : attribute.slice(0, separator)).trim().toLowerCase();
+    // A positive Max-Age would override Expires in a browser. It is not
+    // permitted on an issuance receipt, even alongside a valid deadline.
+    if (name === 'max-age') return null;
+    if (name === 'expires') {
+      if (separator < 0 || deadline !== undefined) return null;
+      deadline = attribute.slice(separator + 1).trim();
+    }
+  }
+
+  // Auth emits IMF-fixdate. Date.parse alone also accepts alternate formats
+  // and normalizes impossible calendar dates instead of rejecting them.
+  if (deadline === undefined || deadline.length !== 29) return null;
+  const expiresAtMs = Date.parse(deadline);
   if (
-    !Number.isSafeInteger(maxAge) ||
-    maxAge < 1 ||
-    maxAge > MAX_SESSION_COOKIE_AGE_SECONDS
+    !Number.isSafeInteger(expiresAtMs) ||
+    expiresAtMs <= receivedAtMs ||
+    new Date(expiresAtMs).toUTCString() !== deadline
   ) {
     return null;
   }
 
-  return { credential, maxAge };
+  return { credential, expiresAtMs };
 }
 
 export function isCanonicalSessionId(value: unknown): value is string {

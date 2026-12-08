@@ -131,7 +131,7 @@ async fn register(
     let email_verification_required =
         runtime_ctx.settings().features.email_verification && !user.is_email_verified();
     Ok(json_response(AuthResponse {
-        refresh_expires_at: tokens.refresh_expires_at_unix_seconds(),
+        refresh_expires_at: tokens.refresh_expires_at().timestamp(),
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
@@ -200,7 +200,7 @@ async fn login(
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
-        refresh_expires_at: tokens.refresh_expires_at_unix_seconds(),
+        refresh_expires_at: tokens.refresh_expires_at().timestamp(),
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
@@ -267,7 +267,7 @@ async fn refresh(
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
-        refresh_expires_at: tokens.refresh_expires_at_unix_seconds(),
+        refresh_expires_at: tokens.refresh_expires_at().timestamp(),
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
@@ -337,14 +337,29 @@ fn session_cookie_is_secure_for_environment(
     )
 }
 
-fn build_session_cookie(refresh_token: &str, max_age_secs: u64, secure: bool) -> String {
+fn session_cookie_header(value: &str, lifetime: &str, secure: bool) -> String {
     let mut cookie = format!(
-        "{SESSION_COOKIE_NAME}={refresh_token}; Path={SESSION_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}"
+        "{SESSION_COOKIE_NAME}={value}; Path={SESSION_COOKIE_PATH}; HttpOnly; SameSite=Lax; {lifetime}"
     );
     if secure {
         cookie.push_str("; Secure");
     }
     cookie
+}
+
+fn build_session_cookie(
+    credential: &str,
+    expires_at: chrono::DateTime<chrono::Utc>,
+    secure: bool,
+) -> String {
+    // Relative Max-Age would start again when the browser or a BFF receives
+    // this response. Preserve the effective deadline of the durable session.
+    let lifetime = format!("Expires={}", expires_at.format("%a, %d %b %Y %H:%M:%S GMT"));
+    session_cookie_header(credential, &lifetime, secure)
+}
+
+fn clear_session_cookie(secure: bool) -> String {
+    session_cookie_header("", "Max-Age=0", secure)
 }
 
 fn parse_session_cookie(
@@ -488,7 +503,7 @@ async fn session_login(
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &credential.cookie_value(),
-        tokens.refresh_expires_in,
+        tokens.refresh_expires_at(),
         session_cookie_is_secure(&headers, addr.ip(), runtime_ctx.settings()),
     );
     cookie_session_response(user, tokens, cookie, false)
@@ -538,7 +553,7 @@ async fn session_register(
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &credential.cookie_value(),
-        tokens.refresh_expires_in,
+        tokens.refresh_expires_at(),
         session_cookie_is_secure(&headers, addr.ip(), runtime_ctx.settings()),
     );
     let email_verification_required =
@@ -590,7 +605,7 @@ async fn session_refresh(
         .map_err(Error::from)?;
     let cookie = build_session_cookie(
         &rotated.cookie_value(),
-        tokens.refresh_expires_in,
+        tokens.refresh_expires_at(),
         session_cookie_is_secure(&headers, addr.ip(), runtime_ctx.settings()),
     );
     cookie_session_response(user, tokens, cookie, false)
@@ -637,11 +652,11 @@ async fn session_logout(
         return Err(Error::from(AuthLifecycleError::SessionLineageMismatch));
     }
 
-    let cookie = build_session_cookie(
-        "",
-        0,
-        session_cookie_is_secure(&headers, addr.ip(), ctx.runtime_ctx().settings()),
-    );
+    let cookie = clear_session_cookie(session_cookie_is_secure(
+        &headers,
+        addr.ip(),
+        ctx.runtime_ctx().settings(),
+    ));
     with_session_cookie(json_response(LogoutResponse { status: "ok" }), &cookie)
 }
 
@@ -1419,8 +1434,11 @@ mod tests {
         assert!(!super::session_cookie_is_secure_for_environment(
             &headers, peer, &settings, false,
         ));
-        assert!(super::build_session_cookie("opaque-token", 60, true).contains("; Secure"));
-        assert!(!super::build_session_cookie("opaque-token", 60, false).contains("; Secure"));
+        let expires_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        assert!(super::build_session_cookie("opaque-token", expires_at, true).contains("; Secure"));
+        assert!(
+            !super::build_session_cookie("opaque-token", expires_at, false).contains("; Secure")
+        );
     }
 
     #[test]
@@ -1489,15 +1507,18 @@ mod tests {
         use axum::http::{StatusCode, header::SET_COOKIE};
         use axum::response::IntoResponse;
 
-        let invalid = super::build_session_cookie("bad\r\ntoken", 60, true);
+        let expires_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let invalid = super::build_session_cookie("bad\r\ntoken", expires_at, true);
         let result = super::with_session_cookie(StatusCode::OK.into_response(), &invalid);
         assert!(matches!(
             result,
             Err(crate::error::Error::InternalServerError)
         ));
 
-        for (token, max_age) in [("valid-token", 60), ("", 0)] {
-            let cookie = super::build_session_cookie(token, max_age, true);
+        for cookie in [
+            super::build_session_cookie("valid-token", expires_at, true),
+            super::clear_session_cookie(true),
+        ] {
             let response = super::with_session_cookie(StatusCode::OK.into_response(), &cookie)
                 .expect("valid cookie must be returned");
             let header = response.headers().get(SET_COOKIE).expect("Set-Cookie");
@@ -1507,11 +1528,16 @@ mod tests {
     }
 
     #[test]
-    fn session_cookie_uses_exact_server_reported_refresh_lifetime() {
-        let cookie = super::build_session_cookie("token", 10 * 24 * 3600, true);
-        assert!(cookie.contains("Max-Age=864000"));
-        assert!(cookie.contains("; Secure"));
-        assert!(!cookie.contains("Max-Age=7776000"));
+    fn session_cookie_uses_exact_server_reported_refresh_deadline() {
+        let expires_at = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        assert_eq!(
+            super::build_session_cookie("token", expires_at, true),
+            "rustok-session=token; Path=/api/auth/session; HttpOnly; SameSite=Lax; Expires=Fri, 15 Jan 2027 08:00:00 GMT; Secure"
+        );
+        assert_eq!(
+            super::clear_session_cookie(true),
+            "rustok-session=; Path=/api/auth/session; HttpOnly; SameSite=Lax; Max-Age=0; Secure"
+        );
     }
 
     #[test]

@@ -310,10 +310,6 @@ async fn refresh_cookie_lifetime_never_exceeds_the_issued_session_deadline() {
     .await
     .expect("login");
 
-    let maximum = (sessions::SESSION_ABSOLUTE_LIFETIME_DAYS * 24 * 3600) as u64;
-    assert!(login_tokens.refresh_expires_in > maximum - 5);
-    assert!(login_tokens.refresh_expires_in <= maximum);
-
     let session = sessions::Entity::find()
         .filter(sessions::Column::TokenHash.eq(hash_refresh_token(&login_tokens.refresh_token)))
         .one(&db)
@@ -326,12 +322,16 @@ async fn refresh_cookie_lifetime_never_exceeds_the_issued_session_deadline() {
         session.absolute_deadline(),
         "new rows must not persist sliding expiry beyond the absolute cap"
     );
+    assert_eq!(
+        login_tokens.refresh_expires_at(),
+        session.effective_expires_at()
+    );
 
     // Simulate a lineage approaching its absolute deadline; rotation
-    // must return only the remaining lifetime, not a fresh 90 days.
+    // must return the persisted deadline, not a fresh 90 days.
     let mut active: sessions::ActiveModel = session.into();
     active.absolute_expires_at = Set(Some((Utc::now() + Duration::days(1)).into()));
-    active.update(&db).await.expect("age the session");
+    let aged = active.update(&db).await.expect("age the session");
 
     let (_user, rotated) = AuthLifecycleService::refresh_with_config_db(
         &db,
@@ -344,8 +344,8 @@ async fn refresh_cookie_lifetime_never_exceeds_the_issued_session_deadline() {
     )
     .await
     .expect("refresh");
-    assert!(rotated.refresh_expires_in > 0);
-    assert!(rotated.refresh_expires_in <= 24 * 3600);
+    assert_eq!(rotated.refresh_expires_at(), aged.absolute_deadline());
+    assert!(rotated.refresh_expires_at() > Utc::now());
 }
 
 #[tokio::test]

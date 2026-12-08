@@ -115,7 +115,10 @@ Next Admin's BFF-local seed/proof calculation: the BFF now relays the exact
 Auth envelope unchanged, verifies seed continuity and retries one ambiguous
 upstream outcome. Cookie logout validates the complete envelope, then
 revokes using the bare token; only actual absence counts as no cookie.
-Cookie mutation responses use no-store. Bare cookie credentials are
+Successful issuance and rotation publish the durable refresh deadline as an
+absolute cookie `Expires`; the Next Admin relay preserves that date
+unchanged. Cookie deletion uses `Max-Age=0`. Cookie mutation responses use
+no-store. Bare cookie credentials are
 rejected and require coordinated revocation and fresh sign-in.
 
 The direct Leptos CSR transport uses the browser's origin-wide exclusive

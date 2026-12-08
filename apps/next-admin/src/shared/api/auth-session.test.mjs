@@ -9,16 +9,26 @@ function jwt(exp) {
   return ['header', Buffer.from(JSON.stringify({exp})).toString('base64url'), 'signature'].join('.');
 }
 
-test('accepts only an Auth-owned canonical refresh envelope with bounded Max-Age', () => {
-  assert.deepEqual(parseRustokSessionCookie('rustok-session='+envelope+'; Path=/api/auth/session; HttpOnly; Max-Age=3600'), {credential:{token:refreshToken,retrySeed},maxAge:3600});
-  for (const value of [
-    null,
-    'other='+refreshToken+'; Max-Age=3600',
-    'rustok-session=bad; Max-Age=3600',
-    'rustok-session='+refreshToken+'; Max-Age=3600',
-    'rustok-session='+envelope+'; Max-Age=0',
-    'rustok-session='+envelope+'; Max-Age=999999999'
-  ]) assert.equal(parseRustokSessionCookie(value), null);
+const receiptTime = 100_000;
+const ownerExpiry = 'Thu, 01 Jan 1970 01:01:40 GMT';
+const setCookie = 'rustok-session=' + envelope + '; Path=/api/auth/session; HttpOnly; Expires=' + ownerExpiry;
+
+test('accepts one Auth refresh envelope with a canonical future expiry', () => {
+  assert.deepEqual(parseRustokSessionCookie([setCookie], receiptTime), {
+    credential: {token: refreshToken, retrySeed},
+    expiresAtMs: 3_700_000
+  });
+  assert.equal(parseRustokSessionCookie([setCookie], 110_000).expiresAtMs, 3_700_000);
+  for (const fields of [
+    [],
+    [setCookie, setCookie],
+    [setCookie, 'other=1'],
+    ['other=' + envelope + '; Expires=' + ownerExpiry],
+    ['rustok-session=bad; Expires=' + ownerExpiry],
+    ['rustok-session=' + refreshToken + '; Expires=' + ownerExpiry],
+    ['rustok-session=' + envelope + '; Max-Age=3600']
+  ]) assert.equal(parseRustokSessionCookie(fields, receiptTime), null);
+  assert.equal(parseRustokSessionCookie([setCookie], 3_700_000), null);
 });
 
 test('refresh threshold treats malformed and near-expiry JWTs as expiring', () => {
@@ -64,19 +74,25 @@ test('BFF credential envelope is canonical and does not accept bare or torn cred
 });
 
 test('the BFF relays the exact Auth-issued envelope across requests', () => {
-  const issued = parseRustokSessionCookie('rustok-session='+envelope+'; Max-Age=3600');
+  const issued = parseRustokSessionCookie([setCookie], receiptTime);
   assert.equal(encodeRustokRefreshCredential(issued.credential), envelope);
-  const next = parseRustokSessionCookie('rustok-session='+'a2'.repeat(32)+'.'+retrySeed+'; Max-Age=3600');
+  const rotated = setCookie.replace(refreshToken, 'a2'.repeat(32));
+  const next = parseRustokSessionCookie([rotated], receiptTime);
   assert.equal(next.credential.retrySeed, issued.credential.retrySeed);
   assert.notEqual(next.credential.token, issued.credential.token);
 });
 
-test('backend refresh cookie refuses ambiguous and noncanonical Max-Age', () => {
-  for (const age of ['3600; Max-Age=3600', '1e3', '+3600', '03600']) {
-    assert.equal(parseRustokSessionCookie('rustok-session='+envelope+'; Max-Age='+age), null);
-  }
+test('rejects ambiguous lifetimes and forgiving JavaScript date coercions', () => {
+  for (const field of [
+    setCookie + '; Max-Age=3600',
+    setCookie + '; mAx-aGe = 3600',
+    setCookie + '; Expires=' + ownerExpiry,
+    setCookie + '; Expires',
+    setCookie.replace('Thu', 'Fri'),
+    setCookie.replace('01 Jan 1970', '30 Feb 1970'),
+    setCookie.replace(ownerExpiry, '1970-01-01T01:01:40Z'),
+  ]) assert.equal(parseRustokSessionCookie([field], receiptTime), null);
 });
-
 
 test('host cookie admission rejects duplicate names and orphan access credentials', () => {
   const credential = {token: refreshToken, retrySeed:'b1'.repeat(32)};

@@ -121,7 +121,7 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
         .await
         .expect("recover committed rotation");
         assert_eq!(recovered.refresh_token, rotated.refresh_token);
-        assert!(recovered.refresh_expires_in <= rotated.refresh_expires_in);
+        assert_eq!(recovered.refresh_expires_at(), rotated.refresh_expires_at());
     }
     let after = sessions::Entity::find_by_id(session_id)
         .one(&db)

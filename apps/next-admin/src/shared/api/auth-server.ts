@@ -16,6 +16,7 @@ import {
   encodeRustokRefreshCredential,
   parseRustokHostCookies,
   parseRustokSessionCookie,
+  type ParsedRustokSessionCookie,
   retryAmbiguousRefresh,
   type RustokHostCookies,
   type RustokRefreshCredential
@@ -140,7 +141,7 @@ function copyLocaleHeaders(source: Headers, target: Headers): void {
 
 function toCredentials(
   response: SessionResponse,
-  cookie: { credential: RustokRefreshCredential; maxAge: number },
+  cookie: ParsedRustokSessionCookie,
   receivedAtMs: number
 ): RustokSessionCredentials {
   const claims = rustokDirectSessionClaims(response.access_token);
@@ -150,7 +151,7 @@ function toCredentials(
   const nowMs = Date.now();
   const tokenExpiryMs = rustokAccessTokenExpiryMs(response.access_token);
   const ttlDeadlineMs = receivedAtMs + response.expires_in * 1000;
-  const refreshExpiresAtMs = receivedAtMs + cookie.maxAge * 1000;
+  const refreshExpiresAtMs = cookie.expiresAtMs;
   if (
     tokenExpiryMs === null ||
     tokenExpiryMs <= nowMs ||
@@ -245,9 +246,7 @@ export async function createRustokSession(input: {
     }
   );
 
-  const cookie = parseRustokSessionCookie(
-    response.headers.get('set-cookie')
-  );
+  const cookie = parseRustokSessionCookie(response.headers.getSetCookie(), receivedAtMs);
   if (!cookie) {
     throw new RustokSessionError(
       502,
@@ -283,9 +282,7 @@ async function refreshOnce(
     { method: 'POST', headers }
   );
 
-  const cookie = parseRustokSessionCookie(
-    response.headers.get('set-cookie')
-  );
+  const cookie = parseRustokSessionCookie(response.headers.getSetCookie(), receivedAtMs);
   if (!cookie || cookie.credential.retrySeed !== credential.retrySeed) {
     throw new RustokSessionError(
       502,

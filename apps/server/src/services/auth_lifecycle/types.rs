@@ -87,9 +87,6 @@ pub struct AuthTokens {
     pub access_token: String,
     pub refresh_token: String,
     pub expires_in: u64,
-    /// Remaining lifetime of the persisted refresh session, bounded by its
-    /// original absolute deadline. Used for the browser cookie Max-Age.
-    pub refresh_expires_in: u64,
     pub effective_role: rustok_core::UserRole,
     /// Effective RBAC permission snapshot (`"{resource}:{action}"` strings)
     /// resolved on the same transaction that issued the session, so every
@@ -105,8 +102,8 @@ pub struct AuthTokens {
 impl AuthTokens {
     /// Absolute deadline of this persisted refresh credential. Unlike a TTL,
     /// it cannot be restarted by the downstream transport.
-    pub(crate) fn refresh_expires_at_unix_seconds(&self) -> i64 {
-        self.refresh_deadline.timestamp()
+    pub(crate) fn refresh_expires_at(&self) -> chrono::DateTime<Utc> {
+        self.refresh_deadline
     }
 
     /// Observe the committed direct-session authority immediately before a
@@ -176,12 +173,7 @@ impl AuthTokens {
                 self.access_deadline,
                 now,
             )?);
-        self.refresh_expires_in =
-            self.refresh_expires_in
-                .min(AuthLifecycleService::remaining_refresh_lifetime(
-                    self.refresh_deadline,
-                    now,
-                )?);
+        AuthLifecycleService::remaining_refresh_lifetime(self.refresh_deadline, now)?;
         Ok(())
     }
 }
@@ -214,15 +206,13 @@ impl PreparedSessionTokens {
         self,
         now: chrono::DateTime<Utc>,
     ) -> Result<AuthTokens, AuthLifecycleError> {
-        let refresh_expires_in =
-            AuthLifecycleService::remaining_refresh_lifetime(self.refresh_deadline, now)?;
+        AuthLifecycleService::remaining_refresh_lifetime(self.refresh_deadline, now)?;
         let expires_in =
             AuthLifecycleService::remaining_refresh_lifetime(self.access_deadline, now)?;
         Ok(AuthTokens {
             access_token: self.access_token,
             refresh_token: self.refresh_token,
             expires_in,
-            refresh_expires_in,
             effective_role: self.effective_role,
             permissions: self.permissions,
             access_deadline: self.access_deadline,

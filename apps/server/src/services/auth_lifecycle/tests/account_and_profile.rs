@@ -220,12 +220,11 @@ fn prepared_session_reports_remaining_signed_and_refresh_lifetimes() {
     };
     let tokens = make().finish(now + Duration::milliseconds(2100)).unwrap();
     assert_eq!(tokens.expires_in, 2);
-    assert_eq!(tokens.refresh_expires_in, 7);
-    let deadline = (now + Duration::seconds(10)).timestamp();
-    assert_eq!(tokens.refresh_expires_at_unix_seconds(), deadline);
-    let later = make().finish(now + Duration::seconds(3)).unwrap();
-    assert!(later.refresh_expires_in < tokens.refresh_expires_in);
-    assert_eq!(later.refresh_expires_at_unix_seconds(), deadline);
+    let deadline = now + Duration::seconds(10);
+    assert_eq!(tokens.refresh_expires_at(), deadline);
+    let later = make().finish(now + Duration::milliseconds(3500)).unwrap();
+    assert!(later.expires_in < tokens.expires_in);
+    assert_eq!(later.refresh_expires_at(), deadline);
     assert!(matches!(
         make().finish(now + Duration::seconds(5)),
         Err(AuthLifecycleError::SessionExpired)

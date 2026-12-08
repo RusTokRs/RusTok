@@ -2038,6 +2038,13 @@ snapshot rotation and recovery of a previously committed successor. It does
 not serialize the refresh deadline into browser session data. Cookie-session
 REST, GraphQL and OAuth response shapes are unchanged. Upgrade the Auth
 backend before separately deployed native Leptos SSR hosts.
+The cookie-session REST login, registration and refresh operations put the
+same deadline in `Set-Cookie: ...; Expires=...`, not a relative
+`Max-Age`. Next Admin copies the absolute date when reissuing the cookie
+on its own path; direct browsers use the owner's header as-is. The cookie
+name, envelope and paths are unchanged. Logout still uses `Max-Age=0`.
+Deploy the cookie-session API and its Next Admin relay together because
+their successful receipt header changes.
 Leptos caps its local access deadline at the earlier of
 receipt TTL and JWT expiry, and restores a near-expiry access session through
 cookie refresh rather than a stale current-user query. The server remains
