@@ -320,6 +320,51 @@ async fn owner_selected_topic_read_denies_restricted_topic_as_not_found() {
         "owner read must deny a topic whose category audience the viewer does not satisfy"
     );
 
+    let normal_first = service
+        .list_authenticated_owner_visible_with_unread_audience_context(
+            fixture.tenant_id,
+            low_security.clone(),
+            read_context(
+                fixture.tenant_id,
+                fixture.low_trust_user_id,
+                "low-owner-unread-normal-1",
+            ),
+            TopicUnreadCursorQuery {
+                limit: Some(1),
+                unread_only: false,
+                ..Default::default()
+            },
+            Some("en"),
+        )
+        .await
+        .expect("low-trust non-filtered unread page should resolve");
+    assert_eq!(normal_first.items.len(), 1);
+    assert_eq!(normal_first.items[0].topic.category_id, fixture.public_category);
+    assert!(normal_first.has_more);
+    let normal_second = service
+        .list_authenticated_owner_visible_with_unread_audience_context(
+            fixture.tenant_id,
+            low_security,
+            read_context(
+                fixture.tenant_id,
+                fixture.low_trust_user_id,
+                "low-owner-unread-normal-2",
+            ),
+            TopicUnreadCursorQuery {
+                cursor: normal_first.next_cursor.clone(),
+                limit: Some(1),
+                unread_only: false,
+                ..Default::default()
+            },
+            Some("en"),
+        )
+        .await
+        .expect("low-trust non-filtered unread continuation should resolve");
+    assert_eq!(normal_second.items.len(), 1);
+    assert_eq!(normal_second.items[0].topic.category_id, fixture.public_category);
+    assert!(!normal_second.has_more);
+    assert!(normal_second.next_cursor.is_none());
+
     let trusted_security = SecurityContext::new(UserRole::Customer, Some(fixture.trusted_user_id));
     let allowed = service
         .get_authenticated_owner_visible_with_audience_context(
@@ -944,7 +989,7 @@ async fn owner_unread_topic_list_applies_audience_before_unread_filter_and_pagin
     let second = service
         .list_authenticated_owner_visible_with_unread_audience_context(
             fixture.tenant_id,
-            low_security,
+            low_security.clone(),
             read_context(
                 fixture.tenant_id,
                 fixture.low_trust_user_id,
