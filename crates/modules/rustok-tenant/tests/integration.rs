@@ -789,6 +789,119 @@ async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_la
     }
 }
 
+async fn edit_language_policy(
+    service: &TenantService,
+    previous: &rustok_tenant::TenantLocalePolicyProjection,
+    key: &str,
+    edit: impl FnOnce(&mut Vec<TenantLocalePolicyEntry>),
+) -> Result<rustok_tenant::TenantLocalePolicyProjection, rustok_tenant::PortError> {
+    let mut locales = previous.locales.clone();
+    edit(&mut locales);
+    service
+        .replace_locale_policy(
+            locale_port_context(previous.tenant_id, Some(key)),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: previous.revision,
+                locales,
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn tenant_locale_policy_rejects_removing_default_and_can_reenable_renamed_language() {
+    let service = outbox_service(setup_db().await);
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Site language lifecycle".into(),
+            slug: "site-language-lifecycle".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let initial = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .unwrap();
+
+    let blocked = edit_language_policy(&service, &initial, "disable-default", |rows| {
+        rows.iter_mut()
+            .find(|row| row.is_default)
+            .unwrap()
+            .is_enabled = false;
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(blocked.kind, PortErrorKind::Validation);
+    assert_eq!(
+        edit_language_policy(&service, &initial, "remove-all", Vec::clear)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+    assert_eq!(
+        service
+            .read_locale_policy(locale_port_context(tenant.id, None))
+            .await
+            .unwrap(),
+        initial
+    );
+
+    let french_on = edit_language_policy(&service, &initial, "add-fr", |rows| {
+        rows.push(locale_entry("FR", false, true, None));
+    })
+    .await
+    .unwrap();
+    assert_eq!(french_on.revision, initial.revision + 1);
+    let rejected = edit_language_policy(&service, &french_on, "duplicate-fr", |rows| {
+        rows.push(locale_entry("fr", false, true, None));
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(rejected.kind, PortErrorKind::Validation);
+
+    let renamed = edit_language_policy(&service, &french_on, "rename-fr", |rows| {
+        let french = rows
+            .iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap();
+        french.name = "French (site)".into();
+        french.native_name = "Français (site)".into();
+    })
+    .await
+    .unwrap();
+    assert_eq!(renamed.revision, french_on.revision + 1);
+
+    let french_off = edit_language_policy(&service, &renamed, "disable-fr", |rows| {
+        rows.iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap()
+            .is_enabled = false;
+    })
+    .await
+    .unwrap();
+    let french = french_off
+        .locales
+        .iter()
+        .find(|row| row.locale.as_str() == "fr")
+        .unwrap();
+    assert!(!french.is_enabled);
+    assert_eq!(french.native_name, "Français (site)");
+
+    let restored = edit_language_policy(&service, &french_off, "reenable-fr", |rows| {
+        rows.iter_mut()
+            .find(|row| row.locale.as_str() == "fr")
+            .unwrap()
+            .is_enabled = true;
+    })
+    .await
+    .unwrap();
+    assert_eq!(restored.default_locale, renamed.default_locale);
+    assert_eq!(restored.locales, renamed.locales);
+    assert_eq!(restored.revision, french_off.revision + 1);
+}
+
 #[tokio::test]
 async fn tenant_locale_policy_rejects_und_invalid_fallback_and_key_reuse() {
     assert!(TenantLocale::new("und").is_err());

@@ -24,3 +24,6 @@ tenant-languages-code = Language code
 tenant-languages-name = Name
 tenant-languages-nativeName = Name in this language
 tenant-languages-add = Add language
+tenant-languages-edit = Edit names
+tenant-languages-save = Save names
+tenant-languages-cancel = Cancel

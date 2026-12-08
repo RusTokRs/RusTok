@@ -24,3 +24,6 @@ tenant-languages-code = Код языка
 tenant-languages-name = Название
 tenant-languages-nativeName = Название на этом языке
 tenant-languages-add = Добавить язык
+tenant-languages-edit = Изменить названия
+tenant-languages-save = Сохранить названия
+tenant-languages-cancel = Отмена
