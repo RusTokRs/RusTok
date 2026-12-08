@@ -46,6 +46,7 @@ interface ForumCategoriesResponse {
 
 export interface ForumTopicDetail {
   id: string;
+  quoteRevisionId: string | null;
   requestedLocale: string;
   locale: string;
   effectiveLocale: string;
@@ -79,6 +80,7 @@ export interface CreateForumTopicInput {
 
 export interface UpdateForumTopicInput {
   locale: string;
+  expectedSourceRevisionId: string;
   title?: string;
   body?: RichTextDocument;
   metadata?: Record<string, unknown>;
@@ -94,6 +96,7 @@ export interface CreateForumReplyInput {
 
 const FORUM_TOPIC_FIELDS = `
   id
+  quoteRevisionId
   requestedLocale
   locale
   effectiveLocale

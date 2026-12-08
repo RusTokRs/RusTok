@@ -1815,6 +1815,10 @@ impl TopicService {
         security: SecurityContext,
         input: UpdateTopicCommandInput,
     ) -> ForumResult<TopicResponse> {
+        let editor_expectation =
+            super::relation_quote_input::InlineQuoteExpectation::from_editor(
+                input.expected_source_revision_id.as_deref(),
+            )?;
         let (input, quote_inputs) = input.into_parts();
         let locale = normalize_locale(&input.locale)?;
         let topic = self.find_topic(tenant_id, topic_id).await?;
@@ -1982,7 +1986,15 @@ impl TopicService {
                 .module_settings_in_tx(&txn, tenant_id)
                 .await?
                 .pre_moderation_enabled;
-        if let Some(expectation) = quote_expectation {
+        // A preserve operation must use the same snapshot as the editor's
+        // assertion, even if a caller guessed a future revision ID.
+        if let (Some(editor), Some(preserved @ super::relation_quote_input::InlineQuoteExpectation::Exact(_))) =
+            (editor_expectation, quote_expectation)
+            && editor != preserved
+        {
+            return Err(ForumError::RelationRevisionConflict);
+        }
+        if let Some(expectation) = editor_expectation.or(quote_expectation) {
             super::relation_quote_input::lock_source_and_assert_latest_in_tx(
                 &txn,
                 tenant_id,

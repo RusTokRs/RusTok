@@ -855,6 +855,7 @@ impl CategoryFormSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TopicFormSnapshot {
     pub editing_id: Option<String>,
+    pub expected_source_revision_id: Option<String>,
     pub locale: String,
     pub category_id: String,
     pub title: String,
@@ -868,6 +869,7 @@ impl TopicFormSnapshot {
     pub fn blank(default_locale: impl Into<String>) -> Self {
         Self {
             editing_id: None,
+            expected_source_revision_id: None,
             locale: default_locale.into(),
             category_id: String::new(),
             title: String::new(),
@@ -880,6 +882,16 @@ impl TopicFormSnapshot {
     pub fn from_detail(topic: &TopicDetail) -> Self {
         Self {
             editing_id: Some(topic.id.clone()),
+            expected_source_revision_id: match (
+                rustok_api::normalize_locale_tag(&topic.requested_locale),
+                rustok_api::normalize_locale_tag(&topic.effective_locale),
+            ) {
+                (Some(requested), Some(effective)) if requested != effective => Some("0".into()),
+                (Some(_), Some(_)) => topic.quote_revision_id.clone().filter(|id| {
+                    id.parse::<i64>().is_ok_and(|value| value > 0 && value.to_string() == *id)
+                }),
+                _ => None,
+            },
             locale: topic.locale.clone(),
             category_id: topic.category_id.clone(),
             title: topic.title.clone(),
@@ -892,6 +904,7 @@ impl TopicFormSnapshot {
     pub fn to_draft(&self) -> Result<TopicDraft, ForumAdminFormError> {
         let draft = TopicDraft {
             locale: self.locale.clone(),
+            expected_source_revision_id: self.expected_source_revision_id.clone(),
             category_id: self.category_id.trim().to_string(),
             title: self.title.trim().to_string(),
             slug: self.slug.trim().to_string(),
@@ -1515,6 +1528,7 @@ mod tests {
     fn builds_topic_form_snapshot_and_trimmed_draft() {
         let snapshot = TopicFormSnapshot {
             editing_id: None,
+            expected_source_revision_id: None,
             locale: "en".to_string(),
             category_id: "  cat-1  ".to_string(),
             title: "  Welcome  ".to_string(),

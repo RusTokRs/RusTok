@@ -299,6 +299,7 @@ pub fn ForumAdmin() -> impl IntoView {
     let (category_moderated, set_category_moderated) = signal(false);
 
     let (editing_topic_id, set_editing_topic_id) = signal(Option::<String>::None);
+    let (topic_expected_revision, set_topic_expected_revision) = signal(Option::<String>::None);
     let (topic_locale, set_topic_locale) = signal(default_locale.clone());
     let (topic_locale_input, set_topic_locale_input) = signal(default_locale);
     let (topic_category_id, set_topic_category_id) = signal(String::new());
@@ -436,6 +437,7 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_locale_input.set(form.locale.clone());
                     apply_topic_to_form(
                         set_editing_topic_id,
+                        set_topic_expected_revision,
                         set_topic_locale,
                         set_topic_category_id,
                         set_topic_title,
@@ -449,6 +451,7 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_locale_input.set(topic_locale.get_untracked());
                     clear_topic_form(
                         set_editing_topic_id,
+                        set_topic_expected_revision,
                         set_topic_category_id,
                         set_topic_title,
                         set_topic_slug,
@@ -585,6 +588,7 @@ pub fn ForumAdmin() -> impl IntoView {
         let active_locale = topic_locale.get_untracked();
         let current = TopicFormSnapshot {
             editing_id: editing_topic_id.get_untracked(),
+            expected_source_revision_id: topic_expected_revision.get_untracked(),
             locale: active_locale.clone(),
             category_id: topic_category_id.get_untracked(),
             title: topic_title.get_untracked(),
@@ -673,6 +677,7 @@ pub fn ForumAdmin() -> impl IntoView {
                                 set_topic_locale_input.set(form.locale.clone());
                                 apply_topic_to_form(
                                     set_editing_topic_id,
+                                    set_topic_expected_revision,
                                     set_topic_locale,
                                     set_topic_category_id,
                                     set_topic_title,
@@ -727,6 +732,7 @@ pub fn ForumAdmin() -> impl IntoView {
                 set_topic_locale_input.set(topic_locale.get_untracked());
                 clear_topic_form(
                     set_editing_topic_id,
+                    set_topic_expected_revision,
                     set_topic_category_id,
                     set_topic_title,
                     set_topic_slug,
@@ -836,6 +842,7 @@ pub fn ForumAdmin() -> impl IntoView {
         }
         let form = TopicFormSnapshot {
             editing_id: editing_topic_id.get_untracked(),
+            expected_source_revision_id: topic_expected_revision.get_untracked(),
             locale: active_locale,
             category_id: topic_category_id.get_untracked(),
             title: topic_title.get_untracked(),
@@ -874,6 +881,7 @@ pub fn ForumAdmin() -> impl IntoView {
                     set_topic_locale_input.set(form.locale.clone());
                     apply_topic_to_form(
                         set_editing_topic_id,
+                        set_topic_expected_revision,
                         set_topic_locale,
                         set_topic_category_id,
                         set_topic_title,
@@ -1020,6 +1028,7 @@ pub fn ForumAdmin() -> impl IntoView {
                         set_topic_locale_input.set(topic_locale.get_untracked());
                         clear_topic_form(
                             set_editing_topic_id,
+                            set_topic_expected_revision,
                             set_topic_category_id,
                             set_topic_title,
                             set_topic_slug,
@@ -1263,6 +1272,7 @@ pub fn ForumAdmin() -> impl IntoView {
         set_topic_locale_input.set(topic_locale.get_untracked());
         clear_topic_form(
             set_editing_topic_id,
+            set_topic_expected_revision,
             set_topic_category_id,
             set_topic_title,
             set_topic_slug,
@@ -3000,6 +3010,7 @@ fn apply_category_to_form(
 
 fn apply_topic_to_form(
     set_editing_topic_id: WriteSignal<Option<String>>,
+    set_topic_expected_revision: WriteSignal<Option<String>>,
     set_topic_locale: WriteSignal<String>,
     set_topic_category_id: WriteSignal<String>,
     set_topic_title: WriteSignal<String>,
@@ -3009,6 +3020,7 @@ fn apply_topic_to_form(
     form: TopicFormSnapshot,
 ) {
     set_editing_topic_id.set(form.editing_id);
+    set_topic_expected_revision.set(form.expected_source_revision_id);
     set_topic_locale.set(form.locale);
     set_topic_category_id.set(form.category_id);
     set_topic_title.set(form.title);
@@ -3039,6 +3051,7 @@ fn clear_category_form(
 
 fn clear_topic_form(
     set_editing_topic_id: WriteSignal<Option<String>>,
+    set_topic_expected_revision: WriteSignal<Option<String>>,
     set_topic_category_id: WriteSignal<String>,
     set_topic_title: WriteSignal<String>,
     set_topic_slug: WriteSignal<String>,
@@ -3046,6 +3059,7 @@ fn clear_topic_form(
     set_topic_tags: WriteSignal<String>,
 ) {
     set_editing_topic_id.set(None);
+    set_topic_expected_revision.set(None);
     set_topic_category_id.set(String::new());
     set_topic_title.set(String::new());
     set_topic_slug.set(String::new());

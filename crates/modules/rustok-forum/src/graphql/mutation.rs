@@ -115,20 +115,22 @@ impl ForumContentMutation {
         let service =
             super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone());
         let topic = service
-            .update(
+            .update_command(
                 tenant_id,
                 id,
                 rustok_core::SecurityContext::from_permission_snapshot(
                     Some(auth.user_id),
                     &auth.permissions,
                 ),
-                crate::UpdateTopicInput {
+                crate::UpdateTopicCommandInput {
                     locale: input.locale,
                     title: input.title,
                     body: input.body,
                     metadata: input.metadata,
                     tags: input.tags,
                     channel_slugs: input.channel_slugs,
+                    quotes: None,
+                    expected_source_revision_id: input.expected_source_revision_id,
                 },
             )
             .await?;

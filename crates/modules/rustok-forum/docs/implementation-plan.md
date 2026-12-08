@@ -78,7 +78,7 @@ mappings or publication proof fail closed.
 
 ### Next Admin topic locale isolation
 
-**Status: source-ready, verification pending.** Next Admin topic editing now separates candidate and active content locale, blocks dirty switches (including late frame changes), reloads the exact target locale and clears fallback-only writable fields. Unchanged tags are omitted from update commands. This is a prerequisite for quote editing; it does not yet add an expected source revision to the owner mutation, saved-quote removal, historical admin previews, category/reply locale parity or mounted runtime evidence.
+**Status: source-ready, verification pending.** Next Admin topic editing now separates candidate and active content locale, blocks dirty switches (including late frame changes), reloads the exact target locale and clears fallback-only writable fields. Unchanged tags are omitted from update commands. Both Leptos and Next Admin topic editors now submit the source revision captured by the same localized read as the body. The topic owner checks this expectation under the existing source lock, including the absence of a translation, and preserves the existing quote snapshot only if its revision matches. Ordinary GraphQL updates, GraphQL updates with quotes and REST content commands use that owner; canonical decimal strings avoid JavaScript precision loss for this assertion. PostgreSQL stale-editor regressions and parser/UI-core tests are authored but not executed. Reply editor fencing, saved-quote removal, historical admin previews, category/reply locale parity and mounted runtime evidence remain pending.
 
 ### Quote history publication ordering prerequisite
 

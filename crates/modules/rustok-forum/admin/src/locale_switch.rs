@@ -63,6 +63,7 @@ pub fn topic_detail_for_editor(mut detail: TopicDetail) -> TopicDetail {
         detail.body.document = RichTextDocument::empty();
         detail.body.html.clear();
         detail.body_plain_text.clear();
+        detail.quote_revision_id = None;
         detail.tags.clear();
     }
     detail
@@ -204,6 +205,7 @@ mod tests {
     fn topic(locale: &str) -> TopicFormSnapshot {
         TopicFormSnapshot {
             editing_id: Some("topic-1".to_string()),
+            expected_source_revision_id: Some("7".to_string()),
             locale: locale.to_string(),
             category_id: "category-1".to_string(),
             title: "Welcome".to_string(),
@@ -216,6 +218,7 @@ mod tests {
     fn topic_detail(requested_locale: &str, effective_locale: &str) -> TopicDetail {
         TopicDetail {
             id: "topic-1".to_string(),
+            quote_revision_id: Some("7".to_string()),
             requested_locale: requested_locale.to_string(),
             locale: requested_locale.to_string(),
             effective_locale: effective_locale.to_string(),
@@ -312,6 +315,7 @@ mod tests {
     fn new_topic_blocks_switch_after_localized_content_is_entered() {
         let mut current = TopicFormSnapshot {
             editing_id: None,
+            expected_source_revision_id: None,
             locale: "en".to_string(),
             category_id: "category-1".to_string(),
             title: String::new(),
@@ -393,6 +397,17 @@ mod tests {
         assert!(detail.body.html.is_empty());
         assert!(detail.body_plain_text.is_empty());
         assert!(detail.tags.is_empty());
+    }
+
+    #[test]
+    fn editor_revision_token_is_bound_to_the_requested_locale() {
+        let exact = topic_detail("en", "en");
+        assert_eq!(topic_target_form(&exact).expected_source_revision_id.as_deref(), Some("7"));
+        let missing = topic_detail("ru", "en");
+        assert_eq!(topic_target_form(&missing).expected_source_revision_id.as_deref(), Some("0"));
+        let mut invalid = exact;
+        invalid.quote_revision_id = None;
+        assert!(topic_target_form(&invalid).expected_source_revision_id.is_none());
     }
 
     #[test]

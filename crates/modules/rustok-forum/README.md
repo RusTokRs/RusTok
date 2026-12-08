@@ -353,7 +353,7 @@ See the canonical settings contract in
 
 ## Known Limitations / Pending Implementation
 
-- Next Admin topic locale switching is source-wired with separate candidate and active locales, a clean-draft gate and fallback scrubbing. Unchanged tags are omitted from update commands. Admin quote editing, owner-side optimistic revision fencing, category/reply locale parity and mounted verification remain pending.
+- Next Admin topic locale switching is source-wired with separate candidate and active locales, a clean-draft gate and fallback scrubbing. Unchanged tags are omitted from update commands. Both topic editors now submit the localized source revision captured at load; the owner rejects stale title/body and quote updates before persistence. Reply-editor revision fencing, admin quote editing, category/reply locale parity and mounted verification remain pending.
 
 The items below are verified gaps. They are not hidden behind compatibility
 wrappers. Each one has an owner decision or a follow-up task in

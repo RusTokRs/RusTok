@@ -10,6 +10,7 @@ use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
     CreateReplyCommandInput, CreateTopicInput, ForumQuoteCommandService, ForumQuoteReferenceInput,
     ForumQuoteTargetKindInput, ReplyService, SetForumQuotesInput, TopicService, UpdateReplyInput,
+    UpdateTopicCommandInput,
 };
 use rustok_outbox::{OutboxTransport, SysEvents, TransactionalEventBus, entity as outbox_entity};
 use sea_orm::{
@@ -770,6 +771,84 @@ async fn quote_snapshot_capture_rejects_mismatched_live_content_postgres() -> Te
                 assert!(error.to_string().contains("forum quote content snapshot event mismatch"), "{error}");
             }
         }
+        Ok(())
+    }.await;
+    context.cleanup().await?;
+    outcome
+}
+
+
+#[tokio::test]
+async fn stale_topic_editor_cannot_replace_newer_localized_body_or_quotes() -> TestResult<()> {
+    let Some(context) = PostgresForumTestDb::setup("topic_editor_revision").await? else {
+        return Ok(());
+    };
+
+    let outcome = async {
+        let fixture = create_quote_fixture(&context).await?;
+        let service = TopicService::new(context.db.clone(), event_bus(context.db.clone()))
+            .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+        let security = admin_security(fixture.author_id);
+        let tenant_id = fixture.tenant_id;
+        let topic_id = fixture.topic_id;
+        let original = fixture.quoted_topic_revision_id.to_string();
+
+        let saved = service.update_command(
+            tenant_id, topic_id, security.clone(),
+            UpdateTopicCommandInput {
+                locale: LOCALE.to_string(),
+                title: Some("New title".into()),
+                body: Some(rustok_api::RichTextDocument::single_paragraph("Newer body")),
+                expected_source_revision_id: Some(original.clone()),
+                ..Default::default()
+            },
+        ).await?;
+        let revision = saved.quote_revision_id.clone().expect("saved relation revision");
+        assert_ne!(revision, original);
+
+        for quotes in [None, Some(Vec::new())] {
+            let error = service.update_command(
+                tenant_id, topic_id, security.clone(),
+                UpdateTopicCommandInput {
+                    locale: LOCALE.to_string(),
+                    body: Some(rustok_api::RichTextDocument::single_paragraph("Stale body")),
+                    quotes,
+                    expected_source_revision_id: Some(original.clone()),
+                    ..Default::default()
+                },
+            ).await.expect_err("an editor opened before the successful write must conflict");
+            assert_eq!(error.stable_code(), "FORUM_RELATION_REVISION_CONFLICT");
+            assert!(error.is_retryable());
+        }
+        let current = service.get(tenant_id, security.clone(), topic_id, LOCALE).await?;
+        assert_eq!(current.quote_revision_id.as_deref(), Some(revision.as_str()));
+        assert_eq!(current.body_plain_text, "Newer body");
+
+        // A missing locale is an explicit expectation, not an unrestricted write.
+        let new_locale = service.update_command(
+            tenant_id, topic_id, security.clone(),
+            UpdateTopicCommandInput {
+                locale: "ru".into(),
+                title: Some("Russian title".into()),
+                body: Some(rustok_api::RichTextDocument::single_paragraph("Russian body")),
+                expected_source_revision_id: Some("0".into()),
+                ..Default::default()
+            },
+        ).await?;
+        let error = service.update_command(
+            tenant_id, topic_id, security.clone(),
+            UpdateTopicCommandInput {
+                locale: "ru".into(),
+                title: Some("Second editor title".into()),
+                body: Some(rustok_api::RichTextDocument::single_paragraph("Second editor body")),
+                expected_source_revision_id: Some("0".into()),
+                ..Default::default()
+            },
+        ).await.expect_err("a second missing-locale editor must conflict");
+        assert_eq!(error.stable_code(), "FORUM_RELATION_REVISION_CONFLICT");
+        let current = service.get(tenant_id, security, topic_id, "ru").await?;
+        assert_eq!(current.quote_revision_id, new_locale.quote_revision_id);
+        assert_eq!(current.body_plain_text, "Russian body");
         Ok(())
     }.await;
     context.cleanup().await?;

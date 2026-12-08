@@ -191,6 +191,7 @@ pub struct CreateForumTopicInput {
 #[derive(InputObject)]
 pub struct UpdateForumTopicInput {
     pub locale: String,
+    pub expected_source_revision_id: Option<String>,
     pub title: Option<String>,
     pub body: Option<RichTextDocument>,
     pub metadata: Option<Value>,

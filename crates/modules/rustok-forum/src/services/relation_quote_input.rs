@@ -18,6 +18,23 @@ pub(crate) enum InlineQuoteExpectation {
     Exact(Option<i64>),
 }
 
+impl InlineQuoteExpectation {
+    /// The editor token uses canonical nonnegative decimal strings, so no
+    /// GraphQL Int or JavaScript number can truncate the i64 identifier.
+    pub(crate) fn from_editor(value: Option<&str>) -> ForumResult<Option<Self>> {
+        let Some(value) = value else { return Ok(None); };
+        let invalid = || ForumError::Validation("Invalid expected Forum source revision".into());
+        if value.is_empty() || value.len() > 19 || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let revision = value.parse::<i64>().map_err(|_| invalid())?;
+        if revision.to_string() != value {
+            return Err(invalid());
+        }
+        Ok(Some(Self::Exact((revision > 0).then_some(revision))))
+    }
+}
+
 pub(crate) struct ResolvedInlineUpdateQuotes {
     quotes: Vec<ForumQuoteReference>,
     expectation: InlineQuoteExpectation,
@@ -240,6 +257,22 @@ mod tests {
             })
             .collect();
         assert!(normalize_quote_inputs(oversized).is_err());
+    }
+
+    #[test]
+    fn editor_revision_token_is_lossless_and_distinguishes_missing_locale() {
+        assert_eq!(InlineQuoteExpectation::from_editor(None).unwrap(), None);
+        assert_eq!(
+            InlineQuoteExpectation::from_editor(Some("0")).unwrap(),
+            Some(InlineQuoteExpectation::Exact(None))
+        );
+        assert_eq!(
+            InlineQuoteExpectation::from_editor(Some("9223372036854775807")).unwrap(),
+            Some(InlineQuoteExpectation::Exact(Some(i64::MAX)))
+        );
+        for value in ["", "-1", "+1", "01", " 1", "1.0", "9223372036854775808"] {
+            assert!(InlineQuoteExpectation::from_editor(Some(value)).is_err(), "{value}");
+        }
     }
 
     #[test]

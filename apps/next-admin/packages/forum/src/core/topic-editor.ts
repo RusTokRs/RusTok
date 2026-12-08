@@ -11,6 +11,7 @@ export interface TopicEditorFields {
 }
 
 export interface TopicEditorSeed {
+  expectedSourceRevisionId: string | null;
   fields: TopicEditorFields;
   body: RichTextDocument;
 }
@@ -23,6 +24,11 @@ export function topicContentLocale(value: string): string | undefined {
   ) return undefined;
   const canonical = canonicalizeLocale(value);
   return canonical && canonical.length <= 64 ? canonical : undefined;
+}
+
+function validSourceRevision(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value) &&
+    (value.length < 19 || value <= '9223372036854775807');
 }
 
 export function topicEditorSeed(
@@ -38,6 +44,9 @@ export function topicEditorSeed(
     ? detail
     : null;
   return {
+    expectedSourceRevisionId: exact
+      ? (validSourceRevision(exact.quoteRevisionId) ? exact.quoteRevisionId : null)
+      : (detail ? '0' : null),
     fields: {
       locale: active,
       categoryId: detail?.categoryId ?? categoryId,

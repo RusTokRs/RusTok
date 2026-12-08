@@ -89,3 +89,7 @@ target-topic UUIDs across an exact retry, rotates both when the command shape
 changes, loads a bounded reply page for root selection, and displays the
 immutable owner receipt. Descendant discovery, copy identity, policy cloning and
 counter reconciliation remain in `ForumTopicForkService`.
+
+## Known Limitations / Pending Implementation
+
+Topic editing carries the loaded exact localized relation revision as an optimistic assertion. A missing target translation asserts absence (`0`), while missing or invalid IDs on an existing localized source cannot authorize a save. The editor retains its draft on owner conflict. Reply-edit fencing, individual quote editing, historical admin previews, full tag/metadata concurrency protection and mounted runtime evidence remain pending.

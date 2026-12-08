@@ -277,6 +277,7 @@ fn is_descendant(
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TopicDetail {
     pub id: String,
+    pub quote_revision_id: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -346,6 +347,7 @@ pub struct CategoryDraft {
 #[derive(Clone, Debug)]
 pub struct TopicDraft {
     pub locale: String,
+    pub expected_source_revision_id: Option<String>,
     pub category_id: String,
     pub title: String,
     pub slug: String,

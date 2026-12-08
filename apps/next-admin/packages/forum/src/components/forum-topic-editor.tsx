@@ -254,6 +254,11 @@ export function ForumTopicEditor({
       toast.error('Apply or reset the pending content locale before saving.');
       return;
     }
+    const expectedSourceRevisionId = seed.expectedSourceRevisionId;
+    if (initialData && expectedSourceRevisionId === null) {
+      toast.error('The source revision is unavailable. Reopen the topic before saving.');
+      return;
+    }
     const submittedBody = documentRef.current;
     const validation = validateRichTextDocument(
       submittedBody,
@@ -267,11 +272,12 @@ export function ForumTopicEditor({
     const tags = topicEditorTags(values.tags);
     operationRef.current = true;
     try {
-      const topic = initialData
+      const topic = initialData && expectedSourceRevisionId !== null
         ? await updateForumTopic(
             initialData.id,
             {
               locale: contentLocale,
+              expectedSourceRevisionId,
               title: values.title,
               body: submittedBody,
               tags: topicEditorTagsPatch(seed, values.tags)

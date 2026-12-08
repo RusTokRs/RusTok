@@ -117,6 +117,8 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Data, transaction, and concurrency boundary
 
+Administrative topic edits carry the source relation revision captured in the same localized read as the editable body. The owner checks that assertion under the source lock before persisting title/body or quote changes. `expected_source_revision_id` is an optional canonical decimal string: positive IDs assert the exact revision, `0` asserts absence of a target-locale revision, and omission makes no client assertion. The GraphQL field is `expectedSourceRevisionId`. Omission does not disable the existing preserve-snapshot transaction fence. The source assertion is not authorization, publication proof, or a revision token for unrelated topic metadata or tags. Reply-editor adoption remains pending.
+
 - Content event, content snapshot, relation revision and mapping are captured in
   the same database transaction as the body insert/update.
 - Status event and publication admission commit atomically with the status
