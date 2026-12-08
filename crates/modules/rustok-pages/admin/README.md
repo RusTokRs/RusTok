@@ -185,3 +185,15 @@ transport/decoding failures and for failed post-save observations. A save
 acknowledgement must identify the requested readable page and its persisted
 revision before the surrounding page state is updated. An explicit outer
 save classification takes precedence over nested transport error text.
+
+## Editing shared sections visually
+
+In the hydrated Templates & Symbols catalog, open a Site Symbol and choose
+**Edit in Fly**. The editor uses a single Fly section with a layer tree, palette,
+property and style controls, and an isolated live preview. Nested symbols are
+resolved from the same locale and remain references in the edited definition.
+Save writes only that symbol through the existing revision-checked catalog
+mutation; it neither changes the layout's slot order nor republishes pages.
+Use **Return to JSON** to see the last valid document, or Undo in Fly to repair
+an invalid edit before saving. The non-hydrated workbench still has no visual
+symbol editing.

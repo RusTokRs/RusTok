@@ -2,12 +2,13 @@ use crate::core::{self, LayoutSlots, SymbolValidationError, TemplateValidationEr
 use crate::i18n::t;
 use crate::layout_slots_editor::{LayoutSlotsEditor, LayoutSymbolCatalog};
 use crate::model::SiteSymbolUsagePage;
+use crate::symbol_workspace::SymbolWorkspace;
 use crate::transport;
 use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
-use rustok_ui_core::UiRouteContext;
+use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,12 +103,54 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let symbol_content_json = RwSignal::new(core::default_symbol_content_json("Header"));
     let symbol_revision = RwSignal::new(None::<String>);
     let symbol_busy = RwSignal::new(false);
+    let visual_workspace = RwSignal::new(None::<SymbolWorkspace>);
+    let visual_error = RwSignal::new(None::<String>);
+    let visual_generation = RwSignal::new(0_u64);
+    let close_visual = move || {
+        visual_generation.update(|generation| *generation = generation.wrapping_add(1));
+        visual_workspace.set(None);
+        visual_error.set(None);
+    };
+    let visual_available = RwSignal::new(false);
+    #[cfg(all(target_arch = "wasm32", any(feature = "csr", feature = "hydrate")))]
+    Effect::new(move |_| visual_available.set(true));
     let delete_dialog_target = RwSignal::new(None::<SymbolDeleteDialog>);
     let delete_request_id = RwSignal::new(0_u64);
     let delete_busy = RwSignal::new(false);
     let usage_report = RwSignal::new(None::<SymbolUsageReport>);
     let usage_request_id = RwSignal::new(0_u64);
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let visual_title = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.symbolEditor.visualTitle",
+        "Edit in Fly",
+    ));
+    let visual_help = t(
+        ui_locale.as_deref(),
+        "pages.symbolEditor.visualHelp",
+        "Select a layer to edit its content or styles. Save the symbol to apply changes to the catalog; published pages do not change automatically.",
+    );
+    let visual_close = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.symbolEditor.visualClose",
+        "Return to JSON",
+    ));
+    let visual_help = StoredValue::new(visual_help);
+    let visual_save = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.symbolEditor.visualSave",
+        "Save symbol",
+    ));
+    let visual_missing_id = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.symbolEditor.visualMissingId",
+        "Enter a valid symbol ID first.",
+    ));
+    let visual_messages = StoredValue::new(
+        rustok_page_builder_admin::editor::adapter_editor_messages(ui_locale.as_deref()),
+    );
+    let visual_nonce =
+        StoredValue::new(use_context::<UiCspNonce>().map(|nonce| nonce.as_str().to_owned()));
     let draft_preview_label = StoredValue::new(t(
         ui_locale.as_deref(),
         "pages.layoutEditor.previewDraft",
@@ -372,6 +415,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     };
 
     let reset_symbol_form = move || {
+        close_visual();
         symbol_id.set(String::new());
         symbol_name.set(String::new());
         symbol_content_json.set(core::default_symbol_content_json("Header"));
@@ -394,6 +438,27 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         }
     });
 
+    let open_visual = move || {
+        if symbol_busy.get_untracked() || editor_scope.get_untracked() != template_scope() {
+            return;
+        }
+        let Some(Ok(catalog)) = layout_catalog.get_untracked() else {
+            return;
+        };
+        let result = core::validate_symbol_id(&symbol_id.get_untracked())
+            .map_err(|_| visual_missing_id.get_value())
+            .and_then(|id| {
+                SymbolWorkspace::open(&id, &symbol_content_json.get_untracked(), &catalog)
+            });
+        match result {
+            Ok(workspace) => {
+                close_visual();
+                feedback.set(None);
+                visual_workspace.set(Some(workspace));
+            }
+            Err(error) => feedback.set(Some((true, error))),
+        }
+    };
     let save_template_action = move |event: SubmitEvent| {
         event.prevent_default();
         let scope = template_scope();
@@ -480,9 +545,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     };
 
     let symbol_ui_locale = StoredValue::new(ui_locale.clone());
-    let save_symbol_action = move |event: SubmitEvent| {
-        event.prevent_default();
-        if symbol_busy.get_untracked() || editor_scope.get_untracked() != template_scope() {
+    let save_symbol_action = move || {
+        if symbol_busy.get_untracked()
+            || visual_error.with_untracked(Option::is_some)
+            || editor_scope.get_untracked() != template_scope()
+        {
             return;
         }
 
@@ -1021,6 +1088,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                             if edit_scope != resource_scope() || symbol_busy.get_untracked() {
                                                                                 return;
                                                                             }
+                                                                            close_visual();
                                                                             symbol_id.set(edit_id.clone());
                                                                             symbol_name.set(edit_name.clone());
                                                                             symbol_content_json.set(edit_json.clone());
@@ -1075,7 +1143,10 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                             <h3 class="mb-3 font-semibold text-card-foreground">
                                 {move || if symbol_revision.with(|revision| revision.is_some()) { "Edit Site Symbol" } else { "Create Site Symbol" }}
                             </h3>
-                            <form on:submit=save_symbol_action class="space-y-4">
+                            <form on:submit=move |event: SubmitEvent| {
+                                event.prevent_default();
+                                save_symbol_action();
+                            } class="space-y-4">
                                 <div>
                                     <label class="block text-xs font-medium text-card-foreground">
                                         "Symbol ID"
@@ -1085,7 +1156,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                         class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono"
                                         placeholder="e.g. site-header, footer-main"
                                         prop:value=move || symbol_id.get()
-                                        prop:disabled=move || symbol_revision.with(|revision| revision.is_some()) || symbol_busy.get()
+                                        prop:disabled=move || symbol_revision.with(|revision| revision.is_some()) || visual_workspace.with(Option::is_some) || symbol_busy.get()
                                         on:input=move |event| symbol_id.set(event_target_value(&event))
                                         required
                                     />
@@ -1106,14 +1177,21 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                         on:input=move |event| symbol_name.set(event_target_value(&event))
                                     />
                                 </div>
-                                <div>
+                                <div hidden=move || !visual_available.get()>
+                                    <Button
+                                        variant=ButtonVariant::Secondary size=Size::Sm
+                                        disabled=move || symbol_busy.get() || visual_workspace.with(Option::is_some) || !layout_catalog.get().is_some_and(|result| result.is_ok())
+                                        on_click=Box::new(open_visual)
+                                    >{visual_title.get_value()}</Button>
+                                </div>
+                                <div hidden=move || visual_workspace.with(Option::is_some)>
                                     <label class="block text-xs font-medium text-card-foreground">
                                         "AST Content JSON"
                                     </label>
                                     <textarea
                                         class="mt-1 h-44 w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
                                         prop:value=move || symbol_content_json.get()
-                                        prop:disabled=move || symbol_busy.get()
+                                        prop:disabled=move || symbol_busy.get() || visual_workspace.with(Option::is_some)
                                         on:input=move |event| symbol_content_json.set(event_target_value(&event))
                                         required
                                     />
@@ -1125,7 +1203,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                     <button
                                         type="submit"
                                         class="flex-1 rounded-lg bg-primary py-2 text-center text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                                        prop:disabled=move || symbol_busy.get()
+                                        prop:disabled=move || symbol_busy.get() || visual_error.with(Option::is_some)
                                     >
                                         {move || if symbol_busy.get() { "Saving..." } else { "Save Symbol" }}
                                     </button>
@@ -1154,6 +1232,68 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                     }.into_any()
                 },
             }}
+
+            {move || visual_workspace.get().map(|workspace| {
+                let generation = visual_generation.get_untracked();
+                let scope = template_scope_now();
+                let document = workspace.document();
+                let on_change = Callback::new(move |document: fly::ProjectDocument| {
+                    if visual_generation.try_get_untracked() != Some(generation)
+                        || scope != template_scope_now()
+                        || symbol_busy.get_untracked()
+                    {
+                        return;
+                    }
+                    match workspace.encode(&document) {
+                        Ok(json) => {
+                            symbol_content_json.set(json);
+                            visual_error.set(None);
+                        }
+                        Err(error) => visual_error.set(Some(error)),
+                    }
+                });
+                let on_error = Callback::new(move |error: String| {
+                    if visual_generation.try_get_untracked() == Some(generation) {
+                        feedback.set(Some((true, error)));
+                    }
+                });
+                view! {
+                    <section class="space-y-3 rounded-xl border border-border p-4" hidden=move || active_tab.get() != TemplatesTab::Symbols>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h3 class="font-semibold">{visual_title.get_value()}</h3>
+                            <div class="flex flex-wrap gap-2">
+                                <Button variant=ButtonVariant::Secondary size=Size::Sm
+                                    disabled=move || symbol_busy.get()
+                                    on_click=Box::new(close_visual)>{visual_close.get_value()}</Button>
+                                <Button variant=ButtonVariant::Default size=Size::Sm
+                                    loading=move || symbol_busy.get()
+                                    disabled=move || visual_error.with(Option::is_some)
+                                    on_click=Box::new(save_symbol_action)>{visual_save.get_value()}</Button>
+                            </div>
+                        </div>
+                        <p class="text-sm text-muted-foreground">{visual_help.get_value()}</p>
+                        {move || visual_error.get().or_else(|| {
+                            feedback.get().and_then(|(is_error, message)| is_error.then_some(message))
+                        }).map(|error| view! { <p class="text-sm text-destructive" role="alert">{error}</p> })}
+                        <fieldset disabled=move || symbol_busy.get()>
+                            <fly_leptos::FlyEditorWorkspace
+                                document
+                                instance_id="pages-section-symbol".to_owned()
+                                on_change
+                                on_error
+                                messages=visual_messages.get_value()
+                                capabilities=fly_ui::CapabilityState {
+                                    drag_drop: false,
+                                    clipboard: false,
+                                    publish: false,
+                                    ..fly_ui::CapabilityState::full()
+                                }
+                                csp_nonce=visual_nonce.get_value()
+                            />
+                        </fieldset>
+                    </section>
+                }
+            })}
 
             // Safe Deletion Modal Dialog
             {move || {

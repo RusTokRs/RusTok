@@ -101,7 +101,11 @@ compose their header and footer symbols into the page body for builder preview,
 review and reviewed publish; published artifacts remain immutable. The Leptos
 admin's interactive layout form arranges named catalog symbols above and below
 a fixed page-content slot, with keyboard-accessible move and remove controls.
-It edits slot order and membership, not the contents of a reusable symbol.
+That form edits slot order and membership. To edit a reusable definition,
+the hydrated Site Symbols catalog opens it as one Fly section with an isolated
+preview. Save projects only the section's components, styles and assets back
+to the existing revision-checked symbol mutation; nested sections stay
+references. The editor is not mounted by the non-hydrated workbench.
 The standalone admin can open an unsaved slot arrangement as a read-only
 preview document with a fixed sample body. It resolves exact-locale symbols
 under `pages:manage` and uses the existing preview response policy with form

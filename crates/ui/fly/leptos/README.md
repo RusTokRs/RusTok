@@ -49,3 +49,9 @@ first-mount capability snapshot. Dispatch-time authorization still applies.
 In the default SSR/browser-JS mode, Undo and Redo remain available through the
 `intent:undo` and `intent:redo` browser controls. The edit/preview mode switch and panels
 that require Leptos event handlers stay hidden until WASM hydration.
+
+A `section_symbol` workspace edits one reusable definition. It hides the page
+and theme controls and keeps the synthetic root out of the property inspector.
+Selection and edits use the usual Fly palette, layers, inspector and history.
+Its preview expands nested definitions for display only and runs as an inert,
+sandboxed iframe, not as HTML or styles inserted into the host document.

@@ -21,16 +21,19 @@ csr = [
   "leptos/csr",
   "rustok-auth-ui/csr",
   "rustok-page-builder-admin/csr",
+  "fly-leptos/wasm-client",
 ]
 hydrate = [
   "leptos/hydrate",
   "rustok-auth-ui/hydrate",
   "rustok-page-builder-admin/hydrate",
+  "fly-leptos/wasm-client",
   "rustok-media-admin/hydrate",
 ]
 inline-edit-launch = ["dep:url", "dep:uuid"]
 ssr = [
   "leptos/ssr",
+  "fly-leptos/ssr",
   "rustok-auth-ui/ssr",
   "rustok-page-builder/server",
   "rustok-page-builder-admin/ssr",
@@ -49,6 +52,7 @@ workspace = true
 [dependencies]
 fly = { path = "../../../ui/fly" }
 fly-browser = { path = "../../../ui/fly/browser" }
+fly-leptos = { path = "../../../ui/fly/leptos", default-features = false }
 fly-ui = { path = "../../../ui/fly/ui" }
 rustok-ui-core.workspace = true
 rustok-ui-leptos.workspace = true

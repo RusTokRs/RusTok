@@ -10,8 +10,8 @@
 //! decides how to store it, exactly like the SSR intent endpoint does.
 
 use fly::{
-    AssetCatalog, AssetCommand, DesignToken, EditorCommand, FlyEditor, PageCommand, PageLocator,
-    PageMetadata, PagePatch, PageSelection, PageSummary, ProjectDocument, RegistrySet,
+    AssetCatalog, AssetCommand, DesignToken, DocumentKind, EditorCommand, FlyEditor, PageCommand,
+    PageLocator, PageMetadata, PagePatch, PageSelection, PageSummary, ProjectDocument, RegistrySet,
     RenderPolicy, ThemeCommand, blank_page, escape_css_attribute, render_page, validate_token_name,
     validate_token_value,
 };
@@ -1900,6 +1900,7 @@ pub fn FlyEditorWorkspace(
             callback.run(envelope);
         })
     });
+    let section_symbol = document.document_kind() == DocumentKind::SectionSymbol;
     let messages = messages.unwrap_or_default();
     let workspace_title = messages.workspace_title.clone();
     let workspace_csp_nonce = csp_nonce.filter(|nonce| !nonce.trim().is_empty());
@@ -1913,7 +1914,10 @@ pub fn FlyEditorWorkspace(
     let registries = registries.unwrap_or_else(RegistrySet::with_builtins);
     let summary_assembly = contribution_assembly.clone();
     let palette_access = PaletteBlockAccess::from_optional_assembly(contribution_assembly.as_ref());
-    let blocks = palette_block_items_with_access(&registries, &palette_access);
+    let mut blocks = palette_block_items_with_access(&registries, &palette_access);
+    if section_symbol {
+        blocks.retain(|block| block.id != "page_content_slot");
+    }
     let intent_instance = instance_id.unwrap_or_else(|| "fly-workspace".to_string());
     let controlled_registries = registries.clone();
     let editor = RwSignal::new(FlyEditor::new(document, registries));
@@ -2716,8 +2720,7 @@ pub fn FlyEditorWorkspace(
     });
     let selection_snapshot = Memo::new(move |_| {
         editor.with(|editor| {
-            editor
-                .selection()
+            selected_workspace_component(editor, section_symbol)
                 .and_then(|selected| component_property_view(editor.document(), selected))
         })
     });
@@ -2791,9 +2794,9 @@ pub fn FlyEditorWorkspace(
                         }
                     }
                     fly_ui::EditorShortcut::DeleteSelection => {
-                        if let Some(component_id) =
-                            shortcut_editor.with(|e| e.selection().map(ToString::to_string))
-                        {
+                        if let Some(component_id) = shortcut_editor.with(|e| {
+                            selected_workspace_component(e, section_symbol).map(str::to_owned)
+                        }) {
                             if let Some(on_intent) = on_intent {
                                 on_intent.run(BrowserIntentEnvelope::remove_selected(
                                     &shortcut_instance,
@@ -2830,9 +2833,9 @@ pub fn FlyEditorWorkspace(
                         on_select.run(None);
                     }
                     fly_ui::EditorShortcut::Duplicate => {
-                        if let Some(component_id) =
-                            shortcut_editor.with(|e| e.selection().map(ToString::to_string))
-                        {
+                        if let Some(component_id) = shortcut_editor.with(|e| {
+                            selected_workspace_component(e, section_symbol).map(str::to_owned)
+                        }) {
                             if let Some(on_intent) = on_intent {
                                 on_intent.run(BrowserIntentEnvelope::duplicate(&shortcut_instance));
                             } else {
@@ -2972,7 +2975,7 @@ pub fn FlyEditorWorkspace(
                 <div
                     class="fly-editor__toolbar-group"
                     role="group"
-                    hidden=move || !wasm_hydrated.get()
+                    hidden=move || section_symbol || !wasm_hydrated.get()
                 >
                     <button
                         type="button"
@@ -3004,7 +3007,7 @@ pub fn FlyEditorWorkspace(
                     </button>
                 </div>
             </div>
-            <div data-fly-ssr-only="true" hidden=move || !wasm_hydrated.get()>
+            <div data-fly-ssr-only="true" hidden=move || section_symbol || !wasm_hydrated.get()>
                 {move || {
                     let active = active_page.get();
                     view! {
@@ -3038,7 +3041,7 @@ pub fn FlyEditorWorkspace(
                         messages=palette_messages.clone()
                     />
                 }}
-                {move || {
+                {move || (!section_symbol).then(|| {
                     let tokens = editor.with(|editor| theme_token_items(editor.document()));
                     view! {
                         <FlyThemeTokenEditor
@@ -3050,8 +3053,8 @@ pub fn FlyEditorWorkspace(
                             intent_mode=on_intent.is_some()
                         />
                     }
-                }}
-                <div data-fly-ssr-only="true" hidden=move || !wasm_hydrated.get()>
+                })}
+                <div data-fly-ssr-only="true" hidden=move || section_symbol || !wasm_hydrated.get()>
                     {move || {
                         let snapshot = properties_snapshot.get();
                         match snapshot {
@@ -3085,17 +3088,33 @@ pub fn FlyEditorWorkspace(
                             messages=panel_messages.clone()
                         />
                         <div data-fly-ssr-only="true" hidden=move || !wasm_hydrated.get()>
-                            <FlyCanvasPreview
-                                document=document
-                                page_index=Some(page_index)
-                                selected=selected
-                                on_select=Some(on_select)
-                                on_patch_content=Some(on_canvas_patch_content)
-                                interactive=Some(interactive_mode.get())
-                                viewport_width=preview_width.get()
-                                messages=Some(panel_messages.clone())
-                                csp_nonce=workspace_csp_nonce.clone()
-                            />
+                            {if section_symbol {
+                                let title = panel_messages.preview.clone();
+                                match section_preview(&document, workspace_csp_nonce.as_deref()) {
+                                    Ok(srcdoc) => view! {
+                                        <iframe class="block min-h-60 w-full rounded border"
+                                            title=title sandbox="" referrerpolicy="no-referrer"
+                                            tabindex="-1" inert=true srcdoc=srcdoc />
+                                    }.into_any(),
+                                    Err(error) => view! {
+                                        <p role="alert">{format!("{}: {error}", panel_messages.preview_failed)}</p>
+                                    }.into_any(),
+                                }
+                            } else {
+                                view! {
+                                    <FlyCanvasPreview
+                                        document=document
+                                        page_index=Some(page_index)
+                                        selected=selected
+                                        on_select=Some(on_select)
+                                        on_patch_content=Some(on_canvas_patch_content)
+                                        interactive=Some(interactive_mode.get())
+                                        viewport_width=preview_width.get()
+                                        messages=Some(panel_messages.clone())
+                                        csp_nonce=workspace_csp_nonce.clone()
+                                    />
+                                }.into_any()
+                            }}
                         </div>
                     }
                 }}
@@ -3120,7 +3139,7 @@ pub fn FlyEditorWorkspace(
                     move || {
                         let document = editor.with(|editor| editor.document().clone());
                         let component_id =
-                            editor.with(|editor| editor.selection().map(ToString::to_string));
+                            editor.with(|editor| selected_workspace_component(editor, section_symbol).map(str::to_owned));
                         let catalog = fly::StyleRuleCatalog::from_document(&document);
                         view! {
                             <FlyStyleRules
@@ -3139,7 +3158,7 @@ pub fn FlyEditorWorkspace(
                     {move || {
                         let assets = asset_snapshot.get();
                         let selected_component =
-                            editor.with(|editor| editor.selection().map(ToString::to_string));
+                            editor.with(|editor| selected_workspace_component(editor, section_symbol).map(str::to_owned));
                         view! {
                             <FlyAssets
                                 assets=assets
@@ -3158,9 +3177,66 @@ pub fn FlyEditorWorkspace(
     }
 }
 
+fn selected_workspace_component(editor: &FlyEditor, section_symbol: bool) -> Option<&str> {
+    let selected = editor.selection()?;
+    let root = editor
+        .document()
+        .project()
+        .pages
+        .first()
+        .and_then(|page| page.component.as_ref());
+    (!section_symbol || root.and_then(|component| component.id()) != Some(selected))
+        .then_some(selected)
+}
+
+/// A reusable definition may supply broad styles or form controls. Never mount
+/// its markup or CSS in the authoring document. Layer selection stays outside
+/// this inert, opaque-origin preview.
+fn section_preview(document: &ProjectDocument, nonce: Option<&str>) -> fly::FlyResult<String> {
+    let resolved = fly::resolve_symbol_instances(document)?;
+    let policy = RenderPolicy {
+        allow_relative_urls: false,
+        ..RenderPolicy::default()
+    };
+    let frame = render_page(&resolved, &PageSelection::First, &policy)?;
+    let html = fly::compose_document_html(&fly::PageHead::default(), &frame.css, &frame.html);
+    let html = nonce
+        .and_then(|nonce| fly::document_html_with_style_nonce(&html, nonce))
+        .unwrap_or(html);
+    Ok(html.replacen(
+        "<head>",
+        concat!(
+            "<head><meta http-equiv=\"Content-Security-Policy\" ",
+            "content=\"default-src 'none'; style-src 'unsafe-inline'; ",
+            "img-src data: https: http:; form-action 'none'; base-uri 'none'\">",
+        ),
+        1,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_preview_expands_content_in_a_restricted_document() {
+        let doc = fly::GrapesJsCodec::decode_value(serde_json::json!({
+            "flyDocumentKind": "section_symbol",
+            "pages": [{"component": {"id": "root", "type": "wrapper", "components": [
+                {"id": "slot", "type": "symbol", "symbolId": "brand"}
+            ]}}],
+            "flySymbols": [{"id": "brand", "components": [
+                {"id": "brand-copy", "type": "text", "content": "Brand in preview"}
+            ]}]
+        }))
+        .unwrap();
+        let html = section_preview(&doc, Some("preview-nonce")).unwrap();
+        assert!(html.contains("Brand in preview"));
+        assert!(html.contains("default-src 'none'"));
+        assert!(html.contains("form-action 'none'"));
+        assert!(html.contains("<style nonce=\"preview-nonce\">"));
+        assert!(!html.contains("<script"));
+    }
 
     #[test]
     fn workspace_intent_context_binds_page_revision_and_project_hash() {
