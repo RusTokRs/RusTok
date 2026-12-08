@@ -339,3 +339,170 @@ pub(super) async fn load_published_quote_snapshot(
     }
     Ok(snapshot)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+
+    async fn quote_history_db() -> DatabaseConnection {
+        let mut options = ConnectOptions::new(format!(
+            "sqlite:file:forum_quote_history_{}?mode=memory&cache=shared",
+            Uuid::new_v4()
+        ));
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let db = Database::connect(options).await.expect("sqlite connection");
+        db.execute_unprepared(
+            "CREATE TABLE forum_relation_revisions (
+                revision_id INTEGER PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                target_kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                locale TEXT NOT NULL,
+                projection_fingerprint TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE forum_quote_content_snapshots (
+                snapshot_id INTEGER PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                target_kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                locale TEXT NOT NULL,
+                title TEXT,
+                body TEXT NOT NULL,
+                content_event_sequence_no INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE forum_quote_revision_content (
+                tenant_id TEXT NOT NULL,
+                target_kind TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                locale TEXT NOT NULL,
+                relation_revision_id INTEGER NOT NULL,
+                snapshot_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (tenant_id, relation_revision_id)
+            );
+            CREATE TABLE forum_quote_content_publications (
+                tenant_id TEXT NOT NULL,
+                snapshot_id INTEGER NOT NULL,
+                evidence_kind TEXT NOT NULL,
+                evidence_event_sequence_no INTEGER NOT NULL,
+                public_status TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (tenant_id, snapshot_id)
+            );",
+        )
+        .await
+        .expect("quote history fixture schema");
+        db
+    }
+
+    #[tokio::test]
+    async fn published_quote_snapshot_requires_exact_mapping_tenant_and_evidence() {
+        let db = quote_history_db().await;
+        let tenant_id = Uuid::new_v4();
+        let foreign_tenant_id = Uuid::new_v4();
+        let topic_id = Uuid::new_v4();
+        let revision_id = 41_i64;
+        let snapshot_id = 71_i64;
+        let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Pinned body"}]}]}"#;
+
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_relation_revisions \
+             (revision_id, tenant_id, target_kind, target_id, locale, projection_fingerprint) \
+             VALUES (?, ?, 'topic', ?, 'en', ?)",
+            [
+                revision_id.into(),
+                tenant_id.into(),
+                topic_id.into(),
+                "a".repeat(64).into(),
+            ],
+        ))
+        .await
+        .expect("relation revision fixture");
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_quote_content_snapshots \
+             (snapshot_id, tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no) \
+             VALUES (?, ?, 'topic', ?, 'en', 'Pinned title', ?, 100)",
+            [
+                snapshot_id.into(),
+                tenant_id.into(),
+                topic_id.into(),
+                body.into(),
+            ],
+        ))
+        .await
+        .expect("content snapshot fixture");
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_quote_revision_content \
+             (tenant_id, target_kind, target_id, locale, relation_revision_id, snapshot_id) \
+             VALUES (?, 'topic', ?, 'en', ?, ?)",
+            [
+                tenant_id.into(),
+                topic_id.into(),
+                revision_id.into(),
+                snapshot_id.into(),
+            ],
+        ))
+        .await
+        .expect("revision mapping fixture");
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO forum_quote_content_publications \
+             (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status) \
+             VALUES (?, ?, 'content_capture', 100, 'open')",
+            [tenant_id.into(), snapshot_id.into()],
+        ))
+        .await
+        .expect("publication fixture");
+
+        let reference = ForumQuoteReference::new(
+            ForumContentTarget::topic(topic_id),
+            revision_id,
+        )
+        .expect("valid quote reference");
+        let txn = db.begin().await.expect("read transaction");
+        let snapshot = load_published_quote_snapshot(&txn, tenant_id, &reference)
+            .await
+            .expect("exact published snapshot should resolve");
+        assert_eq!(snapshot.snapshot_id, snapshot_id);
+        assert_eq!(snapshot.title.as_deref(), Some("Pinned title"));
+        assert_eq!(snapshot.body, body);
+        txn.commit().await.expect("commit read transaction");
+
+        let txn = db.begin().await.expect("foreign tenant transaction");
+        assert!(
+            load_published_quote_snapshot(&txn, foreign_tenant_id, &reference)
+                .await
+                .is_err(),
+            "a foreign tenant must not resolve the same revision ID"
+        );
+        txn.rollback().await.expect("rollback foreign tenant transaction");
+
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE forum_quote_content_publications \
+             SET evidence_kind = 'status_transition', evidence_event_sequence_no = 99 \
+             WHERE tenant_id = ? AND snapshot_id = ?",
+            [tenant_id.into(), snapshot_id.into()],
+        ))
+        .await
+        .expect("invalid evidence fixture update");
+        let txn = db.begin().await.expect("invalid evidence transaction");
+        assert!(
+            load_published_quote_snapshot(&txn, tenant_id, &reference)
+                .await
+                .is_err(),
+            "a status transition must follow the captured content event"
+        );
+        txn.rollback().await.expect("rollback invalid evidence transaction");
+    }
+}

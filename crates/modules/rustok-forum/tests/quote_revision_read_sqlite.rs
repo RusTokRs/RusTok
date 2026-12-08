@@ -16,6 +16,8 @@ fn quote_revision_fields_are_distinct_from_content_version_fields() {
         "forumStorefrontReplyQuoteRevision(",
         "forumStorefrontTopicCurrentRevision(",
         "forumStorefrontReplyCurrentRevision(",
+        "forumQuoteContent(",
+        "forumQuoteContentOwner(",
     ] {
         assert!(sdl.contains(field), "missing revision contract {field}");
     }
