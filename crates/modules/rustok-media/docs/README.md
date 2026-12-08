@@ -85,7 +85,12 @@ session, and a confirmed deletion triggers a fresh list and usage read.
   `TranslationTargetProvider::read_progress`. Media aggregates source-eligible
   active assets, counts only exact target-row values, and brackets the
   aggregate with its owner cursor. Translation writes, translated-asset
-  deletion, and active-asset failure all append cursor evidence transactionally;
+  deletion, and active-asset failure all append cursor evidence transactionally.
+  PostgreSQL assigns journal positions at commit under a tenant-local head;
+  SQLite serializes writers. The migration backfills retained history. Roll
+  out the migration before switching Media readers, and drain old inventory
+  workers before storing the new versioned checkpoints: older readers cannot
+  interpret them. A UUID checkpoint replays the retained journal once;
 - the narrow `RUSTOK_PROFILE_MEDIA_PROVIDER=grpc` profile selects only Profiles public-image descriptors. The descriptor RPC source exists, while reachable Media HTTP byte delivery, provider authentication and deployment evidence remain required. No standalone `rustok-media-service` package or whole-module provider selector exists; see the [current scope](../README.md#known-limitations--pending-implementation).
 
 ## Verification

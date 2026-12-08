@@ -51,6 +51,7 @@ use crate::{
 const OPERATION_APPLY_PATCH: &str = "translation_target_apply_patch";
 const TRANSLATABLE_FIELD_COUNT: u64 = 3;
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
+const JOURNAL_CURSOR_PREFIX: &str = "media-1:";
 
 fn owner_slug_or_invariant() -> Result<OwnerSlug, PortError> {
     OwnerSlug::new(TRANSLATION_OWNER_SLUG).map_err(|error| {
@@ -450,37 +451,18 @@ impl TranslationTargetProvider for MediaTranslationTargetProvider {
         let after = request
             .after
             .as_ref()
-            .map(|cursor| {
-                Uuid::parse_str(cursor.as_str()).map_err(|_| {
-                    PortError::validation(
-                        "media.translation_change_cursor_invalid",
-                        "media translation change cursor must be a change UUID",
-                    )
-                })
-            })
-            .transpose()?;
-        let mut query = TranslationChangeEntity::find()
+            .map(parse_change_cursor)
+            .transpose()?
+            .unwrap_or(0);
+        let rows = TranslationChangeEntity::find()
             .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
-            .order_by_asc(TranslationChangeColumn::Id);
-        if let Some(after) = after {
-            query = query.filter(TranslationChangeColumn::Id.gt(after));
-        }
-        let rows = query
+            .filter(TranslationChangeColumn::Position.gt(after))
+            .order_by_asc(TranslationChangeColumn::Position)
             .limit(u64::from(request.limit))
             .all(self.service.database())
             .await
             .map_err(|error| media_error_to_port_error(MediaError::Db(error)))?;
-        let next_cursor = rows
-            .last()
-            .map(|change| {
-                OpaqueCursor::new(change.id.to_string()).map_err(|error| {
-                    PortError::invariant_violation(
-                        "media.translation_change_cursor_invalid",
-                        error.to_string(),
-                    )
-                })
-            })
-            .transpose()?;
+        let next_cursor = rows.last().map(change_cursor).transpose()?;
         let changes = rows
             .into_iter()
             .map(change_from_model)
@@ -500,18 +482,13 @@ impl MediaTranslationTargetProvider {
     ) -> Result<Option<OpaqueCursor>, PortError> {
         TranslationChangeEntity::find()
             .filter(TranslationChangeColumn::TenantId.eq(tenant_id))
-            .order_by_desc(TranslationChangeColumn::Id)
+            .filter(TranslationChangeColumn::Position.is_not_null())
+            .order_by_desc(TranslationChangeColumn::Position)
             .one(self.service.database())
             .await
             .map_err(|error| media_error_to_port_error(MediaError::Db(error)))?
-            .map(|change| {
-                OpaqueCursor::new(change.id.to_string()).map_err(|error| {
-                    PortError::invariant_violation(
-                        "media.translation_change_cursor_invalid",
-                        error.to_string(),
-                    )
-                })
-            })
+            .as_ref()
+            .map(change_cursor)
             .transpose()
     }
 
@@ -606,6 +583,37 @@ async fn exact_target_field_count(
         .count(database)
         .await
         .map_err(|error| media_error_to_port_error(MediaError::Db(error)))
+}
+
+fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<i64, PortError> {
+    let value = cursor.as_str();
+    // A UUID checkpoint can have skipped a transaction that committed later.
+    // Replaying the retained journal repairs checkpoints from the old order.
+    if Uuid::parse_str(value).is_ok() {
+        return Ok(0);
+    }
+    value
+        .strip_prefix(JOURNAL_CURSOR_PREFIX)
+        .and_then(|position| position.parse::<i64>().ok())
+        .filter(|&position| position > 0)
+        .ok_or_else(|| {
+            PortError::validation(
+                "media.translation_change_cursor_invalid",
+                "invalid Media translation journal position",
+            )
+        })
+}
+
+fn change_cursor(change: &TranslationChangeModel) -> Result<OpaqueCursor, PortError> {
+    let position = change.position.ok_or_else(|| {
+        PortError::invariant_violation(
+            "media.translation_change_position_missing",
+            "committed Media change has no journal position",
+        )
+    })?;
+    OpaqueCursor::new(format!("{JOURNAL_CURSOR_PREFIX}{position}")).map_err(|error| {
+        PortError::invariant_violation("media.translation_change_cursor_invalid", error.to_string())
+    })
 }
 
 fn change_from_model(change: TranslationChangeModel) -> Result<TranslationTargetChange, PortError> {

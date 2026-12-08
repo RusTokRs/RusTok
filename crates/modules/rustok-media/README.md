@@ -109,9 +109,11 @@ For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PAT
 - Provider apply admits a `media`-scoped shared receipt before the owner write,
   then commits its result with the Media mutation and change evidence in the
   same transaction; the generic ledger never owns Media lifecycle semantics.
-- Change cursors are ordered owner-generated identifiers. Every non-empty
-  `read_changes` page returns the last consumed identifier as its checkpoint;
-  replaying a provider idempotency key does not append another change.
+- Change cursors are opaque, tenant-scoped positions assigned in commit
+  order, not UUIDs. Every non-empty `read_changes` page returns the last
+  consumed position. A legacy UUID checkpoint restarts the retained journal
+  so a previously skipped change is not lost. Replaying a provider
+  idempotency key does not append another change.
 - Aggregate progress counts only exact target-row values for source-eligible
   active assets. It brackets count queries with the owner cursor and retries a
   changing observation instead of returning internally inconsistent facts.

@@ -8,10 +8,13 @@ use rustok_media::{
 use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use rustok_translation_targets::{
-    ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
+    OpaqueCursor, ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
 };
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -81,6 +84,120 @@ async fn media_translation_target_multi_replica_apply_and_cursor_recovery_postgr
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_MEDIA_TEST_POSTGRES_URL"]
+async fn media_change_cursor_follows_commit_order_not_uuid_order() -> TestResult<()> {
+    let database = TestDatabase::setup().await?;
+    let result = run_commit_order_contract(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    let storage = StorageRuntime::local(&LocalStorageConfig {
+        base_dir: directory.path().display().to_string(),
+        base_url: "/media".to_string(),
+        fsync: false,
+    })?;
+    let tenant_id = Uuid::new_v4();
+    let observer = database.connection().await?;
+    observer
+        .execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await?;
+    let service = Arc::new(MediaService::new(observer.clone(), storage));
+    let late_asset = service.upload(png_upload(tenant_id)).await?;
+    let early_asset = service.upload(png_upload(tenant_id)).await?;
+    let provider = MediaTranslationTargetProvider::new(service);
+    let baseline = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-baseline"),
+            TranslationTargetChangesRequest { after: None, limit: 10 },
+        )
+        .await?
+        .next_cursor;
+
+    let delayed_writer = database.connection().await?;
+    let fast_writer = database.connection().await?;
+    let delayed = delayed_writer.begin().await?;
+    let old_uuid = Uuid::from_u128(1);
+    let new_uuid = Uuid::from_u128(u128::MAX - 1);
+    let journal_insert = |id: Uuid, asset_id: Uuid, revision: &str| {
+        Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO media_translation_changes
+             (id, tenant_id, asset_id, locale, resource_revision, target_revision, operation, lifecycle)
+             VALUES ($1, $2, $3, 'en', $4, 1, 'upsert', 'active')",
+            [
+                id.into(),
+                tenant_id.into(),
+                asset_id.into(),
+                revision.to_string().into(),
+            ],
+        )
+    };
+    delayed
+        .execute_raw(journal_insert(old_uuid, late_asset.id, "late-commit"))
+        .await?;
+    let fast = fast_writer.begin().await?;
+    fast.execute_raw(journal_insert(new_uuid, early_asset.id, "early-commit"))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+    let first = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-first"),
+            TranslationTargetChangesRequest { after: baseline, limit: 10 },
+        )
+        .await?;
+    assert_eq!(first.changes.len(), 1);
+    assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
+    assert!(first.next_cursor.is_some());
+    delayed.commit().await?;
+    let second = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-second"),
+            TranslationTargetChangesRequest { after: first.next_cursor, limit: 10 },
+        )
+        .await?;
+    assert_eq!(second.changes.len(), 1);
+    assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
+    let progress = provider
+        .read_progress(
+            read_context(tenant_id, "commit-order-progress"),
+            TranslationTargetProgressRequest {
+                source_locale: TenantLocale::new("en")?,
+                target_locale: TenantLocale::new("fr")?,
+            },
+        )
+        .await?;
+    assert_eq!(progress.owner_change_cursor, second.next_cursor);
+    let legacy = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-legacy-replay"),
+            TranslationTargetChangesRequest {
+                after: Some(OpaqueCursor::new(new_uuid.to_string())?),
+                limit: 10,
+            },
+        )
+        .await?;
+    assert!(
+        legacy
+            .changes
+            .iter()
+            .any(|change| change.resource_revision.as_str() == "late-commit")
+    );
+    observer.close().await?;
+    delayed_writer.close().await?;
+    fast_writer.close().await?;
+    Ok(())
 }
 
 async fn run_contract(database: &TestDatabase) -> TestResult<()> {
