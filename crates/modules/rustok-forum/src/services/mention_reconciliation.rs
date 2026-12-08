@@ -283,7 +283,7 @@ impl ForumMentionReconciliationService {
 }
 
 fn valid_projection_fingerprint(value: &str) -> bool {
-    value == "legacy"
+    value == "unmaterialized"
         || (value.len() == 64
             && value
                 .bytes()
