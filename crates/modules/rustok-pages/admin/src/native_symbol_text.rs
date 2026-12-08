@@ -9,8 +9,9 @@ use leptos::prelude::*;
 use leptos_ui_routing::use_route_query_value;
 use rustok_auth_ui::ui::leptos::ServerAuthSnapshot;
 use rustok_ui_core::{UiCspNonce, UiRouteContext, encode_ui_query_pairs};
-use rustok_ui_leptos::{Button, Input, Size};
+use rustok_ui_leptos::{Button, Input, Size, Textarea};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 use crate::{
     effective_permissions_grant, i18n::t, model::SiteSymbolSummary,
@@ -18,7 +19,8 @@ use crate::{
 };
 
 pub const NATIVE_SYMBOL_TEXT_SAVE_PATH: &str = "/api/admin/pages/symbol/text";
-pub const NATIVE_SYMBOL_TEXT_FORM_LIMIT: usize = 32 * 1024;
+// Browsers submit line feeds as CRLF, and each byte can take three URL-encoded characters.
+pub const NATIVE_SYMBOL_TEXT_FORM_LIMIT: usize = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 8 * 1024;
 const SYMBOL_KEY: &str = "pages_symbol_text_id";
 const LOCALE_KEY: &str = "pages_symbol_text_locale";
@@ -61,7 +63,19 @@ fn locale_key(locale: &str) -> Option<String> {
         .map(rustok_api::TenantLocale::into_inner)
 }
 
-fn editable_text(component: &fly::ComponentObject) -> Option<&str> {
+fn normalize_native_text(text: &str) -> Option<Cow<'_, str>> {
+    if text.contains('\0') {
+        return None;
+    }
+    let text = if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    };
+    (text.len() <= MAX_TEXT_BYTES).then_some(text)
+}
+
+fn editable_text(component: &fly::ComponentObject) -> Option<Cow<'_, str>> {
     if !matches!(component.component_type(), "text" | "heading")
         || component.symbol_id.is_some()
         || component.provider.is_some()
@@ -69,9 +83,7 @@ fn editable_text(component: &fly::ComponentObject) -> Option<&str> {
     {
         return None;
     }
-    let text = component.extensions.get("content")?.as_str()?;
-    // The native control is single-line. Don't flatten authored line breaks.
-    (!text.contains(['\n', '\r']) && text.len() <= MAX_TEXT_BYTES).then_some(text)
+    normalize_native_text(component.extensions.get("content")?.as_str()?)
 }
 
 fn patch_text(
@@ -84,7 +96,7 @@ fn patch_text(
         .component(layer)
         .and_then(editable_text)
         .ok_or("This layer is not an editable plain-text leaf")?;
-    if text == existing {
+    if text == existing.as_ref() {
         return Ok(None);
     }
     let mut editor = fly::FlyEditor::new(document, fly::RegistrySet::with_builtins());
@@ -134,11 +146,12 @@ pub async fn save_native_symbol_text(
         || fly::validate_identifier(&input.layer).is_err()
         || input.revision.len() != 64
         || !input.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || input.text.len() > MAX_TEXT_BYTES
-        || input.text.contains(['\r', '\n'])
     {
         return no_store((StatusCode::BAD_REQUEST, "Invalid symbol text edit."));
     }
+    let Some(text) = normalize_native_text(&input.text) else {
+        return no_store((StatusCode::BAD_REQUEST, "Invalid symbol text edit."));
+    };
     let token = Some(session.token);
     let tenant = Some(session.tenant);
     let catalog =
@@ -168,7 +181,7 @@ pub async fn save_native_symbol_text(
     }
     let address = editor_address(&locale, Some(&symbol.symbol_id), Some(&input.layer));
     let updated = SymbolWorkspace::open(&symbol.symbol_id, &symbol.content_json, &catalog)
-        .and_then(|workspace| patch_text(&workspace, &input.layer, &input.text));
+        .and_then(|workspace| patch_text(&workspace, &input.layer, &text));
     let content = match updated {
         Ok(Some(content)) => content,
         Ok(None) => return no_store(Redirect::to(&address)),
@@ -225,7 +238,7 @@ fn symbol_view(
     let mut layers = Vec::new();
     document.project().visit_components(|component, _, _| {
         if let (Some(id), Some(text)) = (component.id(), editable_text(component)) {
-            layers.push((id.to_owned(), text.to_owned()));
+            layers.push((id.to_owned(), text.into_owned()));
         }
     });
     let preview =
@@ -276,9 +289,13 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
     );
     let layers_empty = label(
         "pages.nativeSymbol.layersEmpty",
-        "This symbol has no editable single-line text layers.",
+        "No editable plain-text layer is selected.",
     );
     let text_label = label("pages.nativeSymbol.text", "Layer text");
+    let line_breaks = label(
+        "pages.nativeSymbol.lineBreaks",
+        "Line breaks are saved in the text. How they display depends on the layer's style.",
+    );
     let save = label("pages.nativeSymbol.save", "Save text");
     let preview_label = label("pages.nativeSymbol.preview", "Section preview");
     let symbol = use_route_query_value(SYMBOL_KEY);
@@ -375,10 +392,11 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
                                                 <Input r#type="hidden" name="layer" default_value=layer render_value=true />
                                                 <Input r#type="hidden" name="revision" default_value=edit.revision render_value=true />
                                                 <Input r#type="hidden" name="csrf" default_value=csrf.get_value() render_value=true />
-                                                <label class="flex min-w-48 flex-col gap-1">
-                                                    {text_label.get_value()}
-                                                    <Input name="text" default_value=text render_value=true />
-                                                </label>
+                                                <div class="flex min-w-48 flex-col gap-1">
+                                                    <label for="site-symbol-layer-text">{text_label.get_value()}</label>
+                                                    <Textarea id="site-symbol-layer-text" name="text" default_value=text render_value=true rows=5 described_by="site-symbol-line-breaks" />
+                                                    <p id="site-symbol-line-breaks" class="text-xs text-muted-foreground">{line_breaks.get_value()}</p>
+                                                </div>
                                                 <Button size=Size::Sm r#type="submit">{save.get_value()}</Button>
                                             </form>
                                         }.into_any(),
@@ -425,6 +443,27 @@ mod tests {
         assert_eq!(symbol["components"][1]["content"], "Other");
         assert_eq!(symbol["extra"], source["extra"]);
         assert!(patch_text(&workspace, "rich", "No").is_err());
+    }
+
+    #[test]
+    fn native_form_keeps_multiple_lines_and_does_not_rewrite_unchanged_legacy_text() {
+        let source = json!({"components": [{"id": "copy", "type": "text", "content": "\r\nOld\r\nSecond  "}]});
+        let workspace = SymbolWorkspace::open("header", &source.to_string(), &[]).unwrap();
+        let same = normalize_native_text("\r\nOld\r\nSecond  ").unwrap();
+        assert_eq!(same, "\nOld\nSecond  ");
+        assert_eq!(patch_text(&workspace, "copy", &same).unwrap(), None);
+
+        let new = normalize_native_text("\r\nРаз\rДва\r\n").unwrap();
+        let saved = patch_text(&workspace, "copy", &new).unwrap().unwrap();
+        let symbol: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(symbol["components"][0]["content"], "\nРаз\nДва\n");
+    }
+
+    #[test]
+    fn native_text_limits_apply_after_browser_line_ending_normalization() {
+        assert!(normalize_native_text(&"\r\n".repeat(MAX_TEXT_BYTES)).is_some());
+        assert!(normalize_native_text(&"я".repeat(MAX_TEXT_BYTES / 2 + 1)).is_none());
+        assert!(normalize_native_text("before\0after").is_none());
     }
 
     #[test]

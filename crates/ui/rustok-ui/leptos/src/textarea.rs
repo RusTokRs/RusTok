@@ -30,6 +30,9 @@ pub fn Textarea(
     #[prop(optional, into)] placeholder: String,
     #[prop(optional)] value: Option<ReadSignal<String>>,
     #[prop(optional, into)] default_value: Option<String>,
+    /// Include the initial value in HTML for a form that works without hydration.
+    #[prop(optional)]
+    render_value: bool,
     #[prop(optional)] derived_value: Option<Signal<String>>,
     #[prop(optional, into)] set_value: Option<SignalSetter<String>>,
     #[prop(optional, into)] on_input: Option<Callback<String>>,
@@ -46,6 +49,13 @@ pub fn Textarea(
             .map(|d| d.get())
             .or_else(|| value.map(|v| v.get()))
             .unwrap_or_else(|| internal_value.get())
+    };
+    let initial_text = if render_value && cfg!(all(feature = "ssr", not(target_arch = "wasm32"))) {
+        // On the server, the initial textarea value is its text, not its DOM property.
+        // Tachys deliberately does not escape children of this tag.
+        textarea_initial_markup(&untrack(current_value))
+    } else {
+        String::new()
     };
     let id = (!id.trim().is_empty()).then_some(id);
     let name = (!name.trim().is_empty()).then_some(name);
@@ -95,6 +105,46 @@ pub fn Textarea(
                     }
                 }
             }
-        />
+        >
+            {initial_text}
+        </textarea>
+    }
+}
+
+fn textarea_initial_markup(value: &str) -> String {
+    let escaped = value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    if value.starts_with(['\r', '\n']) {
+        // HTML ignores one newline immediately after the opening textarea tag.
+        // Compensate so an authored first empty line survives.
+        format!("\n{escaped}")
+    } else {
+        escaped
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_textarea_serializes_escaped_text_and_preserves_a_leading_newline() {
+        let html = view! {
+            <Textarea name="body" default_value="\nfirst\n</textarea>&last" render_value=true />
+        }
+        .to_html();
+        assert!(html.contains(">\n\nfirst\n&lt;/textarea&gt;&amp;last</textarea>"));
+        assert_eq!(html.matches("</textarea>").count(), 1);
+    }
+
+    #[test]
+    fn textarea_does_not_serialize_its_value_without_opt_in() {
+        let html = view! {
+            <Textarea name="body" default_value="not in the HTML" />
+        }
+        .to_html();
+        assert!(!html.contains("not in the HTML"));
     }
 }

@@ -200,7 +200,9 @@ pages-nativeSymbol-help = Откройте символ, выберите тек
 pages-nativeSymbol-locale = Язык документа
 pages-nativeSymbol-browse = Показать символы
 pages-nativeSymbol-empty = Для этого языка нет общих символов.
-pages-nativeSymbol-layersEmpty = Не выбран слой с редактируемым однострочным текстом.
+pages-nativeSymbol-layersEmpty = Не выбран слой с редактируемым обычным текстом.
 pages-nativeSymbol-text = Текст слоя
 pages-nativeSymbol-save = Сохранить текст
 pages-nativeSymbol-preview = Предпросмотр секции
+
+pages-nativeSymbol-lineBreaks = Переносы сохраняются в тексте. Как они отображаются, зависит от стиля слоя.

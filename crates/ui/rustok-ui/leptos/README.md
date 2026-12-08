@@ -98,3 +98,7 @@ pub fn ConfirmDialog() -> impl IntoView {
     }
 }
 ```
+
+Use `Textarea render_value=true` to include an escaped initial value in a
+server-rendered form that must submit without hydration. It preserves leading
+blank lines and defaults to off.
