@@ -231,7 +231,7 @@ fn resolve_with_locale_candidates(
     let (mut shared_values, legacy_localized) =
         split_existing_metadata(shared_metadata, localized_keys);
     if let Some(localized) =
-        localized_by_locale.and_then(|rows| resolve_localized_values(rows, candidates))
+        localized_by_locale.and_then(|rows| resolve_localized_values(rows, candidates, localized_keys))
     {
         shared_values.extend(localized);
     }
@@ -244,16 +244,30 @@ fn resolve_with_locale_candidates(
 fn resolve_localized_values(
     localized_by_locale: &BTreeMap<String, Map<String, Value>>,
     candidates: &[String],
+    localized_keys: &HashSet<String>,
 ) -> Option<Map<String, Value>> {
-    candidates
+    // Historical rows can outlive schema changes. Only active localized
+    // definitions may participate in locale selection or override metadata.
+    let eligible = |values: &Map<String, Value>| {
+        values.keys().any(|key| localized_keys.contains(key))
+    };
+    let selected = candidates
         .iter()
         .find_map(|candidate| {
             localized_by_locale
                 .iter()
-                .find(|(locale, _)| locale_tags_match(locale, candidate))
-                .map(|(_, values)| values.clone())
+                .find(|(locale, values)| locale_tags_match(locale, candidate) && eligible(values))
+                .map(|(_, values)| values)
         })
-        .or_else(|| localized_by_locale.values().next().cloned())
+        .or_else(|| localized_by_locale.values().find(|values| eligible(values)))?;
+
+    Some(
+        selected
+            .iter()
+            .filter(|(key, _)| localized_keys.contains(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
 }
 
 fn prepare_write(
@@ -418,6 +432,58 @@ mod tests {
             position: 0,
             is_active: true,
         }
+    }
+
+    #[test]
+    fn localized_resolution_ignores_retired_rows_and_preserves_shared_metadata() {
+        let mut retired = definition("retired", true);
+        retired.is_active = false;
+        let schema = CustomFieldsSchema::new(vec![
+            definition("nickname", false),
+            definition("bio", true),
+            retired,
+        ]);
+        let shared = json!({"nickname": "current", "source": "order"});
+        let rows = BTreeMap::from([
+            (
+                "fr".to_owned(),
+                Map::from_iter([
+                    ("nickname".to_owned(), json!("stale")),
+                    ("retired".to_owned(), json!("hidden")),
+                ]),
+            ),
+            (
+                "en".to_owned(),
+                Map::from_iter([
+                    ("bio".to_owned(), json!("fallback")),
+                    ("nickname".to_owned(), json!("stale")),
+                    ("source".to_owned(), json!("wrong")),
+                    ("retired".to_owned(), json!("hidden")),
+                ]),
+            ),
+        ]);
+
+        assert_eq!(
+            resolve_attached_payload_from_values(&schema, &shared, &rows, "fr", "en")
+                .expect("resolve"),
+            Some(json!({"nickname": "current", "source": "order", "bio": "fallback"}))
+        );
+    }
+
+    #[test]
+    fn shared_only_schema_never_projects_old_localized_values() {
+        let schema = CustomFieldsSchema::new(vec![definition("nickname", false)]);
+        let shared = json!({"nickname": "current"});
+        let rows = BTreeMap::from([(
+            "en".to_owned(),
+            Map::from_iter([("nickname".to_owned(), json!("old"))]),
+        )]);
+
+        assert_eq!(
+            resolve_attached_payload_from_values(&schema, &shared, &rows, "en", "en")
+                .expect("resolve"),
+            Some(shared)
+        );
     }
 
     #[test]

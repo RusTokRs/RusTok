@@ -12,8 +12,16 @@ Cargo package or installable module.
 - Let any domain module opt in to runtime-defined custom fields with a minimal adapter instead of rebuilding definitions, validation, localization and transport.
 - Keep module-to-module dependencies clean while host adapters supply persistence and runtime wiring.
 
-Flex is explicit product opt-in. A domain entity does not become a Flex donor merely because it has a
-`metadata`/JSON column.
+Flex is the single runtime custom-fields module for all domains. Flex is explicit product opt-in.
+A domain entity does not become a Flex donor merely because it has a `metadata`/JSON column.
+Donor-specific values and business invariants remain with their aggregate owners under the canonical
+FBA owner-ports decision. Reusing the Flex package, its schema history or its public ports is not by
+itself a requirement to activate Flex administration for a tenant. Do not create additional selectable
+custom-field modules per donor.
+
+Attached read resolution projects only currently active localized definitions from localized rows.
+Retired rows cannot override shared donor metadata or suppress locale fallback. Shared-only reads do
+not query the localized-value table; this is not permission to drop historical schema or data.
 
 ## Responsibilities
 

@@ -1,8 +1,7 @@
 use chrono::Utc;
 use flex::{
-    field_definition_from_source, impl_field_definition_source, merge_reserved_donor_metadata,
-    persist_localized_values, prepare_attached_values_create, resolve_attached_payload,
-    split_donor_metadata,
+    field_definition_from_source, impl_field_definition_source, persist_localized_values,
+    prepare_attached_values_create, prepare_donor_attached_values_create, resolve_attached_payload,
 };
 use rust_decimal::Decimal;
 use sea_orm::{
@@ -1304,19 +1303,8 @@ impl OrderService {
                 .map_err(|error| OrderError::Validation(error.to_string()));
         }
 
-        let (reserved_metadata, custom_fields) = split_order_metadata_payload(&schema, &metadata);
-        let prepared =
-            prepare_attached_values_create(schema, Some(Value::Object(custom_fields)), locale)
-                .map_err(|error| OrderError::Validation(error.to_string()))?;
-
-        Ok(flex::PreparedAttachedValuesWrite {
-            metadata: Some(merge_reserved_order_metadata(
-                reserved_metadata,
-                prepared.metadata,
-            )),
-            localized_values: prepared.localized_values,
-            locale: prepared.locale,
-        })
+        prepare_donor_attached_values_create(schema, &metadata, locale)
+            .map_err(|error| OrderError::Validation(error.to_string()))
     }
 
     async fn resolve_order_metadata(
@@ -1568,23 +1556,6 @@ fn order_field_definition_from_row(
     row: order_field_definitions_storage::Model,
 ) -> OrderResult<FieldDefinition> {
     field_definition_from_source(&row).map_err(|err| OrderError::Validation(err.to_string()))
-}
-
-fn split_order_metadata_payload(
-    schema: &CustomFieldsSchema,
-    metadata: &Value,
-) -> (
-    serde_json::Map<String, Value>,
-    serde_json::Map<String, Value>,
-) {
-    split_donor_metadata(schema, metadata)
-}
-
-fn merge_reserved_order_metadata(
-    reserved: serde_json::Map<String, Value>,
-    custom_fields: Option<Value>,
-) -> Value {
-    merge_reserved_donor_metadata(reserved, custom_fields)
 }
 
 fn normalize_seller_id(value: Option<&str>) -> Option<String> {

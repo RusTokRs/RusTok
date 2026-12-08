@@ -168,7 +168,11 @@ where
         preferred_locale,
         tenant_default_locale,
     );
-    if schema.active_definitions().is_empty() {
+    if !schema
+        .active_definitions()
+        .iter()
+        .any(|definition| definition.is_localized)
+    {
         for input in inputs {
             resolved.insert(
                 input.entity_id,
@@ -704,6 +708,27 @@ mod tests {
         .expect("table should be created");
 
         db
+    }
+
+    #[tokio::test]
+    async fn shared_only_donor_read_does_not_require_localized_storage() {
+        let db = Database::connect("sqlite::memory:")
+            .await
+            .expect("sqlite in-memory db");
+        let entity_id = Uuid::new_v4();
+        let metadata = json!({"nickname": "neo", "source": "order"});
+        let schema = CustomFieldsSchema::new(vec![definition("nickname", false)]);
+        let inputs = [AttachedPayloadResolutionInput {
+            entity_id,
+            shared_metadata: &metadata,
+        }];
+
+        let resolved =
+            resolve_attached_payloads(&db, Uuid::new_v4(), "order", schema, &inputs, "fr", "en")
+                .await
+                .expect("shared-only reads must not query localized storage");
+
+        assert_eq!(resolved.get(&entity_id), Some(&Some(metadata)));
     }
 
     #[tokio::test]
