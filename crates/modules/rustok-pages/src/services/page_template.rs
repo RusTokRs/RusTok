@@ -11,9 +11,12 @@ use rustok_core::{
     error::{ErrorKind, RichError},
 };
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, Statement, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Statement,
+    TransactionTrait,
+    sea_query::{Expr, ExprTrait, Order, Query},
 };
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
@@ -56,6 +59,28 @@ pub(crate) struct PageTemplateUsagePage {
     pub(crate) items: Vec<(Uuid, String)>,
     pub(crate) next_after: Option<Uuid>,
 }
+
+#[derive(Debug, sea_orm::FromQueryResult)]
+pub(crate) struct PageTemplateDeletionBlocker {
+    pub(crate) id: Uuid,
+    pub(crate) status: String,
+    pub(crate) locale: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
+pub(crate) struct PageTemplateDeletionReport {
+    pub(crate) preferred_locale: String,
+    pub(crate) items: Vec<PageTemplateDeletionBlocker>,
+    pub(crate) next_after: Option<Uuid>,
+}
+
+fn pages_assigned_layout(tenant_id: Uuid, key: &str) -> Select<page::Entity> {
+    page::Entity::find()
+        .filter(page::Column::TenantId.eq(tenant_id))
+        .filter(page::Column::Template.eq(key))
+}
+
+const LAYOUT_USAGE_PAGE_SIZE: usize = 25;
 
 #[derive(Clone)]
 pub struct PageTemplateService {
@@ -100,11 +125,9 @@ impl PageTemplateService {
         require_all(security, Action::Manage)?;
         let key = normalize_key(key)?;
         let locale = normalize_locale(locale)?;
-        let pages = page::Entity::find()
+        let pages = pages_assigned_layout(tenant_id, &key)
             .select_only()
             .column(page::Column::Id)
-            .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Template.eq(key))
             .filter(page::Column::Status.eq(super::page::status_to_storage(
                 &rustok_content::entities::node::ContentStatus::Published,
             )))
@@ -128,15 +151,14 @@ impl PageTemplateService {
         if let Some(after) = after {
             translations = translations.filter(page_translation::Column::PageId.gt(after));
         }
-        const LIMIT: usize = 25;
         let mut items = translations
             .order_by_asc(page_translation::Column::PageId)
-            .limit(LIMIT as u64 + 1)
+            .limit(LAYOUT_USAGE_PAGE_SIZE as u64 + 1)
             .into_tuple::<(Uuid, String)>()
             .all(&self.db)
             .await?;
-        let has_next = items.len() > LIMIT;
-        items.truncate(LIMIT);
+        let has_next = items.len() > LAYOUT_USAGE_PAGE_SIZE;
+        items.truncate(LAYOUT_USAGE_PAGE_SIZE);
         let next_after = if has_next {
             items.last().map(|(id, _)| *id)
         } else {
@@ -144,6 +166,82 @@ impl PageTemplateService {
         };
         Ok(PageTemplateUsagePage {
             locale,
+            items,
+            next_after,
+        })
+    }
+
+    /// One row per current page assignment, including drafts and archives.
+    /// The requested locale only selects a display title and editor link; it
+    /// does not filter eligibility to block deletion.
+    pub(crate) async fn deletion_blockers(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        key: &str,
+        preferred_locale: &str,
+        after: Option<Uuid>,
+    ) -> PagesResult<PageTemplateDeletionReport> {
+        require_all(security, Action::Manage)?;
+        let key = normalize_key(key)?;
+        let preferred_locale = normalize_locale(preferred_locale)?;
+        // Both scalar projections pick the same exact translation from the
+        // same SQL statement; a missing translation never hides a blocker.
+        let preferred_translation = |column| {
+            Expr::from(
+                Query::select()
+                    .column((page_translation::Entity, column))
+                    .from(page_translation::Entity)
+                    .and_where(
+                        Expr::col((page_translation::Entity, page_translation::Column::TenantId))
+                            .equals((page::Entity, page::Column::TenantId)),
+                    )
+                    .and_where(
+                        Expr::col((page_translation::Entity, page_translation::Column::PageId))
+                            .equals((page::Entity, page::Column::Id)),
+                    )
+                    .order_by_expr(
+                        Expr::col((page_translation::Entity, page_translation::Column::Locale))
+                            .eq(preferred_locale.as_str()),
+                        Order::Desc,
+                    )
+                    .order_by(
+                        (page_translation::Entity, page_translation::Column::Locale),
+                        Order::Asc,
+                    )
+                    .limit(1)
+                    .to_owned(),
+            )
+        };
+        let mut pages = pages_assigned_layout(tenant_id, &key);
+        if let Some(after) = after {
+            pages = pages.filter(page::Column::Id.gt(after));
+        }
+        let mut items = pages
+            .select_only()
+            .columns([page::Column::Id, page::Column::Status])
+            .expr_as(
+                preferred_translation(page_translation::Column::Locale),
+                "locale",
+            )
+            .expr_as(
+                preferred_translation(page_translation::Column::Title),
+                "title",
+            )
+            .order_by_asc(page::Column::Id)
+            .limit(LAYOUT_USAGE_PAGE_SIZE as u64 + 1)
+            .into_model::<PageTemplateDeletionBlocker>()
+            .all(&self.db)
+            .await?;
+        let has_next = items.len() > LAYOUT_USAGE_PAGE_SIZE;
+        items.truncate(LAYOUT_USAGE_PAGE_SIZE);
+        let next_after = if has_next {
+            items.last().map(|row| row.id)
+        } else {
+            None
+        };
+        Ok(PageTemplateDeletionReport {
+            preferred_locale,
             items,
             next_after,
         })
@@ -479,9 +577,10 @@ impl PageTemplateService {
         if tx.get_database_backend() == DatabaseBackend::Sqlite {
             lock_sqlite_template_writer(&tx, tenant_id, &locale, &key).await?;
         }
-        let used = page::Entity::find()
-            .filter(page::Column::TenantId.eq(tenant_id))
-            .filter(page::Column::Template.eq(&key))
+        let used = pages_assigned_layout(tenant_id, &key)
+            .select_only()
+            .column(page::Column::Id)
+            .into_tuple::<Uuid>()
             .one(&tx)
             .await?
             .is_some();

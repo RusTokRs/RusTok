@@ -44,6 +44,21 @@ pub struct GqlPageTemplateUsagePage {
     pub next_after: Option<Uuid>,
 }
 
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlPageTemplateDeletionBlocker {
+    pub id: Uuid,
+    pub status: String,
+    pub locale: Option<String>,
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, SimpleObject)]
+pub struct GqlPageTemplateDeletionReport {
+    pub preferred_locale: String,
+    pub items: Vec<GqlPageTemplateDeletionBlocker>,
+    pub next_after: Option<Uuid>,
+}
+
 fn scope(
     ctx: &Context<'_>,
     requested: Option<Uuid>,
@@ -168,6 +183,36 @@ impl PageTemplateQuery {
                 .map(|(id, title)| GqlPageTemplateUsageEntry { id, title })
                 .collect(),
             next_after: page.next_after,
+        })
+    }
+
+    /// Current assignments that prevent deleting this layout key in any locale.
+    async fn page_template_deletion_blockers(
+        &self,
+        ctx: &Context<'_>,
+        key: String,
+        preferred_locale: String,
+        after: Option<Uuid>,
+    ) -> Result<GqlPageTemplateDeletionReport> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, None, Permission::PAGES_MANAGE)?;
+        let report = PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .deletion_blockers(tenant_id, &security, &key, &preferred_locale, after)
+            .await
+            .map_err(super::map_pages_error)?;
+        Ok(GqlPageTemplateDeletionReport {
+            preferred_locale: report.preferred_locale,
+            items: report
+                .items
+                .into_iter()
+                .map(|item| GqlPageTemplateDeletionBlocker {
+                    id: item.id,
+                    status: item.status,
+                    locale: item.locale,
+                    title: item.title,
+                })
+                .collect(),
+            next_after: report.next_after,
         })
     }
 

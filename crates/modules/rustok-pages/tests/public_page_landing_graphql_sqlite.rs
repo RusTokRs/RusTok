@@ -692,6 +692,133 @@ async fn layout_usage_is_manage_only_and_lists_exact_published_translations() ->
 }
 
 #[tokio::test]
+async fn layout_deletion_report_includes_drafts_and_archives_once_across_locales() -> TestResult<()>
+{
+    const REPORT: &str = r#"query Blockers($after: UUID) {
+      pageTemplateDeletionBlockers(key: "Site:Main", preferredLocale: "fr-ca", after: $after) {
+        preferredLocale items { id title locale status } nextAfter
+      }
+    }"#;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    enable_pages_module(&db, tenant).await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO tenants (id) VALUES (?)",
+        [other.into()],
+    ))
+    .await?;
+    // IDs sort deterministically. Row 1 has two translations; row 2 has only a
+    // different language; row 3 has no translation but still blocks deletion.
+    for index in 1..=28_u128 {
+        let owner = if index == 28 { other } else { tenant };
+        let key = if index == 27 {
+            "site:main"
+        } else {
+            "Site:Main"
+        };
+        let status = match index {
+            2 => "archived",
+            3 => "published",
+            _ => "draft",
+        };
+        let id = Uuid::from_u128(index);
+        page::ActiveModel {
+            id: Set(id),
+            tenant_id: Set(owner),
+            author_id: Set(None),
+            status: Set(status.into()),
+            template: Set(key.into()),
+            metadata: Set(json!({})),
+            created_at: Set(Utc::now().into()),
+            updated_at: Set(Utc::now().into()),
+            published_at: Set(None),
+            archived_at: Set(None),
+            version: Set(1),
+        }
+        .insert(&db)
+        .await?;
+        let locales: &[&str] = match index {
+            1 => &["en", "fr-CA"],
+            2 => &["it"],
+            _ => &[],
+        };
+        for &locale in locales {
+            rustok_pages::entities::page_translation::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                page_id: Set(id),
+                tenant_id: Set(owner),
+                locale: Set(locale.into()),
+                title: Set(format!("Page {index} {locale}")),
+                slug: Set(format!("page-{index}")),
+                meta_title: Set(None),
+                meta_description: Set(None),
+                revision: Set(1),
+            }
+            .insert(&db)
+            .await?;
+        }
+    }
+
+    let layouts = PageTemplateService::new(db.clone());
+    let system = SecurityContext::system();
+    let layout = layouts
+        .save(tenant, &system, "Site:Main", "fr-CA", vec![], vec![], None)
+        .await?;
+    let denied = layouts
+        .delete(tenant, &system, "Site:Main", "fr-CA", layout.revision)
+        .await
+        .expect_err("the same assignments must block deletion");
+    assert!(matches!(denied, rustok_pages::PagesError::Rich(rich)
+        if rich.error_code.as_deref() == Some("PAGE_LAYOUT_IN_USE")));
+
+    let manager = schema(
+        &db,
+        tenant,
+        None,
+        Some(auth(tenant, vec![Permission::PAGES_MANAGE])),
+    );
+    let first = execute(&manager, REPORT, json!({})).await?;
+    let first = &first["pageTemplateDeletionBlockers"];
+    let rows = first["items"].as_array().expect("blocker rows");
+    assert_eq!(first["preferredLocale"], "fr-CA");
+    assert_eq!(rows.len(), 25);
+    assert_eq!(
+        rows[0],
+        json!({"id":Uuid::from_u128(1), "title":"Page 1 fr-CA", "locale":"fr-CA", "status":"draft"})
+    );
+    assert_eq!(
+        rows[1],
+        json!({"id":Uuid::from_u128(2), "title":"Page 2 it", "locale":"it", "status":"archived"})
+    );
+    assert_eq!(
+        rows[2],
+        json!({"id":Uuid::from_u128(3), "title":null, "locale":null, "status":"published"})
+    );
+    assert_eq!(first["nextAfter"], json!(Uuid::from_u128(25)));
+    let last = execute(&manager, REPORT, json!({"after":first["nextAfter"]})).await?;
+    let last = &last["pageTemplateDeletionBlockers"];
+    assert_eq!(
+        last["items"],
+        json!([{"id":Uuid::from_u128(26), "title":null, "locale":null, "status":"draft"}])
+    );
+    assert_eq!(last["nextAfter"], Value::Null);
+
+    for unauthorized in [
+        None,
+        Some(auth(tenant, vec![Permission::PAGES_READ])),
+        Some(auth(other, vec![Permission::PAGES_MANAGE])),
+    ] {
+        let response = schema(&db, tenant, None, unauthorized)
+            .execute(REPORT)
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn saved_preview_is_exact_scoped_and_read_only_without_template_manage() -> TestResult<()> {
     const PREVIEW: &str = "query Review($id: UUID!, $locale: String!) {
       savedPagePreview(id: $id, locale: $locale) { document page { id body { locale state } } }

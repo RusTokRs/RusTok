@@ -236,3 +236,17 @@ fn page_list_links_preserve_filter_and_pagination_without_carrying_a_draft() {
         "?page_id=example&pages_list_page=2&pages_unpublished_edits=true"
     );
 }
+
+#[test]
+fn layout_blockers_links_keep_exact_key_locale_and_cursor() {
+    let href = crate::core::layout_blockers_href("Site:Main", "fr-CA", Some("next"));
+    assert!(href.starts_with("/modules/pages?"));
+    assert!(href.contains("pages_layout_blockers_key=Site%3AMain"));
+    assert!(href.contains("pages_layout_blockers_locale=fr-CA"));
+    assert!(href.contains("pages_layout_blockers_after=next"));
+    assert!(href.ends_with("#layout-deletion-blockers"));
+    assert!(crate::core::page_workspace_href("home", None).ends_with("?page_id=home"));
+    assert!(
+        crate::core::page_workspace_href("home", Some("it")).contains("pages_document_locale=it")
+    );
+}

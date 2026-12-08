@@ -160,6 +160,13 @@ The Leptos Pages admin has a native GET report linked from each custom layout
 assigned pages with a published landing in the exact requested locale and
 links to their corresponding editor. It neither publishes nor claims any
 listed landing is stale.
+A separate manage-only GraphQL report, `pageTemplateDeletionBlockers`, uses the
+same tenant and exact-key assignment predicate as deletion: it includes
+unpublished and archived pages and does not filter by translation locale
+or channel. The requested locale only chooses which translation to display.
+The result is a current read-only view, not a deletion precondition or a
+publication freshness signal.
+
 
 Document, create and lifecycle receipt migrations target PostgreSQL in
 production and SQLite in integration tests. GraphQL idempotency keys are optional for

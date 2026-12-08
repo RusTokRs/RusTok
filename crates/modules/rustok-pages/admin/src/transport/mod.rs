@@ -1,3 +1,4 @@
+pub(crate) use graphql_adapter::fetch_layout_deletion_blockers;
 mod asset_provider_adapter;
 mod builder_rollout_adapter;
 mod graphql_adapter;

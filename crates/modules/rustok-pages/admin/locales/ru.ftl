@@ -244,3 +244,13 @@ pages-layoutDelete-cancel = Отмена
 pages-layoutDelete-help = Удалится только этот сохранённый макет. Черновик останется в редакторе, но сохранить его поверх удалённого макета нельзя. Опубликованные страницы не изменятся.
 pages-layoutDelete-deleted = Макет удалён.
 pages-layoutDelete-changed = Макет изменился или больше не существует. Проверьте обновлённый каталог, прежде чем повторять попытку.
+
+pages-layoutBlockers-view = Найти страницы, мешающие удалению
+pages-layoutBlockers-title = Страницы, мешающие удалению макета
+pages-layoutBlockers-help = Здесь показаны текущие привязки на всех языках, включая черновики и архивные страницы. При удалении сервер проверит привязки заново.
+pages-layoutBlockers-empty = Страниц с текущей привязкой к макету не найдено.
+pages-layoutBlockers-failed = Не удалось загрузить список страниц, мешающих удалению.
+pages-layoutBlockers-draft = Черновик
+pages-layoutBlockers-published = Опубликована
+pages-layoutBlockers-archived = В архиве
+pages-layoutBlockers-exhausted = Дальше привязок не найдено.

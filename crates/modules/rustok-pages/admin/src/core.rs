@@ -99,6 +99,33 @@ pub(crate) fn layout_usage_href(key: &str, locale: &str, after: Option<&str>) ->
     format!("?{}", rustok_ui_core::encode_ui_query_pairs(&pairs))
 }
 
+pub(crate) const LAYOUT_BLOCKERS_KEY: &str = "pages_layout_blockers_key";
+pub(crate) const LAYOUT_BLOCKERS_LOCALE: &str = "pages_layout_blockers_locale";
+pub(crate) const LAYOUT_BLOCKERS_AFTER: &str = "pages_layout_blockers_after";
+pub(crate) const LAYOUT_BLOCKERS_ANCHOR: &str = "layout-deletion-blockers";
+
+pub(crate) fn layout_blockers_href(key: &str, locale: &str, after: Option<&str>) -> String {
+    let path = rustok_ui_core::UiRouteContext::default().admin_module_route_base("pages");
+    let mut pairs = vec![(LAYOUT_BLOCKERS_KEY, key), (LAYOUT_BLOCKERS_LOCALE, locale)];
+    if let Some(after) = after {
+        pairs.push((LAYOUT_BLOCKERS_AFTER, after));
+    }
+    let query = rustok_ui_core::encode_ui_query_pairs(&pairs);
+    format!("{path}?{query}#{LAYOUT_BLOCKERS_ANCHOR}")
+}
+
+pub(crate) fn page_workspace_href(page_id: &str, locale: Option<&str>) -> String {
+    let path = rustok_ui_core::UiRouteContext::default().admin_module_route_base("pages");
+    match locale {
+        Some(locale) => format!("{path}{}", page_document_href(page_id, locale)),
+        None => {
+            let query =
+                rustok_ui_core::encode_ui_query_pairs(&[(AdminQueryKey::PageId.as_str(), page_id)]);
+            format!("{path}?{query}")
+        }
+    }
+}
+
 pub(crate) fn page_document_href(page_id: &str, locale: &str) -> String {
     let query = rustok_ui_core::encode_ui_query_pairs(&[
         (AdminQueryKey::PageId.as_str(), page_id),

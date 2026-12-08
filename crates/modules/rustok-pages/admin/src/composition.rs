@@ -252,6 +252,7 @@ pub fn PagesAdmin() -> impl IntoView {
             </header>
 
             {usage_lookup}
+            <crate::layout_usage::LayoutDeletionLookup default_locale=layout_usage_locale.clone() />
             <crate::layout_usage::LayoutUsageLookup default_locale=layout_usage_locale />
 
             <div class=move || {

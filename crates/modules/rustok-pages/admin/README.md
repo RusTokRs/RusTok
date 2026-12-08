@@ -237,3 +237,11 @@ catalog and editor unchanged. The owner checks all page assignments, not just
 the pages listed in the published-usage report. When the saved revision has
 changed or the outcome is uncertain, the catalog reloads without retrying
 the deletion or clearing the current editor draft.
+
+**Find pages blocking deletion** opens a read-only list in a separate tab
+from either layout editor. Unlike **Find published pages**, it includes
+current assignments to the exact key in every locale, including drafts and
+archived pages. A translation in the selected locale supplies the title and
+editor link if available; otherwise the report uses the first available
+translation or links by page ID. The report never detaches a page and does
+not replace the owner check at deletion.

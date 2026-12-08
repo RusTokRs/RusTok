@@ -1109,6 +1109,29 @@ pub(crate) async fn fetch_page_template_published_usage(
     Ok(response.page_template_published_usage)
 }
 
+pub(crate) async fn fetch_layout_deletion_blockers(
+    token: String,
+    tenant_slug: Option<String>,
+    key: String,
+    preferred_locale: String,
+    after: Option<String>,
+) -> Result<crate::model::LayoutDeletionReport, ApiError> {
+    #[derive(Deserialize)]
+    struct Response {
+        #[serde(rename = "pageTemplateDeletionBlockers")]
+        report: crate::model::LayoutDeletionReport,
+    }
+    let query = "query PageTemplateDeletionBlockers($key: String!, $locale: String!, $after: UUID) { pageTemplateDeletionBlockers(key: $key, preferredLocale: $locale, after: $after) { preferredLocale nextAfter items { id status locale title } } }";
+    let response: Response = request(
+        query,
+        serde_json::json!({"key": key, "locale": preferred_locale, "after": after}),
+        Some(token),
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.report)
+}
+
 pub async fn fetch_page_templates(
     token: Option<String>,
     tenant_slug: Option<String>,

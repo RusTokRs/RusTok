@@ -589,6 +589,9 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
         "pages.nativeLayout.deleteHelp",
         "This deletes the saved layout in the locale shown above and discards this editor draft. Published pages are not rewritten.",
     );
+    let blockers = (!creating)
+        .then(|| crate::core::layout_blockers_href(&controls.key, &controls.locale, None));
+    let blockers_label = label("pages.layoutBlockers.view", "Find pages blocking deletion");
     let confirmation = controls.confirm_delete;
     let header = slot_controls(LayoutSlot::Header, &controls);
     let footer = slot_controls(LayoutSlot::Footer, &controls);
@@ -644,6 +647,9 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
                 }.into_any()
             }}
         </form>
+        {blockers.map(|href| view! {
+            <p><a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer">{blockers_label}</a></p>
+        })}
         {preview_href.map(|href| view! {
             <p><a class="text-primary underline" href=href target="_blank" rel="noopener noreferrer">{preview}</a></p>
         })}

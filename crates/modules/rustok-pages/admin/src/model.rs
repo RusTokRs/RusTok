@@ -317,6 +317,23 @@ pub(crate) struct LayoutUsageEntry {
     pub(crate) title: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct LayoutDeletionReport {
+    #[serde(rename = "preferredLocale")]
+    pub(crate) preferred_locale: String,
+    pub(crate) items: Vec<LayoutDeletionEntry>,
+    #[serde(rename = "nextAfter")]
+    pub(crate) next_after: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct LayoutDeletionEntry {
+    pub(crate) id: String,
+    pub(crate) status: String,
+    pub(crate) locale: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

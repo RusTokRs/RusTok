@@ -164,6 +164,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         "pages.layoutUsage.view",
         "Find published pages",
     ));
+    let layout_blockers_view = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.layoutBlockers.view",
+        "Find pages blocking deletion",
+    ));
     let usage_title = t(
         ui_locale.as_deref(),
         "pages.symbolUsage.title",
@@ -761,6 +766,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                 {templates.into_iter().map(|template| {
                                                     let layout_usage_href = core::layout_usage_href(&template.key, &template.locale, None);
                                                     let layout_usage_view = layout_usage_view.get_value();
+                                                    let layout_blockers_href = core::layout_blockers_href(&template.key, &template.locale, None);
                                                     let is_default = template.key == "default";
                                                     let edit_key = template.key.clone();
                                                     let edit_slots = LayoutSlots {
@@ -840,6 +846,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                 </Button>
                                                                 {(!is_default).then(|| view! {
                                                                     <a class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted" href=layout_usage_href rel="external">{layout_usage_view}</a>
+                                                                    <a class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted" href=layout_blockers_href target="_blank" rel="noopener noreferrer">{layout_blockers_view.get_value()}</a>
                                                                 })}
                                                                 {if !is_default {
                                                                     view! {

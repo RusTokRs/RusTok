@@ -128,3 +128,131 @@ pub(crate) fn LayoutUsageLookup(default_locale: String) -> impl IntoView {
         </Show>
     }
 }
+
+/// Live references that can prevent deletion, not a publication report.
+#[component]
+pub(crate) fn LayoutDeletionLookup(default_locale: String) -> impl IntoView {
+    let token = use_token();
+    let tenant = use_tenant();
+    let user = use_current_user();
+    let key = use_route_query_value(core::LAYOUT_BLOCKERS_KEY);
+    let preferred_locale = use_route_query_value(core::LAYOUT_BLOCKERS_LOCALE);
+    let after = use_route_query_value(core::LAYOUT_BLOCKERS_AFTER);
+    let default_locale = StoredValue::new(default_locale);
+    let scope = move || {
+        let user = user.get()?;
+        if user.email_verification_required
+            || !crate::access::effective_permissions_grant(&user.permissions, "pages:manage")
+        {
+            return None;
+        }
+        Some((
+            user.id,
+            tenant.get(),
+            key.get()?,
+            preferred_locale
+                .get()
+                .unwrap_or_else(|| default_locale.get_value()),
+            after.get(),
+        ))
+    };
+    let report = Resource::new(
+        move || token.get().zip(scope()),
+        |request| async move {
+            let (token, scope) = request?;
+            let (_, tenant, key, locale, after) = &scope;
+            let response = transport::fetch_layout_deletion_blockers(
+                token,
+                tenant.clone(),
+                key.clone(),
+                locale.clone(),
+                after.clone(),
+            )
+            .await
+            .map_err(|_| ());
+            Some((scope, response))
+        },
+    );
+    let ui_locale = StoredValue::new(use_context::<UiRouteContext>().unwrap_or_default().locale);
+    let message =
+        |key, fallback| StoredValue::new(t(ui_locale.get_value().as_deref(), key, fallback));
+    let title = message(
+        "pages.layoutBlockers.title",
+        "Pages blocking layout deletion",
+    );
+    let help = message(
+        "pages.layoutBlockers.help",
+        "This lists current assignments in all languages, including drafts and archived pages. Pages checks again if you try to delete the layout.",
+    );
+    let empty = message(
+        "pages.layoutBlockers.empty",
+        "No current page assignments found.",
+    );
+    let exhausted = message(
+        "pages.layoutBlockers.exhausted",
+        "No further assignments found.",
+    );
+    let failed = message(
+        "pages.layoutBlockers.failed",
+        "Could not load pages blocking deletion.",
+    );
+    let loading = message("pages.layoutUsage.loading", "Checking layout usage…");
+    let next = message("pages.layoutUsage.next", "Next results");
+    let first = message("pages.layoutUsage.first", "Back to first results");
+
+    view! {
+        <Show when=move || scope().is_some() && token.get().is_some()>
+            <section id=core::LAYOUT_BLOCKERS_ANCHOR class="space-y-3 rounded-xl border border-border bg-card p-4">
+                <h2 class="font-semibold">{title.get_value()}</h2>
+                <p>{help.get_value()}</p>
+                <Suspense fallback=move || view! { <p role="status">{loading.get_value()}</p> }>
+                    {move || {
+                        let current = scope();
+                        report.get().flatten().filter(|(loaded, _)| Some(loaded) == current.as_ref())
+                            .map(|((_, _, key, _, after), result)| match result {
+                                Err(_) => view! { <p role="alert">{failed.get_value()}</p> }.into_any(),
+                                Ok(report) => {
+                                    let first_href = after.map(|_| core::layout_blockers_href(&key, &report.preferred_locale, None));
+                                    let next_href = report.next_after.as_deref().map(|cursor| {
+                                        core::layout_blockers_href(&key, &report.preferred_locale, Some(cursor))
+                                    });
+                                    let empty_message = if first_href.is_some() {
+                                        exhausted.get_value()
+                                    } else {
+                                        empty.get_value()
+                                    };
+                                    let is_empty = report.items.is_empty();
+                                    let rows = report.items.into_iter().map(|entry| {
+                                        let href = core::page_workspace_href(&entry.id, entry.locale.as_deref());
+                                        let label = entry.title.unwrap_or(entry.id);
+                                        let status = match entry.status.as_str() {
+                                            "draft" => t(ui_locale.get_value().as_deref(), "pages.layoutBlockers.draft", "Draft"),
+                                            "published" => t(ui_locale.get_value().as_deref(), "pages.layoutBlockers.published", "Published"),
+                                            "archived" => t(ui_locale.get_value().as_deref(), "pages.layoutBlockers.archived", "Archived"),
+                                            _ => entry.status,
+                                        };
+                                        view! {
+                                            <li class="space-x-2">
+                                                <a class="text-primary underline" href=href rel="external">{label}</a>
+                                                <span class="text-sm text-muted-foreground">{status}</span>
+                                                {entry.locale.map(|locale| view! { <span class="text-sm text-muted-foreground">{locale}</span> })}
+                                            </li>
+                                        }
+                                    }).collect_view();
+                                    view! {
+                                        <p><code>{key}</code></p>
+                                        {is_empty.then(|| view! { <p role="status">{empty_message}</p> })}
+                                        <ul class="list-disc space-y-1 pl-5">{rows}</ul>
+                                        <div class="flex flex-wrap gap-3">
+                                            {first_href.map(|href| view! { <a class="underline" href=href rel="external">{first.get_value()}</a> })}
+                                            {next_href.map(|href| view! { <a class="underline" href=href rel="external">{next.get_value()}</a> })}
+                                        </div>
+                                    }.into_any()
+                                }
+                            })
+                    }}
+                </Suspense>
+            </section>
+        </Show>
+    }
+}

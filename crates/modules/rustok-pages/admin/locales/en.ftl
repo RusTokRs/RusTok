@@ -248,3 +248,13 @@ pages-layoutDelete-cancel = Cancel
 pages-layoutDelete-help = Only this saved layout will be deleted. Your editor draft will stay open, but cannot be saved back to a deleted layout. Published pages will not change.
 pages-layoutDelete-deleted = Layout deleted.
 pages-layoutDelete-changed = This layout changed or no longer exists. Review the refreshed catalog before trying again.
+
+pages-layoutBlockers-view = Find pages blocking deletion
+pages-layoutBlockers-title = Pages blocking layout deletion
+pages-layoutBlockers-help = This lists current assignments in all languages, including drafts and archived pages. Pages checks again if you try to delete the layout.
+pages-layoutBlockers-empty = No current page assignments found.
+pages-layoutBlockers-failed = Could not load pages blocking deletion.
+pages-layoutBlockers-draft = Draft
+pages-layoutBlockers-published = Published
+pages-layoutBlockers-archived = Archived
+pages-layoutBlockers-exhausted = No further assignments found.
