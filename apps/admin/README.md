@@ -31,6 +31,11 @@ when supplied, or workspace `modules.toml` for ordinary builds. Removed modules
 no longer contribute to the generated registry for that build. This does not
 change which crates Cargo compiles; that still follows the Cargo feature graph.
 
+The embedded admin build passes its document mount (normally `/admin`) to
+the browser router as well as its asset pipeline. The standalone host keeps
+root routes such as `/login` and `/dashboard`. Admin links use the mount, but
+same-origin API and server-function paths remain separate.
+
 ## Interactions
 
 - Uses `apps/server` through GraphQL and Leptos `#[server]` transport paths.

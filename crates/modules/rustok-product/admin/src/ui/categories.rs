@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos_ui_routing::mounted_href;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::prelude::*;
@@ -362,7 +363,7 @@ pub fn CategoriesPage() -> impl IntoView {
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-card rounded-2xl border border-border p-4 shadow-sm">
                 <div class="flex items-center gap-3">
                     <a
-                        href=base_route.clone()
+                        href=mounted_href(&base_route)
                         class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-border bg-background text-foreground hover:bg-accent transition text-sm"
                         title=if is_ru { "Назад к каталогу" } else { "Back to catalog" }
                     >
@@ -387,7 +388,7 @@ pub fn CategoriesPage() -> impl IntoView {
 
                 <div class="flex items-center gap-2">
                     <a
-                        href=format!("{base_route}/attributes")
+                        href=mounted_href(&format!("{base_route}/attributes"))
                         class="h-9 px-3 rounded-xl border border-border bg-background text-xs font-medium text-foreground hover:bg-accent transition inline-flex items-center"
                     >
                         {if is_ru { "🏷️ Атрибуты" } else { "🏷️ Attributes" }}

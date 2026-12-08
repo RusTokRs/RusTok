@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_query_map};
+use leptos_ui_routing::{mounted_href, unmounted_path};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant};
 
 use crate::app::modules::{
@@ -49,7 +50,7 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
             )
         }>
             <div class="flex h-16 items-center px-2">
-                <A href="/dashboard" attr:class=move || {
+                <A href=mounted_href("/dashboard") attr:class=move || {
                     format!(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {}",
                         if sidebar_open.get() { "" } else { "justify-center" }
@@ -278,10 +279,9 @@ fn NavContainer(
     let is_active = Memo::new(move |_| {
         let path = location.pathname.get();
         let module_query = query.get().get("module_slug");
-        children
-            .get_value()
-            .iter()
-            .any(|child| href_is_active(&path, module_query.as_deref(), &child.href))
+        children.get_value().iter().any(|child| {
+            href_is_active(unmounted_path(&path), module_query.as_deref(), &child.href)
+        })
     });
     let is_open = Memo::new(move |_| sidebar_open.get() && (expanded.get() || is_active.get()));
     let container_class = move || {
@@ -380,12 +380,16 @@ fn NavLink(
     let is_active = move || {
         let path = location.pathname.get();
         let module_query = query.get().get("module_slug");
-        href_is_active(&path, module_query.as_deref(), &href_for_active)
+        href_is_active(
+            unmounted_path(&path),
+            module_query.as_deref(),
+            &href_for_active,
+        )
     };
 
     view! {
         <A
-            href=href
+            href=mounted_href(&href)
             attr:title=move || label_for_title.get()
             attr:class=move || format!(
                 "flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground {} {}",

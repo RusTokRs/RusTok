@@ -143,15 +143,15 @@ where
                     </form>
 
                     <p class="px-8 text-center text-sm text-muted-foreground">
-                        <a class="hover:text-primary underline underline-offset-4" href="/register">
+                        <a class="hover:text-primary underline underline-offset-4" href="./register">
                             {t_local("auth.registerLink", "Create account")}
                         </a>
                         " · "
-                        <a class="hover:text-primary underline underline-offset-4" href="/reset">
+                        <a class="hover:text-primary underline underline-offset-4" href="./reset">
                             {t_local("auth.resetLink", "Forgot password?")}
                         </a>
                         " · "
-                        <a class="hover:text-primary underline underline-offset-4" href="/verify-email">
+                        <a class="hover:text-primary underline underline-offset-4" href="./verify-email">
                             {t_local("auth.verifyEmailLink", "Verify email")}
                         </a>
                     </p>

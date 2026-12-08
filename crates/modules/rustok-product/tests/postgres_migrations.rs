@@ -43,6 +43,56 @@ async fn tenant_storage_constraints_reject_cross_tenant_catalog_writes() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn attribute_values_use_migrated_product_schema() {
+    with_product_postgres_database("rustok_product_attribute_values", |db| async move {
+        db.execute_unprepared(
+            "INSERT INTO tenants (id) VALUES
+                ('00000000-0000-0000-0000-000000000001'),
+                ('00000000-0000-0000-0000-000000000002');
+             INSERT INTO products (id, tenant_id, status) VALUES
+                ('00000000-0000-0000-0000-000000000101',
+                 '00000000-0000-0000-0000-000000000001', 'archived')",
+        )
+        .await?;
+        let service = rustok_product::ProductCatalogSchemaService::new(
+            db,
+            rustok_test_utils::mock_transactional_event_bus(),
+        );
+        let tenant_id = Uuid::from_u128(1);
+        let product_id = Uuid::from_u128(0x101);
+
+        assert!(
+            service
+                .load_product_attribute_values(tenant_id, product_id, "en")
+                .await?
+                .is_empty()
+        );
+        assert!(
+            service
+                .save_product_attribute_values(
+                    tenant_id,
+                    Uuid::from_u128(3),
+                    product_id,
+                    "en",
+                    Vec::new(),
+                )
+                .await?
+                .is_empty()
+        );
+        assert!(matches!(
+            service
+                .load_product_attribute_values(Uuid::from_u128(2), product_id, "en")
+                .await,
+            Err(rustok_product::CommerceError::ProductNotFound(id)) if id == product_id
+        ));
+        Ok(())
+    })
+    .await
+    .expect("attribute values must work on the migrated Product schema");
+}
+
 async fn run_target_schema_checks() -> Result<(), Box<dyn std::error::Error>> {
     with_product_postgres_database("rustok_product_schema", |db| async move {
         assert_target_schema(&db).await?;

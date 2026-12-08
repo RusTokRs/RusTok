@@ -17,6 +17,65 @@ use leptos_router::hooks::{use_location, use_navigate, use_query_map};
 use leptos_router as _;
 use rustok_ui_core::{UiRouteContext, UiRouteQueryIntent, UiRouteQueryUpdate, UiRouteQueryWrite};
 
+/// The admin host supplies its mount to render-time links. An unmounted
+/// host (including standalone SSR) uses root-relative links unchanged.
+#[derive(Clone, Copy)]
+pub struct AdminRouteMount(pub &'static str);
+
+fn admin_mount() -> &'static str {
+    use_context::<AdminRouteMount>().map_or("", |mount| mount.0)
+}
+
+/// Convert a logical rooted admin link to an actual browser href.
+/// Programmatic navigation with default Router resolution takes logical paths instead.
+pub fn mounted_href(path: &str) -> String {
+    rooted_href(admin_mount(), path)
+}
+
+fn rooted_href(mount: &str, path: &str) -> String {
+    if path.starts_with('/') && !path.starts_with("//") {
+        format!("{mount}{path}")
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Relativize the current browser pathname for logical admin navigation matching.
+pub fn unmounted_path(path: &str) -> &str {
+    strip_mount(admin_mount(), path)
+}
+
+fn strip_mount<'a>(mount: &str, path: &'a str) -> &'a str {
+    if path == mount && !mount.is_empty() {
+        "/"
+    } else {
+        path.strip_prefix(mount)
+            .filter(|tail| tail.starts_with('/'))
+            .unwrap_or(path)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn admin_mount_preserves_logical_navigation_and_other_urls() {
+    assert_eq!(rooted_href("", "/login"), "/login");
+    assert_eq!(rooted_href("/admin", "/login"), "/admin/login");
+    assert_eq!(
+        rooted_href("/admin", "//example.test/path"),
+        "//example.test/path"
+    );
+    assert_eq!(
+        rooted_href("/admin", "https://example.test/"),
+        "https://example.test/"
+    );
+    assert_eq!(strip_mount("/admin", "/admin"), "/");
+    assert_eq!(
+        strip_mount("/admin", "/admin/modules/product"),
+        "/modules/product"
+    );
+    assert_eq!(strip_mount("/admin", "/administration"), "/administration");
+}
+
 type RouteQuerySanitizeFn = dyn Fn(Option<&str>, Option<&str>, &BTreeMap<String, String>) -> BTreeMap<String, String>
     + Send
     + Sync;
@@ -223,6 +282,7 @@ fn use_route_query_writer_browser() -> RouteQueryWriter {
                 &href,
                 NavigateOptions {
                     replace,
+                    resolve: false,
                     ..NavigateOptions::default()
                 },
             );

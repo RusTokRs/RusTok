@@ -152,10 +152,10 @@ where
                         {t_local("register.submit", "Create account")}
                     </Button>
                     <div class="flex justify-between gap-3 text-sm">
-                        <a class="text-primary hover:underline underline-offset-4" href="/login">
+                        <a class="text-primary hover:underline underline-offset-4" href="./login">
                             {t_local("register.loginLink", "Back to sign in")}
                         </a>
-                        <a class="text-primary hover:underline underline-offset-4" href="/reset">
+                        <a class="text-primary hover:underline underline-offset-4" href="./reset">
                             {t_local("register.resetLink", "Reset password")}
                         </a>
                     </div>

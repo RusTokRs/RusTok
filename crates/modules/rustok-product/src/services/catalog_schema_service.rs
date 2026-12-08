@@ -1,8 +1,8 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    FromQueryResult, QueryFilter, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, FromQueryResult, QueryFilter, QuerySelect, Statement,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1234,14 +1234,16 @@ async fn load_product_primary_category<C>(
 where
     C: ConnectionTrait,
 {
-    ProductPrimaryCategoryRow::find_by_statement(Statement::from_sql_and_values(
-        conn.get_database_backend(),
-        "SELECT primary_category_id FROM products WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
-        vec![tenant_id.into(), product_id.into()],
-    ))
-    .one(conn)
-    .await?
-    .ok_or(CommerceError::ProductNotFound(product_id))
+    use crate::entities::product;
+
+    product::Entity::find_by_id(product_id)
+        .filter(product::Column::TenantId.eq(tenant_id))
+        .select_only()
+        .column(product::Column::PrimaryCategoryId)
+        .into_model::<ProductPrimaryCategoryRow>()
+        .one(conn)
+        .await?
+        .ok_or(CommerceError::ProductNotFound(product_id))
 }
 
 async fn ensure_product<C>(conn: &C, tenant_id: Uuid, product_id: Uuid) -> CommerceResult<()>
