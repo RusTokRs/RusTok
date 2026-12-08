@@ -904,7 +904,10 @@ the current target, parent topic, channel and audience checks still allow access
   `fetch_storefront_quote_content` and `fetch_storefront_quote_content_owner`. Both call
   `ForumQuoteContentReadService`; the selected transport never falls back after failure.
 
-Reply quote reads require both reply Read and parent-topic Read. Automatic
+Reply quote reads and new quote links share the current target gate: both
+require reply Read and parent-topic Read for reply targets, and reject deleted
+targets and parents even for moderators. Existing immutable quote links may be
+preserved on ordinary edits but do not grant current read access. Automatic
 content-trigger revisions preserve prior mention and quote links; only genuinely
 new mentions generate notification events. Forks start fresh quote histories for
 new reply identities, copy the current localized relation projection without

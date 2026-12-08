@@ -808,9 +808,7 @@ async fn validate_new_quote_read_access_in_tx(
     prepared: &PreparedMentionRelations,
     previous: &ProjectionSnapshot,
 ) -> ForumResult<()> {
-    use crate::services::pending_visibility::can_read_non_public;
-    use crate::services::rbac::enforce_owned_scope;
-    use crate::state_machine::{ReplyStatus, TopicStatus};
+    use super::quote_content_read::quote_target_topic_if_readable_in_tx;
     use super::topic_audience_visibility::{ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService};
 
     let visibility = ForumTopicAudienceVisibilityService::new(db.clone(), prepared.quote_facts.clone())
@@ -825,42 +823,9 @@ async fn validate_new_quote_read_access_in_tx(
             .quote_security
             .as_ref()
             .ok_or_else(ForumError::quote_target_unavailable)?;
-        let resource = source_resource(target.kind());
-        if security.get_scope(resource, Action::Read) == PermissionScope::None {
-            return Err(ForumError::quote_target_unavailable());
-        }
-        let topic_id = match target.kind() {
-            ForumContentTargetKind::Topic => target.id(),
-            ForumContentTargetKind::Reply => {
-                let reply = forum_reply::Entity::find_by_id(target.id())
-                    .filter(forum_reply::Column::TenantId.eq(prepared.tenant_id))
-                    .one(txn)
-                    .await?
-                    .ok_or_else(ForumError::quote_target_unavailable)?;
-                enforce_owned_scope(security, resource, Action::Read, reply.author_id)
-                    .map_err(|_| ForumError::quote_target_unavailable())?;
-                if reply.status != ReplyStatus::Approved
-                    && !can_read_non_public(security, resource, reply.author_id)
-                {
-                    return Err(ForumError::quote_target_unavailable());
-                }
-                reply.topic_id
-            }
-        };
-        let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(prepared.tenant_id))
-            .one(txn)
-            .await?
-            .ok_or_else(ForumError::quote_target_unavailable)?;
-        // A reply belongs to a topic: its audience cannot grant access when
-        // the actor has lost the parent topic's resource Read permission.
-        enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id)
-            .map_err(|_| ForumError::quote_target_unavailable())?;
-        if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
-            && !can_read_non_public(security, Resource::ForumTopics, topic.author_id)
-        {
-            return Err(ForumError::quote_target_unavailable());
-        }
+        let topic_id = quote_target_topic_if_readable_in_tx(
+            txn, prepared.tenant_id, target, security, true,
+        ).await?.ok_or_else(ForumError::quote_target_unavailable)?;
         if admitted_topics.insert(topic_id) {
             let viewer = ForumTopicAudienceViewer::for_owner_command(
                 security.clone(), prepared.quote_context.clone(),

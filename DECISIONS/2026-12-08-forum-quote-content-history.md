@@ -140,6 +140,10 @@ The host `sys_events` outbox is not a historical source of truth.
   remain unchanged. No historical publication is synthesized for the new identity.
   Split and merge retain reply identities and therefore retain quote history.
 - Quote resolution is a read operation; it does not repair or mutate history.
+- The current target/parent Read, tombstone and non-public status gate is
+  shared by new quote-link admission and historical resolution. Existing
+  links may survive ordinary edits but cannot authorize a read. Deleted targets
+  and deleted parents are unavailable even to moderators.
 - Current access is re-evaluated for every resolution. A publication record is not
   an authorization grant.
 - Duplicate admission for one immutable snapshot is idempotent. Conflicting

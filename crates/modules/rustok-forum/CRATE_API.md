@@ -360,6 +360,7 @@ remains mandatory in the canonical plan.
 - Leptos Native Server endpoints: `forum/storefront-quote-content` and `forum/storefront-quote-content-owner`; the storefront facade selects exactly one native or GraphQL transport and never falls back after failure.
 - The public REST and GraphQL storefront paths support anonymous and authenticated readers. Authenticated requests still use storefront visibility; owner paths are separate.
 - Missing mapping/publication proof, wrong locale, invalid snapshot, revoked target/parent Read or denied audience return the privacy-safe unavailable result. No current-body or locale fallback is permitted.
+- New quote links and historical reads share the same current target/parent Read, tombstone and non-public status gate. Existing links may survive edits without reauthorizing the target; resolving them still requires current access.
 - Runtime verification and storefront UI consumption remain release work.
 
 ### Topic slug rename

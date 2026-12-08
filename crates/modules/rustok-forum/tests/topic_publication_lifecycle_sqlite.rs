@@ -783,7 +783,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .with_settings_providers(ForumSettingsProviders::default()
             .with_static_reader(forum_public_settings::default_settings_reader()));
     assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?.is_none());
-    let moderation = ModerationService::new(db.clone(), events);
+    let moderation = ModerationService::new(db.clone(), events.clone());
     moderation.approve_reply(tenant, reply.id, topic_id, admin.clone()).await?;
     let first = reader.resolve_public_storefront_visible(tenant, target, original, "en", None)
         .await?.ok_or("published quote is unavailable")?;
@@ -804,6 +804,41 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         .ok_or("edited quote is unavailable")?.content_plain_text, "New version");
     assert!(reader.resolve_public_storefront_visible(tenant, target, original, "ru", None).await?.is_none());
     assert!(reader.resolve_public_storefront_visible(Uuid::new_v4(), target, original, "en", None).await?.is_none());
+
+    // Both authenticated paths must reject a foreign tenant in the facts context.
+    let auth = AuthContext {
+        user_id: admin_user, session_id: Uuid::new_v4(), tenant_id: tenant,
+        permissions: vec![Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
+        client_id: None, scopes: Vec::new(), grant_type: "direct".into(),
+    };
+    let mut context = topic_read_audience_port_context(
+        ForumTopicReadTransport::NativeServer, ForumTopicReadOperation::QuoteTarget,
+        tenant, &auth, None, "en",
+    )?;
+    context.tenant_id = Uuid::new_v4().to_string();
+    let actor = SecurityContext::from_permission_snapshot(Some(admin_user), &auth.permissions);
+    assert!(reader.resolve_authenticated_storefront_visible(
+        tenant, actor.clone(), context.clone(), target, original, "en",
+    ).await?.is_none());
+    assert!(reader.resolve_authenticated_owner_visible(
+        tenant, actor, context, target, original, "en",
+    ).await?.is_none());
+
+    // Current route-channel policy is independent of historical publication.
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "INSERT INTO forum_topic_channel_access (tenant_id, topic_id, channel_slug) VALUES (?, ?, 'support')",
+        [tenant.into(), topic_id.into()],
+    )).await?;
+    assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", None).await?.is_none());
+    assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", Some("other")).await?.is_none());
+    assert!(reader.resolve_public_storefront_visible(tenant, target, original, "en", Some("support")).await?.is_some());
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Sqlite,
+        "DELETE FROM forum_topic_channel_access WHERE tenant_id = ? AND topic_id = ?",
+        [tenant.into(), topic_id.into()],
+    )).await?;
+
     // A reply grant cannot substitute for the parent topic grant (and vice versa).
     for permissions in [
         vec![Permission::FORUM_REPLIES_READ],
@@ -840,7 +875,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
     let archived_topic_target = ForumContentTarget::topic(topic_id);
     let archived_topic_revision = revision.current_quote_revision(tenant, archived_topic_target, "en").await?
         .ok_or("missing topic quote revision")?;
-    moderation.archive_topic(tenant, topic_id, admin).await?;
+    moderation.archive_topic(tenant, topic_id, admin.clone()).await?;
     let owner_auth = AuthContext {
         user_id: admin_user,
         session_id: Uuid::new_v4(),
@@ -864,7 +899,7 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
     let owner = reader.resolve_authenticated_owner_visible(
         tenant,
         SecurityContext::from_permission_snapshot(Some(admin_user), &owner_auth.permissions),
-        owner_context,
+        owner_context.clone(),
         archived_topic_target,
         archived_topic_revision,
         "en",
@@ -897,6 +932,19 @@ async fn historical_quote_read_pins_published_body_and_rechecks_current_access()
         "en",
     ).await?;
     assert!(denied.is_none(), "ordinary reader cannot see an archived topic");
+
+    let topics = TopicService::new(db.clone(), events);
+    topics.delete(tenant, topic_id, admin.clone()).await?;
+    let owner_security = SecurityContext::from_permission_snapshot(Some(admin_user), &owner_auth.permissions);
+    assert!(reader.resolve_authenticated_owner_visible(
+        tenant, owner_security.clone(), owner_context.clone(), archived_topic_target,
+        archived_topic_revision, "en",
+    ).await?.is_none(), "even a moderator cannot resolve a deleted topic quote");
+    topics.restore(tenant, topic_id, admin).await?;
+    assert!(reader.resolve_authenticated_owner_visible(
+        tenant, owner_security, owner_context, archived_topic_target,
+        archived_topic_revision, "en",
+    ).await?.is_some(), "restoration retains the same published quote snapshot");
     Ok(())
 }
 

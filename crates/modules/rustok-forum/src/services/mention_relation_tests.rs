@@ -1548,3 +1548,71 @@ async fn inherited_unmaterialized_baseline_does_not_reannounce_mentions() {
     assert_eq!(result.mention_count(), 1);
     assert!(result.added_user_ids().is_empty(), "inherited mentions must not be announced again");
 }
+
+#[tokio::test]
+async fn new_quote_links_and_owner_reads_reject_deleted_targets_and_parents() {
+    use sea_orm::{DbBackend, Statement};
+    use super::quote_content_read::quote_target_topic_if_readable_in_tx;
+
+    let db = setup_db().await;
+    let tenant = Uuid::new_v4();
+    let topic = Uuid::new_v4();
+    let reply = Uuid::new_v4();
+    let consumer_topic = Uuid::new_v4();
+    let consumer = Uuid::new_v4();
+    insert_topic_source(&db, tenant, topic, "Quoted topic").await;
+    insert_reply_source(&db, tenant, topic, reply, "Quoted reply").await;
+    insert_topic_source(&db, tenant, consumer_topic, "Consumer topic").await;
+    insert_reply_source(&db, tenant, consumer_topic, consumer, "Consumer").await;
+    let security = SecurityContext::system();
+    let service = MentionRelationService::with_profiles(
+        db.clone(), Arc::new(FakeProfilesReader { records: HashMap::new() }),
+    );
+    let before = relation_revision_count(&db, tenant).await;
+    for (table, owner_id, deleted_status, live_status, target) in [
+        ("forum_replies", reply, "deleted", "approved", ForumContentTarget::reply(reply)),
+        ("forum_topics", topic, "archived", "open", ForumContentTarget::topic(topic)),
+        ("forum_topics", topic, "archived", "open", ForumContentTarget::reply(reply)),
+    ] {
+        let revision = forum_relation_revision::Entity::find()
+            .filter(forum_relation_revision::Column::TenantId.eq(tenant))
+            .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
+            .one(&db).await.unwrap().unwrap();
+        let quote = ForumQuoteReference::new(target, revision.revision_id).unwrap();
+        let prepared = service.prepare(
+            tenant, ForumContentTarget::reply(consumer), "en",
+            &document("Consumer"), &security, [quote],
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("UPDATE {table} SET status = ?, deleted_at = CURRENT_TIMESTAMP WHERE tenant_id = ? AND id = ?"),
+            [deleted_status.into(), tenant.into(), owner_id.into()],
+        )).await.unwrap();
+        assert_eq!(
+            quote_target_topic_if_readable_in_tx(&txn, tenant, target, &security, true)
+                .await.unwrap(), None,
+            "even system authority must not resolve a deleted target or parent"
+        );
+        assert_eq!(
+            service.persist_in_tx(&txn, prepared).await.unwrap_err().stable_code(),
+            "FORUM_QUOTE_TARGET_UNAVAILABLE",
+        );
+        assert_eq!(
+            forum_relation_revision::Entity::find()
+                .filter(forum_relation_revision::Column::TenantId.eq(tenant))
+                .count(&txn).await.unwrap(), before,
+        );
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            format!("UPDATE {table} SET status = ?, deleted_at = NULL WHERE tenant_id = ? AND id = ?"),
+            [live_status.into(), tenant.into(), owner_id.into()],
+        )).await.unwrap();
+        assert_eq!(
+            quote_target_topic_if_readable_in_tx(&txn, tenant, target, &security, true)
+                .await.unwrap(), Some(topic),
+            "restoration should re-enable the original identity subject to audience admission"
+        );
+        txn.rollback().await.unwrap();
+    }
+}

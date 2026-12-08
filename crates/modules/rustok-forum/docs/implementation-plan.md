@@ -121,6 +121,13 @@ and PostgreSQL regressions for mismatched capture body, status and scope, and a
 SQLite regression rejecting a later publication event while the owner is still
 pending. Runtime verification remains pending.
 
+The historical reader and new quote-link admission now reuse one current target
+gate for target/parent Read, tombstones and non-public owner status. Deleted
+topics and replies cannot be newly quoted even by a moderator; existing links
+remain immutable and do not authorize historical reads. Added SQLite regressions
+for deleted targets/parents, restoration, foreign facts context and channel
+revocation. Runtime verification remains pending.
+
 The initial capture schema now also rejects in-place changes to the localized
 tenant/owner/locale identity on PostgreSQL and SQLite, even when the body is
 unchanged. New localized rows still use the normal insert capture path; no-op

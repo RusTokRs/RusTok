@@ -26,7 +26,7 @@ use crate::services::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
 };
 use crate::services::topic_visibility::{ForumTopicVisibilityScope, apply_storefront_visibility};
-use crate::state_machine::ReplyStatus;
+use crate::state_machine::{ReplyStatus, TopicStatus};
 
 /// Canonical quote-content resolver. It never trusts a relation revision alone:
 /// the revision must map to an immutable body snapshot with publication evidence,
@@ -216,42 +216,11 @@ async fn resolve_in_tx(
     channel_slug: Option<&str>,
     owner_read: bool,
 ) -> ForumResult<Option<ForumQuoteContentResponse>> {
-    let target = reference.target();
-    let topic_id = match target.kind() {
-        ForumContentTargetKind::Topic => target.id(),
-        ForumContentTargetKind::Reply => {
-            let Some(reply) = forum_reply::Entity::find_by_id(target.id())
-                .filter(forum_reply::Column::TenantId.eq(tenant_id))
-                // Tombstone columns are not exposed by the SeaORM model.
-                .filter(Expr::cust("forum_replies.deleted_at IS NULL"))
-                .one(txn).await?
-            else {
-                return Ok(None);
-            };
-            if enforce_owned_scope(security, Resource::ForumReplies, Action::Read, reply.author_id).is_err()
-                || reply.status == ReplyStatus::Deleted
-                || (reply.status != ReplyStatus::Approved
-                    && (!owner_read || !can_read_non_public(security, Resource::ForumReplies, reply.author_id)))
-            {
-                return Ok(None);
-            }
-            reply.topic_id
-        }
-    };
-    let Some(topic) = forum_topic::Entity::find_by_id(topic_id)
-        .filter(forum_topic::Column::TenantId.eq(tenant_id))
-        .one(txn).await?
-    else {
+    let Some(topic_id) = quote_target_topic_if_readable_in_tx(
+        txn, tenant_id, reference.target(), security, owner_read,
+    ).await? else {
         return Ok(None);
     };
-    // Parent Read is mandatory even when the caller can read the reply itself.
-    // Archived topics are denied by the storefront predicate, while the canonical
-    // owner audience below may still admit their author or a moderator.
-    if enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id).is_err()
-        || TopicService::is_topic_deleted(txn, tenant_id, topic_id).await? != Some(false)
-    {
-        return Ok(None);
-    }
     if !owner_read {
         let Ok(scope) = ForumTopicVisibilityScope::storefront_for_viewer(
             channel_slug, viewer.is_authenticated(),
@@ -300,6 +269,56 @@ async fn resolve_in_tx(
         content_html: projection.view.html,
         content_plain_text: projection.plain_text,
     }))
+}
+
+/// Shared current target admission for new quote links and historical reads.
+/// The caller separately checks topic audience and, for storefront reads,
+/// channel/anonymous policy. Tombstones never become readable through RBAC.
+pub(super) async fn quote_target_topic_if_readable_in_tx(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    target: ForumContentTarget,
+    security: &SecurityContext,
+    owner_read: bool,
+) -> ForumResult<Option<Uuid>> {
+    let topic_id = match target.kind() {
+        ForumContentTargetKind::Topic => target.id(),
+        ForumContentTargetKind::Reply => {
+            let Some(reply) = forum_reply::Entity::find_by_id(target.id())
+                .filter(forum_reply::Column::TenantId.eq(tenant_id))
+                // Tombstone columns are not exposed by the SeaORM model.
+                .filter(Expr::cust("forum_replies.deleted_at IS NULL"))
+                .one(txn).await?
+            else {
+                return Ok(None);
+            };
+            if enforce_owned_scope(security, Resource::ForumReplies, Action::Read, reply.author_id).is_err()
+                || reply.status == ReplyStatus::Deleted
+                || (reply.status != ReplyStatus::Approved
+                    && (!owner_read || !can_read_non_public(security, Resource::ForumReplies, reply.author_id)))
+            {
+                return Ok(None);
+            }
+            reply.topic_id
+        }
+    };
+    let Some(topic) = forum_topic::Entity::find_by_id(topic_id)
+        .filter(forum_topic::Column::TenantId.eq(tenant_id))
+        .one(txn).await?
+    else {
+        return Ok(None);
+    };
+    // Parent Read is mandatory even when the caller can read the reply itself.
+    // Archived topics are denied by the storefront predicate, while the canonical
+    // owner audience below may still admit their author or a moderator.
+    if enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id).is_err()
+        || TopicService::is_topic_deleted(txn, tenant_id, topic_id).await? != Some(false)
+        || (!matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
+            && (!owner_read || !can_read_non_public(security, Resource::ForumTopics, topic.author_id)))
+    {
+        return Ok(None);
+    }
+    Ok(Some(topic_id))
 }
 
 /// Shared immutable admission for both quote creation and resolution. A caller
