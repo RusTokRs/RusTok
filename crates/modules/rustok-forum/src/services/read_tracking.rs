@@ -991,6 +991,35 @@ impl ForumVisibilityScopedReadStateService {
         Ok(explicit_state(state))
     }
 
+    async fn require_topic_owner_visible(
+        &self,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        security: &SecurityContext,
+        context: rustok_api::PortContext,
+    ) -> ForumResult<()> {
+        validate_visibility_bulk_context(tenant_id, &context)?;
+        let viewer = if security.user_id.is_some() {
+            super::topic_audience_visibility::ForumTopicAudienceViewer::authenticated(
+                security.clone(),
+                context,
+            )?
+        } else {
+            super::topic_audience_visibility::ForumTopicAudienceViewer::public()
+        };
+        let visible = super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
+            self.db.clone(),
+            self.audience_facts.clone(),
+        )
+        .with_taxonomy_port(self.taxonomy_port.clone())
+        .is_topic_owner_visible(tenant_id, topic_id, &viewer)
+        .await?;
+        if !visible {
+            return Err(ForumError::TopicNotFound(topic_id));
+        }
+        Ok(())
+    }
+
     async fn mark_scope_read_with_audience_context(
         &self,
         tenant_id: Uuid,

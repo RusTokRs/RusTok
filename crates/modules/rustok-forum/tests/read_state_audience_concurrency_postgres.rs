@@ -156,7 +156,8 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
         }
         ids
     };
-    let policy_service = ForumCategoryAudiencePolicyService::new(database.db.clone());
+    let policy_service = ForumCategoryAudiencePolicyService::new(database.db.clone())
+        .with_event_bus(bus.clone());
     let policy = |minimum_trust_level| SetForumCategoryAudiencePolicyInput {
         constraints: ForumAudienceConstraints {
             minimum_trust_level: Some(minimum_trust_level),
