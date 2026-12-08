@@ -3,11 +3,14 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_query_map};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant};
 
-use crate::app::modules::{AdminSlot, components_for_slot, module_navigation_entries};
+use crate::app::modules::{
+    AdminSlot, ShellLinkSection, components_for_slot, module_navigation_entries,
+};
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::{
     ModuleNavAudience, NavChild, build_module_nav_groups, href_is_active, module_group_icon,
+    visible_shell_links,
 };
 
 #[component]
@@ -95,22 +98,24 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                             </Show>
                             <NavContainer
                                 sidebar_open=sidebar_open
-                                label=move || i18n.translate("app.nav.group.access").to_string()
-                                icon="users"
-                                children=vec![
-                                    NavChild { href: "/users".to_string(), label: i18n.translate("app.nav.users").to_string() },
-                                ]
-                            />
-                            <NavContainer
-                                sidebar_open=sidebar_open
                                 label=move || i18n.translate("app.nav.group.platform").to_string()
                                 icon="box"
                                 children=vec![
                                     NavChild { href: "/modules".to_string(), label: i18n.translate("app.nav.modules").to_string() },
-                                    NavChild { href: "/apps".to_string(), label: i18n.translate("app.nav.apps").to_string() },
                                     NavChild { href: "/install".to_string(), label: i18n.translate("app.nav.installer").to_string() },
                                 ]
                             />
+                            {move || {
+                                let enabled = enabled_modules.get();
+                                let locale = i18n.current().as_str().to_owned();
+                                visible_shell_links(&enabled, true, current_user.with(Option::is_some))
+                                    .filter(|link| link.section == ShellLinkSection::Management)
+                                    .map(|link| {
+                                        let label = (link.translate)(Some(&locale), link.label_key, link.label);
+                                        view! { <NavLink sidebar_open=sidebar_open href=link.href icon=link.icon label=label /> }
+                                    })
+                                    .collect_view()
+                            }}
                             {move || {
                                 let enabled = enabled_modules.get();
                                 let links: Vec<_> = [
@@ -185,13 +190,29 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                     </div>
                 </Show>
 
-                <div class="pt-3">
-                    <Show when=move || sidebar_open.get()>
-                        <NavGroupLabel label=move || i18n.translate("app.nav.group.account").to_string() />
-                    </Show>
-                    <NavLink sidebar_open=sidebar_open href="/profile" icon="user" label=move || i18n.translate("app.nav.profile").to_string() />
-                    <NavLink sidebar_open=sidebar_open href="/security" icon="lock" label=move || i18n.translate("app.nav.security").to_string() />
-                </div>
+                {move || {
+                    let enabled = enabled_modules.get();
+                    let authenticated = current_user.with(Option::is_some);
+                    let admin = nav_audience.with(ModuleNavAudience::is_admin);
+                    let locale = i18n.current().as_str().to_owned();
+                    let links: Vec<_> = visible_shell_links(&enabled, admin, authenticated)
+                        .filter(|link| link.section == ShellLinkSection::Account)
+                        .collect();
+                    if links.is_empty() {
+                        return ().into_any();
+                    }
+                    view! {
+                        <div class="pt-3">
+                            <Show when=move || sidebar_open.get()>
+                                <NavGroupLabel label=move || i18n.translate("app.nav.group.account").to_string() />
+                            </Show>
+                            {links.into_iter().map(|link| {
+                                let label = (link.translate)(Some(&locale), link.label_key, link.label);
+                                view! { <NavLink sidebar_open=sidebar_open href=link.href icon=link.icon label=label /> }
+                            }).collect_view()}
+                        </div>
+                    }.into_any()
+                }}
             </nav>
 
             <div class="border-t border-sidebar-border p-2">

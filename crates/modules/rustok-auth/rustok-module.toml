@@ -28,3 +28,32 @@ nav_label = "Auth"
 default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
+
+[[provides.admin_ui.shell_links]]
+section = "management"
+href = "/users"
+icon = "users"
+label = "Users"
+label_key = "users.title"
+detail_label_key = "users.detail.title"
+
+[[provides.admin_ui.shell_links]]
+section = "management"
+href = "/apps"
+icon = "box"
+label = "App Connections"
+label_key = "shell.apps"
+
+[[provides.admin_ui.shell_links]]
+section = "account"
+href = "/profile"
+icon = "user"
+label = "Profile"
+label_key = "shell.profile"
+
+[[provides.admin_ui.shell_links]]
+section = "account"
+href = "/security"
+icon = "lock"
+label = "Security"
+label_key = "shell.security"

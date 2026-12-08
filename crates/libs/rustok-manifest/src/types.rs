@@ -254,6 +254,8 @@ pub struct ModuleUiProvides {
     pub nav_order: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nav_permissions_any: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shell_links: Vec<AdminShellLinkProvides>,
     #[serde(default)]
     pub slot: Option<String>,
     #[serde(default)]
@@ -266,6 +268,23 @@ pub struct ModuleUiProvides {
     pub child_pages: Vec<ModulePackageAdminUiChildPage>,
     #[serde(default)]
     pub i18n: Option<ModuleUiI18nProvides>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AdminShellLinkProvides {
+    pub section: AdminShellLinkSection,
+    pub href: String,
+    pub icon: String,
+    pub label: String,
+    pub label_key: String,
+    pub detail_label_key: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminShellLinkSection {
+    Management,
+    Account,
 }
 
 pub type ModulePackageAdminUiProvides = ModuleUiProvides;

@@ -292,6 +292,15 @@ Additional sections are allowed, but this minimum must be preserved.
   administrator role. Empty lists or invalid keys hide the entry. The owner
   must also be enabled for the tenant. This is a navigation hint; the module
   route and transport still enforce their own authorization.
+- `[[provides.admin_ui.shell_links]]` declares links to an already mounted
+  Leptos route outside the generated module page tree. Each entry specifies
+  `section` (`management` for administrators or `account` for signed-in
+  users), a unique internal `href`, an `icon`, a fallback `label`, and its
+  module-local `label_key`. The package exports `translate_ui` for that key.
+  Optional `detail_label_key` supplies a second breadcrumb for descendants.
+  The shell reads these links only for effectively enabled modules. The
+  declaration does not mount a route or grant permission. Use
+  `child_pages` for normal `/modules/<segment>` pages.
 - `[[provides.admin_ui.child_pages]]` is canonical metadata for nested admin navigation: each item declares `subpath`, `title`, `nav_label` and is mounted under `/modules/:route_segment/:subpath`.
 - `[[provides.admin_ui.components]]` with `slot = "nav_item"` registers an
   additional no-prop sidebar component exported by the module's Leptos UI

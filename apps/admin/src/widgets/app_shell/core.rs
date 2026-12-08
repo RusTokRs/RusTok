@@ -2,7 +2,10 @@ use std::collections::HashSet;
 
 use rustok_api::{Permission, has_any_effective_permission};
 
-use crate::app::modules::{GeneratedModuleNavigationEntry, module_navigation_label};
+use crate::app::modules::{
+    GeneratedModuleNavigationEntry, ModuleShellLink, ShellLinkSection, module_navigation_label,
+    module_shell_links,
+};
 pub(super) use rustok_ui_core::navigation::{
     UiChildPageEntry, UiNavChild as NavChild, UiNavGroup as ModuleNavGroup, UiNavigationEntry,
     build_ui_nav_groups, ui_href_is_active, ui_module_group_icon,
@@ -86,6 +89,18 @@ impl ModuleNavAudience {
     }
 }
 
+pub(super) fn visible_shell_links(
+    enabled: &HashSet<String>,
+    admin: bool,
+    authenticated: bool,
+) -> impl Iterator<Item = &'static ModuleShellLink> + '_ {
+    module_shell_links().iter().filter(move |link| {
+        enabled.contains(link.module_slug)
+            && authenticated
+            && (link.section == ShellLinkSection::Account || admin)
+    })
+}
+
 pub(super) fn href_is_active(path: &str, module_query: Option<&str>, href: &str) -> bool {
     ui_href_is_active(path, module_query, href)
 }
@@ -126,6 +141,32 @@ mod tests {
         assert!(!admin.can_see(access));
         assert!(!admin.can_see(Some(&[])));
         assert!(!admin.can_see(Some(&["posts:manage", "invalid"])));
+    }
+
+    #[test]
+    fn auth_shell_links_follow_enabled_and_visible_audience() {
+        let enabled = HashSet::from(["auth".to_owned()]);
+        let paths = |modules: &HashSet<String>, admin, authenticated| {
+            super::visible_shell_links(modules, admin, authenticated)
+                .map(|link| link.href)
+                .collect::<Vec<_>>()
+        };
+
+        assert!(paths(&HashSet::new(), true, true).is_empty());
+        assert!(paths(&enabled, true, false).is_empty());
+        assert_eq!(paths(&enabled, false, true), ["/profile", "/security"]);
+        assert_eq!(
+            paths(&enabled, true, true),
+            ["/users", "/apps", "/profile", "/security"]
+        );
+        let users = super::visible_shell_links(&enabled, true, true)
+            .find(|link| link.href == "/users")
+            .expect("owner declared Users");
+        assert_eq!(
+            (users.translate)(Some("ru"), users.label_key, users.label),
+            "Пользователи"
+        );
+        assert_eq!(users.detail_label_key, Some("users.detail.title"));
     }
 
     #[test]

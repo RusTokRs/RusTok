@@ -517,6 +517,15 @@ assertContains(
   "apps/storefront/src/widgets/header/core.rs: missing storefront header link core helper",
 );
 const adminHeader = readRepo("apps/admin/src/widgets/app_shell/header.rs");
+for (const [path, source, marker] of [
+  ["apps/admin/src/widgets/app_shell/header.rs", adminHeader, "module_shell_links"],
+  ["apps/admin/src/widgets/app_shell/sidebar.rs", adminSidebar, "visible_shell_links"],
+]) {
+  assertContains(source, marker, `${path}: consume owner-registered shell links`);
+  for (const route of ["/users", "/apps", "/profile", "/security"]) {
+    assertNotContains(source, `"${route}"`, `${path}: Auth owns ${route} navigation metadata`);
+  }
+}
 assertContains(
   adminHeader,
   "UiTransportPath::NativeServer",

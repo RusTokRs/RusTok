@@ -70,7 +70,8 @@ from the generated registry. Both follow the current effective module policy;
 changing a tenant toggle does not require rebuilding the host. Adding a new
 native UI package does require composing it into the build. The Email owner package now registers its settings page. MCP remains a direct
 host-mounted capability route rather than a tenant module declaration. Auth
-account navigation and its public entry routes still use host-specific mounts.
+keeps route mounts in the host, but owns the account and identity links and
+labels through its manifest. The shell renders them from the enabled policy.
 
 Installed static-module reads use `rustok_api::StaticInstalledModuleView`. The
 server injects `SharedStaticInstalledModuleReader` into the host runtime;

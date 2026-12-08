@@ -14844,6 +14844,7 @@ dependencies = [
  "async-trait",
  "rustok-blog",
  "rustok-cli-core",
+ "rustok-comments",
  "rustok-core",
  "rustok-events-module",
  "rustok-runtime",

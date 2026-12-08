@@ -64,9 +64,28 @@ struct LeptosUiContract {
     #[serde(default)]
     nav_permissions_any: Option<Vec<String>>,
     #[serde(default)]
+    shell_links: Vec<ShellLinkContract>,
+    #[serde(default)]
     child_pages: Vec<AdminNestedPageContract>,
     #[serde(default)]
     components: Vec<AdminUiComponentContract>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShellLinkContract {
+    section: ShellLinkSection,
+    href: String,
+    icon: String,
+    label: String,
+    label_key: String,
+    detail_label_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ShellLinkSection {
+    Management,
+    Account,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -104,6 +123,7 @@ struct AdminUiEntry {
     nav_permissions_any: Option<Vec<String>>,
     has_settings: bool,
     child_pages: Vec<AdminChildPageEntry>,
+    shell_links: Vec<ShellLinkContract>,
     components: Vec<AdminUiComponentEntry>,
 }
 
@@ -234,6 +254,7 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             nav_group,
             nav_order,
             nav_permissions_any: admin_ui.nav_permissions_any,
+            shell_links: admin_ui.shell_links,
             has_settings,
             child_pages: admin_ui
                 .child_pages
@@ -279,6 +300,28 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             slug,
             crate_ident: leptos_crate.replace('-', "_"),
         });
+    }
+
+    let mut claimed =
+        std::collections::HashSet::from(["/dashboard", "/modules", "/install", "/mcp"]);
+    for entry in &entries {
+        for link in &entry.shell_links {
+            let valid_path = link.href.strip_prefix('/').is_some_and(|path| {
+                path.split('/').all(|segment| {
+                    !segment.is_empty()
+                        && segment
+                            .bytes()
+                            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+                })
+            });
+            if !valid_path || !claimed.insert(link.href.as_str()) {
+                return Err(format!(
+                    "invalid or duplicate admin shell link `{}` from module `{}`",
+                    link.href, entry.slug
+                )
+                .into());
+            }
+        }
     }
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
@@ -401,6 +444,26 @@ fn render_admin_registry_codegen(
     }
     out.push_str("    ]\n");
     out.push_str("}\n\n");
+
+    out.push_str("pub fn module_shell_links() -> &'static [super::ModuleShellLink] { &[\n");
+    for entry in entries {
+        for link in &entry.shell_links {
+            out.push_str(&format!(
+                "    super::ModuleShellLink {{ module_slug: {slug:?}, section: super::ShellLinkSection::{section:?}, href: {href:?}, icon: {icon:?}, label: {label:?}, label_key: {label_key:?}, detail_label_key: {detail}, translate: {module}::translate_ui }},\n",
+                slug = entry.slug,
+                section = link.section,
+                href = link.href,
+                icon = link.icon,
+                label = link.label,
+                label_key = link.label_key,
+                detail = link.detail_label_key.as_ref().map_or_else(
+                    || "None".to_string(), |key| format!("Some({key:?})"),
+                ),
+                module = entry.crate_ident,
+            ));
+        }
+    }
+    out.push_str("] }\n\n");
 
     let mut labels = String::new();
     for entry in entries {

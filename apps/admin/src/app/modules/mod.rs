@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 pub use generated_ui_codegen::core_module_slugs;
 pub use generated_ui_codegen::module_navigation_entries;
 pub use generated_ui_codegen::module_navigation_label;
+pub use generated_ui_codegen::module_shell_links;
 pub use registry::{
     AdminChildPageRegistration, AdminComponentRegistration, AdminPageLookup, AdminPageRegistration,
     AdminSlot, components_for_slot, lookup_page_for_route_segment, page_for_route_segment,
@@ -27,6 +28,23 @@ pub struct GeneratedModuleNavigationEntry {
     pub nav_permissions_any: Option<&'static [&'static str]>,
     pub has_settings: bool,
     pub child_pages: &'static [AdminChildPageRegistration],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ShellLinkSection {
+    Management,
+    Account,
+}
+
+pub struct ModuleShellLink {
+    pub module_slug: &'static str,
+    pub section: ShellLinkSection,
+    pub href: &'static str,
+    pub icon: &'static str,
+    pub label: &'static str,
+    pub label_key: &'static str,
+    pub detail_label_key: Option<&'static str>,
+    pub translate: fn(Option<&str>, &str, &str) -> String,
 }
 
 static INIT: OnceLock<()> = OnceLock::new();
