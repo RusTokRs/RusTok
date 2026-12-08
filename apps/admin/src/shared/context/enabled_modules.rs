@@ -114,9 +114,8 @@ pub fn EnabledModulesProvider(children: ChildrenFn) -> impl IntoView {
             {
                 Err("module availability scope is missing".to_string())
             } else {
-                transport::fetch_module_effective_policy(token_value, tenant_value, path)
+                transport::fetch_module_navigation_slugs(token_value, tenant_value, path)
                     .await
-                    .map(|policy| policy.enabled_module_slugs())
                     .map_err(|error| error.to_string())
             };
             // Never serialize the bearer token or tenant input into the resource result.

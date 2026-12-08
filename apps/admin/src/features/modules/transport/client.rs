@@ -18,16 +18,89 @@ fn selected_transport_path() -> UiTransportPath {
     }
 }
 
-pub async fn fetch_module_effective_policy(
+const MODULE_NAVIGATION_PAGE_LIMIT: usize = 100;
+
+fn valid_module_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 48
+        && !slug.starts_with('_')
+        && !slug.ends_with('_')
+        && slug
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn valid_unique_slugs<'a>(slugs: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    slugs
+        .into_iter()
+        .all(|slug| valid_module_slug(slug) && seen.insert(slug))
+}
+
+fn complete_navigation_slugs(policy: ModuleEffectivePolicy) -> Result<Vec<String>, ApiError> {
+    let valid_revision = policy
+        .policy_revision
+        .strip_prefix("sha256:")
+        .is_some_and(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        });
+    if !valid_revision
+        || !valid_unique_slugs(
+            policy
+                .decisions
+                .iter()
+                .map(|decision| decision.module_slug.as_str()),
+        )
+        || policy
+            .decisions
+            .iter()
+            .any(|decision| decision.policy_revision != policy.policy_revision)
+    {
+        return Err(ApiError::Graphql(
+            "Invalid complete module policy response".to_owned(),
+        ));
+    }
+    Ok(policy.enabled_module_slugs())
+}
+
+fn bounded_navigation_slugs(modules: Vec<String>) -> Result<Option<Vec<String>>, ApiError> {
+    if modules.len() > MODULE_NAVIGATION_PAGE_LIMIT
+        || !valid_unique_slugs(modules.iter().map(String::as_str))
+    {
+        return Err(ApiError::Graphql(
+            "Invalid module navigation response".to_owned(),
+        ));
+    }
+    // A filled limit cannot establish that the absence of a slug means disabled.
+    Ok((modules.len() < MODULE_NAVIGATION_PAGE_LIMIT).then_some(modules))
+}
+
+pub async fn fetch_module_navigation_slugs(
     token: Option<String>,
     tenant_slug: Option<String>,
     host_path: Option<UiTransportPath>,
-) -> Result<ModuleEffectivePolicy, ApiError> {
+) -> Result<Vec<String>, ApiError> {
     match host_path.unwrap_or_else(selected_transport_path) {
-        UiTransportPath::NativeServer => module_effective_policy_native()
+        UiTransportPath::NativeServer => module_navigation_slugs_native()
             .await
             .map_err(map_server_fn_error),
         UiTransportPath::Graphql => {
+            let response: ModuleNavigationSlugsResponse = request(
+                MODULE_NAVIGATION_SLUGS_QUERY,
+                serde_json::json!({ "limit": MODULE_NAVIGATION_PAGE_LIMIT }),
+                token.clone(),
+                tenant_slug.clone(),
+            )
+            .await?;
+            if let Some(modules) = bounded_navigation_slugs(response.enabled_modules)? {
+                return Ok(modules);
+            }
+
+            // Match the Next host: only a complete owner response can replace a
+            // saturated list. This fallback is operator-authorized on the server.
             let response: ModuleEffectivePolicyResponse = request(
                 MODULE_EFFECTIVE_POLICY_QUERY,
                 serde_json::json!({}),
@@ -35,7 +108,7 @@ pub async fn fetch_module_effective_policy(
                 tenant_slug,
             )
             .await?;
-            Ok(response.module_effective_policy)
+            complete_navigation_slugs(response.module_effective_policy)
         }
     }
 }
@@ -875,5 +948,49 @@ pub async fn rollback_module_transition(
             .await?;
             Ok(response.rollback)
         }
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::{bounded_navigation_slugs, complete_navigation_slugs};
+    use rustok_api::{ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyView};
+
+    #[test]
+    fn navigation_reader_never_interprets_a_truncated_list_as_disabled() {
+        assert_eq!(
+            bounded_navigation_slugs(vec!["brand".to_owned(), "product".to_owned()]).unwrap(),
+            Some(vec!["brand".to_owned(), "product".to_owned()])
+        );
+        assert_eq!(
+            bounded_navigation_slugs(Vec::new()).unwrap(),
+            Some(Vec::new())
+        );
+        assert!(bounded_navigation_slugs(vec!["brand".to_owned(); 2]).is_err());
+        assert!(bounded_navigation_slugs(vec!["invalid-slug".to_owned()]).is_err());
+        assert_eq!(
+            bounded_navigation_slugs((0..100).map(|id| format!("test_{id}")).collect()).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn saturated_list_fallback_accepts_only_one_complete_owner_revision() {
+        let revision = format!("sha256:{}", "a".repeat(64));
+        let mut policy = ModuleEffectivePolicyView {
+            policy_revision: revision.clone(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "brand".to_owned(),
+                enabled: true,
+                policy_revision: revision,
+                denial_reasons: vec![],
+            }],
+        };
+        assert_eq!(
+            complete_navigation_slugs(policy.clone()).unwrap(),
+            vec!["brand"]
+        );
+        policy.decisions[0].policy_revision = "sha256:stale".to_owned();
+        assert!(complete_navigation_slugs(policy).is_err());
     }
 }

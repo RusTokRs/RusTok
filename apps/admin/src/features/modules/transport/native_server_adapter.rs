@@ -639,18 +639,34 @@ pub async fn rollback_module_transition_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "admin/module-effective-policy")]
-pub async fn module_effective_policy_native()
--> Result<rustok_api::ModuleEffectivePolicyView, ServerFnError> {
+#[server(prefix = "/api/fn", endpoint = "admin/module-navigation-slugs")]
+pub async fn module_navigation_slugs_native() -> Result<Vec<String>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (_app_ctx, _auth, tenant) = modules_server_context().await?;
-        effective_module_policy_view_native(tenant.id).await
+        use leptos_axum::extract;
+        use rustok_api::{AuthContext, TenantContext};
+
+        let auth = extract::<AuthContext>()
+            .await
+            .map_err(|err| server_error(err.to_string()))?;
+        let tenant = extract::<TenantContext>()
+            .await
+            .map_err(|err| server_error(err.to_string()))?;
+        if auth.user_id.is_nil() || tenant.id.is_nil() || auth.tenant_id != tenant.id {
+            return Err(server_error(
+                "module navigation requires an authenticated tenant",
+            ));
+        }
+        // This is the same owner decision as operator inspection, but do not
+        // disclose disabled module identities, denial reasons, or revisions.
+        effective_module_policy_view_native(tenant.id)
+            .await
+            .map(|policy| policy.enabled_module_slugs())
     }
     #[cfg(not(feature = "ssr"))]
     {
         Err(ServerFnError::new(
-            "admin/module-effective-policy requires the `ssr` feature",
+            "admin/module-navigation-slugs requires the `ssr` feature",
         ))
     }
 }

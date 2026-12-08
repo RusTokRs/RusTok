@@ -1989,6 +1989,9 @@ try {
     read("apps/server/src/graphql/queries.rs"),
     read("apps/admin/src/features/modules/transport/native_server_adapter.rs"),
   ].join("\n");
+  const nativeNavigationBody = effectivePolicyAdminSource
+    .split("pub async fn module_navigation_slugs_native(")[1]
+    ?.split("#[server")[0] ?? "";
   if (
     !effectivePolicyViewBoundarySource.includes("ModuleEffectivePolicyView") ||
     !effectivePolicyViewBoundarySource.includes(
@@ -2009,12 +2012,17 @@ try {
     !effectivePolicyViewBoundarySource.includes("module_effective_policy") ||
     !effectivePolicyViewBoundarySource.includes('"moduleEffectivePolicy"') ||
     !effectivePolicyViewBoundarySource.includes(
-      "module_effective_policy_native",
+      "module_navigation_slugs_native",
     ) ||
     !effectivePolicyViewBoundarySource.includes(
-      "fetch_module_effective_policy",
+      "fetch_module_navigation_slugs",
     ) ||
     !effectivePolicyViewBoundarySource.includes("enabled_module_slugs()") ||
+    !effectivePolicyAdminSource.includes("enabledModules(limit: $limit)") ||
+    !effectivePolicyAdminSource.includes("complete_navigation_slugs(") ||
+    !nativeNavigationBody.includes("auth.tenant_id != tenant.id") ||
+    !nativeNavigationBody.includes("effective_module_policy_view_native(tenant.id)") ||
+    nativeNavigationBody.includes("modules_server_context(") ||
     !effectivePolicyViewBoundarySource.includes("refresh_generation") ||
     !modulesListSource.includes("transport::fetch_modules(") ||
     /(?:fetch_enabled_modules|list_enabled_modules_native|effective_enabled_modules_native|ENABLED_MODULES_QUERY|EnabledModulesResponse|set_module_enabled)\b/.test(
@@ -2031,7 +2039,7 @@ try {
     )
   ) {
     fail(
-      "effective module availability must use the owner-issued redacted policy view with one co-requisite-aware GraphQL/native decision path and no Admin-local enabled-set inference",
+      "effective module availability must use owner-issued enabled slugs without requiring operator access for ordinary navigation, and never infer from a partial response",
     );
   }
   const staticLifecycleJournal = readTree(

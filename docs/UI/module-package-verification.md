@@ -55,7 +55,15 @@ route is mounted in the deployed composition.
 - Leptos: `cargo test -p rustok-admin --lib brand_navigation_and_direct_route_follow_the_same_owner_policy`
   checks the manifest-generated Brands link and route against the same effective
   policy. This is registry coverage, not an authenticated browser run.
-
+- Leptos navigation transport: `cargo test -p rustok-admin --lib navigation_tests`
+  checks ordinary, invalid and saturated slug sets and the complete-policy
+  fallback. An authenticated user without module-registry privileges can load
+  normal navigation; the registry itself remains separately authorized.
+- On a disposable Leptos deployment, verify the shell as a user with
+  `users:read` but no `modules:read`, `modules:list`, or `modules:manage`.
+  The RBAC workspace remains visible and the module registry's protected read
+  still fails. Check an enabled module's direct route and then the same route
+  after its availability is changed by a separate authorized operator.
 
 ## Minimum Checks for Any Module UI Change
 

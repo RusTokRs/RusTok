@@ -55,15 +55,18 @@ same owner catalog facade. Both native and GraphQL paths require
 success, and consecutive failures without learning endpoint or remote error
 details.
 
-Effective module availability is an owner-issued
-`rustok_api::ModuleEffectivePolicyView`, not a host calculation over tenant
-rows. The native `module_effective_policy_native` function receives the
-host-composed, active-composition reader and GraphQL exposes the matching
-`moduleEffectivePolicy` query. `EnabledModulesProvider` derives its enabled
-slugs from that view, and the module registry refreshes its owner-issued state
-after lifecycle commands rather than optimistically mutating a local enabled
-set. Core identity does not bypass a channel, maintenance, or other unavailable
-owner decision.
+Effective module availability is an owner decision, not a host calculation
+over tenant rows. Navigation and direct-route guards need only enabled module
+slugs. The native `module_navigation_slugs_native` endpoint requires an
+authenticated tenant, uses the host-composed active policy reader, and returns
+only its enabled slugs. The standalone GraphQL host uses `enabledModules`
+without requiring module-operator permissions. If the result hits the cap,
+only a complete, operator-authorized `moduleEffectivePolicy` snapshot can
+resolve availability; otherwise the shell reports an unavailable policy instead
+of assuming a module is disabled. Module administration keeps its own
+permissions, and lifecycle commands refresh the owner decision rather than
+optimistically mutating an enabled set. Core identity does not override
+channel, maintenance, or other owner availability decisions.
 
 The shell consumes module-owned page descriptors and the `nav_item` slot
 from the generated registry. Both follow the current effective module policy;
