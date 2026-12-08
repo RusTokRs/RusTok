@@ -103,10 +103,12 @@ function parseUserAgent(ua: string | null): {
 
 export function SessionsCard({
   request,
-  profileBusy
+  profileBusy,
+  beginMutation
 }: {
   request: ProfileGraphqlRequest;
   profileBusy: boolean;
+  beginMutation: () => (() => void) | null;
 }) {
   const t = useTranslations('profile');
   const [list, setList] = React.useState<SessionList>({ kind: 'loading' });
@@ -165,6 +167,8 @@ export function SessionsCard({
     )
       return;
 
+    const release = beginMutation();
+    if (!release) return;
     inFlight.current = true;
     setRevoking({ id });
     let refreshList = false;
@@ -221,6 +225,7 @@ export function SessionsCard({
         )
       );
     } finally {
+      release();
       if (lease.current === currentLease) {
         inFlight.current = false;
         setRevoking(null);

@@ -48,7 +48,10 @@ shell audience. Route and transport authorization are unchanged.
   shell. The write remains server-owned and may already have committed when a
   client discards a late response.
 - Profile saves send an explicit blank name when the field is cleared. Password
-  changes require a positive owner receipt before showing success. Native
+  changes require a positive owner receipt before showing success. Auth keeps
+  the proving session, revokes the others, and the page refreshes its session
+  list on confirmation. Password and session-revocation actions share a local
+  in-flight gate and discard late results from an obsolete auth scope. Native
   profile and password requests use the tenant-slug header, require HTTP 200,
   and do not follow backend redirects.
 - Email-change request and confirmation share a single pending operation and

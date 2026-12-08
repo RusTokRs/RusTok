@@ -2050,6 +2050,8 @@ export type AppMessageKey =
   | 'security.passwordTitle'
   | 'security-passwordUpdated'
   | 'security.passwordUpdated'
+  | 'security-passwordUpdating'
+  | 'security.passwordUpdating'
   | 'security-session-active'
   | 'security.session.active'
   | 'security-session-idle'
@@ -4838,6 +4840,8 @@ export interface AppMessageArgs {
   'security.passwordTitle'?: Record<string, never>;
   'security-passwordUpdated'?: Record<string, never>;
   'security.passwordUpdated'?: Record<string, never>;
+  'security-passwordUpdating'?: Record<string, never>;
+  'security.passwordUpdating'?: Record<string, never>;
   'security-session-active'?: Record<string, never>;
   'security.session.active'?: Record<string, never>;
   'security-session-idle'?: Record<string, never>;
@@ -7627,6 +7631,8 @@ export interface AppMessages {
   'security.passwordTitle': Record<string, never>;
   'security-passwordUpdated': Record<string, never>;
   'security.passwordUpdated': Record<string, never>;
+  'security-passwordUpdating': Record<string, never>;
+  'security.passwordUpdating': Record<string, never>;
   'security-session-active': Record<string, never>;
   'security.session.active': Record<string, never>;
   'security-session-idle': Record<string, never>;

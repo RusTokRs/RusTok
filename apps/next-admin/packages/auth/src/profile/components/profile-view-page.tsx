@@ -21,7 +21,6 @@ import {
   type DashboardSessionScope
 } from '@/shared/hooks/use-dashboard-session-scope';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useConfirmedSignOut } from '@/shared/hooks/use-confirmed-sign-out';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SessionsCard, type ProfileGraphqlRequest } from './sessions-card';
@@ -76,7 +75,7 @@ export default function ProfileViewPage() {
 
 function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
   const t = useTranslations('profile');
-  const { signOut, isSigningOut } = useConfirmedSignOut(scope.sessionId);
+  const securityT = useTranslations('security');
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -97,11 +96,24 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
   const user = observation.profile;
   const [draftName, setDraftName] = useState<string | null>(null);
   const name = draftName ?? user?.name ?? '';
-  const pending = useRef(false);
+  const pending = useRef<symbol | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sessionListRevision, setSessionListRevision] = useState(0);
+
+  function beginMutation(): (() => void) | null {
+    if (!mounted.current || pending.current !== null) return null;
+    const lease = Symbol();
+    pending.current = lease;
+    setBusy(true);
+    return () => {
+      if (pending.current !== lease) return;
+      pending.current = null;
+      if (mounted.current) setBusy(false);
+    };
+  }
   const [operation, setOperation] = useState<
     'profile' | 'request-email' | 'confirm-email' | 'password' | null
   >(null);
-  const busy = operation !== null || isSigningOut;
 
   const [newEmail, setNewEmail] = useState('');
   const [emailChangePassword, setEmailChangePassword] = useState('');
@@ -113,8 +125,9 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
     kind: NonNullable<typeof operation>,
     run: () => Promise<void>
   ) {
-    if (!user || !mounted.current || pending.current || isSigningOut) return;
-    pending.current = true;
+    if (!user) return;
+    const release = beginMutation();
+    if (!release) return;
     setOperation(kind);
     try {
       await run();
@@ -129,7 +142,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
         toast.error(t('operationUnconfirmed'));
       }
     } finally {
-      pending.current = false;
+      release();
       if (mounted.current) setOperation(null);
     }
   }
@@ -220,7 +233,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentPassword || !newPassword) {
-      toast.error('Both fields are required');
+      toast.error(securityT('passwordRequired'));
       return;
     }
     await submit('password', async () => {
@@ -233,8 +246,10 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
         throw new Error('Unconfirmed password change');
       setCurrentPassword('');
       setNewPassword('');
-      toast.success('Password changed. Signing out of this session.');
-      await signOut();
+      // A new list observation supersedes any request started before the
+      // owner retired the other sessions. The proving session stays active.
+      setSessionListRevision((revision) => revision + 1);
+      toast.success(securityT('passwordUpdated'));
     });
   };
 
@@ -360,18 +375,19 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Change Password</CardTitle>
+          <CardTitle>{securityT('passwordTitle')}</CardTitle>
           <CardDescription>
-            Keep credentials current for the active admin account.
+            {securityT('passwordSubtitle')}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleChangePassword} className='space-y-4'>
             <div>
-              <Label htmlFor='current-password'>Current Password</Label>
+              <Label htmlFor='current-password'>{securityT('currentPasswordLabel')}</Label>
               <Input
                 id='current-password'
                 type='password'
+                autoComplete='current-password'
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder='********'
@@ -379,10 +395,11 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <div>
-              <Label htmlFor='new-password'>New Password</Label>
+              <Label htmlFor='new-password'>{securityT('newPasswordLabel')}</Label>
               <Input
                 id='new-password'
                 type='password'
+                autoComplete='new-password'
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder='********'
@@ -390,13 +407,20 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
               />
             </div>
             <Button type='submit' disabled={busy}>
-              {operation === 'password' ? 'Updating...' : 'Update password'}
+              {operation === 'password'
+                ? securityT('passwordUpdating')
+                : securityT('passwordSubmit')}
             </Button>
           </form>
         </CardContent>
       </Card>
 
-      <SessionsCard request={request} profileBusy={busy} />
+      <SessionsCard
+        key={sessionListRevision}
+        request={request}
+        profileBusy={busy}
+        beginMutation={beginMutation}
+      />
     </div>
   );
 }

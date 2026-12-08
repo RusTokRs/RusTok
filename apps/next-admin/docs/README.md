@@ -159,6 +159,10 @@ and surface read errors. Runtime and browser verification remain required.
   publishes the verified profile only if its email matches the Auth receipt.
   If that read cannot be confirmed, it reports the mailbox change separately
   from the stale dashboard and directs the user to reload, not replay the token.
+  A confirmed password change also keeps the proving session, clears the password
+  fields and replaces the session-list observation. The form and session card
+  share one pending mutation lease per displayed session. Token-based password
+  reset remains a separate flow that revokes all sessions.
   Session revocation requires a confirmed receipt; if the result is unknown,
   refresh the list for current state rather than retrying the write.
 - The Modules workspace uses the GraphQL gateway for module management and a

@@ -10,14 +10,14 @@ use crate::model::SessionRevocation;
 use crate::transport::change_password;
 use crate::ui::components::{Button, Input, PageHeader};
 
-/// Do not apply a session action to a newer identity when a request completes late.
-struct SessionRevocationFence {
+/// Keep security operations bound to the displayed authentication scope.
+struct SecurityActionFence {
     scope: rustok_auth_ui::model::ClientAuthScope,
     token: String,
     tenant: String,
 }
 
-impl SessionRevocationFence {
+impl SecurityActionFence {
     fn capture(auth: &rustok_auth_ui::ui::leptos::AuthContext) -> Option<Self> {
         let session = auth.session().try_get_untracked().flatten()?;
         let fence = Self {
@@ -31,7 +31,7 @@ impl SessionRevocationFence {
     fn is_current(&self, auth: &rustok_auth_ui::ui::leptos::AuthContext) -> bool {
         self.scope.is_ready()
             && auth.client_scope_untracked() == self.scope
-            && !auth.is_token_expired()
+            && untrack(|| auth.is_authenticated())
             && auth
                 .session()
                 .try_get_untracked()
@@ -43,7 +43,7 @@ impl SessionRevocationFence {
     }
 }
 
-fn begin_session_action(busy: WriteSignal<bool>) -> bool {
+fn begin_security_action(busy: WriteSignal<bool>) -> bool {
     busy.try_update(|busy| {
         if *busy {
             false
@@ -75,12 +75,26 @@ pub fn Security() -> impl IntoView {
     let (session_action_busy, set_session_action_busy) = signal(false);
     let auth_loading = auth.is_loading();
 
+    let (refresh_trigger, set_refresh_trigger) = signal(0usize);
+    let security_busy = Signal::derive(move || session_action_busy.get() || auth_loading.get());
+    let password_auth = auth.clone();
     let on_change_password = Callback::new(move |_| {
+        if security_busy.try_get_untracked() != Some(false) {
+            return;
+        }
+        set_success_message.set(None);
+        let Some(fence) = SecurityActionFence::capture(&password_auth) else {
+            set_form_state.set(FormState::with_form_error(t_local(
+                "errors.auth.unauthorized",
+                "You are not authorized to perform this action.",
+            )));
+            return;
+        };
         let request = match prepare_change_password_request(
-            token.get(),
-            tenant.get(),
-            current_password.get(),
-            new_password.get(),
+            Some(fence.token.clone()),
+            Some(fence.tenant.clone()),
+            current_password.get_untracked(),
+            new_password.get_untracked(),
         ) {
             Ok(request) => request,
             Err(ChangePasswordInputError::MissingPasswords) => {
@@ -106,10 +120,22 @@ pub fn Security() -> impl IntoView {
             }
         };
 
+        if !begin_security_action(set_session_action_busy) {
+            return;
+        }
         set_form_state.set(FormState::submitting());
-        set_success_message.set(None);
+        let auth = password_auth.clone();
 
         spawn_local(async move {
+            if session_action_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if !fence.is_current(&auth) {
+                let _ = set_form_state.try_update(|state| *state = FormState::idle());
+                let _ = set_session_action_busy.try_update(|busy| *busy = false);
+                return;
+            }
+
             let result = change_password(
                 request.token,
                 request.tenant,
@@ -118,15 +144,24 @@ pub fn Security() -> impl IntoView {
             )
             .await;
 
+            if session_action_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if !fence.is_current(&auth) {
+                let _ = set_form_state.try_update(|state| *state = FormState::idle());
+                let _ = set_session_action_busy.try_update(|busy| *busy = false);
+                return;
+            }
             match result {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
                     set_success_message.set(Some(t_local(
                         "security.passwordUpdated",
-                        "Password updated successfully.",
+                        "Password updated. Other active sessions were signed out.",
                     )));
                     set_current_password.set(String::new());
                     set_new_password.set(String::new());
+                    set_refresh_trigger.update(|generation| *generation += 1);
                 }
                 Err(err_str) => {
                     let message = locale_stored.with_value(|locale| {
@@ -136,10 +171,9 @@ pub fn Security() -> impl IntoView {
                     set_success_message.set(None);
                 }
             }
+            let _ = set_session_action_busy.try_update(|busy| *busy = false);
         });
     });
-
-    let (refresh_trigger, set_refresh_trigger) = signal(0usize);
     // Resolved by the request: the page mounts inside the `Async` admin layout, so a
     // `LocalResource` here leaves the reader with the `Suspense` fallback.
     let sessions = Resource::new(
@@ -160,12 +194,12 @@ pub fn Security() -> impl IntoView {
             "security.sessionRevocationUnconfirmed",
             "Session revocation could not be confirmed. Refresh the list or retry.",
         );
-        let Some(fence) = SessionRevocationFence::capture(&single_session_auth) else {
+        let Some(fence) = SecurityActionFence::capture(&single_session_auth) else {
             set_session_action_notice.set(None);
             set_session_action_error.set(Some(failure));
             return;
         };
-        if !begin_session_action(set_session_action_busy) {
+        if !begin_security_action(set_session_action_busy) {
             return;
         }
         set_session_action_error.set(None);
@@ -217,12 +251,12 @@ pub fn Security() -> impl IntoView {
             "security.signOutAllFailed",
             "Sign-out could not be confirmed. Check active sessions or retry from the account menu.",
         );
-        let Some(fence) = SessionRevocationFence::capture(&auth) else {
+        let Some(fence) = SecurityActionFence::capture(&auth) else {
             set_session_action_notice.set(None);
             set_session_action_error.set(Some(failure));
             return;
         };
-        if !begin_session_action(set_session_action_busy) {
+        if !begin_security_action(set_session_action_busy) {
             return;
         }
         set_session_action_error.set(None);
@@ -288,26 +322,28 @@ pub fn Security() -> impl IntoView {
                     <p class="text-sm text-muted-foreground">
                         {t_local("security.passwordSubtitle", "Use a strong password unique to this admin account.")}
                     </p>
-                     <Input
-                        value=current_password
-                        set_value=set_current_password
-                        placeholder="••••••••"
-                        type_="password"
-                        label=t_local("security.currentPasswordLabel", "Current password")
-                    />
-                    <Input
-                        value=new_password
-                        set_value=set_new_password
-                        placeholder="••••••••"
-                        type_="password"
-                        label=t_local("security.newPasswordLabel", "New password")
-                    />
-                    <p class="text-sm text-muted-foreground">
-                        {t_local("security.passwordHint", "Use 12+ characters with mixed case and symbols.")}
-                    </p>
-                    <Button on_click=on_change_password class="w-full">
-                        {t_local("security.passwordSubmit", "Update password")}
-                    </Button>
+                    <fieldset disabled=move || security_busy.get() class="grid gap-4">
+                        <Input
+                            value=current_password
+                            set_value=set_current_password
+                            placeholder="••••••••"
+                            type_="password"
+                            label=t_local("security.currentPasswordLabel", "Current password")
+                        />
+                        <Input
+                            value=new_password
+                            set_value=set_new_password
+                            placeholder="••••••••"
+                            type_="password"
+                            label=t_local("security.newPasswordLabel", "New password")
+                        />
+                        <p class="text-sm text-muted-foreground">
+                            {t_local("security.passwordHint", "Use 12+ characters with mixed case and symbols.")}
+                        </p>
+                        <Button on_click=on_change_password disabled=security_busy class="w-full">
+                            {t_local("security.passwordSubmit", "Update password")}
+                        </Button>
+                    </fieldset>
                     <Show when=move || form_state.get().form_error.is_some()>
                         <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
@@ -421,62 +457,74 @@ pub fn Security() -> impl IntoView {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod session_revocation_tests {
+mod security_action_tests {
     use super::*;
 
     #[test]
-    fn session_actions_share_one_disposable_in_flight_gate() {
+    fn security_actions_share_one_disposable_in_flight_gate() {
         let owner = Owner::new();
         let busy = owner.with(|| signal(false).1);
-        assert!(begin_session_action(busy));
-        assert!(!begin_session_action(busy));
+        assert!(begin_security_action(busy));
+        assert!(!begin_security_action(busy));
         busy.set(false);
-        assert!(begin_session_action(busy));
+        assert!(begin_security_action(busy));
         owner.cleanup();
-        assert!(!begin_session_action(busy));
+        assert!(!begin_security_action(busy));
+    }
+
+    fn auth_user(verification_required: bool) -> rustok_auth_ui::model::AuthUser {
+        rustok_auth_ui::model::AuthUser {
+            id: "operator".to_string(),
+            email: "operator@example.test".to_string(),
+            name: None,
+            role: "admin".to_string(),
+            email_verification_required: verification_required,
+            permissions: Vec::new(),
+        }
     }
 
     #[test]
-    fn revocation_fence_requires_a_live_current_owner_and_session() {
+    fn security_fence_requires_a_live_verified_owner_and_session() {
         let owner = Owner::new();
         let (auth, fence) = owner.with(|| {
-            let session = serde_json::from_value(serde_json::json!({
-                "token": "test-access",
-                "expires_at": i64::MAX,
-                "tenant": "shop"
-            }))
-            .unwrap();
             rustok_auth_ui::ui::leptos::provide_server_auth_snapshot(
                 rustok_auth_ui::ui::leptos::ServerAuthSnapshot {
-                    session: Some(session),
-                    user: None,
+                    session: Some(rustok_auth_ui::model::AuthSession {
+                        token: "test-access".to_string(),
+                        tenant: "shop".to_string(),
+                        expires_at: i64::MAX,
+                    }),
+                    user: Some(auth_user(false)),
                 },
             );
             let auth = rustok_auth_ui::ui::leptos::AuthContext::new();
-            let fence = SessionRevocationFence::capture(&auth).unwrap();
+            let fence = SecurityActionFence::capture(&auth).unwrap();
             assert!(fence.is_current(&auth));
             (auth, fence)
         });
         owner.cleanup();
         assert!(!fence.is_current(&auth));
-        assert!(SessionRevocationFence::capture(&auth).is_none());
+        assert!(SecurityActionFence::capture(&auth).is_none());
 
-        let expired_owner = Owner::new();
-        expired_owner.with(|| {
-            let session = serde_json::from_value(serde_json::json!({
-                "token": "expired-access",
-                "expires_at": 0,
-                "tenant": "shop"
-            }))
-            .unwrap();
-            rustok_auth_ui::ui::leptos::provide_server_auth_snapshot(
-                rustok_auth_ui::ui::leptos::ServerAuthSnapshot {
-                    session: Some(session),
-                    user: None,
-                },
-            );
-            let auth = rustok_auth_ui::ui::leptos::AuthContext::new();
-            assert!(SessionRevocationFence::capture(&auth).is_none());
-        });
+        for (expiry, user) in [
+            (0, Some(auth_user(false))),
+            (i64::MAX, Some(auth_user(true))),
+            (i64::MAX, None),
+        ] {
+            Owner::new().with(|| {
+                rustok_auth_ui::ui::leptos::provide_server_auth_snapshot(
+                    rustok_auth_ui::ui::leptos::ServerAuthSnapshot {
+                        session: Some(rustok_auth_ui::model::AuthSession {
+                            token: "test-access".to_string(),
+                            tenant: "shop".to_string(),
+                            expires_at: expiry,
+                        }),
+                        user,
+                    },
+                );
+                let auth = rustok_auth_ui::ui::leptos::AuthContext::new();
+                assert!(SecurityActionFence::capture(&auth).is_none());
+            });
+        }
     }
 }
