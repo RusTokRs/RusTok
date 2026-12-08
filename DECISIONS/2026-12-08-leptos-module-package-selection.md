@@ -59,9 +59,15 @@ standard full-profile selections. Extend snapshot-derived server and Leptos
 features to the remaining hardwired packages as their edges are made optional.
 The generated registry and the Cargo graph must agree for each build mode.
 
-The current admin graph also reaches the Blog backend through the AI owner
-integration. The Blog UI boundary can be removed independently; it does not
-justify removing a backend crate still reached by a different selected module.
+The Blog runtime, Leptos admin, and Leptos storefront follow the same build
+selection. The installer uses the same Blog-owned recipe through the
+schema-only `rustok-blog-migrations` package. AI remains selected without
+Blog; only its Blog draft handler is omitted. A persisted Blog draft task
+fails before provider execution when the owner is absent, rather than falling
+back to generic AI execution. Starter import likewise selects its Blog
+writer only with Blog. Its historical `taxonomy` block currently seeds Blog
+categories, so that block is rejected before writes in a custom blueprint
+when Blog is absent; the built-in server blueprint omits both seed sections.
 
 The Forum runtime and both Leptos UI packages follow the same build selection.
 The shared installer inventory keeps a Forum-owned, schema-only

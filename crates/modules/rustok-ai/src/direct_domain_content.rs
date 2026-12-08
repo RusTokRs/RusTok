@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use rustok_ai_content::{
-    BLOG_DRAFT_TASK_SLUG, CONTENT_MODERATION_TASK_SLUG, register_content_ai_vertical_handlers,
-};
+use rustok_ai_content::{CONTENT_MODERATION_TASK_SLUG, register_content_ai_vertical_handlers};
 
+#[cfg(feature = "mod-blog")]
+use super::BlogDraftHandler;
 use super::direct_content_moderation::ContentModerationHandler;
-use super::{BlogDraftHandler, DirectExecutionRegistry, DirectTaskHandler};
+use super::{DirectExecutionRegistry, DirectTaskHandler};
 
 /// Registers content-owned AI direct handlers through content crate adapter APIs.
 ///
@@ -18,7 +18,8 @@ pub fn register_content_direct_handlers(registry: &mut DirectExecutionRegistry) 
         CONTENT_MODERATION_TASK_SLUG => {
             registry.register(Arc::new(ContentModerationHandler) as Arc<dyn DirectTaskHandler>)
         }
-        BLOG_DRAFT_TASK_SLUG => {
+        #[cfg(feature = "mod-blog")]
+        rustok_ai_content::BLOG_DRAFT_TASK_SLUG => {
             registry.register(Arc::new(BlogDraftHandler) as Arc<dyn DirectTaskHandler>)
         }
         _ => {}

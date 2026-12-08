@@ -1,6 +1,6 @@
 //! Transport- and persistence-independent Blog domain policies.
 
-pub const BLOG_CATEGORY_SETTINGS_MAX_BYTES: usize = 64 * 1024;
+pub use rustok_blog_migrations::BLOG_CATEGORY_SETTINGS_MAX_BYTES;
 
 pub(crate) mod comment_policy;
 pub mod normalization;

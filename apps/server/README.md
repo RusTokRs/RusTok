@@ -190,9 +190,10 @@ embedded admin bundle first and serializes writes to the same workspace.
 
 Install/Uninstall for those modules queues a revision-bound candidate without
 updating the serving composition. The runtime still verifies the active
-manifest against its own compiled registry. Removing Forum's runtime and UI
-does not remove Taxonomy or the Forum owner crate needed by the shared
-migration inventory. Candidate compilation is not deployment or activation.
+manifest against its own compiled registry. Removing Blog or Forum excludes
+the runtime and its Leptos packages, not shared dependencies such as Taxonomy
+or the separate schema packages used by the installer. Candidate compilation
+is not deployment or activation.
 
 Native installation resolves the selected package and its transitive ordinary
 dependencies against the active manifest and the local package catalog. The
@@ -305,10 +306,10 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
   navigation. Some Blog/Forum HTTP and native adapters, Search eligibility,
   and background consumers still check the stored tenant override directly.
   The shared GraphQL check does not verify or replace those separate guards.
-- Native package removal is not complete across the catalog. Forum is the
-  reference build boundary: removing it excludes the runtime and both Leptos
-  UI packages, while preserving the installer migration journal contract.
-  Blog still has transitive runtime edges. The
+- Native package removal is not complete across the catalog. Forum and Blog
+  are the reference build boundaries: removal excludes their runtime and
+  both Leptos UI packages without changing the installer migration history.
+  The
   [removal matrix](../../scripts/verify/verify-native-module-removal-matrix.py)
   reports these package edges without deploying; `--strict` fails while
   removable modules remain linked.

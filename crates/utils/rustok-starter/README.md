@@ -25,10 +25,11 @@ Public surface and contract invariants are documented in [CRATE_API.md](CRATE_AP
 - `StarterBlueprint`: Typed blueprint definition.
 - `StarterExecutionReport`: Structured execution telemetry and counts.
 - `embedded::default_starter()`: Full built-in starter blueprint for the operational CLI.
-- `embedded::default_starter_for_build()`: Built-in server blueprint with Forum
-  seed data only when the Forum driver is compiled.
-- The server's `mod-forum` selects the Forum driver. A user-supplied blueprint
-  with a Forum section is rejected before writes when that driver is absent.
+- `embedded::default_starter_for_build()`: Built-in server blueprint selects
+  Blog and Forum seed sections and sample navigation by compiled driver.
+- The server's `mod-blog` and `mod-forum` select the respective writers.
+  Explicit sections for missing writers are rejected before writes. The
+  historical `taxonomy` seed section uses the Blog category writer.
 
 ## Interactions
 

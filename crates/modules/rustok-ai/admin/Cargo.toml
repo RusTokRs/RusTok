@@ -16,6 +16,7 @@ crate-type = ["rlib"]
 
 [features]
 default = []
+blog-drafts = []
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
 ssr = [
   "leptos/ssr",

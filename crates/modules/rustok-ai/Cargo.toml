@@ -13,6 +13,7 @@ workspace = true
 
 [features]
 default = []
+mod-blog = ["server", "dep:rustok-blog-owner"]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 fastembed = ["server", "dep:rig-fastembed"]
 server = [
@@ -26,7 +27,6 @@ server = [
   "dep:rustok-ai-order",
   "dep:rustok-ai-product",
   "dep:rustok-ai-media",
-  "dep:rustok-blog-owner",
   "dep:rustok-core",
   "dep:rustok-media",
   "dep:rustok-mcp",

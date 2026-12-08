@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "mod-blog")]
 use crate::rustok_blog::{CreatePostInput, PostService, UpdatePostInput};
 use alloy::ScriptRegistry;
 use alloy::utils::{dynamic_to_json, json_to_dynamic};
@@ -11,15 +12,18 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
 use rustok_ai_alloy::AlloyOperation;
+#[cfg(feature = "mod-blog")]
 use rustok_ai_content::{
-    BLOG_DRAFT_TASK_SLUG, BLOG_DRAFT_TOOL_NAME, GeneratedBlogDraft, GeneratedModerationDecision,
-    blog_draft_must_remain_unpublished, validate_blog_draft_payload, validate_moderation_decision,
+    BLOG_DRAFT_TASK_SLUG, BLOG_DRAFT_TOOL_NAME, GeneratedBlogDraft,
+    blog_draft_must_remain_unpublished, validate_blog_draft_payload,
 };
+use rustok_ai_content::{GeneratedModerationDecision, validate_moderation_decision};
 use rustok_ai_product::{
     GeneratedProductAttributes, GeneratedProductCopy, PRODUCT_COPY_TASK_SLUG,
     PRODUCT_COPY_TOOL_NAME, validate_product_attributes_payload, validate_product_copy_payload,
 };
 use rustok_api::{Patch, PortActor, PortContext};
+#[cfg(feature = "mod-blog")]
 use rustok_core::infer_user_role_from_permissions;
 use rustok_media::{MediaService, UploadInput, UpsertTranslationInput};
 use rustok_product_ports::dto::{ProductTranslationInput, UpdateProductInput};
@@ -29,14 +33,17 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::engine::InferenceEngine;
+#[cfg(feature = "mod-blog")]
+use crate::model::AiBlogDraftTaskInput;
 use crate::model::{
-    AiAlloyTaskInput, AiBlogDraftTaskInput, AiContentModerationTaskInput, AiImageAssetTaskInput,
+    AiAlloyTaskInput, AiContentModerationTaskInput, AiImageAssetTaskInput,
     AiProductAttributesTaskInput, AiProductCopyTaskInput, AiProviderConfig, ChatMessage,
     ChatMessageRole, DirectExecutionTarget, ProviderChatRequest, ProviderImageRequest,
     ProviderStreamEmitter, ToolTrace,
 };
 use crate::service::{AiHostRuntime, AiOperatorContext};
 use crate::{AiError, AiResult};
+#[cfg(feature = "mod-blog")]
 use rustok_core::SecurityContext;
 #[path = "direct_content_moderation.rs"]
 mod direct_content_moderation;
@@ -383,6 +390,7 @@ pub struct MediaImageAssetHandler;
 
 pub struct ProductCopyHandler;
 
+#[cfg(feature = "mod-blog")]
 pub struct BlogDraftHandler;
 
 #[async_trait]
@@ -735,6 +743,7 @@ impl DirectTaskHandler for ProductCopyHandler {
     }
 }
 
+#[cfg(feature = "mod-blog")]
 #[async_trait]
 impl DirectTaskHandler for BlogDraftHandler {
     fn task_slug(&self) -> &'static str {
@@ -1010,6 +1019,7 @@ fn resolve_product_source_translation(
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg(feature = "mod-blog")]
 struct BlogSourceContent {
     locale: String,
     title: Option<String>,
@@ -1019,6 +1029,7 @@ struct BlogSourceContent {
     seo_description: Option<String>,
 }
 
+#[cfg(feature = "mod-blog")]
 fn resolve_blog_source_content(
     existing_post: Option<&crate::rustok_blog::PostResponse>,
     input: &AiBlogDraftTaskInput,
@@ -1058,6 +1069,7 @@ fn resolve_blog_source_content(
     Ok(candidate)
 }
 
+#[cfg(feature = "mod-blog")]
 async fn generate_blog_draft(
     provider: &Arc<dyn InferenceEngine>,
     provider_config: &AiProviderConfig,
@@ -1395,7 +1407,8 @@ fn locale_matches(left: &str, right: &str) -> bool {
         .is_some_and(|(left, right)| left.eq_ignore_ascii_case(&right))
 }
 
-pub(crate) fn ai_security_context(operator: &AiOperatorContext) -> SecurityContext {
+#[cfg(feature = "mod-blog")]
+fn ai_security_context(operator: &AiOperatorContext) -> SecurityContext {
     SecurityContext::from_permissions(
         infer_user_role_from_permissions(&operator.permissions),
         Some(operator.user_id),
@@ -1403,6 +1416,7 @@ pub(crate) fn ai_security_context(operator: &AiOperatorContext) -> SecurityConte
     )
 }
 
+#[cfg(feature = "mod-blog")]
 fn normalize_tag_list(tags: &[String]) -> Vec<String> {
     tags.iter()
         .map(|tag| tag.trim().to_string())
@@ -1410,6 +1424,7 @@ fn normalize_tag_list(tags: &[String]) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "mod-blog")]
 struct BlogDraftCreateRequest<'a> {
     task_input: &'a AiBlogDraftTaskInput,
     locale: &'a str,
@@ -1422,6 +1437,7 @@ struct BlogDraftCreateRequest<'a> {
     seo_description: Option<&'a str>,
 }
 
+#[cfg(feature = "mod-blog")]
 fn build_blog_draft_create_input(request: BlogDraftCreateRequest<'_>) -> AiResult<CreatePostInput> {
     if !blog_draft_must_remain_unpublished() {
         return Err(AiError::InvalidConfig(
@@ -1690,22 +1706,26 @@ mod tests {
 
     use super::direct_order_tasks::{OrderAnalyticsHandler, OrderOpsAssistantHandler};
     use super::direct_product_attributes::ProductAttributesHandler;
+    #[cfg(feature = "mod-blog")]
     use super::{
-        BlogDraftCreateRequest, BlogDraftHandler, DirectExecutionRequest, DirectTaskHandler,
-        MediaImageAssetHandler, ProductCopyHandler, build_blog_draft_create_input,
-        build_generated_file_name, build_image_provider_request, locale_matches,
-        normalize_tag_list,
+        BlogDraftCreateRequest, BlogDraftHandler, build_blog_draft_create_input, normalize_tag_list,
     };
+    use super::{
+        DirectExecutionRequest, DirectTaskHandler, MediaImageAssetHandler, ProductCopyHandler,
+        build_generated_file_name, build_image_provider_request, locale_matches,
+    };
+    #[cfg(feature = "mod-blog")]
+    use crate::model::AiBlogDraftTaskInput;
     use crate::{
         AiError, AiHostRuntime, AiOperatorContext, AiProviderTargetCatalog, ProviderEgressPolicy,
         ProviderSlug, ProviderTargetAuth,
         engine::InferenceEngine,
         model::{
-            AiBlogDraftTaskInput, AiImageAssetTaskInput, AiOrderAnalyticsTaskInput,
-            AiOrderOpsAssistantTaskInput, AiProductAttributesTaskInput, AiProductCopyTaskInput,
-            AiProviderConfig, ChatMessage, ChatMessageRole, DirectExecutionTarget,
-            ProviderChatRequest, ProviderChatResponse, ProviderImageRequest, ProviderImageResponse,
-            ProviderStructuredRequest, ProviderTestResult,
+            AiImageAssetTaskInput, AiOrderAnalyticsTaskInput, AiOrderOpsAssistantTaskInput,
+            AiProductAttributesTaskInput, AiProductCopyTaskInput, AiProviderConfig, ChatMessage,
+            ChatMessageRole, DirectExecutionTarget, ProviderChatRequest, ProviderChatResponse,
+            ProviderImageRequest, ProviderImageResponse, ProviderStructuredRequest,
+            ProviderTestResult,
         },
     };
     use async_trait::async_trait;
@@ -1716,7 +1736,9 @@ mod tests {
     use rustok_ai_order::order_ai_verticals;
     use rustok_ai_product::product_ai_verticals;
     use rustok_api::{PortActor, PortContext, PortError};
-    use rustok_core::{MigrationSource, Rbac, UserRole, registry::ModuleRegistry};
+    #[cfg(feature = "mod-blog")]
+    use rustok_core::MigrationSource;
+    use rustok_core::{Rbac, UserRole, registry::ModuleRegistry};
     use rustok_order::{
         CheckoutCompletionPort, CheckoutCompletionSnapshot, CheckoutResultRequest,
         CompleteCheckoutPortRequest, OrderStatusRequest, OrderStatusSnapshot,
@@ -1725,12 +1747,14 @@ mod tests {
     use rustok_product::{CatalogService, ProductCatalogReadPort, ProductProjectionRequest};
     use rustok_secrets::SecretResolverRegistry;
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
+    #[cfg(feature = "mod-blog")]
     use rustok_taxonomy::TaxonomyModule;
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use serde_json::json;
     use uuid::Uuid;
 
+    #[cfg(feature = "mod-blog")]
     struct BlogDraftEngine;
 
     struct ImageAssetEngine {
@@ -1833,6 +1857,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "mod-blog")]
     #[async_trait]
     impl InferenceEngine for BlogDraftEngine {
         async fn test_connection(
@@ -2188,6 +2213,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "mod-blog")]
     async fn blog_runtime() -> (AiHostRuntime, AiOperatorContext) {
         let database = Database::connect("sqlite::memory:")
             .await
@@ -2207,6 +2233,21 @@ mod tests {
         let runtime = AiHostRuntime::new(
             database.clone(),
             TransactionalEventBus::new(Arc::new(OutboxTransport::new(database))),
+            ModuleRegistry::new(),
+            SecretResolverRegistry::builder().build(),
+            ProviderEgressPolicy::default(),
+            AiProviderTargetCatalog::default(),
+        );
+        (runtime, admin_operator())
+    }
+
+    async fn order_test_runtime() -> (AiHostRuntime, AiOperatorContext) {
+        let database = Database::connect("sqlite::memory:")
+            .await
+            .expect("AI test database");
+        let runtime = AiHostRuntime::new(
+            database,
+            TransactionalEventBus::read_only(),
             ModuleRegistry::new(),
             SecretResolverRegistry::builder().build(),
             ProviderEgressPolicy::default(),
@@ -2521,6 +2562,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "mod-blog")]
     fn normalize_tag_list_trims_and_filters_empty_values() {
         let normalized = normalize_tag_list(&[
             " alpha ".to_string(),
@@ -2532,6 +2574,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "mod-blog")]
     fn generated_blog_content_is_always_created_as_a_draft() {
         let input = AiBlogDraftTaskInput {
             category_id: Some(uuid::Uuid::new_v4()),
@@ -2563,6 +2606,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(feature = "mod-blog")]
     async fn direct_blog_draft_persists_an_unpublished_owner_draft() {
         let (runtime, operator) = blog_runtime().await;
         let request = DirectExecutionRequest {
@@ -3022,7 +3066,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_order_analytics_is_advisory_and_does_not_persist() {
-        let (runtime, operator) = blog_runtime().await;
+        let (runtime, operator) = order_test_runtime().await;
         let order_id = Uuid::new_v4();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
@@ -3087,7 +3131,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_order_operations_are_review_only_and_sensitive() {
-        let (runtime, operator) = blog_runtime().await;
+        let (runtime, operator) = order_test_runtime().await;
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
             calls: Arc::clone(&calls),
@@ -3147,7 +3191,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_order_analytics_degrades_when_the_status_port_exceeds_its_deadline() {
-        let (runtime, operator) = blog_runtime().await;
+        let (runtime, operator) = order_test_runtime().await;
         let order_id = Uuid::new_v4();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
@@ -3236,7 +3280,10 @@ mod tests {
     fn defaults_include_domain_handlers() {
         let registry = super::DirectExecutionRegistry::with_defaults();
         assert!(registry.handler("alloy_code").is_some());
-        assert!(registry.handler(BLOG_DRAFT_TASK_SLUG).is_some());
+        assert_eq!(
+            registry.handler(BLOG_DRAFT_TASK_SLUG).is_some(),
+            cfg!(feature = "mod-blog"),
+        );
 
         for vertical in media_ai_verticals() {
             assert!(
@@ -3248,8 +3295,9 @@ mod tests {
 
         for vertical in content_ai_verticals() {
             assert!(
-                registry.handler(vertical.task_slug).is_some(),
-                "missing registered handler for content task `{}`",
+                registry.handler(vertical.task_slug).is_some()
+                    == (vertical.task_slug != BLOG_DRAFT_TASK_SLUG || cfg!(feature = "mod-blog")),
+                "unexpected handler selection for content task `{}`",
                 vertical.task_slug
             );
         }

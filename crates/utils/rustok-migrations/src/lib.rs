@@ -341,7 +341,10 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_marketplace_payout::MarketplacePayoutModule),
             super::ModuleMigrationSource::new(&rustok_moderation::ModerationModule),
             super::ModuleMigrationSource::new(&rustok_content::ContentModule),
-            super::ModuleMigrationSource::new(&rustok_blog::BlogModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_blog_migrations::MODULE_SLUG,
+                &rustok_blog_migrations::BlogMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_comments::CommentsModule),
             super::ModuleMigrationSource::new(&rustok_pages::PagesModule),
             super::ModuleMigrationSource::new(&rustok_seo::SeoModule),

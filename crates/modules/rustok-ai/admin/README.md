@@ -13,6 +13,7 @@ Large Leptos operator/admin UI package for the `rustok-ai` capability crate.
 
 - Exposes the large AI operator/admin surface used by `apps/admin`.
 - Stays capability-owned: AI business UI does not live in `apps/admin`.
+- Shows the Blog Draft form only when the Leptos host selects Blog UI packages.
 - Ships package-owned `admin/locales/en.ftl` and `admin/locales/ru.ftl` bundles for visible UI
   chrome, diagnostics, operator chat, approval flows, and session history surfaces.
 - Owns the provider profile, tool policy, chat session, trace, and approval flows for the AI

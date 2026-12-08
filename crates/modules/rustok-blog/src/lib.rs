@@ -16,7 +16,7 @@ pub mod dto;
 mod entities;
 pub mod error;
 pub mod graphql;
-pub mod migrations;
+pub use rustok_blog_migrations as migrations;
 pub mod ports;
 pub mod services;
 

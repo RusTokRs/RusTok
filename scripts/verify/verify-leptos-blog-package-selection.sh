@@ -5,9 +5,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 for surface in admin storefront; do
   host="rustok-$surface"
   ui="rustok-blog-$surface"
-  without=$(cargo tree --locked -p "$host" --no-default-features --features ssr --edges normal --prefix none)
-  with=$(cargo tree --locked -p "$host" --no-default-features --features ssr,ui-blog --edges normal --prefix none)
-  default=$(cargo tree --locked -p "$host" --edges normal --prefix none)
+  without=$(cargo tree --locked -p "$host" --no-default-features --features ssr --edges normal,build --prefix none)
+  with=$(cargo tree --locked -p "$host" --no-default-features --features ssr,ui-blog --edges normal,build --prefix none)
+  default=$(cargo tree --locked -p "$host" --edges normal,build --prefix none)
   if grep -q "^$ui v" <<< "$without"; then
     echo "$ui is still a dependency without ui-blog" >&2
     exit 1
@@ -19,8 +19,8 @@ for surface in admin storefront; do
 done
 
 embedded=embed-admin,embed-storefront
-without=$(cargo tree --locked -p rustok-server --no-default-features --features "$embedded" --edges normal --prefix none)
-with=$(cargo tree --locked -p rustok-server --no-default-features --features "$embedded,mod-blog" --edges normal --prefix none)
+without=$(cargo tree --locked -p rustok-server --no-default-features --features "$embedded" --edges normal,build --prefix none)
+with=$(cargo tree --locked -p rustok-server --no-default-features --features "$embedded,mod-blog" --edges normal,build --prefix none)
 for ui in rustok-blog-admin rustok-blog-storefront; do
   if grep -q "^$ui v" <<< "$without"; then
     echo "Embedded $ui is still a dependency without mod-blog" >&2
@@ -36,11 +36,10 @@ repo_root=$PWD
 source "$repo_root/scripts/build/release-composition-input.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-cat > "$scratch/without-blog.toml" <<'TOML'
-schema = 2
-[modules]
-forum = { crate = "rustok-forum" }
-TOML
+# Remove only Blog from the actual deployment composition; shared consumers
+# and the AI module stay installed throughout the round trip.
+awk '/^blog = / { removed++; next } { print } END { if (removed != 1) exit 1 }' \
+  modules.toml > "$scratch/without-blog.toml"
 
 for variant in without-blog with-blog; do
   if [[ "$variant" == with-blog ]]; then
@@ -52,19 +51,39 @@ for variant in without-blog with-blog; do
   browser_features=$(release_composition_features admin)
   server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
   browser_graph=$(cargo tree --locked -p rustok-admin --target wasm32-unknown-unknown \
-    --no-default-features --features "$browser_features,pages-inline-edit-launch" --edges normal --prefix none)
+    --no-default-features --features "$browser_features,pages-inline-edit-launch" --edges normal,build --prefix none)
   server_graph=$(cargo tree --locked -p rustok-server \
-    --no-default-features --features "$server_features,pages-inline-edit-assets" --edges normal --prefix none)
+    --no-default-features --features "$server_features,pages-inline-edit-assets" --edges normal,build --prefix none)
   if [[ "$variant" == with-blog ]]; then
     grep -q '^rustok-blog-admin v' <<< "$browser_graph"
+    grep -q '^rustok-blog v' <<< "$server_graph"
     grep -q '^rustok-blog-admin v' <<< "$server_graph"
     grep -q '^rustok-blog-storefront v' <<< "$server_graph"
   else
     if grep -q '^rustok-blog-admin v' <<< "$browser_graph" ||
-      grep -Eq '^rustok-blog-(admin|storefront) v' <<< "$server_graph"; then
-      echo "Release resolver restored Blog UI after uninstall" >&2
+      grep -Eq '^rustok-blog(-(admin|storefront))? v' <<< "$server_graph"; then
+      echo "Release resolver retained Blog runtime or UI after uninstall" >&2
       exit 1
     fi
+  fi
+  # Neither the installer schema inventory nor unrelated consumers vanish.
+  for dependency in blog-migrations ai content events taxonomy channel forum; do
+    grep -q "^rustok-$dependency v" <<< "$server_graph"
+  done
+  ai_features=$(cargo tree --locked -p rustok-server --no-default-features \
+    --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-ai)
+  if grep -Fq 'rustok-ai feature "mod-blog"' <<< "$ai_features"; then
+    [[ "$variant" == with-blog ]]
+  else
+    [[ "$variant" == without-blog ]]
+  fi
+  ai_ui_features=$(cargo tree --locked -p rustok-admin --target wasm32-unknown-unknown \
+    --no-default-features --features "$browser_features,pages-inline-edit-launch" \
+    --edges normal,features -i rustok-ai-admin)
+  if grep -Fq 'rustok-ai-admin feature "blog-drafts"' <<< "$ai_ui_features"; then
+    [[ "$variant" == with-blog ]]
+  else
+    [[ "$variant" == without-blog ]]
   fi
   # The Pages release surface stays selected regardless of Blog.
   grep -q '^rustok-pages-admin v' <<< "$browser_graph"

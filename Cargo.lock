@@ -14761,6 +14761,7 @@ dependencies = [
  "rand 0.10.4",
  "rustok-api",
  "rustok-auth",
+ "rustok-blog-migrations",
  "rustok-blog-ports",
  "rustok-channel",
  "rustok-channel-ports",
@@ -14855,6 +14856,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "rustok-blog-migrations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-core",
+ "sea-orm",
+ "sea-orm-migration",
 ]
 
 [[package]]
@@ -17074,7 +17085,7 @@ dependencies = [
  "rustok-ai",
  "rustok-api",
  "rustok-auth",
- "rustok-blog",
+ "rustok-blog-migrations",
  "rustok-cart",
  "rustok-channel",
  "rustok-comments",

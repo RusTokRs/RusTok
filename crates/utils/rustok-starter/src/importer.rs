@@ -1,3 +1,4 @@
+#[cfg(feature = "mod-blog")]
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -7,9 +8,11 @@ use uuid::Uuid;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
-use crate::drivers::{import_blog_categories, import_blog_posts, import_navigation, import_pages};
+#[cfg(feature = "mod-blog")]
+use crate::drivers::{import_blog_categories, import_blog_posts};
 #[cfg(feature = "mod-forum")]
 use crate::drivers::{import_forum_categories, import_forum_topics};
+use crate::drivers::{import_navigation, import_pages};
 use crate::error::StarterResult;
 use crate::model::{StarterBlueprint, StarterExecutionReport};
 
@@ -36,6 +39,13 @@ impl StarterEngine {
             return Err(crate::error::StarterError::ModuleNotInstalled("forum"));
         }
 
+        // The current taxonomy section describes Blog categories, not a generic
+        // Taxonomy importer. Reject an unavailable writer before any seed runs.
+        #[cfg(not(feature = "mod-blog"))]
+        if blueprint.content.blog.is_some() || blueprint.content.taxonomy.is_some() {
+            return Err(crate::error::StarterError::ModuleNotInstalled("blog"));
+        }
+
         let start_time = Instant::now();
         let locale = &blueprint.locale;
 
@@ -57,7 +67,9 @@ impl StarterEngine {
         };
 
         // 1. Taxonomy & Blog Categories
+        #[cfg(feature = "mod-blog")]
         let mut blog_category_map = HashMap::new();
+        #[cfg(feature = "mod-blog")]
         if let Some(taxonomy) = &blueprint.content.taxonomy {
             let (cat_map, created, skipped) = import_blog_categories(
                 &self.db,
@@ -89,6 +101,7 @@ impl StarterEngine {
         }
 
         // 3. Blog Posts
+        #[cfg(feature = "mod-blog")]
         if let Some(blog) = &blueprint.content.blog {
             let (created, skipped) = import_blog_posts(
                 &self.db,

@@ -6,9 +6,10 @@
 - **Declarative Blueprint Packages:** Blueprints describe seed content (`taxonomy`, `pages`, `blog`, `forum`, `navigation`) in a schema-versioned, human-readable structure.
 - **Topological Import Orchestration:** Content is imported in strict topological dependency order (Taxonomy & Blog categories -> Landing pages -> Blog posts -> Forum categories & topics -> Navigation menus & default channel binding).
 - **Domain Service Seams (No Raw SQL):** All mutations execute exclusively through public module application services (`PageService`, `BlogCategoryService`, `PostService`, `ForumCategoryService`, `TopicService`, `ReplyService`, `ModerationService`, `MenuService`, `MenuBindingService`), guaranteeing business invariant enforcement and transactional event emission.
-- **Compiled Forum Driver:** The server selects the Forum driver via `mod-forum`.
-  Without it, an explicit Forum blueprint fails before any writes; the built-in
-  server projection omits Forum seed content and its sample navigation entry.
+- **Compiled Blog and Forum Drivers:** The server selects these writers via
+  `mod-blog` and `mod-forum`. Explicit sections for absent writers fail
+  before writes; the built-in projection omits the corresponding sections and
+  sample navigation. The `taxonomy` seed writes Blog categories.
 - **Re-run Idempotency:** All drivers perform scoped lookups before insertion, skipping existing entities without error or duplicate domain records.
 - **Tenant Scope Isolation:** All operations are strictly constrained to the caller-supplied `tenant_id` and verified security context.
 

@@ -24,7 +24,7 @@ doc = false
 
 [features]
 default = ["ssr", "ui-blog", "ui-forum"]
-ui-blog = ["dep:rustok-blog-admin"]
+ui-blog = ["dep:rustok-blog-admin", "rustok-ai-admin/blog-drafts"]
 ui-forum = ["dep:rustok-forum-admin"]
 pages-inline-edit-launch = ["rustok-pages-admin/inline-edit-launch"]
 csr = [

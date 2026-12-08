@@ -16,13 +16,14 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+mod-blog = ["dep:rustok-blog"]
 mod-forum = ["dep:rustok-forum"]
 
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
 rustok-api = { workspace = true, features = ["server"] }
-rustok-blog.workspace = true
+rustok-blog = { workspace = true, optional = true }
 rustok-channel.workspace = true
 rustok-core.workspace = true
 rustok-forum = { workspace = true, optional = true }
@@ -38,7 +39,7 @@ uuid.workspace = true
 
 [[test]]
 name = "starter_import_integration"
-required-features = ["mod-forum"]
+required-features = ["mod-blog", "mod-forum"]
 
 [dev-dependencies]
 rustok-outbox.workspace = true

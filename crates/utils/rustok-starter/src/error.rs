@@ -13,6 +13,7 @@ pub enum StarterError {
     #[error("Pages domain error: {0}")]
     Pages(#[from] rustok_pages::error::PagesError),
 
+    #[cfg(feature = "mod-blog")]
     #[error("Blog domain error: {0}")]
     Blog(#[from] rustok_blog::BlogError),
 

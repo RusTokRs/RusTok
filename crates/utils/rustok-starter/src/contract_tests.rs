@@ -226,3 +226,26 @@ async fn rejects_explicit_forum_seed_before_touching_other_modules() {
         .unwrap_err();
     assert!(matches!(error, StarterError::ModuleNotInstalled("forum")));
 }
+
+#[cfg(not(feature = "mod-blog"))]
+#[tokio::test]
+async fn rejects_explicit_blog_seed_before_touching_other_modules() {
+    use rustok_core::{SecurityContext, events::TransactionalEventBus};
+
+    let engine = crate::StarterEngine::new(
+        sea_orm::DatabaseConnection::default(),
+        TransactionalEventBus::read_only(),
+    );
+    let mut blueprint = crate::default_starter();
+    blueprint.content.forum = None;
+    for remove_posts in [false, true] {
+        if remove_posts {
+            blueprint.content.blog = None;
+        }
+        let error = engine
+            .import_blueprint(Uuid::new_v4(), &SecurityContext::system(), &blueprint)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StarterError::ModuleNotInstalled("blog")));
+    }
+}

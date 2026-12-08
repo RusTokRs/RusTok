@@ -190,9 +190,10 @@ if (blogCategoryDef.includes("ParentId") || blogCategoryDef.includes("Position")
 
 const settingsContract = postgresSettings + '\n' + sqliteSettings;
 requireMarkers("crates/modules/rustok-blog/src/domain/mod.rs", [
-  "BLOG_CATEGORY_SETTINGS_MAX_BYTES: usize = 64 * 1024",
+  "pub use rustok_blog_migrations::BLOG_CATEGORY_SETTINGS_MAX_BYTES;",
 ]);
 requireMarkers("crates/modules/rustok-blog/src/migrations/mod.rs", [
+  "BLOG_CATEGORY_SETTINGS_MAX_BYTES: usize = 64 * 1024",
   "mod m20261029_000001_create_blog_schema;",
   "Box::new(m20261029_000001_create_blog_schema::Migration)",
   '"m20261029_000001_create_blog_schema"',

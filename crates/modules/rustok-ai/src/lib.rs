@@ -35,7 +35,7 @@ pub mod rag;
 pub mod router;
 #[cfg(feature = "server")]
 mod runtime_extensions;
-#[cfg(feature = "server")]
+#[cfg(feature = "mod-blog")]
 mod rustok_blog;
 #[cfg(feature = "server")]
 pub mod scheduler;
@@ -60,9 +60,11 @@ pub use agent::{
     AgentCatalog, AgentDescriptor, AgentKind, AgentPrincipal, AgentStageStatus,
     AgentWorkflowDescriptor, AgentWorkflowStage, AgentWorkflowStatus,
 };
+#[cfg(feature = "mod-blog")]
+pub use direct::BlogDraftHandler;
 #[cfg(feature = "server")]
 pub use direct::{
-    AlloyScriptAssistHandler, BlogDraftHandler, DirectExecutionRegistry, DirectExecutionRequest,
+    AlloyScriptAssistHandler, DirectExecutionRegistry, DirectExecutionRequest,
     DirectExecutionResult, DirectTaskHandler, MediaImageAssetHandler, ProductCopyHandler,
 };
 #[cfg(feature = "server")]

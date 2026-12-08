@@ -1,7 +1,7 @@
 //! PostgreSQL-specific constraints and append-only audit guards.
 
 use super::*;
-use crate::domain::BLOG_CATEGORY_SETTINGS_MAX_BYTES;
+use crate::BLOG_CATEGORY_SETTINGS_MAX_BYTES;
 use sea_orm::ConnectionTrait;
 
 pub(super) async fn up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
