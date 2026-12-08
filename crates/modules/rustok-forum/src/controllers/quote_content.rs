@@ -1,0 +1,177 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+};
+use rustok_api::{
+    AuthContext, Permission, RequestContext, TenantContext, has_any_effective_permission,
+    normalize_locale_tag,
+};
+use rustok_web::{HttpError, HttpResult};
+use uuid::Uuid;
+
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+};
+use crate::{ForumContentTarget, ForumContentTargetKind, ForumQuoteContentQuery, ForumQuoteContentResponse};
+
+fn parse_target(target_kind: &str, target_id: Uuid) -> HttpResult<ForumContentTarget> {
+    match target_kind {
+        "topic" => Ok(ForumContentTarget::topic(target_id)),
+        "reply" => Ok(ForumContentTarget::reply(target_id)),
+        _ => Err(HttpError::bad_request(
+            "invalid_quote_target_kind",
+            "Quote target kind must be topic or reply",
+        )),
+    }
+}
+
+fn owner_permission(target: ForumContentTarget) -> Permission {
+    match target.kind() {
+        ForumContentTargetKind::Topic => Permission::FORUM_TOPICS_READ,
+        ForumContentTargetKind::Reply => Permission::FORUM_REPLIES_READ,
+    }
+}
+
+fn forum_security(auth: &AuthContext) -> rustok_core::SecurityContext {
+    rustok_core::security_context_from_access_token(
+        auth.user_id,
+        &auth.grant_type,
+        &auth.permissions,
+    )
+}
+
+fn ensure_owner_permission(auth: &AuthContext, target: ForumContentTarget) -> HttpResult<()> {
+    if auth.tenant_id.is_nil() || auth.user_id.is_nil() {
+        return Err(HttpError::unauthorized(
+            "invalid_forum_identity",
+            "Authenticated tenant and user IDs must not be nil",
+        ));
+    }
+    if has_any_effective_permission(&auth.permissions, &[owner_permission(target)]) {
+        Ok(())
+    } else {
+        Err(HttpError::forbidden(
+            "forum_permission_denied",
+            "Reading this quote target requires the corresponding forum read permission",
+        ))
+    }
+}
+
+fn not_found() -> HttpError {
+    HttpError::not_found(
+        "forum_quote_content_not_found",
+        "Quote content was not found or is not visible",
+    )
+}
+
+/// Resolve a quote snapshot through current storefront visibility.
+#[utoipa::path(
+    get,
+    path = "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}",
+    tag = "forum",
+    params(
+        ("target_kind" = String, Path, description = "topic or reply"),
+        ("target_id" = Uuid, Path, description = "Quoted topic/reply ID"),
+        ("revision_id" = i64, Path, description = "Exact relation revision ID"),
+        ("locale" = String, Query, description = "Exact snapshot locale")
+    ),
+    responses(
+        (status = 200, description = "Published quote content", body = ForumQuoteContentResponse),
+        (status = 400, description = "Invalid quote target"),
+        (status = 404, description = "Quote target is not currently visible")
+    )
+)]
+pub async fn get_public_quote_content(
+    State(runtime): State<crate::controllers::ForumHttpRuntime>,
+    tenant: TenantContext,
+    request: Option<RequestContext>,
+    Path((target_kind, target_id, revision_id)): Path<(String, Uuid, i64)>,
+    Query(query): Query<ForumQuoteContentQuery>,
+) -> HttpResult<Json<ForumQuoteContentResponse>> {
+    if tenant.id.is_nil() {
+        return Err(HttpError::bad_request(
+            "invalid_tenant_id",
+            "Tenant ID must not be nil",
+        ));
+    }
+    let target = parse_target(&target_kind, target_id)?;
+    let locale = normalize_locale_tag(&query.locale).ok_or_else(|| {
+        HttpError::bad_request("invalid_locale", "Quote content locale is invalid")
+    })?;
+    let response = runtime
+        .quote_content_read_service()
+        .resolve_public_storefront_visible(
+            tenant.id,
+            target,
+            revision_id,
+            &locale,
+            request.as_ref().and_then(|request| request.channel_slug.as_deref()),
+        )
+        .await
+        .map_err(crate::controllers::map_forum_error)?
+        .ok_or_else(not_found)?;
+    Ok(Json(response))
+}
+
+/// Resolve a quote snapshot through current owner visibility (author/moderator).
+#[utoipa::path(
+    get,
+    path = "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner",
+    tag = "forum",
+    params(
+        ("target_kind" = String, Path, description = "topic or reply"),
+        ("target_id" = Uuid, Path, description = "Quoted topic/reply ID"),
+        ("revision_id" = i64, Path, description = "Exact relation revision ID"),
+        ("locale" = String, Query, description = "Exact snapshot locale")
+    ),
+    responses(
+        (status = 200, description = "Visible quote content", body = ForumQuoteContentResponse),
+        (status = 400, description = "Invalid quote target"),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Forbidden"),
+        (status = 404, description = "Quote target is not visible")
+    )
+)]
+pub async fn get_owner_quote_content(
+    State(runtime): State<crate::controllers::ForumHttpRuntime>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    request: Option<RequestContext>,
+    Path((target_kind, target_id, revision_id)): Path<(String, Uuid, i64)>,
+    Query(query): Query<ForumQuoteContentQuery>,
+) -> HttpResult<Json<ForumQuoteContentResponse>> {
+    if tenant.id.is_nil() {
+        return Err(HttpError::bad_request(
+            "invalid_tenant_id",
+            "Tenant ID must not be nil",
+        ));
+    }
+    let target = parse_target(&target_kind, target_id)?;
+    ensure_owner_permission(&auth, target)?;
+    let locale = normalize_locale_tag(&query.locale).ok_or_else(|| {
+        HttpError::bad_request("invalid_locale", "Quote content locale is invalid")
+    })?;
+    let context = topic_read_audience_port_context(
+        ForumTopicReadTransport::Rest,
+        ForumTopicReadOperation::QuoteTarget,
+        tenant.id,
+        &auth,
+        request.as_ref(),
+        &locale,
+    )
+    .map_err(crate::controllers::map_forum_error)?;
+    let response = runtime
+        .quote_content_read_service()
+        .resolve_authenticated_owner_visible(
+            tenant.id,
+            forum_security(&auth),
+            context,
+            target,
+            revision_id,
+            &locale,
+        )
+        .await
+        .map_err(crate::controllers::map_forum_error)?
+        .ok_or_else(not_found)?;
+    Ok(Json(response))
+}

@@ -26,6 +26,7 @@ pub mod category_tree;
 pub mod content_commands;
 pub mod moderation;
 pub mod quote_commands;
+pub mod quote_content;
 pub mod read_state;
 pub mod replies;
 pub mod subscriptions;
@@ -401,6 +402,14 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, crate::error:
         .route(
             "/api/forum/topics/{id}/restore",
             axum::routing::post(topics::restore_topic),
+        )
+        .route(
+            "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}",
+            get(quote_content::get_public_quote_content),
+        )
+        .route(
+            "/api/forum/quotes/{target_kind}/{target_id}/{revision_id}/owner",
+            get(quote_content::get_owner_quote_content),
         )
         .route(
             "/api/forum/topics/{id}/quotes",

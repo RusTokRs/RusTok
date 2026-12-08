@@ -12,6 +12,7 @@ mod mutation;
 #[path = "query_runtime.rs"]
 mod query;
 mod quote_commands;
+mod quote_query;
 mod read_state;
 mod reconciliation_query;
 mod reply_audience_query;
@@ -58,6 +59,7 @@ pub use quote_commands::{
     GqlForumQuoteReferenceInput, GqlForumQuoteTargetKind, GqlForumRelationQuote,
     GqlForumRelationSnapshot, SetForumQuoteRelationsInput,
 };
+pub use quote_query::GqlForumQuoteContent;
 pub use read_state::*;
 pub use reconciliation_query::{
     GqlForumAttachmentHoldDrift, GqlForumAttachmentHoldReconciliationReport, GqlForumCounterDrift,
@@ -104,6 +106,7 @@ pub struct ForumQuery(
     storefront_audience_topic::ForumStorefrontAudienceTopicQuery,
     storefront_audience_topics::ForumStorefrontAudienceTopicsQuery,
     topic_route_query::ForumTopicRouteQuery,
+    quote_query::ForumQuoteContentQuery,
 );
 
 #[derive(MergedObject, Default)]
