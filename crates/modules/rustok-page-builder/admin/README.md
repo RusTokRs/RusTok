@@ -149,7 +149,9 @@ not replace a running Pages-server integration test.
 
 The current canvas supports rendering, geometry, hover, selection, overlays and persistence. It
 also provides the block palette, drag-and-drop insertion, resize handles, keyboard editing,
-traits/styles editors and asset management. Duplicate inserts the selected subtree immediately
+traits/styles editors and asset management. The shared iframe measures insertion edges along
+the layout's inline or block axis, accounting for vertical text, RTL and reversed flex direction.
+Duplicate inserts the selected subtree immediately
 after its source, does not use or replace the internal clipboard, and is one undoable edit.
 The toolbar and keyboard use the same clipboard capability and mutation admission.
 The iframe forwards only admitted editor shortcuts;

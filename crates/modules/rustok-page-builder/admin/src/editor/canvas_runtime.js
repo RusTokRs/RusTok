@@ -121,31 +121,27 @@
       const parentElement = element.parentElement?.closest('[data-fly-component-id]');
       const elementStyle = getComputedStyle(element);
       const writingMode = parentStyle?.writingMode || elementStyle.writingMode;
-      const verticalWriting = writingMode.startsWith('vertical');
-      let dropAxis = 'vertical';
-      let dropReverse = false;
+      const verticalWriting = writingMode.startsWith('vertical-') ||
+        writingMode.startsWith('sideways-');
+      const inlineAxis = verticalWriting ? 'vertical' : 'horizontal';
+      const blockAxis = verticalWriting ? 'horizontal' : 'vertical';
+      // sideways-lr rotates horizontal text counterclockwise, so its LTR inline flow
+      // starts at the bottom. RTL reverses that inline flow, not the block flow.
+      const inlineReverse = ((parentStyle?.direction ?? elementStyle.direction) === 'rtl')
+        !== (writingMode === 'sideways-lr');
+      const blockReverse = verticalWriting && writingMode.endsWith('-rl');
+      let followsInline = elementStyle.display.startsWith('inline') ||
+        elementStyle.display === 'table-cell';
+      let flexReverse = false;
       if (parentStyle && ['flex', 'inline-flex'].includes(parentStyle.display)) {
         const direction = parentStyle.flexDirection;
-        const row = direction.startsWith('row');
-        const flowReverse = row
-          ? parentStyle.direction === 'rtl'
-          : verticalWriting && writingMode.endsWith('-rl');
-        dropAxis = row !== verticalWriting ? 'horizontal' : 'vertical';
-        dropReverse = direction.endsWith('reverse') !== flowReverse;
+        followsInline = direction.startsWith('row');
+        flexReverse = direction.endsWith('reverse');
       } else if (parentStyle && ['grid', 'inline-grid'].includes(parentStyle.display)) {
-        const flow = parentStyle.gridAutoFlow.split(' ')[0];
-        const column = flow === 'column';
-        dropAxis = column
-          ? (verticalWriting ? 'horizontal' : 'vertical')
-          : (verticalWriting ? 'vertical' : 'horizontal');
-        dropReverse = column
-          ? verticalWriting && writingMode.endsWith('-rl')
-          : parentStyle.direction === 'rtl';
-      } else if (elementStyle.display.startsWith('inline') ||
-        elementStyle.display === 'table-cell') {
-        dropAxis = verticalWriting ? 'vertical' : 'horizontal';
-        dropReverse = parentStyle?.direction === 'rtl';
+        followsInline = !parentStyle.gridAutoFlow.split(' ').includes('column');
       }
+      const dropAxis = followsInline ? inlineAxis : blockAxis;
+      const dropReverse = (followsInline ? inlineReverse : blockReverse) !== flexReverse;
       return {
         component_id: element.dataset.flyComponentId,
         parent_component_id: parentElement?.dataset.flyComponentId ?? null,

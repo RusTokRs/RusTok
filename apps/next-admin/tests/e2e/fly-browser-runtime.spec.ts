@@ -488,6 +488,53 @@ test('reverse horizontal flex order reverses before and after drop edges', async
   });
 });
 
+test('vertical-rl block drops follow the right-to-left block order', async ({ page }) => {
+  await mountRuntime(
+    page,
+    `
+      <div style="width:300px;height:200px;writing-mode:vertical-rl">
+        <section id="vertical-target" data-fly-component-id="vertical-target"
+          data-fly-index="0" style="width:120px;height:120px">Target</section>
+        <section data-fly-component-id="vertical-next"
+          data-fly-index="1" style="width:120px;height:120px">Next</section>
+      </div>
+    `
+  );
+  await installDeferredFetch(page);
+  await page.locator('#begin-drag').click();
+  await expect(page.locator('#fly-root')).toHaveAttribute('data-fly-dragging', 'block');
+
+  // The left edge is the block end in vertical-rl. The same point was
+  // treated as the vertical midpoint before the writing-mode-aware axes.
+  await page.frameLocator('#canvas-a-frame').locator('#vertical-target').evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    element.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true,
+      clientX: rect.left + 2,
+      clientY: rect.top + rect.height / 2,
+      pointerType: 'mouse',
+      isPrimary: true,
+      pointerId: 9
+    }));
+  });
+
+  await expect.poll(() => page.evaluate(() => (
+    globalThis as typeof globalThis & { __flyRequests?: unknown[] }
+  ).__flyRequests?.[0])).toMatchObject({
+    body: {
+      intent: 'drop',
+      payload: {
+        target_component_id: 'vertical-target',
+        position: 'after'
+      }
+    }
+  });
+
+  await page.evaluate(() => {
+    (globalThis as typeof globalThis & { __resolveFlyFetch?: () => void }).__resolveFlyFetch?.();
+  });
+});
+
 test('keyboard-started DnD suppresses late drag samples and duplicate drops', async ({
   page
 }) => {
