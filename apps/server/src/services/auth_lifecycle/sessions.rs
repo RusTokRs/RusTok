@@ -540,7 +540,8 @@ impl AuthLifecycleService {
             != 0)
     }
 
-    /// Revoke all sessions for a user except the proving session.
+    /// Retire the other sessions, preserving the proving session. Report only
+    /// the sessions that were active at the checked transition time.
     pub async fn revoke_all_other_sessions_runtime(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
@@ -612,7 +613,7 @@ impl AuthLifecycleService {
             )
             .await?;
             receipt.ensure_preserved(&proving_session)?;
-            receipt.count()
+            receipt.active_count()
         };
 
         // For an explicit self-revocation, the locked pre-write session is the
@@ -902,8 +903,13 @@ impl AuthLifecycleService {
             targets = targets.filter(sessions::Column::Id.ne(id));
         }
         let mut expected = targets.order_by_asc(sessions::Column::Id).all(db).await?;
+        // Use the canonical effective expiry (sliding and absolute) before
+        // applying revocation. Keep expired unrevoked rows in the write set
+        // and in the settlement receipt, but not in the live-session count.
+        let mut active_before_revocation = 0;
         let revoked_at = recovery_persisted_timestamp(db, now)?;
         for row in &mut expected {
+            active_before_revocation += u64::from(row.is_active_at(now));
             row.revoked_at = Some(revoked_at);
             row.updated_at = revoked_at;
         }
@@ -921,6 +927,7 @@ impl AuthLifecycleService {
             user_id,
             except_session_id,
             expected,
+            active_before_revocation,
             preserved,
         };
         let mut query = sessions::Entity::update_many()

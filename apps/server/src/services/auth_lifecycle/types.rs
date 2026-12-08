@@ -25,12 +25,20 @@ pub(crate) struct BulkSessionRevocation {
     pub(super) user_id: uuid::Uuid,
     pub(super) except_session_id: Option<uuid::Uuid>,
     pub(super) expected: Vec<sessions::Model>,
+    pub(super) active_before_revocation: u64,
     pub(super) preserved: Option<sessions::Model>,
 }
 
 impl BulkSessionRevocation {
+    /// All changed rows, including expired credentials retired by the owner.
     pub(crate) fn count(&self) -> u64 {
         self.expected.len() as u64
+    }
+
+    /// Other sessions that still had live authority at the operation's
+    /// checked transition time, before the revocation write.
+    pub(super) fn active_count(&self) -> u64 {
+        self.active_before_revocation
     }
 
     pub(crate) fn ensure_preserved(

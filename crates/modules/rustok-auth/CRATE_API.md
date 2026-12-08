@@ -1,5 +1,10 @@
 # rustok-auth / CRATE_API
 
+The self-service `revoke_all_sessions` port returns the number of active
+other sessions ended at the checked transition time. It preserves the proving
+session. Retired, previously expired rows are verified by the owner but
+excluded from this public count.
+
 ## Public Modules
 
 `admin_mutations`, `backfill`, `bootstrap`, `config`, `credentials`, `error`, `graphql`, `jwt`, `lifecycle`, `migrations`, `module`, `oauth_app_translation`, `rest`, `tenant_admission`.

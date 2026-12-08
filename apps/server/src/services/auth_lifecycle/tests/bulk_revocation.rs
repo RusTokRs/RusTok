@@ -658,6 +658,43 @@ async fn revoke_user_sessions_with_except_session_id_keeps_only_requested_sessio
     .await
     .expect("failed to create revoke session");
 
+    let mut sliding_expired = sessions::ActiveModel::new(
+        tenant.id,
+        user.id,
+        "sliding-expired-token".to_string(),
+        now - Duration::hours(1),
+        None,
+        None,
+    );
+    sliding_expired.created_at = Set((now - Duration::hours(2)).into());
+    sliding_expired.updated_at = sliding_expired.created_at.clone();
+    let sliding_expired = sliding_expired
+        .insert(&db)
+        .await
+        .expect("idle-expired session");
+
+    // A legacy row can have a future sliding expiry while its original
+    // absolute lifetime has already elapsed.
+    let mut absolute_expired = sessions::ActiveModel::new(
+        tenant.id,
+        user.id,
+        "absolute-expired-token".to_string(),
+        now + Duration::hours(1),
+        None,
+        None,
+    );
+    absolute_expired.created_at = Set((now - Duration::days(91)).into());
+    absolute_expired.updated_at = absolute_expired.created_at.clone();
+    absolute_expired.absolute_expires_at = Set(None);
+    let absolute_expired = absolute_expired
+        .insert(&db)
+        .await
+        .expect("absolute-expired session");
+
+    assert!(!sliding_expired.is_active_at(now));
+    assert!(!absolute_expired.is_active_at(now));
+    assert!(absolute_expired.expires_at.with_timezone(&Utc) > now);
+
     let revoked = AuthLifecycleService::revoke_admitted_sessions_db(
         &db,
         tenant.id,
@@ -668,7 +705,22 @@ async fn revoke_user_sessions_with_except_session_id_keeps_only_requested_sessio
     .await
     .expect("revoke_user_sessions should succeed");
 
-    assert_eq!(revoked, 1);
+    assert_eq!(
+        revoked, 1,
+        "only the live other session contributes to the count"
+    );
+    for expired in [sliding_expired, absolute_expired] {
+        assert!(
+            sessions::Entity::find_by_id(expired.id)
+                .one(&db)
+                .await
+                .expect("read retired session")
+                .expect("retained session row")
+                .revoked_at
+                .is_some(),
+            "expired credentials must still be retired"
+        );
+    }
 
     let active_sessions = sessions::Entity::find()
         .filter(sessions::Column::TenantId.eq(tenant.id))

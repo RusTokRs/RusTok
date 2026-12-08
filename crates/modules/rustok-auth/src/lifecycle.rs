@@ -241,6 +241,9 @@ pub trait AuthLifecyclePort: Send + Sync {
         session_id: Uuid,
     ) -> Result<bool, AuthLifecycleMutationError>;
 
+    /// Preserves the proving session and reports other sessions that were
+    /// active at the checked revocation time, not expired rows retired as
+    /// part of the same write.
     async fn revoke_all_sessions(
         &self,
         context: &AuthLifecycleContext,

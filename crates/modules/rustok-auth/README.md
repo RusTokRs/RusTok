@@ -305,6 +305,13 @@ issuer-delete/FK SET NULL lock order; committed consumption is rejected before
 password hashing and again under the ledger fence before module/RBAC locks,
 with the unique receipt insert retained as final authority.
 SQLite starts with the user write fence. PostgreSQL contention is unverified.
+
+Self-service bulk session revocation keeps the proving session and reports
+only other sessions that still had live authority at the checked transition
+time. Both the sliding and absolute expiry are used. Expired unrevoked
+credentials are still retired and included in transactional settlement, but
+do not inflate the public count. Existing internal retirement counts used by
+account and credential changes continue to count every row retired.
 SQLite Auth admission compares the write-fence receipt with a read of the
 same scoped row inside the caller's transaction. An inconsistent result is a
 storage error, not evidence that the workspace, account, or session is absent.
