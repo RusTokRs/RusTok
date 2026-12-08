@@ -417,6 +417,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
 
       <SessionsCard
         key={sessionListRevision}
+        expectedSessionId={scope.sessionId}
         request={request}
         profileBusy={busy}
         beginMutation={beginMutation}

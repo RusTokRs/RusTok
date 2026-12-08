@@ -312,6 +312,7 @@ security-session-lastActiveYesterday = Вчера
 security-sessionIp = IP
 security-sessionsSubtitle = Проверьте устройства с активными входами.
 security-sessionsTitle = Активные сессии
+security-sessionsTruncated = Показано 50 сеансов. Есть и другие активные сеансы.
 security-signOutAll = Выйти со всех сессий
 security-subtitle = Следите за активными сессиями и доступом.
 security-title = Безопасность и сессии

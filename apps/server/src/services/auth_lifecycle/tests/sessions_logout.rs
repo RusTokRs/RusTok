@@ -953,6 +953,93 @@ async fn self_service_session_reads_reject_stale_or_revoked_authority() {
 
 #[tokio::test]
 #[serial]
+async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = tenants::ActiveModel::new("Pinned Session", "pinned-session")
+        .insert(&db)
+        .await
+        .unwrap();
+    let user = users::ActiveModel::new(tenant.id, "pinned-session@example.test", "hash")
+        .insert(&db)
+        .await
+        .unwrap();
+    let now = Utc::now();
+    let proving = sessions::ActiveModel {
+        created_at: Set((now - Duration::minutes(10)).into()),
+        ..sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "proving-hash".to_string(),
+            now + Duration::hours(1),
+            None,
+            None,
+        )
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let recent = sessions::ActiveModel {
+        created_at: Set((now - Duration::minutes(2)).into()),
+        ..sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "recent-hash".to_string(),
+            now + Duration::hours(1),
+            None,
+            None,
+        )
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let newest = sessions::ActiveModel {
+        created_at: Set((now - Duration::minutes(1)).into()),
+        ..sessions::ActiveModel::new(
+            tenant.id,
+            user.id,
+            "newest-hash".to_string(),
+            now + Duration::hours(1),
+            None,
+            None,
+        )
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let ctx = ServerRuntimeContext::new(db, Default::default());
+    let authority = rustok_auth::CredentialAuthority::DirectSession {
+        session_id: proving.id,
+        expires_at: now + Duration::minutes(5),
+        recovery_revision: user.recovery_revision,
+    };
+    for (limit, expected) in [
+        (1, vec![proving.id]),
+        (2, vec![proving.id, newest.id]),
+        (3, vec![proving.id, newest.id, recent.id]),
+    ] {
+        let rows = AuthLifecycleService::list_sessions_runtime(
+            &ctx,
+            tenant.id,
+            user.id,
+            authority.clone(),
+            limit,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let history =
+        AuthLifecycleService::login_history_runtime(&ctx, tenant.id, user.id, authority, 1)
+            .await
+            .unwrap();
+    assert_eq!(history[0].id, newest.id);
+}
+
+#[tokio::test]
+#[serial]
 async fn list_sessions_enforces_limit() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let tenant = tenants::ActiveModel::new("Limit Tenant", "list-sessions-limit-tenant")

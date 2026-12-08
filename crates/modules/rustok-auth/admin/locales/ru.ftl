@@ -151,6 +151,7 @@ security-sessionsRefresh = Обновить
 security-signOutOtherSessions = Завершить остальные сеансы
 security-sessionsSubtitle = Проверьте устройства с активными входами.
 security-sessionsTitle = Активные сессии
+security-sessionsTruncated = Показано 50 сеансов. Есть и другие активные сеансы.
 security-subtitle = Следите за активными сессиями и доступом.
 security-title = Безопасность и сессии
 users-access-hint = REST эндпоинт /api/auth/me требует Bearer-токен. GraphQL users требует permissions users:list.

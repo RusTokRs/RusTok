@@ -282,7 +282,7 @@ impl AuthLifecycleService {
         Ok(())
     }
 
-    /// List active sessions for a user, newest first (max `limit`).
+    /// List the proving session first, then the newest other active sessions, within the limit.
     pub async fn list_sessions_runtime(
         ctx: &ServerRuntimeContext,
         tenant_id: uuid::Uuid,
@@ -368,7 +368,24 @@ impl AuthLifecycleService {
         Self::ensure_admitted_session_live_at(&session, expires_at, now)?;
         let rows = match view {
             SessionView::Active => {
-                Self::list_active_sessions_at(&tx, tenant_id, user_id, limit, now).await?
+                // Reserve one slot for the already proven row from this same
+                // snapshot, rather than hoping it is among the newest rows.
+                let cap = Self::clamp_session_list_limit(limit);
+                let mut rows = vec![session.clone()];
+                if cap > 1 {
+                    rows.extend(
+                        Self::list_active_sessions_at(
+                            &tx,
+                            tenant_id,
+                            user_id,
+                            cap - 1,
+                            now,
+                            Some(session.id),
+                        )
+                        .await?,
+                    );
+                }
+                rows
             }
             SessionView::History => {
                 Self::session_read_query(&tx, tenant_id, user_id)?
@@ -391,7 +408,7 @@ impl AuthLifecycleService {
         limit: u64,
     ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
         let now = rustok_auth::application_clock::verified_now(db).await?;
-        Self::list_active_sessions_at(db, tenant_id, user_id, limit, now).await
+        Self::list_active_sessions_at(db, tenant_id, user_id, limit, now, None).await
     }
 
     async fn list_active_sessions_at(
@@ -400,6 +417,7 @@ impl AuthLifecycleService {
         user_id: uuid::Uuid,
         limit: u64,
         now: chrono::DateTime<Utc>,
+        except_session_id: Option<uuid::Uuid>,
     ) -> Result<Vec<sessions::Model>, AuthLifecycleError> {
         let limit = Self::clamp_session_list_limit(limit);
         let original_cutoff = now
@@ -407,6 +425,11 @@ impl AuthLifecycleService {
             .ok_or(AuthLifecycleError::Internal(Error::InternalServerError))?;
         let query = Self::session_read_query(db, tenant_id, user_id)?
             .filter(sessions::Column::RevokedAt.is_null());
+        let query = if let Some(id) = except_session_id {
+            query.filter(sessions::Column::Id.ne(id))
+        } else {
+            query
+        };
         let query = match db.get_database_backend() {
             DatabaseBackend::Sqlite => query.filter(Expr::cust_with_values(
                 "julianday(created_at) > julianday(?) AND julianday(created_at) <= julianday(?) \

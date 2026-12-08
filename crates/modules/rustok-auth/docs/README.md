@@ -1124,12 +1124,14 @@ owner transaction; no new lock or deferred-trigger guarantee is introduced.
 SQLite fault regression source is unrun. REST session lists and
 login history, and the GraphQL/native lifecycle session projection, report
 that same effective expiry, including for existing rows with a longer stored
-sliding deadline. The shared session read path orders by creation instant
-then ID before applying the bounded limit; SQLite compares normalized
+sliding deadline. Self-service active lists reserve the first slot of the
+bounded result for the already validated proving session in the same read
+snapshot. The remaining rows are ordered by creation instant then ID, excluding
+that session before applying the remaining limit. SQLite compares normalized
 instants rather than offset-bearing text, and active lists conservatively
 recheck exact model liveness after SQLite's millisecond-resolution filter.
-REST login history uses the same scoped ordering without excluding expired
-or revoked sessions. Unparseable creation instants are excluded on SQLite;
+REST login history keeps chronological ordering without pinning a row or
+excluding expired or revoked sessions. Unparseable creation instants are excluded on SQLite;
 near-boundary rounding can conservatively shorten the active page. Existing
 history and retention rules are unchanged; no
 legacy data rewrite is required for credential admission or presentation.

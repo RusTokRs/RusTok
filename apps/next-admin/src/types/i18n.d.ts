@@ -2070,6 +2070,8 @@ export type AppMessageKey =
   | 'security.sessionsSubtitle'
   | 'security-sessionsTitle'
   | 'security.sessionsTitle'
+  | 'security-sessionsTruncated'
+  | 'security.sessionsTruncated'
   | 'security-signOutAll'
   | 'security.signOutAll'
   | 'security-subtitle'
@@ -4860,6 +4862,8 @@ export interface AppMessageArgs {
   'security.sessionsSubtitle'?: Record<string, never>;
   'security-sessionsTitle'?: Record<string, never>;
   'security.sessionsTitle'?: Record<string, never>;
+  'security-sessionsTruncated'?: Record<string, never>;
+  'security.sessionsTruncated'?: Record<string, never>;
   'security-signOutAll'?: Record<string, never>;
   'security.signOutAll'?: Record<string, never>;
   'security-subtitle'?: Record<string, never>;
@@ -7651,6 +7655,8 @@ export interface AppMessages {
   'security.sessionsSubtitle': Record<string, never>;
   'security-sessionsTitle': Record<string, never>;
   'security.sessionsTitle': Record<string, never>;
+  'security-sessionsTruncated': Record<string, never>;
+  'security.sessionsTruncated': Record<string, never>;
   'security-signOutAll': Record<string, never>;
   'security.signOutAll': Record<string, never>;
   'security-subtitle': Record<string, never>;

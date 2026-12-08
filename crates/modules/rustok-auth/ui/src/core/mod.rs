@@ -169,7 +169,7 @@ fn decode_access_claims<T: serde::de::DeserializeOwned>(token: &str) -> Option<T
 pub(crate) const EXPECTED_SESSION_ID_HEADER: &str = "x-rustok-expected-session-id";
 
 /// Canonical non-nil UUID comparison metadata, not authenticated claims.
-pub(crate) fn canonical_session_id(value: &str) -> bool {
+pub fn canonical_session_id(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(index, byte)| {
             if matches!(index, 8 | 13 | 18 | 23) {

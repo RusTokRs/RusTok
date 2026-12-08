@@ -11,6 +11,7 @@ import {
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { AdminGraphqlGatewayError } from '@/shared/api/graphql';
+import { isCanonicalSessionId } from '@/shared/api/auth-session';
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
   IconDeviceLaptop,
@@ -32,10 +33,10 @@ export interface SessionRecord {
 }
 
 interface SessionsResponse {
-  sessions: {
-    sessions: SessionRecord[];
-  };
+  sessions?: { sessions?: unknown } | null;
 }
+
+const SESSION_DISPLAY_LIMIT = 50;
 
 const SESSIONS_QUERY = `
 query Sessions($limit: Int) {
@@ -77,7 +78,45 @@ export type ProfileGraphqlRequest = <V, T>(
 ) => Promise<T>;
 
 type SessionList =
-  { kind: 'loading' | 'failed' } | { kind: 'ready'; sessions: SessionRecord[] };
+  | { kind: 'loading' | 'failed' }
+  | { kind: 'ready'; sessions: SessionRecord[]; hasMore: boolean };
+
+function isSessionRecord(value: unknown): value is SessionRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Record<keyof SessionRecord, unknown>;
+  return isCanonicalSessionId(row.id) &&
+    typeof row.current === 'boolean' &&
+    typeof row.createdAt === 'string' &&
+    typeof row.expiresAt === 'string' &&
+    [row.ipAddress, row.userAgent, row.lastUsedAt].every(
+      (field) => field === null || typeof field === 'string'
+    );
+}
+
+function observeSessions(
+  value: unknown,
+  expectedSessionId: string
+): Extract<SessionList, { kind: 'ready' }> | null {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > SESSION_DISPLAY_LIMIT + 1 ||
+    !value.every(isSessionRecord)
+  ) return null;
+
+  if (
+    !value[0].current ||
+    value[0].id !== expectedSessionId ||
+    value.slice(1).some((row) => row.current) ||
+    new Set(value.map((row) => row.id)).size !== value.length
+  ) return null;
+
+  return {
+    kind: 'ready',
+    sessions: value.slice(0, SESSION_DISPLAY_LIMIT),
+    hasMore: value.length > SESSION_DISPLAY_LIMIT
+  };
+}
 
 function parseUserAgent(ua: string | null): {
   device: string;
@@ -102,15 +141,18 @@ function parseUserAgent(ua: string | null): {
 }
 
 export function SessionsCard({
+  expectedSessionId,
   request,
   profileBusy,
   beginMutation
 }: {
+  expectedSessionId: string;
   request: ProfileGraphqlRequest;
   profileBusy: boolean;
   beginMutation: () => (() => void) | null;
 }) {
   const t = useTranslations('profile');
+  const securityT = useTranslations('security');
   const [list, setList] = React.useState<SessionList>({ kind: 'loading' });
   const [revoking, setRevoking] = React.useState<{ id: string | null } | null>(
     null
@@ -134,18 +176,17 @@ export function SessionsCard({
     try {
       const data = await request<{ limit: number }, SessionsResponse>(
         SESSIONS_QUERY,
-        { limit: 50 }
+        { limit: SESSION_DISPLAY_LIMIT + 1 }
       );
       if (lease.current !== currentLease) return;
-      if (!Array.isArray(data.sessions?.sessions))
-        throw new Error('Unconfirmed session list');
-      setList({ kind: 'ready', sessions: data.sessions.sessions });
+      const observation = observeSessions(data.sessions?.sessions, expectedSessionId);
+      setList(observation ?? { kind: 'failed' });
     } catch {
       if (lease.current === currentLease) setList({ kind: 'failed' });
     } finally {
       if (lease.current === currentLease) inFlight.current = false;
     }
-  }, [request]);
+  }, [expectedSessionId, request]);
 
   React.useEffect(() => {
     void fetchSessions();
@@ -249,7 +290,7 @@ export function SessionsCard({
           <CardTitle className='flex items-center gap-2 text-base font-semibold'>
             <IconShieldLock className='text-primary h-4 w-4' />
             Active Sessions
-            {list.kind === 'ready' ? ` (${sessions.length})` : ''}
+            {list.kind === 'ready' && !list.hasMore ? ` (${sessions.length})` : ''}
           </CardTitle>
           <CardDescription>
             Devices and locations currently authenticated with your account.
@@ -283,6 +324,11 @@ export function SessionsCard({
         </div>
       </CardHeader>
       <CardContent>
+        {list.kind === 'ready' && list.hasMore && (
+          <p role='status' className='text-muted-foreground mb-3 text-sm'>
+            {securityT('sessionsTruncated')}
+          </p>
+        )}
         {isLoading && sessions.length === 0 ? (
           <div className='text-muted-foreground animate-pulse py-8 text-center text-sm'>
             Loading active sessions...
@@ -293,10 +339,6 @@ export function SessionsCard({
             className='text-muted-foreground py-8 text-center text-sm'
           >
             {t('sessionListError')}
-          </div>
-        ) : sessions.length === 0 ? (
-          <div className='text-muted-foreground py-8 text-center text-sm'>
-            No active sessions found.
           </div>
         ) : (
           <div className='bg-card divide-y overflow-hidden rounded-lg border'>

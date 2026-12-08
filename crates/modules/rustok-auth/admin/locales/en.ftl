@@ -151,6 +151,7 @@ security-sessionsRefresh = Refresh
 security-signOutOtherSessions = Sign out other sessions
 security-sessionsSubtitle = Review devices that are currently signed in.
 security-sessionsTitle = Active sessions
+security-sessionsTruncated = Showing 50 sessions. More sessions are active.
 security-subtitle = Monitor active sessions and keep credentials secure.
 security-title = Security & sessions
 users-access-hint = REST /api/auth/me requires a Bearer token. GraphQL users needs users:list permission.

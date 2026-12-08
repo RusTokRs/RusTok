@@ -201,11 +201,9 @@ pub fn Security() -> impl IntoView {
         move || (token.get(), tenant.get(), list_key.get()),
         move |(tok, ten, key)| async move {
             let result = match (tok, ten) {
-                (Some(token), Some(tenant)) => {
-                    crate::transport::list_sessions(Some(token), Some(tenant), Some(50))
-                        .await
-                        .map_err(|_| ())
-                }
+                (Some(token), Some(tenant)) => crate::transport::list_sessions(token, tenant)
+                    .await
+                    .map_err(|_| ()),
                 _ => Err(()),
             };
             (key, result)
@@ -221,7 +219,7 @@ pub fn Security() -> impl IntoView {
     let revocation_disabled = Signal::derive(move || {
         security_busy.get()
             || !displayed_sessions.get().is_some_and(|result| {
-                result.is_ok_and(|items| SessionAction::Others.available(&items))
+                result.is_ok_and(|snapshot| SessionAction::Others.available(&snapshot.sessions))
             })
     });
     let on_revoke = Callback::new(move |action: SessionAction| {
@@ -229,7 +227,9 @@ pub fn Security() -> impl IntoView {
             || !displayed_sessions
                 .try_get_untracked()
                 .flatten()
-                .is_some_and(|result| result.is_ok_and(|items| action.available(&items)))
+                .is_some_and(|result| {
+                    result.is_ok_and(|snapshot| action.available(&snapshot.sessions))
+                })
         {
             return;
         }
@@ -417,14 +417,14 @@ pub fn Security() -> impl IntoView {
                                         {t_local("security.sessionsLoading", "Loading active sessions…")}
                                     </p>
                                 }.into_any(),
-                                Some(Ok(items)) if items.is_empty() => view! {
-                                    <div class="rounded-lg bg-muted px-4 py-8 text-center text-sm text-muted-foreground">
-                                        "No active sessions found."
-                                    </div>
-                                }.into_any(),
-                                Some(Ok(items)) => view! {
+                                Some(Ok(snapshot)) => view! {
+                                    <Show when=move || snapshot.has_more>
+                                        <p role="status" class="text-sm text-muted-foreground">
+                                            {t_local("security.sessionsTruncated", "Showing 50 sessions. More sessions are active.")}
+                                        </p>
+                                    </Show>
                                     <div class="divide-y divide-border/40 overflow-hidden rounded-lg border border-border">
-                                        {items.into_iter().map(|s| {
+                                        {snapshot.sessions.into_iter().map(|s| {
                                             let s_id = s.id.clone();
                                             let is_curr = s.current;
                                             let ua = s.user_agent.unwrap_or_else(|| "Unknown device / agent".to_string());
