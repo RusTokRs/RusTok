@@ -67,8 +67,8 @@ pub struct StorefrontForumSavedQuoteReference {
 pub struct StorefrontForumQuoteContent {
     pub target_kind: String,
     pub target_id: String,
-    pub revision_id: i64,
-    pub snapshot_id: i64,
+    pub revision_id: String,
+    pub snapshot_id: String,
     pub locale: String,
     pub title: Option<String>,
     pub content: String,

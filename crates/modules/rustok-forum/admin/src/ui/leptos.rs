@@ -35,7 +35,7 @@ use crate::locale_switch::{
     ForumAdminLocaleSwitchDecision, category_locale_switch_decision, category_target_form,
     locale_candidate_matches_active, topic_locale_switch_decision, topic_target_form,
 };
-use crate::model::{CategoryListItem, ReplyListItem, SavedQuoteReference, TopicListItem};
+use crate::model::{CategoryListItem, HistoricalQuote, ReplyListItem, SavedQuoteReference, TopicListItem};
 use crate::transport;
 use crate::ui::category_dnd::CategoryDndGrid;
 use crate::ui::richtext::ForumRichTextEditor;
@@ -1424,6 +1424,97 @@ pub fn ForumAdmin() -> impl IntoView {
     }
 }
 
+#[derive(Clone)]
+enum HistoricalPreviewState {
+    Loading,
+    Unavailable,
+    Ready(HistoricalQuote),
+}
+
+#[component]
+fn HistoricalQuotePreview(
+    reference: SavedQuoteReference,
+    editing_id: ReadSignal<Option<String>>,
+    source_revision: ReadSignal<Option<String>>,
+    source_locale: ReadSignal<String>,
+    busy_key: ReadSignal<Option<String>>,
+    removed_ids: ReadSignal<Vec<String>>,
+) -> impl IntoView {
+    let token = use_token();
+    let tenant = use_tenant();
+    let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let open_label = t(ui_locale.as_deref(), "forum.quotes.openHistory", "Open historical quote");
+    let close_label = t(ui_locale.as_deref(), "forum.quotes.closeHistory", "Close historical quote");
+    let loading_label = t(ui_locale.as_deref(), "forum.quotes.loadingHistory", "Loading historical quote…");
+    let unavailable_label = t(ui_locale.as_deref(), "forum.quotes.unavailableHistory", "Historical quote unavailable.");
+    let revision = StoredValue::new(reference.revision_id.clone());
+    let reference = StoredValue::new(reference);
+    let scope = Signal::derive(move || (
+        token.get(), tenant.get(), editing_id.get(), source_revision.get(), source_locale.get(),
+        busy_key.get().is_none() && !removed_ids.with(|ids| revision.with_value(|id| ids.contains(id))),
+    ));
+    let generation = RwSignal::new(0_u64);
+    let state = RwSignal::new(None);
+    Effect::new(move |_| {
+        scope.get();
+        generation.update(|value| *value = value.wrapping_add(1));
+        state.set(None);
+    });
+    let toggle = move |_| {
+        let captured = scope.get_untracked();
+        if !captured.5 || captured.0.is_none() || captured.2.is_none() {
+            return;
+        }
+        let request = generation.get_untracked().wrapping_add(1);
+        generation.set(request);
+        if state.with_untracked(|value: &Option<(_, HistoricalPreviewState)>| value.as_ref().is_some_and(|(opened_scope, _)| opened_scope == &captured)) {
+            state.set(None);
+            return;
+        }
+        state.set(Some((captured.clone(), HistoricalPreviewState::Loading)));
+        let reference = reference.get_value();
+        spawn_local(async move {
+            let response = transport::fetch_historical_quote(
+                captured.0.clone(), captured.1.clone(), reference,
+            ).await;
+            if generation.try_get_untracked() != Some(request) || scope.get_untracked() != captured {
+                return;
+            }
+            state.set(Some((captured, match response {
+                Ok(Some(quote)) => HistoricalPreviewState::Ready(quote),
+                Ok(None) | Err(_) => HistoricalPreviewState::Unavailable,
+            })));
+        });
+    };
+    view! {
+        <div class="space-y-2">
+            <button type="button" class="rounded-md border border-border px-3 py-1 text-xs"
+                disabled=move || !scope.with(|value| value.5 && value.0.is_some() && value.2.is_some())
+                aria-expanded=move || state.with(|value| value.as_ref().is_some_and(|(opened, _)| *opened == scope.get()))
+                on:click=toggle>
+                {move || if state.with(|value| value.as_ref().is_some_and(|(opened, _)| *opened == scope.get())) { close_label.clone() } else { open_label.clone() }}
+            </button>
+            {move || {
+                if !scope.with(|value| value.5 && value.0.is_some() && value.2.is_some()) {
+                    return ().into_any();
+                }
+                let current_scope = scope.get();
+                match state.get().filter(|(opened, _)| opened == &current_scope).map(|(_, preview)| preview) {
+                    Some(HistoricalPreviewState::Loading) => view! { <p role="status" class="text-xs text-muted-foreground">{loading_label.clone()}</p> }.into_any(),
+                    Some(HistoricalPreviewState::Unavailable) => view! { <p role="status" class="text-xs text-muted-foreground">{unavailable_label.clone()}</p> }.into_any(),
+                    Some(HistoricalPreviewState::Ready(quote)) => view! {
+                        <div class="rounded-md border border-border p-3 text-sm" lang=quote.locale dir="auto">
+                            {quote.title.map(|title| view! { <p class="font-semibold">{title}</p> })}
+                            <p class="whitespace-pre-wrap break-words">{quote.content_plain_text}</p>
+                        </div>
+                    }.into_any(),
+                    None => ().into_any(),
+                }
+            }}
+        </div>
+    }
+}
+
 #[component]
 fn MetricCard(label: String, value: Signal<String>, accent_class: &'static str) -> impl IntoView {
     view! {
@@ -2504,6 +2595,7 @@ fn TopicsPage(
                                         let selected_revision = revision.clone();
                                         let label = format!("{} · {} · #{}", quote.target_kind, quote.locale, revision);
                                         view! {
+                                            <div class="space-y-2">
                                             <label class="flex items-start gap-2 text-sm">
                                                 <input type="checkbox"
                                                     prop:checked=move || removed_quote_ids.with(|ids| ids.contains(&selected_revision))
@@ -2515,6 +2607,15 @@ fn TopicsPage(
                                                 />
                                                 <span class="break-all" dir="auto">{label}</span>
                                             </label>
+                                            <HistoricalQuotePreview
+                                                reference=quote
+                                                editing_id=editing_id
+                                                source_revision=quote_source_revision
+                                                source_locale=locale
+                                                busy_key=busy_key
+                                                removed_ids=removed_quote_ids
+                                            />
+                                            </div>
                                         }
                                     }).collect_view()}
                                 </fieldset>

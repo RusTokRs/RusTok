@@ -188,7 +188,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
         const snapshot = await fetchStorefrontQuoteContent({
           ...quoteLookup,
           locale,
-          revisionId,
+          revisionId: String(revisionId),
         });
         const selected = normalizeQuoteText(snippet);
         const source = normalizeQuoteText(
@@ -198,7 +198,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipP
           snapshot &&
           snapshot.targetKind === targetKind.toLowerCase() &&
           snapshot.targetId === targetId &&
-          snapshot.revisionId === revisionId &&
+          snapshot.revisionId === String(revisionId) &&
           snapshot.locale.toLowerCase() === locale.toLowerCase() &&
           snapshot.title === renderedTitle &&
           renderedDocument !== null &&

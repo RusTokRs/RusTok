@@ -239,3 +239,7 @@ forum-categories-dropRoot = Drop here to move to the end of root categories
 forum-error-moveCategory = Failed to move category
 forum-quotes-saved = Saved quotes
 forum-quotes-removeHint = Select references to remove when you save. Historical revisions are not deleted.
+forum-quotes-openHistory = Open historical quote
+forum-quotes-closeHistory = Close historical quote
+forum-quotes-loadingHistory = Loading historical quote…
+forum-quotes-unavailableHistory = Historical quote unavailable.

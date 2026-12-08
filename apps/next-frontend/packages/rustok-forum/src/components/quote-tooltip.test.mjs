@@ -152,8 +152,8 @@ test('a pinned relation is emitted only after its exact published snapshot confi
     return {
       targetKind: 'reply',
       targetId: 'selected-reply',
-      revisionId: 7,
-      snapshotId: 11,
+      revisionId: '7',
+      snapshotId: '11',
       locale: 'en',
       title: null,
       content: b.targetContext.document,
@@ -170,7 +170,7 @@ test('a pinned relation is emitted only after its exact published snapshot confi
     targetKind: 'REPLY',
     targetId: 'selected-reply',
     locale: 'en',
-    revisionId: 7,
+    revisionId: '7',
   });
   assert.deepEqual(b.calls[1], [
     {
@@ -190,8 +190,8 @@ test('a stale or mismatched quote snapshot falls back to text-only', async () =>
   b.fetchStorefrontQuoteContent = async () => ({
     targetKind: 'reply',
     targetId: 'selected-reply',
-    revisionId: 7,
-    snapshotId: 11,
+    revisionId: '7',
+    snapshotId: '11',
     locale: 'en',
     title: null,
     content: b.targetContext.document,
@@ -338,7 +338,7 @@ test('a post rendered in a fallback locale pins that locale rather than the rout
   b.fetchStorefrontQuoteContent = async (options) => {
     assert.equal(options.locale, 'de-DE');
     return {
-      targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+      targetKind: 'reply', targetId: 'selected-reply', revisionId: '7',
       locale: 'de-DE', title: null, contentPlainText: 'selected text', content: b.targetContext.document,
     };
   };
@@ -350,7 +350,7 @@ test('a snapshot in the route locale cannot pin a post rendered in another local
   const b = quoteBindings(true);
   b.targetContext.locale = 'de-DE';
   b.fetchStorefrontQuoteContent = async () => ({
-    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: '7',
     locale: 'en', title: null, contentPlainText: 'selected text', content: b.targetContext.document,
   });
   await (await quoteClick(b))();
@@ -368,7 +368,7 @@ test('unknown rendered locale is text-only without a revision lookup', async () 
 test('a matching phrase in an edited document cannot pin the new revision', async () => {
   const b = quoteBindings(true);
   b.fetchStorefrontQuoteContent = async () => ({
-    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: '7',
     locale: 'en', title: null, contentPlainText: 'selected text',
     content: '{"type":"doc","content":[{"type":"paragraph"}]}',
   });
@@ -390,7 +390,7 @@ test('a removed source post cannot append even a text-only quote to an open draf
 test('document key order alone does not invalidate a matching published snapshot', async () => {
   const b = quoteBindings(true);
   b.fetchStorefrontQuoteContent = async () => ({
-    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: '7',
     locale: 'en', title: null, contentPlainText: 'selected text',
     content: '{"content":[],"type":"doc"}',
   });
@@ -401,9 +401,9 @@ test('document key order alone does not invalidate a matching published snapshot
 test('a later revision with identical body cannot replace the rendered revision', async () => {
   const b = quoteBindings(true);
   b.fetchStorefrontQuoteContent = async (options) => {
-    assert.equal(options.revisionId, 7);
+    assert.equal(options.revisionId, '7');
     return {
-      targetKind: 'reply', targetId: 'selected-reply', revisionId: 8,
+      targetKind: 'reply', targetId: 'selected-reply', revisionId: '8',
       locale: 'en', title: null, contentPlainText: 'selected text',
       content: b.targetContext.document,
     };
@@ -421,7 +421,7 @@ test('same-document DOM replacement invalidates the captured revision during ver
   b.targetContext.sourceElement.getAttribute = name =>
     name === 'data-quote-revision-id' ? '8' : originalAttribute(name);
   finish({
-    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: '7',
     locale: 'en', title: null, contentPlainText: 'selected text',
     content: b.targetContext.document,
   });

@@ -2061,8 +2061,8 @@ async fn resolve_quote_content_native(
     Ok(response.map(|value| StorefrontForumQuoteContent {
         target_kind: value.target_kind,
         target_id: value.target_id.to_string(),
-        revision_id: value.revision_id,
-        snapshot_id: value.snapshot_id,
+        revision_id: value.revision_id.to_string(),
+        snapshot_id: value.snapshot_id.to_string(),
         locale: value.locale,
         title: value.title,
         content: value.content,

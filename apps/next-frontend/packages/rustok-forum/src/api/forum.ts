@@ -109,7 +109,7 @@ export interface ForumQuoteReference {
 export interface ForumQuoteContentPreview {
   targetKind: "topic" | "reply";
   targetId: string;
-  revisionId: number;
+  revisionId: string;
   locale: string;
   title: string | null;
   contentPlainText: string;
@@ -202,7 +202,7 @@ const STOREFRONT_REPLIES_QUERY = `
 `;
 
 const STOREFRONT_QUOTE_CONTENT_QUERY = `
-  query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) {
+  query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
     forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
       targetKind targetId revisionId locale title contentPlainText content contentHtml
     }
@@ -444,7 +444,7 @@ export async function fetchStorefrontQuoteContent(options: {
   token?: string;
   targetKind: "TOPIC" | "REPLY";
   targetId: string;
-  revisionId: number;
+  revisionId: string;
   locale: string;
 }): Promise<ForumQuoteContentPreview | null> {
   const result = await storefrontGraphql<{
@@ -474,8 +474,8 @@ export async function fetchSavedForumQuote(
     (reference.targetKind !== "topic" && reference.targetKind !== "reply") ||
     !reference.locale || !/^[1-9]\d*$/.test(reference.revisionId)
   ) return null;
-  const revisionId = Number(reference.revisionId);
-  if (!Number.isSafeInteger(revisionId)) return null;
+  const revisionId = reference.revisionId;
+  if (revisionId.length > 19 || (revisionId.length === 19 && revisionId > '9223372036854775807')) return null;
   const snapshot = await fetchStorefrontQuoteContent({
     ...context,
     targetKind: reference.targetKind === "topic" ? "TOPIC" : "REPLY",

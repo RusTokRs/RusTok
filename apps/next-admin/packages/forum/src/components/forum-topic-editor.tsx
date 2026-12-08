@@ -24,6 +24,7 @@ import {
   createForumTopic,
   deleteForumTopic,
   getForumTopic,
+  fetchForumHistoricalQuote,
   lockForumTopic,
   pinForumTopic,
   reopenForumTopic,
@@ -31,6 +32,8 @@ import {
   updateForumTopic,
   type ForumCategoryOption,
   type ForumTopicDetail,
+  type ForumSavedQuoteReference,
+  type ForumHistoricalQuote,
   type GqlOpts
 } from '../api/forum';
 import {
@@ -39,7 +42,8 @@ import {
   topicEditorSeed,
   topicEditorTags,
   topicEditorTagsPatch,
-  toggleTopicQuoteRemoval
+  toggleTopicQuoteRemoval,
+  verifiedHistoricalQuote
 } from '../core/topic-editor';
 
 const formSchema = z.object({
@@ -51,6 +55,62 @@ const formSchema = z.object({
 });
 
 type FormValues = z.infer<typeof formSchema>;
+
+type HistoricalPreviewState = { kind: 'loading' | 'unavailable' } |
+  { kind: 'ready'; snapshot: ForumHistoricalQuote } | null;
+
+function HistoricalQuotePreview({ reference, gqlOpts }: {
+  reference: ForumSavedQuoteReference;
+  gqlOpts: GqlOpts;
+}) {
+  const [state, setState] = useState<HistoricalPreviewState>(null);
+  const generation = useRef(0);
+  useEffect(() => {
+    const clear = () => { generation.current += 1; setState(null); };
+    window.addEventListener('blur', clear);
+    document.addEventListener('visibilitychange', clear);
+    return () => {
+      generation.current += 1;
+      window.removeEventListener('blur', clear);
+      document.removeEventListener('visibilitychange', clear);
+    };
+  }, []);
+
+  async function toggle() {
+    const request = ++generation.current;
+    if (state !== null) {
+      setState(null);
+      return;
+    }
+    setState({ kind: 'loading' });
+    try {
+      const result = await fetchForumHistoricalQuote(reference, gqlOpts);
+      const snapshot = verifiedHistoricalQuote(reference, result);
+      if (request === generation.current) {
+        setState(snapshot ? { kind: 'ready', snapshot } : { kind: 'unavailable' });
+      }
+    } catch {
+      if (request === generation.current) setState({ kind: 'unavailable' });
+    }
+  }
+
+  return (
+    <div className='space-y-2'>
+      <Button type='button' variant='outline' size='sm' aria-expanded={state !== null}
+        onClick={() => void toggle()}>
+        {state === null ? 'Open historical quote' : 'Close historical quote'}
+      </Button>
+      {state?.kind === 'loading' && <p role='status' className='text-xs text-muted-foreground'>Loading historical quote…</p>}
+      {state?.kind === 'unavailable' && <p role='status' className='text-xs text-muted-foreground'>Historical quote unavailable.</p>}
+      {state?.kind === 'ready' && (
+        <div className='rounded-md border p-3 text-sm' lang={state.snapshot.locale} dir='auto'>
+          {state.snapshot.title !== null && <p className='font-semibold'>{state.snapshot.title}</p>}
+          <p className='whitespace-pre-wrap break-words'>{state.snapshot.contentPlainText}</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ForumTopicEditor({
   initialData,
@@ -524,7 +584,8 @@ export function ForumTopicEditor({
               <legend className='px-1 text-sm font-medium'>Saved quotes</legend>
               <p className='text-muted-foreground text-xs'>Select references to remove when you save. Historical revisions are not deleted.</p>
               {seed.savedQuotes.map((quote) => (
-                <label key={quote.revisionId} className='flex items-start gap-2 text-sm'>
+                <div key={quote.revisionId} className='space-y-2'>
+                <label className='flex items-start gap-2 text-sm'>
                   <input type='checkbox' className='mt-1' checked={removedQuoteIds.includes(quote.revisionId)}
                     onChange={() => {
                       if (!operationRef.current) setRemovedQuoteIds((ids) => toggleTopicQuoteRemoval(seed, ids, quote.revisionId));
@@ -533,6 +594,11 @@ export function ForumTopicEditor({
                     {quote.targetKind} · {quote.locale} · #{quote.revisionId}
                   </span>
                 </label>
+                {!editorBusy && !removedQuoteIds.includes(quote.revisionId) && (
+                  <HistoricalQuotePreview key={JSON.stringify([gqlOpts.tenantId, gqlOpts.tenantSlug, gqlOpts.expectedSessionId, initialData?.id, contentLocale, seed.expectedSourceRevisionId, quote.targetKind, quote.targetId, quote.revisionId, quote.locale])}
+                    reference={quote} gqlOpts={gqlOpts} />
+                )}
+                </div>
               ))}
             </fieldset>
           )}

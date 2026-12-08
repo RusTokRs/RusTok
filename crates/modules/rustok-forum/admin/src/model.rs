@@ -282,6 +282,16 @@ pub struct SavedQuoteReference {
     pub locale: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct HistoricalQuote {
+    pub target_kind: String,
+    pub target_id: String,
+    pub revision_id: String,
+    pub locale: String,
+    pub title: Option<String>,
+    pub content_plain_text: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TopicDetail {
     pub id: String,

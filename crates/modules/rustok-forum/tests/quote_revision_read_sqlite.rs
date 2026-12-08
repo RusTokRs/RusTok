@@ -18,6 +18,13 @@ fn quote_revision_fields_are_distinct_from_content_version_fields() {
         assert!(fields.contains("quoteRevisionId: String"), "{kind} must expose an exact decimal revision");
         assert!(fields.contains("savedQuotes: [GqlForumSavedQuoteReference!]!"), "{kind} must expose saved references");
     }
+    for field in ["forumQuoteContent(", "forumQuoteContentOwner("] {
+        let args = sdl.split(field).nth(1).unwrap().split(')').next().unwrap();
+        assert!(args.contains("revisionId: String!"), "{field} must accept a decimal string");
+    }
+    let fields = sdl.split("type GqlForumQuoteContent {").nth(1).unwrap().split('}').next().unwrap();
+    assert!(fields.contains("revisionId: String!"));
+    assert!(fields.contains("snapshotId: String!"));
     for field in [
         "forumStorefrontTopicQuoteRevision(",
         "forumStorefrontReplyQuoteRevision(",

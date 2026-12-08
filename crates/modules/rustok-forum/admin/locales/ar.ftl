@@ -235,3 +235,7 @@ forum-categories-dropRoot = أفلت هنا للنقل إلى نهاية الف�
 forum-error-moveCategory = تعذّر نقل الفئة
 forum-quotes-saved = الاقتباسات المحفوظة
 forum-quotes-removeHint = حدد المراجع لإزالتها عند الحفظ. لا تُحذف المراجعات التاريخية.
+forum-quotes-openHistory = فتح الاقتباس التاريخي
+forum-quotes-closeHistory = إغلاق الاقتباس التاريخي
+forum-quotes-loadingHistory = جارٍ تحميل الاقتباس التاريخي…
+forum-quotes-unavailableHistory = الاقتباس التاريخي غير متاح.

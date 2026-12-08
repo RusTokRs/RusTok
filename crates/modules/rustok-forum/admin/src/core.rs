@@ -5,8 +5,8 @@ use rustok_ui_core::{
 };
 
 use crate::model::{
-    CategoryDetail, CategoryDraft, CategoryListItem, ReplyDraft, ReplyListItem, TopicDetail,
-    SavedQuoteReference, TopicDraft, TopicListItem,
+    CategoryDetail, CategoryDraft, CategoryListItem, HistoricalQuote, ReplyDraft, ReplyListItem,
+    SavedQuoteReference, TopicDetail, TopicDraft, TopicListItem,
 };
 
 const DEFAULT_CATEGORY_ACCENT_STYLE: &str =
@@ -932,6 +932,29 @@ impl TopicFormSnapshot {
         }
         Ok(draft)
     }
+}
+
+/// A historical read uses only the saved target identity, not the editor locale.
+pub fn historical_quote_target_kind(reference: &SavedQuoteReference) -> Option<&'static str> {
+    if reference.locale.is_empty()
+        || !reference.revision_id.parse::<i64>().is_ok_and(|id| id > 0 && id.to_string() == reference.revision_id)
+    {
+        return None;
+    }
+    match reference.target_kind.as_str() {
+        "topic" => Some("TOPIC"),
+        "reply" => Some("REPLY"),
+        _ => None,
+    }
+}
+
+pub fn historical_quote_matches(reference: &SavedQuoteReference, quote: &HistoricalQuote) -> bool {
+    historical_quote_target_kind(reference).is_some()
+        && quote.target_kind == reference.target_kind
+        && quote.target_id == reference.target_id
+        && quote.revision_id == reference.revision_id
+        && quote.locale == reference.locale
+        && quote.title.is_some() == (reference.target_kind == "topic")
 }
 
 /// Only loaded immutable reference identities may be selected for removal.
@@ -1977,5 +2000,33 @@ mod tests {
             ),
             "показано: 1"
         );
+    }
+}
+
+#[cfg(test)]
+mod historical_quote_tests {
+    use super::*;
+
+    #[test]
+    fn exact_preview_preserves_large_identity_and_rejects_mismatches() {
+        let reference = SavedQuoteReference {
+            target_kind: "reply".into(), target_id: "target".into(),
+            revision_id: i64::MAX.to_string(), locale: "ru".into(),
+        };
+        let mut quote = HistoricalQuote {
+            target_kind: reference.target_kind.clone(), target_id: reference.target_id.clone(),
+            revision_id: reference.revision_id.clone(), locale: reference.locale.clone(),
+            title: None, content_plain_text: "Historical body".into(),
+        };
+        assert_eq!(historical_quote_target_kind(&reference), Some("REPLY"));
+        assert!(historical_quote_matches(&reference, &quote));
+        quote.locale = "en".into();
+        assert!(!historical_quote_matches(&reference, &quote));
+        quote.locale = reference.locale.clone();
+        quote.revision_id = "7".into();
+        assert!(!historical_quote_matches(&reference, &quote));
+        quote.revision_id = reference.revision_id.clone();
+        quote.target_id = "other".into();
+        assert!(!historical_quote_matches(&reference, &quote));
     }
 }

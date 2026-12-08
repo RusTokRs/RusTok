@@ -428,3 +428,14 @@ test('candidate locale alone is not dirty but any localized draft blocks switchi
   assert.equal(topicEditor.topicContentLocale(''), undefined);
   assert.equal(topicEditor.topicContentLocale('a'.repeat(65)), undefined);
 });
+
+test('historical preview rejects another target, locale or revision without a numeric conversion', () => {
+  const reference = { targetKind: 'reply', targetId: 'target', revisionId: '9223372036854775807', locale: 'ru' };
+  const exact = { ...reference, title: null, contentPlainText: 'Historical body' };
+  assert.equal(topicEditor.verifiedHistoricalQuote(reference, exact), exact);
+  for (const patch of [{ targetId: 'other' }, { targetKind: 'topic' }, { locale: 'en' },
+    { revisionId: '9223372036854775806' }, { title: 'Unexpected title' }, { contentPlainText: null }]) {
+    assert.equal(topicEditor.verifiedHistoricalQuote(reference, { ...exact, ...patch }), null);
+  }
+  assert.equal(topicEditor.verifiedHistoricalQuote(reference, null), null);
+});

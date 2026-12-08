@@ -13,8 +13,8 @@ mod topic_split_graphql_adapter;
 use rustok_ui_transport::{UiTransportPath, execute_selected_transport};
 
 use crate::model::{
-    CategoryDetail, CategoryDraft, CategoryListItem, ReplyDraft, ReplyListItem, TopicDetail,
-    TopicDraft, TopicListItem,
+    CategoryDetail, CategoryDraft, CategoryListItem, HistoricalQuote, ReplyDraft, ReplyListItem,
+    SavedQuoteReference, TopicDetail, TopicDraft, TopicListItem,
 };
 use crate::topic_fork_model::{
     ForumTopicForkCandidate, ForumTopicForkCommand, ForumTopicForkReceipt, ForumTopicForkReplyPage,
@@ -172,6 +172,14 @@ pub async fn fetch_topics(
     category_id: Option<String>,
 ) -> Result<Vec<TopicListItem>, ApiError> {
     graphql_adapter::fetch_topics(token, tenant_slug, locale, category_id).await
+}
+
+pub async fn fetch_historical_quote(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    reference: SavedQuoteReference,
+) -> Result<Option<HistoricalQuote>, ApiError> {
+    graphql_adapter::fetch_historical_quote(token, tenant_slug, reference).await
 }
 
 pub async fn fetch_topic(

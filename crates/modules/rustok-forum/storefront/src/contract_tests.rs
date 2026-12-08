@@ -20,8 +20,8 @@ fn historical_quote_content_contract_is_public_and_exact() {
     let quote = crate::StorefrontForumQuoteContent {
         target_kind: "reply".into(),
         target_id: "00000000-0000-0000-0000-000000000001".into(),
-        revision_id: 7,
-        snapshot_id: 11,
+        revision_id: i64::MAX.to_string(),
+        snapshot_id: "11".into(),
         locale: "en".into(),
         title: None,
         content: "{}".into(),
@@ -29,8 +29,8 @@ fn historical_quote_content_contract_is_public_and_exact() {
         content_plain_text: "quoted".into(),
     };
     let encoded = serde_json::to_value(quote).unwrap();
-    assert_eq!(encoded["revisionId"], serde_json::json!(7));
-    assert_eq!(encoded["snapshotId"], serde_json::json!(11));
+    assert_eq!(encoded["revisionId"], serde_json::json!("9223372036854775807"));
+    assert_eq!(encoded["snapshotId"], serde_json::json!("11"));
     assert_eq!(encoded["locale"], serde_json::json!("en"));
 }
 

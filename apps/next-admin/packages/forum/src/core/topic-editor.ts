@@ -1,6 +1,6 @@
 import { canonicalizeLocale } from '@rustok/next-fluent/utils';
 import { emptyRichTextDocument, type RichTextDocument } from '@rustok/richtext';
-import type { ForumSavedQuoteReference, ForumTopicDetail } from '../api/forum';
+import type { ForumHistoricalQuote, ForumSavedQuoteReference, ForumTopicDetail } from '../api/forum';
 
 export interface TopicEditorFields {
   locale: string;
@@ -106,4 +106,20 @@ export function toggleTopicQuoteRemoval(
   return removedIds.includes(revisionId)
     ? removedIds.filter((id) => id !== revisionId)
     : [...removedIds, revisionId];
+}
+
+/** Never display a different target, revision, or locale as a saved quote. */
+export function verifiedHistoricalQuote(
+  reference: ForumSavedQuoteReference,
+  snapshot: ForumHistoricalQuote | null
+): ForumHistoricalQuote | null {
+  if (!snapshot || !validSourceRevision(reference.revisionId) ||
+      (reference.targetKind !== 'topic' && reference.targetKind !== 'reply') ||
+      snapshot.targetKind !== reference.targetKind ||
+      snapshot.targetId !== reference.targetId ||
+      snapshot.revisionId !== reference.revisionId ||
+      snapshot.locale !== reference.locale ||
+      typeof snapshot.contentPlainText !== 'string' ||
+      (reference.targetKind === 'topic' ? typeof snapshot.title !== 'string' : snapshot.title !== null)) return null;
+  return snapshot;
 }

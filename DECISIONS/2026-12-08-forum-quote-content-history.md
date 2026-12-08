@@ -248,3 +248,7 @@ A removal-only topic edit may send `remove_quote_revision_ids` (`removeQuoteRevi
   import paths that do not materialize mention relations.
 - The public resolver must remain coupled to current target and parent audience
   authorization, even after a version has publication proof.
+
+### Exact historical read transport and editor preview
+
+Both `forumQuoteContent` and `forumQuoteContentOwner` take the exact `revisionId` as a positive canonical decimal `String` and return `revisionId` and `snapshotId` as decimal strings. The database and owner service retain positive i64 identifiers. The admin topic editors request the saved target identity and target locale, never the active editor locale or a latest revision; the owner resolver retains current target/parent Read and audience checks. A preview is an ephemeral, separately fetched title/plain-text projection, not draft content, and opening it again requires a fresh authorized read. Live revocation while a preview remains open is not yet implemented. REST and new-reference write identifiers are separate pending cutover surfaces.

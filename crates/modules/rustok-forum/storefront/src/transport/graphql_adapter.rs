@@ -802,8 +802,8 @@ pub async fn resolve_storefront_topic_route_graphql(
     Ok(response.forum_storefront_topic_route_decision)
 }
 
-const STOREFRONT_FORUM_QUOTE_CONTENT_QUERY: &str = "query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) { forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
-const STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY: &str = "query StorefrontForumQuoteContentOwner($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) { forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
+const STOREFRONT_FORUM_QUOTE_CONTENT_QUERY: &str = "query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
+const STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY: &str = "query StorefrontForumQuoteContentOwner($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { targetKind targetId revisionId snapshotId locale title content contentHtml contentPlainText } }";
 
 #[derive(Debug, Serialize)]
 struct QuoteContentVariables {
@@ -814,7 +814,7 @@ struct QuoteContentVariables {
     #[serde(rename = "targetId")]
     target_id: String,
     #[serde(rename = "revisionId")]
-    revision_id: i64,
+    revision_id: String,
     locale: String,
 }
 
@@ -842,7 +842,7 @@ pub async fn fetch_storefront_quote_content_graphql(
             tenant_id: None,
             target_kind,
             target_id,
-            revision_id,
+            revision_id: revision_id.to_string(),
             locale,
         },
     )
@@ -862,7 +862,7 @@ pub async fn fetch_storefront_quote_content_owner_graphql(
             tenant_id: None,
             target_kind,
             target_id,
-            revision_id,
+            revision_id: revision_id.to_string(),
             locale,
         },
     )
@@ -1225,7 +1225,7 @@ mod quote_content_tests {
             STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY,
         ] {
             assert!(query.contains("$targetKind: GqlForumQuoteTargetKind!"));
-            assert!(query.contains("$revisionId: Int!"));
+            assert!(query.contains("$revisionId: String!"));
             assert!(query.contains("targetKind: $targetKind"));
             assert!(query.contains("targetId: $targetId"));
             assert!(query.contains("revisionId: $revisionId"));

@@ -235,3 +235,7 @@ forum-categories-dropRoot = Перетащите сюда, чтобы перем
 forum-error-moveCategory = Не удалось переместить категорию
 forum-quotes-saved = Сохранённые цитаты
 forum-quotes-removeHint = Отметьте ссылки для удаления при сохранении. Исторические редакции не удаляются.
+forum-quotes-openHistory = Открыть историческую цитату
+forum-quotes-closeHistory = Закрыть историческую цитату
+forum-quotes-loadingHistory = Загрузка исторической цитаты…
+forum-quotes-unavailableHistory = Историческая цитата недоступна.

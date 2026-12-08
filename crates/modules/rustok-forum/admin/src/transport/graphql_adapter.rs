@@ -7,8 +7,8 @@ use crate::locale_switch::{
     category_detail_for_editor, topic_detail_for_editor, topic_tags_for_update,
 };
 use crate::model::{
-    CategoryDetail, CategoryDraft, ReplyDraft, ReplyListItem, TopicDetail, TopicDraft,
-    TopicListItem,
+    CategoryDetail, CategoryDraft, HistoricalQuote, ReplyDraft, ReplyListItem, SavedQuoteReference,
+    TopicDetail, TopicDraft, TopicListItem,
 };
 
 pub type ApiError = String;
@@ -558,6 +558,36 @@ pub async fn fetch_topics(
     )
     .await?;
     Ok(response.forum_topics.items)
+}
+
+const HISTORICAL_QUOTE_QUERY: &str = "query ForumAdminHistoricalQuote($targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) { forumQuoteContentOwner(targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) { target_kind: targetKind target_id: targetId revision_id: revisionId locale title content_plain_text: contentPlainText } }";
+
+#[derive(Deserialize)]
+struct HistoricalQuoteResponse {
+    #[serde(rename = "forumQuoteContentOwner")]
+    quote: Option<HistoricalQuote>,
+}
+
+pub async fn fetch_historical_quote(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    reference: SavedQuoteReference,
+) -> Result<Option<HistoricalQuote>, ApiError> {
+    let Some(target_kind) = crate::core::historical_quote_target_kind(&reference) else {
+        return Ok(None);
+    };
+    let response: HistoricalQuoteResponse = request(
+        HISTORICAL_QUOTE_QUERY,
+        serde_json::json!({
+            "targetKind": target_kind,
+            "targetId": reference.target_id,
+            "revisionId": reference.revision_id,
+            "locale": reference.locale,
+        }),
+        token,
+        tenant_slug,
+    ).await?;
+    Ok(response.quote.filter(|quote| crate::core::historical_quote_matches(&reference, quote)))
 }
 
 pub async fn fetch_topic(

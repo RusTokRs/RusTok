@@ -21,8 +21,8 @@ const MODULE_SLUG: &str = "forum";
 pub struct GqlForumQuoteContent {
     pub target_kind: String,
     pub target_id: Uuid,
-    pub revision_id: i64,
-    pub snapshot_id: i64,
+    pub revision_id: String,
+    pub snapshot_id: String,
     pub locale: String,
     pub title: Option<String>,
     pub content: String,
@@ -35,8 +35,8 @@ impl From<ForumQuoteContentResponse> for GqlForumQuoteContent {
         Self {
             target_kind: value.target_kind,
             target_id: value.target_id,
-            revision_id: value.revision_id,
-            snapshot_id: value.snapshot_id,
+            revision_id: value.revision_id.to_string(),
+            snapshot_id: value.snapshot_id.to_string(),
             locale: value.locale,
             title: value.title,
             content: value.content,
@@ -59,13 +59,14 @@ impl ForumQuoteContentQuery {
         tenant_id: Option<Uuid>,
         target_kind: GqlForumQuoteTargetKind,
         target_id: Uuid,
-        revision_id: i64,
+        revision_id: String,
         locale: String,
     ) -> Result<Option<GqlForumQuoteContent>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
+        let revision_id = parse_quote_revision_id(&revision_id)?;
         let locale = normalize_locale_tag(&locale)
             .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
         let target = content_target(target_kind, target_id);
@@ -117,7 +118,7 @@ impl ForumQuoteContentQuery {
         tenant_id: Option<Uuid>,
         target_kind: GqlForumQuoteTargetKind,
         target_id: Uuid,
-        revision_id: i64,
+        revision_id: String,
         locale: String,
     ) -> Result<Option<GqlForumQuoteContent>> {
         require_module_enabled(ctx, MODULE_SLUG).await?;
@@ -145,6 +146,7 @@ impl ForumQuoteContentQuery {
                 auth
             }
         };
+        let revision_id = parse_quote_revision_id(&revision_id)?;
         let locale = normalize_locale_tag(&locale)
             .ok_or_else(|| crate::ForumError::Validation("Invalid quote content locale".into()))?;
         let request = ctx.data_opt::<RequestContext>();
@@ -176,5 +178,27 @@ fn content_target(kind: GqlForumQuoteTargetKind, target_id: Uuid) -> ForumConten
     match kind {
         GqlForumQuoteTargetKind::Topic => ForumContentTarget::topic(target_id),
         GqlForumQuoteTargetKind::Reply => ForumContentTarget::reply(target_id),
+    }
+}
+
+fn parse_quote_revision_id(value: &str) -> crate::error::ForumResult<i64> {
+    let invalid = || crate::ForumError::Validation("Invalid quote revision ID".into());
+    let revision = value.parse::<i64>().map_err(|_| invalid())?;
+    if revision <= 0 || revision.to_string() != value {
+        return Err(invalid());
+    }
+    Ok(revision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_quote_revision_id;
+
+    #[test]
+    fn exact_quote_read_accepts_full_positive_i64_decimal_range() {
+        assert_eq!(parse_quote_revision_id("9223372036854775807").unwrap(), i64::MAX);
+        for invalid in ["", "0", "-1", "+1", "01", " 1", "9223372036854775808"] {
+            assert!(parse_quote_revision_id(invalid).is_err(), "{invalid}");
+        }
     }
 }

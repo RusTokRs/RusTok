@@ -51,6 +51,36 @@ export interface ForumSavedQuoteReference {
   locale: string;
 }
 
+export interface ForumHistoricalQuote extends ForumSavedQuoteReference {
+  title: string | null;
+  contentPlainText: string;
+}
+
+export async function fetchForumHistoricalQuote(
+  reference: ForumSavedQuoteReference,
+  opts: GqlOpts
+): Promise<ForumHistoricalQuote | null> {
+  const targetKind = reference.targetKind === 'topic' ? 'TOPIC'
+    : reference.targetKind === 'reply' ? 'REPLY' : null;
+  const revisionId = reference.revisionId;
+  if (!targetKind || !reference.locale || !/^[1-9][0-9]{0,18}$/.test(revisionId) ||
+      (revisionId.length === 19 && revisionId > '9223372036854775807')) return null;
+  const query = `
+    query ForumAdminHistoricalQuote($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: String!, $locale: String!) {
+      forumQuoteContentOwner(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
+        targetKind targetId revisionId locale title contentPlainText
+      }
+    }
+  `;
+  const data = await graphqlRequest<
+    { tenantId?: string | null; targetKind: string; targetId: string; revisionId: string; locale: string },
+    { forumQuoteContentOwner: ForumHistoricalQuote | null }
+  >(query, { tenantId: opts.tenantId, targetKind, targetId: reference.targetId,
+    revisionId, locale: reference.locale }, undefined, opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
+  return data.forumQuoteContentOwner;
+}
+
 export interface ForumTopicDetail {
   id: string;
   quoteRevisionId: string | null;

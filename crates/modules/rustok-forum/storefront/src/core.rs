@@ -264,7 +264,7 @@ pub(crate) fn verified_saved_quote_view(
     let (_, revision) = saved_quote_request(reference)?;
     if snapshot.target_kind != reference.target_kind
         || snapshot.target_id != reference.target_id
-        || snapshot.revision_id != revision
+        || snapshot.revision_id != revision.to_string()
         || snapshot.locale != reference.locale
         || (reference.target_kind == "topic") != snapshot.title.is_some()
     {
@@ -288,7 +288,7 @@ pub(crate) fn verified_reply_quote_revision(
     let snapshot_locale = rustok_api::normalize_locale_tag(&snapshot.locale)?;
     if snapshot.target_kind == "reply"
         && snapshot.target_id == target_id
-        && snapshot.revision_id == revision_id
+        && snapshot.revision_id == revision_id.to_string()
         && snapshot_locale == locale
         && snapshot.title.is_none()
         && !rendered_text.trim().is_empty()
@@ -764,8 +764,8 @@ mod composer_tests {
         let mut snapshot = StorefrontForumQuoteContent {
             target_kind: "reply".into(),
             target_id: reference.target_id.clone(),
-            revision_id: 7,
-            snapshot_id: 11,
+            revision_id: "7".into(),
+            snapshot_id: "11".into(),
             locale: "de".into(),
             title: None,
             content: serde_json::to_string(&document).unwrap(),
@@ -773,9 +773,9 @@ mod composer_tests {
             content_plain_text: "historical".into(),
         };
         assert_eq!(verified_saved_quote_view(&reference, &snapshot).unwrap().document, document);
-        snapshot.revision_id = 8;
+        snapshot.revision_id = "8".into();
         assert!(verified_saved_quote_view(&reference, &snapshot).is_none());
-        snapshot.revision_id = 7;
+        snapshot.revision_id = "7".into();
         snapshot.locale = "en".into();
         assert!(verified_saved_quote_view(&reference, &snapshot).is_none());
         snapshot.locale = "de".into();
@@ -789,8 +789,8 @@ mod composer_tests {
         let mut snapshot = StorefrontForumQuoteContent {
             target_kind: "reply".into(),
             target_id: "quoted".into(),
-            revision_id: 7,
-            snapshot_id: 11,
+            revision_id: "7".into(),
+            snapshot_id: "11".into(),
             locale: "en".into(),
             title: None,
             content: serde_json::to_string(&rendered).unwrap(),
