@@ -660,7 +660,9 @@ async fn blog_projection_generation_upgrade(db: DatabaseConnection) {
 
     let predecessor = migrations()
         .into_iter()
-        .filter(|migration| migration.name() != Migration.name())
+        .filter(|migration| {
+            migration.name() != "m20261208_000001_add_blog_comment_projection_revision"
+        })
         .collect();
     support::schema::apply_blog_schema(&db, predecessor)
         .await
