@@ -21,7 +21,7 @@ use crate::entities::{
 use crate::error::{
     PAGE_CREATE_IDEMPOTENCY_CONFLICT, PAGE_CREATE_OPERATION_INTEGRITY, PagesError, PagesResult,
 };
-use crate::services::rbac::enforce_scope;
+use crate::services::rbac::{can_read_page_source, enforce_scope};
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
 
 use super::helpers::{
@@ -418,6 +418,15 @@ impl PageService {
         let new_page_id = Uuid::new_v4();
         let txn = self.begin_page_write_transaction().await?;
         let source = self.find_page_for_update(&txn, tenant_id, page_id).await?;
+        let source_bodies = page_body::Entity::find()
+            .filter(page_body::Column::TenantId.eq(tenant_id))
+            .filter(page_body::Column::PageId.eq(page_id))
+            .order_by_asc(page_body::Column::Locale)
+            .all(&txn)
+            .await?;
+        if !source_bodies.is_empty() && !can_read_page_source(&security, source.author_id) {
+            return Err(PagesError::forbidden("Permission denied"));
+        }
         let template = source.template.clone();
         let metadata = source.metadata.clone();
 
@@ -452,12 +461,6 @@ impl PageService {
             });
         }
 
-        let source_bodies = page_body::Entity::find()
-            .filter(page_body::Column::TenantId.eq(tenant_id))
-            .filter(page_body::Column::PageId.eq(page_id))
-            .order_by_asc(page_body::Column::Locale)
-            .all(&txn)
-            .await?;
         let source_channel_slugs = page_channel_visibility::Entity::find()
             .filter(page_channel_visibility::Column::TenantId.eq(tenant_id))
             .filter(page_channel_visibility::Column::PageId.eq(page_id))
@@ -538,9 +541,17 @@ impl PageService {
             )
             .await?;
 
+        let response = self
+            .get_page_response_for_authorized_mutation_in_tx(
+                &txn,
+                tenant_id,
+                &security,
+                new_page_id,
+                &response_locale,
+            )
+            .await?;
         txn.commit().await?;
-        self.get_with_locale_fallback(tenant_id, security, new_page_id, &response_locale, None)
-            .await
+        Ok(response)
     }
 
     async fn allocate_duplicate_slug_in_tx(
@@ -551,16 +562,18 @@ impl PageService {
         source_slug: &str,
     ) -> PagesResult<String> {
         let base = normalize_slug(source_slug)?;
-        let mut candidate = format!("{base}-copy");
-        for attempt in 2..=MAX_DUPLICATE_SLUG_ATTEMPTS {
+        for attempt in 1..=MAX_DUPLICATE_SLUG_ATTEMPTS {
+            let candidate = if attempt == 1 {
+                format!("{base}-copy")
+            } else {
+                format!("{base}-copy-{attempt}")
+            };
             match self
                 .ensure_slug_unique_in_tx(txn, tenant_id, locale, &candidate, None)
                 .await
             {
                 Ok(()) => return Ok(candidate),
-                Err(PagesError::DuplicateSlug { .. }) => {
-                    candidate = format!("{base}-copy-{attempt}");
-                }
+                Err(PagesError::DuplicateSlug { .. }) => continue,
                 Err(error) => return Err(error),
             }
         }

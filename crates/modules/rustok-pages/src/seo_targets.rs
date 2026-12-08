@@ -100,22 +100,21 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         };
         let service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
         let page = service
-            .get_by_slug_with_locale_fallback(
+            .get_public_by_slug_with_locale_fallback(
                 request.tenant_id,
-                SecurityContext::system(),
+                SecurityContext::public_read(),
                 request.locale,
                 slug.as_str(),
                 Some(request.default_locale),
+                request.channel_slug,
             )
             .await
             .map_err(SeoTargetError::provider)?;
 
-        Ok(page
-            .filter(|page| channel_visible(page.channel_slugs.as_slice(), request.channel_slug))
-            .map(|page| SeoRouteMatchRecord {
-                target_kind: self.slug(),
-                target_id: page.id,
-            }))
+        Ok(page.map(|page| SeoRouteMatchRecord {
+            target_kind: self.slug(),
+            target_id: page.id,
+        }))
     }
 
     async fn list_bulk_summaries_page(

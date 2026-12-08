@@ -55,7 +55,8 @@ impl ForumContentQuery {
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = pagination.requested_limit();
-        let (offset, limit) = pagination.normalize()?;
+        let (offset, limit) =
+            super::error_extension::normalize_page_backed_pagination(&pagination)?;
         let page_number = (offset / limit + 1) as u64;
         let per_page = limit as u64;
         let audience_context = category_read_audience_port_context(
@@ -468,7 +469,8 @@ impl ForumContentQuery {
         let tenant_id = super::resolve_tenant_scope(tenant, tenant_id)?;
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
         let requested_limit = pagination.requested_limit();
-        let (offset, limit) = pagination.normalize()?;
+        let (offset, limit) =
+            super::error_extension::normalize_page_backed_pagination(&pagination)?;
         let page_number = (offset / limit + 1) as u64;
         let per_page = limit as u64;
         let service = forum_runtime(ctx).category_audience_read_service(db.clone());

@@ -57,6 +57,32 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
         .await?;
     set_pages_enabled(&channel_service, channel.id, true).await?;
 
+    let service = PageService::new(db.clone(), event_bus.clone());
+    let restricted = service
+        .create(
+            tenant_id,
+            SecurityContext::system(),
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "fr".to_string(),
+                    ..translation("Entreprise", "company")
+                }],
+                template: None,
+                body: None,
+                channel_slugs: Some(vec!["mobile".to_string()]),
+                publish: false,
+            },
+        )
+        .await?;
+    let restricted = service
+        .publish_non_builder_if_current(
+            tenant_id,
+            SecurityContext::system(),
+            restricted.id,
+            Some(restricted.version),
+        )
+        .await?;
+
     let host = HostRuntimeContext::new(db.clone()).with_shared_value(event_bus);
     let app = native_server_fn_router(host);
     let tenant = tenant_context(tenant_id);
@@ -88,6 +114,12 @@ async fn registered_host_route_decision_respects_admission_aliases_and_terminal_
     assert_eq!(canonical.status, StatusCode::OK);
     assert!(canonical.body.contains("canonical"));
     assert!(canonical.body.contains(&page_id.to_string()));
+
+    let fallback = call_route(&app, &tenant, &channel_context, "company", "fr").await?;
+    assert_eq!(fallback.status, StatusCode::OK);
+    assert!(fallback.body.contains("canonical"));
+    assert!(fallback.body.contains(&page_id.to_string()));
+    assert!(!fallback.body.contains(&restricted.id.to_string()));
 
     let missing = call_route(&app, &tenant, &channel_context, "missing", "en").await?;
     assert_eq!(missing.status, StatusCode::OK);

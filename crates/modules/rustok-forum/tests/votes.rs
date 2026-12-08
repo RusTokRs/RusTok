@@ -632,6 +632,24 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
     assert_eq!(reply_summary.score, 0);
     assert_eq!(reply_summary.current_user_vote, None);
 
+    // The canonical cursor read model must use the same tenant engagement
+    // settings as ordinary reply reads, even with existing internal votes.
+    let read_model = rustok_forum::ForumReadModelService::new(db.clone())
+        .with_settings_providers(test_settings_providers(db.clone()));
+    let page = read_model
+        .list_replies(
+            tenant_id,
+            SecurityContext::system(),
+            topic.id,
+            rustok_forum::ReplyCursorQuery::default(),
+        )
+        .await
+        .expect("reply read model should load");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, reply.id);
+    assert_eq!(page.items[0].vote_score, 0);
+    assert_eq!(page.items[0].current_user_vote, None);
+
     let mut forum_mod: rustok_tenant::entities::tenant_module::ActiveModel =
         rustok_tenant::entities::tenant_module::Entity::find()
             .filter(rustok_tenant::entities::tenant_module::Column::TenantId.eq(tenant_id))
@@ -667,6 +685,25 @@ async fn internal_votes_switch_by_forum_setting_independently_of_reactions_modul
         )
         .await
         .expect("reply internal voting should resume when Forum selects voting");
+}
+
+#[tokio::test]
+async fn vote_summary_preserves_missing_settings_capability_error() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let providers = rustok_forum::ForumSettingsProviders::from_optional_readers(
+        None,
+        Some(SharedStaticModuleSettingsTransactionReader(Arc::new(
+            TestForumSettingsReader { db: db.clone() },
+        ))),
+    );
+    let service = VoteService::new(db).with_settings_providers(providers);
+    let tenant = Uuid::new_v4();
+    let target = Uuid::new_v4();
+    let topic_error = service.topic_vote_summary(tenant, target, None).await.unwrap_err();
+    let reply_error = service.reply_vote_summary(tenant, target, None).await.unwrap_err();
+    for error in [topic_error, reply_error] {
+        assert_eq!(error.stable_code(), "FORUM_STATIC_SETTINGS_UNAVAILABLE");
+    }
 }
 
 #[tokio::test]

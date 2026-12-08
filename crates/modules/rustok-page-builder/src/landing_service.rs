@@ -105,7 +105,11 @@ where
         context: &PortContext,
         input: PreviewPageBuilderInput,
     ) -> PageBuilderServiceResult<PreviewPageBuilderResult> {
-        self.validate_preview(&input.project_data)?;
+        if let Err(error) = self.validate_preview(&input.project_data) {
+            fly::drop_value_iteratively(input.project_data);
+            fly::drop_value_iteratively(input.runtime.context);
+            return Err(error);
+        }
         self.inner.preview(context, input).await
     }
 
@@ -130,7 +134,10 @@ where
         context: &PortContext,
         input: PublishPageBuilderInput,
     ) -> PageBuilderServiceResult<PublishPageBuilderResult> {
-        self.validate_publish(&input.project_data)?;
+        if let Err(error) = self.validate_publish(&input.project_data) {
+            fly::drop_value_iteratively(input.project_data);
+            return Err(error);
+        }
         self.inner.publish(context, input).await
     }
 }

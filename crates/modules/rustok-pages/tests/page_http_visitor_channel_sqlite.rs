@@ -32,8 +32,8 @@ async fn page_http_read_applies_the_channel_list_to_tokens_without_authoring_aut
 -> TestResult<()> {
     let db = setup_db().await?;
     let tenant_id = Uuid::new_v4();
-    let restricted = insert_published_page(&db, tenant_id, "restricted", &["web"]).await?;
-    let open = insert_published_page(&db, tenant_id, "open", &[]).await?;
+    let restricted = insert_published_page(&db, tenant_id, "en", "restricted", &["web"]).await?;
+    let open = insert_published_page(&db, tenant_id, "en", "open", &[]).await?;
     let host =
         HostRuntimeContext::new(db.clone()).with_shared_value(mock_transactional_event_bus());
     let app = controllers::axum_router(&host)?;
@@ -42,13 +42,13 @@ async fn page_http_read_applies_the_channel_list_to_tokens_without_authoring_aut
     let visitor = vec![Permission::PAGES_READ, Permission::PAGES_LIST];
     let hidden = app
         .clone()
-        .oneshot(page_request(tenant_id, "restricted", visitor.clone()))
+        .oneshot(page_request(tenant_id, "en", "restricted", visitor.clone()))
         .await?;
     assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
 
     let visible = app
         .clone()
-        .oneshot(page_request(tenant_id, "open", visitor))
+        .oneshot(page_request(tenant_id, "en", "open", visitor))
         .await?;
     assert_eq!(visible.status(), StatusCode::OK);
     assert_eq!(response_json(visible).await?["id"], json!(open.to_string()));
@@ -56,11 +56,53 @@ async fn page_http_read_applies_the_channel_list_to_tokens_without_authoring_aut
     // A page author resolves the page whatever the request channel is.
     let author = vec![Permission::PAGES_READ, Permission::PAGES_UPDATE];
     let authored = app
-        .oneshot(page_request(tenant_id, "restricted", author))
+        .oneshot(page_request(tenant_id, "en", "restricted", author))
         .await?;
     assert_eq!(authored.status(), StatusCode::OK);
     assert_eq!(
         response_json(authored).await?["id"],
+        json!(restricted.to_string())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn page_http_visitor_falls_back_when_the_exact_locale_is_channel_restricted() -> TestResult<()>
+{
+    let db = setup_db().await?;
+    let tenant_id = Uuid::new_v4();
+    let restricted = insert_published_page(&db, tenant_id, "fr", "home", &["mobile"]).await?;
+    let fallback = insert_published_page(&db, tenant_id, "en", "home", &[]).await?;
+    let host =
+        HostRuntimeContext::new(db.clone()).with_shared_value(mock_transactional_event_bus());
+    let app = controllers::axum_router(&host)?;
+
+    let visitor = app
+        .clone()
+        .oneshot(page_request(
+            tenant_id,
+            "fr",
+            "home",
+            vec![Permission::PAGES_READ],
+        ))
+        .await?;
+    assert_eq!(visitor.status(), StatusCode::OK);
+    assert_eq!(
+        response_json(visitor).await?["id"],
+        json!(fallback.to_string())
+    );
+
+    let author = app
+        .oneshot(page_request(
+            tenant_id,
+            "fr",
+            "home",
+            vec![Permission::PAGES_READ, Permission::PAGES_UPDATE],
+        ))
+        .await?;
+    assert_eq!(author.status(), StatusCode::OK);
+    assert_eq!(
+        response_json(author).await?["id"],
         json!(restricted.to_string())
     );
     Ok(())
@@ -71,9 +113,14 @@ async fn response_json(response: axum::response::Response) -> TestResult<Value> 
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn page_request(tenant_id: Uuid, slug: &str, permissions: Vec<Permission>) -> Request<Body> {
+fn page_request(
+    tenant_id: Uuid,
+    locale: &str,
+    slug: &str,
+    permissions: Vec<Permission>,
+) -> Request<Body> {
     let mut request = Request::builder()
-        .uri(format!("/api/pages?slug={slug}&locale=en"))
+        .uri(format!("/api/pages?slug={slug}&locale={locale}"))
         .header("X-Tenant-ID", tenant_id.to_string())
         .body(Body::empty())
         .expect("page HTTP request must be valid");
@@ -81,8 +128,8 @@ fn page_request(tenant_id: Uuid, slug: &str, permissions: Vec<Permission>) -> Re
         .extensions_mut()
         .insert(TenantContextExtension(tenant_context(tenant_id)));
     request.extensions_mut().insert(ResolvedRequestLocale {
-        requested_locale: Some("en".to_string()),
-        effective_locale: "en".to_string(),
+        requested_locale: Some(locale.to_string()),
+        effective_locale: locale.to_string(),
     });
     request
         .extensions_mut()
@@ -113,6 +160,7 @@ fn tenant_context(tenant_id: Uuid) -> TenantContext {
 async fn insert_published_page(
     db: &DatabaseConnection,
     tenant_id: Uuid,
+    locale: &str,
     slug: &str,
     channel_slugs: &[&str],
 ) -> TestResult<Uuid> {
@@ -137,7 +185,7 @@ async fn insert_published_page(
         id: Set(Uuid::new_v4()),
         page_id: Set(page_id),
         tenant_id: Set(tenant_id),
-        locale: Set("en".to_string()),
+        locale: Set(locale.to_string()),
         title: Set(format!("Page {slug}")),
         slug: Set(slug.to_string()),
         meta_title: Set(None),

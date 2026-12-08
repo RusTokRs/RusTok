@@ -15,7 +15,8 @@
 
 ### Components
 
-- `PageBuilderContent({ html, css, className, nonce }: PageBuilderContentProps)`:
+- `PageBuilderContent({ html, css, contentLocale, className, nonce }: PageBuilderContentProps)`:
+  - Sets `lang` on the landing body only when `contentLocale` is provided. The published page route passes `landing.locale`, not the shell or metadata locale, so assistive technology uses the actual language after fallback.
   - Renders the scoped landing page HTML markup and injects scoped CSS through its sole runtime `<style data-fly-landing-styles="true">` element. The Next host passes the validated request nonce; the element is registered as the one bounded exception in `docs/security/csp-next-style-exceptions.json`.
   - The wrapper uses CSS containment/isolation through the registered stylesheet, not a JSX `style` attribute. The component must not accept or mint author-controlled nonce values.
   - Mounts the client `<FlyActionBridge />` island for handling interactive triggers.

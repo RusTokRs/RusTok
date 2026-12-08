@@ -227,8 +227,8 @@ requireOrder(
   nativeOwner,
   [
     "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
-    "get_by_slug_with_locale_fallback(",
-    "is_visible_for_public_channel",
+    "get_public_by_slug_with_locale_fallback(",
+    "public_channel_slug.as_deref()",
     "PageBuilderArtifactService::new(runtime_ctx.db_clone())",
     ".load_public_bound_artifact_with_fallback(",
     ".map(published_landing)",

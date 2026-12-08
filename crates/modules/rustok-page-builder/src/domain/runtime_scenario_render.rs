@@ -63,6 +63,10 @@ impl RuntimeScenarioRenderMatrix {
     pub fn is_renderable(&self) -> bool {
         self.failed_count == 0
             && !self
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
+            && !self
                 .cases
                 .iter()
                 .any(RuntimeScenarioRenderCase::has_blocking_diagnostics)
@@ -276,6 +280,23 @@ mod tests {
             matrix.case("one").and_then(|case| case.html_hash.as_ref()),
             matrix.case("two").and_then(|case| case.html_hash.as_ref())
         );
+    }
+
+    #[test]
+    fn matrix_rejects_duplicate_scenario_ids_even_when_both_cases_render() {
+        let scenarios = [
+            RuntimeContextScenario::new("same", "First", json!({ "page": { "title": "First" } })),
+            RuntimeContextScenario::new("same", "Second", json!({ "page": { "title": "Second" } })),
+        ];
+        let matrix = render_runtime_scenario_matrix(
+            &document(),
+            &PageSelection::First,
+            &RenderPolicy::default(),
+            &scenarios,
+        );
+        assert_eq!(matrix.rendered_count, 2);
+        assert_eq!(matrix.failed_count, 0);
+        assert!(!matrix.is_renderable());
     }
 
     #[test]

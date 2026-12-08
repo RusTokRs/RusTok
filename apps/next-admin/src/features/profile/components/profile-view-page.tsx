@@ -139,7 +139,7 @@ function ScopedProfile({ scope }: { scope: DashboardSessionScope }) {
       const { updateProfile } = await request<
         object,
         { updateProfile: DashboardProfile }
-      >(UPDATE_PROFILE_MUTATION, { input: { name: name.trim() || null } });
+      >(UPDATE_PROFILE_MUTATION, { input: { name: name.trim() } });
       if (!mounted.current) return;
       if (!accept(updateProfile)) throw new Error('Unconfirmed profile');
       setDraftName(null);

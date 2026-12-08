@@ -33,8 +33,7 @@ impl LandingProjectInspection {
         registries: &RegistrySet,
         limits: ValidationLimits,
     ) -> LandingProjectResult<Self> {
-        let document =
-            GrapesJsCodec::decode_value(project_data.clone()).map_err(LandingProjectError::Fly)?;
+        let document = GrapesJsCodec::decode_ref(project_data).map_err(LandingProjectError::Fly)?;
         let registry = ComponentRegistryManifest::for_document(&document, registries);
         let validation = validate_project(&document, registries, limits);
         let landing_properties = LandingPropertyValidationReport::for_document(&document);
@@ -210,6 +209,26 @@ mod tests {
         let inspection = LandingProjectInspection::decode(&project_value()).expect("inspection");
         assert_eq!(inspection.document().project().pages.len(), 1);
         assert!(inspection.registry_manifest().components.len() >= 2);
+    }
+
+    #[test]
+    fn landing_inspection_checks_depth_before_cloning() {
+        let mut nested = Value::Null;
+        for _ in 0..50_000 {
+            nested = Value::Array(vec![nested]);
+        }
+        let project = Value::Object(serde_json::Map::from_iter([(
+            "payload".to_string(),
+            nested,
+        )]));
+        let result = LandingProjectInspection::decode(&project);
+        fly::drop_value_iteratively(project);
+        assert!(matches!(
+            result,
+            Err(LandingProjectError::Fly(
+                FlyError::MaximumDepthExceeded { .. }
+            ))
+        ));
     }
 
     #[test]

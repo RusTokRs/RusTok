@@ -19,7 +19,6 @@ use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::services::page::is_page_visible_for_channel;
 use crate::services::rbac::can_read_non_public_pages;
 use crate::{
     CANNOT_DELETE_PUBLISHED_ERROR_CODE, CreatePageInput, PAGE_BODY_REVISION_NOT_FOUND,
@@ -126,23 +125,24 @@ pub async fn get_page(
         .unwrap_or_else(|| request_context.locale.clone());
 
     let service = PageService::new(runtime.db_clone(), runtime.event_bus());
-    let page = service
-        .get_by_slug_with_locale_fallback(
-            tenant.id,
-            security,
-            &locale,
-            &slug,
-            Some(tenant.default_locale.as_str()),
-        )
-        .await
-        .map_err(map_pages_error)?
-        .filter(|page| {
-            is_author
-                || is_page_visible_for_channel(
-                    &page.channel_slugs,
-                    request_context.channel_slug.as_deref(),
-                )
-        });
+    let fallback = Some(tenant.default_locale.as_str());
+    let page = if is_author {
+        service
+            .get_by_slug_with_locale_fallback(tenant.id, security, &locale, &slug, fallback)
+            .await
+    } else {
+        service
+            .get_public_by_slug_with_locale_fallback(
+                tenant.id,
+                security,
+                &locale,
+                &slug,
+                fallback,
+                request_context.channel_slug.as_deref(),
+            )
+            .await
+    }
+    .map_err(map_pages_error)?;
 
     page.map(Json).ok_or_else(page_not_found)
 }

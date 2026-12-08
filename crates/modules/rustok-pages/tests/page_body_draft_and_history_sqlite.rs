@@ -994,6 +994,26 @@ async fn concurrent_page_create_replays_across_independent_sqlite_pools() -> Tes
 }
 
 #[tokio::test]
+async fn duplicate_requires_source_authority_when_copying_a_document() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db().await?;
+    let (page_id, _) = seed_published_page(&db, tenant_id).await?;
+    let service = PageService::new(db, mock_transactional_event_bus());
+    let create_only = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_CREATE],
+    );
+    assert!(matches!(
+        service
+            .duplicate_page(tenant_id, create_only, page_id)
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn duplicate_copies_current_bodies_only_and_journals_each_copy() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db().await?;

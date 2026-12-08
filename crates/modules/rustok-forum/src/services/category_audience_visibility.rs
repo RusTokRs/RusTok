@@ -1,7 +1,7 @@
-use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
+use crate::ports::taxonomy::{AsForumTaxonomyConnection, ForumTaxonomyPort, NoopForumTaxonomyPort};
 use rustok_api::{PortActorKind, PortContext};
 use rustok_core::{SecurityActorKind, SecurityContext};
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -136,10 +136,41 @@ impl ForumCategoryAudienceVisibilityService {
             return Ok(false);
         }
 
+        self.policy_allows(&self.db, tenant_id, category_id, viewer)
+            .await
+    }
+
+    /// Authenticated category subscription writes retain the policy and hierarchy
+    /// reads in the caller's transaction, after its category-tree writer lock.
+    /// Authenticated viewers satisfy the base visibility floor; the policy loader
+    /// verifies category membership and every inherited richer audience layer.
+    pub(crate) async fn is_authenticated_category_visible_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        viewer: &ForumCategoryAudienceViewer,
+    ) -> ForumResult<bool> {
+        self.validate_viewer_context(tenant_id, viewer)?;
+        if !viewer.is_authenticated() {
+            return Err(ForumError::Validation(
+                "Forum category write visibility requires an authenticated viewer".to_string(),
+            ));
+        }
+        self.policy_allows(txn, tenant_id, category_id, viewer).await
+    }
+
+    async fn policy_allows<C: ConnectionTrait + AsForumTaxonomyConnection>(
+        &self,
+        connection: &C,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        viewer: &ForumCategoryAudienceViewer,
+    ) -> ForumResult<bool> {
         let policy = match load_category_audience_policy_with_port(
             self.taxonomy_port.as_ref(),
-            &self.db,
-            (&self.db).into(),
+            connection,
+            connection.as_forum_taxonomy_connection(),
             tenant_id,
             category_id,
         )

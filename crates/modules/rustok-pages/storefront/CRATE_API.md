@@ -34,7 +34,7 @@
 - `StorefrontPageRouteDisposition`: Enumeration of route outcomes (`Canonical`, `Redirect`, `Gone`, `NotFound`, `Conflict`).
 
 ### Published Landing
-- `PublishedLanding`: The published landing artifact of one page locale (`locale`, `html`, `css`, `artifact_hash`; `artifactHash` on the wire). `html` is body markup and `css` is the unscoped stylesheet, exactly as stored by the reviewed publish.
+- `PublishedLanding`: The published landing artifact of one page locale (`locale`, `html`, `css`, `artifact_hash`; `artifactHash` on the wire). `html` is body markup and `css` is the unscoped stylesheet, exactly as stored by the reviewed publish. `PublishedLandingBody` sets the body wrapper's `lang` from `landing.locale`, including when the bound content fell back to another language.
 
 ### Inline Edit APIs (feature = "inline-edit")
 - `PagesAuthenticatedInlineEditSurface`: Component rendering the authenticated inline editing toolbar on storefront pages.

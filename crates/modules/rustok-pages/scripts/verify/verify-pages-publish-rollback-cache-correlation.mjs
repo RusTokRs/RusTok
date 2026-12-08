@@ -181,7 +181,7 @@ for (const [value, label] of [
 }
 
 requireOrder(storefront, [
-  "get_by_slug_with_locale_fallback(",
+  "get_public_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
   "list_public_visible_with_locale_fallback(",
 ], "storefront uses current owner reads");

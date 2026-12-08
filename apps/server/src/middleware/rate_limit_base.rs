@@ -627,7 +627,18 @@ pub struct PathRateLimitMiddlewareState {
 #[derive(Clone)]
 pub struct PathRateLimitPolicy {
     pub limiter: Arc<RateLimiter>,
-    pub prefixes: Arc<Vec<&'static str>>,
+    pub paths: RateLimitPaths,
+}
+
+#[derive(Clone)]
+pub enum RateLimitPaths {
+    Prefixes(Vec<&'static str>),
+    Registered {
+        /// HTTP templates recorded by Axum after matching a mounted route.
+        http_routes: Vec<&'static str>,
+        /// Exact paths inside Leptos's mounted wildcard dispatcher.
+        native_paths: Vec<&'static str>,
+    },
 }
 
 fn path_matches_prefix(path: &str, prefix: &str) -> bool {
@@ -643,12 +654,18 @@ fn path_matches_prefix(path: &str, prefix: &str) -> bool {
 fn matching_path_policy<'a>(
     policies: &'a [PathRateLimitPolicy],
     path: &str,
+    matched_route: Option<&str>,
 ) -> Option<&'a PathRateLimitPolicy> {
-    policies.iter().find(|policy| {
-        policy
-            .prefixes
+    policies.iter().find(|policy| match &policy.paths {
+        RateLimitPaths::Prefixes(prefixes) => prefixes
             .iter()
-            .any(|prefix| path_matches_prefix(path, prefix))
+            .any(|prefix| path_matches_prefix(path, prefix)),
+        RateLimitPaths::Registered {
+            http_routes,
+            native_paths,
+        } => matched_route.is_some_and(|template| {
+            http_routes.contains(&template) || native_paths.contains(&path)
+        }),
     })
 }
 
@@ -1038,7 +1055,11 @@ pub async fn rate_limit_for_paths(
     next: Next,
 ) -> Result<Response, impl IntoResponse> {
     let path = request.uri().path().to_owned();
-    let Some(policy) = matching_path_policy(&state.policies, &path) else {
+    let matched_route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(axum::extract::MatchedPath::as_str);
+    let Some(policy) = matching_path_policy(&state.policies, &path, matched_route) else {
         return Ok(next.run(request).await);
     };
 

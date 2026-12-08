@@ -316,27 +316,19 @@ fn api_base_url() -> String {
 }
 
 #[cfg(feature = "ssr")]
-async fn extract_http_error(response: reqwest::Response) -> String {
+fn require_auth_rest_ok(response: reqwest::Response) -> Result<reqwest::Response, ServerFnError> {
     let status = response.status();
-    let text = response.text().await.unwrap_or_default();
-    let trimmed = text.trim();
-
-    if trimmed.is_empty() {
-        return format!("request failed with status {status}");
+    if status == reqwest::StatusCode::OK {
+        return Ok(response);
     }
-
-    if let Ok(payload) = serde_json::from_str::<serde_json::Value>(trimmed)
-        && let Some(message) = payload
-            .get("message")
-            .and_then(Value::as_str)
-            .or_else(|| payload.get("error").and_then(Value::as_str))
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    {
-        return message.to_string();
+    // Keep user-facing failures stable and do not expose a proxy response body.
+    if matches!(
+        status,
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) {
+        return Err(server_error("Unauthorized"));
     }
-
-    trimmed.to_string()
+    Err(server_error(format!("Auth HTTP request failed with status {status}")))
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/user-details")]
@@ -760,8 +752,25 @@ pub async fn list_user_invites_native(
 }
 
 #[cfg(feature = "ssr")]
-static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
-    std::sync::LazyLock::new(reqwest::Client::new);
+static HTTP_CLIENT: std::sync::LazyLock<Result<reqwest::Client, reqwest::Error>> =
+    std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+    });
+
+#[cfg(feature = "ssr")]
+fn auth_rest_client() -> Result<&'static reqwest::Client, ServerFnError> {
+    HTTP_CLIENT
+        .as_ref()
+        .map_err(|_| server_error("Auth REST client is unavailable"))
+}
+
+/// Credential ingress is attached to the server function's generated route.
+#[cfg(feature = "ssr")]
+pub const CHANGE_PASSWORD_SERVER_FN_PATH: &str =
+    <ChangePasswordNative as leptos::server_fn::ServerFn>::PATH;
 
 #[server(prefix = "/api/fn", endpoint = "admin/change-password")]
 pub async fn change_password_native(
@@ -779,11 +788,11 @@ pub async fn change_password_native(
             status: String,
         }
 
-        let response = HTTP_CLIENT
+        let response = auth_rest_client()?
             .post(format!("{}/api/auth/change-password", api_base_url()))
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .header(CONTENT_TYPE, "application/json")
-            .header("X-Tenant-ID", tenant)
+            .header(rustok_graphql::TENANT_HEADER, tenant)
             .json(&serde_json::json!({
                 "current_password": current_password,
                 "new_password": new_password,
@@ -792,10 +801,7 @@ pub async fn change_password_native(
             .await
             .map_err(ServerFnError::new)?;
 
-        if !response.status().is_success() {
-            return Err(ServerFnError::new(extract_http_error(response).await));
-        }
-
+        let response = require_auth_rest_ok(response)?;
         let payload = response
             .json::<RestStatusResponse>()
             .await
@@ -826,7 +832,7 @@ pub struct ProfileUser {
 pub async fn update_profile_native(
     token: String,
     tenant: String,
-    name: Option<String>,
+    name: String,
 ) -> Result<ProfileUser, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -840,20 +846,17 @@ pub async fn update_profile_native(
             role: String,
         }
 
-        let response = HTTP_CLIENT
+        let response = auth_rest_client()?
             .post(format!("{}/api/auth/profile", api_base_url()))
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .header(CONTENT_TYPE, "application/json")
-            .header("X-Tenant-ID", tenant)
+            .header(rustok_graphql::TENANT_HEADER, tenant)
             .json(&serde_json::json!({ "name": name }))
             .send()
             .await
             .map_err(ServerFnError::new)?;
 
-        if !response.status().is_success() {
-            return Err(ServerFnError::new(extract_http_error(response).await));
-        }
-
+        let response = require_auth_rest_ok(response)?;
         let user = response
             .json::<RestProfileUser>()
             .await

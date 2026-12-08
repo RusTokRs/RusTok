@@ -24,7 +24,7 @@ impl SubscriptionService {
         }
     }
 
-    /// Uses the selected hierarchy provider for topic subscription audience checks.
+    /// Uses the selected hierarchy provider for category and topic subscription audience checks.
     pub fn with_taxonomy_port(
         mut self,
         port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
@@ -33,7 +33,7 @@ impl SubscriptionService {
         self
     }
 
-    /// Supplies the host audience facts port. Topic subscription writes need it when a
+    /// Supplies the host audience facts port. Category and topic subscriptions need it when a
     /// required trust, channel, or group layer cannot be decided from the caller alone.
     pub fn with_audience_facts(mut self, facts_port: SharedForumAudienceFactsPort) -> Self {
         self.audience_facts = Some(facts_port);

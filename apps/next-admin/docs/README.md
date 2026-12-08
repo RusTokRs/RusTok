@@ -215,6 +215,9 @@ and surface read errors. Runtime and browser verification remain required.
 - HMAC-SHA256/HKDF-SHA256 and Argon2id are not JWT signing alternatives; the
   backend JWT runtime is RS256-only.
 
+A profile form save sends an explicit empty name when the field is cleared.
+Omitting the field or sending null leaves its stored value unchanged.
+
 ### Public email verification
 
 Confirming an email only verifies the account named by the token. Next Admin

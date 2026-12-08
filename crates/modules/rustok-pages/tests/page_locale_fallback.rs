@@ -128,6 +128,63 @@ async fn get_by_slug_respects_explicit_fallback_locale() {
 }
 
 #[tokio::test]
+async fn get_by_slug_preserves_the_translation_that_owns_the_requested_slug() {
+    let (service, tenant_id) = setup().await;
+    let page_id = create_translated_page(&service, tenant_id).await;
+
+    let page = service
+        .get_by_slug(tenant_id, SecurityContext::system(), "ru", "home")
+        .await
+        .expect("lookup")
+        .expect("English route");
+
+    assert_eq!(page.id, page_id);
+    assert_eq!(page.requested_locale.as_deref(), Some("ru"));
+    assert_eq!(page.effective_locale.as_deref(), Some("en"));
+    assert_eq!(
+        page.translation.and_then(|value| value.slug).as_deref(),
+        Some("home")
+    );
+    assert_eq!(page.translations.len(), 2);
+}
+
+#[tokio::test]
+async fn get_by_slug_ignores_drafts_before_choosing_a_fallback() {
+    let (service, tenant_id) = setup().await;
+    let page_id = create_translated_page(&service, tenant_id).await;
+    service
+        .create(
+            tenant_id,
+            SecurityContext::system(),
+            CreatePageInput {
+                translations: vec![PageTranslationInput {
+                    locale: "fr".to_string(),
+                    title: "Draft".to_string(),
+                    slug: Some("home".to_string()),
+                    meta_title: None,
+                    meta_description: None,
+                }],
+                template: None,
+                body: None,
+                channel_slugs: None,
+                publish: false,
+            },
+        )
+        .await
+        .expect("draft with the same slug in another locale");
+
+    let page = service
+        .get_by_slug(tenant_id, SecurityContext::public_read(), "fr", "home")
+        .await
+        .expect("lookup")
+        .expect("English published fallback");
+
+    assert_eq!(page.id, page_id);
+    assert_eq!(page.requested_locale.as_deref(), Some("fr"));
+    assert_eq!(page.effective_locale.as_deref(), Some("en"));
+}
+
+#[tokio::test]
 async fn get_with_locale_fallback_normalizes_requested_and_fallback_locale() {
     let (service, tenant_id) = setup().await;
     let page_id = create_translated_page(&service, tenant_id).await;

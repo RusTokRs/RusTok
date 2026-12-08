@@ -39,6 +39,11 @@ These paths still need mounted verification.
 Next/React has an independent UI implementation; this migration does not claim
 runtime parity with it.
 
+Native credential server functions use the `/api/fn/auth/` namespace.
+The server uses Leptos's registered POST paths to apply the shared Auth
+ingress budget before a relay forwards the request. Read-only current-user
+and the general GraphQL relay stay on the general API budget.
+
 ## Host-resolved public tenant binding
 
 `AuthProvider` accepts optional `tenant_slug`. Before browser silent refresh, it calls

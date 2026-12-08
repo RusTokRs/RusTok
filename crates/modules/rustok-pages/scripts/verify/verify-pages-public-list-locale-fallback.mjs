@@ -186,7 +186,7 @@ ordered(
   [
     "let (tenant_id, fallback_locale)",
     "let requested_locale = locale",
-    ".get_by_slug_with_locale_fallback(",
+    ".get_public_by_slug_with_locale_fallback(",
     "Some(fallback_locale.as_str())",
     ".list_public_visible_with_locale_fallback(",
     "Some(fallback_locale.as_str())"
@@ -222,7 +222,7 @@ ordered(
 );
 need(
   graphql,
-  "get_by_slug_with_locale_fallback(\n                tenant_id,\n                security,\n                &locale,\n                &slug,\n                Some(tenant.default_locale.as_str()),",
+  "get_public_by_slug_with_locale_fallback(\n                    tenant_id,\n                    security,\n                    &locale,\n                    &slug,\n                    fallback,\n                    channel_slug.as_deref(),",
   "GraphQL public detail tenant fallback",
 );
 

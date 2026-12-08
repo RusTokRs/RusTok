@@ -128,7 +128,11 @@ fn test_every_surface_scopes_project_css_to_the_landing_body() {
         );
         assert_eq!(
             source
-                .matches("<div data-fly-page-body=\"true\" inner_html=html></div>")
+                .lines()
+                .filter(|line| {
+                    line.contains("<div data-fly-page-body=\"true\"")
+                        && line.contains("inner_html=html")
+                })
                 .count(),
             expected,
             "{file}: every stylesheet needs its scope root next to it"

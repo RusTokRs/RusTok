@@ -150,7 +150,12 @@ When `use_reactions` is true, the Reactions module must be enabled: missing/disa
 Reactions yields `FORUM_REACTIONS_CAPABILITY_UNAVAILABLE`, never a silent switch to
 internal votes. Optional Reactions absence does not block locally decidable unrelated
 operations. An incomplete configured settings-reader pair is a separate dependency
-failure, not evidence that no engagement override exists.
+failure, not evidence that no engagement override exists. Both topic and reply
+cursor read models preserve the configured engagement settings. Vote summaries
+suppress internal votes only for Reactions mode or its specific missing capability;
+other settings capability failures remain typed errors. The topic cursor read
+model also retains the selected Taxonomy provider for inherited base visibility.
+Regressions are authored, not executed.
 
 See the canonical settings contract in
 [`docs/architecture/settings.md`](../../../docs/architecture/settings.md).
@@ -260,6 +265,12 @@ See the canonical settings contract in
   are also authored, not executed. Existing privacy-safe `null` responses remain
   unchanged. The bounded source guard is
   `npm run verify:forum:graphql-error-provenance` (not runtime proof).
+  GraphQL category pagination validates only the selected operation, walks root
+  fragments iteratively, and rejects empty or non-page-aligned normalized windows
+  with `BAD_USER_INPUT`. Both category resolvers enforce the same guard directly;
+  cursor-backed topic/reply lists are unaffected. REST mention/quote targets that
+  cannot be admitted return a privacy-safe HTTP 400 with their stable Forum
+  error code, not an internal error. Regression tests are authored, not executed.
   **Taxonomy consumer wiring:** configured ports now reach category-route and
   category audience metadata/inherited-policy reads through GraphQL, REST, native,
   Search and SEO composition. SEO forwards a generic host capability snapshot;
@@ -271,6 +282,11 @@ See the canonical settings contract in
   weakening inheritance or panicking. Storefront selection keeps list-only
   admission through metadata loading, while ordinary selected reads still require
   read permission; no caller permissions are synthesized.
+  Category subscription reads, set/update and clear use the selected Taxonomy
+  hierarchy, including inherited audience restrictions. Writes evaluate that
+  policy in the writer transaction; a clear with no row is an authorized no-op
+  and never creates an explicit subscription. The external host facts fence
+  remains outside this transaction. Consumer regressions are authored, unrun.
   **Host adapter source implemented:** `apps/server/src/services/forum_taxonomy.rs`
   delegates to Taxonomy owner APIs and is registered before capability snapshots
   only when both modules are selected in the distribution registry. All reads

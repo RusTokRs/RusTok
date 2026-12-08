@@ -51,7 +51,9 @@ channel visibility, deterministic published landing artifacts and page routes.
   `pages:delete`, `pages:publish`); on GraphQL every other principal, signed in or not,
   is a visitor of the request channel. The by-slug read (`pageBySlug`, REST by slug) is the
   storefront route lookup and resolves published pages only, for an author too; an
-  unpublished page is read by id.
+  unpublished page is read by id. On public routes, channel visibility is part
+  of candidate selection: an exact-language page hidden from the request channel
+  does not prevent resolution to an eligible fallback language.
 - Publish module-owned Leptos admin and storefront packages.
 - Enforce `pages:*` permissions in adapters and services.
 

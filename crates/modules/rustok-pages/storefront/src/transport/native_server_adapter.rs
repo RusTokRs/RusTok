@@ -119,18 +119,16 @@ async fn storefront_pages_native(
         let service = PageService::new(runtime_ctx.db_clone(), event_bus);
 
         let selected_page = service
-            .get_by_slug_with_locale_fallback(
+            .get_public_by_slug_with_locale_fallback(
                 tenant_id,
                 SecurityContext::public_read(),
                 requested_locale.as_str(),
                 page_slug.as_str(),
                 Some(fallback_locale.as_str()),
+                public_channel_slug.as_deref(),
             )
             .await
-            .map_err(ServerFnError::new)?
-            .filter(|page| {
-                is_visible_for_public_channel(&page.channel_slugs, public_channel_slug.as_deref())
-            });
+            .map_err(ServerFnError::new)?;
         let selected_page = match selected_page {
             Some(page) => {
                 // The landing is resolved for the locale the page itself resolved to, by the
@@ -232,24 +230,6 @@ fn normalize_channel_slug(value: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|slug| !slug.is_empty())
         .map(|slug| slug.to_ascii_lowercase())
-}
-
-#[cfg(feature = "ssr")]
-fn is_visible_for_public_channel(
-    channel_slugs: &[String],
-    public_channel_slug: Option<&str>,
-) -> bool {
-    if channel_slugs.is_empty() {
-        return true;
-    }
-
-    let Some(public_channel_slug) = public_channel_slug else {
-        return false;
-    };
-
-    channel_slugs
-        .iter()
-        .any(|slug| slug.eq_ignore_ascii_case(public_channel_slug))
 }
 
 #[cfg(feature = "ssr")]

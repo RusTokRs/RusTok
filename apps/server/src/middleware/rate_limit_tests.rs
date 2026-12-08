@@ -297,7 +297,7 @@ async fn both_http_entrypoints_share_ip_quota_with_deferred_operations() {
                 PathRateLimitMiddlewareState {
                     policies: Arc::new(vec![PathRateLimitPolicy {
                         limiter: limiter.clone(),
-                        prefixes: Arc::new(vec!["/api/"]),
+                        paths: RateLimitPaths::Prefixes(vec!["/api/"]),
                     }]),
                     auth_config: Some(config.clone()),
                     trusted_auth_dimensions: true,
@@ -946,26 +946,26 @@ fn matching_path_policy_uses_first_matching_policy_order() {
             RateLimitConfig::new(1, 60),
             "oauth",
         )),
-        prefixes: Arc::new(vec!["/api/oauth", "/api/auth"]),
+        paths: RateLimitPaths::Prefixes(vec!["/api/oauth", "/api/auth"]),
     };
     let auth = PathRateLimitPolicy {
         limiter: Arc::new(RateLimiter::new_with_namespace(
             RateLimitConfig::new(1, 60),
             "auth",
         )),
-        prefixes: Arc::new(vec!["/api/auth"]),
+        paths: RateLimitPaths::Prefixes(vec!["/api/auth"]),
     };
     let api = PathRateLimitPolicy {
         limiter: Arc::new(RateLimiter::new_with_namespace(
             RateLimitConfig::new(1, 60),
             "api",
         )),
-        prefixes: Arc::new(vec!["/api"]),
+        paths: RateLimitPaths::Prefixes(vec!["/api"]),
     };
 
     let policies = vec![oauth, auth, api];
 
-    let selected = matching_path_policy(&policies, "/api/auth/login").expect("policy");
+    let selected = matching_path_policy(&policies, "/api/auth/login", None).expect("policy");
 
     assert_eq!(selected.limiter.namespace(), "oauth");
 }
@@ -977,15 +977,15 @@ fn matching_path_policy_does_not_overmatch_unrelated_path_segments() {
             RateLimitConfig::new(1, 60),
             "auth",
         )),
-        prefixes: Arc::new(vec!["/api/auth", "/health/ready"]),
+        paths: RateLimitPaths::Prefixes(vec!["/api/auth", "/health/ready"]),
     }];
 
-    assert!(matching_path_policy(&policies, "/api/auth").is_some());
-    assert!(matching_path_policy(&policies, "/api/auth/login").is_some());
-    assert!(matching_path_policy(&policies, "/health/ready").is_some());
-    assert!(matching_path_policy(&policies, "/api/authentication").is_none());
-    assert!(matching_path_policy(&policies, "/api/auth2/login").is_none());
-    assert!(matching_path_policy(&policies, "/health/readiness").is_none());
+    assert!(matching_path_policy(&policies, "/api/auth", None).is_some());
+    assert!(matching_path_policy(&policies, "/api/auth/login", None).is_some());
+    assert!(matching_path_policy(&policies, "/health/ready", None).is_some());
+    assert!(matching_path_policy(&policies, "/api/authentication", None).is_none());
+    assert!(matching_path_policy(&policies, "/api/auth2/login", None).is_none());
+    assert!(matching_path_policy(&policies, "/health/readiness", None).is_none());
 }
 
 #[test]
@@ -995,12 +995,12 @@ fn matching_path_policy_respects_explicit_trailing_slash_prefixes() {
             RateLimitConfig::new(1, 60),
             "api",
         )),
-        prefixes: Arc::new(vec!["/api/"]),
+        paths: RateLimitPaths::Prefixes(vec!["/api/"]),
     }];
 
-    assert!(matching_path_policy(&policies, "/api/graphql").is_some());
-    assert!(matching_path_policy(&policies, "/api/").is_some());
-    assert!(matching_path_policy(&policies, "/apiculture").is_none());
+    assert!(matching_path_policy(&policies, "/api/graphql", None).is_some());
+    assert!(matching_path_policy(&policies, "/api/", None).is_some());
+    assert!(matching_path_policy(&policies, "/apiculture", None).is_none());
 }
 
 #[test]
@@ -1010,10 +1010,10 @@ fn matching_path_policy_returns_none_for_unmatched_path() {
             RateLimitConfig::new(1, 60),
             "api",
         )),
-        prefixes: Arc::new(vec!["/api"]),
+        paths: RateLimitPaths::Prefixes(vec!["/api"]),
     }];
 
-    assert!(matching_path_policy(&policies, "/health/ready").is_none());
+    assert!(matching_path_policy(&policies, "/health/ready", None).is_none());
 }
 
 #[test]

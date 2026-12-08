@@ -967,8 +967,10 @@ expired evidence, and rechecks the deadline after the transactional event.
 After publishing the transactional event, the service rereads the persisted
 name and verifies that account authority and the proving session are unchanged.
 A mismatch rolls back the update. Omitted and unchanged names cause no profile
-update or event; a supplied blank name clears the name. Password changes share
-that same direct-session binding and deadline check.
+update or event; a supplied blank name clears the name. Both admin forms send
+the explicit blank instead of omitting it and display the persisted result.
+Password changes share that same direct-session binding and deadline check.
+The Leptos admin reports success only after an affirmative owner receipt.
 Password verification/hashing occurs before the independently persisted clock
 admission and tenant -> user -> session locks. The locked hash and original
 recovery revision must both still match. The original access ceiling is
@@ -1484,6 +1486,20 @@ share an IP-only Auth namespace budget; authenticated password change, logout,
 `revokeSession` and `revokeAllSessions` also consume it. Tenant, actor and mutation
 names do not partition the budget. Backend-failure semantics remain unchanged.
 The session-revocation alias and fragment regression is authored, unrun.
+
+The host selects the Auth budget from mounted REST route declarations and the
+Leptos server-function registry, before dispatch and using the original trusted
+request IP. REST session revocation uses Axum's matched route template; an
+unregistered suffix does not inherit the Auth budget. The GraphQL WebSocket
+upgrade uses the same Auth budget, independently of its operation policy.
+
+New native credential functions belong under `/api/fn/auth/` and their
+registered POST paths are included automatically. The current-user read,
+general GraphQL relay and unrelated or unregistered API paths keep the
+general API budget. The existing `/api/fn/admin/change-password` path keeps its
+Auth budget when registered. Native relays and the upstream REST request keep
+independent admission; OAuth keeps its own namespace. Source regressions cover
+registered and unregistered routes and the shared client-IP bucket; unrun.
 
 ## Responsibility Zone
 

@@ -9,8 +9,9 @@ use crate::graphql::AppSchema;
 use crate::middleware;
 use crate::middleware::rate_limit::{
     PUBLIC_READINESS_RATE_LIMIT_PREFIXES, PathRateLimitMiddlewareState, PathRateLimitPolicy,
-    RateLimitCleanupTaskRegistry, RateLimitConfig, RateLimiter, SharedApiRateLimiter,
-    SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter, cleanup_task,
+    RateLimitCleanupTaskRegistry, RateLimitConfig, RateLimitPaths, RateLimiter,
+    SharedApiRateLimiter, SharedAuthRateLimiter, SharedOAuthRateLimiter, SharedSearchRateLimiter,
+    cleanup_task,
 };
 use crate::modules;
 use crate::modules::{DeploymentSurfaceContract, ManifestManager};
@@ -657,30 +658,38 @@ struct RateLimitLayers {
     combined_state: PathRateLimitMiddlewareState,
 }
 
-const AUTH_RATE_LIMIT_PREFIXES: &[&str] = &[
-    "/api/auth/login",
-    "/api/auth/register",
-    "/api/auth/refresh",
-    "/api/auth/logout",
-    "/api/auth/change-password",
-    "/api/auth/session",
-    "/api/auth/reset",
-    "/api/auth/verify",
-    "/api/auth/invite",
-    // Revocation has a dynamic session ID; protect the entire session-management family.
-    "/api/auth/sessions",
-    // Native credential functions relay to Auth over HTTP. Charge the original
-    // request's IP before dispatch, independently of the relay's own admission.
-    // Keep the read-only current-user function on the general API budget.
-    "/api/fn/auth/sign-in",
-    "/api/fn/auth/sign-up",
-    "/api/fn/auth/sign-out",
-    "/api/fn/auth/refresh-token",
-    "/api/fn/auth/accept-invite",
-    "/api/fn/auth/forgot-password",
-    // The credential is supplied in connection_init, after the HTTP middleware runs.
-    "/api/graphql/ws",
-];
+#[cfg(feature = "embed-admin")]
+const ADMIN_PASSWORD_SERVER_FN_PATH: Option<&str> =
+    Some(rustok_admin::CHANGE_PASSWORD_SERVER_FN_PATH);
+#[cfg(not(feature = "embed-admin"))]
+const ADMIN_PASSWORD_SERVER_FN_PATH: Option<&str> = None;
+
+/// Classify only server functions registered in the Leptos inventory. New
+/// credential functions belong under `/api/fn/auth/`; keep the general GraphQL
+/// relay, current-user read and existing admin password URL unchanged.
+fn registered_auth_rate_limit_paths(
+    native_routes: impl IntoIterator<Item = (&'static str, axum::http::Method)>,
+    admin_password_path: Option<&str>,
+) -> RateLimitPaths {
+    use crate::controllers::{auth::credential_route_paths, graphql::GRAPHQL_WS_PATH};
+
+    let native_paths = native_routes
+        .into_iter()
+        .filter_map(|(path, method)| {
+            (method == axum::http::Method::POST
+                && (Some(path) == admin_password_path
+                    || (path.starts_with("/api/fn/auth/")
+                        && !matches!(path, "/api/fn/auth/current-user" | "/api/fn/auth/graphql"))))
+            .then_some(path)
+        })
+        .collect();
+    RateLimitPaths::Registered {
+        http_routes: credential_route_paths()
+            .chain(std::iter::once(GRAPHQL_WS_PATH))
+            .collect(),
+        native_paths,
+    }
+}
 
 const OAUTH_RATE_LIMIT_PREFIXES: &[&str] = &[
     "/api/oauth/token",
@@ -740,19 +749,22 @@ fn init_rate_limit_layers(
             policies: Arc::new(vec![
                 PathRateLimitPolicy {
                     limiter: oauth_limiter,
-                    prefixes: Arc::new(OAUTH_RATE_LIMIT_PREFIXES.to_vec()),
+                    paths: RateLimitPaths::Prefixes(OAUTH_RATE_LIMIT_PREFIXES.to_vec()),
                 },
                 PathRateLimitPolicy {
                     limiter: auth_limiter,
-                    prefixes: Arc::new(AUTH_RATE_LIMIT_PREFIXES.to_vec()),
+                    paths: registered_auth_rate_limit_paths(
+                        leptos::server_fn::axum::server_fn_paths(),
+                        ADMIN_PASSWORD_SERVER_FN_PATH,
+                    ),
                 },
                 PathRateLimitPolicy {
                     limiter: api_limiter.clone(),
-                    prefixes: Arc::new(PUBLIC_READINESS_RATE_LIMIT_PREFIXES.to_vec()),
+                    paths: RateLimitPaths::Prefixes(PUBLIC_READINESS_RATE_LIMIT_PREFIXES.to_vec()),
                 },
                 PathRateLimitPolicy {
                     limiter: api_limiter,
-                    prefixes: Arc::new(vec!["/api/"]),
+                    paths: RateLimitPaths::Prefixes(vec!["/api/"]),
                 },
             ]),
             auth_config,
@@ -849,7 +861,8 @@ fn build_namespaced_rate_limiter(
 #[cfg(test)]
 mod tests {
     use super::{
-        AUTH_RATE_LIMIT_PREFIXES, OAUTH_RATE_LIMIT_PREFIXES, validate_compiled_surface_contract,
+        OAUTH_RATE_LIMIT_PREFIXES, registered_auth_rate_limit_paths,
+        validate_compiled_surface_contract,
     };
     use crate::common::settings::{RuntimeHostMode, RuntimeSettings, RustokSettings};
     use crate::modules::DeploymentSurfaceContract;
@@ -1502,29 +1515,50 @@ mod tests {
     }
 
     #[test]
-    fn dedicated_auth_rate_limit_covers_sensitive_auth_routes() {
-        for prefix in [
+    fn auth_rate_limit_paths_follow_registered_routes() {
+        use super::RateLimitPaths;
+        use axum::http::Method;
+
+        let RateLimitPaths::Registered {
+            http_routes,
+            native_paths,
+        } = registered_auth_rate_limit_paths(
+            [
+                ("/api/fn/auth/new-credential", Method::POST),
+                ("/api/fn/auth/new-read", Method::GET),
+                ("/api/fn/auth/current-user", Method::POST),
+                ("/api/fn/auth/graphql", Method::POST),
+                ("/api/fn/admin/change-password", Method::POST),
+            ],
+            Some("/api/fn/admin/change-password"),
+        )
+        else {
+            panic!("expected registered Auth routes");
+        };
+        let paths: Vec<_> = http_routes.into_iter().chain(native_paths).collect();
+        for path in [
             "/api/auth/refresh",
-            "/api/auth/logout",
             "/api/auth/change-password",
+            "/api/auth/verify/request",
+            "/api/auth/invite/accept",
+            "/api/auth/sessions/{id}",
             "/api/graphql/ws",
+            "/api/fn/auth/new-credential",
+            "/api/fn/admin/change-password",
         ] {
-            assert!(
-                AUTH_RATE_LIMIT_PREFIXES.contains(&prefix),
-                "missing dedicated auth rate-limit prefix: {prefix}"
-            );
+            assert!(paths.contains(&path), "{path}");
         }
-        assert!(
-            AUTH_RATE_LIMIT_PREFIXES
-                .iter()
-                .any(|prefix| "/api/auth/verify/request".starts_with(prefix))
-        );
-        assert!(AUTH_RATE_LIMIT_PREFIXES.contains(&"/api/auth/reset"));
-        assert!(
-            AUTH_RATE_LIMIT_PREFIXES
-                .iter()
-                .any(|prefix| "/api/auth/invite/accept".starts_with(prefix))
-        );
+        for path in [
+            "/api/auth/me",
+            "/api/auth/history",
+            "/api/auth/profile",
+            "/api/fn/auth/unregistered",
+            "/api/fn/auth/new-read",
+            "/api/fn/auth/current-user",
+            "/api/fn/auth/graphql",
+        ] {
+            assert!(!paths.contains(&path), "{path}");
+        }
     }
 
     #[tokio::test]
@@ -1549,9 +1583,47 @@ mod tests {
         settings.rate_limit.burst = 0;
         let ctx = ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), settings);
         let cache = ensure_cache_service(&ctx);
-        let layers = init_rate_limit_layers(&ctx, ctx.settings(), &cache, None)
+        let mut layers = init_rate_limit_layers(&ctx, ctx.settings(), &cache, None)
             .expect("initialize canonical limiter policies");
+        // The lightweight fixture need not link the optional embedded UIs.
+        let policies = Arc::make_mut(&mut layers.combined_state.policies);
+        let auth_policy = policies
+            .iter_mut()
+            .find(|policy| matches!(&policy.paths, RateLimitPaths::Registered { .. }))
+            .expect("registered Auth limiter");
+        let native_paths = [
+            "/api/fn/auth/sign-in",
+            "/api/fn/auth/sign-up",
+            "/api/fn/auth/sign-out",
+            "/api/fn/auth/refresh-token",
+            "/api/fn/auth/accept-invite",
+            "/api/fn/auth/forgot-password",
+            "/api/fn/auth/confirm-password-reset",
+            "/api/fn/auth/request-email-verification",
+            "/api/fn/auth/confirm-email-verification",
+            "/api/fn/admin/change-password",
+        ];
+        auth_policy.paths = registered_auth_rate_limit_paths(
+            native_paths.into_iter().map(|path| (path, Method::POST)),
+            Some("/api/fn/admin/change-password"),
+        );
         let app = Router::new()
+            .route(
+                "/api/fn/{*fn_name}",
+                axum::routing::post(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/api/auth/login",
+                axum::routing::post(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/api/auth/sessions/{id}",
+                axum::routing::delete(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/api/auth/sessions/revoke-all",
+                axum::routing::post(|| async { StatusCode::OK }),
+            )
             .fallback(|| async { StatusCode::OK })
             .layer(from_fn_with_state(
                 layers.combined_state,
@@ -1567,17 +1639,10 @@ mod tests {
             request.extensions_mut().insert(ConnectInfo(peer));
             request
         };
-        for (index, path) in [
-            "/api/fn/auth/sign-in",
-            "/api/fn/auth/sign-up",
-            "/api/fn/auth/sign-out",
-            "/api/fn/auth/refresh-token",
-            "/api/fn/auth/accept-invite",
-            "/api/fn/auth/forgot-password",
-            "/api/auth/sessions/revoke-all",
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, path) in native_paths
+            .into_iter()
+            .chain(["/api/auth/sessions/revoke-all"])
+            .enumerate()
         {
             let peer = SocketAddr::from(([192, 0, 2, index as u8 + 1], 12345));
             let first = app
@@ -1602,7 +1667,11 @@ mod tests {
             for unrelated in [
                 "/api/fn/auth/current-user",
                 "/api/fn/auth/sign-in-other",
+                "/api/fn/auth/confirm-email-verification-other",
+                "/api/fn/admin/update-profile",
                 "/api/auth/sessions-other",
+                "/api/auth/login/unregistered",
+                "/api/auth/verify/request",
             ] {
                 let response = app
                     .clone()

@@ -302,6 +302,9 @@ pub(crate) fn map_forum_error(error: crate::ForumError) -> HttpError {
             err
         }
         ForumError::Validation(msg) => HttpError::bad_request(code, msg),
+        ForumError::MentionTargetUnavailable | ForumError::QuoteTargetUnavailable => {
+            HttpError::bad_request(code, "The forum relation target is unavailable")
+        }
         ForumError::Database(_)
         | ForumError::Content(_)
         | ForumError::Internal(_)
@@ -311,14 +314,6 @@ pub(crate) fn map_forum_error(error: crate::ForumError) -> HttpError {
         | ForumError::TopicCanonicalResolutionConflict(_)
         | ForumError::TopicRouteResolutionConflict
         | ForumError::CategoryRouteResolutionConflict => HttpError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            code,
-            "The forum operation could not be completed",
-        ),
-        // Any variant not matched above must not echo its `Display` text to a
-        // public client and must not be misclassified as a 400. Surface a stable
-        // internal-server-error instead.
-        _ => HttpError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             code,
             "The forum operation could not be completed",
@@ -495,6 +490,21 @@ mod tests {
     use sea_orm::{ConnectionTrait, Database};
     use std::sync::Arc;
     use uuid::Uuid;
+
+    #[test]
+    fn unavailable_relation_targets_are_safe_client_errors() {
+        use crate::ForumError;
+
+        for (error, code) in [
+            (ForumError::MentionTargetUnavailable, "FORUM_MENTION_TARGET_UNAVAILABLE"),
+            (ForumError::QuoteTargetUnavailable, "FORUM_QUOTE_TARGET_UNAVAILABLE"),
+        ] {
+            let http = super::map_forum_error(error);
+            assert_eq!(http.status, StatusCode::BAD_REQUEST);
+            assert_eq!(http.code, code);
+            assert_eq!(http.message, "The forum relation target is unavailable");
+        }
+    }
 
     #[tokio::test]
     async fn static_only_host_settings_remain_readable_but_fail_transactional_admission() {

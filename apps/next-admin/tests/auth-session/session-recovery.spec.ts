@@ -456,6 +456,7 @@ test('profile writes carry the displayed session and an unconfirmed revocation i
   if (!identity) throw new Error('No direct session established');
 
   const scopes = new Map<string, (string | null)[]>();
+  const submittedNames: unknown[] = [];
   let authProjectionWrites = 0;
   page.on('request', (request) => {
     if (
@@ -500,12 +501,17 @@ test('profile writes carry the displayed session and an unconfirmed revocation i
       });
     }
     if (operation === 'UpdateProfile') {
+      const payload = request.postDataJSON() as {
+        variables?: { input?: { name?: unknown } };
+      } | null;
+      const submittedName = payload?.variables?.input?.name;
+      submittedNames.push(submittedName);
       return route.fulfill({
         json: {
           data: {
             updateProfile: {
               id: identity.subject,
-              name: 'Owner-confirmed name',
+              name: submittedName === '' ? null : 'Owner-confirmed name',
               email,
               role: 'ADMIN'
             }
@@ -544,7 +550,14 @@ test('profile writes carry the displayed session and an unconfirmed revocation i
     expect(observations.length).toBeGreaterThan(0);
     expect(new Set(observations)).toEqual(new Set([identity.lineage]));
   }
-  expect(scopes.get('UpdateProfile')).toEqual([identity.lineage]);
+  await name.fill('   ');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(name).toHaveValue('');
+  expect(submittedNames).toEqual(['Requested name', '']);
+  expect(scopes.get('UpdateProfile')).toEqual([
+    identity.lineage,
+    identity.lineage
+  ]);
   const observedLists = scopes.get('Sessions')?.length ?? 0;
 
   await page

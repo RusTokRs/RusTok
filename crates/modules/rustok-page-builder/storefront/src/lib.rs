@@ -255,6 +255,7 @@ pub const FLY_STOREFRONT_BRIDGE_JS: &str = include_str!("../assets/fly-storefron
 pub fn StaticLandingStorefront(
     html: String,
     css: String,
+    #[prop(optional)] content_locale: Option<String>,
     #[prop(optional)] page_id: Option<String>,
     #[prop(optional)] class: Option<String>,
 ) -> impl IntoView {
@@ -273,7 +274,7 @@ pub fn StaticLandingStorefront(
             data-page-builder-body="artifact"
         >
             <style data-fly-project-styles="true" nonce=style_nonce>{scoped_css}</style>
-            <div data-fly-page-body="true" inner_html=html></div>
+            <div data-fly-page-body="true" lang=content_locale inner_html=html></div>
             <LandingBridgeFeedback />
             {has_actions.then(|| view! {
                 <script data-fly-actions="true" nonce=runtime_nonce inner_html=fly_browser::FLY_ACTIONS_JS></script>

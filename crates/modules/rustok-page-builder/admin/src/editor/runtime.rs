@@ -897,6 +897,7 @@ impl AdminEditorRuntime {
             preview_in_progress: self.preview_in_progress.get_untracked(),
             trait_schemas: Arc::clone(&self.trait_schemas),
             editor_capability_evaluation: self.editor_capability_evaluation.clone(),
+            host_runtime_context: None,
             runtime_context: self.runtime_context.get_untracked(),
             runtime_context_configured: self.runtime_context_configured.get_untracked(),
             runtime_scenarios: Arc::clone(&self.runtime_scenarios),

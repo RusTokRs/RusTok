@@ -354,6 +354,7 @@ impl ForumReadModelService {
         let ids = replies.iter().map(|item| item.id).collect::<Vec<_>>();
         let bodies = reply_bodies_by_id(&self.db, tenant_id, &ids).await?;
         let votes = VoteService::new(self.db.clone())
+            .with_settings_providers(self.settings.clone())
             .reply_vote_summaries(tenant_id, &ids, security.user_id)
             .await?;
         let solution_reply_id = forum_solution::Entity::find()
@@ -423,6 +424,7 @@ impl ForumReadModelService {
             crate::services::category_visibility::ForumCategoryVisibilityPolicyService::new(
                 self.db.clone(),
             )
+            .with_taxonomy_port(self.taxonomy_port.clone())
             .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
             .await?;
         if !hidden_category_ids.is_empty() {
