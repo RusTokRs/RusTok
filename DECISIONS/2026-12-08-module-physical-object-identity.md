@@ -95,6 +95,13 @@ Already active generations are verified rather than rewritten; concurrent
 loser allocations remain reserved. Legacy GC protects active generations,
 and the generation adapter rejects digest-only deletion and inventory until
 exact-generation collection is wired. Do not mix the two live compositions.
+Migration 000234 permanently binds node claim UUIDs to the exact assignment
+and optional generation UUID. An old claim cannot resolve a new generation
+on replay; replay, heartbeat and report require the original binding to
+match current owner evidence. The agent receives only the canonical UUID
+locator and verifies the digest without fallback, then echoes it in the
+report and health evidence. Existing claims remain legacy. Drain old agents
+and claims before enabling generation publication for the live fleet.
 
 ## Context and projections
 

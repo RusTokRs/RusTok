@@ -114,6 +114,7 @@ mod m20261208_000230_snapshot_physical_key_authority;
 mod m20261208_000231_guard_snapshot_copy_intent_identity;
 mod m20261208_000232_object_migration_physical_keys;
 mod m20261208_000233_blob_generation_authority;
+pub(crate) mod m20261208_000234_bind_node_claim_payload_generation;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -235,6 +236,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000231_guard_snapshot_copy_intent_identity::Migration),
         Box::new(m20261208_000232_object_migration_physical_keys::Migration),
         Box::new(m20261208_000233_blob_generation_authority::Migration),
+        Box::new(m20261208_000234_bind_node_claim_payload_generation::Migration),
     ]
 }
 

@@ -245,6 +245,9 @@ pub struct ModuleArtifactNodeAssignmentWorkItem {
     pub expected_observation_revision: u64,
     pub reconciliation: ModuleArtifactNodeReconciliationWorkIdentity,
     pub assignment: ModuleArtifactNodeAssignment,
+    /// Immutable physical locator bound to this exact claim. None is the legacy digest layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_generation_id: Option<Uuid>,
 }
 
 /// A node report must echo the full owner-issued identity. This turns an agent
@@ -262,6 +265,8 @@ pub struct ModuleArtifactNodeAssignmentReport {
     pub installation_scope: ModuleArtifactNodeInstallationScope,
     pub release_digest: String,
     pub payload_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_generation_id: Option<Uuid>,
     pub payload_kind: ArtifactPayloadKind,
     pub payload_media_type: String,
     pub admission_revision: u64,
@@ -1477,6 +1482,7 @@ where
         if let Some((claim_id, lease_expires_at)) =
             replayable_assignment_claim(&assignment, &command.agent_id, now)
         {
+            let payload_generation_id = claim_payload_generation(&transaction, reconciliation_id, claim_id).await?;
             transaction.commit().await.map_err(store_error)?;
             return Ok(Some(ModuleArtifactNodeAssignmentWorkItem {
                 claim_id,
@@ -1484,6 +1490,7 @@ where
                 expected_observation_revision: assignment.observation_revision,
                 reconciliation: work_identity(&reconciliation),
                 assignment,
+                payload_generation_id,
             }));
         }
         let claim_id = self.infrastructure.new_id();
@@ -1498,6 +1505,7 @@ where
         assignment.active_claim_id = Some(claim_id);
         assignment.claimed_by_agent = Some(command.agent_id.clone());
         assignment.claim_expires_at = Some(lease_expires_at);
+        let payload_generation_id = bind_claim_payload(&transaction, reconciliation_id, claim_id, &assignment).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(Some(ModuleArtifactNodeAssignmentWorkItem {
             claim_id,
@@ -1505,6 +1513,7 @@ where
             expected_observation_revision: assignment.observation_revision,
             reconciliation: work_identity(&reconciliation),
             assignment,
+            payload_generation_id,
         }))
     }
 
@@ -1537,6 +1546,7 @@ where
         validate_reconciliation_installation_identities(&transaction, &reconciliation).await?;
         let lease_expires_at =
             heartbeat_assignment(&transaction, reconciliation_id, &command).await?;
+        claim_payload_generation(&transaction, reconciliation_id, command.claim_id).await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(ModuleArtifactNodeAssignmentHeartbeatReceipt {
             claim_id: command.claim_id,
@@ -1618,6 +1628,11 @@ where
                 .is_none_or(|expires_at| expires_at <= now)
         {
             return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+        }
+        if claim_payload_generation(&transaction, command.reconciliation_id, command.claim_id).await?
+            != command.payload_generation_id
+        {
+            return Err(ModuleArtifactNodeReconciliationError::ObservationIdentityMismatch);
         }
         if assignment.observation_revision != command.expected_observation_revision {
             return Err(
@@ -2078,6 +2093,7 @@ fn validate_report(
         || !failure_valid
         || !valid_digest(&command.release_digest)
         || !valid_digest(&command.payload_digest)
+        || command.payload_generation_id.is_some_and(|id| id.is_nil())
         || !valid_text(&command.payload_media_type, MAX_PAYLOAD_MEDIA_TYPE_BYTES)
         || command.admission_revision == 0
         || command.dependency_graph_revision == 0
@@ -3055,6 +3071,98 @@ async fn assignment_lease_database_now(
     backend
         .datetime_from_row(&row, "lease_now")
         .map_err(store_error)
+}
+
+/// Resolve only the owner ledger, never an object-store listing. Retired
+/// generation history forbids silently reverting to the legacy digest key.
+async fn current_payload_generation(
+    transaction: &DatabaseTransaction,
+    digest: &str,
+) -> Result<Option<Uuid>, ModuleArtifactNodeReconciliationError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT generation_id, storage_key, state FROM module_artifact_blob_generations
+             WHERE digest={} AND state IN ('published','retired')
+             ORDER BY CASE WHEN state='published' THEN 0 ELSE 1 END LIMIT 1",
+            backend.placeholder(1),
+        ),
+        vec![digest.into()],
+    )).await.map_err(store_error)?;
+    let Some(row) = rows.first() else { return Ok(None); };
+    if row.try_get::<String>("", "state").map_err(store_error)? != "published" {
+        return Err(ModuleArtifactNodeReconciliationError::AssignmentUnavailable);
+    }
+    let id = backend.uuid_from_row(row, "generation_id").map_err(store_error)?;
+    let key: String = row.try_get("", "storage_key").map_err(store_error)?;
+    if id.is_nil() || key != format!("module-artifact/objects/platform/generations/{id}") {
+        return Err(ModuleArtifactNodeReconciliationError::AssignmentUnavailable);
+    }
+    Ok(Some(id))
+}
+
+async fn bind_claim_payload(
+    transaction: &DatabaseTransaction,
+    reconciliation_id: Uuid,
+    claim_id: Uuid,
+    assignment: &ModuleArtifactNodeAssignment,
+) -> Result<Option<Uuid>, ModuleArtifactNodeReconciliationError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    let generation = current_payload_generation(transaction, &assignment.payload_digest).await?;
+    let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "INSERT INTO module_artifact_node_claim_payloads
+             (claim_id,reconciliation_id,node_id,installation_id,release_digest,payload_digest,generation_id)
+             VALUES ({},{},{},{},{},{},{})",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+            backend.placeholder(4), backend.placeholder(5), backend.placeholder(6), backend.placeholder(7),
+        ),
+        vec![backend.uuid_value(claim_id), backend.uuid_value(reconciliation_id),
+             backend.uuid_value(assignment.node_id), backend.uuid_value(assignment.installation_id),
+             assignment.release_digest.clone().into(), assignment.payload_digest.clone().into(),
+             backend.optional_uuid_value(generation)],
+    )).await.map_err(store_error)?;
+    if inserted.rows_affected()!=1 {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    Ok(generation)
+}
+
+/// The assignment row is already locked by the owner claim/report/heartbeat
+/// path. Do not select another generation on replay of an existing claim.
+async fn claim_payload_generation(
+    transaction: &DatabaseTransaction,
+    reconciliation_id: Uuid,
+    claim_id: Uuid,
+) -> Result<Option<Uuid>, ModuleArtifactNodeReconciliationError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend()).map_err(store_error)?;
+    let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT binding.payload_digest,binding.generation_id
+             FROM module_artifact_node_claim_payloads binding
+             JOIN module_artifact_node_reconciliation_assignments assignment
+               ON assignment.reconciliation_id=binding.reconciliation_id
+              AND assignment.node_id=binding.node_id AND assignment.installation_id=binding.installation_id
+              AND assignment.active_claim_id=binding.claim_id
+              AND assignment.release_digest=binding.release_digest
+              AND assignment.payload_digest=binding.payload_digest
+             WHERE binding.reconciliation_id={} AND binding.claim_id={} LIMIT 2",
+            backend.placeholder(1), backend.placeholder(2),
+        ),
+        vec![backend.uuid_value(reconciliation_id),backend.uuid_value(claim_id)],
+    )).await.map_err(store_error)?;
+    if rows.len()!=1 {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    let digest: String = rows[0].try_get("", "payload_digest").map_err(store_error)?;
+    let bound = backend.optional_uuid_from_row(&rows[0], "generation_id").map_err(store_error)?;
+    if current_payload_generation(transaction, &digest).await? != bound {
+        return Err(ModuleArtifactNodeReconciliationError::ClaimConflict);
+    }
+    Ok(bound)
 }
 
 fn replayable_assignment_claim(
@@ -4346,11 +4454,43 @@ mod tests {
             node_id,
             agent_id: "node-agent-a".to_string(),
         };
+        let physical_generation = Uuid::new_v4();
+        service.db.execute_unprepared(&format!(
+            "INSERT INTO module_artifact_blob_generations VALUES ('{physical_generation}', '{}', 'module-artifact/objects/platform/generations/{physical_generation}', 'published')", digest('2')
+        )).await.unwrap();
         let initial = service
             .claim_assignment(claim.clone())
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(initial.payload_generation_id, Some(physical_generation));
+        // Read the exact locator, even when the same digest exists at the
+        // legacy path. This isolates the byte adapter from owner fixtures.
+        {
+            use crate::{ArtifactBlobStore, StorageArtifactBlobStore};
+            use object_store::{ObjectStoreExt, path::Path};
+            let storage = rustok_storage::StorageRuntime::in_memory();
+            let blobs = StorageArtifactBlobStore::new(storage.clone());
+            let payload = b"node generation locator fixture";
+            let mut work = initial.clone();
+            work.assignment.payload_digest = crate::installation::sha256_digest(payload);
+            blobs.put_verified(&work.assignment.payload_digest, payload).await.unwrap();
+            assert!(matches!(blobs.get_assignment_verified(&work).await,
+                Err(crate::ModuleInstallationError::BlobNotFound(_))));
+            let key = Path::from(format!("module-artifact/objects/platform/generations/{physical_generation}"));
+            storage.objects.put(&key, payload.to_vec().into()).await.unwrap();
+            assert_eq!(blobs.get_assignment_verified(&work).await.unwrap(), payload);
+            work.payload_generation_id = Some(Uuid::new_v4());
+            assert!(matches!(blobs.get_assignment_verified(&work).await,
+                Err(crate::ModuleInstallationError::BlobNotFound(_))));
+            work.payload_generation_id = Some(physical_generation);
+            storage.objects.put(&key, b"wrong bytes".to_vec().into()).await.unwrap();
+            assert!(matches!(blobs.get_assignment_verified(&work).await,
+                Err(crate::ModuleInstallationError::PayloadDigestMismatch { .. })));
+        }
+        let mut wrong_generation = report_from_work(&initial, ModuleReconciliationPhase::Prepared, None, None, Uuid::new_v4());
+        wrong_generation.payload_generation_id = Some(Uuid::new_v4());
+        assert!(matches!(service.report(wrong_generation).await, Err(ModuleArtifactNodeReconciliationError::ObservationIdentityMismatch)));
         assert_eq!(initial.assignment.active_claim_id, Some(initial.claim_id));
         assert_eq!(
             initial.assignment.claim_expires_at,
@@ -4391,6 +4531,37 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+
+        // Simulate the future generation collector replacing the active
+        // physical identity. The minimal fixture deliberately has no CAS
+        // transition triggers; the owner claim must still fail closed.
+        let replacement_generation = Uuid::new_v4();
+        service.db.execute_unprepared(&format!(
+            "UPDATE module_artifact_blob_generations SET state='retired' WHERE generation_id='{physical_generation}';
+             INSERT INTO module_artifact_blob_generations VALUES ('{replacement_generation}', '{}',
+                 'module-artifact/objects/platform/generations/{replacement_generation}', 'published')",
+            digest('2'),
+        )).await.unwrap();
+        assert!(matches!(
+            service.claim_assignment(claim.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
+        ));
+        assert!(matches!(
+            service.heartbeat_assignment(heartbeat.clone()).await,
+            Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
+        ));
+        assert!(matches!(
+            service.report(report_from_work(&initial, ModuleReconciliationPhase::Prepared, None, None, Uuid::new_v4())).await,
+            Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
+        ));
+        assert!(service.db.execute_unprepared(&format!(
+            "UPDATE module_artifact_node_claim_payloads SET generation_id='{replacement_generation}' WHERE claim_id='{}'",
+            initial.claim_id
+        )).await.is_err(), "claim binding cannot be rewritten");
+        assert!(service.db.execute_unprepared(&format!(
+            "DELETE FROM module_artifact_node_claim_payloads WHERE claim_id='{}'",
+            initial.claim_id
+        )).await.is_err(), "claim binding cannot be removed");
 
         // A legacy SQLite timestamp cannot be safely compared lexically.
         service.db.execute_unprepared("UPDATE module_artifact_node_reconciliation_assignments SET claim_expires_at = '2999-01-01T00:00:00.123456+00:00'").await.unwrap();
@@ -4437,6 +4608,7 @@ mod tests {
         ));
         let prepared = service.claim_assignment(claim).await.unwrap().unwrap();
         assert_ne!(prepared.claim_id, initial.claim_id);
+        assert_eq!(prepared.payload_generation_id, Some(replacement_generation));
         assert!(matches!(
             service.heartbeat_assignment(heartbeat.clone()).await,
             Err(ModuleArtifactNodeReconciliationError::ClaimConflict)
@@ -4982,6 +5154,7 @@ mod tests {
             installation_scope: ModuleArtifactNodeInstallationScope::Platform,
             release_digest: digest('a'),
             payload_digest: digest('b'),
+            payload_generation_id: None,
             payload_kind: ArtifactPayloadKind::Rhai,
             payload_media_type: "application/vnd.rustok.rhai.source.v1".to_string(),
             admission_revision: 1,
@@ -5029,6 +5202,7 @@ mod tests {
             installation_scope: work.assignment.installation_scope,
             release_digest: work.assignment.release_digest.clone(),
             payload_digest: work.assignment.payload_digest.clone(),
+            payload_generation_id: work.payload_generation_id,
             payload_kind: work.assignment.payload_kind,
             payload_media_type: work.assignment.payload_media_type.clone(),
             admission_revision: work.assignment.admission_revision,
@@ -5088,6 +5262,11 @@ mod tests {
             .up(&SchemaManager::new(&database))
             .await
             .expect("deployment readiness migration");
+        database.execute_unprepared(
+            "CREATE TABLE module_artifact_blob_generations (generation_id TEXT PRIMARY KEY, digest TEXT NOT NULL, storage_key TEXT NOT NULL, state TEXT NOT NULL)",
+        ).await.expect("generation fixture");
+        crate::migrations::m20261208_000234_bind_node_claim_payload_generation::Migration
+            .up(&SchemaManager::new(&database)).await.expect("claim generation migration");
         database
     }
 

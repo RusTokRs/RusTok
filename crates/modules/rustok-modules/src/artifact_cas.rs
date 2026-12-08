@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     ArtifactBlobStore, ControlPlaneInfrastructure, DurableArtifactBlobStore,
-    ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
+    ModuleArtifactNodeAssignmentWorkItem, ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
     installation::{BlobGeneration, sha256_digest, valid_digest},
 };
 
@@ -87,6 +87,35 @@ impl StorageArtifactBlobStore {
             return Err(ModuleInstallationError::Blob("nil CAS generation identity".into()));
         }
         Ok(format!("{}/objects/platform/generations/{id}", self.prefix))
+    }
+
+    /// Read the exact owner-issued locator from an authenticated node work
+    /// item. The caller must receive it through the authorized agent port;
+    /// this storage adapter does not independently authenticate the claim.
+    pub async fn get_assignment_verified(
+        &self,
+        work: &ModuleArtifactNodeAssignmentWorkItem,
+    ) -> Result<Vec<u8>, ModuleInstallationError> {
+        let assignment = &work.assignment;
+        if work.claim_id.is_nil()
+            || assignment.active_claim_id != Some(work.claim_id)
+            || assignment.observation_revision != work.expected_observation_revision
+            || assignment.policy_revision != work.reconciliation.policy_revision
+            || !valid_digest(&assignment.release_digest)
+            || !valid_digest(&assignment.payload_digest)
+        {
+            return Err(ModuleInstallationError::Blob("invalid CAS assignment locator".into()));
+        }
+        match work.payload_generation_id {
+            Some(id) => {
+                let key = self.generation_path(id)?;
+                self.read_verified_path(&assignment.payload_digest, &key).await
+            }
+            None if self.generation_authority.is_none() => {
+                self.read_verified_path(&assignment.payload_digest, &self.blob_path(&assignment.payload_digest)?).await
+            }
+            None => Err(ModuleInstallationError::Blob("generation CAS requires an owner locator".into())),
+        }
     }
 
     async fn read_generation(

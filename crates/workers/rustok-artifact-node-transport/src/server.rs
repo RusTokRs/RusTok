@@ -320,6 +320,7 @@ mod tests {
             installation_scope: ModuleArtifactNodeInstallationScope::Platform,
             release_digest: format!("sha256:{}", "a".repeat(64)),
             payload_digest: format!("sha256:{}", "b".repeat(64)),
+            payload_generation_id: None,
             payload_kind: ArtifactPayloadKind::Rhai,
             payload_media_type: "application/vnd.rustok.rhai.source.v1".to_string(),
             admission_revision: 1,

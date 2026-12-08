@@ -11,6 +11,13 @@ deployment-owned node and agent identity. Claim commands are created from that
 identity, while heartbeat commands use its agent identifier. Reports must echo
 both the mapped node and agent identity before the owner sees them. Payload
 fields cannot select a node, agent, installation, release, or policy.
+The owner now binds a physical CAS generation UUID to each claim (including
+an explicit legacy absence). The work item and report carry an optional
+`payload_generation_id`; omission preserves the existing legacy JSON and
+report idempotency digest. A strict old reader rejects a generation-bearing
+item rather than silently accepting it. Upgrade both controller and agents
+and drain old claims before enabling the generation CAS composition. The
+owner validates the same persisted locator on replay, heartbeat and report.
 
 `ArtifactNodeReconciliationService.ReconcileTopology` is the operator-only
 surface. Its body has an expected durable-state revision, deployment intent revision (wire field `policy_revision`),

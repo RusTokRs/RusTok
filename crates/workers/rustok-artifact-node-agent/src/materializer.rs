@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use rustok_modules::{
-    ArtifactBlobStore, ArtifactPayloadKind, ModuleArtifactNodeAssignment,
+    ArtifactPayloadKind, ModuleArtifactNodeAssignment,
     ModuleArtifactNodeAssignmentWorkItem, ModuleInstallationError, StorageArtifactBlobStore,
 };
 use rustok_runtime::{
@@ -56,7 +56,7 @@ impl StorageArtifactNodeMaterializer {
         )?;
         let bytes = self
             .blobs
-            .get_verified(&assignment.payload_digest)
+            .get_assignment_verified(work)
             .await
             .map_err(classify_blob_error)?;
         materialize_module_payload(&self.layout, &assignment.payload_digest, &bytes)

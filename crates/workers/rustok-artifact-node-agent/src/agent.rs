@@ -300,6 +300,7 @@ where
             installation_scope: work.assignment.installation_scope,
             release_digest: work.assignment.release_digest.clone(),
             payload_digest: work.assignment.payload_digest.clone(),
+            payload_generation_id: work.payload_generation_id,
             payload_kind: work.assignment.payload_kind,
             payload_media_type: work.assignment.payload_media_type.clone(),
             admission_revision: work.assignment.admission_revision,
@@ -409,6 +410,8 @@ struct HealthEvidenceInput<'a> {
     installation_scope: rustok_modules::ModuleArtifactNodeInstallationScope,
     release_digest: &'a str,
     payload_digest: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payload_generation_id: Option<Uuid>,
     payload_kind: rustok_modules::ArtifactPayloadKind,
     payload_media_type: &'a str,
     admission_revision: u64,
@@ -434,6 +437,7 @@ fn health_evidence(
         installation_scope: work.assignment.installation_scope,
         release_digest: &work.assignment.release_digest,
         payload_digest: &work.assignment.payload_digest,
+        payload_generation_id: work.payload_generation_id,
         payload_kind: work.assignment.payload_kind,
         payload_media_type: &work.assignment.payload_media_type,
         admission_revision: work.assignment.admission_revision,
@@ -604,6 +608,7 @@ mod tests {
     ) -> ModuleArtifactNodeAssignmentWorkItem {
         ModuleArtifactNodeAssignmentWorkItem {
             claim_id: uuid::Uuid::new_v4(),
+            payload_generation_id: None,
             lease_expires_at: Utc::now(),
             expected_observation_revision: observation_revision,
             reconciliation: ModuleArtifactNodeReconciliationWorkIdentity {

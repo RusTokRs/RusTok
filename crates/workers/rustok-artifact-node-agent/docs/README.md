@@ -45,8 +45,13 @@ controller credential is never reused as sandbox-worker authority by default.
 
 ## Materialization and readiness
 
-For every claimed assignment the agent reads the exact durable CAS digest and
-then atomically materializes it at
+For every claimed assignment the agent reads the exact owner-issued physical
+CAS generation, if present, and verifies its SHA-256 digest. The locator is a
+UUID, not a caller-controlled storage path; a missing generation object never
+falls back to a digest path or another generation. Legacy claims explicitly
+omit the generation. The agent echoes the generation in its report and health
+evidence; it has no database access or active-generation discovery. It then
+atomically materializes the verified bytes at
 `<instance-root>/cache/module-runtime/payload/sha256/<shard>/<digest>`. Existing
 files are rehashed. Corrupt regular files are replaced from CAS; links,
 junctions, and other unsafe filesystem entries fail closed.

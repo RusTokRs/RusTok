@@ -201,7 +201,14 @@ active generations as protected; generation-mode digest deletion/inventory
 and unstaged publication are rejected. The ordinary facade composition and
 node-agent remain digest-path based until a coordinated cutover; do not mix
 these modes for live admission. Reserved orphan collection requires separate
-writer quiescence. Regression sources are authored but not executed.
+writer quiescence. Migration 000234 binds every node claim to its exact
+reconciliation, node, installation, release, digest and optional physical
+generation. Existing claims are backfilled as legacy, never upgraded by
+inference. The controller checks that the original binding remains current
+on replay, heartbeat and report; the agent reads only the issued UUID key,
+verifies bytes and echoes the UUID in its report and health evidence. The
+local cache remains digest-addressed. The ordinary publication composition
+is not switched yet. Regression sources are authored but not executed.
 
 Unconditional digest deletion cannot revoke an in-flight storage request
 by expiring its lease. A stalled deleting candidate therefore remains
