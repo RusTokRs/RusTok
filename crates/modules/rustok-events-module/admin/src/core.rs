@@ -28,6 +28,7 @@ pub struct EventDeliverySummaryViewModel {
     pub active_profile: String,
     pub desired_profile: String,
     pub connector_status: String,
+    pub route_status: String,
 }
 
 impl EventDeliverySummaryViewModel {
@@ -37,6 +38,12 @@ impl EventDeliverySummaryViewModel {
     ) -> Self {
         Self {
             active_profile: labels.profile_label(&config.active_profile).to_owned(),
+            route_status: match config.active_route_ready {
+                Some(true) => &labels.route_ready,
+                Some(false) => &labels.route_unavailable,
+                None => &labels.route_not_started,
+            }
+            .clone(),
             desired_profile: labels.profile_label(&config.desired_profile).to_owned(),
             connector_status: labels
                 .format_connector_status(&config.iggy_mode, config.iggy_configured),
@@ -57,6 +64,10 @@ pub struct EventsAdminLabels {
     pub active_profile: String,
     pub desired_profile: String,
     pub iggy_connector: String,
+    pub active_route: String,
+    pub route_ready: String,
+    pub route_unavailable: String,
+    pub route_not_started: String,
     pub iggy_ready: String,
     pub iggy_config_required: String,
     pub save_profile: String,
@@ -98,6 +109,14 @@ impl EventsAdminLabels {
             active_profile: i18n::t(locale, "events-active-profile", "Active profile"),
             desired_profile: i18n::t(locale, "events-desired-profile", "Desired profile"),
             iggy_connector: i18n::t(locale, "events-iggy-connector", "Iggy connector"),
+            active_route: i18n::t(locale, "events-active-route", "Delivery route"),
+            route_ready: i18n::t(locale, "events-route-ready", "Ready"),
+            route_unavailable: i18n::t(locale, "events-route-unavailable", "Unavailable"),
+            route_not_started: i18n::t(
+                locale,
+                "events-route-not-started",
+                "Not initialized on this host",
+            ),
             iggy_ready: i18n::t(locale, "events-iggy-ready", "ready"),
             iggy_config_required: i18n::t(
                 locale,
@@ -192,6 +211,7 @@ mod tests {
             iggy_mode: "external".to_string(),
             iggy_configured: true,
             iggy_journal_ready: false,
+            active_route_ready: None,
             restart_required: true,
         };
         assert!(can_save_profile(PROFILE_OUTBOX, &config, false));
@@ -212,6 +232,7 @@ mod tests {
             iggy_mode: "external".to_string(),
             iggy_configured: true,
             iggy_journal_ready: false,
+            active_route_ready: None,
             restart_required: true,
         };
         let labels = EventsAdminLabels::resolve(Some("en"));
@@ -219,6 +240,16 @@ mod tests {
         assert_eq!(vm.active_profile, "Outbox");
         assert_eq!(vm.desired_profile, "Outbox → Iggy");
         assert_eq!(vm.connector_status, "external (ready)");
+        assert_eq!(vm.route_status, "Not initialized on this host");
+
+        let iggy = EventDeliveryConfiguration {
+            active_profile: PROFILE_IGGY.to_string(),
+            active_route_ready: Some(false),
+            ..config
+        };
+        let vm = EventDeliverySummaryViewModel::from_configuration(&iggy, &labels);
+        assert_eq!(vm.active_profile, "Iggy");
+        assert_eq!(vm.route_status, "Unavailable");
     }
 
     #[test]

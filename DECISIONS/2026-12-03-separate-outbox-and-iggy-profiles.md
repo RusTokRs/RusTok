@@ -31,7 +31,9 @@ zero Outbox source rows, relay attempts, or consumer holds. The high-load
 profile needs an atomic handoff from owner transactions to Iggy before it
 can be activated. Admission includes the handoff and consumer prerequisites.
 
-The Iggy handoff uses PostgreSQL transactional logical messages.
+Both profiles implement the transactional outbox pattern. In this decision,
+capitalized **Outbox** refers to the SQL relay implementation, not the pattern
+or the Events contract. The Iggy handoff uses PostgreSQL transactional logical messages.
 The owner transaction writes the canonical envelope to the journal and a
 publisher forwards committed messages to Iggy. The application keeps the
 existing synchronous owner transaction and typed event contracts. PostgreSQL

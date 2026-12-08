@@ -359,7 +359,7 @@ for (const [source, start, end, guard, service, operation] of [
     'async fn event_delivery_configuration(',
     'async fn platform_settings(',
     'require_host_authority(ctx, HostAuthority::Read)?;',
-    'EventDeliverySettingsService::configuration',
+    'ServerEventDeliveryControl::new',
     'event delivery configuration read',
   ],
   [

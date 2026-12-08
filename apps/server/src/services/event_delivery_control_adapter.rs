@@ -3,6 +3,8 @@ use rustok_api::{
     EventDeliveryConfigurationSnapshot, EventDeliveryControl, EventDeliveryControlError,
     EventDeliveryUpdateOutcome,
 };
+use std::{sync::Arc, time::Duration};
+
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -29,11 +31,22 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
         let configuration = EventDeliverySettingsService::configuration(&self.runtime)
             .await
             .map_err(|error| EventDeliveryControlError::Configuration(error.to_string()))?;
-        let active_profile = self
-            .runtime
-            .shared_get::<std::sync::Arc<EventRuntime>>()
+        let event_runtime = self.runtime.shared_get::<Arc<EventRuntime>>();
+        let active_profile = event_runtime
+            .as_ref()
             .map(|runtime| runtime.delivery_profile)
             .unwrap_or(configuration.active_profile);
+        let active_route_ready = match event_runtime {
+            Some(runtime) => Some(
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    runtime.check_transport_readiness(&self.runtime),
+                )
+                .await
+                .is_ok_and(|result| result.is_ok()),
+            ),
+            None => None,
+        };
         let iggy = crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::configuration(&self.runtime)
             .await
             .map_err(|error| EventDeliveryControlError::Configuration(error.to_string()))?;
@@ -44,6 +57,7 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
             iggy_mode: iggy.desired_mode,
             iggy_configured: configuration.iggy_configured,
             iggy_journal_ready: configuration.iggy_journal_ready,
+            active_route_ready,
             restart_required: active_profile != configuration.desired_profile,
         })
     }
@@ -63,7 +77,7 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
             .map_err(|error| EventDeliveryControlError::UpdateFailed(error.to_string()))?;
         let active_profile = self
             .runtime
-            .shared_get::<std::sync::Arc<EventRuntime>>()
+            .shared_get::<Arc<EventRuntime>>()
             .map(|runtime| runtime.delivery_profile)
             .unwrap_or(self.runtime.settings().events.delivery_profile);
 
@@ -83,8 +97,6 @@ impl rustok_api::OutboxTenantDiagnostics for ServerOutboxTenantDiagnostics {
         &self,
         tenant_id: Uuid,
     ) -> Result<rustok_api::OutboxTenantDiagnosticsSnapshot, rustok_api::PortError> {
-        use rustok_core::{HealthStatus, RusToKModule};
-
         let counters = self.0.tenant_counters(tenant_id).await.map_err(|error| {
             tracing::warn!(%error, "Outbox tenant diagnostics query failed");
             rustok_api::PortError::unavailable(
@@ -92,17 +104,52 @@ impl rustok_api::OutboxTenantDiagnostics for ServerOutboxTenantDiagnostics {
                 "Outbox diagnostics are unavailable",
             )
         })?;
-        let health = match rustok_outbox::OutboxModule.health().await {
-            HealthStatus::Healthy => "healthy",
-            HealthStatus::Degraded => "degraded",
-            HealthStatus::Unhealthy => "unhealthy",
-        };
         Ok(rustok_api::OutboxTenantDiagnosticsSnapshot {
-            health,
             pending: counters.pending,
             dispatched: counters.dispatched,
             failed: counters.failed,
             max_retry_count: counters.max_retry_count,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::settings::RustokSettings;
+    use rustok_core::events::MemoryTransport;
+
+    #[tokio::test]
+    async fn route_status_uses_published_runtime_not_configured_profile() {
+        let db = rustok_test_utils::db::setup_test_db_with_migrations::<
+            rustok_migrations::SqliteTestMigrator,
+        >()
+        .await;
+        let mut settings = RustokSettings::default();
+        settings.events.delivery_profile = EventDeliveryProfile::Outbox;
+        let ctx = ServerRuntimeContext::new(db, settings);
+        let control = ServerEventDeliveryControl::new(ctx.clone());
+        assert_eq!(
+            control.configuration().await.unwrap().active_route_ready,
+            None
+        );
+
+        // A runtime selecting Iggy without a valid journal binding must not
+        // report the configured Outbox route as healthy.
+        ctx.shared_insert(Arc::new(EventRuntime {
+            delivery_profile: EventDeliveryProfile::Iggy,
+            iggy_mode: None,
+            transport: Arc::new(MemoryTransport::with_capacity(8)),
+            listener_bus: MemoryTransport::with_capacity(8).event_bus(),
+            relay_config: None,
+            outbox_retention: None,
+            owner_receipt_retention: None,
+            channel_capacity: 8,
+            relay_fallback_active: false,
+        }));
+        let configuration = control.configuration().await.unwrap();
+        assert_eq!(configuration.active_profile, "iggy");
+        assert_eq!(configuration.desired_profile, "outbox");
+        assert_eq!(configuration.active_route_ready, Some(false));
     }
 }

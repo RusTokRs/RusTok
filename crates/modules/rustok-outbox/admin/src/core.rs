@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxAdminBootstrap {
     pub tenant_slug: Option<String>,
-    pub health: String,
     pub counters: Vec<OutboxCounterSnapshot>,
     pub relay_notes: Vec<String>,
 }
@@ -20,7 +19,7 @@ pub struct OutboxAdminShellText {
     pub badge: String,
     pub title: String,
     pub subtitle: String,
-    pub health_label: String,
+    pub inactive: String,
     pub tenant_context_label: String,
     pub global_tenant_label: String,
     pub relay_notes_title: String,
@@ -37,11 +36,7 @@ pub fn outbox_info_cards(
     bootstrap: &OutboxAdminBootstrap,
     text: &OutboxAdminShellText,
 ) -> Vec<OutboxInfoCardViewModel> {
-    let mut cards = Vec::with_capacity(bootstrap.counters.len() + 2);
-    cards.push(OutboxInfoCardViewModel {
-        label: text.health_label.clone(),
-        value: bootstrap.health.clone(),
-    });
+    let mut cards = Vec::with_capacity(bootstrap.counters.len() + 1);
     cards.push(OutboxInfoCardViewModel {
         label: text.tenant_context_label.clone(),
         value: bootstrap
@@ -70,7 +65,7 @@ mod tests {
             badge: "outbox".to_string(),
             title: "Outbox Relay".to_string(),
             subtitle: "subtitle".to_string(),
-            health_label: "Health".to_string(),
+            inactive: "Inactive".to_string(),
             tenant_context_label: "Tenant context".to_string(),
             global_tenant_label: "global".to_string(),
             relay_notes_title: "Relay Notes".to_string(),
@@ -82,7 +77,6 @@ mod tests {
     fn outbox_info_cards_keep_core_owned_fallbacks() {
         let bootstrap = OutboxAdminBootstrap {
             tenant_slug: None,
-            health: "healthy".to_string(),
             counters: vec![OutboxCounterSnapshot {
                 key: "pending".to_string(),
                 label: "Pending events".to_string(),
@@ -94,17 +88,15 @@ mod tests {
 
         let cards = outbox_info_cards(&bootstrap, &text);
 
-        assert_eq!(cards.len(), 3);
-        assert_eq!(cards[0].value, "healthy");
-        assert_eq!(cards[1].value, "global");
-        assert_eq!(cards[2].value, "7");
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].value, "global");
+        assert_eq!(cards[1].value, "7");
     }
 
     #[test]
     fn outbox_info_cards_uses_explicit_tenant_slug() {
         let bootstrap = OutboxAdminBootstrap {
             tenant_slug: Some("acme-corp".to_string()),
-            health: "degraded".to_string(),
             counters: vec![],
             relay_notes: vec!["note1".to_string()],
         };
@@ -112,18 +104,15 @@ mod tests {
 
         let cards = outbox_info_cards(&bootstrap, &text);
 
-        assert_eq!(cards.len(), 2);
-        assert_eq!(cards[0].label, "Health");
-        assert_eq!(cards[0].value, "degraded");
-        assert_eq!(cards[1].label, "Tenant context");
-        assert_eq!(cards[1].value, "acme-corp");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].label, "Tenant context");
+        assert_eq!(cards[0].value, "acme-corp");
     }
 
     #[test]
     fn outbox_bootstrap_serde_roundtrip() {
         let bootstrap = OutboxAdminBootstrap {
             tenant_slug: Some("my-tenant".to_string()),
-            health: "healthy".to_string(),
             counters: vec![
                 OutboxCounterSnapshot {
                     key: "pending".to_string(),
@@ -144,7 +133,6 @@ mod tests {
             serde_json::from_str(&json).expect("deserialize bootstrap");
 
         assert_eq!(deserialized.tenant_slug, bootstrap.tenant_slug);
-        assert_eq!(deserialized.health, bootstrap.health);
         assert_eq!(deserialized.counters.len(), 2);
         assert_eq!(deserialized.counters[0].key, "pending");
         assert_eq!(deserialized.counters[0].value, 12);

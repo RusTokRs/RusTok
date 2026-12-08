@@ -22,6 +22,9 @@ pub struct EventDeliveryConfigurationSnapshot {
     pub iggy_mode: String,
     pub iggy_configured: bool,
     pub iggy_journal_ready: bool,
+    /// Observation of the admitted route, not end-to-end delivery or consumer lag.
+    /// `None` means this host has no published delivery runtime.
+    pub active_route_ready: Option<bool>,
     pub restart_required: bool,
 }
 
@@ -56,7 +59,6 @@ impl std::fmt::Debug for SharedEventDeliveryControl {
 /// Tenant-scoped diagnostics from the admitted Outbox backend, not a publisher.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutboxTenantDiagnosticsSnapshot {
-    pub health: &'static str,
     pub pending: u64,
     pub dispatched: u64,
     pub failed: u64,

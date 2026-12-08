@@ -51,13 +51,14 @@ and joins them before closing their shared connector.
    saving the delivery profile. An active Iggy installation needs a reverse
    cutover before switching to Outbox.
 4. Save the desired profile and perform a controlled server restart.
-5. Confirm the active profile in Events. Outbox counts in `eventsStatus`
-   come from the admitted Events writer and are absent for Iggy. Readiness
-   validates the Iggy journal and broker route against the admitted runtime.
-   The Outbox dead-letter list and replay API return `404 outbox_inactive`
-   when Events is not using Outbox. The native Outbox page consumes a
-   tenant-scoped read port that the server provides only when Events admits
-   Outbox. The UI package does not query Outbox tables.
+5. Confirm the active profile and delivery route in Events. Both admin clients
+   show the admitted route's readiness, separate from the saved profile and
+   the prerequisites for activating Iggy. This checks the publication path,
+   not consumer progress; an uninitialized host reports no observation.
+   The Outbox tenant page only shows SQL relay counters, and explains when
+   that relay is inactive instead of showing an error or zero counts.
+   The Outbox dead-letter list and replay API still return `404 outbox_inactive`
+   without the SQL relay. These counters and actions are not Events-wide.
 
 The connector accepts a resolver and key for the password. It resolves the
 password inside the server process.
@@ -182,12 +183,16 @@ requires a new journal generation and broker route.
 
 ## Runtime path
 
-Business modules publish through `TransactionalEventBus`. Outbox-backed
-profiles write the event to Outbox with the owner transaction. The Iggy
-profile writes the event to the PostgreSQL transactional logical journal.
-Its runtime creates neither an Outbox relay nor an Outbox retention worker.
-Its readiness checks the bound broker and journal, plus both delivery workers
-on worker hosts. Outbox queue counts are absent from Iggy status.
+Business modules publish through `TransactionalEventBus`. Both profiles use
+a transactional outbox **pattern**: the event is captured durably in the
+transaction that owns the business change, then forwarded asynchronously.
+The SQL Outbox relay uses `sys_events`. The Iggy route uses PostgreSQL's
+transactional logical journal, then forwards committed WAL messages to Iggy;
+Iggy itself is not called inside the business transaction. This route does not
+write `sys_events` and does not start a SQL Outbox relay or retention worker.
+`eventDeliveryConfiguration.activeRouteReady` validates the admitted Iggy
+journal and broker route. `eventsStatus` SQL relay counters remain absent for
+Iggy: PostgreSQL WAL and broker consumer positions are not tenant queue counts.
 
 The Events module manifest is independent of the selected transport. GraphQL
 module lifecycle commands and REST and GraphQL artifact security commands use

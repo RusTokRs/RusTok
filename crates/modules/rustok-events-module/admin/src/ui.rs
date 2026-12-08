@@ -177,6 +177,8 @@ fn EventsDeliveryAdmin() -> impl IntoView {
                                         <dl class="grid gap-2 text-sm sm:grid-cols-2 lg:max-w-2xl">
                                             <dt class="text-muted-foreground">{labels_view.active_profile.clone()}</dt>
                                             <dd class="font-mono">{summary.active_profile}</dd>
+                                            <dt class="text-muted-foreground">{labels_view.active_route.clone()}</dt>
+                                            <dd>{summary.route_status}</dd>
                                             <dt class="text-muted-foreground">{labels_view.desired_profile.clone()}</dt>
                                             <dd class="font-mono">{summary.desired_profile}</dd>
                                             <dt class="text-muted-foreground">{labels_view.iggy_connector.clone()}</dt>

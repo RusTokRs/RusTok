@@ -39,6 +39,8 @@ pub struct EventDeliveryConfigurationPayload {
     pub iggy_mode: String,
     pub iggy_configured: bool,
     pub iggy_journal_ready: bool,
+    /// Health of the admitted route; null when this host has no active delivery runtime.
+    pub active_route_ready: Option<bool>,
     pub restart_required: bool,
 }
 

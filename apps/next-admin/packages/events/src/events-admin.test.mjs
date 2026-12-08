@@ -133,6 +133,7 @@ test('GraphQL queries expose the required schema fields', () => {
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /iggyMode/);
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /iggyConfigured/);
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /iggyJournalReady/);
+  assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /activeRouteReady/);
   assert.match(api.EVENT_DELIVERY_CONFIGURATION_QUERY, /restartRequired/);
 
   // Mutation fields

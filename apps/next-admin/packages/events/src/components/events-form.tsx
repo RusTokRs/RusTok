@@ -182,6 +182,14 @@ export function EventsForm({
                 ? t(desiredProfile.label)
                 : configuration.desiredProfile}
             </dd>
+            <dt className='text-muted-foreground'>{t('status.activeRoute')}</dt>
+            <dd className='font-medium'>
+              {configuration.activeRouteReady == null
+                ? t('status.routeNotStarted')
+                : configuration.activeRouteReady
+                  ? t('status.routeReady')
+                  : t('status.routeUnavailable')}
+            </dd>
             {status.pendingEvents !== null && (
               <>
                 <dt className='text-muted-foreground'>{t('status.pendingEvents')}</dt>

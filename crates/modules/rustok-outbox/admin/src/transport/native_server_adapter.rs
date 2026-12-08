@@ -4,7 +4,7 @@ use crate::core::OutboxAdminBootstrap;
 #[cfg(feature = "ssr")]
 use crate::core::OutboxCounterSnapshot;
 
-pub async fn fetch_bootstrap_native() -> Result<OutboxAdminBootstrap, ServerFnError> {
+pub async fn fetch_bootstrap_native() -> Result<Option<OutboxAdminBootstrap>, ServerFnError> {
     outbox_bootstrap_native().await
 }
 
@@ -31,7 +31,7 @@ fn require_outbox_admin_tenant_scope(
 }
 
 #[server(prefix = "/api/fn", endpoint = "outbox/bootstrap")]
-async fn outbox_bootstrap_native() -> Result<OutboxAdminBootstrap, ServerFnError> {
+async fn outbox_bootstrap_native() -> Result<Option<OutboxAdminBootstrap>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{
@@ -66,18 +66,20 @@ async fn outbox_bootstrap_native() -> Result<OutboxAdminBootstrap, ServerFnError
             ));
         }
 
-        let provider = use_context::<rustok_api::HostRuntimeContext>()
-            .and_then(|host| host.shared_get::<SharedOutboxTenantDiagnostics>())
-            .ok_or_else(|| ServerFnError::new("Outbox diagnostics are unavailable on this host"))?;
+        let host = use_context::<rustok_api::HostRuntimeContext>()
+            .ok_or_else(|| ServerFnError::new("Host runtime is unavailable"))?;
+        let Some(provider) = host.shared_get::<SharedOutboxTenantDiagnostics>() else {
+            // No SQL relay was admitted on this host. Do not invent queue counts.
+            return Ok(None);
+        };
         let counters = provider
             .0
             .snapshot(tenant.id)
             .await
             .map_err(ServerFnError::new)?;
 
-        Ok(OutboxAdminBootstrap {
+        Ok(Some(OutboxAdminBootstrap {
             tenant_slug: Some(tenant.slug),
-            health: counters.health.to_owned(),
             counters: vec![
                 OutboxCounterSnapshot {
                     key: "pending".to_string(),
@@ -105,7 +107,7 @@ async fn outbox_bootstrap_native() -> Result<OutboxAdminBootstrap, ServerFnError
                 "This module-owned UI is read-only and does not replace transport controllers."
                     .to_string(),
             ],
-        })
+        }))
     }
     #[cfg(not(feature = "ssr"))]
     {

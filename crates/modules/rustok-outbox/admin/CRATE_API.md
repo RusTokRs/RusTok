@@ -18,7 +18,7 @@
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `OutboxAdminBootstrap`: Carries tenant slug, health string, counter snapshots, and relay notes.
+- `OutboxAdminBootstrap`: Carries the tenant slug, SQL relay counters, and relay notes. Bootstrap returns no snapshot when the relay is inactive.
 - `OutboxCounterSnapshot`: Metric key, localized label, and numeric value.
 - `OutboxAdminShellText`: Localized labels for cards and page layout.
 

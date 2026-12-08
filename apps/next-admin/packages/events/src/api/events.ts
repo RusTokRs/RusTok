@@ -23,6 +23,7 @@ export interface EventDeliveryConfiguration {
   iggyMode: string;
   iggyConfigured: boolean;
   iggyJournalReady: boolean;
+  activeRouteReady: boolean | null;
   restartRequired: boolean;
 }
 
@@ -42,7 +43,7 @@ query EventsStatus {
 export const EVENT_DELIVERY_CONFIGURATION_QUERY = `
 query EventDeliveryConfiguration {
   eventDeliveryConfiguration {
-    activeProfile desiredProfile iggyMode iggyConfigured iggyJournalReady restartRequired
+    activeProfile desiredProfile iggyMode iggyConfigured iggyJournalReady activeRouteReady restartRequired
   }
 }`;
 

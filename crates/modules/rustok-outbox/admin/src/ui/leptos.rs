@@ -55,7 +55,7 @@ pub fn OutboxAdmin() -> impl IntoView {
             <Suspense fallback=move || view! { <div class="h-32 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
                     outbox_bootstrap.get().map(|result| match result {
-                        Ok(bootstrap) => {
+                        Ok(Some(bootstrap)) => {
                             let text = shell.clone();
                             let cards = outbox_info_cards(&bootstrap, &text);
                             view! {
@@ -81,6 +81,12 @@ pub fn OutboxAdmin() -> impl IntoView {
                             }
                             .into_any()
                         }
+                        Ok(None) => view! {
+                            <div class="rounded-2xl border border-border bg-card px-5 py-4 text-sm text-muted-foreground">
+                                {shell.inactive.clone()}
+                            </div>
+                        }
+                        .into_any(),
                         Err(err) => view! {
                             <div class="rounded-2xl border border-destructive/30 bg-destructive/10 px-5 py-4 text-sm text-destructive">
                                 {format!("{}: {err}", shell.load_error_prefix.clone())}
@@ -101,9 +107,13 @@ fn shell_text(locale: Option<&str>) -> OutboxAdminShellText {
         subtitle: t(
             locale,
             "outbox.subtitle",
-            "Module-owned overview for transactional event persistence, retry pressure, and relay health.",
+            "Tenant counters for the SQL Outbox relay.",
         ),
-        health_label: t(locale, "outbox.health", "Health"),
+        inactive: t(
+            locale,
+            "outbox.inactive",
+            "The SQL Outbox relay is not active on this host. See Events for the active delivery route.",
+        ),
         tenant_context_label: t(locale, "outbox.tenantContext", "Tenant context"),
         global_tenant_label: t(locale, "outbox.global", "global"),
         relay_notes_title: t(locale, "outbox.notes.title", "Relay Notes"),

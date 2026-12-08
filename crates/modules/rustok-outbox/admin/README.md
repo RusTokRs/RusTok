@@ -31,3 +31,7 @@ Leptos admin UI package for the `rustok-outbox` module.
 
 - [CRATE_API.md](CRATE_API.md)
 - See [platform docs](../../../../docs/index.md).
+
+The page reports tenant-scoped SQL relay counters only. It displays an inactive
+state when the host does not run that relay. See Events for the common delivery
+route check, including the PostgreSQL journal and broker on Iggy.

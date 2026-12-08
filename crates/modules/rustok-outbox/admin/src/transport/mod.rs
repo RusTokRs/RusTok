@@ -26,7 +26,7 @@ impl From<leptos::prelude::ServerFnError> for OutboxTransportError {
     }
 }
 
-pub async fn fetch_bootstrap() -> Result<OutboxAdminBootstrap, OutboxTransportError> {
+pub async fn fetch_bootstrap() -> Result<Option<OutboxAdminBootstrap>, OutboxTransportError> {
     native_server_adapter::fetch_bootstrap_native()
         .await
         .map_err(Into::into)

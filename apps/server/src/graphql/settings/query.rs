@@ -3,9 +3,13 @@ use async_graphql::{Context, FieldError, Object, Result};
 use std::fmt::Display;
 
 use crate::context::{AuthContext, TenantContext};
+use crate::services::event_delivery_control_adapter::ServerEventDeliveryControl;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::settings_service::{SettingsError, SettingsService};
-use rustok_api::{HostAuthority, Permission, graphql::GraphQLError, has_effective_permission};
+use rustok_api::{
+    EventDeliveryControl, HostAuthority, Permission, graphql::GraphQLError,
+    has_effective_permission,
+};
 
 use super::types::{
     EventDeliveryConfigurationPayload, IggyConnectorConfigurationPayload, PlatformSettingsPayload,
@@ -129,21 +133,24 @@ impl SettingsQuery {
         require_host_authority(ctx, HostAuthority::Read)?;
         let runtime_ctx = ctx.data::<ServerRuntimeContext>()?;
 
-        let configuration = crate::services::event_delivery_settings_service::EventDeliverySettingsService::configuration(runtime_ctx)
+        let configuration = ServerEventDeliveryControl::new(runtime_ctx.clone())
+            .configuration()
             .await
-            .map_err(|error| graphql_settings_internal_error("Unable to read event delivery configuration", error))?;
-        let active_profile = configuration.active_profile;
-        let iggy = crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::configuration(runtime_ctx)
-            .await
-            .map_err(|error| graphql_settings_internal_error("Unable to read Iggy connector configuration", error))?;
+            .map_err(|error| {
+                graphql_settings_internal_error(
+                    "Unable to read event delivery configuration",
+                    error,
+                )
+            })?;
 
         Ok(EventDeliveryConfigurationPayload {
-            active_profile: active_profile.as_str().to_string(),
-            desired_profile: configuration.desired_profile.as_str().to_string(),
-            iggy_mode: iggy.desired_mode,
+            active_profile: configuration.active_profile,
+            desired_profile: configuration.desired_profile,
+            iggy_mode: configuration.iggy_mode,
             iggy_configured: configuration.iggy_configured,
             iggy_journal_ready: configuration.iggy_journal_ready,
-            restart_required: active_profile != configuration.desired_profile,
+            active_route_ready: configuration.active_route_ready,
+            restart_required: configuration.restart_required,
         })
     }
 

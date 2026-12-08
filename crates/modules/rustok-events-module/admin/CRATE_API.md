@@ -32,6 +32,7 @@
 
 ### Events / Outbox Side Effects
 - Saves the desired profile for activation after a controlled restart.
+- Shows the admitted route check independently of the desired profile. This is not a consumer lag or per-tenant queue metric.
 
 ### Errors / Failure Codes
 - Validation failures reported cleanly in UI without panics.
