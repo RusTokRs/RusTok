@@ -226,6 +226,7 @@ async fn resolve_in_tx(
                 return Ok(None);
             };
             if enforce_owned_scope(security, Resource::ForumReplies, Action::Read, reply.author_id).is_err()
+                || reply.deleted_at.is_some()
                 || reply.status == ReplyStatus::Deleted
                 || (reply.status != ReplyStatus::Approved
                     && (!owner_read || !can_read_non_public(security, Resource::ForumReplies, reply.author_id)))
@@ -243,6 +244,7 @@ async fn resolve_in_tx(
     };
     // Parent Read is mandatory even when the caller can read the reply itself.
     if enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id).is_err()
+        || topic.deleted_at.is_some()
         || topic.status == TopicStatus::Archived
     {
         return Ok(None);
