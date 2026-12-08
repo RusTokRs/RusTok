@@ -4442,3 +4442,14 @@ Category: destructive storage effects. Dimensions: identity, concurrency, retrie
 Owner implementation: [CAS adapter](../../crates/modules/rustok-modules/src/artifact_cas.rs),
 [GC authority](../../crates/modules/rustok-modules/src/installation/store/blob_gc.rs).
 Generation-mode regression sources are authored, not executed.
+
+The legacy CAS cutover has the same ABA boundary for creates: a successful
+copy receipt is not publication authority, and matching bytes on an
+AlreadyExists response do not prove which allocation wrote them. Reserve a
+new UUID and durable copy attempt before create, rehash the actual target
+and source, and seal one immutable selected receipt. After an ambiguous
+write, use a fresh allocation; replay of a selected receipt rehashes the
+actual objects and must not recreate its key. Keep prepared allocations
+non-serving until the coordinated cutover. Detect:
+`rg -n 'prepare_legacy_blob_generation|module_artifact_blob_cutover_copies' crates/modules/rustok-modules`.
+Preparation regressions are authored, not executed.

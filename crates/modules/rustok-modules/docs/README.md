@@ -235,6 +235,32 @@ migrate verified legacy bytes and coordinate publication/read/worker cutover.
 Provider and PostgreSQL concurrency verification, migration execution and
 regression execution remain pending.
 
+### Legacy CAS byte preparation (not activation)
+
+Migration 000236 records a permanent copy attempt keyed by the generation
+UUID, binding the logical digest, exact size and reservation time. The
+owner-composed generation store exposes `prepare_legacy_blob_generation`
+for one canonical legacy digest. It verifies source bytes, locks the
+per-digest authority, rejects active generations and outstanding delete
+claims, and commits the attempt and reserved physical allocation before
+a create-only external write. It rehashes actual target and source bytes
+before recording verification. A concurrent winner is selected once per
+digest; its exact physical bytes are checked before returning the receipt.
+A lost or corrupt selected copy fails closed; it is never recreated at that
+key. Failed/ambiguous writes and concurrent losers retain their allocations
+without GC authority. A receipt cannot be reset, replaced or deleted, and
+its allocation cannot be promoted by ordinary generation publication.
+Both legacy source and live composition remain unchanged.
+
+This is non-serving preparation, not a frozen inventory or writer-drain
+certificate. Legacy GC can still change legacy storage; later cutover must
+fence and drain old processes, reconcile all legacy claims, enumerate and
+verify the complete retained/referenced inventory and prepared targets again
+under the maintenance boundary, and activate readers, node claims, writers
+and GC coherently. A missing prepared target requires explicit reconciliation
+with a fresh identity, not automatic overwrite. No legacy cleanup or
+production switch is enabled. Migration and regression sources are unrun.
+
 ### Durable CAS retention/collection admission
 
 Migration m20261208_000227 makes a durable published-blob delete claim and

@@ -215,9 +215,15 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   Legacy GC cannot claim active generations or complete generation claims;
   its stalled digest-path claims still require offline reconciliation.
   Ordinary publication and the production worker remain on the legacy CAS
-  composition. Verified-byte cutover, drain of old effects, migration of
-  existing bytes, reserved-orphan reconciliation and provider/concurrency
-  verification remain pending. Migration and regression sources are unrun.
+  composition. Migration 000236 adds permanent per-generation legacy copy
+  attempts and a single immutable verified receipt per digest. The explicit
+  owner generation store can prepare a digest by copying and rehashing its
+  legacy bytes into a fresh reserved key; it cannot publish or collect that
+  key. Replay rehashes both source and selected target. A failed create
+  remains reserved; never retry the key or treat AlreadyExists as ownership.
+  This is preparation only: fleet drain, frozen complete inventory, final
+  re-verification, coordinated activation, legacy cleanup and reserved-orphan
+  reconciliation remain pending. Migration and regression sources are unrun.
 
 Migration preflight now shares `rustok-core::MigrationSafetyAssessment` with
 schema tooling. Automatic admission checks that fact, settings protection and

@@ -122,18 +122,22 @@ still require offline recovery. Object migration and published CAS generation
 cutover remain open. See the accepted
 [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
 
-The next storage-authority cutover must distinguish logical content digest
-from a durable, never-reused physical object identity. Under an accepted
-layout/cutover ADR, bind every publication reservation, read, inventory
-entry and delete claim to the physical identity; retain allocation and
-retirement evidence after collection. A retry may delete only the same
-retired physical identity, never a later publication of the same digest.
-Private object upload, copy, snapshot and recovery writers need the same
-non-reuse guarantee before expired external claims can be safely reclaimed.
-The migration must account for already deleted keys and drain old writers;
-do not infer historical generations from missing candidate rows. Existing
-digest-only deletion is not safe to reclaim automatically. Production
-storage and PostgreSQL concurrency verification remain release gates.
+Published CAS now has permanent physical allocation and exact-generation
+GC in the explicit owner composition (000233–000235). Migration 000236 and
+`prepare_legacy_blob_generation` implement per-digest non-serving legacy
+byte preparation: a committed one-shot allocation, create-only copy,
+source/target digest and size verification, and immutable selected receipt.
+A retry never writes an allocated key; replay checks both actual objects.
+No copy allocation is published or collectible by this path. These source
+changes do not certify a complete inventory or writer quiescence. The
+remaining cutover must drain/fence legacy publishers, collectors and node
+agents, reconcile outstanding claims without timeout takeover, freeze and
+re-verify complete retained/referenced bytes and copy evidence, switch
+production readers/writers/claims/GC under durable monotonic authority, and
+only then permit separately authorized legacy cleanup. Reserved orphan
+reconciliation and replacement of a lost selected receipt require explicit
+fresh-allocation authority. Production storage, migration, PostgreSQL
+concurrency and interruption verification remain open; tests are unrun.
 
 The static N/N+1 settings guard is not complete. The static distribution build
 and admitted release do not retain the predecessor and candidate settings

@@ -702,3 +702,125 @@ async fn generation_gc_collects_exact_key_and_never_touches_a_republished_digest
     assert_eq!(blobs.reconcile_generation_blobs(&policy).await.unwrap().pending_grace, 1);
     assert_eq!(blobs.get_verified(&digest).await.unwrap(), payload);
 }
+
+
+#[tokio::test]
+async fn legacy_copy_receipt_is_nonserving_and_replay_rehashes_both_objects() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let storage = StorageRuntime::in_memory();
+    let legacy = owner.artifact_blob_store(storage.clone());
+    let generation = owner.artifact_blob_generation_store(storage.clone());
+    let payload = b"legacy CAS cutover payload";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    let legacy_key = Path::from(format!(
+        "module-artifact/objects/platform/sha256/{}/{}/{}",
+        &digest[7..9], &digest[9..11], &digest[7..],
+    ));
+    assert!(generation.prepare_legacy_blob_generation(&digest).await.is_err());
+    legacy.put_verified(&digest, payload).await.unwrap();
+    assert!(legacy.prepare_legacy_blob_generation(&digest).await.is_err());
+    let receipt = generation.prepare_legacy_blob_generation(&digest).await.unwrap();
+    assert_eq!(receipt.digest, digest);
+    assert_eq!(receipt.size_bytes, payload.len() as u64);
+    let key = Path::from(format!("module-artifact/objects/platform/generations/{}", receipt.generation_id));
+    assert_eq!(storage.objects.get(&key).await.unwrap().bytes().await.unwrap().as_ref(), payload);
+    assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
+    assert!(generation.get_verified(&digest).await.is_err(), "preparation is not active publication");
+    assert_eq!(generation.reconcile_generation_blobs(
+        &rustok_modules::SeaOrmArtifactBlobRetentionPolicy::default(),
+    ).await.unwrap().scanned, 0, "preparation is not GC inventory");
+
+    let reopened = ModuleControlPlane::new(db.clone()).artifact_blob_generation_store(storage.clone());
+    assert_eq!(reopened.prepare_legacy_blob_generation(&digest).await.unwrap(), receipt);
+    for sql in [
+        "UPDATE module_artifact_blob_generations SET state='published' WHERE generation_id=?1",
+        "UPDATE module_artifact_blob_cutover_copies SET verified_at=NULL WHERE generation_id=?1",
+        "UPDATE module_artifact_blob_cutover_copies SET size_bytes=size_bytes+1 WHERE generation_id=?1",
+        "DELETE FROM module_artifact_blob_cutover_copies WHERE generation_id=?1",
+        "INSERT OR REPLACE INTO module_artifact_blob_cutover_copies
+         SELECT generation_id,digest,size_bytes,reserved_at,NULL
+         FROM module_artifact_blob_cutover_copies WHERE generation_id=?1",
+    ] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(), sql, vec![receipt.generation_id.to_string().into()],
+        )).await.is_err(), "must reject {sql}");
+    }
+    storage.objects.put(&legacy_key, b"wrong source".to_vec().into()).await.unwrap();
+    assert!(reopened.prepare_legacy_blob_generation(&digest).await.is_err(), "source replay must rehash");
+    storage.objects.put(&legacy_key, payload.to_vec().into()).await.unwrap();
+    storage.objects.put(&key, b"wrong target".to_vec().into()).await.unwrap();
+    assert!(reopened.prepare_legacy_blob_generation(&digest).await.is_err(), "receipt cannot hide target corruption");
+    storage.objects.delete(&key).await.unwrap();
+    assert!(reopened.prepare_legacy_blob_generation(&digest).await.is_err(), "missing selected allocation cannot be recreated");
+    assert!(storage.objects.head(&key).await.is_err());
+    assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
+}
+
+#[tokio::test]
+async fn failed_legacy_copy_never_reuses_its_key_or_turns_collision_into_receipt() {
+    use rustok_modules::{ControlPlaneClock, ControlPlaneIdGenerator, ControlPlaneInfrastructure};
+    use std::{collections::VecDeque, sync::{Arc, Mutex}};
+
+    struct Clock;
+    impl ControlPlaneClock for Clock {
+        fn now(&self) -> DateTime<Utc> { fixed_time() }
+    }
+    struct Ids(Mutex<VecDeque<Uuid>>);
+    impl ControlPlaneIdGenerator for Ids {
+        fn new_id(&self) -> Uuid { self.0.lock().unwrap().pop_front().unwrap() }
+    }
+
+    let db = setup_test_db().await;
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let owner = ModuleControlPlane::with_infrastructure(
+        db.clone(), ControlPlaneInfrastructure::new(
+            Arc::new(Clock), Arc::new(Ids(Mutex::new(VecDeque::from([first, first, second])))),
+        ),
+    );
+    let storage = StorageRuntime::in_memory();
+    let legacy = owner.artifact_blob_store(storage.clone());
+    let generation = owner.artifact_blob_generation_store(storage.clone());
+    let payload = b"legacy collision fixture";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    legacy.put_verified(&digest, payload).await.unwrap();
+    let first_key = Path::from(format!("module-artifact/objects/platform/generations/{first}"));
+    storage.objects.put(&first_key, payload.to_vec().into()).await.unwrap();
+    assert!(generation.prepare_legacy_blob_generation(&digest).await.is_err(), "matching bytes do not prove create ownership");
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT verified_at FROM module_artifact_blob_cutover_copies WHERE generation_id=?1",
+        vec![first.to_string().into()],
+    )).await.unwrap().expect("failed attempt is durable");
+    assert_eq!(row.try_get::<Option<String>>("", "verified_at").unwrap(), None);
+    storage.objects.delete(&first_key).await.unwrap();
+    assert!(generation.prepare_legacy_blob_generation(&digest).await.is_err(), "allocated key cannot be retried");
+    assert!(storage.objects.head(&first_key).await.is_err());
+    let receipt = generation.prepare_legacy_blob_generation(&digest).await.unwrap();
+    assert_eq!(receipt.generation_id, second);
+    assert_eq!(receipt.size_bytes, payload.len() as u64);
+    // The generator has no remaining IDs; exact replay must not allocate.
+    assert_eq!(generation.prepare_legacy_blob_generation(&digest).await.unwrap(), receipt);
+    assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
+    assert!(generation.get_verified(&digest).await.is_err());
+}
+
+#[tokio::test]
+async fn legacy_copy_does_not_infer_safety_from_an_expired_delete_claim() {
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db);
+    let storage = StorageRuntime::in_memory();
+    let legacy = owner.artifact_blob_store(storage.clone());
+    let generation = owner.artifact_blob_generation_store(storage);
+    let payload = b"legacy deleting claim fixture";
+    let digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(payload)));
+    legacy.put_verified(&digest, payload).await.unwrap();
+    let store = owner.installation();
+    let old = fixed_time() - Duration::days(1);
+    store.mark_unreferenced_blob(&digest, old, old).await.unwrap();
+    assert!(matches!(store.claim_unreferenced_blob_gc(&digest, old).await.unwrap(),
+        ArtifactBlobGcClaimOutcome::Claimed(_)));
+    assert!(generation.prepare_legacy_blob_generation(&digest).await.is_err());
+    assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
+}

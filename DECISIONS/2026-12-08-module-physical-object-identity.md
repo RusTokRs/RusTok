@@ -105,6 +105,20 @@ revision; repeated delete including NotFound is safe without lease takeover.
 Completion checks the binding and revision under the digest fence; a delayed
 worker cannot clear another claim. Reserved orphan collection is excluded.
 Do not mix the two live compositions.
+Migration 000236 introduces permanent legacy copy attempts and a single
+selected verified receipt per digest. Preparation may run without activating
+a generation: allocate and commit a new reserved UUID under the digest fence,
+reject active generations and deleting claims, create-only copy the verified
+legacy bytes, rehash source and exact destination and record size/verification
+evidence. The attempt identity and receipt are immutable, and ordinary
+publication of any copy allocation is forbidden. Retry after an uncertain
+create uses a fresh UUID; replay of the selected receipt verifies both
+objects and never recreates missing bytes. Concurrent losers remain reserved.
+This evidence is not a storage freeze, a complete inventory, or proof of
+external-effect quiescence. Before promotion a later durable cutover must
+re-verify the frozen complete inventory and exact selected targets, prove
+legacy effects drained and switch every live consumer together. No legacy
+source deletion is authorized by copy preparation.
 Migration 000234 permanently binds node claim UUIDs to the exact assignment
 and optional generation UUID. An old claim cannot resolve a new generation
 on replay; replay, heartbeat and report require the original binding to
@@ -149,8 +163,9 @@ New private object, chunk, snapshot, restore and migration keys use disjoint suf
 published-CAS writers require a coordinated cutover with actual byte
 verification, a drain of old effects, and retained generation evidence. The
 target generation layout is defined above; exact-generation GC is implemented
-in the explicit owner path, while migration of actual bytes and the coordinated
-reader/writer/worker cutover remain pending. There is no automatic legacy recovery
+in the explicit owner path, and verified per-digest legacy byte preparation
+is implemented without activating the destination. Complete frozen inventory
+migration and coordinated reader/writer/worker cutover remain pending. There is no automatic legacy recovery
 based on a missing candidate or expired lease alone.
 
 ## Alternatives and consequences

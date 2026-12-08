@@ -12,7 +12,7 @@ use crate::{
     ArtifactBlobGcClaimOutcome, ArtifactBlobGcMarkOutcome, ArtifactBlobGcReport,
     ArtifactBlobRetentionPolicy, ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS,
     ModuleArtifactNodeAssignmentWorkItem, ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
-    installation::{BlobGeneration, sha256_digest, valid_digest},
+    installation::{BlobGeneration, LegacyBlobCopyAdmission, LegacyBlobCopyReceipt, sha256_digest, valid_digest},
 };
 
 /// Durable artifact CAS backed by platform-controlled object storage.
@@ -165,6 +165,65 @@ impl StorageArtifactBlobStore {
         }
         if authority.active_blob_generation(&staged.digest).await? != Some(active) {
             return Err(ModuleInstallationError::Blob("CAS active generation changed".into()));
+        }
+        Ok(())
+    }
+
+    /// Prepare one legacy digest for a later coordinated cutover. The
+    /// destination stays reserved (not active), even after verification.
+    /// This operation never retires or deletes the legacy source and is
+    /// not proof that the legacy writers or collectors have drained.
+    pub async fn prepare_legacy_blob_generation(
+        &self,
+        digest: &str,
+    ) -> Result<LegacyBlobCopyReceipt, ModuleInstallationError> {
+        let authority = self.generation_authority.as_ref().ok_or_else(|| {
+            ModuleInstallationError::Blob("legacy CAS copy requires owner generation composition".into())
+        })?;
+        let source_key = self.blob_path(digest)?;
+        let source = self.read_verified_path(digest, &source_key).await?;
+        let size_bytes = u64::try_from(source.len()).map_err(|error| {
+            ModuleInstallationError::Blob(error.to_string())
+        })?;
+        let receipt = match authority.reserve_legacy_blob_copy(digest, size_bytes).await? {
+            LegacyBlobCopyAdmission::Prepared(receipt) => receipt,
+            LegacyBlobCopyAdmission::Allocate(generation) => {
+                if self.generation_path(generation.id)? != generation.storage_key {
+                    return Err(ModuleInstallationError::Blob("noncanonical legacy CAS copy destination".into()));
+                }
+                let mut options = self.storage.put_options("application/octet-stream");
+                options.mode = PutMode::Create;
+                self.storage.objects.put_opts(
+                    &Path::from(generation.storage_key.as_str()),
+                    bytes::Bytes::from(source).into(),
+                    options,
+                ).await.map_err(Self::storage_error)?;
+                // A failed/ambiguous create is never retried at this key.
+                // Rehash the actual target and recheck the legacy source
+                // before making the durable verification receipt.
+                self.verify_legacy_copy_size(digest, &generation.storage_key, size_bytes).await?;
+                self.verify_legacy_copy_size(digest, &source_key, size_bytes).await?;
+                authority.record_legacy_blob_copy(digest, &generation, size_bytes).await?
+            }
+        };
+        // A concurrent attempt may have won. Replay proves the selected
+        // physical bytes, not merely the existence of a SQL receipt.
+        self.verify_legacy_copy_size(
+            digest, &self.generation_path(receipt.generation_id)?, receipt.size_bytes,
+        ).await?;
+        self.verify_legacy_copy_size(digest, &source_key, receipt.size_bytes).await?;
+        Ok(receipt)
+    }
+
+    async fn verify_legacy_copy_size(
+        &self,
+        digest: &str,
+        key: &str,
+        expected_size: u64,
+    ) -> Result<(), ModuleInstallationError> {
+        let bytes = self.read_verified_path(digest, key).await?;
+        if u64::try_from(bytes.len()).ok() != Some(expected_size) {
+            return Err(ModuleInstallationError::Blob("legacy CAS copy size mismatch".into()));
         }
         Ok(())
     }

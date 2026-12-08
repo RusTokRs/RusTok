@@ -63,6 +63,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   does not activate the production digest-path worker or publication cutover;
   drain old effects, reconcile legacy claims, migrate verified bytes, and
   verify both backends and storage providers before switching the fleet.
+  `prepare_legacy_blob_generation(digest)` creates or re-verifies one
+  non-serving reserved copy and returns `LegacyBlobCopyReceipt` (digest,
+  generation UUID, size and verification time). A receipt is copy evidence
+  only; it cannot authorize publication, legacy deletion or fleet activation.
+  A selected copy with missing/corrupt source or target fails closed.
 - `ModuleControlPlane::artifact_data_object_gc` returns the owner GC service.
   Its `tenants_with_candidates_after(after, limit)` method returns a bounded
   ascending UUID keyset page using an exclusive cursor; callers should wrap

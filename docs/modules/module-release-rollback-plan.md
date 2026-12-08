@@ -1905,6 +1905,13 @@ backend preflight.
   controllers, agents and workers coherently, and verify PostgreSQL/provider
   races and interruption scenarios before enabling it. Reserved orphan
   reconciliation remains a separate writer-quiescence gate.
+  Migration 000236 implements non-serving preparation of one legacy digest
+  at a time: commit the fresh generation allocation and attempt, copy with
+  create-only storage semantics, rehash both actual objects, then seal one
+  immutable verified receipt. Replay checks actual bytes; failed attempts
+  and concurrent losers are never reused. Full inventory freeze, drain proof,
+  activation barrier and legacy cleanup are still open; preparation does not
+  publish a generation or certify production migration.
 - [x] Replace first-install per-role activation with one base-bundle install
   operation that consumes an admitted bundle, pre-stages candidate-only roles,
   verifies the pre-install recovery boundary, then applies schema/seed/admin and
