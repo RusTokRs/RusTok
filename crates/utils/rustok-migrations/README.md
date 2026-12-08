@@ -25,8 +25,9 @@ ordering.
   `migrate status` without importing `apps/server`.
 - Domain modules export their own `MigrationSource` implementations; this crate
   aggregates them but does not own their tables or migration logic. Blog,
-  Forum and Forms contribute through existing schema-only packages so migration
-  history remains available even when their runtimes are omitted. AI provides
+  Forum and Forms contribute through the `migrations` features of their owner
+  packages without enabling `server`, so migration history remains available
+  even when their runtimes are omitted. AI provides
   its six historical owner migrations through the `migrations` feature of
   `rustok-ai`, without enabling its server feature. Its three historical
   platform migrations remain unchanged. Alloy contributes all eleven migrations

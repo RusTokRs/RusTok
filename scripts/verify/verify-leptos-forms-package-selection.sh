@@ -54,12 +54,11 @@ for scenario in removed restored; do
     -i rustok-page-builder > "$scratch/admin-provider"
   if [[ "$scenario" == restored ]]; then
     grep -Fq 'rustok-page-builder feature "forms-intake"' "$scratch/admin-provider"
-    grep -q '^rustok-forms v' "$scratch/server"
     grep -q '^rustok-forms-admin v' "$scratch/server"
     grep -q '^rustok-forms-admin v' "$scratch/admin"
     grep -Fq 'rustok-page-builder feature "forms-intake"' "$scratch/provider"
   else
-    if grep -Eq '^rustok-forms(-admin)? v' "$scratch/server" ||
+    if grep -q '^rustok-forms-admin v' "$scratch/server" ||
       grep -q '^rustok-forms-admin v' "$scratch/admin" ||
       grep -Fq 'rustok-page-builder feature "forms-intake"' "$scratch/provider" ||
       grep -Fq 'rustok-page-builder feature "forms-intake"' "$scratch/admin-provider"; then
@@ -67,7 +66,16 @@ for scenario in removed restored; do
       exit 1
     fi
   fi
-  for crate in rustok-forms-migrations rustok-email rustok-page-builder rustok-pages rustok-blog rustok-forum; do
+  cargo tree --locked -p rustok-server --no-default-features \
+    --features "$server,pages-inline-edit-assets" --edges normal,features \
+    -i rustok-forms > "$scratch/owner-features"
+  grep -Fq 'rustok-forms feature "migrations"' "$scratch/owner-features"
+  if grep -Fq 'rustok-forms feature "server"' "$scratch/owner-features"; then
+    [[ "$scenario" == restored ]]
+  else
+    [[ "$scenario" == removed ]]
+  fi
+  for crate in rustok-forms rustok-email rustok-page-builder rustok-pages rustok-blog rustok-forum; do
     grep -q "^$crate v" "$scratch/server"
   done
   echo "Forms $scenario: runtime, Leptos admin, and Fly intake agree; schema and shared packages remain"

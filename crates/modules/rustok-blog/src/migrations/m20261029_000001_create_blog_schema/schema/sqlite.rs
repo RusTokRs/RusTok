@@ -1,7 +1,7 @@
 //! SQLite-specific integrity triggers for constraints that cannot be added with ALTER TABLE.
 
 use super::*;
-use crate::BLOG_CATEGORY_SETTINGS_MAX_BYTES;
+use crate::migrations::BLOG_CATEGORY_SETTINGS_MAX_BYTES;
 use sea_orm::ConnectionTrait;
 
 pub(super) async fn up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

@@ -53,7 +53,7 @@ impl<'a> ModuleMigrationSource<'a> {
         Self::from_source(module.slug(), module)
     }
 
-    /// Register a schema-only contribution without retaining its runtime crate.
+    /// Register an owner schema contribution without enabling its runtime.
     pub fn from_source(slug: &'static str, source: &'a dyn rustok_core::MigrationSource) -> Self {
         Self { slug, source }
     }

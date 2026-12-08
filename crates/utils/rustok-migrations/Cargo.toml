@@ -62,12 +62,12 @@ composition = [
     "dep:rustok-marketplace-payout",
     "dep:rustok-moderation",
     "dep:rustok-content",
-    "dep:rustok-blog-migrations",
+    "dep:rustok-blog",
     "dep:rustok-comments",
     "dep:rustok-pages",
     "dep:rustok-seo",
-    "dep:rustok-forum-migrations",
-    "dep:rustok-forms-migrations",
+    "dep:rustok-forum",
+    "dep:rustok-forms",
     "dep:rustok-index",
     "dep:rustok-search",
     "dep:rustok-taxonomy",
@@ -128,12 +128,12 @@ rustok-marketplace-balance = { workspace = true, optional = true }
 rustok-marketplace-payout = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }
 rustok-content = { workspace = true, optional = true }
-rustok-blog-migrations = { workspace = true, optional = true }
+rustok-blog = { path = "../../modules/rustok-blog", optional = true, default-features = false, features = ["migrations"] }
 rustok-comments = { workspace = true, optional = true, features = ["server"] }
 rustok-pages = { workspace = true, optional = true }
 rustok-seo = { workspace = true, optional = true }
-rustok-forum-migrations = { workspace = true, optional = true }
-rustok-forms-migrations = { workspace = true, optional = true }
+rustok-forum = { path = "../../modules/rustok-forum", optional = true, default-features = false, features = ["migrations"] }
+rustok-forms = { path = "../../modules/rustok-forms", optional = true, default-features = false, features = ["migrations"] }
 rustok-index = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }

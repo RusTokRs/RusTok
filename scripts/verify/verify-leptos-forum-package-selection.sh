@@ -44,11 +44,20 @@ for scenario in removed restored; do
   check_forum "$scenario" rustok-forum-admin "$scratch/browser"
   check_forum "$scenario" rustok-forum-admin "$scratch/admin-csr"
   check_forum "$scenario" rustok-forum-storefront "$scratch/storefront"
-  for crate in rustok-forum rustok-forum-admin rustok-forum-storefront; do
+  for crate in rustok-forum-admin rustok-forum-storefront; do
     check_forum "$scenario" "$crate" "$scratch/server"
   done
   # Schema history must survive uninstall, but cannot pull back the runtime.
-  grep -q '^rustok-forum-migrations v' "$scratch/server"
+  grep -q '^rustok-forum v' "$scratch/server"
+  cargo tree --locked -p rustok-server --no-default-features \
+    --features "$server,pages-inline-edit-assets" --edges normal,features \
+    -i rustok-forum > "$scratch/owner-features"
+  grep -Fq 'rustok-forum feature "migrations"' "$scratch/owner-features"
+  if grep -Fq 'rustok-forum feature "server"' "$scratch/owner-features"; then
+    [[ "$scenario" == restored ]]
+  else
+    [[ "$scenario" == removed ]]
+  fi
   # Check the registry independently of the dependency graph.
   cargo tree --locked -p rustok-server --no-default-features \
     --features "$server,pages-inline-edit-assets" --edges normal,features \

@@ -190,7 +190,7 @@ if (blogCategoryDef.includes("ParentId") || blogCategoryDef.includes("Position")
 
 const settingsContract = postgresSettings + '\n' + sqliteSettings;
 requireMarkers("crates/modules/rustok-blog/src/domain/mod.rs", [
-  "pub use rustok_blog_migrations::BLOG_CATEGORY_SETTINGS_MAX_BYTES;",
+  "pub use crate::migrations::BLOG_CATEGORY_SETTINGS_MAX_BYTES;",
 ]);
 requireMarkers("crates/modules/rustok-blog/src/migrations/mod.rs", [
   "BLOG_CATEGORY_SETTINGS_MAX_BYTES: usize = 64 * 1024",

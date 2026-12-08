@@ -16,39 +16,38 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
-rustok-blog-migrations.workspace = true
-async-graphql = { workspace = true, features = ["dataloader"] }
-async-trait.workspace = true
-axum.workspace = true
-chrono.workspace = true
-base64.workspace = true
-rand.workspace = true
-rustok-api = { workspace = true, features = ["server"] }
-rustok-blog-ports.workspace = true
-rustok-channel.workspace = true
-rustok-channel-ports.workspace = true
-rustok-comments = { workspace = true, default-features = false, features = ["ports"] }
-rustok-content.workspace = true
-rustok-core.workspace = true
-rustok-events.workspace = true
-rustok-outbox-storage.workspace = true
-rustok-profiles = { workspace = true, default-features = false, features = ["ports"] }
-rustok-reactions = { workspace = true, default-features = false }
+async-graphql = { workspace = true, features = ["dataloader"], optional = true }
+async-trait = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+rand = { workspace = true, optional = true }
+rustok-api = { workspace = true, features = ["server"], optional = true }
+rustok-blog-ports = { workspace = true, optional = true }
+rustok-channel = { workspace = true, optional = true }
+rustok-channel-ports = { workspace = true, optional = true }
+rustok-comments = { workspace = true, default-features = false, features = ["ports"], optional = true }
+rustok-content = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+rustok-profiles = { workspace = true, default-features = false, features = ["ports"], optional = true }
+rustok-reactions = { workspace = true, default-features = false, optional = true }
 rustok-runtime = { workspace = true, optional = true }
-rustok-seo-targets = { workspace = true, features = ["server"] }
-rustok-telemetry.workspace = true
-rustok-web.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-slug = "0.1"
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono"] }
-url.workspace = true
-uuid.workspace = true
+rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
+rustok-telemetry = { workspace = true, optional = true }
+rustok-web = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+slug = { version = "0.1", optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
+url = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-outbox.workspace = true
@@ -64,6 +63,37 @@ rustok-test-utils.workspace = true
 tokio.workspace = true
 
 [features]
-default = []
-comment-assets = []
-runtime = ["rustok-api/runtime", "dep:rustok-runtime"]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:async-graphql",
+    "dep:axum",
+    "dep:chrono",
+    "dep:base64",
+    "dep:rand",
+    "dep:rustok-api",
+    "dep:rustok-blog-ports",
+    "dep:rustok-channel",
+    "dep:rustok-channel-ports",
+    "dep:rustok-comments",
+    "dep:rustok-content",
+    "dep:rustok-events",
+    "dep:rustok-outbox-storage",
+    "dep:rustok-profiles",
+    "dep:rustok-reactions",
+    "dep:rustok-seo-targets",
+    "dep:rustok-telemetry",
+    "dep:rustok-web",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:slug",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:url",
+    "dep:uuid",
+]
+comment-assets = ["server"]
+runtime = ["server", "rustok-api/runtime", "dep:rustok-runtime"]

@@ -58,10 +58,15 @@ Blog, Forum, and Forms are managed without changing the existing standard
 full-profile selections. Extend snapshot-derived server and Leptos
 features to the remaining hardwired packages as their edges are made optional.
 The generated registry and the Cargo graph must agree for each build mode.
+A retained schema feature is not installed module membership. Keep migrations
+inside their owner package; use package features rather than independent migration
+crates for these owners. Verify enabled features, not mere package presence, when
+schema history is retained after uninstall.
 
 The Blog runtime, Leptos admin, and Leptos storefront follow the same build
 selection. The installer uses the same Blog-owned recipe through the
-schema-only `rustok-blog-migrations` package. AI remains selected without
+`migrations` feature of the `rustok-blog` owner package. The default `server`
+feature includes that recipe; the installer disables default features. AI remains selected without
 Blog; only its Blog draft handler is omitted. A persisted Blog draft task
 fails before provider execution when the owner is absent, rather than falling
 back to generic AI execution. Starter import likewise selects its Blog
@@ -70,9 +75,9 @@ categories, so that block is rejected before writes in a custom blueprint
 when Blog is absent; the built-in server blueprint omits both seed sections.
 
 The Forum runtime and both Leptos UI packages follow the same build selection.
-The shared installer inventory keeps a Forum-owned, schema-only
-`rustok-forum-migrations` contribution with the same migration identities,
-ordering, and safety metadata. It must not import the runtime. In particular,
+The shared installer inventory uses the `migrations` feature of `rustok-forum`
+with the same migration identities, ordering, and safety metadata, without enabling
+its `server` feature. In particular,
 uninstall never rolls back the migration journal or removes stored Forum data.
 The server selects the Starter Blueprint Forum driver with `mod-forum`;
 a custom blueprint targeting an absent Forum is rejected before any writes,
@@ -85,7 +90,8 @@ Forms is admin-only. Its deployment selection controls `mod-forms`,
 storefront UI package. Email remains independently installed. With no Forms
 intake, Page Builder rejects new Forms-provider publications and existing
 dynamic renders do not emit a browser submission form. The installer
-includes the original Forms migration through its schema-only package.
+includes the original Forms migration through the `migrations` feature of
+`rustok-forms`, without enabling `server`.
 Previously published static HTML is not rewritten by a build.
 
 The build plan persists explicit feature selections so executing a queued plan

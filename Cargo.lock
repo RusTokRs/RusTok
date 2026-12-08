@@ -14761,7 +14761,6 @@ dependencies = [
  "rand 0.10.4",
  "rustok-api",
  "rustok-auth",
- "rustok-blog-migrations",
  "rustok-blog-ports",
  "rustok-channel",
  "rustok-channel-ports",
@@ -14856,16 +14855,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "uuid",
-]
-
-[[package]]
-name = "rustok-blog-migrations"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-core",
- "sea-orm",
- "sea-orm-migration",
 ]
 
 [[package]]
@@ -16080,7 +16069,6 @@ dependencies = [
  "rustok-channel",
  "rustok-core",
  "rustok-email",
- "rustok-forms-migrations",
  "rustok-test-utils",
  "rustok-web",
  "sea-orm",
@@ -16126,16 +16114,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustok-forms-migrations"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rustok-core",
- "sea-orm-migration",
- "tokio",
-]
-
-[[package]]
 name = "rustok-forum"
 version = "0.1.0"
 dependencies = [
@@ -16154,7 +16132,6 @@ dependencies = [
  "rustok-content",
  "rustok-core",
  "rustok-events",
- "rustok-forum-migrations",
  "rustok-media",
  "rustok-moderation",
  "rustok-notifications",
@@ -16207,22 +16184,6 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "rustok-forum-migrations"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "flex",
- "rustok-api",
- "rustok-core",
- "sea-orm",
- "sea-orm-migration",
- "serde",
- "tokio",
  "tracing",
  "uuid",
 ]
@@ -17098,7 +17059,7 @@ dependencies = [
  "rustok-ai",
  "rustok-api",
  "rustok-auth",
- "rustok-blog-migrations",
+ "rustok-blog",
  "rustok-cart",
  "rustok-channel",
  "rustok-comments",
@@ -17106,8 +17067,8 @@ dependencies = [
  "rustok-content",
  "rustok-core",
  "rustok-customer",
- "rustok-forms-migrations",
- "rustok-forum-migrations",
+ "rustok-forms",
+ "rustok-forum",
  "rustok-fulfillment",
  "rustok-iggy",
  "rustok-iggy-connector",

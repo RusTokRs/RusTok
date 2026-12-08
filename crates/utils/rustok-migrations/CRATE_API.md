@@ -29,10 +29,10 @@
   lifecycle/runtime-extension vtable. This narrows linking reachability, not the
   Cargo dependency graph; binary-size impact has not been measured.
 - `ModuleMigrationSource::from_source(slug, &dyn MigrationSource)`: registers
-  an owner-issued slug with a schema-only source, without linking its runtime.
+  an owner-issued slug with a schema contribution, without enabling its runtime.
   Inventory composition still rejects invalid or duplicate owners. Blog,
-  Forum and Forms use existing schema packages; AI uses the `migrations`
-  feature of its single owner package. All retain their existing names,
+  Forum, Forms and AI use the `migrations` features of their existing owner
+  packages. All retain their existing names,
   metadata and owner slugs. Alloy and Flex use `ModuleMigrationSource::new`
   with their module descriptors; Flex retains dependency and safety declarations
   and shared cache-generation DDL.

@@ -21,12 +21,10 @@ members = [
     "crates/workers/*",
     "crates/modules/*",
     "crates/modules/flex/ports",
-    "crates/modules/rustok-forms/src/migrations",
     "crates/modules/rustok-forms/admin",
     "crates/modules/rustok-seo/admin",
     "crates/modules/rustok-seo/storefront",
     "crates/modules/rustok-seo/panel",
-    "crates/modules/rustok-blog/src/migrations",
     "crates/modules/rustok-blog/admin",
     "crates/modules/rustok-ai/admin",
     "crates/modules/rustok-mcp/admin",
@@ -74,7 +72,6 @@ members = [
     "crates/modules/rustok-messenger/storefront",
     "crates/modules/rustok-notifications/admin",
     "crates/modules/rustok-notifications/storefront",
-    "crates/modules/rustok-forum/src/migrations",
     "crates/modules/rustok-forum/admin",
     "crates/modules/rustok-forum/storefront",
     "crates/modules/rustok-pages/admin",
@@ -356,7 +353,6 @@ rustok-core = { path = "crates/libs/rustok-core" }
 rustok-modules = { path = "crates/modules/rustok-modules", default-features = false }
 rustok-events = { path = "crates/libs/rustok-events" }
 rustok-forms = { path = "crates/modules/rustok-forms" }
-rustok-forms-migrations = { path = "crates/modules/rustok-forms/src/migrations" }
 rustok-forms-admin = { path = "crates/modules/rustok-forms/admin" }
 rustok-events-module = { path = "crates/modules/rustok-events-module" }
 rustok-commerce-foundation = { path = "crates/modules/rustok-commerce-foundation" }
@@ -399,7 +395,6 @@ rustok-payment-storefront = { path = "crates/modules/rustok-payment/storefront" 
 rustok-fulfillment = { path = "crates/modules/rustok-fulfillment" }
 rustok-fulfillment-storefront = { path = "crates/modules/rustok-fulfillment/storefront" }
 rustok-blog = { path = "crates/modules/rustok-blog" }
-rustok-blog-migrations = { path = "crates/modules/rustok-blog/src/migrations" }
 rustok-blog-ports = { path = "crates/modules/rustok-blog/ports" }
 rustok-content = { path = "crates/modules/rustok-content" }
 rustok-content-portability = { path = "crates/libs/rustok-content-portability" }
@@ -473,7 +468,6 @@ rustok-newsletter = { path = "crates/modules/rustok-newsletter", default-feature
 rustok-iggy = { path = "crates/modules/rustok-iggy" }
 rustok-iggy-connector = { path = "crates/modules/rustok-iggy-connector" }
 rustok-forum = { path = "crates/modules/rustok-forum" }
-rustok-forum-migrations = { path = "crates/modules/rustok-forum/src/migrations" }
 rustok-groups = { path = "crates/modules/rustok-groups" }
 rustok-tenant = { path = "crates/modules/rustok-tenant" }
 rustok-rbac = { path = "crates/modules/rustok-rbac" }

@@ -486,8 +486,8 @@ Synchronization with `modules.toml`: updated per manifest composition as of 2026
 Native Blog, Forum, and Forms Install/Uninstall select runtime and Leptos
 contributions from the candidate snapshot without changing the serving
 registry or removing independently selected dependencies. The installer
-uses their schema-only packages so retaining migration history cannot pull
-the runtimes back into the serving build. See [the build-time selection decision](../../DECISIONS/2026-12-08-leptos-module-package-selection.md)
+uses the `migrations` feature of each owner package without enabling its
+`server` feature, so retaining migration history does not itself select the runtime. See [the build-time selection decision](../../DECISIONS/2026-12-08-leptos-module-package-selection.md)
 for release and staging limits.
 
 The dependency column above records current executable composition; it is not proof

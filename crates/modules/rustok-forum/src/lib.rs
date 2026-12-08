@@ -5,47 +5,88 @@
 //! Provides categories, topics, replies, moderation workflows, user trust tiers,
 //! audience policies, and rich-text discussion state.
 
+#[cfg(feature = "server")]
 pub mod attachment_relation;
+#[cfg(feature = "server")]
 pub mod audience;
+#[cfg(feature = "server")]
 pub mod category_read_transport;
+#[cfg(feature = "server")]
 pub mod constants;
+#[cfg(feature = "server")]
 pub mod controllers;
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 pub mod export_mapping;
+#[cfg(feature = "server")]
 pub mod graphql;
+#[cfg(feature = "server")]
 pub mod import_inspection;
+#[cfg(feature = "server")]
 pub mod import_mapping;
+#[cfg(feature = "server")]
 pub mod import_relation_preparation;
+#[cfg(feature = "server")]
 pub mod import_resolution;
+#[cfg(feature = "server")]
 pub mod import_tombstone_preparation;
+#[cfg(feature = "server")]
 pub mod import_write_preparation;
+#[cfg(feature = "server")]
 pub mod mentions;
-pub use rustok_forum_migrations as migrations;
+#[cfg(feature = "migrations")]
+pub mod migrations;
+#[cfg(feature = "server")]
 pub mod moderation_report;
+#[cfg(feature = "server")]
 mod moderation_subject;
+#[cfg(feature = "server")]
 mod moderation_transport;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod notification_recipient;
+#[cfg(feature = "server")]
 mod notification_source;
+#[cfg(feature = "server")]
 pub mod openapi;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 mod reaction_subject;
+#[cfg(feature = "server")]
 pub mod reply_create_transport;
+#[cfg(feature = "server")]
 pub mod reply_read_transport;
+#[cfg(feature = "server")]
 pub mod richtext;
+#[cfg(feature = "server")]
 mod search_projection;
+#[cfg(feature = "server")]
 mod search_projection_author;
+#[cfg(feature = "server")]
 mod seo_audience_targets;
+#[cfg(feature = "server")]
 mod seo_targets;
+#[cfg(feature = "server")]
 pub mod services;
+#[cfg(feature = "server")]
 pub mod state_machine;
+#[cfg(feature = "server")]
 pub mod subscription;
+#[cfg(feature = "server")]
 pub mod topic_create_transport;
+#[cfg(feature = "server")]
 pub mod topic_read_transport;
+#[cfg(feature = "server")]
 pub mod visibility;
 
+#[cfg(feature = "server")]
 pub use attachment_relation::{
     ForumAttachmentRelationAdmissionError, ForumAttachmentRelationAdmissionRequest,
     ForumAttachmentRelationInput, ForumAttachmentRelationPreparer, ForumAttachmentRelationRecord,
@@ -54,6 +95,7 @@ pub use attachment_relation::{
     ForumAttachmentUsage, ForumPreparedAttachmentRelation, ForumPreparedAttachmentRelationBatch,
     MAX_FORUM_ATTACHMENT_CAPTION_BYTES, MAX_FORUM_ATTACHMENTS_PER_SET,
 };
+#[cfg(feature = "server")]
 pub use audience::{
     FORUM_AUDIENCE_FACTS_CAPABILITY, FORUM_AUDIENCE_FACTS_CAPABILITY_UNAVAILABLE,
     ForumAudienceConstraints, ForumAudienceDecision, ForumAudienceDecisionReason,
@@ -62,12 +104,15 @@ pub use audience::{
     MAX_FORUM_AUDIENCE_GROUPS, MAX_FORUM_AUDIENCE_ROLES, MAX_FORUM_AUDIENCE_TRUST_LEVEL,
     SharedForumAudienceFactsPort,
 };
+#[cfg(feature = "server")]
 pub use category_read_transport::{
     ForumCategoryReadOperation, ForumCategoryReadTransport, category_read_audience_port_context,
 };
+#[cfg(feature = "server")]
 pub use constants::{
     FORUM_MODULE_SLUG, KIND_CATEGORY, KIND_REPLY, KIND_TOPIC, reply_status, topic_status,
 };
+#[cfg(feature = "server")]
 pub use dto::{
     CategoryBreadcrumb, CategoryCursorPage, CategoryCursorQuery, CategoryListItem,
     CategoryPlacementResponse, CategoryReadModel, CategoryResponse,
@@ -99,7 +144,9 @@ pub use dto::{
     UpdateTopicCommandInput, UpdateTopicInput, ValidateForumWidgetPropsInput,
     bounded_forum_read_limit, deserialize_forum_read_limit,
 };
+#[cfg(feature = "server")]
 pub use entities::*;
+#[cfg(feature = "server")]
 pub use entities::{
     ForumAttachmentRelation, ForumAttachmentRelationHead, ForumCategory,
     ForumCategoryAudiencePolicyEntity, ForumCategoryLifecycle,
@@ -114,23 +161,29 @@ pub use entities::{
     ForumTopicReadStateEntity, ForumTopicReplyCreateAudiencePolicyEntity, ForumTopicRevision,
     ForumUserTrustChangeKind, ForumUserTrustRevisionEntity, ForumUserTrustStateEntity,
 };
+#[cfg(feature = "server")]
 pub use entities::{
     forum_category, forum_reply, forum_reply_body, forum_topic, forum_topic_tag,
     forum_topic_translation,
 };
+#[cfg(feature = "server")]
 pub use error::{ForumError, ForumResult};
+#[cfg(feature = "server")]
 pub use export_mapping::{
     FORUM_EXPORT_SCHEMA_V1, ForumExportCategoryRecord, ForumExportFragment,
     ForumExportMappingError, ForumExportOwnerViewBatch, ForumExportReplyRecord,
     ForumExportTopicRecord, ForumExportUserRef, ForumOwnerExportMapper,
     MAX_FORUM_EXPORT_OWNER_VIEWS_PER_FRAGMENT,
 };
+#[cfg(feature = "server")]
 pub use graphql::{ForumMutation, ForumQuery};
+#[cfg(feature = "server")]
 pub use import_inspection::{
     ForumImportDependencyDisposition, ForumImportDependencyIssue, ForumImportDependencyRelation,
     MAX_FORUM_IMPORT_DEPENDENCY_ISSUES_PER_BATCH, NodebbForumImportInspection,
     NodebbForumImportInspector,
 };
+#[cfg(feature = "server")]
 pub use import_mapping::{
     FORUM_IMPORT_SOURCE_NODEBB, ForumImportCandidateBatch, ForumImportCategoryCandidate,
     ForumImportEntityKind, ForumImportExternalRef, ForumImportMappingError,
@@ -138,6 +191,7 @@ pub use import_mapping::{
     MAX_FORUM_IMPORT_SOURCE_RECORDS_PER_BATCH, NodebbCategoryRecord, NodebbExportBatch,
     NodebbForumImportMapper, NodebbPostRecord, NodebbTopicRecord,
 };
+#[cfg(feature = "server")]
 pub use import_relation_preparation::{
     ForumImportContentRelationDecision, ForumImportMentionBinding, ForumImportRelationEventMode,
     ForumImportRelationMode, ForumImportRelationPreparationError,
@@ -145,6 +199,7 @@ pub use import_relation_preparation::{
     ForumPreparedImportContentRelations, ForumPreparedImportMention,
     ForumPreparedImportRelationBatch, MAX_FORUM_IMPORT_RELATION_TARGETS_PER_BATCH,
 };
+#[cfg(feature = "server")]
 pub use import_resolution::{
     ForumImportApplicationResolutionRequest, ForumImportApplicationResolver,
     ForumImportIdentityBinding, ForumImportResolutionError, ForumImportTargetIdentityKind,
@@ -152,6 +207,7 @@ pub use import_resolution::{
     ForumResolvedImportReply, ForumResolvedImportTopic,
     MAX_FORUM_IMPORT_RESOLUTION_BINDINGS_PER_BATCH,
 };
+#[cfg(feature = "server")]
 pub use import_tombstone_preparation::{
     ForumImportReplyTombstoneFact, ForumImportTombstonePreparationError,
     ForumImportTombstonePreparationRequest, ForumImportTombstonePreparer,
@@ -159,6 +215,7 @@ pub use import_tombstone_preparation::{
     MAX_FORUM_IMPORT_REPLY_TOMBSTONES_PER_BATCH, NodebbForumReplyTombstoneMapper,
     NodebbReplyTombstoneRecord,
 };
+#[cfg(feature = "server")]
 pub use import_write_preparation::{
     ForumImportCategoryWriteDecision, ForumImportReplyWriteDecision, ForumImportTopicWriteDecision,
     ForumImportWriteEventMode, ForumImportWritePreparationError,
@@ -166,6 +223,7 @@ pub use import_write_preparation::{
     ForumPreparedImportReply, ForumPreparedImportTopic, ForumPreparedImportWriteBatch,
     MAX_FORUM_IMPORT_WRITE_RECORDS_PER_BATCH,
 };
+#[cfg(feature = "server")]
 pub use mentions::{
     FORUM_MAX_MENTION_TARGETS_PER_REVISION, FORUM_MAX_QUOTE_REFERENCES_PER_REVISION,
     FORUM_MENTION_PROFILES_CAPABILITY, ForumContentTarget, ForumContentTargetKind,
@@ -175,36 +233,47 @@ pub use mentions::{
     diff_forum_mentions, extract_forum_mention_candidates, resolve_forum_mentions,
     validate_forum_quote_references,
 };
+#[cfg(feature = "server")]
 pub use moderation_report::{
     FORUM_MODERATION_REPORT_CAPABILITY, ForumModerationReportCommand, ForumModerationReportPort,
     SharedForumModerationReportPort,
 };
+#[cfg(feature = "server")]
 pub use moderation_subject::{FORUM_MODERATION_MODULE, ForumModerationSubjectAdapterFactory};
+#[cfg(feature = "server")]
 pub use module::ForumModule;
+#[cfg(feature = "server")]
 pub use notification_recipient::{
     FORUM_NOTIFICATION_RECIPIENT_CONTEXT_CAPABILITY,
     FORUM_NOTIFICATION_RECIPIENT_CONTEXT_CAPABILITY_UNAVAILABLE, ForumNotificationRecipientContext,
     ForumNotificationRecipientContextPort, ForumNotificationRecipientContextRequest,
     ForumNotificationRecipientContextResolver, SharedForumNotificationRecipientContextPort,
 };
+#[cfg(feature = "server")]
 pub use ports::{
     AsForumTaxonomyConnection, ForumTaxonomyCategoryLocaleCopy, ForumTaxonomyCategorySnapshot,
     ForumTaxonomyConnection, ForumTaxonomyPlacement, ForumTaxonomyPort, ForumTaxonomyRouteMatch,
     ForumTaxonomySyncCategoryInput, NoopForumTaxonomyPort,
 };
+#[cfg(feature = "server")]
 pub use reaction_subject::{
     FORUM_REACTION_SOURCE, FORUM_REACTION_V1_KEY, FORUM_REPLY_REACTION_KIND,
     FORUM_TOPIC_REACTION_KIND, ForumReactionSubjectProviderFactory,
 };
+#[cfg(feature = "server")]
 pub use reply_create_transport::{ForumReplyCreateTransport, reply_create_audience_port_context};
+#[cfg(feature = "server")]
 pub use reply_read_transport::{
     ForumReplyReadOperation, ForumReplyReadTransport, reply_read_audience_port_context,
 };
+#[cfg(feature = "server")]
 pub use search_projection::{
     ForumSearchProjectionSourceFactory, load_topic_tags_for_topics,
     load_topic_tags_for_topics_with_port,
 };
+#[cfg(feature = "server")]
 pub use services::moderation_report::ForumModerationReportService;
+#[cfg(feature = "server")]
 pub use services::{
     ApplyExactForumReplyTranslationInput, ApplyExactForumTopicTranslationInput, CategoryService,
     DEFAULT_FORUM_COUNTER_RECONCILIATION_LIMIT, FORUM_POSTING_POLICY_FACTS_CAPABILITY,
@@ -290,6 +359,7 @@ pub use services::{
     SharedForumPostingPolicyOwnerFactPort, SplitForumTopicRepliesInput, SubscriptionService,
     TopicService, UserStatsService, VoteService,
 };
+#[cfg(feature = "server")]
 pub use services::{
     BackfillForumTopicMergeRouteAliasesInput, FORUM_TOPIC_RENAMED_ROUTE_REASON,
     FORUM_TOPIC_ROUTE_SHORT_ID_LEN, ForumCategoryRouteDescriptor, ForumCategoryRouteDisposition,
@@ -300,13 +370,18 @@ pub use services::{
     MAX_FORUM_TOPIC_MERGE_ROUTE_BACKFILL_OPERATIONS, MAX_FORUM_TOPIC_ROUTE_ALIAS_REASON_LEN,
     MAX_FORUM_TOPIC_ROUTE_LOCALE_LEN, MAX_FORUM_TOPIC_ROUTE_SLUG_LEN, RenameForumTopicSlugInput,
 };
+#[cfg(feature = "server")]
 pub use state_machine::{ReplyStatus, TopicStatus};
+#[cfg(feature = "server")]
 pub use subscription::{ForumDigestMode, ForumSubscriptionLevel, ForumSubscriptionPreferences};
+#[cfg(feature = "server")]
 pub use topic_create_transport::{ForumTopicCreateTransport, topic_create_audience_port_context};
+#[cfg(feature = "server")]
 pub use topic_read_transport::{
     ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
 };
+#[cfg(feature = "server")]
 pub use visibility::ForumCategoryVisibility;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod contract_tests;

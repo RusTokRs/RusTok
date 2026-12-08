@@ -537,8 +537,8 @@ mod composition {
         schema: InstallationSchema,
     ) -> Vec<super::ModuleMigrationSource<'static>> {
         let forum: &'static dyn rustok_core::MigrationSource = match schema {
-            InstallationSchema::Standard => &rustok_forum_migrations::ForumMigrationSource,
-            InstallationSchema::Iggy => &rustok_forum_migrations::FreshIggyForumMigrationSource,
+            InstallationSchema::Standard => &rustok_forum::migrations::ForumMigrationSource,
+            InstallationSchema::Iggy => &rustok_forum::migrations::FreshIggyForumMigrationSource,
         };
         vec![
             super::ModuleMigrationSource::new(&rustok_modules::ModulesModule),
@@ -578,13 +578,13 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_moderation::ModerationModule),
             super::ModuleMigrationSource::new(&rustok_content::ContentModule),
             super::ModuleMigrationSource::from_source(
-                rustok_blog_migrations::MODULE_SLUG,
-                &rustok_blog_migrations::BlogMigrationSource,
+                rustok_blog::migrations::MODULE_SLUG,
+                &rustok_blog::migrations::BlogMigrationSource,
             ),
             super::ModuleMigrationSource::new(&rustok_comments::CommentsModule),
             super::ModuleMigrationSource::new(&rustok_pages::PagesModule),
             super::ModuleMigrationSource::new(&rustok_seo::SeoModule),
-            super::ModuleMigrationSource::from_source(rustok_forum_migrations::MODULE_SLUG, forum),
+            super::ModuleMigrationSource::from_source(rustok_forum::migrations::MODULE_SLUG, forum),
             super::ModuleMigrationSource::new(&rustok_index::IndexModule),
             super::ModuleMigrationSource::new(&rustok_search::SearchModule),
             super::ModuleMigrationSource::new(&rustok_taxonomy::TaxonomyModule),
@@ -600,8 +600,8 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_iggy_connector::IggyConnectorModule),
             super::ModuleMigrationSource::new(&rustok_mcp::McpModule),
             super::ModuleMigrationSource::from_source(
-                rustok_forms_migrations::MODULE_SLUG,
-                &rustok_forms_migrations::FormsMigrationSource,
+                rustok_forms::migrations::MODULE_SLUG,
+                &rustok_forms::migrations::FormsMigrationSource,
             ),
         ]
     }

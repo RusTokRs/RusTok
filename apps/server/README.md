@@ -214,7 +214,7 @@ Install/Uninstall for those modules queues a revision-bound candidate without
 updating the serving composition. The runtime still verifies the active
 manifest against its own compiled registry. Removing a managed module
 excludes its runtime and Leptos contributions, not shared dependencies such
-as Taxonomy or Email or the separate installer schema packages. Candidate compilation
+as Taxonomy or Email or the owner packages' installer `migrations` features. Candidate compilation
 is not deployment or activation.
 
 The managed membership preflight checks the serving manifest against its

@@ -13,25 +13,24 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-rustok-forms-migrations.workspace = true
-async-graphql.workspace = true
-async-trait.workspace = true
-axum.workspace = true
-chrono.workspace = true
-rustok-api = { workspace = true, features = ["server"] }
-rustok-core.workspace = true
-rustok-email.workspace = true
-rustok-web.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde = { workspace = true, features = ["derive"] }
-serde_json.workspace = true
-sha2.workspace = true
-hex.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono"] }
-uuid.workspace = true
+async-graphql = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rustok-api = { workspace = true, features = ["server"], optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-email = { workspace = true, optional = true }
+rustok-web = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-channel.workspace = true
@@ -44,3 +43,25 @@ development = ["rustok-channel", "rustok-test-utils"]
 [lints]
 workspace = true
 
+
+[features]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:async-graphql",
+    "dep:axum",
+    "dep:chrono",
+    "dep:rustok-api",
+    "dep:rustok-email",
+    "dep:rustok-web",
+    "dep:sea-orm",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:hex",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:uuid",
+]

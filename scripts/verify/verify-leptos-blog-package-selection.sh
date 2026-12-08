@@ -56,20 +56,27 @@ for variant in without-blog with-blog; do
     --no-default-features --features "$server_features,pages-inline-edit-assets" --edges normal,build --prefix none)
   if [[ "$variant" == with-blog ]]; then
     grep -q '^rustok-blog-admin v' <<< "$browser_graph"
-    grep -q '^rustok-blog v' <<< "$server_graph"
     grep -q '^rustok-blog-admin v' <<< "$server_graph"
     grep -q '^rustok-blog-storefront v' <<< "$server_graph"
   else
     if grep -q '^rustok-blog-admin v' <<< "$browser_graph" ||
-      grep -Eq '^rustok-blog(-(admin|storefront))? v' <<< "$server_graph"; then
+      grep -Eq '^rustok-blog-(admin|storefront) v' <<< "$server_graph"; then
       echo "Release resolver retained Blog runtime or UI after uninstall" >&2
       exit 1
     fi
   fi
   # Neither the installer schema inventory nor unrelated consumers vanish.
-  for dependency in blog-migrations ai content events taxonomy channel forum; do
+  for dependency in blog ai content events taxonomy channel forum; do
     grep -q "^rustok-$dependency v" <<< "$server_graph"
   done
+  blog_features=$(cargo tree --locked -p rustok-server --no-default-features \
+    --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-blog)
+  grep -Fq 'rustok-blog feature "migrations"' <<< "$blog_features"
+  if grep -Fq 'rustok-blog feature "server"' <<< "$blog_features"; then
+    [[ "$variant" == with-blog ]]
+  else
+    [[ "$variant" == without-blog ]]
+  fi
   ai_features=$(cargo tree --locked -p rustok-server --no-default-features \
     --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-ai)
   if grep -Fq 'rustok-ai feature "mod-blog"' <<< "$ai_features"; then

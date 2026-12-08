@@ -51,7 +51,7 @@ serde_json.workspace = true
 rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 leptos-ui-routing.workspace = true
-rustok-blog = { path = "..", default-features = false, optional = true }
+rustok-blog = { path = "..", default-features = false, optional = true, features = ["server"] }
 rustok-core = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }

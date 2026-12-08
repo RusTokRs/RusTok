@@ -16,44 +16,44 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
-anyhow.workspace = true
-async-graphql = { workspace = true, features = ["dataloader"] }
-async-graphql-value.workspace = true
-async-trait.workspace = true
-axum.workspace = true
-base64.workspace = true
-chrono.workspace = true
-flex.workspace = true
-rustok-api = { workspace = true, features = ["server"] }
-rustok-channel.workspace = true
-rustok-telemetry.workspace = true
-prometheus.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-hex.workspace = true
-sha2.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
-utoipa.workspace = true
-uuid.workspace = true
-rustok-content.workspace = true
-rustok-core = { workspace = true, features = ["server"] }
-rustok-events.workspace = true
-rustok-forum-migrations.workspace = true
-rustok-moderation.workspace = true
-rustok-notifications.workspace = true
-rustok-outbox-storage.workspace = true
-rustok-profiles = { workspace = true, features = ["server"] }
-rustok-reactions = { workspace = true, default-features = false }
-rustok-seo-targets = { workspace = true, features = ["server"] }
-rustok-translation-targets.workspace = true
-rustok-media.workspace = true
-rustok-web.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-url.workspace = true
+anyhow = { workspace = true, optional = true }
+async-graphql = { workspace = true, features = ["dataloader"], optional = true }
+async-graphql-value = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+flex = { workspace = true, optional = true }
+rustok-api = { workspace = true, optional = true }
+rustok-channel = { workspace = true, optional = true }
+rustok-telemetry = { workspace = true, optional = true }
+prometheus = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+rustok-content = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
+rustok-moderation = { workspace = true, optional = true }
+rustok-notifications = { workspace = true, optional = true }
+rustok-outbox-storage = { workspace = true, optional = true }
+rustok-profiles = { workspace = true, features = ["server"], optional = true }
+rustok-reactions = { workspace = true, default-features = false, optional = true }
+rustok-seo-targets = { workspace = true, features = ["server"], optional = true }
+rustok-translation-targets = { workspace = true, optional = true }
+rustok-media = { workspace = true, optional = true }
+rustok-web = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
+tracing.workspace = true
 rustok-outbox.workspace = true
 rustok-taxonomy.workspace = true
 rustok-notifications = { workspace = true, features = ["server"] }
@@ -62,3 +62,39 @@ rustok-tenant.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tower.workspace = true
+
+[features]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:flex", "dep:rustok-api", "dep:serde", "dep:uuid", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:anyhow",
+    "dep:async-graphql",
+    "dep:async-graphql-value",
+    "dep:axum",
+    "dep:base64",
+    "dep:chrono",
+    "rustok-api/server",
+    "dep:rustok-channel",
+    "dep:rustok-telemetry",
+    "dep:prometheus",
+    "dep:serde_json",
+    "dep:hex",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:utoipa",
+    "dep:rustok-content",
+    "rustok-core/server",
+    "dep:rustok-events",
+    "dep:rustok-moderation",
+    "dep:rustok-notifications",
+    "dep:rustok-outbox-storage",
+    "dep:rustok-profiles",
+    "dep:rustok-reactions",
+    "dep:rustok-seo-targets",
+    "dep:rustok-translation-targets",
+    "dep:rustok-media",
+    "dep:rustok-web",
+    "dep:url",
+]
