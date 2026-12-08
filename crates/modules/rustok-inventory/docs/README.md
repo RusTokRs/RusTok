@@ -79,6 +79,15 @@ remains advisory availability, not a warehouse allocation or a reservation
 receipt; actual allocation retains its own locked channel eligibility checks.
 Regression source authored, not executed.
 
+## Translation journal ordering
+
+The Stock Location translation journal uses tenant-local commit positions on
+PostgreSQL for coverage and inventory pagination. SQLite already serializes
+writers and keeps its existing ordered row sequence. An old `v1` checkpoint
+replays the retained journal instead of keeping a potentially skipped commit.
+Apply `m20261208_000028_order_stock_location_translation_change_commits` before deploying the new reader
+and drain old inventory workers before persisting versioned checkpoints.
+
 ## Purpose
 
 - inventory service logic;

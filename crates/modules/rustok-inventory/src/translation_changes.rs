@@ -69,7 +69,7 @@ impl StockLocationTranslationService {
         let backend = self.database().get_database_backend();
         let sql = match backend {
             DatabaseBackend::Postgres => {
-                "SELECT MAX(change_seq) AS highwater FROM stock_location_translation_change_journal WHERE tenant_id = $1"
+                "SELECT MAX(commit_position) AS highwater FROM stock_location_translation_change_journal WHERE tenant_id = $1"
             }
             _ => {
                 "SELECT MAX(change_seq) AS highwater FROM stock_location_translation_change_journal WHERE tenant_id = ?"
@@ -115,12 +115,12 @@ impl StockLocationTranslationService {
         let sql = match backend {
             DatabaseBackend::Postgres => {
                 r#"
-SELECT change_seq, stock_location_id, resource_revision, lifecycle
+SELECT commit_position AS change_seq, stock_location_id, resource_revision, lifecycle
 FROM stock_location_translation_change_journal
 WHERE tenant_id = $1
-  AND change_seq > $2
-  AND change_seq <= $3
-ORDER BY change_seq ASC
+  AND commit_position > $2
+  AND commit_position <= $3
+ORDER BY commit_position ASC
 LIMIT $4
 "#
             }

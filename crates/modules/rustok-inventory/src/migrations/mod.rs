@@ -13,6 +13,7 @@ mod m20261021_000024_create_inventory_return_restocks;
 mod m20261101_000025_create_shipment_stock_proofs;
 mod m20261101_000026_index_catalog_deletion_history;
 mod m20261101_000027_create_inventory_source_history;
+mod m20261208_000028_order_stock_location_translation_change_commits;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -32,11 +33,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261101_000025_create_shipment_stock_proofs::Migration),
         Box::new(m20261101_000026_index_catalog_deletion_history::Migration),
         Box::new(m20261101_000027_create_inventory_source_history::Migration),
+        Box::new(m20261208_000028_order_stock_location_translation_change_commits::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261208_000028_order_stock_location_translation_change_commits",
+            vec!["m20260912_000023_add_stock_location_translation_change_journal"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261101_000027_create_inventory_source_history",
             vec!["m20261101_000026_index_catalog_deletion_history"],

@@ -22,12 +22,16 @@ use rustok_test_utils::{
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
 use rustok_translation_targets::{
-    ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
+    ListTranslationResourcesRequest, OpaqueCursor, OwnerSlug, ReadTranslationResourceRequest,
+    ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
     translation_target_registry,
 };
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set, TransactionTrait};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Set, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::MigratorTrait;
 use serde_json::json;
 use uuid::Uuid;
@@ -395,6 +399,67 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         ))
         .into());
     }
+
+    let insert = |revision: &str| {
+        Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO stock_location_translation_change_journal
+             (operation_id, tenant_id, stock_location_id, resource_revision, lifecycle)
+             VALUES ($1, $2, $3, $4, 'active')",
+            [
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                Uuid::new_v4().into(),
+                revision.to_string().into(),
+            ],
+        )
+    };
+    let slow = first_connection.begin().await?;
+    slow.execute_raw(insert("late-commit")).await?;
+    let fast = second_connection.begin().await?;
+    fast.execute_raw(insert("early-commit")).await?;
+    tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+    let first = seed_provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-first"),
+            TranslationTargetChangesRequest {
+                after: next_window.next_cursor,
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(first.changes.len(), 1);
+    assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
+    assert!(first.next_cursor.is_some());
+    slow.commit().await?;
+    let second = seed_provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-second"),
+            TranslationTargetChangesRequest {
+                after: first.next_cursor,
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(second.changes.len(), 1);
+    assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
+    let legacy = seed_provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-legacy-replay"),
+            TranslationTargetChangesRequest {
+                after: Some(OpaqueCursor::new("v1:999:999")?),
+                limit: 100,
+            },
+        )
+        .await?;
+    assert!(
+        legacy
+            .changes
+            .iter()
+            .any(|change| change.resource_revision.as_str() == "late-commit")
+    );
+    assert_eq!(legacy.next_cursor, second.next_cursor);
 
     drop(seed_provider);
     drop(first_provider);

@@ -4,6 +4,7 @@ mod m20260412_000110_add_region_tax_provider_id;
 mod m20260412_000111_add_region_country_tax_policies;
 mod m20260713_000112_enforce_region_policy_integrity;
 mod m20260912_000113_add_region_translation_change_journal;
+mod m20261208_000114_order_region_translation_change_commits;
 
 use sea_orm_migration::MigrationTrait;
 
@@ -15,5 +16,6 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260412_000111_add_region_country_tax_policies::Migration),
         Box::new(m20260713_000112_enforce_region_policy_integrity::Migration),
         Box::new(m20260912_000113_add_region_translation_change_journal::Migration),
+        Box::new(m20261208_000114_order_region_translation_change_commits::Migration),
     ]
 }

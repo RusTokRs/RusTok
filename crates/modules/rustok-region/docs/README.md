@@ -2,6 +2,15 @@
 
 `rustok-region` — default region submodule of the `ecommerce` family.
 
+## Translation journal ordering
+
+The Region translation journal uses tenant-local commit positions on
+PostgreSQL for coverage and inventory pagination. SQLite already serializes
+writers and keeps its existing ordered row sequence. An old `v1` checkpoint
+replays the retained journal instead of keeping a potentially skipped commit.
+Apply `m20261208_000114_order_region_translation_change_commits` before deploying the new reader
+and drain old inventory workers before persisting versioned checkpoints.
+
 ## Purpose
 
 - `regions` schema;
