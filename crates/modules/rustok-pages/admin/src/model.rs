@@ -32,6 +32,15 @@ pub struct PageStarterMetadataUpdate {
     pub expected_revision: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PageStarterReplacement {
+    pub page_id: String,
+    pub locale: String,
+    pub key: String,
+    pub expected_revision: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SavedStarterSnapshot {
     #[serde(rename = "sourceLocale")]

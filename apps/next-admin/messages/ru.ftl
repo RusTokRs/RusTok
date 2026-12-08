@@ -1476,6 +1476,13 @@ pages-starter-category = Категория
 pages-starter-sourceLocale = Локаль источника
 pages-starter-saved = Сохранён источник
 pages-starter-saveAction = Сохранить шаблон
+pages-starter-replaceTitle = Заменить содержимое шаблона
+pages-starter-replaceHint = В шаблон попадёт сохранённое содержимое страницы на указанном языке, без несохранённых правок. Настройки шаблона и уже созданные страницы не изменятся.
+pages-starter-replaceSelect = Выберите свой стартовый шаблон
+pages-starter-replaceEmpty = Нет своих стартовых шаблонов для замены.
+pages-starter-replaceReload = Обновить список шаблонов
+pages-starter-replaced = Содержимое шаблона заменено из версии
+pages-starter-replaceCheck = Перед повтором обновите каталог и проверьте результат: ответ мог не подтвердить сохранение.
 
 pages-starter-manageTitle = Управление каталогом шаблонов
 pages-starter-manageHint = Изменять можно только шаблоны организации. Документ и миниатюра сохраняются; рекомендуемый макет автоматически не применяется.

@@ -8,7 +8,8 @@ use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::services::page_starter::{
-    CopyPageStarterInput, SavePageStarterFromPageInput, UpdatePageStarterMetadataInput,
+    CopyPageStarterInput, ReplacePageStarterFromPageInput, SavePageStarterFromPageInput,
+    SavedPageStarterSnapshot, UpdatePageStarterMetadataInput,
 };
 use crate::{PageStarterRecord, PageStarterService, PagesError, SavePageStarterInput};
 
@@ -92,12 +93,31 @@ pub struct SavePageStarterFromPageGqlInput {
     pub description: Option<String>,
 }
 
+#[derive(Clone, Debug, InputObject)]
+pub struct ReplacePageStarterFromPageGqlInput {
+    pub page_id: Uuid,
+    pub locale: String,
+    pub key: String,
+    pub expected_revision: Uuid,
+}
+
 #[derive(Clone, Debug, SimpleObject)]
 pub struct GqlSavedPageStarterSnapshot {
     pub starter: GqlPageStarter,
     pub source_locale: String,
     pub source_state: String,
     pub source_revision: String,
+}
+
+impl From<SavedPageStarterSnapshot> for GqlSavedPageStarterSnapshot {
+    fn from(snapshot: SavedPageStarterSnapshot) -> Self {
+        Self {
+            starter: snapshot.starter.into(),
+            source_locale: snapshot.source_locale,
+            source_state: snapshot.source_state,
+            source_revision: snapshot.source_revision,
+        }
+    }
 }
 
 fn scope(
@@ -208,12 +228,32 @@ impl PageStarterMutation {
             )
             .await
             .map_err(starter_error)?;
-        Ok(GqlSavedPageStarterSnapshot {
-            starter: snapshot.starter.into(),
-            source_locale: snapshot.source_locale,
-            source_state: snapshot.source_state,
-            source_revision: snapshot.source_revision,
-        })
+        Ok(snapshot.into())
+    }
+
+    /// Replaces only the observed tenant starter's body with saved exact-locale content.
+    async fn replace_page_starter_from_page(
+        &self,
+        ctx: &Context<'_>,
+        input: ReplacePageStarterFromPageGqlInput,
+        tenant_id: Option<Uuid>,
+    ) -> Result<GqlSavedPageStarterSnapshot> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        let snapshot = PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .replace_from_page(
+                tenant_id,
+                &security,
+                ReplacePageStarterFromPageInput {
+                    page_id: input.page_id,
+                    locale: input.locale,
+                    key: input.key,
+                    expected_revision: input.expected_revision,
+                },
+            )
+            .await
+            .map_err(starter_error)?;
+        Ok(snapshot.into())
     }
 
     async fn save_page_starter(

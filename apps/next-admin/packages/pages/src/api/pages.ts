@@ -75,6 +75,13 @@ export interface SaveStarterFromPageInput {
   description?: string;
 }
 
+export interface ReplaceStarterFromPageInput {
+  pageId: string;
+  locale: string;
+  key: string;
+  expectedRevision: string;
+}
+
 export interface SavedStarterSnapshot {
   sourceLocale: string;
   sourceState: string;
@@ -144,6 +151,12 @@ export const UPDATE_STARTER_METADATA_MUTATION = `
 export const DELETE_STARTER_MUTATION = `
   mutation DeletePageStarter($key: String!, $expectedRevision: UUID!, $tenantId: UUID) {
     deletePageStarter(key: $key, expectedRevision: $expectedRevision, tenantId: $tenantId)
+  }
+`;
+
+export const REPLACE_STARTER_FROM_PAGE_MUTATION = `
+  mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!, $tenantId: UUID) {
+    replacePageStarterFromPage(input: $input, tenantId: $tenantId) { sourceLocale sourceState sourceRevision }
   }
 `;
 
@@ -292,6 +305,17 @@ export async function deleteStarter(
     { deletePageStarter: boolean }
   >(DELETE_STARTER_MUTATION, { key, expectedRevision, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
   return data.deletePageStarter;
+}
+
+export async function replaceStarterFromPage(
+  input: ReplaceStarterFromPageInput,
+  opts: GqlOpts = {}
+): Promise<SavedStarterSnapshot> {
+  const data = await graphqlRequest<
+    { input: ReplaceStarterFromPageInput; tenantId?: string },
+    { replacePageStarterFromPage: SavedStarterSnapshot }
+  >(REPLACE_STARTER_FROM_PAGE_MUTATION, { input, tenantId: opts.tenantId ?? undefined }, undefined, opts.tenantSlug, { expectedSessionId: opts.expectedSessionId });
+  return data.replacePageStarterFromPage;
 }
 
 export async function saveStarterFromPage(

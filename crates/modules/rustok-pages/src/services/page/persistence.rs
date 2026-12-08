@@ -25,7 +25,7 @@ use super::{PageService, PreparedPageBody, WorkingBody};
 pub const MAX_PAGE_BODY_REVISIONS_PER_BODY: usize = 50;
 
 /// Read a Pages aggregate or route projection without mixing concurrent committed versions.
-pub(super) async fn begin_page_read_snapshot(
+pub(in crate::services) async fn begin_page_read_snapshot(
     db: &DatabaseConnection,
 ) -> PagesResult<DatabaseTransaction> {
     Ok(match db.get_database_backend() {

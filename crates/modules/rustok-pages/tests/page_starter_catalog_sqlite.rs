@@ -808,7 +808,9 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
 -> TestResult<()> {
     use rustok_api::Permission;
     use rustok_core::UserRole;
-    use rustok_pages::services::page_starter::SavePageStarterFromPageInput;
+    use rustok_pages::services::page_starter::{
+        ReplacePageStarterFromPageInput, SavePageStarterFromPageInput,
+    };
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();
     let db = setup_db(tenant).await?;
@@ -895,6 +897,97 @@ async fn saved_page_snapshot_is_exact_locale_create_only_and_strips_symbol_autho
     let draft = starters.save_from_page(tenant, &actor, draft_input).await?;
     assert_eq!(draft.source_state, "draft");
     assert!(draft.starter.content.to_string().contains("Draft"));
+    let replacement_target = starters
+        .save(
+            tenant,
+            &actor,
+            SavePageStarterInput {
+                key: "replacement-target".into(),
+                category: "original-category".into(),
+                name: "Original name".into(),
+                description: Some("Keep this description".into()),
+                thumbnail_url: Some("https://example.com/thumbnail.png".into()),
+                default_template_key: Some("different-layout".into()),
+                content: result.starter.content.clone(),
+                expected_revision: None,
+            },
+        )
+        .await?;
+    let replacement = ReplacePageStarterFromPageInput {
+        page_id: page.id,
+        locale: "en".into(),
+        key: replacement_target.key.clone(),
+        expected_revision: replacement_target.revision.unwrap(),
+    };
+    assert!(matches!(
+        starters
+            .replace_from_page(tenant, &reader, replacement.clone())
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    assert!(matches!(
+        starters
+            .replace_from_page(other, &actor, replacement.clone())
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(matches!(
+        starters
+            .replace_from_page(
+                tenant,
+                &actor,
+                ReplacePageStarterFromPageInput {
+                    key: "blank".into(),
+                    ..replacement.clone()
+                }
+            )
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert!(matches!(
+        starters
+            .replace_from_page(
+                tenant,
+                &actor,
+                ReplacePageStarterFromPageInput {
+                    locale: "ru".into(),
+                    ..replacement.clone()
+                }
+            )
+            .await,
+        Err(PagesError::Validation(_))
+    ));
+    let unchanged = starters
+        .get(tenant, &actor, &replacement_target.key)
+        .await?
+        .unwrap();
+    assert_eq!(unchanged, replacement_target);
+    let revised = starters
+        .replace_from_page(tenant, &actor, replacement.clone())
+        .await?;
+    assert_eq!(revised.source_locale, "en");
+    assert_eq!(revised.source_state, "draft");
+    assert_eq!(revised.source_revision, draft.source_revision);
+    assert_eq!(revised.starter.content, draft.starter.content);
+    assert_ne!(revised.starter.revision, replacement_target.revision);
+    assert_eq!(
+        revised.starter,
+        rustok_pages::PageStarterRecord {
+            content: draft.starter.content,
+            revision: revised.starter.revision,
+            ..replacement_target
+        }
+    );
+    assert!(matches!(
+        starters
+            .replace_from_page(tenant, &actor, replacement)
+            .await,
+        Err(PagesError::StarterRevisionConflict)
+    ));
+    assert_eq!(
+        starters.get(tenant, &actor, &revised.starter.key).await?,
+        Some(revised.starter)
+    );
     Ok(())
 }
 
