@@ -110,6 +110,20 @@ other storage paths, old keys after deletion, independent retention holds
 and interrupted private-object deletes still require stronger fencing.
 Published digest-addressed CAS still has no generation-conditioned delete.
 
+### Published CAS staging identity
+
+Byte and file staging share one create-only write path. File staging keeps
+its streaming preflight, bounds the subsequent buffered read to the
+verified size plus one byte, and verifies the exact buffer before publication
+to staging. Publish/discard validate the persisted staging path against the
+store prefix, platform staging zone, calendar partition, UUID shard and
+stage identity, independently of the current date. Inventory accepts only
+the exact canonical digest-derived path. A collision or ambiguous put
+does not authorize deletion. These checks do not authenticate a forged
+descriptor with both a replaced identity and a matching key; callers remain
+trusted internal owners of staging descriptors. They do not prevent reuse
+of a previously deleted key or provide generation-conditioned deletion.
+
 ### Published CAS GC worker authority
 
 Migration m20261208_000228 introduces a permanent per-digest revision row.

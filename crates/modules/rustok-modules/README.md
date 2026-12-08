@@ -187,6 +187,14 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
 
 ## Known Limitations / Pending Implementation
 
+- Published CAS staging uses create-only writes, validates the exact canonical
+  staging identity before publish/discard, and rechecks the bytes buffered by
+  file staging. Inventory rejects noncanonical digest paths. Permanent
+  physical-key non-reuse and generation-bound recovery of interrupted GC
+  remain pending for published CAS and private data objects. The digest
+  revision ledger is not physical storage authority; no automatic recovery
+  of stalled published-CAS delete claims is enabled.
+
 Migration preflight now shares `rustok-core::MigrationSafetyAssessment` with
 schema tooling. Automatic admission checks that fact, settings protection and
 owner denials through one receipt predicate; transition and data-upgrade

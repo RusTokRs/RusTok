@@ -103,6 +103,24 @@ Scoped verification on the task branch:
 
 ## Current state
 
+Storage Generation Authority remains incomplete. The published CAS staging
+boundary now uses create-only writes, validates canonical stage identity
+and exact buffered file content, and rejects noncanonical inventory paths.
+Source regression coverage is added; execution remains pending.
+
+The next storage-authority cutover must distinguish logical content digest
+from a durable, never-reused physical object identity. Under an accepted
+layout/cutover ADR, bind every publication reservation, read, inventory
+entry and delete claim to the physical identity; retain allocation and
+retirement evidence after collection. A retry may delete only the same
+retired physical identity, never a later publication of the same digest.
+Private object upload, copy, snapshot and recovery writers need the same
+non-reuse guarantee before expired external claims can be safely reclaimed.
+The migration must account for already deleted keys and drain old writers;
+do not infer historical generations from missing candidate rows. Existing
+digest-only deletion is not safe to reclaim automatically. Production
+storage and PostgreSQL concurrency verification remain release gates.
+
 The static N/N+1 settings guard is not complete. The static distribution build
 and admitted release do not retain the predecessor and candidate settings
 schemas, and the in-memory guard is not tied to an owner-held rollout fence.
