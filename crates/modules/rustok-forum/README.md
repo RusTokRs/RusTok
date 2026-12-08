@@ -906,8 +906,13 @@ owner. Transition admission requires the latest actual status change and a
 currently public owner at admission; historical reads do not reapply those
 capture-time comparisons. The shared quote resolver verifies both referenced
 journal events against their immutable tenant, target, type and payload facts,
-including exact capture locale/scope and public status. It does not substitute
-current text or invalidate historical proof based on subsequent status changes.
+including exact capture locale/scope and public status. For transition evidence
+it also rejects a superseded snapshot if another capture of the same tenant,
+target and locale preceded the admission event, even when the bodies match.
+Captures after admission and captures in other locales do not revoke proof.
+It does not substitute current text or invalidate historical proof based on
+subsequent status changes. The historical-interval regression is source-only
+until the scoped runtime checks run.
 Localized topic translations and reply bodies cannot be rekeyed in place
 to another tenant, owner or locale. A new locale must be inserted as a new
 localized row so capture and mapping cannot be bypassed by an identity-only

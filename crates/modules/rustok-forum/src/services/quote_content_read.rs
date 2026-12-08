@@ -4,7 +4,7 @@ use rustok_api::{Action, PortContext, Resource, normalize_locale_tag};
 use rustok_core::SecurityContext;
 use sea_orm::{
     AccessMode, ColumnTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, TransactionTrait, sea_query::Expr,
+    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -413,6 +413,31 @@ pub(super) async fn load_published_quote_snapshot(
     if !evidence_matches {
         return Err(unavailable());
     }
+
+    // A transition admits the latest snapshot of the exact locale at that
+    // event, not every prior pending body. Recheck the historical interval
+    // rather than comparing to today's body: later edits cannot revoke proof.
+    if publication.evidence_kind == "status_transition"
+        && forum_quote_content_snapshot::Entity::find()
+            .filter(forum_quote_content_snapshot::Column::TenantId.eq(tenant_id))
+            .filter(forum_quote_content_snapshot::Column::TargetKind.eq(kind))
+            .filter(forum_quote_content_snapshot::Column::TargetId.eq(target.id()))
+            .filter(forum_quote_content_snapshot::Column::Locale.eq(&snapshot.locale))
+            .filter(forum_quote_content_snapshot::Column::ContentEventSequenceNo.gt(
+                snapshot.content_event_sequence_no,
+            ))
+            .filter(forum_quote_content_snapshot::Column::ContentEventSequenceNo.lte(
+                publication.evidence_event_sequence_no,
+            ))
+            .select_only()
+            .column(forum_quote_content_snapshot::Column::SnapshotId)
+            .into_tuple::<i64>()
+            .one(txn)
+            .await?
+            .is_some()
+    {
+        return Err(unavailable());
+    }
     Ok(snapshot)
 }
 
@@ -698,6 +723,43 @@ mod tests {
         let txn = db.begin().await.unwrap();
         assert_eq!(load_published_quote_snapshot(&txn, tenant_id, &reference).await.unwrap().snapshot_id, snapshot_id);
         txn.commit().await.unwrap();
+        // The evidence at sequence 110 can admit only the latest body of
+        // this locale at that point. Future edits and other locales are not
+        // grounds to invalidate the already published snapshot.
+        db.execute_unprepared(
+            "UPDATE forum_domain_events SET sequence_no = 110 WHERE sequence_no = 101;
+             UPDATE forum_quote_content_publications SET evidence_event_sequence_no = 110;
+             INSERT INTO forum_quote_content_snapshots
+                 (snapshot_id, tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
+             SELECT 72, tenant_id, target_kind, target_id, locale, title, body, 120
+             FROM forum_quote_content_snapshots WHERE snapshot_id = 71;
+             INSERT INTO forum_quote_content_snapshots
+                 (snapshot_id, tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
+             SELECT 73, tenant_id, target_kind, target_id, 'de', title, body, 105
+             FROM forum_quote_content_snapshots WHERE snapshot_id = 71;",
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert_eq!(
+            load_published_quote_snapshot(&txn, tenant_id, &reference).await.unwrap().snapshot_id,
+            snapshot_id,
+        );
+        txn.commit().await.unwrap();
+
+        db.execute_unprepared(
+            "INSERT INTO forum_quote_content_snapshots
+                 (snapshot_id, tenant_id, target_kind, target_id, locale, title, body, content_event_sequence_no)
+             SELECT 74, tenant_id, target_kind, target_id, locale, title, body, 105
+             FROM forum_quote_content_snapshots WHERE snapshot_id = 71;",
+        ).await.unwrap();
+        let txn = db.begin().await.unwrap();
+        assert!(matches!(
+            load_published_quote_snapshot(&txn, tenant_id, &reference).await,
+            Err(ForumError::QuoteTargetUnavailable)
+        ), "a later same-locale capture before approval invalidates the claimed evidence even with identical text");
+        txn.rollback().await.unwrap();
+        db.execute_unprepared("DELETE FROM forum_quote_content_snapshots WHERE snapshot_id = 74")
+            .await.unwrap();
+
         db.execute_unprepared(
             "UPDATE forum_domain_events SET payload = json_object('locale', 'ru', 'change_scope', 'translation',
              'capture_status', 'open', 'quote_content_snapshot', 1) WHERE sequence_no = 100",

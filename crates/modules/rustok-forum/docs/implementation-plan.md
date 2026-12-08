@@ -132,6 +132,13 @@ and PostgreSQL regressions for mismatched capture body, status and scope, and a
 SQLite regression rejecting a later publication event while the owner is still
 pending. Runtime verification remains pending.
 
+The shared historical reader and quote-link admission additionally verify that
+a transition-proven snapshot was not superseded in its own locale before the
+admission event. The historical interval regression covers identical-body
+recapture, other locales and subsequent edits; runtime verification remains
+pending. The separate atomic rendered-body/revision-ID read contract remains
+open, including both storefront clients.
+
 The historical reader and new quote-link admission now reuse one current target
 gate for target/parent Read, tombstones and non-public owner status. Deleted
 topics and replies cannot be newly quoted even by a moderator; existing links
