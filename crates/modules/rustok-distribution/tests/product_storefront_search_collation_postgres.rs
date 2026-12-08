@@ -22,6 +22,10 @@ const PRODUCT_PERCENT: Uuid = Uuid::from_u128(0x7207);
 const PRODUCT_PERCENT_WILDCARD: Uuid = Uuid::from_u128(0x7208);
 const PRODUCT_STRASSE_SHARP_S: Uuid = Uuid::from_u128(0x7209);
 const PRODUCT_STRASSE_ASCII: Uuid = Uuid::from_u128(0x7210);
+const PRODUCT_ISTANBUL_ASCII_UPPER: Uuid = Uuid::from_u128(0x7211);
+const PRODUCT_ISTANBUL_ASCII_LOWER: Uuid = Uuid::from_u128(0x7212);
+const PRODUCT_ISTANBUL_DOTTED_UPPER: Uuid = Uuid::from_u128(0x7213);
+const PRODUCT_ISTANBUL_DOTLESS_LOWER: Uuid = Uuid::from_u128(0x7214);
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -168,7 +172,7 @@ async fn generic_like_default_vs_index_c_collation_matrix() -> TestResult<()> {
 }
 
 async fn run_collation_matrix(db: &DatabaseConnection) -> TestResult<()> {
-    let lc_collate = current_lc_collate(db).await?;
+    let collation = current_collation_profile(db).await?;
     // Product folds case and escapes wildcard input; generic Index LIKE does neither.
     for (search, expected_owner) in [
         ("Needle", &[PRODUCT_NEEDLE_UPPER, PRODUCT_NEEDLE_LOWER][..]),
@@ -193,11 +197,27 @@ async fn run_collation_matrix(db: &DatabaseConnection) -> TestResult<()> {
         );
         if default_like_ids != index_c_ids {
             return Err(std::io::Error::other(format!(
-                "Generic title LIKE collation mismatch for {} under lc_collate={lc_collate:?}: default={default_like_ids:?}, index-C={index_c_ids:?}",
+                "Generic title LIKE collation mismatch for {} under {collation}: default={default_like_ids:?}, index-C={index_c_ids:?}",
                 case.label,
             ))
             .into());
         }
+    }
+    // Shop names with dotted/dotless I reveal a real owner case-fold difference
+    // that an ASCII-only probe misses. Keep the installed DB behavior visible in
+    // this evidence without changing what the owner or generic Index promises.
+    let owner_ids = literal_owner_title_ids(db, "istanbul").await?;
+    let index_ids = title_like_ids(db, "istanbul", true).await?;
+    assert_eq!(index_ids, [PRODUCT_ISTANBUL_ASCII_LOWER]);
+    assert!(owner_ids.contains(&PRODUCT_ISTANBUL_ASCII_LOWER));
+    let ascii_upper = owner_ids.contains(&PRODUCT_ISTANBUL_ASCII_UPPER);
+    let dotted_upper = owner_ids.contains(&PRODUCT_ISTANBUL_DOTTED_UPPER);
+    let dotless_lower = owner_ids.contains(&PRODUCT_ISTANBUL_DOTLESS_LOWER);
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "Storefront collation evidence: {collation}; owner istanbul ASCII-upper={ascii_upper} dotted-upper={dotted_upper} dotless-lower={dotless_lower}; index literal lowercase only",
+        );
     }
     Ok(())
 }
@@ -259,16 +279,44 @@ ORDER BY translation.product_id ASC
         .collect()
 }
 
-async fn current_lc_collate(db: &DatabaseConnection) -> TestResult<String> {
+async fn current_collation_profile(db: &DatabaseConnection) -> TestResult<String> {
     let row = db
-        .query_one_raw(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
-            "SELECT datcollate AS lc_collate FROM pg_database WHERE datname = current_database()",
-            Vec::<Value>::new(),
+            r#"
+SELECT
+    current_setting('server_version') AS server_version,
+    pg_encoding_to_char(d.encoding) AS encoding,
+    d.datlocprovider::text AS provider,
+    d.datcollate AS lc_collate,
+    d.datctype AS lc_ctype,
+    COALESCE(to_jsonb(d)->>'datlocale', to_jsonb(d)->>'daticulocale') AS provider_locale,
+    d.datcollversion AS collation_version,
+    pg_database_collation_actual_version(d.oid) AS actual_version
+FROM pg_database d
+WHERE d.datname = current_database()
+"#,
         ))
         .await?
-        .ok_or_else(|| std::io::Error::other("PostgreSQL lc_collate probe returned no row"))?;
-    Ok(row.try_get("", "lc_collate")?)
+        .ok_or_else(|| std::io::Error::other("PostgreSQL collation profile returned no row"))?;
+    let stored: Option<String> = row.try_get("", "collation_version")?;
+    let actual: Option<String> = row.try_get("", "actual_version")?;
+    let profile = format!(
+        "PostgreSQL {} encoding={} provider={} lc_collate={} lc_ctype={} locale={:?} stored_version={stored:?} actual_version={actual:?}",
+        row.try_get::<String>("", "server_version")?,
+        row.try_get::<String>("", "encoding")?,
+        row.try_get::<String>("", "provider")?,
+        row.try_get::<String>("", "lc_collate")?,
+        row.try_get::<String>("", "lc_ctype")?,
+        row.try_get::<Option<String>>("", "provider_locale")?,
+    );
+    if stored != actual {
+        return Err(std::io::Error::other(format!(
+            "PostgreSQL collation version mismatch: {profile}"
+        ))
+        .into());
+    }
+    Ok(profile)
 }
 
 async fn create_product_migration_prerequisites(db: &DatabaseConnection) -> TestResult<()> {
@@ -311,6 +359,26 @@ async fn seed_titles(db: &DatabaseConnection) -> TestResult<()> {
         ),
         (PRODUCT_STRASSE_SHARP_S, "straße", "strasse-sharp-s"),
         (PRODUCT_STRASSE_ASCII, "STRASSE", "strasse-ascii"),
+        (
+            PRODUCT_ISTANBUL_ASCII_UPPER,
+            "Istanbul",
+            "istanbul-ascii-upper",
+        ),
+        (
+            PRODUCT_ISTANBUL_ASCII_LOWER,
+            "istanbul",
+            "istanbul-ascii-lower",
+        ),
+        (
+            PRODUCT_ISTANBUL_DOTTED_UPPER,
+            "İstanbul",
+            "istanbul-dotted-upper",
+        ),
+        (
+            PRODUCT_ISTANBUL_DOTLESS_LOWER,
+            "ıstanbul",
+            "istanbul-dotless-lower",
+        ),
     ];
 
     db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{TENANT_ID}')"))
@@ -341,7 +409,6 @@ async fn seed_titles(db: &DatabaseConnection) -> TestResult<()> {
 
 fn database_url() -> Option<String> {
     env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
         .ok()
         .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
 }

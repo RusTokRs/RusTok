@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -309,6 +311,26 @@ impl ProductStorefrontIndexShadowExecutor {
         public_channel_id: Option<Uuid>,
         query: StorefrontProductListQuery,
     ) -> Result<IndexQueryPage, ProductStorefrontIndexShadowProjectionError> {
+        self.execute_projected_before(
+            context,
+            fallback_locale,
+            public_channel_slug,
+            public_channel_id,
+            query,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn execute_projected_before(
+        &self,
+        context: PortContext,
+        fallback_locale: String,
+        public_channel_slug: Option<String>,
+        public_channel_id: Option<Uuid>,
+        query: StorefrontProductListQuery,
+        deadline: Option<Instant>,
+    ) -> Result<IndexQueryPage, ProductStorefrontIndexShadowProjectionError> {
         let public_channel_id = match classify_product_storefront_index_channel_scope(
             public_channel_slug.as_deref(),
             public_channel_id,
@@ -363,10 +385,15 @@ impl ProductStorefrontIndexShadowExecutor {
             category_subtree,
             resolved,
         )?;
-        self.index
-            .execute_localized_query(index_query)
-            .await
-            .map_err(ProductStorefrontIndexShadowProjectionError::Index)
+        let page = match deadline {
+            Some(deadline) => {
+                self.index
+                    .execute_localized_query_before(index_query, deadline)
+                    .await
+            }
+            None => self.index.execute_localized_query(index_query).await,
+        };
+        page.map_err(ProductStorefrontIndexShadowProjectionError::Index)
     }
 }
 

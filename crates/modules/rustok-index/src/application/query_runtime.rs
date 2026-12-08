@@ -1,4 +1,4 @@
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Instant};
 
 use async_trait::async_trait;
 
@@ -48,5 +48,14 @@ impl IndexQueryPort for SharedIndexQueryRuntime {
         query: LocalizedEntityQuery,
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
         self.port.execute_localized_query(query).await
+    }
+    async fn execute_localized_query_before(
+        &self,
+        query: LocalizedEntityQuery,
+        deadline: Instant,
+    ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
+        self.port
+            .execute_localized_query_before(query, deadline)
+            .await
     }
 }

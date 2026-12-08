@@ -123,6 +123,7 @@ if (
 const executorPath = 'crates/modules/rustok-distribution/src/product_index/storefront_shadow_executor.rs';
 const executor = requireMarkers(executorPath, [
   'pub(crate) async fn execute_projected(',
+  '.execute_localized_query_before(index_query, deadline)',
   'pub(crate) async fn hydrate_projected_tags(',
   'pub(crate) async fn execute(',
 ]);

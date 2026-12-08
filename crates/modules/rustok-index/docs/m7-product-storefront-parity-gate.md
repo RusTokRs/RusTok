@@ -183,6 +183,75 @@ post-owner phase seam. It covers:
 Never-completing phases use `std::future::pending`; timeout cancellation is still performed by the production
 `tokio::time::timeout` wrapper. The local regression covers phase enforcement. This is not deployment latency or provider cancellation evidence.
 
+## Embedded latency and cancellation profile
+
+On 2026-12-08, a disposable PostgreSQL 16.13 database (`C.UTF-8`, embedded
+Product and Index) ran 10 warmups and 100 sequential observations on three
+synthetic products, two cards per page. Every measured candidate passed strict
+card parity.
+
+| Path | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: |
+| Product owner read | 1.027 ms | 1.723 ms | 1.909 ms |
+| Extra non-serving Index comparison, including enrichment | 4.842 ms | 6.316 ms | 6.856 ms |
+
+Before the fix, with a separate fixture transaction locking `index_entities`,
+the 250 ms caller budget returned the Product page after 251 ms without
+enrichment. PostgreSQL was still waiting on the lock another 250 ms later.
+
+The budgeted embedded path now sends a monotonic deadline to the localized
+Index query adapter. PostgreSQL recomputes the remaining budget before each
+readiness lookup, page and exact-count statement, clamps it to the existing caps,
+and applies it with transaction-local `statement_timeout`. A small margin
+reserves time for rollback before the outer caller timeout. An expired deadline
+cannot become a zero (unlimited) PostgreSQL timeout. The ordinary non-budgeted
+paths keep their existing limits.
+
+The same isolated regression now receives the typed PostgreSQL page timeout at
+225–226 ms while retaining the Product page. The backend no longer waits with the
+lock still held, its original pool session timeout is restored, and comparison
+recovers after the lock is released. This only qualifies the local Index SQL
+path. It does not prove cancellation of owner-side enrichment work,
+deployment SLOs, or a speedup.
+
+Rerun the explicit profile on a disposable PostgreSQL database only:
+
+```sh
+: "${RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL:?set the disposable PostgreSQL URL}"
+export RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL
+cargo test --locked -p rustok-distribution --no-default-features --features mod-product --lib \
+  -- storefront_embedded_latency_and_database_cancellation_profile --include-ignored --nocapture
+```
+
+## External Taxonomy gRPC cancellation
+
+The selected Taxonomy term-name service now enforces the remaining request
+deadline as a transaction-local PostgreSQL statement timeout, separately before
+reading terms and translations. The owner rolls back before returning a typed
+timeout. Embedded callers' existing transaction path and transport wire are
+unchanged.
+
+On 2026-12-08, the real gRPC provider and handler ran over loopback against
+isolated PostgreSQL 16.13. The regression held locks on each owner table,
+observed the SQL wait, then required the provider to stop that wait before the
+blocker was released. The same pooled connection retained its original timeout.
+Product tag hydration against that gRPC provider reported failure without
+fabricating empty tags and recovered after release. All seven owner-read tests
+passed without skips.
+
+```sh
+: "${RUSTOK_TAXONOMY_GRPC_CANCELLATION_DATABASE_URL:?set a fresh disposable PostgreSQL URL}"
+export RUSTOK_TAXONOMY_GRPC_CANCELLATION_DATABASE_URL
+cargo test --locked -p rustok-taxonomy --features service --test owner_read \
+  -- --include-ignored --nocapture --test-threads=1
+```
+
+This covers the selected external Taxonomy adapter on an isolated profile only.
+The native Pricing collaborator reads on the Product connection; this run does
+not bound that SQL or imply a remote Pricing adapter. External Product still
+lacks the separate shadow tag/card enrichment capabilities. Production serving
+admission remains open.
+
 ## Current Product key-4 promotion — isolated PostgreSQL packet passed
 
 Current Product runtime code publishes one 15-field schema on routing key `4` and derives replay delivery IDs
@@ -214,12 +283,45 @@ on the owner path. Generic Index pattern matching remains unchanged. The Postgre
 packet passed on isolated PostgreSQL 16.13; title search must stay on Product until both
 semantics and deployment collation are qualified.
 
+The separate collation packet reports PostgreSQL version, encoding, locale provider,
+collation and character classification, plus stored and actual collation versions.
+A version mismatch fails the packet. Turkish dotted/dotless I makes changes in Product's
+case folding visible even when the generic literal `LIKE` checks pass. The packet
+does not make title search Index-eligible.
+
+On 2026-12-08 the isolated PostgreSQL 16.13 libc matrix passed on `C.UTF-8`,
+`fi_FI.UTF-8` and `tr_TR.UTF-8`: each profile ran 40 Storefront tests plus the
+collation packet, without skips. Product's query for `istanbul` found `Istanbul`
+in the first two profiles, but not on Turkish; it found `İstanbul` on all three.
+The generic Index probe found only the literal lowercase title in all three cases.
+This is local profile evidence, not admission of a deployment, ICU collation, or
+nonblank title search.
+
+For deployment evidence, point the three variables below at a **disposable database**
+provisioned with the same server version, locale provider, collation and character
+classification as the selected profile. Do not point these fixtures at the live
+application database: they create schemas and run migrations. The collation packet
+does not fall back to `DATABASE_URL`. Save the printed locale evidence and both test
+summaries, and reject any run with a skipped packet.
+
+```sh
+: "${RUSTOK_PRODUCT_STOREFRONT_COLLATION_DATABASE_URL:?set the disposable PostgreSQL URL}"
+export RUSTOK_PRODUCT_STOREFRONT_COLLATION_DATABASE_URL
+export RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL="$RUSTOK_PRODUCT_STOREFRONT_COLLATION_DATABASE_URL"
+export RUSTOK_PRODUCT_STOREFRONT_EAV_EQUIVALENCE_DATABASE_URL="$RUSTOK_PRODUCT_STOREFRONT_COLLATION_DATABASE_URL"
+cargo test --locked -p rustok-distribution --no-default-features --features mod-product \
+  --test product_storefront_search_collation_postgres \
+  -- --exact generic_like_default_vs_index_c_collation_matrix --nocapture
+cargo test --locked -p rustok-distribution --no-default-features --features mod-product --lib \
+  -- product_index::storefront_ --nocapture --test-threads=1
+```
+
 Product-owned EAV resolution supplies neutral typed term expressions; missing option identities remain
 bind-free `Never`. Current Product Index remains one 15-field schema on routing key `4`.
 
 ## Remaining fail-closed parity/evidence gates
 
-1. Verify latency/cancellation against the selected runtime profile.
+1. Re-run the bounded Index SQL evidence and verify latency/cancellation against the selected runtime profile, including owner collaborators.
 2. Review the local key4 evidence before approving any tenant promotion.
 3. Review the embedded concurrent-read evidence, then qualify cross-read consistency and enforced phase budgets on the selected runtime profile. Keep facet serving owner-native.
 4. Verify literal matching, case folding and collation on each deployment. Exclude mismatched shapes.

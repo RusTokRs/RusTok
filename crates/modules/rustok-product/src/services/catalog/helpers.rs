@@ -95,7 +95,7 @@ pub fn is_metadata_visible_for_public_channel(
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     DbBackend, DbErr, EntityTrait, FromQueryResult, IsolationLevel, QueryFilter, QueryOrder,
-    Statement, TransactionTrait, Value as SqlValue, sea_query::Expr,
+    RuntimeErr, Statement, TransactionTrait, Value as SqlValue, sea_query::Expr,
 };
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
@@ -113,6 +113,57 @@ pub(crate) async fn begin_catalog_read_snapshot(
         .await
     } else {
         db.begin().await
+    }
+}
+
+const CARD_DETAILS_SQL_DEADLINE: &str = "Product card details SQL deadline elapsed";
+
+/// Only the bounded post-page card read applies this helper, on its own
+/// transaction. Ordinary catalog listing retains its existing behavior.
+pub(crate) async fn configure_card_read_sql(
+    connection: &impl ConnectionTrait,
+    deadline: Option<std::time::Instant>,
+) -> Result<(), DbErr> {
+    let Some(deadline) = deadline else {
+        return Ok(());
+    };
+    if connection.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let remaining = || {
+        deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis()
+    };
+    let milliseconds = remaining().min(30_000);
+    if milliseconds == 0 {
+        return Err(DbErr::Custom(CARD_DETAILS_SQL_DEADLINE.into()));
+    }
+    connection
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT set_config('statement_timeout', $1, true)",
+            [format!("{milliseconds}ms").into()],
+        ))
+        .await?;
+    if remaining() == 0 {
+        return Err(DbErr::Custom(CARD_DETAILS_SQL_DEADLINE.into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_card_read_sql_timeout(error: &DbErr) -> bool {
+    match error {
+        DbErr::Custom(message) => message == CARD_DETAILS_SQL_DEADLINE,
+        DbErr::Query(RuntimeErr::SqlxError(driver))
+        | DbErr::Exec(RuntimeErr::SqlxError(driver)) => {
+            driver
+                .as_database_error()
+                .and_then(|error| error.code())
+                .as_deref()
+                == Some("57014")
+        }
+        _ => false,
     }
 }
 

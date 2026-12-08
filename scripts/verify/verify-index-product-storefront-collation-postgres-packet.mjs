@@ -54,7 +54,13 @@ const packet = requireMarkers(packetPath, [
   'translation.title LIKE $2',
   '(translation.title COLLATE "C") LIKE $2',
   "ESCAPE E'\\\\'",
-  "SELECT datcollate AS lc_collate FROM pg_database WHERE datname = current_database()",
+  'd.datlocprovider::text AS provider',
+  'd.datcollate AS lc_collate',
+  'd.datctype AS lc_ctype',
+  "to_jsonb(d)->>'daticulocale'",
+  'pg_database_collation_actual_version(d.oid)',
+  'if stored != actual',
+  'owner istanbul ASCII-upper=',
   'default_like_ids != index_c_ids',
   'Generic title LIKE collation mismatch',
   'literal_owner_title_ids(db, search)',
@@ -77,6 +83,7 @@ const packet = requireMarkers(packetPath, [
 
 for (const forbidden of [
   'CREATE COLLATION',
+  'env::var("DATABASE_URL")',
   'ALTER TABLE product_translations',
   'SET lc_collate',
   'lower(translation.title)',

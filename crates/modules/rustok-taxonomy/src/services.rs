@@ -737,16 +737,35 @@ impl TaxonomyService {
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> TaxonomyResult<HashMap<Uuid, String>> {
+        self.resolve_term_names_in_before(conn, tenant_id, term_ids, locale, fallback_locale, None)
+            .await
+    }
+
+    pub(crate) async fn resolve_term_names_in_before<C: ConnectionTrait>(
+        &self,
+        conn: &C,
+        tenant_id: Uuid,
+        term_ids: &[Uuid],
+        locale: &str,
+        fallback_locale: Option<&str>,
+        deadline: Option<std::time::Instant>,
+    ) -> TaxonomyResult<HashMap<Uuid, String>> {
         if term_ids.is_empty() {
             return Ok(HashMap::new());
         }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        if let Some(deadline) = deadline {
+            crate::term_names::set_lookup_timeout(conn, deadline).await?;
+        }
         let terms = taxonomy_term::Entity::find()
             .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
             .filter(taxonomy_term::Column::Id.is_in(term_ids.to_vec()))
             .all(conn)
             .await?;
+        if let Some(deadline) = deadline {
+            crate::term_names::set_lookup_timeout(conn, deadline).await?;
+        }
         let translations_by_term = self
             .load_translations_map_in(conn, tenant_id, term_ids)
             .await?;

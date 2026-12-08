@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
@@ -118,13 +121,24 @@ impl ProductStorefrontIndexProjectionPhases for ProductStorefrontIndexShadowExec
         public_channel_id: Option<Uuid>,
         query: StorefrontProductListQuery,
     ) -> Result<IndexQueryPage, ProductStorefrontIndexShadowProjectionError> {
-        ProductStorefrontIndexShadowExecutor::execute_projected(
+        // Give PostgreSQL time to report the timeout and the transaction to
+        // roll back before the outer caller guard drops this future.
+        let budget_ms = context.deadline_ms.unwrap_or(0);
+        let rollback_margin_ms = (budget_ms / 4).clamp(1, 25);
+        let now = Instant::now();
+        let deadline = now
+            .checked_add(Duration::from_millis(
+                budget_ms.saturating_sub(rollback_margin_ms),
+            ))
+            .unwrap_or(now);
+        ProductStorefrontIndexShadowExecutor::execute_projected_before(
             self,
             context,
             fallback_locale,
             public_channel_slug,
             public_channel_id,
             query,
+            Some(deadline),
         )
         .await
     }

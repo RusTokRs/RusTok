@@ -182,59 +182,101 @@ impl ProductCatalogReadPort for crate::CatalogService {
         if request.product_ids.is_empty() {
             return Ok(Vec::new());
         }
-        // Verify visibility and read details from one owner snapshot. This is not a
-        // shared snapshot with the earlier Index candidate page.
-        let tx = crate::services::catalog::helpers::begin_catalog_read_snapshot(self.database())
+        use crate::{
+            error::CommerceError,
+            services::catalog::helpers::{
+                begin_catalog_read_snapshot, configure_card_read_sql, is_card_read_sql_timeout,
+            },
+        };
+        use std::time::{Duration, Instant};
+
+        // Keep time to roll back before the budgeted caller drops its future.
+        let sql_deadline = context.deadline_ms.map(|budget_ms| {
+            let reserved_ms = (budget_ms / 4).clamp(1, 25);
+            let now = Instant::now();
+            now.checked_add(Duration::from_millis(budget_ms.saturating_sub(reserved_ms)))
+                .unwrap_or(now)
+        });
+        let map_card_error = |error| match &error {
+            CommerceError::Database(error) if is_card_read_sql_timeout(error) => {
+                PortError::timeout(
+                    "product.storefront_card_details_sql_deadline",
+                    "Product card details SQL deadline elapsed",
+                )
+            }
+            _ => product_error_to_port_error(&context, OPERATION, error),
+        };
+        // Visibility, media, and native Pricing share one owner snapshot.
+        let tx = begin_catalog_read_snapshot(self.database())
             .await
             .map_err(|error| product_storage_error(&context, OPERATION, error))?;
-        let channel = Some(normalized_channel.as_str());
-        let scoped = self
-            .visible_published_product_ids_on(&tx, tenant_id, &request.product_ids, channel)
-            .await
-            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
-        if scoped.len() != request.product_ids.len() {
-            return Err(PortError::not_found(
-                "product.storefront_card_details_scope_changed",
-                "one or more cards are not visible in this storefront",
-            ));
+        let result = async {
+            let channel = Some(normalized_channel.as_str());
+            configure_card_read_sql(&tx, sql_deadline)
+                .await
+                .map_err(|error| map_card_error(error.into()))?;
+            let scoped = self
+                .visible_published_product_ids_on(&tx, tenant_id, &request.product_ids, channel)
+                .await
+                .map_err(&map_card_error)?;
+            if scoped.len() != request.product_ids.len() {
+                return Err(PortError::not_found(
+                    "product.storefront_card_details_scope_changed",
+                    "one or more cards are not visible in this storefront",
+                ));
+            }
+            let locale = context.locale.as_str();
+            let fallback = request
+                .fallback_locale
+                .as_deref()
+                .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
+            let mut media = self
+                .load_storefront_product_list_media(
+                    &tx,
+                    tenant_id,
+                    &request.product_ids,
+                    locale,
+                    fallback,
+                    sql_deadline,
+                )
+                .await
+                .map_err(&map_card_error)?;
+            let mut prices = self
+                .load_storefront_product_list_prices(
+                    &tx,
+                    tenant_id,
+                    &request.product_ids,
+                    currency.currency_code.as_deref(),
+                    channel,
+                    sql_deadline,
+                )
+                .await
+                .map_err(&map_card_error)?;
+            Ok(request
+                .product_ids
+                .into_iter()
+                .map(|product_id| StorefrontProductCardDetails {
+                    product_id,
+                    primary_image: media.remove(&product_id),
+                    price_from: prices.remove(&product_id),
+                })
+                .collect())
         }
-        let locale = context.locale.as_str();
-        let fallback = request
-            .fallback_locale
-            .as_deref()
-            .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
-        let mut media = self
-            .load_storefront_product_list_media(
-                &tx,
-                tenant_id,
-                &request.product_ids,
-                locale,
-                fallback,
-            )
-            .await
-            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
-        let mut prices = self
-            .load_storefront_product_list_prices(
-                &tx,
-                tenant_id,
-                &request.product_ids,
-                currency.currency_code.as_deref(),
-                channel,
-            )
-            .await
-            .map_err(|error| product_error_to_port_error(&context, OPERATION, error))?;
-        tx.commit()
-            .await
-            .map_err(|error| product_storage_error(&context, OPERATION, error))?;
-        Ok(request
-            .product_ids
-            .into_iter()
-            .map(|product_id| StorefrontProductCardDetails {
-                product_id,
-                primary_image: media.remove(&product_id),
-                price_from: prices.remove(&product_id),
-            })
-            .collect())
+        .await;
+        match result {
+            Ok(details) => {
+                tx.commit()
+                    .await
+                    .map_err(|error| product_storage_error(&context, OPERATION, error))?;
+                Ok(details)
+            }
+            Err(error) => {
+                tx.rollback()
+                    .await
+                    .map_err(|error| product_storage_error(&context, OPERATION, error))?;
+                Err(error)
+            }
+        }
     }
 
     async fn load_storefront_catalog_facets(

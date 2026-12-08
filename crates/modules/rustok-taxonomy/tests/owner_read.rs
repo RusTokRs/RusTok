@@ -379,15 +379,14 @@ async fn published_term_names_port_enforces_tenant_capability_and_bounds() {
     assert_eq!(error.code, "taxonomy.term_name_ids_invalid");
 }
 
-async fn assert_product_reads_taxonomy_names_from_another_database(
+async fn product_catalog_with_remote_taxonomy_fixture(
     taxonomy: Arc<dyn TaxonomyTermNamesReadPort>,
     tenant_id: Uuid,
     term_id: Uuid,
-) {
-    use rustok_api::{PortActor, PortContext};
+) -> (rustok_product::CatalogService, Uuid) {
     use rustok_core::events::TransactionalEventBus;
     use rustok_product::{
-        CatalogService, ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
+        CatalogService,
         entities::{product, product_tag},
     };
     use rustok_test_utils::MockEventTransport;
@@ -434,6 +433,19 @@ async fn assert_product_reads_taxonomy_names_from_another_database(
         TransactionalEventBus::new(Arc::new(MockEventTransport::new())),
     )
     .with_taxonomy_term_names_port(taxonomy);
+    (catalog, product_id)
+}
+
+async fn assert_product_reads_taxonomy_names_from_another_database(
+    taxonomy: Arc<dyn TaxonomyTermNamesReadPort>,
+    tenant_id: Uuid,
+    term_id: Uuid,
+) {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_product::{ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort};
+
+    let (catalog, product_id) =
+        product_catalog_with_remote_taxonomy_fixture(taxonomy, tenant_id, term_id).await;
     let context = PortContext::new(
         tenant_id.to_string(),
         PortActor::service("index"),
@@ -574,4 +586,220 @@ async fn grpc_term_names_serves_product_and_enforces_credential_scope() {
         PortErrorKind::Unavailable | PortErrorKind::Timeout
     ));
     assert!(error.retryable);
+}
+
+#[cfg(feature = "service")]
+#[tokio::test]
+#[ignore = "requires a fresh disposable PostgreSQL database"]
+async fn grpc_term_names_stops_blocked_postgres_statements()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_taxonomy_ports::{
+        ReadTaxonomyTermNamesRequest, TAXONOMY_TERM_NAMES_READ_CLAIM,
+        grpc::{GrpcTaxonomyTermNamesProvider, TaxonomyTermNamesGrpcService},
+    };
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
+    use std::time::Duration;
+    use tokio::{net::TcpListener, sync::oneshot};
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::transport::Server;
+
+    let url = std::env::var("RUSTOK_TAXONOMY_GRPC_CANCELLATION_DATABASE_URL")?;
+    assert!(url.starts_with("postgresql://") || url.starts_with("postgres://"));
+    let control = Database::connect(url.clone()).await?;
+    control
+        .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
+        .await?;
+    let manager = SchemaManager::new(&control);
+    for migration in TaxonomyModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    let mut options = ConnectOptions::new(url.clone());
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let db = Database::connect(options).await?;
+    let blocker_db = Database::connect(url).await?;
+    let owner = TaxonomyService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    control
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant.into()],
+        ))
+        .await?;
+    let term = create_term(
+        &owner,
+        tenant,
+        TaxonomyScopeType::Module,
+        Some("product"),
+        "Shoes",
+        "shoes",
+    )
+    .await;
+    let setting = || async {
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('statement_timeout') AS timeout, pg_backend_pid() AS pid",
+            ))
+            .await?
+            .ok_or("missing session settings")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((
+            row.try_get::<String>("", "timeout")?,
+            row.try_get::<i32>("", "pid")?,
+        ))
+    };
+    let (default_timeout, backend_pid) = setting().await?;
+    let waiting = || async {
+        let row = control.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND wait_event_type = 'Lock') AS waiting",
+            [backend_pid.into()],
+        )).await?.ok_or("missing lock observer")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(row.try_get::<bool>("", "waiting")?)
+    };
+
+    let token = "taxonomy-loopback-fixture-token";
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (stop, shutdown) = oneshot::channel::<()>();
+    let service =
+        TaxonomyTermNamesGrpcService::new(Arc::new(owner), token, [tenant])?.into_server();
+    let server = tokio::spawn(
+        Server::builder()
+            .add_service(service)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                let _ = shutdown.await;
+            }),
+    );
+    let client = GrpcTaxonomyTermNamesProvider::new(&endpoint, token, true, None)?;
+    let context = PortContext::new(
+        tenant.to_string(),
+        PortActor::service("product"),
+        "fi",
+        "taxonomy-sql-cancel-test",
+    )
+    .with_claim(TAXONOMY_TERM_NAMES_READ_CLAIM);
+    let request = ReadTaxonomyTermNamesRequest {
+        term_ids: vec![term],
+        fallback_locale: Some("en".into()),
+    };
+    let baseline = client
+        .read_term_names(
+            context.clone().with_deadline(Duration::from_secs(2)),
+            request.clone(),
+        )
+        .await?;
+    assert_eq!(baseline.get(&term).map(String::as_str), Some("Shoes"));
+
+    for sql in [
+        "LOCK TABLE taxonomy_terms IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE taxonomy_term_translations IN ACCESS EXCLUSIVE MODE",
+    ] {
+        let blocker = blocker_db.begin().await?;
+        blocker.execute_unprepared(sql).await?;
+        let reached_database = async {
+            while !waiting().await? {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        };
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::try_join!(
+                async {
+                    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(
+                        client
+                            .read_term_names(
+                                context.clone().with_deadline(Duration::from_millis(450)),
+                                request.clone(),
+                            )
+                            .await,
+                    )
+                },
+                reached_database,
+            )
+        })
+        .await??;
+        let error = response.expect_err("database lock must prevent a successful name read");
+        assert_eq!(error.kind, PortErrorKind::Timeout);
+        assert_eq!(error.code, "taxonomy.term_names_sql_deadline");
+        assert!(
+            !waiting().await?,
+            "provider still blocked in SQL after its response"
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), setting()).await??,
+            (default_timeout.clone(), backend_pid),
+            "the same pooled connection must be available with its original timeout",
+        );
+        blocker.rollback().await?;
+        let recovered = client
+            .read_term_names(
+                context.clone().with_deadline(Duration::from_secs(2)),
+                request.clone(),
+            )
+            .await?;
+        assert_eq!(recovered, baseline);
+    }
+
+    // Product's actual tag hydration crosses the same network boundary. The
+    // simulated DB contention must not turn into empty-but-successful tags.
+    use rustok_product::{ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort};
+    let (product, product_id) =
+        product_catalog_with_remote_taxonomy_fixture(Arc::new(client.clone()), tenant, term).await;
+    let tag_request = ProductStorefrontTagHydrationRequest {
+        product_ids: vec![product_id],
+        fallback_locale: "en".into(),
+    };
+    let tags = |deadline| {
+        product.hydrate_storefront_product_tags(
+            PortContext::new(
+                tenant.to_string(),
+                PortActor::service("index"),
+                "fi",
+                "m7-grpc-tag-cancel",
+            )
+            .with_deadline(deadline),
+            tag_request.clone(),
+        )
+    };
+    let blocker = blocker_db.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE taxonomy_term_translations IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let wait_for_owner_sql = async {
+        while !waiting().await? {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
+    let (blocked_tags, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::try_join!(
+            async {
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(
+                    tags(Duration::from_millis(450)).await,
+                )
+            },
+            wait_for_owner_sql,
+        )
+    })
+    .await??;
+    assert!(
+        blocked_tags.is_err(),
+        "failed enrichment must not fabricate an empty successful page"
+    );
+    assert!(
+        !waiting().await?,
+        "Product returned while Taxonomy SQL was still blocked"
+    );
+    blocker.rollback().await?;
+    let recovered_tags = tags(Duration::from_secs(2)).await?;
+    assert_eq!(recovered_tags.items[0].tags, ["Shoes"]);
+
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(3), server).await???;
+    Ok(())
 }

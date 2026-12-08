@@ -1,10 +1,17 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
 use rustok_taxonomy_ports::{
     MAX_TAXONOMY_TERM_NAMES_PER_CALL, ReadTaxonomyTermNamesRequest, TaxonomyTermNamesReadPort,
     authorize_term_names_read,
+};
+use sea_orm::{
+    AccessMode, ConnectionTrait, DbBackend, DbErr, IsolationLevel, RuntimeErr, Statement,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -36,37 +43,133 @@ impl TaxonomyTermNamesReadPort for TaxonomyService {
             ));
         }
 
-        self.resolve_term_names(
-            tenant_id,
-            &request.term_ids,
-            &context.locale,
-            request.fallback_locale.as_deref(),
-        )
-        .await
-        .map(|names| names.into_iter().collect())
-        .map_err(|error| match error {
-            TaxonomyError::Database(_) => PortError::unavailable(
-                "taxonomy.term_names_unavailable",
-                "Taxonomy term names are temporarily unavailable",
-            ),
-            TaxonomyError::Validation(_) => PortError::validation(
-                "taxonomy.term_names_context_invalid",
-                "Taxonomy term name locale is invalid",
-            ),
-            TaxonomyError::Forbidden(_) => PortError::forbidden(
-                "taxonomy.term_names_forbidden",
-                "Taxonomy term name access is denied",
-            ),
-            TaxonomyError::Internal(_)
-            | TaxonomyError::TermNotFound(_)
-            | TaxonomyError::DuplicateCanonicalKey(_)
-            | TaxonomyError::DuplicateSlug(_)
-            | TaxonomyError::DuplicateAlias(_)
-            | TaxonomyError::Conflict(_)
-            | TaxonomyError::TranslationRevisionExhausted { .. } => PortError::invariant_violation(
-                "taxonomy.term_names_invariant",
-                "Taxonomy term names could not be read safely",
-            ),
-        })
+        let result = if let (DbBackend::Postgres, Some(budget_ms)) =
+            (self.database().get_database_backend(), context.deadline_ms)
+            && !request.term_ids.is_empty()
+        {
+            // Leave time for rollback and a typed response before the gRPC
+            // layer or caller drops the request.
+            let now = Instant::now();
+            let deadline = now
+                .checked_add(Duration::from_millis(
+                    budget_ms.saturating_sub((budget_ms / 4).clamp(1, 25)),
+                ))
+                .unwrap_or(now);
+            let read = async {
+                let txn = self
+                    .database()
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(AccessMode::ReadOnly),
+                    )
+                    .await?;
+                let result = self
+                    .resolve_term_names_in_before(
+                        &txn,
+                        tenant_id,
+                        &request.term_ids,
+                        &context.locale,
+                        request.fallback_locale.as_deref(),
+                        Some(deadline),
+                    )
+                    .await;
+                match result {
+                    Ok(names) => {
+                        txn.commit().await?;
+                        Ok(names)
+                    }
+                    Err(error) => {
+                        txn.rollback().await?;
+                        Err(error)
+                    }
+                }
+            };
+            read.await
+        } else {
+            self.resolve_term_names(
+                tenant_id,
+                &request.term_ids,
+                &context.locale,
+                request.fallback_locale.as_deref(),
+            )
+            .await
+        };
+        result
+            .map(|names| names.into_iter().collect())
+            .map_err(|error| match error {
+                TaxonomyError::Database(ref error) if is_lookup_timeout(error) => {
+                    PortError::timeout(
+                        "taxonomy.term_names_sql_deadline",
+                        "Taxonomy term name SQL deadline elapsed",
+                    )
+                }
+                TaxonomyError::Database(_) => PortError::unavailable(
+                    "taxonomy.term_names_unavailable",
+                    "Taxonomy term names are temporarily unavailable",
+                ),
+                TaxonomyError::Validation(_) => PortError::validation(
+                    "taxonomy.term_names_context_invalid",
+                    "Taxonomy term name locale is invalid",
+                ),
+                TaxonomyError::Forbidden(_) => PortError::forbidden(
+                    "taxonomy.term_names_forbidden",
+                    "Taxonomy term name access is denied",
+                ),
+                TaxonomyError::Internal(_)
+                | TaxonomyError::TermNotFound(_)
+                | TaxonomyError::DuplicateCanonicalKey(_)
+                | TaxonomyError::DuplicateSlug(_)
+                | TaxonomyError::DuplicateAlias(_)
+                | TaxonomyError::Conflict(_)
+                | TaxonomyError::TranslationRevisionExhausted { .. } => {
+                    PortError::invariant_violation(
+                        "taxonomy.term_names_invariant",
+                        "Taxonomy term names could not be read safely",
+                    )
+                }
+            })
+    }
+}
+
+const LOOKUP_DEADLINE_ELAPSED: &str = "Taxonomy term name SQL deadline elapsed";
+
+pub(crate) async fn set_lookup_timeout<C: ConnectionTrait>(
+    connection: &C,
+    deadline: Instant,
+) -> Result<(), DbErr> {
+    let remaining = || {
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+    };
+    let timeout_ms = remaining().min(30_000);
+    if timeout_ms == 0 {
+        return Err(DbErr::Custom(LOOKUP_DEADLINE_ELAPSED.into()));
+    }
+    connection
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT set_config('statement_timeout', $1, true)",
+            [format!("{timeout_ms}ms").into()],
+        ))
+        .await?;
+    if remaining() == 0 {
+        return Err(DbErr::Custom(LOOKUP_DEADLINE_ELAPSED.into()));
+    }
+    Ok(())
+}
+
+fn is_lookup_timeout(error: &DbErr) -> bool {
+    match error {
+        DbErr::Custom(message) => message == LOOKUP_DEADLINE_ELAPSED,
+        DbErr::Query(RuntimeErr::SqlxError(driver))
+        | DbErr::Exec(RuntimeErr::SqlxError(driver)) => {
+            driver
+                .as_database_error()
+                .and_then(|error| error.code())
+                .as_deref()
+                == Some("57014")
+        }
+        _ => false,
     }
 }

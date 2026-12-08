@@ -29,6 +29,7 @@ requireMarkers('crates/modules/rustok-index/src/application/query_runtime.rs', [
   'use crate::domain::{IndexQuery, LocalizedEntityQuery};',
   'async fn execute_localized_query(',
   'self.port.execute_localized_query(query).await',
+  '.execute_localized_query_before(query, deadline)',
 ]);
 
 const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_port.rs', [
@@ -41,8 +42,13 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'descriptor.admission().apply(compiled)',
   'async fn configure_snapshot_and_verify(',
   'READ_ONLY_SNAPSHOT_SQL',
-  'verify_persisted_schemas(transaction, tenant_id, required_schemas).await',
+  'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
   'async fn execute_localized_in_transaction(',
+  'self.run_localized_query(query, Some(deadline)).await',
+  'set_remaining_statement_timeout(transaction, deadline, 2_000, "page")',
+  'set_remaining_statement_timeout(transaction, deadline, 1_000, "exact count")',
+  "SELECT set_config('statement_timeout', $1, true)",
+  'if remaining_ms == 0',
   'let page_rows = execute_page_rows(transaction, compiled).await?;',
   'execute_exact_count(transaction, count).await?',
   '.decode_postgres_localized_query_page(query, page_query, page_rows, exact_count_row)',

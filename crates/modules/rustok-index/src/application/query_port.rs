@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, time::Instant};
 
 use async_trait::async_trait;
 use thiserror::Error;
@@ -124,6 +124,18 @@ pub trait IndexQueryPort: Send + Sync {
         Err(IndexQueryExecutionError::contract_preparation(
             query.query.schema.clone(),
             "localized Index query execution is unavailable for this adapter",
+        ))
+    }
+    /// Deadline-aware localized execution. An adapter must enforce the deadline
+    /// at the storage boundary; falling back to the unbounded method is unsafe.
+    async fn execute_localized_query_before(
+        &self,
+        query: LocalizedEntityQuery,
+        _deadline: Instant,
+    ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
+        Err(IndexQueryExecutionError::contract_preparation(
+            query.query.schema.clone(),
+            "deadline-aware localized Index execution is unavailable for this adapter",
         ))
     }
 }

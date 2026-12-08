@@ -275,6 +275,7 @@ impl CatalogService {
                 product_ids.as_slice(),
                 locale,
                 fallback_locale,
+                None,
             )
             .await?;
         let price_from_by_product = self
@@ -284,6 +285,7 @@ impl CatalogService {
                 &product_ids,
                 list_query.currency_code.as_deref(),
                 public_channel_slug,
+                None,
             )
             .await?;
 
@@ -652,6 +654,7 @@ impl CatalogService {
         product_ids: &[Uuid],
         currency_code: Option<&str>,
         public_channel_slug: Option<&str>,
+        sql_deadline: Option<std::time::Instant>,
     ) -> CommerceResult<HashMap<Uuid, StorefrontProductListPrice>> {
         let Some(port) = &self.pricing_port else {
             return Ok(HashMap::new());
@@ -659,6 +662,7 @@ impl CatalogService {
         if product_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        configure_card_read_sql(conn, sql_deadline).await?;
         let variants = entities::product_variant::Entity::find()
             .filter(entities::product_variant::Column::TenantId.eq(tenant_id))
             .filter(entities::product_variant::Column::ProductId.is_in(product_ids.iter().copied()))
@@ -675,6 +679,7 @@ impl CatalogService {
             .into_iter()
             .map(|variant| (variant.id, variant.product_id))
             .collect();
+        configure_card_read_sql(conn, sql_deadline).await?;
         port.load_storefront_list_prices(
             conn.as_pricing_connection(),
             &variant_to_product,
@@ -698,11 +703,13 @@ impl CatalogService {
         product_ids: &[Uuid],
         locale: &str,
         fallback_locale: &str,
+        sql_deadline: Option<std::time::Instant>,
     ) -> CommerceResult<HashMap<Uuid, StorefrontProductListImage>> {
         if product_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
+        configure_card_read_sql(conn, sql_deadline).await?;
         let images = storefront_primary_images_query(tenant_id, product_ids)
             .all(conn)
             .await?;
@@ -710,6 +717,7 @@ impl CatalogService {
         let translations = if image_ids.is_empty() {
             Vec::new()
         } else {
+            configure_card_read_sql(conn, sql_deadline).await?;
             entities::product_image_translation::Entity::find()
                 .filter(
                     entities::product_image_translation::Column::ImageId.is_in(image_ids.clone()),

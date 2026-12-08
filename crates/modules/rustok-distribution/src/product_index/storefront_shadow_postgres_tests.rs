@@ -1795,3 +1795,222 @@ async fn product_storefront_budgeted_projection_executor_initializes_from_shadow
     );
     database.cleanup().await
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL evidence database"]
+async fn storefront_embedded_latency_and_database_cancellation_profile() -> TestResult<()> {
+    // Never select a shared application DATABASE_URL for the lock probe.
+    let explicit_url = env::var(DATABASE_ENV)?;
+    if !explicit_url.starts_with("postgres://") && !explicit_url.starts_with("postgresql://") {
+        return Err("a disposable PostgreSQL evidence URL is required".into());
+    }
+    let database = TestDatabase::setup()
+        .await?
+        .ok_or("missing profile fixture")?;
+    let result = run_embedded_latency_profile(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_embedded_latency_profile(database: &TestDatabase) -> TestResult<()> {
+    use super::storefront_budgeted_execution::{
+        ProductStorefrontIndexBudgetedProjectionError, StorefrontBudgetedExecutionParams,
+    };
+    use sea_orm::TransactionTrait;
+    use std::time::Instant;
+
+    const WARMUP: usize = 10;
+    const SAMPLES: usize = 100;
+    const INDEX_BUDGET_MS: u64 = 250;
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+    let budgeted = ProductStorefrontIndexBudgetedProjectionExecutor::new(shadow_executor(
+        database,
+        runtime.query.clone(),
+    ));
+    let owner = ProductCatalogReadRuntime::in_process(
+        database.owner.clone(),
+        TransactionalEventBus::read_only(),
+    )
+    .read_port();
+    let query = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 2)?;
+    let read_owner = || {
+        owner.list_filtered_published_products(
+            port_context(),
+            rustok_product::FilteredPublishedProductsRequest {
+                brand_id: None,
+                locale: Some("fi".to_owned()),
+                fallback_locale: Some("en".to_owned()),
+                public_channel_slug: Some("online".to_owned()),
+                query: query.clone(),
+            },
+        )
+    };
+    let policy = ProductStorefrontIndexServingBudget::new(INDEX_BUDGET_MS, 250, 250, 100)?;
+    let params = |owner_elapsed: Duration| {
+        let context = port_context();
+        let remaining_ms =
+            5_000_u64.saturating_sub(u64::try_from(owner_elapsed.as_millis()).unwrap_or(u64::MAX));
+        let decision = classify_product_storefront_index_serving_budget(
+            &context,
+            Some(policy),
+            ProductStorefrontIndexServingBudgetObservation {
+                remaining_ms: Some(remaining_ms),
+                tag_hydration_available: true,
+                card_details_available: true,
+            },
+        );
+        StorefrontBudgetedExecutionParams {
+            context,
+            fallback_locale: "en".to_owned(),
+            public_channel_slug: Some("online".to_owned()),
+            public_channel_id: Some(CHANNEL_ID),
+            query: query.clone(),
+            decision,
+        }
+    };
+
+    let mut owner_micros = Vec::with_capacity(SAMPLES);
+    let mut comparison_micros = Vec::with_capacity(SAMPLES);
+    for sample in 0..WARMUP + SAMPLES {
+        let started = Instant::now();
+        let authoritative = read_owner().await?;
+        let owner_elapsed = started.elapsed();
+        let started = Instant::now();
+        let result = budgeted
+            .execute_after_owner(authoritative, params(owner_elapsed))
+            .await?;
+        let comparison_elapsed = started.elapsed();
+        // Never record timings for an unavailable or nonequivalent projection.
+        assert_eq!(result.card_parity, Some(Ok(())));
+        if sample >= WARMUP {
+            owner_micros.push(owner_elapsed.as_micros());
+            comparison_micros.push(comparison_elapsed.as_micros());
+        }
+    }
+
+    let owner_result = read_owner().await?;
+    let pid = database
+        .query
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing fixture query connection")?
+        .try_get::<i32>("", "pid")?;
+    let session_timeout = async {
+        let row = database
+            .query
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SHOW statement_timeout",
+            ))
+            .await?
+            .ok_or("missing PostgreSQL session timeout")?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<String>("", "statement_timeout")?)
+    };
+    let original_session_timeout = session_timeout.await?;
+    // The lock is held by a distinct fixture connection. Release it explicitly
+    // after observing what the genuine query backend does on caller timeout.
+    let blocker = database.source.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE index_entities IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let backend_waits = || async {
+        let row = database.control.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND wait_event_type = 'Lock') AS waiting",
+            [pid.into()],
+        )).await?.ok_or("missing fixture lock observer")?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<bool>("", "waiting")?)
+    };
+    let observed_contended_read = async {
+        loop {
+            if backend_waits().await? {
+                return Ok::<_, Box<dyn Error + Send + Sync>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let started = Instant::now();
+    let (timed_out, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::try_join!(
+            async {
+                Ok::<_, Box<dyn Error + Send + Sync>>(
+                    budgeted
+                        .execute_after_owner(owner_result, params(Duration::ZERO))
+                        .await?,
+                )
+            },
+            observed_contended_read,
+        )
+    })
+    .await??;
+    let caller_timeout = started.elapsed().as_millis();
+    assert!(
+        matches!(
+            timed_out.projected,
+            Err(ProductStorefrontIndexBudgetedProjectionError::Projection(
+                super::ProductStorefrontIndexShadowProjectionError::Index(
+                    rustok_index::IndexQueryExecutionError::BudgetExceeded { stage: "page" }
+                )
+            ))
+        ),
+        "expected PostgreSQL to time out the page before the caller guard: {:?}",
+        timed_out.projected
+    );
+    assert_eq!(timed_out.authoritative.total, 3);
+    assert!(timed_out.tag_hydration.is_none() && timed_out.card_details.is_none());
+
+    // The caller timeout is not accepted as evidence of server-side cancellation.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let backend_still_waiting = backend_waits().await?;
+    assert!(
+        !backend_still_waiting,
+        "PostgreSQL query still waited after the caller returned"
+    );
+    let restored = tokio::time::timeout(Duration::from_secs(2), async {
+        let row = database
+            .query
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SHOW statement_timeout",
+            ))
+            .await?
+            .ok_or("missing restored session timeout")?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<String>("", "statement_timeout")?)
+    })
+    .await??;
+    assert_eq!(
+        restored, original_session_timeout,
+        "transaction timeout leaked onto a pooled connection"
+    );
+    blocker.rollback().await?;
+    let recovered = tokio::time::timeout(Duration::from_secs(4), async {
+        let owner_result = read_owner().await?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(
+            budgeted
+                .execute_after_owner(owner_result, params(Duration::ZERO))
+                .await?,
+        )
+    })
+    .await??;
+    assert_eq!(recovered.card_parity, Some(Ok(())));
+
+    #[allow(clippy::print_stdout)]
+    {
+        println!(
+            "M7 embedded profile: warmup={WARMUP} samples={SAMPLES} products=3 page_size=2 owner_us={:?} comparison_us={:?} caller_timeout_ms={caller_timeout} postgres_still_waiting_250ms_after_timeout={backend_still_waiting}",
+            latency_percentiles(&mut owner_micros),
+            latency_percentiles(&mut comparison_micros),
+        );
+    }
+    Ok(())
+}
+
+fn latency_percentiles(samples: &mut [u128]) -> [u128; 3] {
+    samples.sort_unstable();
+    [50, 95, 99].map(|percentile| samples[(samples.len() * percentile).div_ceil(100) - 1])
+}
