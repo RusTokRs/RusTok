@@ -89,6 +89,20 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Transition-scoped rollback identity
+
+Transition rollback resolves the activation and current authorization terms
+inside one RLS-scoped transaction under the serving fence. It requires the
+latest activation by installation revision, rejects an activation superseded
+by a later recovery, and stores the requested activation operation identity
+in the rollback receipt. Exact retries read that receipt before mutable
+status checks; another activation ID or direct-command retry conflicts.
+Migration m20261208_000226 preserves existing receipts without guessing their
+original activation ID. Legacy direct receipts retain direct replay; old
+transition requests with unbound receipts fail closed and require operator
+reconciliation. Drain old writers before migration/cutover. Regression
+execution and PostgreSQL concurrency verification remain pending.
+
 ### Artifact rollback admission
 
 The direct rollback command discovers the scoped immutable slug, acquires
