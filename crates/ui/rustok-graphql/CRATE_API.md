@@ -40,6 +40,11 @@
 - `execute_with_metadata` / `execute_with_client_metadata`: opt-in counterparts with the same
   request/header/client policy, returning `GraphqlOperationError`. Legacy functions drop the
   additional metadata and retain their error enum. No implicit retry is added.
+- `execute_without_redirects_metadata`: opt-in for sensitive operations. Native
+  requests refuse redirects and use the default timeout. Browser Fetch uses
+  redirect-error, omits ambient cookie credentials and disables caching.
+  An explicit bearer header is still sent when supplied. It shares GraphQL
+  response decoding with the default transport without changing that path.
 
 ## Invariants & Guarantees
 - **Framework Independence**: Contains zero imports of Leptos, Dioxus, or Next.js types; usable across web, SSR, CLI, and integration testing harnesses.

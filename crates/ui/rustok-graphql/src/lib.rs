@@ -285,6 +285,102 @@ where
     .await
 }
 
+/// Execute a sensitive operation without following redirects or inheriting
+/// browser cookies. Any Authorization header is explicitly supplied by the
+/// caller. The default GraphQL transport is unchanged.
+pub async fn execute_without_redirects_metadata<V, T>(
+    endpoint: &str,
+    request: GraphqlRequest<V>,
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+) -> Result<T, GraphqlOperationError>
+where
+    V: Serialize,
+    T: DeserializeOwned,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static CLIENT: OnceLock<Result<ClientWithMiddleware, GraphqlHttpError>> = OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .timeout(DEFAULT_TIMEOUT)
+                    .pool_max_idle_per_host(10)
+                    .build()
+                    .map(|client| ClientBuilder::new(client).build())
+                    .map_err(|_| GraphqlHttpError::Network)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        execute_with_client_metadata(client, endpoint, request, token, tenant_slug, locale).await
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{JsCast, JsValue};
+        use wasm_bindgen_futures::JsFuture;
+
+        let future = async move {
+            let window = web_sys::window().ok_or(GraphqlHttpError::Network)?;
+            let headers = web_sys::Headers::new().map_err(|_| GraphqlHttpError::Network)?;
+            headers
+                .set("Content-Type", "application/json")
+                .map_err(|_| GraphqlHttpError::Network)?;
+            if let Some(token) = token {
+                headers
+                    .set(AUTH_HEADER, &format!("Bearer {token}"))
+                    .map_err(|_| GraphqlHttpError::Network)?;
+            }
+            if let Some(tenant) = tenant_slug {
+                headers
+                    .set(TENANT_HEADER, &tenant)
+                    .map_err(|_| GraphqlHttpError::Network)?;
+            }
+            if let Some(locale) = locale {
+                headers
+                    .set(ACCEPT_LANGUAGE_HEADER, &locale)
+                    .map_err(|_| GraphqlHttpError::Network)?;
+            }
+
+            let body = serde_json::to_string(&request).map_err(|_| GraphqlHttpError::Network)?;
+            let init = web_sys::RequestInit::new();
+            init.set_method("POST");
+            init.set_headers(headers.as_ref());
+            init.set_body(&JsValue::from_str(&body));
+            init.set_redirect(web_sys::RequestRedirect::Error);
+            init.set_credentials(web_sys::RequestCredentials::Omit);
+            init.set_cache(web_sys::RequestCache::NoStore);
+            let request = web_sys::Request::new_with_str_and_init(endpoint, &init)
+                .map_err(|_| GraphqlHttpError::Network)?;
+            let response = JsFuture::from(window.fetch_with_request(&request))
+                .await
+                .map_err(|_| GraphqlHttpError::Network)?
+                .dyn_into::<web_sys::Response>()
+                .map_err(|_| GraphqlHttpError::Network)?;
+
+            if response.redirected() {
+                return Err(GraphqlHttpError::Network.into());
+            }
+            if response.status() == 401 {
+                return Err(GraphqlHttpError::Unauthorized.into());
+            }
+            if !response.ok() {
+                return Err(GraphqlHttpError::Http(response.status().to_string()).into());
+            }
+
+            let body = JsFuture::from(response.text().map_err(|_| GraphqlHttpError::Network)?)
+                .await
+                .map_err(|_| GraphqlHttpError::Network)?
+                .as_string()
+                .ok_or(GraphqlHttpError::Network)?;
+            decode_graphql_body(serde_json::from_str(&body).map_err(|_| GraphqlHttpError::Network)?)
+        };
+        send_wrapper::SendWrapper::new(future).await
+    }
+}
+
 pub async fn execute_with_client_metadata<V, T>(
     client: &ClientWithMiddleware,
     endpoint: &str,
@@ -327,18 +423,7 @@ where
             .await
             .map_err(|_| GraphqlHttpError::Network)?;
 
-        if let Some(errors) = body.errors
-            && let Some(error) = errors.first()
-        {
-            return Err(GraphqlOperationError {
-                error: GraphqlHttpError::Graphql(error.message.clone()),
-                extensions: error.extensions.clone(),
-            });
-        }
-
-        body.data.ok_or_else(|| {
-            GraphqlOperationError::from(GraphqlHttpError::Graphql("No data".to_string()))
-        })
+        decode_graphql_body(body)
     };
     // All browser fetch state, including response cancellation guards, stays on
     // its originating JS thread. The checked wrapper matches Leptos' browser
@@ -346,6 +431,21 @@ where
     #[cfg(target_arch = "wasm32")]
     let future = send_wrapper::SendWrapper::new(future);
     future.await
+}
+
+fn decode_graphql_body<T>(body: GraphqlResponse<T>) -> Result<T, GraphqlOperationError> {
+    if let Some(errors) = body.errors
+        && let Some(error) = errors.first()
+    {
+        return Err(GraphqlOperationError {
+            error: GraphqlHttpError::Graphql(error.message.clone()),
+            extensions: error.extensions.clone(),
+        });
+    }
+
+    body.data.ok_or_else(|| {
+        GraphqlOperationError::from(GraphqlHttpError::Graphql("No data".to_string()))
+    })
 }
 
 pub async fn execute_with_raw_client<V, T>(

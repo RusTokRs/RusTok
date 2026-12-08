@@ -125,6 +125,10 @@ unauthenticated caller, bad input, a quota response and an unavailable
 rate-limit backend. HTTP error status codes are retained even when accompanied
 by a reason phrase. Unknown GraphQL errors do not become an authentication
 failure based on their message and are not automatically replayed.
+These two Auth GraphQL requests refuse redirects in both native and browser
+transports. The browser also omits ambient cookies and disables caching;
+the current-user query uses only the explicitly supplied bearer credential.
+Other modules retain their existing default GraphQL transport policy.
 
 ## Proof-bound native refresh (source implementation)
 

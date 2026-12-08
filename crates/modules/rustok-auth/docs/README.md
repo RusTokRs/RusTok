@@ -1491,6 +1491,9 @@ owner error codes rather than localized messages. They preserve 429 for
 `AUTH_RATE_LIMITED` and 503 for `AUTH_RATE_LIMIT_BACKEND_UNAVAILABLE`, whether
 the error is reported in GraphQL metadata or in the HTTP status itself.
 Unknown GraphQL errors do not become unauthenticated based on message text.
+The Leptos password-reset and current-user GraphQL transport also refuses
+redirects and omits browser cookies, rather than carrying Auth inputs or
+credentials through an implicit second request. No redirect fallback is added.
 Source regressions are authored, unrun.
 
 The host selects the Auth budget from mounted REST route declarations and the

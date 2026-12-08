@@ -1,5 +1,5 @@
 use rustok_graphql::{
-    GraphqlHttpError, GraphqlOperationError, GraphqlRequest, execute_with_metadata,
+    GraphqlHttpError, GraphqlOperationError, GraphqlRequest, execute_without_redirects_metadata,
 };
 use serde_json::json;
 
@@ -52,7 +52,7 @@ pub(super) async fn forgot_password_graphql(
         }
     });
 
-    let response: ForgotPasswordResponse = execute_with_metadata(
+    let response: ForgotPasswordResponse = execute_without_redirects_metadata(
         &get_graphql_url(),
         GraphqlRequest::new(FORGOT_PASSWORD_MUTATION, Some(variables)),
         None,
@@ -72,7 +72,7 @@ pub(super) async fn fetch_current_user_graphql(
     token: String,
     tenant: String,
 ) -> Result<Option<AuthUser>, AuthError> {
-    let response: CurrentUserResponse = execute_with_metadata(
+    let response: CurrentUserResponse = execute_without_redirects_metadata(
         &get_graphql_url(),
         GraphqlRequest::new(CURRENT_USER_QUERY, None::<serde_json::Value>),
         Some(token),
@@ -96,6 +96,46 @@ pub(super) async fn fetch_current_user_graphql(
 mod tests {
     use super::*;
     use rustok_graphql::GraphqlErrorExtensions;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn auth_graphql_refuses_redirects_before_fetching_the_destination() {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let owner = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 512];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).await.unwrap();
+                assert!(read > 0);
+                request.extend_from_slice(&buffer[..read]);
+            }
+            stream.write_all(
+                b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /unexpected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ).await.unwrap();
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            execute_without_redirects_metadata::<(), serde_json::Value>(
+                &format!("{origin}/graphql"),
+                GraphqlRequest::new("query { __typename }", None),
+                None,
+                None,
+                None,
+            ),
+        )
+        .await
+        .expect("redirect must not become a second request");
+        assert!(matches!(
+            result.unwrap_err().error,
+            GraphqlHttpError::Http(status) if status.starts_with("307")
+        ));
+        owner.await.unwrap();
+    }
 
     #[test]
     fn graphql_auth_preserves_numeric_http_statuses_with_reason_phrases() {
