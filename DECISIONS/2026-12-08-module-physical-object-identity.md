@@ -15,10 +15,8 @@ delete. A reused physical key can make an old worker delete newly published
 bytes. A digest identifies content, not an incarnation of stored content.
 A create-only put alone cannot prevent reuse after deletion.
 
-## Decision and ownership
+## Decision
 
-Modules owns permanent physical allocation evidence in its own database.
-The storage runtime remains a direct object-store composition library.
 Use opaque, never-reused physical identities for private data and for each
 future physical generation of a published digest. Logical digest references
 continue to deduplicate content; resolve them to one active physical generation
@@ -26,6 +24,11 @@ through the Modules owner, not through a storage listing or cache.
 
 The implementation covers direct private object and chunk uploads plus
 snapshot and restore copies, and maintenance-only namespace object migration.
+
+## Sources of truth and ownership
+
+Modules owns permanent physical allocation evidence in its own database.
+The storage runtime remains a direct object-store composition library.
 The permanent allocation table is keyed globally
 by storage key and records tenant, data owner, namespace instance, publication
 state and one-way retirement time. It is not a second object metadata index.
@@ -37,7 +40,7 @@ a different owner instance on replay. Their complete physical identity
 idempotency digests) is immutable and the row cannot be deleted; only its
 intent -> staging -> committed state and one-time commit timestamp may advance.
 
-## Invariants and transaction boundary
+## Invariants
 
 Reserve the exact destination key and commit before any external create. A
 duplicate allocation is an error, never a retry using that key. The only
@@ -47,6 +50,12 @@ authorized delete; retirement is irreversible. The database forbids deletion,
 identity rewriting, state reset and retirement reversal. No remote storage call
 holds the owner SQL transaction. Failed or ambiguous reservations remain
 reserved and do not authorize collection.
+
+## Non-goals
+
+No additional event, UI, channel, locale or currency authority is introduced.
+
+## Data, transaction, and concurrency boundary
 
 Snapshot/restore intents bind both source and destination namespace identities.
 A source must match the exact snapshot object/manifest and be published and
@@ -127,7 +136,7 @@ locator and verifies the digest without fallback, then echoes it in the
 report and health evidence. Existing claims remain legacy. Drain old agents
 and claims before enabling generation publication for the live fleet.
 
-## Durable storage cutover authority
+### Durable storage cutover authority
 
 The platform CAS cutover has one permanent owner row, initially `legacy`
 at revision zero. An explicit trusted maintenance command starts a unique
@@ -162,7 +171,7 @@ The maintenance boundary is intentionally irreversible; do not begin it
 against a serving fleet without the complete cutover runbook and release
 verification.
 
-## Durable legacy published-object effects
+### Durable legacy published-object effects
 
 Migration 000238 adds a permanent per-attempt receipt for every legacy
 published-key PUT or DELETE issued through the owner-composed CAS adapter.
@@ -435,15 +444,24 @@ filesystems still need provider-specific enforcement.
 
 See [AWS S3 operator procedure](../crates/utils/rustok-storage/scripts/README.md#aws-s3-cas-credential-fence-maintenance-only).
 
-## Context and projections
+## Context dimensions
 
 Private allocations use tenant/owner/namespace context and PostgreSQL tenant
 RLS; platform CAS generations use platform authority. Authorization and policy
-remain owned by the command and effect fences. No additional event, UI,
-channel, locale or currency authority is introduced. Inventory is evidence,
-not an allocation authority.
+remain owned by the command and effect fences.
 
-## Migration and failure semantics
+## Events and projections
+
+Inventory supplies evidence for reconciliation. The owner ledger supplies
+allocation authority.
+
+## Failure semantics
+
+Historical keys with no surviving database evidence cannot be reconstructed
+and still require offline reconciliation. There is no automatic legacy recovery
+based on a missing candidate or expired lease alone.
+
+## Migration and cutover
 
 Drain old writers and collectors before applying the migration. Migration
 000230 binds source namespace identity to existing snapshot/restore intents,
@@ -462,9 +480,8 @@ intents/checkpoints to the physical ledger. Namespace migration reserves all
 keys in its parent-intent transaction and publishes each with the reference and
 checkpoint; before external create it rechecks the pending owner decision.
 This check does not revoke an already-dispatched create, so external writer
-quiescence remains a separate production gate. Historical keys with no surviving
-database evidence cannot be reconstructed and still require offline reconciliation.
-Never prune the allocation table or downgrade it.
+quiescence remains a separate production gate. Never prune the allocation
+table or downgrade it.
 
 New private object, chunk, snapshot, restore and migration keys use disjoint suffixes
 `object`, `part`, `snapshot`, `restore`, and `migration`. The remaining
@@ -473,17 +490,12 @@ verification, a drain of old effects, and retained generation evidence. The
 target generation layout is defined above; exact-generation GC is implemented
 in the explicit owner path, and verified per-digest legacy byte preparation
 is implemented without activating the destination. Complete frozen inventory
-migration and coordinated reader/writer/worker cutover remain pending. There is no automatic legacy recovery
-based on a missing candidate or expired lease alone.
+migration and coordinated reader/writer/worker cutover remain pending.
 
-## Alternatives and consequences
+## Alternatives considered
 
 Provider-specific conditional delete is not a portable Local/S3 authority.
 Time-limited worker leases and digest-only keys leave external ABA possible.
-Permanent allocation trades one bounded database row per attempt and a
-separate reservation transaction for non-reuse; reserved orphan bytes need
-a later safe reconciliation protocol. The shared storage library owns no
-domain ledger.
 
 ## Verification
 
@@ -493,3 +505,10 @@ collision after GC, delayed old deletion, absent-object retry, live chunk
 protection and interrupted-claim recovery. Verify all storage providers and
 the later coordinated CAS/copy cutover before declaring the decision
 implemented. Tests and migration execution are not yet certified.
+
+## Consequences
+
+Permanent allocation trades one bounded database row per attempt and a
+separate reservation transaction for non-reuse; reserved orphan bytes need
+a later safe reconciliation protocol. The shared storage library owns no
+domain ledger.

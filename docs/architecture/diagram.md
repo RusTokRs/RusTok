@@ -40,6 +40,7 @@ graph TD
         CORE_EVENTS["events (rustok-events-module)"]
         CORE_TENANT["tenant (rustok-tenant)"]
         CORE_RBAC["rbac (rustok-rbac)"]
+        CORE_TRANSLATION["translation (rustok-translation)"]
     end
 
     subgraph Optional["Optional domain modules (tenant-managed)"]
@@ -83,7 +84,6 @@ graph TD
         OPT_MEDIA["media"]
         OPT_SEO["seo"]
         OPT_WORKFLOW["workflow"]
-        OPT_TRANSLATION["translation"]
         OPT_ALLOY["alloy"]
         OPT_FLEX["flex"]
         OPT_DOCS["docs"]
