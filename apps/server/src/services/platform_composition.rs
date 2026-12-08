@@ -195,6 +195,55 @@ pub struct PlatformCompositionModuleMutation {
     pub change: PlatformCompositionModuleChange,
 }
 
+/// Trusted host intent after an operator has reviewed the exact additive
+/// selection. The caller must enforce the same platform build/module
+/// management authorization as for native membership changes. This is not
+/// an HTTP/GraphQL input type and cannot carry a client-supplied manifest.
+#[derive(Debug, Clone)]
+pub struct PlatformPresetMutation {
+    pub context: ModuleCommandContext,
+    pub expected_revision: i64,
+    pub expected_manifest_hash: String,
+    pub expected_review_hash: String,
+    pub selection: ModulePresetSelection,
+}
+
+#[derive(Debug, Error)]
+pub enum PlatformPresetConfirmationError {
+    #[error(transparent)]
+    Review(#[from] PlatformPresetPreviewError),
+    #[error(transparent)]
+    Build(#[from] PlatformCompositionBuildError),
+    #[error("the reviewed preset selection has no missing modules")]
+    NoAdditions,
+    #[error(transparent)]
+    Blocked(#[from] ManifestError),
+}
+
+impl PlatformPresetConfirmationError {
+    fn receipt_failure(&self) -> PortError {
+        match self {
+            Self::Review(PlatformPresetPreviewError::Composition(error)) => {
+                composition_failure(error)
+            }
+            Self::Review(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview)) => {
+                PortError::conflict("modules.composition_stale_preset_review", self.to_string())
+            }
+            Self::Review(PlatformPresetPreviewError::Preview(
+                NativePresetPreviewError::PackageChanged(_)
+                | NativePresetPreviewError::Manifest(ManifestError::ModulePackageRead { .. }),
+            )) => PortError::unavailable("modules.composition_unavailable", self.to_string()),
+            Self::Review(PlatformPresetPreviewError::Preview(NativePresetPreviewError::ReviewHash(_))) => {
+                PortError::invariant_violation("modules.composition_invariant", self.to_string())
+            }
+            Self::Build(error) => composition_operation_failure(error),
+            Self::NoAdditions | Self::Blocked(_) | Self::Review(PlatformPresetPreviewError::Preview(_)) => {
+                PortError::validation("modules.composition_invalid_mutation", self.to_string())
+            }
+        }
+    }
+}
+
 pub struct PlatformCompositionBuildService;
 
 pub struct PlatformCompositionBuildCommand {
@@ -351,17 +400,25 @@ impl PlatformCompositionService {
         let snapshot = Self::snapshot_from_owner(
             owner.active_snapshot().await.map_err(PlatformCompositionError::from)?,
         )?;
+        Self::preview_additive_snapshot(&snapshot, registry, selection)
+    }
+
+    fn preview_additive_snapshot(
+        snapshot: &PlatformCompositionSnapshot,
+        registry: &rustok_core::ModuleRegistry,
+        selection: &ModulePresetSelection,
+    ) -> Result<PlatformPresetPreview, PlatformPresetPreviewError> {
         ManifestManager::validate_with_registry(&snapshot.manifest, registry)
             .map_err(PlatformCompositionError::from)?;
         let preview = ManifestManager::preview_additive_presets(&snapshot.manifest, selection)?;
         Ok(PlatformPresetPreview {
             revision: snapshot.revision,
-            manifest_hash: snapshot.manifest_hash,
+            manifest_hash: snapshot.manifest_hash.clone(),
             preview,
         })
     }
 
-    /// Read-only recheck. Eventual admission must consume these identities
+    /// Read-only recheck. Candidate admission consumes these identities
     /// under the existing owner fence.
     pub async fn recheck_additive_preset_review(
         db: &DatabaseConnection,
@@ -484,6 +541,117 @@ fn static_installed_module_view(module: InstalledManifestModule) -> StaticInstal
 }
 
 impl PlatformCompositionBuildService {
+    /// Confirm a reviewed additive selection as one immutable build candidate.
+    /// The existing owner receipt is admitted before re-reading the base so
+    /// exact terminal retries replay even after deployment changes. A new
+    /// request cannot bypass the active revision/hash or candidate policy.
+    pub async fn apply_preset_mutation_and_request_build(
+        db: &DatabaseConnection,
+        event_publisher: Arc<dyn BuildEventPublisher>,
+        registry: &rustok_core::ModuleRegistry,
+        mutation: PlatformPresetMutation,
+    ) -> Result<PlatformCompositionBuildResult, PlatformPresetConfirmationError> {
+        let operation = ModuleCompositionOperation {
+            context: mutation.context.clone(),
+            expected_revision: mutation.expected_revision,
+        };
+        // Owner binds actor and revision; bind operation kind, exact reviewed
+        // hashes and selection as well. Never bind mutable trace metadata.
+        let request = (
+            "additive_preset_v1",
+            &mutation.expected_manifest_hash,
+            &mutation.expected_review_hash,
+            &mutation.selection,
+        );
+        let owner = ModuleControlPlane::new(db.clone()).composition();
+        let lease = match owner
+            .admit_build_operation::<Build, _>(&operation, &request)
+            .await
+            .map_err(PlatformCompositionError::from)
+            .map_err(PlatformCompositionBuildError::from)?
+        {
+            ModuleCompositionBuildAdmission::Replay(result) => {
+                return Ok(Self::finalize_build_request(event_publisher, result).await?);
+            }
+            ModuleCompositionBuildAdmission::Run(lease) => lease,
+        };
+
+        let prepared = async {
+            let snapshot = PlatformCompositionService::snapshot_from_owner(
+                owner.active_snapshot().await.map_err(PlatformCompositionError::from)
+                    .map_err(PlatformPresetPreviewError::from)?,
+            ).map_err(PlatformPresetPreviewError::from)?;
+            // Reject stale base before package reads or candidate planning.
+            if snapshot.revision != mutation.expected_revision {
+                return Err(PlatformPresetPreviewError::Composition(
+                    PlatformCompositionError::RevisionConflict {
+                        expected: mutation.expected_revision, current: snapshot.revision,
+                    }
+                ).into());
+            }
+            if snapshot.manifest_hash != mutation.expected_manifest_hash {
+                return Err(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview).into());
+            }
+            let reviewed = PlatformCompositionService::preview_additive_snapshot(
+                &snapshot, registry, &mutation.selection,
+            )?;
+            reviewed.require_review(
+                mutation.expected_revision,
+                &mutation.expected_manifest_hash,
+                &mutation.expected_review_hash,
+            )?;
+            Self::prepare_preset_candidate(snapshot, reviewed.preview, mutation.context)
+        }.await;
+
+        let (command, base_hash) = match prepared {
+            Ok(command) => command,
+            Err(error) => {
+                owner.fail_build_operation(lease, &error.receipt_failure()).await
+                    .map_err(PlatformCompositionError::from)
+                    .map_err(PlatformCompositionBuildError::from)?;
+                return Err(error);
+            }
+        };
+        // Always use the candidate branch: a preset must never replace the
+        // serving composition merely because its build has been queued.
+        Ok(Self::run_admitted_build(
+            event_publisher, registry, &owner, lease, command, Some(base_hash),
+        ).await?)
+    }
+
+    fn prepare_preset_candidate(
+        snapshot: PlatformCompositionSnapshot,
+        preview: NativePresetPreview,
+        context: ModuleCommandContext,
+    ) -> Result<(PlatformCompositionBuildCommand, String), PlatformPresetConfirmationError> {
+        if preview.added_modules.is_empty() {
+            return Err(PlatformPresetConfirmationError::NoAdditions);
+        }
+        if let Some(blocker) = preview.build_blocker {
+            return Err(blocker.into());
+        }
+        let mut manifest_diff = ManifestDiff::default();
+        for slug in &preview.added_modules {
+            let spec = preview.modules.get(slug)
+                .ok_or_else(|| ManifestError::UnknownModule(slug.clone()))?;
+            manifest_diff.changes.extend(ManifestDiff::added(slug, spec.version.as_deref()).changes);
+        }
+        let mut manifest = snapshot.manifest;
+        // Exact membership from the trusted recalculation, not from a client.
+        // Keep all base settings, defaults and build topology unchanged.
+        manifest.modules = preview.modules.into_iter().collect();
+        Ok((
+            PlatformCompositionBuildCommand {
+                context,
+                expected_revision: snapshot.revision,
+                manifest,
+                manifest_diff,
+                reason: "install reviewed module preset selection".to_owned(),
+            },
+            snapshot.manifest_hash,
+        ))
+    }
+
     /// Adapts a native module mutation and enqueues its build. Managed native
     /// membership changes prepare a candidate without mutating the serving composition.
     pub async fn apply_module_mutation_and_request_build(
@@ -687,23 +855,27 @@ impl PlatformCompositionBuildService {
 
 fn composition_operation_failure(error: &PlatformCompositionBuildError) -> PortError {
     match error {
-        PlatformCompositionBuildError::Composition(PlatformCompositionError::Manifest(_))
-        | PlatformCompositionBuildError::Composition(PlatformCompositionError::Definition(_)) => {
-            PortError::validation("modules.composition_invalid_mutation", error.to_string())
-        }
-        PlatformCompositionBuildError::Composition(
-            PlatformCompositionError::RevisionConflict { .. },
-        ) => PortError::conflict("modules.composition_revision_conflict", error.to_string()),
-        PlatformCompositionBuildError::Build(_)
-        | PlatformCompositionBuildError::Composition(PlatformCompositionError::Database(_))
-        | PlatformCompositionBuildError::Composition(PlatformCompositionError::EffectivePolicy(
-            _,
-        ))
-        | PlatformCompositionBuildError::Composition(PlatformCompositionError::Owner(_)) => {
+        PlatformCompositionBuildError::Composition(error) => composition_failure(error),
+        PlatformCompositionBuildError::Build(_) => {
             PortError::unavailable("modules.composition_unavailable", error.to_string())
         }
-        PlatformCompositionBuildError::Composition(PlatformCompositionError::Serialize(_))
-        | PlatformCompositionBuildError::Composition(PlatformCompositionError::Deserialize(_)) => {
+    }
+}
+
+fn composition_failure(error: &PlatformCompositionError) -> PortError {
+    match error {
+        PlatformCompositionError::Manifest(_) | PlatformCompositionError::Definition(_) => {
+            PortError::validation("modules.composition_invalid_mutation", error.to_string())
+        }
+        PlatformCompositionError::RevisionConflict { .. } => {
+            PortError::conflict("modules.composition_revision_conflict", error.to_string())
+        }
+        PlatformCompositionError::Database(_)
+        | PlatformCompositionError::EffectivePolicy(_)
+        | PlatformCompositionError::Owner(_) => {
+            PortError::unavailable("modules.composition_unavailable", error.to_string())
+        }
+        PlatformCompositionError::Serialize(_) | PlatformCompositionError::Deserialize(_) => {
             PortError::invariant_violation("modules.composition_invariant", error.to_string())
         }
     }
@@ -745,6 +917,15 @@ mod tests {
                 Err(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview))
             ));
         }
+    }
+
+    #[test]
+    fn stale_preset_confirmation_is_a_terminal_conflict() {
+        use super::{NativePresetPreviewError, PlatformPresetConfirmationError, PlatformPresetPreviewError};
+        let error = PlatformPresetConfirmationError::Review(
+            PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview),
+        );
+        assert!(!error.receipt_failure().retryable);
     }
 
     #[test]

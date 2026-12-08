@@ -119,7 +119,7 @@ impl ManifestManager {
         policy.validate_additive_selection(
             selection, &retained_modules, additions.keys().map(String::as_str),
         )?;
-        let added_modules = additions.keys().cloned().collect();
+        let added_modules: BTreeSet<String> = additions.keys().cloned().collect();
         candidate.modules.extend(additions);
         let modules: BTreeMap<_, _> = candidate.modules.iter()
             .map(|(slug, spec)| (slug.clone(), spec.clone()))
@@ -181,7 +181,27 @@ impl ManifestManager {
             .map(|(slug, _)| slug.clone())
             .collect();
         Self::validate_deployment_selection(&deployment_check)?;
-        let build_blocker = Self::validate_candidate_build_selection(&candidate).err();
+        let build_blocker = if retain_installed {
+            // Only the shared native membership candidate policy can admit
+            // an additive change. Every new member must be covered, not just
+            // the preset root; a supported root cannot smuggle an unsupported
+            // dependency into the serving deployment.
+            let unsupported = added_modules
+                .iter()
+                .filter(|slug| !rustok_manifest::native_build::supports_native_membership_candidate(slug))
+                .cloned()
+                .collect::<Vec<_>>();
+            if unsupported.is_empty() {
+                Self::validate_candidate_build_selection(&candidate).err()
+            } else {
+                Some(ManifestError::InvalidBuildSurface(format!(
+                    "Native membership candidate support is missing for: {}",
+                    unsupported.join(", ")
+                )))
+            }
+        } else {
+            Self::validate_candidate_build_selection(&candidate).err()
+        };
         // Reuse the platform's recursively canonicalized JSON hashing.
         // Include policy/inventory, actual selected package metadata and
         // co-requisite ranges (not merely their slugs), exact intent, topology,
@@ -572,6 +592,11 @@ mod tests {
         }
         assert!(preview.retained_modules.contains("product"));
         assert!(!preview.added_modules.contains("product"));
+        let blocker = preview.build_blocker.unwrap().to_string();
+        assert!(blocker.contains("Native membership candidate support is missing"));
+        for slug in ["inventory", "pricing", "region"] {
+            assert!(blocker.contains(slug), "{slug}: {blocker}");
+        }
     }
 
     #[test]
