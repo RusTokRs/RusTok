@@ -58,6 +58,7 @@ assert.equal(contract.branch.source_requires_parent_before_child_positions, true
 assert.equal(contract.reply_identity.source_rows_modified, false);
 assert.equal(contract.reply_identity.target_ids_deterministic, true);
 assert.equal(contract.content_copy.current_localized_bodies, "all");
+assert.equal(contract.content_copy.relation_revision_history, "original_history_retained_on_source_current_locales_only_copied");
 assert.equal(
   contract.content_copy.quote_targets,
   "preserve_original_immutable_target_and_revision_ids",
@@ -116,6 +117,8 @@ includesAll(
     "copy_reply_revisions_in_tx",
     "copy_relation_revisions_in_tx",
     "copy_relation_children_in_tx",
+    "current_locales.remove",
+    "Forum topic fork target capture revision is missing",
     "quoted_id: Set(quote.quoted_id)",
     "quoted_revision_id: Set(quote.quoted_revision_id)",
     "adjust_copied_reply_author_stats_in_tx",
@@ -232,6 +235,8 @@ includesAll(
   [
     "reply_branch_fork_is_atomic_idempotent_and_preserves_provenance",
     "reply_branch_fork_rejects_non_topological_source_positions_atomically",
+    "an older source revision must not be reidentified as a current target snapshot",
+    "assert_eq!(target_body, current_body)",
     "assert_eq!(first, replay)",
     "forum_topic_fork_reply_items",
     "forum_topic_fork_revision_items",

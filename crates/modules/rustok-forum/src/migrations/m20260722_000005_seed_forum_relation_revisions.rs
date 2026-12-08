@@ -79,7 +79,6 @@ BEGIN
           AND previous.target_id = NEW.target_id
           AND previous.locale = NEW.locale
           AND previous.revision_id < NEW.revision_id
-          AND previous.projection_fingerprint <> 'unmaterialized'
         ORDER BY previous.revision_id DESC LIMIT 1;
 
         IF previous_revision_id IS NOT NULL THEN
@@ -406,7 +405,6 @@ BEGIN
           WHERE previous.tenant_id = NEW.tenant_id AND previous.target_kind = NEW.target_kind
             AND previous.target_id = NEW.target_id AND previous.locale = NEW.locale
             AND previous.revision_id < NEW.revision_id
-            AND previous.projection_fingerprint <> 'unmaterialized'
       );
 
     INSERT INTO forum_audience_mentions
@@ -421,7 +419,6 @@ BEGIN
           WHERE previous.tenant_id = NEW.tenant_id AND previous.target_kind = NEW.target_kind
             AND previous.target_id = NEW.target_id AND previous.locale = NEW.locale
             AND previous.revision_id < NEW.revision_id
-            AND previous.projection_fingerprint <> 'unmaterialized'
       );
 
     INSERT INTO forum_quotes
@@ -437,7 +434,6 @@ BEGIN
           WHERE previous.tenant_id = NEW.tenant_id AND previous.target_kind = NEW.target_kind
             AND previous.target_id = NEW.target_id AND previous.locale = NEW.locale
             AND previous.revision_id < NEW.revision_id
-            AND previous.projection_fingerprint <> 'unmaterialized'
       );
 END"#,
     "DROP TRIGGER IF EXISTS forum_80_topic_translation_insert_event",

@@ -265,9 +265,9 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
     .try_get("", "id")?;
 
     let quoted_revision_id =
-        insert_relation_revision(&db, tenant_id, external_parent_id, "quoted-external").await?;
+        insert_relation_revision(&db, tenant_id, external_parent_id, &"a".repeat(64)).await?;
     let source_relation_revision_id =
-        insert_relation_revision(&db, tenant_id, branch_root_id, "fork-source").await?;
+        insert_relation_revision(&db, tenant_id, branch_root_id, &"b".repeat(64)).await?;
     execute(
         &db,
         "INSERT INTO forum_user_mentions (tenant_id, source_kind, source_id, source_locale, source_revision_id, mentioned_user_id, handle_snapshot, created_at) VALUES (?, 'reply', ?, 'en', ?, ?, 'actor', CURRENT_TIMESTAMP)",
@@ -301,6 +301,19 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
         ],
     )
     .await?;
+
+    // Capture a newer body without rematerializing its inherited relations.
+    execute(
+        &db,
+        "UPDATE forum_reply_bodies SET body = replace(body, 'Fork root', 'Fork root edited') WHERE tenant_id = ? AND reply_id = ? AND locale = 'en'",
+        vec![tenant_id.into(), branch_root_id.into()],
+    ).await?;
+    let current_source_revision_id: i64 = row(
+        &db,
+        "SELECT MAX(revision_id) AS revision_id FROM forum_relation_revisions WHERE tenant_id = ? AND target_kind = 'reply' AND target_id = ? AND locale = 'en'",
+        vec![tenant_id.into(), branch_root_id.into()],
+    ).await?.try_get("", "revision_id")?;
+    assert_ne!(source_relation_revision_id, current_source_revision_id);
 
     let category_before = row(
         &db,
@@ -349,7 +362,7 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
     assert_eq!(first.copied_published_reply_count, 2);
     assert_eq!(first.copied_body_count, 2);
     assert_eq!(first.copied_reply_revision_count, 1);
-    assert_eq!(first.copied_relation_revision_count, 3);
+    assert_eq!(first.copied_relation_revision_count, 2);
     assert_eq!(first.copied_mention_count, 2);
     assert_eq!(first.copied_quote_count, 1);
 
@@ -499,15 +512,29 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
         vec![
             tenant_id.into(),
             operation_id.into(),
-            source_relation_revision_id.into(),
+            current_source_revision_id.into(),
         ],
     )
     .await?;
     assert_eq!(
         relation_map.try_get::<i64>("", "source_revision_id")?,
-        source_relation_revision_id
+        current_source_revision_id
     );
     let target_relation_revision_id: i64 = relation_map.try_get("", "target_revision_id")?;
+    assert_eq!(count(
+        &db,
+        "SELECT COUNT(*) AS value FROM forum_topic_fork_revision_items WHERE tenant_id = ? AND operation_id = ? AND revision_kind = 'relation' AND source_revision_id = ?",
+        vec![tenant_id.into(), operation_id.into(), source_relation_revision_id.into()],
+    ).await?, 0, "an older source revision must not be reidentified as a current target snapshot");
+    let snapshot_body = |revision_id: i64| -> Vec<sea_orm::Value> {
+        vec![tenant_id.into(), revision_id.into()]
+    };
+    let body_sql = "SELECT snapshot.body FROM forum_quote_revision_content mapping JOIN forum_quote_content_snapshots snapshot ON snapshot.tenant_id = mapping.tenant_id AND snapshot.snapshot_id = mapping.snapshot_id WHERE mapping.tenant_id = ? AND mapping.relation_revision_id = ?";
+    let old_body: String = row(&db, body_sql, snapshot_body(source_relation_revision_id)).await?.try_get("", "body")?;
+    let current_body: String = row(&db, body_sql, snapshot_body(current_source_revision_id)).await?.try_get("", "body")?;
+    let target_body: String = row(&db, body_sql, snapshot_body(target_relation_revision_id)).await?.try_get("", "body")?;
+    assert_ne!(old_body, current_body);
+    assert_eq!(target_body, current_body);
     assert_eq!(
         count(
             &db,

@@ -901,5 +901,8 @@ the current target, parent topic, channel and audience checks still allow access
 
 Reply quote reads require both reply Read and parent-topic Read. Automatic
 content-trigger revisions preserve prior mention and quote links; only genuinely
-new mentions generate notification events. This is initial-schema work: no
+new mentions generate notification events. Forks start fresh quote histories for
+new reply identities, copy the current localized relation projection without
+notifications, and retain original quote targets and historical source revisions.
+Split and merge retain reply identities and their quote history. This is initial-schema work: no
 deployed project database exists, and no historical data backfill is performed.

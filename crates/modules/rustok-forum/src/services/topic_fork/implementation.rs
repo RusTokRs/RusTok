@@ -837,7 +837,7 @@ async fn load_fork_snapshot_in_tx(
         "reply revisions",
     )?;
 
-    let relation_revisions = forum_relation_revision::Entity::find()
+    let mut relation_revisions = forum_relation_revision::Entity::find()
         .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
         .filter(forum_relation_revision::Column::TargetKind.eq("reply"))
         .filter(forum_relation_revision::Column::TargetId.is_in(reply_ids.to_vec()))
@@ -850,6 +850,23 @@ async fn load_fork_snapshot_in_tx(
         MAX_FORUM_TOPIC_FORK_RELATION_REVISIONS,
         "relation revisions",
     )?;
+    // A fork creates new reply identities. Only the current projection of each
+    // current locale belongs to its newly captured body. Historical revisions
+    // remain on the original reply; copying them would fabricate quote history.
+    let mut current_locales: HashSet<_> = bodies
+        .iter()
+        .map(|body| (body.reply_id, body.locale.clone()))
+        .collect();
+    relation_revisions.reverse();
+    relation_revisions.retain(|revision| {
+        current_locales.remove(&(revision.target_id, revision.locale.clone()))
+    });
+    if !current_locales.is_empty() {
+        return Err(ForumError::Validation(
+            "Forum topic fork current localized relation revision is missing".to_string(),
+        ));
+    }
+    relation_revisions.reverse();
     let relation_ids = relation_revisions
         .iter()
         .map(|revision| revision.revision_id)
@@ -1069,17 +1086,35 @@ async fn copy_relation_revisions_in_tx(
     let mut audit = Vec::with_capacity(revisions.len());
     for revision in revisions {
         let target_reply_id = mapped_reply_id(reply_id_map, revision.target_id)?;
-        let inserted = forum_relation_revision::ActiveModel {
-            revision_id: NotSet,
-            tenant_id: Set(tenant_id),
-            target_kind: Set("reply".to_string()),
-            target_id: Set(target_reply_id),
-            locale: Set(revision.locale.clone()),
-            projection_fingerprint: Set(revision.projection_fingerprint.clone()),
-            created_at: Set(revision.created_at),
-        }
-        .insert(txn)
-        .await?;
+        // The INSERT of the copied body already created an exact unmaterialized
+        // baseline. Reuse it for an inherited projection; only a genuinely
+        // materialized source projection gets a new fingerprinted revision.
+        let inserted = if revision.projection_fingerprint == "unmaterialized" {
+            forum_relation_revision::Entity::find()
+                .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
+                .filter(forum_relation_revision::Column::TargetKind.eq("reply"))
+                .filter(forum_relation_revision::Column::TargetId.eq(target_reply_id))
+                .filter(forum_relation_revision::Column::Locale.eq(revision.locale.as_str()))
+                .filter(forum_relation_revision::Column::ProjectionFingerprint.eq("unmaterialized"))
+                .order_by_desc(forum_relation_revision::Column::RevisionId)
+                .one(txn)
+                .await?
+                .ok_or_else(|| ForumError::Validation(
+                    "Forum topic fork target capture revision is missing".to_string(),
+                ))?
+        } else {
+            forum_relation_revision::ActiveModel {
+                revision_id: NotSet,
+                tenant_id: Set(tenant_id),
+                target_kind: Set("reply".to_string()),
+                target_id: Set(target_reply_id),
+                locale: Set(revision.locale.clone()),
+                projection_fingerprint: Set(revision.projection_fingerprint.clone()),
+                created_at: Set(Utc::now().into()),
+            }
+            .insert(txn)
+            .await?
+        };
         if revision_map
             .insert(revision.revision_id, inserted.revision_id)
             .is_some()

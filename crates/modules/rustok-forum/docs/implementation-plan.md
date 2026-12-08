@@ -116,10 +116,18 @@ tenant/owner/locale identity on PostgreSQL and SQLite, even when the body is
 unchanged. New localized rows still use the normal insert capture path; no-op
 identity assignments do not create a revision. SQLite full-schema and
 PostgreSQL owner-lock regressions cover locale rekey rejection and no-op
-assignments. These checks remain unrun. Fork history requires a separate
-review: copying old relation revisions after inserting only the current body
-can map historical revisions to the new current snapshot instead of their
-original bodies.
+assignments. These checks remain unrun.
+
+Fork history now starts with the actual copied current localized body and its
+current relation projection. Older relation revisions remain on their original
+reply identity instead of being remapped to the new body. The fork receipt
+records the exact source-to-target current projection mapping, and administrative
+reply revision history remains copied. Automatic revisions inherit the latest
+persisted children (including an unmaterialized fork baseline), and the relation
+owner diffs against those children without treating an unmaterialized revision
+as a replay. The SQLite fork regression includes a body edit before forking and
+checks the distinct original and copied snapshots. Split and merge move existing
+reply IDs and retain their snapshot identity. Runtime verification remains open.
 
 Reply edits that re-enter moderation now persist the Pending owner state before
 writing the changed localized body or its relation projection, matching the topic

@@ -257,6 +257,10 @@ no separate standalone reply-create projection implementation.
 
 Split and range movement preserve source reply identities where applicable;
 fork source reply identities remain unchanged and its new copies preserve original quote targets.
+Each copied current locale receives a fresh quote-content snapshot and its current
+relation projection only. Historical quote revisions remain on the source;
+the fork receipt links each copied projection to the exact source revision.
+Administrative reply revision history is still copied.
 The fork target starts unsolved and does not copy votes/subscriptions/read state.
 Move/merge validate the target's inherited policy with the selected provider inside
 the writer transaction. They intentionally may change effective audience: unlike
@@ -324,8 +328,8 @@ remains mandatory in the canonical plan.
 - `forum_relation_revisions` assigns one globally unique immutable identity to each persisted mention/quote projection for a tenant, source target and locale.
 - `forum_user_mentions`, `forum_audience_mentions` and `forum_quotes` are append-only child rows keyed by the complete source identity and relation revision.
 - Quote rows retain the quoted target and globally unique quoted relation revision; PostgreSQL and SQLite reject tenant, kind or target mismatches.
-- The canonical topic/reply command owner appends the projection revision after the source document has been normalized and stored; source INSERT seed triggers first record one `legacy` baseline revision for every body written without a relation projection, so bodies from imports, forks, splits, translation applies and pre-FORUM-12B2 data stay readable and reconcilable.
-- A `legacy` baseline carries no mention, audience or quote rows: it states that the body exists and that no projection was derived from it, and mention reconciliation accepts it as a valid fingerprint instead of reporting drift.
+- The canonical topic/reply command owner appends the projection revision after the source document has been normalized and stored; source INSERT capture triggers first record one `unmaterialized` baseline revision for every localized body, so bodies from imports, forks, splits and translation applies stay readable and reconcilable.
+- An `unmaterialized` baseline has no computed projection fingerprint; it may inherit persisted mention, audience and quote rows from the preceding revision or the current source projection of a fork. The owner diffs against these children but never treats this baseline as a fingerprint replay. Reconciliation accepts the sentinel as valid.
 - Migrations do not synthesize empty relation identities or backfill placeholder fingerprints.
 - The crate-private `MentionRelationService` separates profile-dependent `prepare` from transaction-only `persist_in_tx`; it is an owner implementation seam, not public persistence API.
 - `prepare` resolves handles through `ProfilesReader` and computes a SHA-256 fingerprint over the canonical serialized document, resolved targets, and quote identities.

@@ -425,19 +425,10 @@ impl MentionRelationService {
         let latest =
             latest_revision_in_tx(txn, prepared.tenant_id, prepared.target, &prepared.locale)
                 .await?;
-        // Database content triggers append an unmaterialized revision before
-        // this owner resolves semantic relations. Diff against the latest
-        // materialized projection so automatic revisions never make existing
-        // mentions or quotes appear newly added.
-        let previous_materialized =
-            latest_materialized_revision_in_tx(
-                txn,
-                prepared.tenant_id,
-                prepared.target,
-                &prepared.locale,
-            )
-            .await?;
-        let previous_snapshot = if let Some(previous) = previous_materialized.as_ref() {
+        // Automatic revisions inherit the previous projection, including the
+        // initial inherited projection of a fork. Diff against the latest
+        // persisted children; an unmaterialized fingerprint is never a replay.
+        let previous_snapshot = if let Some(previous) = latest.as_ref() {
             load_snapshot_in_tx(txn, prepared.tenant_id, previous.revision_id).await?
         } else {
             ProjectionSnapshot::default()
@@ -763,26 +754,6 @@ async fn latest_revision_in_tx(
         .filter(forum_relation_revision::Column::TargetKind.eq(target_kind_value(target.kind())))
         .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
         .filter(forum_relation_revision::Column::Locale.eq(locale))
-        .order_by_desc(forum_relation_revision::Column::RevisionId)
-        .one(txn)
-        .await?)
-}
-
-async fn latest_materialized_revision_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    target: ForumContentTarget,
-    locale: &str,
-) -> ForumResult<Option<forum_relation_revision::Model>> {
-    Ok(forum_relation_revision::Entity::find()
-        .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
-        .filter(forum_relation_revision::Column::TargetKind.eq(target_kind_value(target.kind())))
-        .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
-        .filter(forum_relation_revision::Column::Locale.eq(locale))
-        .filter(
-            forum_relation_revision::Column::ProjectionFingerprint
-                .ne(UNMATERIALIZED_PROJECTION_FINGERPRINT),
-        )
         .order_by_desc(forum_relation_revision::Column::RevisionId)
         .one(txn)
         .await?)

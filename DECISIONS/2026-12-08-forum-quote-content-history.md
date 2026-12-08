@@ -50,10 +50,11 @@ The host `sys_events` outbox is not a historical source of truth.
    append a relation revision when a body writer bypasses relation materialization.
    A relation-revision insert trigger maps the revision to the latest snapshot for
    that exact tenant/target/locale. Automatic `unmaterialized` revisions copy the
-   latest materialized user-mention, audience-mention and quote children without
+   latest persisted user-mention, audience-mention and quote children without
    generating added-target events. The canonical relation service diffs against
-   the latest materialized projection, so only genuinely new mentions emit
-   notifications. Its later fingerprinted revision maps to the same snapshot.
+   the latest persisted projection, including an inherited fork baseline, so only
+   genuinely new mentions emit notifications. Unmaterialized revisions cannot
+   satisfy fingerprint replay. Its later fingerprinted revision maps to the same snapshot.
 6. Status-transition triggers append publication admission for the latest snapshot
    of every locale when a topic becomes `open` or a reply becomes `approved`.
    A body snapshot captured while already public is admitted against its own
@@ -126,6 +127,12 @@ The host `sys_events` outbox is not a historical source of truth.
 - The tenant/target/locale identity of a localized source row is immutable.
   A new localized identity is inserted and captured, never produced by rekeying
   an existing source row in place.
+- A fork creates new reply identities and captures only their actual initial
+  localized body with the current source relation projection. The original
+  historical quote revisions and their admission evidence remain on the source.
+  The fork receipt records current projection provenance; existing quote targets
+  remain unchanged. No historical publication is synthesized for the new identity.
+  Split and merge retain reply identities and therefore retain quote history.
 - Quote resolution is a read operation; it does not repair or mutate history.
 - Current access is re-evaluated for every resolution. A publication record is not
   an authorization grant.

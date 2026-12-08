@@ -1504,3 +1504,47 @@ async fn removed_pending_locale_cannot_be_admitted_by_later_publication() {
         assert!(forged.is_err(), "removed {kind} locale accepted manually inserted proof");
     }
 }
+
+#[tokio::test]
+async fn inherited_unmaterialized_baseline_does_not_reannounce_mentions() {
+    let db = setup_db().await;
+    let tenant_id = Uuid::new_v4();
+    let topic_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
+    insert_topic_source(&db, tenant_id, topic_id, "Hello @alice").await;
+    let baseline = forum_relation_revision::Entity::find()
+        .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
+        .filter(forum_relation_revision::Column::TargetId.eq(topic_id))
+        .one(&db).await.expect("baseline query").expect("captured baseline");
+    assert_eq!(baseline.projection_fingerprint, "unmaterialized");
+
+    // Model a fork baseline with inherited children and no materialized revision.
+    forum_user_mention::ActiveModel {
+        tenant_id: Set(tenant_id),
+        source_kind: Set("topic".to_string()),
+        source_id: Set(topic_id),
+        source_locale: Set("en".to_string()),
+        source_revision_id: Set(baseline.revision_id),
+        mentioned_user_id: Set(alice_id),
+        handle_snapshot: Set("alice".to_string()),
+        created_at: Set(Utc::now().into()),
+    }.insert(&db).await.expect("inherited mention");
+
+    update_topic_body(&db, tenant_id, topic_id, "Hello again @alice").await;
+    update_topic_body(&db, tenant_id, topic_id, "Still here @alice").await;
+    let profiles = FakeProfilesReader {
+        records: [((tenant_id, "alice".to_string()), profile(tenant_id, alice_id, "alice"))]
+            .into_iter().collect(),
+    };
+    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(profiles));
+    let prepared = service.prepare(
+        tenant_id, ForumContentTarget::topic(topic_id), "en",
+        &document("Still here @alice"), &SecurityContext::system(), [],
+    ).await.expect("prepare inherited mention");
+    let txn = db.begin().await.expect("relation transaction");
+    let result = service.persist_in_tx(&txn, prepared).await.expect("materialize inherited mention");
+    txn.commit().await.expect("commit inherited mention");
+    assert!(!result.replayed());
+    assert_eq!(result.mention_count(), 1);
+    assert!(result.added_user_ids().is_empty(), "inherited mentions must not be announced again");
+}

@@ -32,7 +32,7 @@ forum_audience_mentions_immutable_guard
 forum_quotes_immutable_guard
 forum_quotes_target_guard
 forum relation projections are immutable
-'legacy'
+'unmaterialized'
 ${options.missingImmutable ? "" : "append_only"}
 `;
   writeFixture(
@@ -50,12 +50,16 @@ ${options.missingImmutable ? "" : "append_only"}
       : `
 DatabaseBackend::Postgres
 DatabaseBackend::Sqlite
-forum_topic_translation_relation_revision_seed
-forum_reply_body_relation_revision_seed
+forum_capture_topic_quote_content
+forum_capture_reply_quote_content
 AFTER INSERT ON forum_topic_translations
 AFTER INSERT ON forum_reply_bodies
 forum_relation_revisions
-'legacy'
+forum_relation_revision_quote_content_map
+INSERT INTO forum_user_mentions
+INSERT INTO forum_audience_mentions
+INSERT INTO forum_quotes
+'unmaterialized'
 `,
   );
   const quoteValidation =
@@ -101,7 +105,8 @@ ${options.publicService ? "pub struct MentionRelationService;" : ""}
       "identical replay should persist idempotently",
       "cross-tenant quote revision must fail closed",
       "quote validation must run before the first relation write",
-      "new source rows must receive one legacy relation identity before FORUM-12B2",
+      "new_source_rows_receive_one_unmaterialized_relation_identity",
+      "inherited_unmaterialized_baseline_does_not_reannounce_mentions",
       "persisted mention rows must be immutable",
     ].join("\n"),
   );
@@ -149,7 +154,7 @@ ${options.publicService ? "pub struct MentionRelationService;" : ""}
       options.missingSharedIdentity ? "" : "same event UUID",
       "globally unique immutable identity",
       "FORUM_QUOTE_TARGET_UNAVAILABLE",
-      "source INSERT seed triggers",
+      "source INSERT capture triggers",
       "forum.mention.user_added",
       "ForumRelationReadService",
     ].join("\n"),

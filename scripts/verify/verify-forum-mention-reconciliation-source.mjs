@@ -58,7 +58,7 @@ for (const marker of [
   "forum_reply_bodies",
   "FORUM_MAX_MENTION_TARGETS_PER_REVISION",
   "normalize_locale_tag(&source_locale)",
-  'value == "legacy"',
+  'value == "unmaterialized"',
   "value.len() == 64",
   "IsolationLevel::RepeatableRead",
   "AccessMode::ReadOnly",

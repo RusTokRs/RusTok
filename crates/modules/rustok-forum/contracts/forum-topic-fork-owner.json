@@ -50,7 +50,7 @@
   "content_copy": {
     "current_localized_bodies": "all",
     "reply_revision_history": "all_bounded_with_new_revision_ids",
-    "relation_revision_history": "all_bounded_with_new_revision_ids",
+    "relation_revision_history": "original_history_retained_on_source_current_locales_only_copied",
     "user_mentions": "copied_to_new_relation_revisions",
     "audience_mentions": "copied_to_new_relation_revisions",
     "mention_notifications_emitted": false,
