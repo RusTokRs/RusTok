@@ -1287,11 +1287,42 @@ pub async fn rotate_oauth_app_secret(
     tenant: Option<String>,
     id: uuid::Uuid,
 ) -> Result<RotateOAuthAppSecretResult, ApiError> {
-    match selected_transport_path() {
+    let receipt = match selected_transport_path() {
         UiTransportPath::NativeServer => native_server_adapter::rotate_oauth_app_secret_native(id)
             .await
             .map_err(ApiError::from),
         UiTransportPath::Graphql => rotate_oauth_app_secret_graphql(token, tenant, id).await,
+    }?;
+
+    confirm_oauth_secret_rotation(id, receipt.app.id, &receipt.client_secret)?;
+    Ok(receipt)
+}
+
+fn confirm_oauth_secret_rotation(
+    expected_app: uuid::Uuid,
+    returned_app: uuid::Uuid,
+    secret: &str,
+) -> Result<(), ApiError> {
+    if returned_app != expected_app || secret.trim().is_empty() {
+        return Err(ApiError::Graphql(
+            "OAuth secret rotation acknowledgement was not confirmed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod oauth_secret_rotation_tests {
+    use super::confirm_oauth_secret_rotation;
+    use uuid::Uuid;
+
+    #[test]
+    fn only_a_matching_app_and_nonblank_secret_confirm_rotation() {
+        let app = Uuid::from_u128(1);
+        assert!(confirm_oauth_secret_rotation(app, app, "new-secret").is_ok());
+        assert!(confirm_oauth_secret_rotation(app, app, "").is_err());
+        assert!(confirm_oauth_secret_rotation(app, app, "  ").is_err());
+        assert!(confirm_oauth_secret_rotation(app, Uuid::from_u128(2), "new-secret").is_err());
     }
 }
 

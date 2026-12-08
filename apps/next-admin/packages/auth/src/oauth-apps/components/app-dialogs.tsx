@@ -1,7 +1,8 @@
 'use client';
 
 import type { OAuthAppSession } from '../api';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from '@rustok/next-fluent/client';
 import { toast } from 'sonner';
 
 import {
@@ -618,48 +619,52 @@ export function RotateSecretDialog({
   onOpenChange: (open: boolean) => void;
   onSuccess: (app: OAuthApp) => void;
 }) {
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<RotateOAuthAppSecretResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const t = useTranslations('oauthRotation');
+  // A ref closes the gap between the event handler and the next render.
+  const gate = useRef<'ready' | 'pending' | 'settled'>('ready');
+  const [state, setState] = useState<
+    | { kind: 'ready' | 'pending' | 'unconfirmed' }
+    | { kind: 'confirmed'; receipt: RotateOAuthAppSecretResult }
+  >({ kind: 'ready' });
+  const loading = state.kind === 'pending';
+  const unconfirmed = state.kind === 'unconfirmed';
 
   if (!app) {
     return null;
   }
 
   const handleRotate = async () => {
+    if (gate.current !== 'ready') return;
+    gate.current = 'pending';
+    setState({ kind: 'pending' });
 
-    setLoading(true);
-    setError(null);
-
+    let rotated: RotateOAuthAppSecretResult;
     try {
-      const rotated = await rotateOAuthAppSecret(session, app.id);
-      setResult(rotated);
-      onSuccess(rotated.app);
-    } catch (nextError) {
-      const message =
-        nextError instanceof Error
-          ? nextError.message
-          : 'Failed to rotate client secret';
-      setError(message);
-      toast.error(message);
-    } finally {
-      setLoading(false);
+      rotated = await rotateOAuthAppSecret(session, app.id);
+    } catch {
+      gate.current = 'settled';
+      setState({ kind: 'unconfirmed' });
+      return;
     }
+    gate.current = 'settled';
+    setState({ kind: 'confirmed', receipt: rotated });
+    onSuccess(rotated.app);
   };
 
   const handleClose = () => {
+    if (gate.current === 'pending') return;
     onOpenChange(false);
-    setResult(null);
-    setError(null);
+    setState({ kind: 'ready' });
+    gate.current = 'ready';
   };
 
-  if (result) {
+  if (state.kind === 'confirmed') {
     return (
       <SecretDialog
         open={open}
         title='Secret Rotated'
         description='The old secret has been invalidated. Here is the new client secret.'
-        secret={result.clientSecret}
+        secret={state.receipt.clientSecret}
         onClose={handleClose}
       />
     );
@@ -667,7 +672,14 @@ export function RotateSecretDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && handleClose()}>
-      <DialogContent>
+      <DialogContent
+        onEscapeKeyDown={(event) => {
+          if (gate.current === 'pending') event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (gate.current === 'pending') event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Rotate Client Secret</DialogTitle>
           <DialogDescription>
@@ -677,15 +689,24 @@ export function RotateSecretDialog({
             revoked. First-party browser sign-ins are not affected.
           </DialogDescription>
         </DialogHeader>
-        {error ? <p className='text-destructive text-sm'>{error}</p> : null}
+        {unconfirmed ? (
+          <p role='alert' className='text-destructive text-sm'>
+            {t('unconfirmed')}
+          </p>
+        ) : null}
         <DialogFooter>
-          <Button type='button' variant='outline' onClick={handleClose}>
-            Cancel
+          <Button
+            type='button'
+            variant='outline'
+            disabled={loading}
+            onClick={handleClose}
+          >
+            {unconfirmed ? t('close') : 'Cancel'}
           </Button>
           <Button
             variant='destructive'
             onClick={handleRotate}
-            disabled={loading}
+            disabled={loading || unconfirmed}
           >
             {loading ? 'Rotating...' : 'Rotate Secret'}
           </Button>

@@ -1631,6 +1631,8 @@ acceptInvite-unconfirmed = We could not confirm whether your invitation was acce
 acceptInvite-rateLimited = Too many requests. Wait before trying again.
 acceptInvite-rejected = The invitation request was rejected. Check the workspace and password requirements, then try again.
 
+oauthRotation-close = Close
+oauthRotation-unconfirmed = Rotation was not confirmed. The old secret may no longer work. Check whether your integration can still authenticate before starting another rotation.
 signing-title = Host access-token signing
 signing-refresh = Refresh status
 signing-active = Active signer / generation

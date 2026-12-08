@@ -69,6 +69,12 @@ only display details does not. Revoking a manual app disables it and retires
 the same access; repeating the revocation preserves the original revocation
 time rather than recording a new one.
 
+Both admin dialogs send one rotation at a time and reveal the new secret
+only when the server confirms the selected app and returns its secret. If the
+response is lost, the old secret may already be invalid. The new secret cannot
+be looked up and the dialog does not retry. Check whether the integration can
+still authenticate before starting another explicitly confirmed rotation.
+
 The same operations are available via GraphQL:
 
 - `createOAuthApp`

@@ -13,7 +13,7 @@ use crate::transport::{
 use crate::ui::components::{Button, Input};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
 use rustok_ui_core::UiRouteContext;
@@ -26,7 +26,7 @@ enum ModalState {
     EditApp(OAuthApp),
     RotateSecret(OAuthApp),
     RevokeApp(OAuthApp),
-    SecretRevealed { secret: String, app: OAuthApp },
+    SecretRevealed { secret: String, rotated: bool },
 }
 
 #[component]
@@ -577,38 +577,69 @@ pub fn EditAppForm(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SecretRotationDialogState {
+    Ready,
+    SignInRequired,
+    Pending,
+    Unconfirmed,
+}
+
 #[component]
 pub fn RotateSecretDialog(
-    token: Option<String>,
-    tenant: Option<String>,
     app: OAuthApp,
-    on_success: impl Fn(String, OAuthApp) + Send + Sync + 'static + Clone,
+    on_success: impl Fn(String) + Send + Sync + 'static + Clone,
     on_cancel: impl Fn() + Send + Sync + 'static + Clone,
 ) -> impl IntoView {
+    use SecretRotationDialogState::{Pending, Ready, SignInRequired, Unconfirmed};
+
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let close_label = t(locale.as_deref(), "oauthApps.rotation.close", "Close");
+    let sign_in = t(
+        locale.as_deref(),
+        "oauthApps.rotation.signIn",
+        "Sign in again to manage app connections.",
+    );
+    let unconfirmed = t(
+        locale.as_deref(),
+        "oauthApps.rotation.unconfirmed",
+        "Rotation was not confirmed. The old secret may no longer work. Check whether your integration can still authenticate before starting another rotation.",
+    );
+    let auth = use_auth();
+    let scope = auth.client_scope_untracked();
     let name = app.name.clone();
-    let (submitting, set_submitting) = signal(false);
-    let (error, set_error) = signal(None::<String>);
+    let (state, set_state) = signal(Ready);
 
     let rotate = move || {
-        let Some(token_value) = token.clone() else {
-            set_error.set(Some("Sign in again to manage app connections.".to_string()));
+        if !matches!(state.try_get_untracked(), Some(Ready | SignInRequired)) {
             return;
-        };
+        }
 
-        let tenant_value = tenant.clone();
+        let (token, tenant) = untrack(|| (auth.get_token(), auth.get_tenant()));
+        if !scope.is_ready()
+            || auth.client_scope_untracked() != scope
+            || token.is_none()
+            || tenant.is_none()
+        {
+            set_state.set(SignInRequired);
+            return;
+        }
+
+        let auth = auth.clone();
         let on_success = on_success.clone();
         let app_id = app.id;
-
-        set_submitting.set(true);
-        set_error.set(None);
+        set_state.set(Pending);
 
         spawn_local(async move {
-            let result = rotate_oauth_app_secret(Some(token_value), tenant_value, app_id).await;
-
-            set_submitting.set(false);
+            let result = rotate_oauth_app_secret(token, tenant, app_id).await;
+            if state.try_get_untracked() != Some(Pending) {
+                return;
+            }
             match result {
-                Ok(response) => on_success(response.client_secret.clone(), response.app),
-                Err(err) => set_error.set(Some(err.to_string())),
+                Ok(response) if auth.client_scope_untracked() == scope => {
+                    on_success(response.client_secret);
+                }
+                _ => set_state.set(Unconfirmed),
             }
         });
     };
@@ -624,25 +655,32 @@ pub fn RotateSecretDialog(
                 "First-party browser sign-ins are not affected."
             </p>
 
-            <Show when=move || error.get().is_some()>
-                <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-                    {move || error.get().unwrap_or_default()}
-                </div>
-            </Show>
+            <div class="text-sm text-destructive" role="alert">
+                {move || match state.get() {
+                    SignInRequired => sign_in.clone(),
+                    Unconfirmed => unconfirmed.clone(),
+                    _ => String::new(),
+                }}
+            </div>
 
             <div class="flex items-center gap-2 pt-2">
                 <Button
                     class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    disabled=Signal::derive(move || submitting.get())
+                    disabled=Signal::derive(move || matches!(state.get(), Pending | Unconfirmed))
                     on_click=Callback::new(move |_| rotate())
                 >
-                    {move || if submitting.get() { "Rotating..." } else { "Rotate Secret" }}
+                    {move || if state.get() == Pending { "Rotating..." } else { "Rotate Secret" }}
                 </Button>
                 <Button
                     class="bg-transparent text-foreground shadow-none ring-1 ring-border hover:bg-accent"
-                    on_click=Callback::new(move |_| on_cancel())
+                    disabled=Signal::derive(move || state.get() == Pending)
+                    on_click=Callback::new(move |_| {
+                        if matches!(state.try_get_untracked(), Some(Ready | SignInRequired | Unconfirmed)) {
+                            on_cancel();
+                        }
+                    })
                 >
-                    "Cancel"
+                    {move || if state.get() == Unconfirmed { close_label.clone() } else { "Cancel".to_string() }}
                 </Button>
             </div>
         </div>
@@ -810,7 +848,7 @@ pub fn OAuthAppsPage() -> impl IntoView {
                                             if let Some(secret) = result.client_secret {
                                                 set_modal_state.set(ModalState::SecretRevealed {
                                                     secret,
-                                                    app: result.app,
+                                                    rotated: false,
                                                 });
                                             } else {
                                                 close();
@@ -841,18 +879,14 @@ pub fn OAuthAppsPage() -> impl IntoView {
                             }
                             ModalState::RotateSecret(app) => {
                                 let close = close_modal;
-                                let token_value = token.get();
-                                let tenant_value = tenant.get();
                                 view! {
                                     <RotateSecretDialog
-                                        token=token_value
-                                        tenant=tenant_value
                                         app=app
-                                        on_success=move |new_secret, updated_app| {
+                                        on_success=move |new_secret| {
                                             set_refresh_counter.update(|value| *value += 1);
                                             set_modal_state.set(ModalState::SecretRevealed {
                                                 secret: new_secret,
-                                                app: updated_app,
+                                                rotated: true,
                                             });
                                         }
                                         on_cancel=move || close()
@@ -879,9 +913,9 @@ pub fn OAuthAppsPage() -> impl IntoView {
                                 }
                                 .into_any()
                             }
-                            ModalState::SecretRevealed { secret, app } => {
+                            ModalState::SecretRevealed { secret, rotated } => {
                                 let close = close_modal;
-                                let title = if app.auto_created {
+                                let title = if rotated {
                                     t_local("oauthApps.secret.rotated", "Client secret rotated.")
                                 } else {
                                     t_local("oauthApps.secret.generated", "Client secret generated.")

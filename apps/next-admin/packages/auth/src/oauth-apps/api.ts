@@ -293,9 +293,18 @@ export async function rotateOAuthAppSecret(
     { tenantId: session.tenantId, expectedSessionId: session.expectedSessionId }
   );
 
+  const receipt = data.rotateOAuthAppSecret;
+  if (
+    receipt?.app?.id !== id ||
+    typeof receipt.clientSecret !== 'string' ||
+    !receipt.clientSecret.trim()
+  ) {
+    throw new Error('OAuth secret rotation acknowledgement was not confirmed');
+  }
+
   return {
-    app: mapOAuthApp(data.rotateOAuthAppSecret.app),
-    clientSecret: data.rotateOAuthAppSecret.clientSecret
+    app: mapOAuthApp(receipt.app),
+    clientSecret: receipt.clientSecret
   };
 }
 

@@ -1128,6 +1128,10 @@ export type AppMessageKey =
   | 'modules.toast.disabled'
   | 'modules-toast-enabled'
   | 'modules.toast.enabled'
+  | 'oauthRotation-close'
+  | 'oauthRotation.close'
+  | 'oauthRotation-unconfirmed'
+  | 'oauthRotation.unconfirmed'
   | 'pages-layout-changeAssignment'
   | 'pages.layout.changeAssignment'
   | 'pages-layout-contextAfterCreate'
@@ -4118,6 +4122,10 @@ export interface AppMessageArgs {
   'modules.toast.disabled'?: Record<string, never>;
   'modules-toast-enabled'?: Record<string, never>;
   'modules.toast.enabled'?: Record<string, never>;
+  'oauthRotation-close'?: Record<string, never>;
+  'oauthRotation.close'?: Record<string, never>;
+  'oauthRotation-unconfirmed'?: Record<string, never>;
+  'oauthRotation.unconfirmed'?: Record<string, never>;
   'pages-layout-changeAssignment'?: Record<string, never>;
   'pages.layout.changeAssignment'?: Record<string, never>;
   'pages-layout-contextAfterCreate'?: Record<string, never>;
@@ -7109,6 +7117,10 @@ export interface AppMessages {
   'modules.toast.disabled': Record<string, never>;
   'modules-toast-enabled': Record<string, never>;
   'modules.toast.enabled': Record<string, never>;
+  'oauthRotation-close': Record<string, never>;
+  'oauthRotation.close': Record<string, never>;
+  'oauthRotation-unconfirmed': Record<string, never>;
+  'oauthRotation.unconfirmed': Record<string, never>;
   'pages-layout-changeAssignment': Record<string, never>;
   'pages.layout.changeAssignment': Record<string, never>;
   'pages-layout-contextAfterCreate': Record<string, never>;

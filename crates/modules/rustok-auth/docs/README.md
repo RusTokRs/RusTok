@@ -41,6 +41,9 @@ their public PKCE tokens. Service and third-party app rotation retires all
 existing token registrations for that client; pending codes and consents are
 unchanged. Both the new secret hash and the exact token revocation scope must
 settle under the app lock, in one transaction, before returning plaintext.
+Both admin adapters require the selected app ID and a nonblank secret before
+revealing a rotation receipt. An unconfirmed write is not replayed; the
+plaintext cannot be recovered from the stored hash.
 
 An effective account-status transition, including reactivation, revokes old
 direct sessions and delegated OAuth credentials. A user role replacement retires
