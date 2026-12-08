@@ -205,5 +205,16 @@ pages-nativeSymbol-text = Текст слоя
 pages-nativeSymbol-save = Сохранить текст
 pages-nativeSymbol-preview = Предпросмотр секции
 pages-nativeSymbol-previewUnsaved = Предпросмотр без сохранения (новая вкладка)
+pages-nativeSymbol-recoveryTitle = Восстановление введённого текста
+pages-nativeSymbol-recoveryHelp = Текст останется здесь, пока вы проверяете текущую версию. Скопируйте то, что хотите сохранить.
+pages-nativeSymbol-recoveryCopy = Введённый текст (только для чтения)
+pages-nativeSymbol-recoveryReopen = Открыть редактор в новой вкладке
+pages-nativeSymbol-recoveryInvalidText = Текст слоя не должен превышать 8 КиБ и содержать нулевые символы.
+pages-nativeSymbol-recoveryCatalog = Не удалось загрузить каталог секций. Попытки сохранения не было.
+pages-nativeSymbol-recoveryMissing = Этой общей секции больше нет на выбранном языке.
+pages-nativeSymbol-recoveryConflict = Общая секция изменилась. Сравните свой текст с текущей версией перед повторной попыткой.
+pages-nativeSymbol-recoveryProject = Не удалось изменить слой. Проверьте текущую секцию перед повторной попыткой.
+pages-nativeSymbol-recoveryRejected = Модуль страниц отклонил изменение текста.
+pages-nativeSymbol-recoveryUnconfirmed = Не удалось подтвердить сохранение. Проверьте текущую версию перед повторной попыткой.
 
 pages-nativeSymbol-lineBreaks = Переносы сохраняются в тексте. Как они отображаются, зависит от стиля слоя.

@@ -209,5 +209,16 @@ pages-nativeSymbol-text = Layer text
 pages-nativeSymbol-save = Save text
 pages-nativeSymbol-preview = Section preview
 pages-nativeSymbol-previewUnsaved = Preview without saving (new tab)
+pages-nativeSymbol-recoveryTitle = Recover submitted text
+pages-nativeSymbol-recoveryHelp = This text stays here while you check the current version. Copy the parts you want to keep.
+pages-nativeSymbol-recoveryCopy = Submitted text (read-only)
+pages-nativeSymbol-recoveryReopen = Open the editor (new tab)
+pages-nativeSymbol-recoveryInvalidText = The layer text must be at most 8 KiB and cannot contain null characters.
+pages-nativeSymbol-recoveryCatalog = The section catalog could not be loaded. No save was attempted.
+pages-nativeSymbol-recoveryMissing = This shared section no longer exists in the selected language.
+pages-nativeSymbol-recoveryConflict = The shared section changed. Compare your text with the current version before trying again.
+pages-nativeSymbol-recoveryProject = This layer could not be edited. Check the current section before trying again.
+pages-nativeSymbol-recoveryRejected = Pages rejected the text edit.
+pages-nativeSymbol-recoveryUnconfirmed = The save could not be confirmed. Check the current version before trying again.
 
 pages-nativeSymbol-lineBreaks = Line breaks are saved in the text. How they display depends on the layer’s style.

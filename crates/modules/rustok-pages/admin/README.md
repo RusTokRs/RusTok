@@ -202,7 +202,12 @@ locale and symbol, then choose a plain-text or heading layer. **Preview without
 saving** opens the current form text in a sandboxed tab and leaves the form
 open; **Save text** writes the change to the catalog. Both use the same Fly
 patch and require a verified browser session, a valid CSRF token and the
-current revision of the exact-locale symbol. The multiline control preserves
-spaces and line breaks; the existing Fly styles still control how whitespace
+current revision of the exact-locale symbol. A failed save after these browser
+credentials and the edit target have been validated returns the submitted text
+in a read-only recovery field. The editor opens the current version in a
+separate tab for comparison; it does not retry or overwrite a concurrent
+change. The recovery response is not cached, and the draft is not stored
+separately. The multiline control preserves spaces and line breaks; the
+existing Fly styles still control how whitespace
 renders. Nested references and rich-text structures stay unchanged. Adding
 blocks and editing styles still uses the hydrated Fly workspace.

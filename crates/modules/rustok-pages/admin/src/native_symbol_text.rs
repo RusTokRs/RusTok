@@ -3,7 +3,7 @@
 use axum::{
     Extension, Form,
     http::{StatusCode, header},
-    response::{IntoResponse, Redirect, Response},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use leptos::prelude::*;
 use leptos_ui_routing::use_route_query_value;
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
 use crate::{
-    effective_permissions_grant, i18n::t, model::SiteSymbolSummary,
+    effective_permissions_grant, i18n, i18n::t, model::SiteSymbolSummary,
     symbol_workspace::SymbolWorkspace, transport,
 };
 
@@ -40,6 +40,7 @@ pub struct NativeSymbolTextForm {
     layer: String,
     revision: String,
     csrf: String,
+    ui_locale: Option<String>,
     text: String,
 }
 
@@ -124,100 +125,216 @@ struct PreparedTextEdit {
     token: String,
     tenant: String,
     symbol: SiteSymbolSummary,
-    layer: String,
     workspace: SymbolWorkspace,
     edited: Option<fly::ProjectDocument>,
 }
 
+enum TextEditFailure {
+    InvalidText,
+    CatalogUnavailable,
+    MissingSymbol,
+    RevisionConflict,
+    InvalidProject(String),
+    SaveRejected,
+    SaveUnconfirmed,
+}
+
+impl TextEditFailure {
+    fn message(&self) -> (StatusCode, &'static str, &'static str) {
+        match self {
+            Self::InvalidText => (
+                StatusCode::BAD_REQUEST,
+                "pages.nativeSymbol.recoveryInvalidText",
+                "The layer text must be at most 8 KiB and cannot contain null characters.",
+            ),
+            Self::CatalogUnavailable => (
+                StatusCode::BAD_GATEWAY,
+                "pages.nativeSymbol.recoveryCatalog",
+                "The section catalog could not be loaded. No save was attempted.",
+            ),
+            Self::MissingSymbol => (
+                StatusCode::CONFLICT,
+                "pages.nativeSymbol.recoveryMissing",
+                "This shared section no longer exists in the selected language.",
+            ),
+            Self::RevisionConflict => (
+                StatusCode::CONFLICT,
+                "pages.nativeSymbol.recoveryConflict",
+                "The shared section changed. Compare your text with the current version before trying again.",
+            ),
+            Self::InvalidProject(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "pages.nativeSymbol.recoveryProject",
+                "This layer could not be edited. Check the current section before trying again.",
+            ),
+            Self::SaveRejected => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "pages.nativeSymbol.recoveryRejected",
+                "Pages rejected the text edit.",
+            ),
+            Self::SaveUnconfirmed => (
+                StatusCode::BAD_GATEWAY,
+                "pages.nativeSymbol.recoveryUnconfirmed",
+                "The save could not be confirmed. Check the current version before trying again.",
+            ),
+        }
+    }
+
+    fn detail(&self) -> Option<&str> {
+        match self {
+            Self::InvalidProject(detail) => Some(detail),
+            _ => None,
+        }
+    }
+}
+
+enum PrepareTextError {
+    Request(StatusCode, &'static str),
+    Edit(TextEditFailure),
+}
+
 async fn prepare_text_edit(
     auth: ServerAuthSnapshot,
-    input: NativeSymbolTextForm,
-) -> Result<PreparedTextEdit, Response> {
+    input: &NativeSymbolTextForm,
+) -> Result<PreparedTextEdit, PrepareTextError> {
+    use PrepareTextError::{Edit, Request};
+
     let (Some(session), Some(user)) = (auth.session, auth.user) else {
-        return Err(no_store((
+        return Err(Request(
             StatusCode::UNAUTHORIZED,
             "A verified admin session is required.",
-        )));
+        ));
     };
     if user.email_verification_required
         || !effective_permissions_grant(&user.permissions, "pages:manage")
         || !crate::csrf_secret_from_access_token(&session.token)
             .is_some_and(|secret| crate::verify_csrf_token(&secret, &input.csrf))
     {
-        return Err(no_store((
+        return Err(Request(
             StatusCode::FORBIDDEN,
             "The session cannot edit site symbols. Reopen the editor.",
-        )));
+        ));
     }
     let Some(locale) = locale_key(&input.locale) else {
-        return Err(no_store((
-            StatusCode::BAD_REQUEST,
-            "Invalid symbol locale.",
-        )));
+        return Err(Request(StatusCode::BAD_REQUEST, "Invalid symbol locale."));
     };
-    let invalid_edit = || no_store((StatusCode::BAD_REQUEST, "Invalid symbol text edit."));
     if fly::validate_identifier(&input.symbol_id).is_err()
         || fly::validate_identifier(&input.layer).is_err()
         || input.revision.len() != 64
         || !input.revision.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err(invalid_edit());
+        return Err(Request(
+            StatusCode::BAD_REQUEST,
+            "Invalid symbol text edit.",
+        ));
     }
-    let text = normalize_native_text(&input.text).ok_or_else(invalid_edit)?;
+    let text = normalize_native_text(&input.text).ok_or(Edit(TextEditFailure::InvalidText))?;
     let catalog = transport::fetch_site_symbols(
         Some(session.token.clone()),
         Some(session.tenant.clone()),
         locale.clone(),
     )
     .await
-    .map_err(|_| {
-        no_store((
-            StatusCode::BAD_GATEWAY,
-            "The symbol catalog could not be loaded.",
-        ))
-    })?;
+    .map_err(|_| Edit(TextEditFailure::CatalogUnavailable))?;
     let symbol = catalog
         .iter()
         .find(|symbol| symbol.symbol_id == input.symbol_id && symbol.locale == locale)
-        .filter(|symbol| symbol.revision == input.revision)
-        .ok_or_else(revision_conflict)?;
-    let unprocessable = |error| no_store((StatusCode::UNPROCESSABLE_ENTITY, error));
+        .ok_or(Edit(TextEditFailure::MissingSymbol))?;
+    if symbol.revision != input.revision {
+        return Err(Edit(TextEditFailure::RevisionConflict));
+    }
+    let invalid_project = |detail| Edit(TextEditFailure::InvalidProject(detail));
     let workspace = SymbolWorkspace::open(&symbol.symbol_id, &symbol.content_json, &catalog)
-        .map_err(unprocessable)?;
-    let edited = patch_text(&workspace, &input.layer, &text).map_err(unprocessable)?;
+        .map_err(invalid_project)?;
+    let edited = patch_text(&workspace, &input.layer, &text).map_err(invalid_project)?;
     Ok(PreparedTextEdit {
         token: session.token,
         tenant: session.tenant,
         symbol: symbol.clone(),
-        layer: input.layer,
         workspace,
         edited,
     })
 }
 
-fn revision_conflict() -> Response {
-    no_store((
-        StatusCode::CONFLICT,
-        "The site symbol changed or was removed. Copy your text before reopening the editor.",
-    ))
+fn recover_native_text(input: NativeSymbolTextForm, failure: TextEditFailure) -> Response {
+    // The form already passed the session/CSRF checks and Axum's body limit.
+    // The draft is returned only to this request, not stored or put in a URL.
+    let messages = i18n::native_text_messages(input.ui_locale.as_deref());
+    let (status, key, fallback) = failure.message();
+    let message = messages.t(key, fallback);
+    let (title, lang) = messages
+        .resolve_with_locale("pages.nativeSymbol.recoveryTitle")
+        .map_or_else(
+            || ("Recover submitted text".to_owned(), "en".to_owned()),
+            rustok_ui_i18n::ResolvedMessage::into_parts,
+        );
+    let instructions = messages.t(
+        "pages.nativeSymbol.recoveryHelp",
+        "This text stays here while you check the current version. Copy the parts you want to keep.",
+    );
+    let copy_label = messages.t(
+        "pages.nativeSymbol.recoveryCopy",
+        "Submitted text (read-only)",
+    );
+    let reopen = messages.t(
+        "pages.nativeSymbol.recoveryReopen",
+        "Open the editor (new tab)",
+    );
+    let locale = locale_key(&input.locale).unwrap_or(input.locale);
+    let address = if matches!(failure, TextEditFailure::MissingSymbol) {
+        editor_address(&locale, None, None)
+    } else {
+        editor_address(&locale, Some(&input.symbol_id), Some(&input.layer))
+    };
+    let detail = failure
+        .detail()
+        .map(|detail| view! { <p>{detail.to_owned()}</p> });
+    let text = input.text;
+    let html = Owner::new().with(move || {
+        view! {
+            <html lang=lang>
+                <head>
+                    <meta charset="utf-8" />
+                    <meta name="viewport" content="width=device-width, initial-scale=1" />
+                    <meta name="referrer" content="no-referrer" />
+                    <title>{title.clone()}</title>
+                </head>
+                <body>
+                    <main>
+                        <h1>{title}</h1>
+                        <p role="alert">{message}</p>
+                        {detail}
+                        <p>{instructions}</p>
+                        <p><label for="submitted-symbol-text">{copy_label}</label></p>
+                        <Textarea id="submitted-symbol-text" default_value=text render_value=true rows=12
+                            attr:readonly=true attr:cols="64" />
+                        <p><a href=address target="_blank" rel="noopener noreferrer">{reopen}</a></p>
+                    </main>
+                </body>
+            </html>
+        }
+        .to_html()
+    });
+    no_store((status, Html(format!("<!doctype html>{html}"))))
 }
 
 pub async fn save_native_symbol_text(
     Extension(auth): Extension<ServerAuthSnapshot>,
     Form(input): Form<NativeSymbolTextForm>,
 ) -> Response {
-    let edit = match prepare_text_edit(auth, input).await {
+    let edit = match prepare_text_edit(auth, &input).await {
         Ok(edit) => edit,
-        Err(response) => return response,
+        Err(PrepareTextError::Request(status, message)) => return no_store((status, message)),
+        Err(PrepareTextError::Edit(failure)) => return recover_native_text(input, failure),
     };
     let symbol = edit.symbol;
-    let address = editor_address(&symbol.locale, Some(&symbol.symbol_id), Some(&edit.layer));
+    let address = editor_address(&symbol.locale, Some(&symbol.symbol_id), Some(&input.layer));
     let Some(document) = edit.edited else {
         return no_store(Redirect::to(&address));
     };
     let content = match edit.workspace.encode(&document) {
         Ok(content) => content,
-        Err(error) => return no_store((StatusCode::UNPROCESSABLE_ENTITY, error)),
+        Err(error) => return recover_native_text(input, TextEditFailure::InvalidProject(error)),
     };
     match transport::save_site_symbol(
         Some(edit.token),
@@ -238,18 +355,12 @@ pub async fn save_native_symbol_text(
                 .and_then(|info| info.code.as_deref())
                 == Some(REVISION_CONFLICT) =>
         {
-            revision_conflict()
+            recover_native_text(input, TextEditFailure::RevisionConflict)
         }
         Err(error) if matches!(error.error, rustok_graphql::GraphqlHttpError::Graphql(_)) => {
-            no_store((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Pages rejected the text edit. The symbol was not changed.",
-            ))
+            recover_native_text(input, TextEditFailure::SaveRejected)
         }
-        Err(_) => no_store((
-            StatusCode::BAD_GATEWAY,
-            "Could not confirm the save. Reopen the editor before retrying.",
-        )),
+        Err(_) => recover_native_text(input, TextEditFailure::SaveUnconfirmed),
     }
 }
 
@@ -258,9 +369,19 @@ pub async fn preview_native_symbol_text(
     Extension(auth): Extension<ServerAuthSnapshot>,
     Form(input): Form<NativeSymbolTextForm>,
 ) -> Response {
-    let edit = match prepare_text_edit(auth, input).await {
+    let edit = match prepare_text_edit(auth, &input).await {
         Ok(edit) => edit,
-        Err(response) => return response,
+        Err(PrepareTextError::Request(status, message)) => return no_store((status, message)),
+        Err(PrepareTextError::Edit(failure)) => {
+            let (status, key, fallback) = failure.message();
+            return no_store((
+                status,
+                failure.detail().map_or_else(
+                    || t(input.ui_locale.as_deref(), key, fallback),
+                    str::to_owned,
+                ),
+            ));
+        }
     };
     let document = edit.edited.unwrap_or_else(|| edit.workspace.document());
     native_symbol_text_preview_response(&document)
@@ -339,6 +460,7 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
     let nonce =
         StoredValue::new(use_context::<UiCspNonce>().map(|nonce| nonce.as_str().to_owned()));
     let route = use_context::<UiRouteContext>().unwrap_or_default();
+    let ui_locale = StoredValue::new(route.locale.clone().unwrap_or_default());
     let label = |key, fallback| StoredValue::new(t(route.locale.as_deref(), key, fallback));
     let title = label("pages.nativeSymbol.title", "Edit shared section text");
     let help = label(
@@ -460,6 +582,7 @@ pub(crate) fn NativeSiteSymbolTextEditor(default_locale: String) -> impl IntoVie
                                                 <Input r#type="hidden" name="layer" default_value=layer render_value=true />
                                                 <Input r#type="hidden" name="revision" default_value=edit.revision render_value=true />
                                                 <Input r#type="hidden" name="csrf" default_value=csrf.get_value() render_value=true />
+                                                <Input r#type="hidden" name="ui_locale" default_value=ui_locale.get_value() render_value=true />
                                                 <div class="flex min-w-48 flex-col gap-1">
                                                     <label for="site-symbol-layer-text">{text_label.get_value()}</label>
                                                     <Textarea id="site-symbol-layer-text" name="text" default_value=text render_value=true rows=5 described_by="site-symbol-line-breaks" />
@@ -586,11 +709,64 @@ mod tests {
         assert!(!saved.contains("Unsaved heading"));
     }
 
+    fn text_recovery_form() -> NativeSymbolTextForm {
+        NativeSymbolTextForm {
+            symbol_id: "Header:Main".into(),
+            locale: "fr-CA".into(),
+            layer: "heading.1".into(),
+            revision: "a".repeat(64),
+            csrf: "request-only-csrf-token".into(),
+            ui_locale: Some("ru".into()),
+            text: "\nЛиния & < / \n</textarea>  ".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn save_conflict_keeps_a_safe_copy_while_the_editor_opens_in_a_new_tab() {
+        let response = recover_native_text(text_recovery_form(), TextEditFailure::RevisionConflict);
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains("lang=\"ru\""));
+        assert!(html.contains("Общая секция изменилась"));
+        let (_, field) = html.split_once(concat!("<", "textarea")).unwrap();
+        let (attributes, value) = field.split_once('>').unwrap();
+        assert!(attributes.contains("readonly"));
+        assert!(value.starts_with("\n\nЛиния &amp; &lt; / \n&lt;/textarea&gt;  "));
+        assert!(html.contains("pages_symbol_text_locale=fr-CA"));
+        assert!(html.contains("pages_symbol_text_id=Header%3AMain"));
+        assert!(html.contains("pages_symbol_text_layer=heading.1"));
+        assert!(html.contains("target=\"_blank\""));
+        assert!(!html.contains(concat!("<", "form")));
+        assert!(!html.contains("request-only-csrf-token"));
+    }
+
+    #[tokio::test]
+    async fn unverified_save_does_not_return_the_submitted_text() {
+        let response = save_native_symbol_text(
+            Extension(ServerAuthSnapshot::default()),
+            Form(text_recovery_form()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        assert!(!std::str::from_utf8(&body).unwrap().contains("Линия"));
+    }
+
     #[test]
     fn native_preview_button_overrides_the_form_destination_and_opens_a_new_tab() {
         let html = view! { <NativeTextPreviewButton label="Preview".to_string() /> }.to_html();
-        let opening = html.split_once('>').unwrap().0;
-        assert!(opening.starts_with(concat!("<", "button")));
+        let (_, button) = html.split_once(concat!("<", "button")).unwrap();
+        let opening = button.split_once('>').unwrap().0;
         assert!(opening.contains("type=\"submit\""));
         assert!(opening.contains(&format!("formaction=\"{NATIVE_SYMBOL_TEXT_PREVIEW_PATH}\"")));
         assert!(opening.contains("formtarget=\"_blank\""));
