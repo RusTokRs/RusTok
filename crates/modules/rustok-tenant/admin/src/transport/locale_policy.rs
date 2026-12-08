@@ -50,8 +50,7 @@ pub async fn replace_site_languages(
 ) -> Result<SiteLanguagePolicy, ServerFnError> {
     use rustok_core::events::TransactionalEventBus;
     use rustok_tenant::{
-        ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry,
-        TenantLocalePolicyPort, TenantService,
+        ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry, TenantService,
     };
 
     let (runtime, context, _) = authorized_context(true).await?;
@@ -140,13 +139,16 @@ async fn authorized_context(
         return Err(denied());
     }
 
-    let context = PortContext::new(
+    let mut context = PortContext::new(
         tenant.id.to_string(),
         PortActor::user(auth.user_id.to_string()),
         request.locale.as_str(),
         format!("tenant-admin-languages-{}", rustok_core::generate_id()),
     )
     .with_deadline(std::time::Duration::from_secs(5));
+    for permission in &auth.permissions {
+        context = context.with_claim(permission.to_string());
+    }
     Ok((expect_context::<HostRuntimeContext>(), context, can_manage))
 }
 

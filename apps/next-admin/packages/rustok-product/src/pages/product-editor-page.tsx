@@ -91,7 +91,10 @@ import type { BrandSummary } from '@rustok/brand-admin/api';
 import type { ProductRelation, ProductRelationType, AddProductRelationInput } from '@rustok/product-relations-admin/api';
 import type { ProductBundle, CreateBundleInput, UpdateBundleInput, AddBundleItemInput } from '@rustok/product-bundles-admin/api';
 
+type SiteLanguageSelection = import('@/shared/api/site-languages-api').SiteLanguageSelection;
+
 export interface ProductEditorPageProps {
+  languageSelection: SiteLanguageSelection | null;
   writeScope: ProductWriteScope;
   resourceId: string;
   recoveryOnly?: boolean;
@@ -208,6 +211,7 @@ const EMPTY_RELATIONS: ProductRelation[] = [];
 const EMPTY_BUNDLES: ProductBundle[] = [];
 
 export function ProductEditorPage({
+  languageSelection,
   writeScope,
   resourceId,
   recoveryOnly = false,
@@ -258,7 +262,11 @@ export function ProductEditorPage({
   const [documentRevision, setDocumentRevision] = React.useState<number | null>(
     initialProduct?.revision ?? null
   );
-  const [activeLocale, setActiveLocale] = React.useState('en');
+  const [requestedLocale, setActiveLocale] = React.useState<string | null>(null);
+  const enabledLanguages = languageSelection?.enabledLanguages ?? [];
+  const activeLocale = requestedLocale && enabledLanguages.some((entry) => entry.locale === requestedLocale)
+    ? requestedLocale
+    : languageSelection?.defaultLocale ?? '';
   const [isSaving, setIsSaving] = React.useState(false);
   const writeAttempt = React.useRef<ProductWriteAttempt | null>(null);
   const variantWriteAttempt = React.useRef<ProductWriteAttempt | null>(null);
@@ -415,24 +423,7 @@ export function ProductEditorPage({
   const [translations, setTranslations] = React.useState<
     Record<string, ProductTranslation>
   >(() => {
-    const map: Record<string, ProductTranslation> = {
-      en: {
-        locale: 'en',
-        title: '',
-        handle: '',
-        description: '',
-        metaTitle: '',
-        metaDescription: ''
-      },
-      ru: {
-        locale: 'ru',
-        title: '',
-        handle: '',
-        description: '',
-        metaTitle: '',
-        metaDescription: ''
-      }
-    };
+    const map: Record<string, ProductTranslation> = {};
     if (initialProduct?.translations) {
       for (const t of initialProduct.translations) {
         map[t.locale] = { ...t };
@@ -659,30 +650,12 @@ export function ProductEditorPage({
     setIsLoadingForm(Boolean(categoryId && fetchEffectiveForm));
   };
 
-  const handleAddLocale = (locale: string) => {
-    setTranslations((prev) =>
-      prev[locale]
-        ? prev
-        : {
-            ...prev,
-            [locale]: {
-              locale,
-              title: '',
-              handle: '',
-              description: '',
-              metaTitle: '',
-              metaDescription: ''
-            }
-          }
-    );
-    setActiveLocale(locale);
-  };
-
   const handleTranslationChange = (
     locale: string,
     field: keyof ProductTranslation,
     value: string
   ) => {
+    if (!enabledLanguages.some((entry) => entry.locale === locale)) return;
     setTranslations((prev) => {
       const current = prev[locale] || {
         locale,
@@ -1622,7 +1595,7 @@ export function ProductEditorPage({
                   translations={translations}
                   activeLocale={activeLocale}
                   onActiveLocaleChange={setActiveLocale}
-                  onAddLocale={handleAddLocale}
+                  enabledLanguages={enabledLanguages}
                   onTranslationChange={handleTranslationChange}
                   vendor={vendor}
                   onVendorChange={setVendor}

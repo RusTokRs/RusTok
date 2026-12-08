@@ -172,7 +172,7 @@ async fn postgres_concurrent_ensure_tenant_replays_unique_winner() -> TestResult
             .filter(tenant_locale::Column::TenantId.eq(first.0.id))
             .count(&test_db.db_a)
             .await?;
-        assert_eq!(locale_count, 1);
+        assert_eq!(locale_count, 2);
 
         let events = SysEvents::find().all(&test_db.db_a).await?;
         assert_eq!(

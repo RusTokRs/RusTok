@@ -288,6 +288,7 @@ fn locale_port_context(tenant_id: Uuid, key: &str, actor: &str) -> PortContext {
         format!("tenant-locale-policy-{actor}-{tenant_id}"),
     )
     .with_idempotency_key(key)
+    .with_claim(rustok_api::Permission::TENANTS_MANAGE.to_string())
     .with_deadline(Duration::from_secs(15))
 }
 

@@ -683,6 +683,46 @@ async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_la
 
     let mut languages = initial.locales.clone();
     languages.push(locale_entry("fr", false, true, None));
+    let mut module_context = locale_port_context(tenant.id, Some("module-add-fr"));
+    module_context.actor = PortActor::service("product");
+    assert_eq!(
+        service
+            .replace_locale_policy(
+                module_context,
+                ReplaceTenantLocalePolicyRequest {
+                    expected_revision: initial.revision,
+                    locales: languages.clone(),
+                },
+            )
+            .await
+            .expect_err("module actors may not install site languages")
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let mut reader_context = locale_port_context(tenant.id, Some("reader-add-fr"));
+    reader_context.claims.clear();
+    assert_eq!(
+        service
+            .replace_locale_policy(
+                reader_context,
+                ReplaceTenantLocalePolicyRequest {
+                    expected_revision: initial.revision,
+                    locales: languages.clone(),
+                },
+            )
+            .await
+            .expect_err("readers may not install site languages")
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let reader: &dyn TenantLocalePolicyPort = &service;
+    assert_eq!(
+        reader
+            .read_locale_policy(locale_port_context(tenant.id, None))
+            .await
+            .unwrap(),
+        initial,
+    );
     let added = service
         .replace_locale_policy(
             locale_port_context(tenant.id, Some("add-fr")),

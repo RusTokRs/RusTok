@@ -30,9 +30,9 @@
 - Tenant resolver invariants for `header`/`host`/`subdomain` resolution and disabled/not-found
   semantics are covered in `apps/server/tests/tenant_resolver_invariants_test.rs`.
 - Exposes `TenantReadPort` (`tenant.read_projection.v1`) for transport-neutral read projections by tenant id, slug, or domain with shared `rustok_api::PortContext`/`PortError` deadline semantics.
-- Exposes `TenantLocalePolicyPort` for revisioned reads and CAS/idempotent atomic
-  replacement. Durable receipts reject reuse of an idempotency key for a
-  different request.
+- Exposes a read-only `TenantLocalePolicyPort` to modules. Site language
+  installation is a Tenant admin command guarded by `tenants:manage`.
+  Its revision and idempotency receipts prevent conflicting updates.
 - `apps/server` locale middleware consumes `TenantLocalePolicyPort`; it does not
   query `tenant_locales` directly.
 - `apps/server` tenant resolver consumes that owner port for cache-miss loads while retaining host-owned cache/coalescing/invalidation concerns.
