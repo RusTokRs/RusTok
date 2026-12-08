@@ -171,3 +171,7 @@ channel-pagination-channels = Channel pages
 channel-policies-rename = Save name in current language
 channel-policies-renameRequired = Enter a policy set name.
 channel-policies-renamed = Policy set name saved.
+
+channel-legacyName-title = Previous name (language unknown)
+channel-legacyName-hint = Choose the admin language before saving. Copying only fills the field.
+channel-legacyName-copy = Use as draft

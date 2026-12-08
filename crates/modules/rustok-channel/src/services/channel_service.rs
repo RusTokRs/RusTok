@@ -14,13 +14,14 @@ use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminOption,
-    ChannelAdminPage, ChannelBootstrapRequest, ChannelDetailResponse, ChannelModuleBindingResponse,
-    ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
-    ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
-    ChannelTargetResponse, CreateChannelInput, CreateChannelResolutionPolicySetInput,
-    CreateChannelResolutionRuleInput, CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
-    UpdateChannelInput, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminLegacyNames,
+    ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest, ChannelDetailResponse,
+    ChannelModuleBindingResponse, ChannelOauthAppResponse,
+    ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
+    ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
+    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, UpdateChannelInput,
+    UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
 use crate::entities::channel_module_binding::{
@@ -764,6 +765,7 @@ impl ChannelService {
         {
             channel_models.push(model);
         }
+        let channel_ids: Vec<_> = channel_models.iter().map(|channel| channel.id).collect();
         let channels = self.build_channel_details(channel_models).await?;
 
         let policy_sets = channel_resolution_policy_set::Entity::find()
@@ -785,6 +787,10 @@ impl ChannelService {
         {
             policy_models.push(model);
         }
+        let policy_ids: Vec<_> = policy_models.iter().map(|policy| policy.id).collect();
+        let legacy_names = self
+            .admin_legacy_names(tenant_id, &channel_ids, &policy_ids)
+            .await?;
         let policy_sets = self.build_policy_set_details(policy_models).await?;
         let option_rows = channel_query
             .select_only()
@@ -817,7 +823,50 @@ impl ChannelService {
             policy_sets,
             policy_page,
             channel_options,
+            legacy_names,
         })
+    }
+
+    async fn admin_legacy_names(
+        &self,
+        tenant_id: Uuid,
+        channel_ids: &[Uuid],
+        policy_ids: &[Uuid],
+    ) -> ChannelResult<ChannelAdminLegacyNames> {
+        use rustok_api::UNKNOWN_PROVENANCE_LOCALE;
+
+        let mut names = ChannelAdminLegacyNames::default();
+        if !channel_ids.is_empty() {
+            use channel_translation::Column;
+            names.channels = channel_translation::Entity::find()
+                .select_only()
+                .columns([Column::ChannelId, Column::Name])
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::Locale.eq(UNKNOWN_PROVENANCE_LOCALE))
+                .filter(Column::ChannelId.is_in(channel_ids.iter().copied()))
+                .into_tuple::<(Uuid, String)>()
+                .all(&self.db)
+                .await?
+                .into_iter()
+                .map(|(id, name)| (id.to_string(), name))
+                .collect();
+        }
+        if !policy_ids.is_empty() {
+            use policy_translation::Column;
+            names.policy_sets = policy_translation::Entity::find()
+                .select_only()
+                .columns([Column::PolicySetId, Column::Name])
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::Locale.eq(UNKNOWN_PROVENANCE_LOCALE))
+                .filter(Column::PolicySetId.is_in(policy_ids.iter().copied()))
+                .into_tuple::<(Uuid, String)>()
+                .all(&self.db)
+                .await?
+                .into_iter()
+                .map(|(id, name)| (id.to_string(), name))
+                .collect();
+        }
+        Ok(names)
     }
 
     #[instrument(skip(self), fields(channel_id = %channel_id))]

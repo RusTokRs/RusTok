@@ -5,6 +5,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Checkbox, Input, Select, SelectOpt
 #[component]
 pub(super) fn ChannelCard(
     channel: ChannelDetail,
+    legacy_name: Option<String>,
     available_modules: Vec<crate::model::AvailableModuleItem>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
@@ -499,6 +500,7 @@ pub(super) fn ChannelCard(
     let lifecycle_locale_rename = ui_locale.clone();
     let rename_name = RwSignal::new(channel.channel.name.clone());
     let renaming = RwSignal::new(false);
+    let legacy_name = StoredValue::new(legacy_name);
     let submit_rename = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
         let token = lifecycle_token_rename.clone();
@@ -908,6 +910,11 @@ pub(super) fn ChannelCard(
                         </Show>
                         <Show when=move || renaming.get()>
                             <form class="flex flex-wrap items-center gap-2" on:submit=move |ev| submit_rename.run(ev)>
+                                <LegacyNameReview
+                                    name=legacy_name.get_value()
+                                    set_draft=rename_name.write_only()
+                                    disabled=busy
+                                />
                                 // `Input` spans `w-full`, so it sits in a flexible column of its
                                 // own: next to the buttons it would otherwise shrink them to the
                                 // edge of the card.

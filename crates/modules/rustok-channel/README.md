@@ -14,8 +14,7 @@
   This does not certify the pre-existing cache/routing flows or promote their readiness.
 
 - Channel names can be authored in the admin's effective locale. The Translation
-  control-plane target and an admin review UI for legacy unknown-provenance copy
-  are not available yet. Legacy text is preserved by the migration.
+  control-plane target is not available yet.
 
 
 ## Purpose
@@ -120,6 +119,10 @@ locale-neutral Sales Channel Index projection can retain legacy text until an
 authored translation exists, without asserting a locale. Channel mutations still
 advance the Index revision and resolution generation through the owner row.
 The migration refuses a rollback that would discard authored translations.
+The authenticated admin bootstrap exposes legacy text separately for the loaded
+cards. Operators can copy it into a draft and explicitly save a translation;
+ordinary reads still exclude it. Saving a translation does not modify the source.
+
 
 ## Catalog and policy ordering
 

@@ -198,7 +198,8 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
 async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks() {
     let db = setup_channel_db().await;
     let migration = migrations::migrations()
-        .pop()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261208_000014_localize_channel_names")
         .expect("localization migration");
     let schema = SchemaManager::new(&db);
     migration
@@ -253,10 +254,57 @@ async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks
             .name,
         "rules"
     );
+    let request = rustok_channel::ChannelBootstrapRequest {
+        channel_id: Some(channel),
+        policy_set_id: Some(policy),
+        ..Default::default()
+    };
+    let review = service
+        .read_admin_catalog(tenant, request)
+        .await
+        .expect("legacy review");
+    assert_eq!(review.channels[0].channel.name, "web");
+    assert_eq!(review.policy_sets[0].policy_set.name, "rules");
+    assert_eq!(
+        review
+            .legacy_names
+            .channels
+            .get(&channel.to_string())
+            .map(String::as_str),
+        Some("Legacy shop")
+    );
+    assert_eq!(
+        review
+            .legacy_names
+            .policy_sets
+            .get(&policy.to_string())
+            .map(String::as_str),
+        Some("Legacy rules")
+    );
+
+    let other = Uuid::new_v4();
+    seed_tenant(&db, other, "foreign-legacy-review").await;
+    let foreign = service
+        .read_admin_catalog(other, request)
+        .await
+        .expect("foreign selection");
+    assert!(foreign.legacy_names.channels.is_empty());
+    assert!(foreign.legacy_names.policy_sets.is_empty());
+
     service
         .rename_resolution_policy_set(tenant, policy, "Localized policy")
         .await
         .expect("author translation");
+    let edited = service
+        .read_admin_catalog(tenant, request)
+        .await
+        .expect("review after writing translation");
+    assert_eq!(edited.policy_sets[0].policy_set.name, "Localized policy");
+    assert_eq!(
+        edited.legacy_names, review.legacy_names,
+        "saving a translation must not edit the imported text"
+    );
+
     assert!(
         migration.down(&schema).await.is_err(),
         "rollback cannot discard authored translations"

@@ -171,3 +171,7 @@ channel-pagination-channels = Страницы каналов
 channel-policies-rename = Сохранить название на текущем языке
 channel-policies-renameRequired = Введите название набора правил.
 channel-policies-renamed = Название набора правил сохранено.
+
+channel-legacyName-title = Прежнее название (язык неизвестен)
+channel-legacyName-hint = Перед сохранением выберите язык админки. Копирование только заполняет поле.
+channel-legacyName-copy = Подставить в поле

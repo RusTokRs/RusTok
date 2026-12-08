@@ -260,14 +260,15 @@ contracts documented and source-locked.
 
 ## Open results
 
-1. **Execute localization verification and expose legacy review.** The owner
+1. **Execute localization verification.** The owner
    schema and module adapters use tenant-composite name translations.
    Existing text is retained under storage-only `und`; normal runtime reads
    never treat it as a locale fallback. REST and native admin author names in
    the request-effective locale. Run PostgreSQL/SQLite migration regressions,
    Index replay, and mounted admin checks before calling this runtime-verified.
-   An operator surface for recovering/attributing the preserved legacy copy
-   and Translation control-plane integration remain follow-up work.
+   REST and native admin expose the legacy text only on the authorized cards
+   being edited; copying it only pre-fills the draft. The Translation control-plane
+   integration remains follow-up work.
 
 2. **Verify the current tenant/concurrency invariants.** The lifecycle
    implementation in [#4826](https://github.com/RusTokRs/RusTok/pull/4826)

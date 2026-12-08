@@ -24,6 +24,12 @@ pub struct ChannelAdminOption {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChannelAdminLegacyNames {
+    pub channels: std::collections::BTreeMap<String, String>,
+    pub policy_sets: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ChannelAdminBootstrap {
     pub current_channel: Option<ResolvedChannelContext>,
@@ -32,6 +38,7 @@ pub struct ChannelAdminBootstrap {
     pub policy_sets: Vec<ChannelResolutionPolicySetDetail>,
     pub policy_page: ChannelAdminPage,
     pub channel_options: Vec<ChannelAdminOption>,
+    pub legacy_names: ChannelAdminLegacyNames,
     pub available_modules: Vec<AvailableModuleItem>,
     pub oauth_apps: Vec<AvailableOauthAppItem>,
 }

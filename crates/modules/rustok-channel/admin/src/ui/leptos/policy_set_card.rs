@@ -4,6 +4,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Checkbox, Input, Select, SelectOpt
 #[component]
 pub(super) fn PolicySetCard(
     policy_set: ChannelResolutionPolicySetDetail,
+    legacy_name: Option<String>,
     channels: Vec<ChannelAdminOption>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
@@ -435,6 +436,7 @@ pub(super) fn PolicySetCard(
             </div>
 
             <form class="flex flex-wrap items-end gap-2" on:submit=on_rename>
+                <LegacyNameReview name=legacy_name set_draft=rename_name.write_only() disabled=busy />
                 <Input
                     aria_label=rename_label.clone()
                     value=rename_name.read_only()

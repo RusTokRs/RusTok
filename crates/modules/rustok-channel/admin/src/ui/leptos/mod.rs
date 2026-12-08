@@ -327,6 +327,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                     view! {
                                         <PolicyWorkbench
                                             policy_sets=bootstrap.policy_sets.clone()
+                                            legacy_names=bootstrap.legacy_names.policy_sets.clone()
                                             channels=bootstrap.channel_options.clone()
                                             oauth_apps=bootstrap.oauth_apps.clone()
                                             token=token.get()
@@ -349,18 +350,22 @@ pub fn ChannelAdmin() -> impl IntoView {
                                 } else {
                                     view! {
                                         <div class="space-y-4">
-                                            {bootstrap.channels.into_iter().map(|channel| view! {
-                                                <ChannelCard
-                                                    channel=channel
-                                                    section=section
-                                                    available_modules=bootstrap.available_modules.clone()
-                                                    oauth_apps=bootstrap.oauth_apps.clone()
-                                                    token=token.get()
-                                                    tenant=tenant.get()
-                                                    set_feedback=set_feedback
-                                                    set_error=set_error
-                                                    set_refresh_nonce=set_refresh_nonce
-                                                />
+                                            {bootstrap.channels.into_iter().map(|channel| {
+                                                let legacy_name = bootstrap.legacy_names.channels.get(&channel.channel.id).cloned();
+                                                view! {
+                                                    <ChannelCard
+                                                        channel=channel
+                                                        legacy_name=legacy_name
+                                                        section=section
+                                                        available_modules=bootstrap.available_modules.clone()
+                                                        oauth_apps=bootstrap.oauth_apps.clone()
+                                                        token=token.get()
+                                                        tenant=tenant.get()
+                                                        set_feedback=set_feedback
+                                                        set_error=set_error
+                                                        set_refresh_nonce=set_refresh_nonce
+                                                    />
+                                                }
                                             }).collect_view()}
                                         </div>
                                     }.into_any()
@@ -378,6 +383,51 @@ pub fn ChannelAdmin() -> impl IntoView {
             </Suspense>
         </div>
     }
+}
+
+#[component]
+fn LegacyNameReview(
+    name: Option<String>,
+    set_draft: WriteSignal<String>,
+    #[prop(into)] disabled: Signal<bool>,
+) -> impl IntoView {
+    let Some(name) = name else {
+        return ().into_any();
+    };
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let title = t(
+        locale.as_deref(),
+        "channel.legacyName.title",
+        "Previous name (language unknown)",
+    );
+    let hint = t(
+        locale.as_deref(),
+        "channel.legacyName.hint",
+        "Choose the admin language before saving. Copying only fills the field.",
+    );
+    let copy_label = t(locale.as_deref(), "channel.legacyName.copy", "Use as draft");
+    let draft = name.clone();
+
+    view! {
+        <div class="basis-full rounded-lg border border-border bg-muted/40 p-3 text-sm">
+            <dl class="space-y-1">
+                <dt class="font-medium">{title}</dt>
+                <dd class="break-words whitespace-pre-wrap">{name}</dd>
+            </dl>
+            <p class="mt-1 text-muted-foreground">{hint}</p>
+            <Button
+                r#type="button"
+                variant=rustok_ui_leptos::ButtonVariant::Outline
+                size=rustok_ui_leptos::Size::Sm
+                class="mt-2"
+                disabled=disabled
+                on_click=Box::new(move || set_draft.set(draft.clone()))
+            >
+                {copy_label}
+            </Button>
+        </div>
+    }
+    .into_any()
 }
 
 #[component]
