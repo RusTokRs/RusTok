@@ -21,7 +21,7 @@ use rustok_core::RetentionPolicy;
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use rustok_storage::{
     LocalStorageConfig, StorageRuntime,
-    object_store::{ObjectStoreExt, path::Path},
+    object_store::{ObjectStoreExt, PutMode, path::Path},
 };
 use rustok_tenant::{
     TenantLocalePolicyEntry, TenantLocalePolicyPort,
@@ -1168,6 +1168,22 @@ async fn export_artifact_replay_keeps_the_registered_snapshot_when_the_job_grows
         .await
         .unwrap_err();
     assert!(matches!(read, TranslationError::InterchangeArtifactNotReady));
+    let recovered = exchange
+        .create_export_artifact(unfinished_context.clone(), unfinished_input.clone())
+        .await
+        .unwrap();
+    assert_eq!(recovered.id, unfinished.id);
+    assert_eq!(recovered.status, TranslationInterchangeArtifactStatus::Ready);
+    // Re-enter the crash boundary before changing the source job.
+    exchange_job::Entity::update_many()
+        .col_expr(
+            exchange_job::Column::Status,
+            Expr::value(TranslationInterchangeArtifactStatus::Writing.as_str()),
+        )
+        .filter(exchange_job::Column::Id.eq(unfinished.id))
+        .exec(&database)
+        .await
+        .unwrap();
 
     workflow
         .add_item(
@@ -1565,13 +1581,30 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
         expired,
         TranslationError::InterchangeArtifactExpired
     ));
+    let expired_path = Path::from(export_model.object_key.as_str());
+    assert_eq!(storage.objects.head(&expired_path).await.unwrap().size, 0);
+    // Model a create-only upload that reaches storage after the original
+    // request timed out and the expiry worker has already cleared the bytes.
+    let mut delayed_options = storage.put_options("application/json");
+    delayed_options.mode = PutMode::Create;
     assert!(matches!(
         storage
             .objects
-            .head(&Path::from(export_model.object_key.as_str()))
+            .put_opts(
+                &expired_path,
+                bytes::Bytes::from_static(b"delayed artifact content").into(),
+                delayed_options,
+            )
             .await,
-        Err(rustok_storage::object_store::Error::NotFound { .. })
+        Err(rustok_storage::object_store::Error::AlreadyExists { .. })
     ));
+    assert_eq!(storage.objects.head(&expired_path).await.unwrap().size, 0);
+    let expired_row = exchange_job::Entity::find_by_id(exported.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(expired_row.storage_deleted_at.is_some());
     let visible = exchange
         .list_artifacts(
             read_context(tenant_id),

@@ -129,6 +129,15 @@ deterministic QA, assignment, actor, deadline, idempotency, and later
 review/approval/application rules remain unchanged. Interchange never applies
 owner data directly.
 
+Private interchange artifacts use create-only object writes. Expiry first
+revokes service access, then atomically replaces the stored payload with a
+content-free marker at the same key. Deleting the marker would allow a
+delayed write to recreate the expired content. The module owns this lifecycle
+and its cutover; the object store must enforce both create-only writes and
+atomic replacement. Historical keys retain their original deletion behavior.
+See the [Translation runtime contract](../crates/modules/rustok-translation/docs/README.md#interchange-storage-cutover-and-retention)
+for deployment and version-retention requirements.
+
 ### Private workflow collaboration
 
 Translation owns private, append-only workflow notes attached to a job and,

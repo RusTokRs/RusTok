@@ -107,8 +107,8 @@ The implemented persistence foundation owns:
   non-excluded fields. Import is atomic per item, rejects stale source digests
   and ineligible fields, and creates an `import` proposal only through
   canonical owner validation and deterministic QA;
-- tenant-scoped object-storage interchange artifacts. Only bounded document
-  bytes live at private object keys in a canonical camel-case wire document;
+- tenant-scoped object-storage interchange artifacts. Bounded documents
+  live at private object keys in a canonical camel-case wire format;
   lifecycle metadata records checksum, byte length, actor/idempotency binding,
   a short exclusive import-processing lease,
   expiry/deletion, and aggregate import outcomes. Reads require a published
@@ -116,17 +116,16 @@ The implemented persistence foundation owns:
   published artifact even if the job changes; an unfinished export can
   publish only bytes matching the original length and checksum. Import
   documents must match the job's source and target locales and contain unique
-  item IDs and field keys per item. A module-owned runtime worker deletes
-  expired artifacts independently of later tenant requests, missing storage
-  fails closed, and concurrent import retries fail retryably instead of
+  item IDs and field keys per item. A module-owned runtime worker clears
+  expired artifact content independently of later tenant requests. Missing
+  storage fails closed, and concurrent import retries fail retryably instead of
   running twice. A temporary owner failure does not complete the report:
   retry with the same processing key to resume without duplicating proposals
   already committed for earlier items. The writer reserves the artifact row
   before the bounded object PUT; expiry must commit its terminal row
-  transition before deleting bytes. The writer rechecks expiry after
-  acquiring the row and after the PUT. This fences live database
-  participants, not an object-store operation still completing remotely
-  after client loss or timeout;
+  transition before clearing bytes. The writer rechecks expiry after
+  acquiring the row and after the PUT. New keys additionally use the
+  storage-side fence described below;
 - revision-guarded memory retention, legal hold, tombstone, and purge with
   actor-bound durable idempotency receipts. Tombstoned entries are excluded
   from lookup, while purge preserves content-free operation evidence. Owner
@@ -226,6 +225,27 @@ make terminal replay provider-free.
 Inventory rows never copy source or translated field values. Source text is
 stored only in workflow item snapshots with an explicit job/tenant boundary;
 owner tables remain canonical.
+
+### Interchange storage cutover and retention
+
+New artifacts use the private `translation-exchange/objects/` namespace.
+The backend must implement atomic create-only PUT and atomic replacement.
+Expiry replaces the content with a zero-byte marker at the same key; it does
+not delete that key. `storage_deleted_at` records acknowledged content cleanup,
+not the physical absence of a marker. Retrying an interrupted create verifies
+the existing document against the registered length and checksum before
+publishing it.
+
+Drain all older application instances and expiry workers before enabling
+instances that issue new keys. Older workers do not recognize markers as
+fences. Existing `translation/objects/` artifacts keep physical-delete
+cleanup; the new fence does not retroactively protect their outstanding PUTs.
+Verify create-only behavior against the actual S3-compatible endpoint before
+production. Do not apply a current-object expiry policy to the new namespace
+or remove markers while a write may still arrive. Where the bucket keeps
+object versions, configure noncurrent-version expiration in accordance with
+the artifact retention and recovery policy; replacing the current object does
+not purge older versions.
 
 ## Observability
 

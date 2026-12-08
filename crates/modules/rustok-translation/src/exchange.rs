@@ -6,7 +6,7 @@ use rustok_api::{Action, PortCallPolicy, PortContext, Resource, manifest_hash::h
 use rustok_core::{PermissionScope, SecurityContext, generate_id};
 use rustok_storage::{
     ObjectKey, ObjectScope, ObjectZone, StorageRuntime,
-    object_store::{self, ObjectStore, ObjectStoreExt, path::Path},
+    object_store::{self, ObjectStore, ObjectStoreExt, PutMode, path::Path},
 };
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -34,6 +34,9 @@ pub const DEFAULT_INTERCHANGE_ARTIFACT_EXPIRY_SECONDS: u32 = 24 * 60 * 60;
 const EXPIRED_ARTIFACTS_PER_OPERATION: u64 = 50;
 const PROCESSING_LEASE_SECONDS: i64 = 120;
 const ARTIFACT_PUT_TIMEOUT: Duration = Duration::from_secs(15);
+// Distinguish the new create-only protocol from historical overwrite keys
+// without changing the existing row schema.
+const FENCED_ARTIFACT_NAMESPACE: &str = "translation-exchange";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -463,7 +466,7 @@ impl TranslationExchangeService {
         let expires_at =
             (now + ChronoDuration::seconds(i64::from(input.expires_in_seconds))).fixed_offset();
         let key = ObjectKey::chronological(
-            "translation",
+            FENCED_ARTIFACT_NAMESPACE,
             ObjectZone::Objects,
             ObjectScope::Tenant(tenant_id),
             now,
@@ -569,21 +572,13 @@ impl TranslationExchangeService {
         {
             return Err(TranslationError::WorkflowRevisionConflict);
         }
-        let path = Path::from(current.object_key.as_str());
-        // Bound storage I/O while the row is fenced. On failure the committed
-        // write intent still lets the expiry worker remove any object found.
-        let result = tokio::time::timeout(
+        let error = match tokio::time::timeout(
             ARTIFACT_PUT_TIMEOUT,
-            self.storage.objects.put_opts(
-                &path,
-                Bytes::from(bytes).into(),
-                self.storage.put_options("application/json"),
-            ),
+            self.write_artifact_document(&current, bytes),
         )
-        .await;
-        let error = match result {
-            Ok(Ok(_)) => None,
-            Ok(Err(error)) => Some(storage_error(error)),
+        .await
+        {
+            Ok(result) => result.err(),
             Err(_) => Some(storage_unavailable()),
         };
         let now = Utc::now().fixed_offset();
@@ -619,6 +614,34 @@ impl TranslationExchangeService {
         published.status = new_status.as_str().to_string();
         published.updated_at = now;
         artifact_record(published)
+    }
+
+    async fn write_artifact_document(
+        &self,
+        artifact: &exchange_job::Model,
+        bytes: Vec<u8>,
+    ) -> TranslationResult<()> {
+        let path = Path::from(artifact.object_key.as_str());
+        let fenced = is_fenced_artifact_key(&artifact.object_key);
+        let mut options = self.storage.put_options("application/json");
+        if fenced {
+            options.mode = PutMode::Create;
+        }
+        match self
+            .storage
+            .objects
+            .put_opts(&path, Bytes::from(bytes).into(), options)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(object_store::Error::AlreadyExists { .. }) if fenced => {
+                // A previous attempt may have stored the original bytes but
+                // lost its response. Verify them before publishing the row.
+                self.load_document(artifact).await?;
+                Ok(())
+            }
+            Err(error) => Err(storage_error(error)),
+        }
     }
 
     async fn claim_import_processing(
@@ -1011,12 +1034,30 @@ pub(crate) async fn expire_interchange_artifact(
     if transition.rows_affected == 0 {
         return Ok(());
     }
-    match storage
-        .objects
-        .delete(&Path::from(model.object_key.as_str()))
-        .await
-    {
-        Ok(()) | Err(object_store::Error::NotFound { .. }) => {
+    let path = Path::from(model.object_key.as_str());
+    let cleared = tokio::time::timeout(ARTIFACT_PUT_TIMEOUT, async {
+        if is_fenced_artifact_key(&model.object_key) {
+            // Replace content, but keep the name occupied. A backend still
+            // completing an earlier create-only write cannot restore bytes.
+            storage
+                .objects
+                .put_opts(
+                    &path,
+                    Bytes::new().into(),
+                    storage.put_options("application/octet-stream"),
+                )
+                .await
+                .is_ok()
+        } else {
+            matches!(
+                storage.objects.delete(&path).await,
+                Ok(()) | Err(object_store::Error::NotFound { .. })
+            )
+        }
+    })
+    .await;
+    match cleared {
+        Ok(true) => {
             exchange_job::Entity::update_many()
                 .col_expr(
                     exchange_job::Column::StorageDeletedAt,
@@ -1029,9 +1070,13 @@ pub(crate) async fn expire_interchange_artifact(
                 .await?;
             observability::record_interchange_expiry_cleanup(true);
         }
-        Err(_) => observability::record_interchange_expiry_cleanup(false),
+        Ok(false) | Err(_) => observability::record_interchange_expiry_cleanup(false),
     }
     Ok(())
+}
+
+fn is_fenced_artifact_key(key: &str) -> bool {
+    key.split('/').next() == Some(FENCED_ARTIFACT_NAMESPACE)
 }
 
 async fn due_interchange_artifacts(
