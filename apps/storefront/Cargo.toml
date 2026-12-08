@@ -54,7 +54,7 @@ ssr = [
   "dep:rustok-content",
   "dep:rustok-core",
   "dep:rustok-modules",
-  "dep:rustok-outbox",
+  "dep:rustok-events-module",
   "dep:rustok-seo",
   "dep:rustok-seo-storefront",
   "rustok-seo-storefront/ssr",
@@ -130,7 +130,7 @@ futures = "0.3"
 rustok-core = { workspace = true, optional = true }
 rustok-api.workspace = true
 tracing = { workspace = true, optional = true }
-rustok-outbox = { workspace = true, optional = true }
+rustok-events-module = { workspace = true, features = ["outbox-publisher", "iggy-publisher"], optional = true }
 rustok-content = { workspace = true, optional = true }
 rustok-seo = { workspace = true, optional = true }
 rustok-seo-storefront = { path = "../../crates/modules/rustok-seo/storefront", default-features = false, optional = true }

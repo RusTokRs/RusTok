@@ -222,6 +222,12 @@ for all Set-Cookie fields in production or with trusted HTTPS proxy evidence,
 including a rotated or cleared refresh cookie. It never removes an explicit
 Secure attribute. Standalone SSR does not inherit this host enforcement.
 
+Standalone SSR resolves its transactional writer through Events against the
+same database used by the deployment. It does not construct an Outbox writer
+or start delivery workers; an initialized Iggy journal awaiting admission
+prevents startup rather than diverting writes to Outbox. The embedded
+storefront uses the writer already supplied by the server.
+
 The standalone binary still lacks the complete owner runtime/tenant resolver
 and effective module-policy composition supplied by the server host. Missing
 trusted scope cannot perform the exchange. Standalone startup, island

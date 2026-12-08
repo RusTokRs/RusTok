@@ -18,7 +18,7 @@ pub(crate) async fn resolve_seo_page_context(
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
-        use rustok_core::ModuleRuntimeExtensions;
+        use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus};
         use rustok_tenant::TenantService;
 
         let configured = configured_tenant_slug().ok_or_else(|| {
@@ -40,7 +40,7 @@ pub(crate) async fn resolve_seo_page_context(
             .map_err(ServerFnError::new)?;
 
         let event_bus = runtime
-            .shared_get::<rustok_outbox::TransactionalEventBus>()
+            .shared_get::<TransactionalEventBus>()
             .ok_or_else(|| {
                 ServerFnError::new(
                     "SEO transactional event bus is not initialized; host bootstrap must provide TransactionalEventBus",

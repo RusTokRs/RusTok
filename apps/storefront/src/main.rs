@@ -9,16 +9,13 @@
  */
 
 #[cfg(all(feature = "ssr", not(feature = "csr")))]
-use std::sync::Arc;
-
-#[cfg(all(feature = "ssr", not(feature = "csr")))]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = std::env::var("DATABASE_URL")?;
     let database = sea_orm::Database::connect(database_url).await?;
-    let event_bus = rustok_outbox::TransactionalEventBus::new(Arc::new(
-        rustok_outbox::OutboxTransport::new(database.clone()),
-    ));
+    // Standalone SSR shares the existing Events database. Do not select or
+    // start a transport here; fail startup if its writer is not admitted.
+    let (_, event_bus) = rustok_events_module::database_publisher(&database).await?;
     let runtime = rustok_api::HostRuntimeContext::new(database).with_shared_value(event_bus);
     let app = rustok_storefront::router(runtime);
 
