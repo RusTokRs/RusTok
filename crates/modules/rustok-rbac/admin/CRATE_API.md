@@ -29,4 +29,5 @@
 ### Errors / Failure Codes
 - Native/GraphQL transport errors are preserved through `UiTransportError`; owner errors are surfaced through the role editor's error signal.
 - Both transports forward the editor's original grant snapshot with a changed grant set. A conflict keeps the editor open for manual reconciliation.
+- Deletion sends the confirmed role UUID and slug through either transport and requires a matching owner receipt.
 - Mutations are at-most-once and never retry through the other adapter after an uncertain result.

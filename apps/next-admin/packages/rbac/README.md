@@ -9,7 +9,7 @@ This package provides the administration interface for tenant roles, permissions
 - **Roles Management**: View system and custom roles, grant counts, descriptions, and active/dormant status.
 - **Permission Matrix**: Inspect exact stored grants (including protected SuperAdmin), preserve existing dormant grants when selecting all available keys, and omit unchanged grant replacements from metadata-only updates. Explicit removal remains possible. Grant changes carry the version opened by the operator; a conflict leaves the draft visible instead of retrying against newer grants.
 - **User Role Assignments**: Assign only roles present in the tenant catalog. The generic dialog starts without a role, and row actions bind the selected user and dashboard session. An empty or failed catalog does not produce fallback roles. The client confirms success only when the owner acknowledges the exact user and role.
-- **System Safeguards**: Protects system built-in roles (`super_admin`, `admin`, `manager`, `customer`) against unauthorized creation and prevents deletion of the core `super_admin` identity.
+- **System Safeguards**: Protects system built-in roles (`super_admin`, `admin`, `manager`, `customer`) against unauthorized creation and prevents deletion of the core `super_admin` identity. Deletion is bound to the confirmed role UUID and slug, not the current occupant of a reused slug.
 
 ## Architecture
 

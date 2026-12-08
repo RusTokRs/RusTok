@@ -155,8 +155,8 @@ export function RbacView({
     );
   };
 
-  const handleRoleDeleted = (deletedSlug: string) => {
-    setRoles((prev) => prev.filter((r) => r.slug !== deletedSlug));
+  const handleRoleDeleted = (deletedId: string) => {
+    setRoles((prev) => prev.filter((r) => r.id !== deletedId));
   };
 
   const handleOpenEdit = (role: RoleInfo) => {

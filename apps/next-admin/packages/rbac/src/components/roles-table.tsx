@@ -334,7 +334,7 @@ export function RolesTable({
                             variant='ghost'
                             size='sm'
                             onClick={() => onDeleteRole(role)}
-                            disabled={isSuperAdmin}
+                            disabled={isSuperAdmin || !role.id}
                             title={
                               isSuperAdmin
                                 ? t('system-protected-tooltip')

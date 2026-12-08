@@ -40,3 +40,11 @@ pub struct RbacGrantReplacement {
     pub permissions: Vec<String>,
     pub expected_snapshot: String,
 }
+
+/// Identity bound when the operator confirms deletion.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacRoleDeletionTarget {
+    pub slug: String,
+    pub role_id: String,
+}

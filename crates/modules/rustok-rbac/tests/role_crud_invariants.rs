@@ -426,15 +426,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     .expect("insert system role");
 
     // Try to delete the super administrator role -> MUST FAIL
-    let del_system_mutation = r#"
-        mutation {
-            deleteRole(slug: "super_admin") {
-                success
-                slug
-            }
-        }
-    "#;
-    let res = schema.execute(del_system_mutation).await;
+    let del_system_mutation_role = listed_role(&schema, "super_admin").await;
+    let del_system_mutation_id = del_system_mutation_role["id"].as_str().unwrap();
+    let res = schema.execute(role_deletion_request("super_admin", del_system_mutation_id)).await;
     assert!(!res.errors.is_empty(), "Deleting super_admin must fail");
     assert!(
         res.errors[0]
@@ -460,15 +454,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     ))
     .await
     .expect("insert default manager role");
-    let del_default_mutation = r#"
-        mutation {
-            deleteRole(slug: "manager") {
-                success
-                slug
-            }
-        }
-    "#;
-    let res = schema.execute(del_default_mutation).await;
+    let del_default_mutation_role = listed_role(&schema, "manager").await;
+    let del_default_mutation_id = del_default_mutation_role["id"].as_str().unwrap();
+    let res = schema.execute(role_deletion_request("manager", del_default_mutation_id)).await;
     assert!(
         res.errors.is_empty(),
         "Deleting an unassigned default role must succeed: {:?}",
@@ -586,15 +574,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     .await
     .expect("assign role");
 
-    let del_assigned_mutation = r#"
-        mutation {
-            deleteRole(slug: "content_editor") {
-                success
-                slug
-            }
-        }
-    "#;
-    let res = schema.execute(del_assigned_mutation).await;
+    let del_assigned_mutation_role = listed_role(&schema, "content_editor").await;
+    let del_assigned_mutation_id = del_assigned_mutation_role["id"].as_str().unwrap();
+    let res = schema.execute(role_deletion_request("content_editor", del_assigned_mutation_id)).await;
     assert!(!res.errors.is_empty(), "Deleting assigned role must fail");
     assert!(
         res.errors[0]
@@ -613,7 +595,7 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     .await
     .expect("unassign role");
 
-    let res = schema.execute(del_assigned_mutation).await;
+    let res = schema.execute(role_deletion_request("content_editor", del_assigned_mutation_id)).await;
     assert!(
         res.errors.is_empty(),
         "Deleting unassigned custom role must succeed: {:?}",
@@ -622,6 +604,7 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     let data = res.data.into_json().expect("json data");
     assert_eq!(data["deleteRole"]["success"], true);
     assert_eq!(data["deleteRole"]["slug"], "content_editor");
+    assert_eq!(data["deleteRole"]["roleId"], del_assigned_mutation_id);
 }
 
 #[tokio::test]
@@ -665,12 +648,11 @@ async fn test_role_mutation_conflict_and_not_found_semantics() {
 
     // Deleting twice: the second delete reports not-found instead of a
     // phantom success.
-    let delete_mutation = r#"
-        mutation { deleteRole(slug: "editor") { success slug } }
-    "#;
-    let res = schema.execute(delete_mutation).await;
+    let delete_mutation_role = listed_role(&schema, "editor").await;
+    let delete_mutation_id = delete_mutation_role["id"].as_str().unwrap();
+    let res = schema.execute(role_deletion_request("editor", delete_mutation_id)).await;
     assert!(res.errors.is_empty(), "Errors: {:?}", res.errors);
-    let res = schema.execute(delete_mutation).await;
+    let res = schema.execute(role_deletion_request("editor", delete_mutation_id)).await;
     assert!(!res.errors.is_empty(), "Second delete must fail");
     assert!(
         res.errors[0].message.contains("not found"),
@@ -948,24 +930,42 @@ async fn create_editor(schema: &Schema<RbacQuery, RbacMutation, EmptySubscriptio
     assert!(response.errors.is_empty(), "{:?}", response.errors);
 }
 
-/// Read the same owner snapshot available to a real client before writing.
+/// Read the role identity and snapshot through the same owner projection as clients.
+async fn listed_role(
+    schema: &Schema<RbacQuery, RbacMutation, EmptySubscription>,
+    slug: &str,
+) -> serde_json::Value {
+    let result = schema.execute("{ roles { slug id grantSnapshot } }").await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let response = result.data.into_json().expect("role directory data");
+    response["roles"]
+        .as_array()
+        .expect("role directory")
+        .iter()
+        .find(|role| role["slug"] == slug)
+        .expect("listed role")
+        .clone()
+}
+
 async fn role_grant_update_request(
     schema: &Schema<RbacQuery, RbacMutation, EmptySubscription>,
     slug: &str,
     document: &str,
 ) -> async_graphql::Request {
-    let result = schema.execute("{ roles { slug grantSnapshot } }").await;
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    let response = result.data.into_json().expect("role directory data");
-    let snapshot = response["roles"]
-        .as_array()
-        .expect("role directory")
-        .iter()
-        .find(|role| role["slug"] == slug)
-        .and_then(|role| role["grantSnapshot"].as_str())
-        .expect("current grant snapshot");
+    let role = listed_role(schema, slug).await;
+    let snapshot = role["grantSnapshot"].as_str().expect("grant snapshot");
     async_graphql::Request::new(document).variables(async_graphql::Variables::from_json(
         serde_json::json!({ "snapshot": snapshot }),
+    ))
+}
+
+fn role_deletion_request(slug: &str, role_id: &str) -> async_graphql::Request {
+    async_graphql::Request::new(r#"
+        mutation DeleteRole($slug: String!, $roleId: UUID!) {
+            deleteRole(slug: $slug, roleId: $roleId) { success slug roleId }
+        }
+    "#).variables(async_graphql::Variables::from_json(
+        serde_json::json!({ "slug": slug, "roleId": role_id }),
     ))
 }
 
@@ -1956,11 +1956,10 @@ async fn role_mutations_require_live_ceiling_and_rollback_on_credential_expiry()
     let expired_update = schema.execute(role_grant_update_request(&schema, "editor", "mutation($snapshot: String!) { updateRole(input: {slug: \"editor\", name: \"Changed\", expectedGrantSnapshot: $snapshot, permissions: []}) { success } }").await.data(test_authority(permissions.clone(), None, true))).await;
     assert!(!expired_update.errors.is_empty());
     assert_eq!(editor_state(&db).await, before);
+    let role = listed_role(&schema, "editor").await;
     let expired_delete = schema
-        .execute(
-            async_graphql::Request::new("mutation { deleteRole(slug: \"editor\") { success } }")
-                .data(test_authority(permissions, None, true)),
-        )
+        .execute(role_deletion_request("editor", role["id"].as_str().unwrap())
+            .data(test_authority(permissions, None, true)))
         .await;
     assert!(!expired_delete.errors.is_empty());
     assert_eq!(editor_state(&db).await, before);
@@ -1984,27 +1983,18 @@ async fn role_mutations_deny_disjoint_admitted_and_live_management_grants() {
         None,
         false,
     );
-    for (mutation, grant_replacement) in [
-        (
-            r#"mutation { createRole(input: {name: "New role", slug: "new_role", permissions: ["posts:read"]}) { success } }"#,
-            false,
-        ),
-        (
+    let role = listed_role(&schema, "editor").await;
+    let requests = [
+        async_graphql::Request::new(r#"mutation { createRole(input: {name: "New role", slug: "new_role", permissions: ["posts:read"]}) { success } }"#),
+        role_grant_update_request(
+            &schema, "editor",
             r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Changed", expectedGrantSnapshot: $snapshot, permissions: ["posts:read"]}) { success } }"#,
-            true,
-        ),
-        (
-            r#"mutation { deleteRole(slug: "editor") { success } }"#,
-            false,
-        ),
-    ] {
-        let request = if grant_replacement {
-            role_grant_update_request(&schema, "editor", mutation).await
-        } else {
-            async_graphql::Request::new(mutation)
-        };
+        ).await,
+        role_deletion_request("editor", role["id"].as_str().unwrap()),
+    ];
+    for request in requests {
         let response = schema.execute(request.data(authority.clone())).await;
-        assert!(!response.errors.is_empty(), "{mutation} must fail closed");
+        assert!(!response.errors.is_empty(), "mutation must fail closed");
         assert_eq!(editor_state(&db).await, before);
     }
     // A matching management grant remains sufficient, so the failed
@@ -2017,16 +2007,7 @@ async fn role_mutations_deny_disjoint_admitted_and_live_management_grants() {
 
 #[tokio::test]
 async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
-    for (mutation, grant_replacement) in [
-        (
-            r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Changed", expectedGrantSnapshot: $snapshot, permissions: []}) { success } }"#,
-            true,
-        ),
-        (
-            r#"mutation { deleteRole(slug: "editor") { success } }"#,
-            false,
-        ),
-    ] {
+    for grant_replacement in [true, false] {
         let db = setup_test_db().await;
         let tenant_id = Uuid::new_v4();
         let actor_id = Uuid::new_v4();
@@ -2041,9 +2022,13 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
             rename_before_lock: Some(db.clone()),
         }));
         let request = if grant_replacement {
-            role_grant_update_request(&schema, "editor", mutation).await
+            role_grant_update_request(
+                &schema, "editor",
+                r#"mutation($snapshot: String!) { updateRole(input: {slug: "editor", name: "Changed", expectedGrantSnapshot: $snapshot, permissions: []}) { success } }"#,
+            ).await
         } else {
-            async_graphql::Request::new(mutation)
+            let role = listed_role(&schema, "editor").await;
+            role_deletion_request("editor", role["id"].as_str().unwrap())
         };
         let response = schema.execute(request.data(authority)).await;
         assert!(
@@ -2051,7 +2036,7 @@ async fn stale_role_slug_cannot_mutate_or_delete_renamed_role() {
                 .errors
                 .iter()
                 .any(|error| error.message.contains("Role 'editor' not found")),
-            "{mutation}: {:?}",
+            "grant_replacement={grant_replacement}: {:?}",
             response.errors
         );
         let row = db
@@ -2503,4 +2488,37 @@ async fn role_grant_replacement_requires_a_paired_snapshot() {
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(editor_state(&db).await, ("Renamed".to_string(), before.1));
+}
+
+#[tokio::test]
+async fn stale_delete_confirmation_cannot_touch_a_replacement_role() {
+    let db = setup_test_db().await;
+    let schema = test_schema(
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+    let original = listed_role(&schema, "editor").await;
+    let original_id = original["id"].as_str().unwrap();
+    let deleted = schema.execute(role_deletion_request("editor", original_id)).await;
+    assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
+    assert_eq!(deleted.data.into_json().unwrap()["deleteRole"]["roleId"], original_id);
+    create_editor(&schema).await;
+    let replacement = listed_role(&schema, "editor").await;
+    assert_ne!(replacement["id"], original["id"]);
+    let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+
+    let stale = schema.execute(role_deletion_request("editor", original_id)).await;
+    assert_eq!(stale.errors.len(), 1);
+    assert!(stale.errors[0].message.contains("role identity changed"));
+    let missing = schema.execute(r#"mutation { deleteRole(slug: "editor") { success } }"#).await;
+    assert_eq!(missing.errors.len(), 1);
+    let nil = schema.execute(role_deletion_request("editor", &Uuid::nil().to_string())).await;
+    assert_eq!(nil.errors.len(), 1);
+    assert!(nil.errors[0].message.contains("non-nil role ID"));
+    assert_eq!(listed_role(&schema, "editor").await, replacement);
+    assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:read".to_string()]));
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
 }

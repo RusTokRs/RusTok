@@ -57,6 +57,16 @@ including an empty list. A missing, null, malformed or orphaned snapshot
 does not authorize a write. Live owner authority and transaction rules
 continue to apply.
 
+## Role deletion identity
+
+`deleteRole` requires the confirmed role's `roleId` and `slug`. The owner
+rejects a stale UUID before taking mutation authority, then locks and
+rechecks that same tenant/UUID/slug on each transaction attempt. It never
+substitutes a newer role at the same slug. Existing protection for the
+super administrator and assigned roles applies. The owner returns the
+deleted identity only after commit; the admin clients only remove that
+identity from their lists after matching the receipt.
+
 ## RBAC navigation admission
 
 GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,

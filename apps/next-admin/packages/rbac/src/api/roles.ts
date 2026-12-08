@@ -54,6 +54,7 @@ export interface RoleMutationPayload {
 
 export interface DeleteRolePayload {
   success: boolean;
+  roleId: string;
   slug: string;
 }
 
@@ -136,9 +137,10 @@ mutation UpdateRole($input: UpdateRoleInput!) {
 `;
 
 export const DELETE_ROLE_MUTATION = `
-mutation DeleteRole($slug: String!) {
-  deleteRole(slug: $slug) {
+mutation DeleteRole($slug: String!, $roleId: UUID!) {
+  deleteRole(slug: $slug, roleId: $roleId) {
     success
+    roleId
     slug
   }
 }
@@ -290,8 +292,12 @@ export async function updateRole(
   return data.updateRole;
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
 export async function deleteRole(
   slug: string,
+  roleId: string,
   opts: GqlOpts = {}
 ): Promise<DeleteRolePayload> {
   const cleanSlug = slug?.trim().toLowerCase();
@@ -301,14 +307,27 @@ export async function deleteRole(
   if (cleanSlug === 'super_admin') {
     throw new Error("Cannot delete protected system role 'super_admin'");
   }
-  const data = await graphqlRequest<{ slug: string }, DeleteRoleResponse>(
+  const cleanId = roleId?.trim().toLowerCase();
+  if (!cleanId || !UUID_PATTERN.test(cleanId) || cleanId === NIL_UUID) {
+    throw new Error('Role ID must be a non-nil UUID');
+  }
+  const data = await graphqlRequest<{ slug: string; roleId: string }, DeleteRoleResponse>(
     DELETE_ROLE_MUTATION,
-    { slug: cleanSlug },
+    { slug: cleanSlug, roleId: cleanId },
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  return data.deleteRole;
+  const receipt = data.deleteRole;
+  if (
+    receipt?.success !== true ||
+    receipt.slug !== cleanSlug ||
+    typeof receipt.roleId !== 'string' ||
+    receipt.roleId.toLowerCase() !== cleanId
+  ) {
+    throw new Error('Role deletion was not confirmed for the requested identity');
+  }
+  return receipt;
 }
 
 export async function assignUserRole(
@@ -319,11 +338,9 @@ export async function assignUserRole(
   if (!cleanUserId) {
     throw new Error('User ID is required');
   }
-  const uuidRegex =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (
-    !uuidRegex.test(cleanUserId) ||
-    cleanUserId === '00000000-0000-0000-0000-000000000000'
+    !UUID_PATTERN.test(cleanUserId) ||
+    cleanUserId === NIL_UUID
   ) {
     throw new Error('User ID must be a valid UUID');
   }

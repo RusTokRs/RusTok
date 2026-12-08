@@ -1136,8 +1136,13 @@ impl RbacMutation {
     /// Only the super administrator role can never be deleted; every other
     /// role — including the seeded defaults `admin`/`manager`/`customer` —
     /// can be deleted while it is not assigned to any user.
-    /// Requires `settings:manage` or `users:manage`.
-    async fn delete_role(&self, ctx: &Context<'_>, slug: String) -> Result<DeleteRolePayload> {
+    /// Requires `settings:manage` or `users:manage` and the confirmed role UUID.
+    async fn delete_role(
+        &self,
+        ctx: &Context<'_>,
+        slug: String,
+        role_id: Uuid,
+    ) -> Result<DeleteRolePayload> {
         let auth = ctx
             .data::<AuthContext>()
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
@@ -1157,6 +1162,11 @@ impl RbacMutation {
         }
 
         let slug = slug.trim().to_lowercase();
+        if role_id.is_nil() {
+            return Err(<FieldError as GraphQLError>::bad_user_input(
+                "A non-nil role ID is required for deletion",
+            ));
+        }
         let db = ctx.data::<DatabaseConnection>()?;
         let backend = db.get_database_backend();
 
@@ -1173,7 +1183,7 @@ impl RbacMutation {
                 <FieldError as GraphQLError>::not_found(&format!("Role '{slug}' not found"))
             })?;
 
-        let role_id: Uuid = existing
+        let persisted_id: Uuid = existing
             .try_get("", "id")
             .map_err(|e| internal_db_error("rbac role mutation", e))?;
 
@@ -1185,6 +1195,12 @@ impl RbacMutation {
         if slug == "super_admin" {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "Cannot delete the super administrator role",
+            ));
+        }
+
+        if persisted_id != role_id {
+            return Err(<FieldError as GraphQLError>::conflict(
+                "The role identity changed. Reload the role list before deleting.",
             ));
         }
 
@@ -1279,12 +1295,12 @@ impl RbacMutation {
                 ))
                 .await?;
 
-                let del_role_sql = "DELETE FROM roles WHERE id = ?";
+                let del_role_sql = "DELETE FROM roles WHERE tenant_id = ? AND id = ? AND slug = ?";
                 let delete_result = tx
                     .execute_raw(prepare_statement(
                         backend,
                         del_role_sql,
-                        vec![role_id.into()],
+                        vec![tenant.id.into(), role_id.into(), slug.clone().into()],
                     ))
                     .await?;
                 if delete_result.rows_affected() != 1 {
@@ -1312,6 +1328,7 @@ impl RbacMutation {
 
             return Ok(DeleteRolePayload {
                 success: true,
+                role_id,
                 slug,
             });
         }

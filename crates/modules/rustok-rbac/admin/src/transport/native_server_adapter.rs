@@ -2,7 +2,9 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
-use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo};
+use crate::model::{
+    RbacAdminBootstrap, RbacGrantReplacement, RbacRoleDeletionTarget, RbacRoleInfo,
+};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -422,28 +424,19 @@ pub async fn update_role_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/delete-role")]
-pub async fn delete_role_native(slug: String) -> Result<(), ServerFnError> {
+pub async fn delete_role_native(target: RbacRoleDeletionTarget) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use super::documents::DELETE_ROLE_MUTATION;
+        use super::documents::{DELETE_ROLE_MUTATION, DeleteRoleData};
 
-        let data =
-            execute_owner_mutation(DELETE_ROLE_MUTATION, serde_json::json!({ "slug": slug }))
-                .await?;
-        let success = data
-            .get("deleteRole")
-            .and_then(|payload| payload.get("success"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        if success {
-            Ok(())
-        } else {
-            Err(ServerFnError::new("RBAC owner rejected role deletion"))
-        }
+        let variables = serde_json::to_value(&target).map_err(ServerFnError::new)?;
+        let data = execute_owner_mutation(DELETE_ROLE_MUTATION, variables).await?;
+        let receipt: DeleteRoleData = serde_json::from_value(data).map_err(ServerFnError::new)?;
+        receipt.confirm(&target).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = slug;
+        let _ = target;
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))

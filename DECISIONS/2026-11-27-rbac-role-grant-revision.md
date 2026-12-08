@@ -336,3 +336,13 @@ policy or artifact grant revisions. The GraphQL owner requires the
 precondition for every static grant replacement, including an empty list,
 and rejects it on metadata-only edits. There is no unconditional GraphQL
 replacement; native and browser transports use the same owner contract.
+
+## Role deletion identity precondition
+
+Deletion is a separate operation from grant replacement. The caller must pass
+the confirmed role UUID and slug. The owner matches both in the routed tenant
+and keeps the same target through live authority re-admission, locking, and
+retry. A replacement at the same slug cannot satisfy an earlier confirmation.
+The response returns the committed UUID and slug; admin transports require a
+matching acknowledgement. Existing role lifecycle, membership, and artifact
+cleanup rules are unchanged.

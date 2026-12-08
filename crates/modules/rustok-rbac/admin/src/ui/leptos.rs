@@ -13,7 +13,7 @@ use crate::core::{
     role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacGrantReplacement, RbacRoleInfo};
+use crate::model::{RbacGrantReplacement, RbacRoleDeletionTarget, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -199,7 +199,7 @@ fn RbacRolesGridSection(
     let (slug, set_slug) = signal(String::new());
     let (description, set_description) = signal(String::new());
     let (permissions_text, set_permissions_text) = signal(String::new());
-    let (pending_delete, set_pending_delete) = signal(None::<String>);
+    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleDeletionTarget>);
     let (saving, set_saving) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -263,8 +263,11 @@ fn RbacRolesGridSection(
         set_editor_open.set(true);
     });
 
-    let request_delete = Callback::new(move |role_slug: String| {
-        set_pending_delete.set(Some(role_slug));
+    let request_delete = Callback::new(move |target: RbacRoleDeletionTarget| {
+        if saving.get_untracked() {
+            return;
+        }
+        set_pending_delete.set(Some(target));
         set_error.set(None);
         set_editor_open.set(false);
     });
@@ -374,7 +377,7 @@ fn RbacRolesGridSection(
         if saving.get_untracked() {
             return;
         }
-        let Some(role_slug) = pending_delete.get_untracked() else {
+        let Some(target) = pending_delete.get_untracked() else {
             return;
         };
         let token = token_for_delete.clone();
@@ -385,11 +388,11 @@ fn RbacRolesGridSection(
         let on_mutated = on_mutated_after_delete;
 
         spawn_local(async move {
-            let result = transport::delete_role(token, tenant, locale, role_slug.clone()).await;
+            let result = transport::delete_role(token, tenant, locale, target.clone()).await;
             set_saving.set(false);
             match result {
                 Ok(()) => {
-                    roles.update(|items| items.retain(|role| role.slug != role_slug));
+                    roles.update(|items| items.retain(|role| role.id.as_deref() != Some(target.role_id.as_str())));
                     set_pending_delete.set(None);
                     set_error.set(None);
                     on_mutated.run(());
@@ -457,8 +460,12 @@ fn RbacRolesGridSection(
             }
             "actions" => {
                 let role_for_edit = item.clone();
-                let slug_for_delete = item.slug.clone();
-                let can_delete = slug_for_delete != "super_admin";
+                let delete_target = item.id.filter(|_| item.slug != "super_admin").map(|role_id| {
+                    RbacRoleDeletionTarget {
+                        slug: item.slug,
+                        role_id,
+                    }
+                });
                 let edit_callback = open_edit;
                 let delete_callback = request_delete;
                 view! {
@@ -470,11 +477,11 @@ fn RbacRolesGridSection(
                         >
                             {edit_label.get_value()}
                         </Button>
-                        {can_delete.then(|| view! {
+                        {delete_target.map(|target| view! {
                             <Button
                                 variant=ButtonVariant::Destructive
                                 size=Size::Sm
-                                on_click=Box::new(move || delete_callback.run(slug_for_delete.clone()))
+                                on_click=Box::new(move || delete_callback.run(target.clone()))
                             >
                                 {delete_label.get_value()}
                             </Button>
@@ -617,7 +624,8 @@ fn RbacRolesGridSection(
             <Show when=move || pending_delete.get().is_some()>
                 <div class="rounded-xl border border-destructive/30 bg-destructive/5 p-4 space-y-3" role="alertdialog" aria-live="assertive">
                     <p class="text-sm font-medium text-card-foreground">
-                        {move || pending_delete.get().map(|slug| {
+                        {move || pending_delete.get().map(|target| {
+                            let slug = target.slug;
                             if is_ru { format!("Удалить роль «{slug}»?") } else { format!("Delete role “{slug}”?") }
                         }).unwrap_or_default()}
                     </p>

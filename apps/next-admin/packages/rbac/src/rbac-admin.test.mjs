@@ -95,7 +95,7 @@ test('GraphQL queries and mutations expose required RBAC schema types and operat
   );
   assert.match(
     api.DELETE_ROLE_MUTATION,
-    /mutation DeleteRole\(\$slug: String!\)/
+    /mutation DeleteRole\(\$slug: String!, \$roleId: UUID!\)/
   );
   assert.match(
     api.ASSIGN_USER_ROLE_MUTATION,
@@ -249,30 +249,34 @@ test('roles-page fails closed without hardcoded fallback permissions and permiss
   assert.equal(assignDialogSource.includes("t('btn-cancel')"), true);
 });
 
-test('deleteRole protects super_admin identity from deletion', async () => {
+test('deleteRole binds the requested identity and protects super_admin', async () => {
+  const roleId = '123e4567-e89b-12d3-a456-426614174000';
   let capturedVars = null;
-  const api = createApiModule(async (query, vars) => {
+  const api = createApiModule(async (_query, vars) => {
     capturedVars = vars;
-    return {
-      deleteRole: { success: true, slug: vars.slug }
-    };
+    return { deleteRole: { success: true, slug: vars.slug, roleId: vars.roleId } };
   });
 
-  await assert.rejects(async () => api.deleteRole(''), /Role slug is required/);
+  await assert.rejects(() => api.deleteRole('', roleId), /Role slug is required/);
+  for (const slug of ['super_admin', '  SUPER_ADMIN  ']) {
+    await assert.rejects(() => api.deleteRole(slug, roleId), /Cannot delete protected system role/);
+  }
+  for (const invalid of ['', 'not-a-uuid', '00000000-0000-0000-0000-000000000000']) {
+    await assert.rejects(() => api.deleteRole('editor', invalid), /Role ID must be a non-nil UUID/);
+  }
+  assert.equal(capturedVars, null);
 
-  await assert.rejects(
-    async () => api.deleteRole('super_admin'),
-    /Cannot delete protected system role 'super_admin'/
-  );
-
-  await assert.rejects(
-    async () => api.deleteRole('  SUPER_ADMIN  '),
-    /Cannot delete protected system role 'super_admin'/
-  );
-
-  const res = await api.deleteRole('custom_role');
+  const res = await api.deleteRole('custom_role', roleId.toUpperCase());
   assert.equal(res.success, true);
-  assert.equal(capturedVars.slug, 'custom_role');
+  assert.deepEqual(capturedVars, { slug: 'custom_role', roleId });
+
+  for (const deleteRole of [
+    { ...res, success: false }, { ...res, slug: 'other' },
+    { ...res, roleId: '11111111-1111-4111-8111-111111111111' }
+  ]) {
+    const unconfirmed = createApiModule(async () => ({ deleteRole }));
+    await assert.rejects(() => unconfirmed.deleteRole('custom_role', roleId), /not confirmed/);
+  }
 });
 
 test('assignUserRole validates user UUID format and role slug', async () => {
@@ -445,7 +449,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     return {
       roles: [], platformPermissions: [],
       createRole: { success: true }, updateRole: { success: true },
-      deleteRole: { success: true }, assignUserRole: {
+      deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
         success: true, userId: '11111111-1111-4111-8111-111111111111', role: 'editor'
       }
     };
@@ -456,7 +460,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
   await api.listPlatformPermissions(opts);
   await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
   await api.updateRole({ slug: 'editor', name: 'Editor' }, opts);
-  await api.deleteRole('editor', opts);
+  await api.deleteRole('editor', '11111111-1111-4111-8111-111111111111', opts);
   await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
   assert.equal(calls.length, 7);
   for (const call of calls) {

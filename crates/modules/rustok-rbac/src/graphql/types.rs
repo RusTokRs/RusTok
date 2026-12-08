@@ -1,5 +1,6 @@
 use async_graphql::{Enum, InputObject, MaybeUndefined, SimpleObject};
 use rustok_core::UserRole;
+use uuid::Uuid;
 
 #[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
 #[graphql(rename_items = "SCREAMING_SNAKE_CASE")]
@@ -87,6 +88,7 @@ pub struct RoleMutationPayload {
 #[derive(Debug, Clone, SimpleObject)]
 pub struct DeleteRolePayload {
     pub success: bool,
+    pub role_id: Uuid,
     pub slug: String,
 }
 

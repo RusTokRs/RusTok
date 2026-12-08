@@ -39,7 +39,7 @@
 - `listPlatformPermissions(opts)`: Queries catalog of platform permissions.
 - `createRole(input, opts)`: Validates name, slug (min 2 chars, non-reserved), and executes creation mutation.
 - `updateRole(input, opts)`: Validates slug and executes role update.
-- `deleteRole(slug, opts)`: Validates slug, protects `super_admin`, and executes deletion.
+- `deleteRole(slug, roleId, opts)`: Validates the confirmed slug and UUID, protects `super_admin`, and accepts only a matching deletion receipt.
 - `assignUserRole(input, opts)`: Validates a non-nil UUID and canonical role slug, then requires a successful owner response for the same user and role.
 
 ## 3. Dependencies & Architecture Boundaries

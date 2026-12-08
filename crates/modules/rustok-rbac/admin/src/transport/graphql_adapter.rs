@@ -5,10 +5,14 @@ use rustok_graphql::{GraphqlRequest, default_graphql_url, execute};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleInfo};
+use crate::model::{
+    RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleDeletionTarget,
+    RbacRoleInfo,
+};
 
 use super::documents::{
-    CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION, RBAC_ADMIN_BOOTSTRAP_QUERY, UPDATE_ROLE_MUTATION,
+    CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION, DeleteRoleData, RBAC_ADMIN_BOOTSTRAP_QUERY,
+    UPDATE_ROLE_MUTATION,
 };
 
 #[derive(Debug, Deserialize)]
@@ -72,17 +76,6 @@ struct GraphqlCreateRoleData {
 struct GraphqlUpdateRoleData {
     #[serde(rename = "updateRole")]
     update_role: GraphqlRoleMutation,
-}
-
-#[derive(Debug, Deserialize)]
-struct GraphqlDeleteRoleData {
-    #[serde(rename = "deleteRole")]
-    delete_role: GraphqlDeleteRolePayload,
-}
-
-#[derive(Debug, Deserialize)]
-struct GraphqlDeleteRolePayload {
-    success: bool,
 }
 
 async fn execute_graphql<V, T>(
@@ -239,21 +232,17 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    slug: String,
+    target: RbacRoleDeletionTarget,
 ) -> Result<(), String> {
-    let response: GraphqlDeleteRoleData = execute_graphql(
+    let response: DeleteRoleData = execute_graphql(
         DELETE_ROLE_MUTATION,
-        Some(json!({ "slug": slug })),
+        Some(&target),
         token,
         tenant_slug,
         locale,
     )
     .await?;
-    if response.delete_role.success {
-        Ok(())
-    } else {
-        Err("RBAC owner rejected role deletion".to_string())
-    }
+    response.confirm(&target)
 }
 
 #[cfg(test)]

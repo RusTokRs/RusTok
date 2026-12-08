@@ -19,7 +19,7 @@ interface DeleteRoleDialogProps {
   role: RoleInfo | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onDeleted?: (slug: string) => void;
+  onDeleted?: (roleId: string) => void;
   token?: string | null;
   tenantSlug?: string | null;
   tenantId?: string | null;
@@ -46,6 +46,7 @@ export function DeleteRoleDialog({
   const isSuperAdmin = role.slug === 'super_admin';
 
   const handleDelete = async () => {
+    if (submitting || !role.id) return;
     if (isSuperAdmin) {
       toast.error(t('system-protected-tooltip'));
       return;
@@ -53,14 +54,12 @@ export function DeleteRoleDialog({
 
     setSubmitting(true);
     try {
-      const result = await deleteRole(role.slug, { token, tenantSlug, tenantId, expectedSessionId });
-      if (result.success) {
-        toast.success(t('toast-delete-success'));
-        onDeleted?.(role.slug);
-        onOpenChange(false);
-      } else {
-        toast.error(t('toast-error'));
-      }
+      const result = await deleteRole(role.slug, role.id, {
+        token, tenantSlug, tenantId, expectedSessionId
+      });
+      toast.success(t('toast-delete-success'));
+      onDeleted?.(result.roleId);
+      onOpenChange(false);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : t('toast-error');
       toast.error(message);
@@ -70,7 +69,7 @@ export function DeleteRoleDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
       <DialogContent className='max-w-md p-6'>
         <DialogHeader>
           <div className='flex items-center gap-3'>
@@ -118,7 +117,7 @@ export function DeleteRoleDialog({
             type='button'
             variant='destructive'
             onClick={handleDelete}
-            disabled={submitting || isSuperAdmin}
+            disabled={submitting || isSuperAdmin || !role.id}
             className='text-xs'
           >
             {submitting ? t('btn-deleting') : t('btn-delete')}
