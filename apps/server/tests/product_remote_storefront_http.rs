@@ -170,6 +170,14 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
 }
 
 async fn compose_storefront(tenant_id: Uuid, embed_storefront: bool) -> TestResult<Router> {
+    compose_storefront_with_product(tenant_id, embed_storefront, None).await
+}
+
+async fn compose_storefront_with_product(
+    tenant_id: Uuid,
+    embed_storefront: bool,
+    selected_product: Option<rustok_product::ProductCatalogReadRuntime>,
+) -> TestResult<Router> {
     eprintln!("Applying platform migrations to the Commerce fixture database");
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     eprintln!("Commerce fixture database migrated");
@@ -220,7 +228,10 @@ async fn compose_storefront(tenant_id: Uuid, embed_storefront: bool) -> TestResu
     ctx.shared_insert(Arc::new(rustok_outbox::OutboxTransport::new(db)) as Arc<dyn EventTransport>);
     ctx.shared_insert(transactional_event_bus_from_context(&ctx));
     ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
-    configure_product_catalog_deployment(&ctx).await?;
+    match selected_product {
+        Some(runtime) => ctx.shared_insert(runtime),
+        None => configure_product_catalog_deployment(&ctx).await?,
+    }
     eprintln!("Commerce connected to the selected Product provider");
 
     let registry = build_registry();
@@ -295,4 +306,245 @@ async fn response_json(response: reqwest::Response) -> TestResult<(StatusCode, V
         ))
     })?;
     Ok((status, json))
+}
+
+#[cfg(feature = "embed-storefront")]
+mod query_graph_direct_http {
+    use std::sync::Mutex;
+
+    use rustok_api::{PortContext, PortError};
+    use rustok_product::{
+        FilteredPublishedProductsRequest, ProductCatalogReadPort, ProductCatalogReadRuntime,
+        ProductProjectionRequest, ProductStatus, PublishedProductsRequest, StorefrontProductList,
+        StorefrontProductListItem, VariantProductProjectionRequest, dto::ProductResponse,
+    };
+
+    use super::*;
+
+    const NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";
+    const GRAPHQL_PATH: &str = "/api/graphql";
+    const PRIVATE_OWNER_DETAIL: &str = "fixture-internal-product-endpoint";
+
+    struct CountingProductOwner {
+        id: Uuid,
+        received: Mutex<Vec<(PortContext, FilteredPublishedProductsRequest)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ProductCatalogReadPort for CountingProductOwner {
+        async fn read_product_projection(
+            &self,
+            _: PortContext,
+            _: ProductProjectionRequest,
+        ) -> Result<ProductResponse, PortError> {
+            panic!("the list must not read an individual Product")
+        }
+
+        async fn read_variant_product_projection(
+            &self,
+            _: PortContext,
+            _: VariantProductProjectionRequest,
+        ) -> Result<ProductResponse, PortError> {
+            panic!("the list must not read an individual variant")
+        }
+
+        async fn list_published_products(
+            &self,
+            _: PortContext,
+            _: PublishedProductsRequest,
+        ) -> Result<StorefrontProductList, PortError> {
+            panic!("the filtered list must not fall back to the legacy Product operation")
+        }
+
+        async fn list_filtered_published_products(
+            &self,
+            context: PortContext,
+            request: FilteredPublishedProductsRequest,
+        ) -> Result<StorefrontProductList, PortError> {
+            self.received
+                .lock()
+                .expect("fixture calls")
+                .push((context, request.clone()));
+            if request.query.search.as_deref() == Some("offline") {
+                return Err(PortError::unavailable(
+                    "product.fixture_offline",
+                    PRIVATE_OWNER_DETAIL,
+                ));
+            }
+
+            let visible = request.query.search.as_deref() == Some("match");
+            let now = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("fixture time");
+            let items = visible
+                .then(|| StorefrontProductListItem {
+                    id: self.id,
+                    status: ProductStatus::Active,
+                    title: "Localized Product fixture".into(),
+                    handle: "direct-http".into(),
+                    seller_id: None,
+                    vendor: None,
+                    product_type: None,
+                    tags: vec!["owner-tag".into()],
+                    primary_image: None,
+                    price_from: None,
+                    created_at: now,
+                    published_at: Some(now),
+                })
+                .into_iter()
+                .collect();
+            Ok(StorefrontProductList {
+                applied_brand_id: request.brand_id,
+                items,
+                total: if visible { 13 } else { 0 },
+                page: request.query.page,
+                per_page: request.query.per_page,
+                has_next: false,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn mounted_native_and_graphql_catalog_use_one_direct_product_read_per_request()
+    -> TestResult<()> {
+        let tenant_id = Uuid::new_v4();
+        let product = Arc::new(CountingProductOwner {
+            id: Uuid::new_v4(),
+            received: Mutex::new(Vec::new()),
+        });
+        let app = tokio::time::timeout(
+            Duration::from_secs(60),
+            compose_storefront_with_product(
+                tenant_id,
+                true,
+                Some(ProductCatalogReadRuntime::external(product.clone())),
+            ),
+        )
+        .await??;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let (stop, shutdown) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async {
+                drop(shutdown.await);
+            })
+            .await
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()?;
+        let result = exercise(&client, &base, tenant_id, &product).await;
+        drop(client);
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(5), server).await???;
+        result
+    }
+
+    async fn exercise(
+        client: &reqwest::Client,
+        base: &str,
+        tenant_id: Uuid,
+        product: &CountingProductOwner,
+    ) -> TestResult<()> {
+        for (case, search) in ["match", "empty", "offline"].into_iter().enumerate() {
+            let native = client
+                .post(format!("{base}{NATIVE_PATH}"))
+                .header("x-tenant-id", tenant_id.to_string())
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("accept", "application/json")
+                .body(format!("locale=de&page=2&search={search}"))
+                .send()
+                .await?;
+            let native_status = native.status();
+            let native_body = native.text().await?;
+            {
+                let calls = product.received.lock().expect("native calls");
+                assert_eq!(
+                    calls.len(),
+                    2 * case + 1,
+                    "Leptos must call Product once for {search}; {native_status}: {native_body}"
+                );
+            }
+
+            let graphql = client.post(format!("{base}{GRAPHQL_PATH}"))
+                .header("x-tenant-id", tenant_id.to_string())
+                .json(&json!({
+                    "query": "query Catalog($search: String!) { storefrontProductCatalog(locale: \"de\", filter: { page: 2, perPage: 12, search: $search }) { items { id title tags } total page perPage hasNext } }",
+                    "variables": { "search": search },
+                }))
+                .send().await?;
+            let (graphql_status, graphql_body) = response_json(graphql).await?;
+            {
+                let calls = product.received.lock().expect("GraphQL calls");
+                assert_eq!(
+                    calls.len(),
+                    2 * case + 2,
+                    "GraphQL must call Product once for {search}; {graphql_status}: {graphql_body}"
+                );
+                let [(native, native_request), (graphql, graphql_request)] = &calls[(2 * case)..]
+                else {
+                    unreachable!("exactly two HTTP calls")
+                };
+                for context in [native, graphql] {
+                    assert_eq!(context.tenant_id, tenant_id.to_string());
+                    assert_eq!(context.locale, "de");
+                    assert!(!context.correlation_id.is_empty());
+                    assert!(context.deadline_ms.is_some_and(|ms| ms > 0 && ms <= 2_000));
+                }
+                assert_eq!(native.channel, graphql.channel);
+                assert_eq!(native_request, graphql_request);
+                assert_eq!(native_request.public_channel_slug, native.channel);
+                assert_eq!(native_request.fallback_locale.as_deref(), Some("en"));
+                assert_eq!(native_request.query.page, 2);
+                assert_eq!(native_request.query.per_page, 12);
+                assert_eq!(native_request.query.search.as_deref(), Some(search));
+            }
+
+            assert_eq!(graphql_status, StatusCode::OK, "{graphql_body}");
+            if search == "offline" {
+                assert!(
+                    native_status.is_server_error(),
+                    "{native_status}: {native_body}"
+                );
+                assert!(!native_body.contains(PRIVATE_OWNER_DETAIL), "{native_body}");
+                assert_eq!(
+                    graphql_body["errors"][0]["extensions"]["code"],
+                    "PRODUCT_TEMPORARILY_UNAVAILABLE"
+                );
+                assert!(
+                    !graphql_body.to_string().contains(PRIVATE_OWNER_DETAIL),
+                    "{graphql_body}"
+                );
+                continue;
+            }
+
+            assert_eq!(native_status, StatusCode::OK, "{native_body}");
+            assert!(graphql_body.get("errors").is_none(), "{graphql_body}");
+            let native_body: Value = serde_json::from_str(&native_body)?;
+            let graphql_result = &graphql_body["data"]["storefrontProductCatalog"];
+            for key in ["total", "page", "perPage", "hasNext"] {
+                assert_eq!(native_body[key], graphql_result[key], "{key}");
+            }
+            let expected_total = if search == "match" { 13 } else { 0 };
+            assert_eq!(native_body["total"], expected_total);
+            assert_eq!(native_body["page"], 2);
+            assert_eq!(native_body["perPage"], 12);
+            assert_eq!(native_body["hasNext"], false);
+            if search == "match" {
+                for document in [&native_body, graphql_result] {
+                    assert_eq!(document["items"].as_array().expect("result items").len(), 1);
+                    assert_eq!(document["items"][0]["id"], product.id.to_string());
+                    assert_eq!(document["items"][0]["title"], "Localized Product fixture");
+                    assert_eq!(document["items"][0]["tags"], json!(["owner-tag"]));
+                }
+            } else {
+                assert_eq!(native_body["items"], json!([]));
+                assert_eq!(graphql_result["items"], json!([]));
+            }
+        }
+        Ok(())
+    }
 }

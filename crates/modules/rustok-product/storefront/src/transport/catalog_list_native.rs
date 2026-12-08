@@ -81,7 +81,7 @@ async fn storefront_catalog_list_native(
     category_id: Option<String>,
     sort_by: Option<String>,
     sort_direction: Option<String>,
-    attribute_filters: Vec<String>,
+    #[server(default)] attribute_filters: Vec<String>,
     currency_code: Option<String>,
     page: u64,
 ) -> Result<ProductList, ServerFnError> {

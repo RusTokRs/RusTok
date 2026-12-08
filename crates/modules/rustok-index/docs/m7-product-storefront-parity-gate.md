@@ -44,9 +44,11 @@ owner errors do not trigger a second call, an expired deadline or mismatched
 channel dispatches nothing, and an in-flight timeout does not retry. A real
 loopback Product gRPC adapter preserves the selected external owner, including
 when it rejects a request or is stopped. The server with `mod-commerce` and the
-Product storefront with `ssr` pass the scoped `cargo check`. This is not a
-mounted HTTP/UI or deployment check and does not establish server-side SQL
-cancellation for all direct reads.
+Product storefront with `ssr` pass the scoped `cargo check`. The Commerce
+GraphQL resolver test verifies the selected list binding, request preservation
+and a typed failure when that binding is missing. All 10 tests in that
+Commerce contract test binary passed. This is not a mounted HTTP/UI or deployment
+check and does not establish server-side SQL cancellation for all direct reads.
 
 ## Request-shape policy — source complete
 
