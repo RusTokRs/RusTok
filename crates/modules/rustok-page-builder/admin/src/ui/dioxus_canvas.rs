@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use dioxus::prelude::*;
 use fly_browser::{BrowserIntentEnvelope, BrowserIntentKind};
 use fly_dioxus::FlyCanvasIframe;
-use fly_ui::{CanvasRect, ResizeHandle, ResizeResult, ResizeSession, UiIntent, ViewportState};
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+use fly_ui::ViewportState;
+use fly_ui::{CanvasRect, ResizeHandle, ResizeResult, ResizeSession, UiIntent};
 
 use super::dioxus::canvas_instance_id;
 use crate::core::{page_builder_resize_policy, session::EditorSessionState};
@@ -18,9 +20,8 @@ use fly_web::{
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 use wasm_bindgen::JsCast;
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-use web_sys::{Element, Event, EventTarget, PointerEvent};
+use web_sys::{Element as DomElement, Event, EventTarget, PointerEvent};
 
-#[cfg(any(all(target_arch = "wasm32", feature = "dioxus-web"), test))]
 fn can_resize_by_keyboard(modifiers: Modifiers) -> bool {
     !modifiers.contains(Modifiers::ALT)
         && !modifiers.contains(Modifiers::CONTROL)
@@ -51,7 +52,7 @@ pub fn DioxusIsolatedCanvas(
     on_ui_intent: EventHandler<UiIntent>,
     on_error: Option<EventHandler<String>>,
 ) -> Element {
-    let mut geometry = use_signal(|| BTreeMap::<String, CanvasComponentGeometry>::new());
+    let mut geometry = use_signal(BTreeMap::<String, CanvasComponentGeometry>::new);
     let mut geometry_limit = use_signal(|| None::<CanvasResourceLimit>);
     let mut ready = use_signal(|| false);
     let mut pointer = use_signal(|| None::<String>);
@@ -115,11 +116,11 @@ pub fn DioxusIsolatedCanvas(
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     let mut resize_session = use_signal(|| None::<BrowserResizeSession>);
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    let mut captured_element = use_signal(|| None::<Element>);
+    let mut captured_element = use_signal(|| None::<DomElement>);
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     let mut resize_context = use_signal(|| None::<DioxusResizeContext>);
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    let mut listener_handles = use_signal(|| Vec::<EventListenerHandle>::new());
+    let mut listener_handles = use_signal(Vec::<EventListenerHandle>::new);
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     let mut listener_root_id = use_signal(|| None::<String>);
 
@@ -242,6 +243,7 @@ pub fn DioxusIsolatedCanvas(
 
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     {
+        let resize_intent_instance_id = intent_instance_id.clone();
         use_effect(use_reactive!(|resize_effect_inputs| {
             let (root_id, next_context) = resize_effect_inputs.clone();
 
@@ -299,7 +301,7 @@ pub fn DioxusIsolatedCanvas(
                     }
                     let Some(target) = event
                         .target()
-                        .and_then(|target| target.dyn_into::<Element>().ok())
+                        .and_then(|target| target.dyn_into::<DomElement>().ok())
                     else {
                         return;
                     };
@@ -383,6 +385,7 @@ pub fn DioxusIsolatedCanvas(
                 },
             );
 
+            let pointer_up_instance_id = resize_intent_instance_id.clone();
             let pointer_up = EventListenerHandle::new::<PointerEvent>(
                 &window_target,
                 "pointerup",
@@ -418,16 +421,14 @@ pub fn DioxusIsolatedCanvas(
                         );
                         return;
                     }
-                    let result = active
-                        .update(&event)
-                        .or_else(|| resize_preview.peek().clone());
+                    let result = active.update(&event).or_else(|| *resize_preview.peek());
                     if let Some(result) =
                         result.filter(|result| result.width_changed || result.height_changed)
                     {
                         let component_id = active.resize.component_id.clone();
                         let patch = active.resize.component_patch(result);
                         on_intent.call(BrowserIntentEnvelope::new(
-                            intent_instance_id.clone(),
+                            pointer_up_instance_id.clone(),
                             BrowserIntentKind::PatchSelected,
                             serde_json::json!({
                                 "component_id": component_id,
@@ -435,12 +436,11 @@ pub fn DioxusIsolatedCanvas(
                             }),
                         ));
                     }
-                    if let Some(element) = captured_element.peek().clone() {
-                        if let Err(error) = release_pointer_capture(&element, active.pointer_id) {
-                            if let Some(handler) = on_error {
-                                handler.call(error.to_string());
-                            }
-                        }
+                    if let Some(element) = captured_element.peek().clone()
+                        && let Err(error) = release_pointer_capture(&element, active.pointer_id)
+                        && let Some(handler) = on_error
+                    {
+                        handler.call(error.to_string());
                     }
                     captured_element.set(None);
                     resize_session.set(None);
@@ -822,6 +822,7 @@ fn resize_handle_cursor(handle: ResizeHandle) -> &'static str {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 fn parse_resize_handle(value: &str) -> Option<ResizeHandle> {
     match value {
         "north" => Some(ResizeHandle::North),
@@ -840,7 +841,7 @@ fn parse_resize_handle(value: &str) -> Option<ResizeHandle> {
 fn cancel_resize_session(
     mut resize_session: Signal<Option<BrowserResizeSession>>,
     mut resize_preview: Signal<Option<ResizeResult>>,
-    mut captured_element: Signal<Option<Element>>,
+    mut captured_element: Signal<Option<DomElement>>,
     pointer_id: Option<i32>,
     release_capture: bool,
     on_error: Option<EventHandler<String>>,
@@ -851,14 +852,12 @@ fn cancel_resize_session(
     if pointer_id.is_some_and(|pointer_id| pointer_id != active.pointer_id) {
         return;
     }
-    if release_capture {
-        if let Some(element) = captured_element.peek().clone() {
-            if let Err(error) = release_pointer_capture(&element, active.pointer_id) {
-                if let Some(handler) = on_error {
-                    handler.call(error.to_string());
-                }
-            }
-        }
+    if release_capture
+        && let Some(element) = captured_element.peek().clone()
+        && let Err(error) = release_pointer_capture(&element, active.pointer_id)
+        && let Some(handler) = on_error
+    {
+        handler.call(error.to_string());
     }
     captured_element.set(None);
     resize_session.set(None);
@@ -875,7 +874,7 @@ fn handle_canvas_message(
     mut pointer: Signal<Option<String>>,
     resize_session: Signal<Option<BrowserResizeSession>>,
     resize_preview: Signal<Option<ResizeResult>>,
-    captured_element: Signal<Option<Element>>,
+    captured_element: Signal<Option<DomElement>>,
     on_ui_intent: EventHandler<UiIntent>,
     on_intent: EventHandler<BrowserIntentEnvelope>,
     intent_instance_id: &str,

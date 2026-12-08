@@ -48,15 +48,15 @@ pub use authoring::{
 };
 pub(crate) use binding_panel::BindingPanel;
 pub(crate) use canvas_document::render_canvas_srcdoc_with_context;
-#[cfg(any(
-    all(target_arch = "wasm32", feature = "wasm-client"),
-    feature = "dioxus-web"
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-client", feature = "dioxus-web")
 ))]
 pub(crate) use canvas_protocol::CanvasBridgeMessage;
 pub(crate) use canvas_protocol::CanvasResourceLimit;
-#[cfg(any(
-    all(target_arch = "wasm32", feature = "wasm-client"),
-    feature = "dioxus-web"
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "wasm-client", feature = "dioxus-web")
 ))]
 pub(crate) use canvas_protocol::decode_canvas_message;
 pub(crate) use capability_controls::{CapabilityFieldset, CapabilityPolicyPanel};

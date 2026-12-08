@@ -23,7 +23,7 @@ use rustok_page_builder::dto::{
 use rustok_page_builder::{RuntimeContextScenario, RuntimePublishGatePolicy};
 use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use serde_json::Value;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 use fly_web::{BrowserPeerWriteChannel, BrowserPeerWriteConflict};
@@ -154,15 +154,17 @@ fn can_retry_unknown_save(
             .is_ok_and(|data| data == submitted.project_data)
 }
 
-fn dispatch_facade_effects<F>(
+// Each mounted editor shares one confirmation callback across its save surfaces
+// and in-flight requests, regardless of which state the target can capture.
+type PublishConfirmed = Rc<dyn Fn(String, String, Value)>;
+
+fn dispatch_facade_effects(
     mut session: Signal<EditorSessionState>,
     facade: Option<Arc<dyn PageBuilderAdminFacade>>,
     effects: Vec<EditorSessionEffect>,
-    on_publish_confirmed: F,
+    on_publish_confirmed: PublishConfirmed,
     mut save_outcome_unknown: Signal<Option<PublishPageBuilderInput>>,
-) where
-    F: Fn(String, String, Value) + Clone + 'static,
-{
+) {
     for effect in effects {
         match effect {
             EditorSessionEffect::Announce(message) => {
@@ -436,6 +438,7 @@ fn controller_session_key(controller: &AdminCanvasController) -> String {
 }
 
 /// Changes after every document command, including undo/redo to a previous content hash.
+#[cfg(any(test, feature = "dioxus-web"))]
 pub(super) fn canvas_instance_id(
     page_id: &str,
     active_page_index: usize,
@@ -487,6 +490,7 @@ fn bind_workspace_intent_snapshot(
     envelope
 }
 
+#[cfg(any(test, feature = "dioxus-web"))]
 fn peer_conflict_blocks_ui_intent(intent: &UiIntent) -> bool {
     matches!(
         intent,
@@ -644,7 +648,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     // policy drops it and the canvas renders unstyled.
     let workspace_csp_nonce = try_consume_context::<Option<UiCspNonce>>()
         .flatten()
-        .or_else(|| try_consume_context::<UiCspNonce>())
+        .or_else(try_consume_context::<UiCspNonce>)
         .map(|nonce| nonce.as_str().to_string());
     let host_capabilities = props
         .editor_capability_evaluation
@@ -712,21 +716,21 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
         }
         s
     };
-    let mut recovery_status = use_signal(|| initial_recovery_status.clone());
-    let mut recovery_conflict_json = use_signal(|| initial_recovery_conflict_json.clone());
+    let recovery_status = use_signal(|| initial_recovery_status.clone());
+    let recovery_conflict_json = use_signal(|| initial_recovery_conflict_json.clone());
     let recovery_base = use_signal(|| recovery_bootstrap.base.clone());
     let recovery_store = recovery_bootstrap.store.clone();
-    let recovery_consumed_records = recovery_bootstrap.consumed_records.clone();
     let mut recovery_persisted = use_signal(|| recovery_bootstrap.persisted);
     let mut session = use_signal(move || initial_session);
 
-    let mut peer_write_conflict = use_signal(|| false);
+    let peer_write_conflict = use_signal(|| false);
     // A timeout with no visible receipt is not a failed save: only an exact retry
     // or an authoritative refresh can resolve it. Keep the editor read-only meanwhile.
-    let mut save_outcome_unknown = use_signal(|| None::<PublishPageBuilderInput>);
+    let save_outcome_unknown = use_signal(|| None::<PublishPageBuilderInput>);
     let mut local_draft_copied = use_signal(|| None::<(fly::ProjectHash, u64)>);
     // Separate editor roots in the same browser document are independent writers.
     // The document nonce added by BrowserPeerWriteChannel keeps this ID unique across tabs.
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     let peer_write_scope_id = use_hook(|| uuid::Uuid::new_v4().to_string());
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     let mut peer_write_channel = use_signal(|| None::<BrowserPeerWriteChannel>);
@@ -811,10 +815,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
                 };
                 (dirty, project_data)
             };
-            if matches!(
-                &*persistence_status.peek(),
-                DraftRecoveryStatus::Conflict { .. } | DraftRecoveryStatus::Error(_)
-            ) {
+            if persistence_status.peek().blocks_persistence() {
                 // Conflicts and unreadable recovery records are preserved until explicitly resolved.
                 return;
             }
@@ -823,12 +824,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
                 match store.clear_current() {
                     Ok(()) => {
                         persistence_ready.set(true);
-                        if matches!(
-                            &*persistence_status.peek(),
-                            DraftRecoveryStatus::Restored { .. }
-                                | DraftRecoveryStatus::Merged { .. }
-                                | DraftRecoveryStatus::SaveError(_)
-                        ) {
+                        if persistence_status.peek().clears_after_clean_save() {
                             persistence_status.set(DraftRecoveryStatus::Ready);
                         }
                     }
@@ -865,7 +861,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
 
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     {
-        let initial_session = session;
+        let mut initial_session = session;
         let initial_recovery_base = recovery_base;
         let mut conflict_signal = peer_write_conflict;
         use_effect(move || {
@@ -919,71 +915,74 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     }
 
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    let on_publish_confirmed = {
+    let on_publish_confirmed: PublishConfirmed = {
         let channel = peer_write_channel;
         let conflict = peer_write_conflict;
         let base = recovery_base;
         let store = recovery_store.clone();
-        let consumed_records = recovery_consumed_records.clone();
+        let consumed_records = recovery_bootstrap.consumed_records.clone();
         let status = recovery_status;
         let persisted = recovery_persisted;
         let current_session = session;
-        move |revision: String, project_hash: String, submitted_project_data: Value| {
-            let mut base = base;
-            let mut status = status;
-            let mut persisted = persisted;
-            base.set(DraftRecoveryBase {
-                revision_id: revision.clone(),
-                project_data: submitted_project_data,
-            });
-            if let Some(store) = store.as_ref() {
-                if matches!(&*status.peek(), DraftRecoveryStatus::Error(_)) {
-                    // The server save is confirmed, but a fatal/unreadable local record remains.
-                    // Do not consume or clear any recovery records without explicit user action.
-                    persisted.set(false);
-                } else {
-                    let mut cleanup_error = store.clear_if_unchanged(&consumed_records).err();
-                    if !current_session.read().controller.editor().revision().dirty {
-                        if let Err(error) = store.clear_current() {
-                            cleanup_error.get_or_insert(error);
-                        }
-                        if let Some(error) = cleanup_error {
-                            status.set(DraftRecoveryStatus::SaveError(error));
-                            persisted.set(false);
-                        } else {
-                            status.set(DraftRecoveryStatus::Ready);
-                            persisted.set(true);
-                        }
-                    } else {
-                        if let Some(error) = cleanup_error {
-                            status.set(DraftRecoveryStatus::SaveError(error));
-                        }
+        Rc::new(
+            move |revision: String, project_hash: String, submitted_project_data: Value| {
+                let mut base = base;
+                let mut status = status;
+                let mut persisted = persisted;
+                base.set(DraftRecoveryBase {
+                    revision_id: revision.clone(),
+                    project_data: submitted_project_data,
+                });
+                if let Some(store) = store.as_ref() {
+                    if matches!(&*status.peek(), DraftRecoveryStatus::Error(_)) {
+                        // The server save is confirmed, but a fatal/unreadable local record remains.
+                        // Do not consume or clear any recovery records without explicit user action.
                         persisted.set(false);
+                    } else {
+                        let mut cleanup_error = store.clear_if_unchanged(&consumed_records).err();
+                        if !current_session.read().controller.editor().revision().dirty {
+                            if let Err(error) = store.clear_current() {
+                                cleanup_error.get_or_insert(error);
+                            }
+                            if let Some(error) = cleanup_error {
+                                status.set(DraftRecoveryStatus::SaveError(error));
+                                persisted.set(false);
+                            } else {
+                                status.set(DraftRecoveryStatus::Ready);
+                                persisted.set(true);
+                            }
+                        } else {
+                            if let Some(error) = cleanup_error {
+                                status.set(DraftRecoveryStatus::SaveError(error));
+                            }
+                            persisted.set(false);
+                        }
                     }
                 }
-            }
-            if !*conflict.peek() {
-                if let Some(channel) = channel.peek().as_ref() {
-                    if let Err(error) = channel.post_confirmed_write(&revision, &project_hash) {
-                        tracing::warn!(
-                            error = ?error,
-                            "Fly save succeeded but cross-tab notification could not be broadcast"
-                        );
-                    }
+                if !*conflict.peek()
+                    && let Some(channel) = channel.peek().as_ref()
+                    && let Err(error) = channel.post_confirmed_write(&revision, &project_hash)
+                {
+                    tracing::warn!(
+                        error = ?error,
+                        "Fly save succeeded but cross-tab notification could not be broadcast"
+                    );
                 }
-            }
-        }
+            },
+        )
     };
     #[cfg(not(all(target_arch = "wasm32", feature = "dioxus-web")))]
-    let on_publish_confirmed = {
+    let on_publish_confirmed: PublishConfirmed = {
         let base = recovery_base;
-        move |revision: String, _project_hash: String, submitted_project_data: Value| {
-            let mut base = base;
-            base.set(DraftRecoveryBase {
-                revision_id: revision,
-                project_data: submitted_project_data,
-            });
-        }
+        Rc::new(
+            move |revision: String, _project_hash: String, submitted_project_data: Value| {
+                let mut base = base;
+                base.set(DraftRecoveryBase {
+                    revision_id: revision,
+                    project_data: submitted_project_data,
+                });
+            },
+        )
     };
 
     // A host may revoke or restore permissions without navigating or saving.
@@ -1022,6 +1021,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     let workspace_revision = current.controller.editor().revision();
     let workspace_project_hash = workspace_revision.project_hash.hex();
     let workspace_command_sequence = workspace_revision.command_sequence;
+    #[cfg(feature = "dioxus-web")]
     let workspace_canvas_instance_id = canvas_instance_id(
         &workspace_page_id,
         workspace_initial_page,
@@ -1036,8 +1036,10 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     let peer_conflict_active =
         write_conflict_active(*peer_write_conflict.read(), &current.controller);
     let recovery_status_value = (*recovery_status.read()).clone();
-    let recovery_conflict_active =
-        matches!(&recovery_status_value, DraftRecoveryStatus::Conflict { .. });
+    let recovery_conflict_paths = recovery_status_value
+        .conflict_paths()
+        .map(<[String]>::to_vec);
+    let recovery_conflict_active = recovery_conflict_paths.is_some();
     let recovery_storage_unavailable = matches!(
         &recovery_status_value,
         DraftRecoveryStatus::Disabled(_)
@@ -1116,10 +1118,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     let on_workspace_intent = EventHandler::new(move |envelope: BrowserIntentEnvelope| {
         let write_conflict = *peer_write_conflict.peek()
             || save_outcome_unknown.peek().is_some()
-            || matches!(
-                &*recovery_status.peek(),
-                DraftRecoveryStatus::Conflict { .. }
-            )
+            || recovery_status.peek().conflict_paths().is_some()
             || session.read().controller.ui().state.dirty.save_conflict;
         if write_conflict && envelope.is_mutating() {
             session
@@ -1225,10 +1224,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     let on_canvas_ui_intent = EventHandler::new(move |intent: UiIntent| {
         let write_conflict = *peer_write_conflict.peek()
             || save_outcome_unknown.peek().is_some()
-            || matches!(
-                &*recovery_status.peek(),
-                DraftRecoveryStatus::Conflict { .. }
-            )
+            || recovery_status.peek().conflict_paths().is_some()
             || session.read().controller.ui().state.dirty.save_conflict;
         if write_conflict && peer_conflict_blocks_ui_intent(&intent) {
             if matches!(&intent, UiIntent::Drop) {
@@ -1300,10 +1296,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
     let on_retry_unknown_save = EventHandler::new(move |_| {
         if save_retry_in_progress
             || *peer_write_conflict.peek()
-            || matches!(
-                &*recovery_status.peek(),
-                DraftRecoveryStatus::Conflict { .. }
-            )
+            || recovery_status.peek().conflict_paths().is_some()
         {
             return;
         }
@@ -1451,14 +1444,14 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
             }
 
 
-            if let DraftRecoveryStatus::Restored { draft_count } = recovery_status_value.clone() {
+            if let Some(draft_count) = recovery_status_value.restored_draft_count() {
                 div {
                     class: "p-3 bg-sky-500/10 text-sky-900 dark:text-sky-200 text-sm border-b border-sky-500/30",
                     role: "status",
                     "Recovered {draft_count} local draft. Review the document and save it to persist the recovery."
                 }
             }
-            if let DraftRecoveryStatus::Merged { draft_count } = recovery_status_value.clone() {
+            if let Some(draft_count) = recovery_status_value.merged_draft_count() {
                 div {
                     class: "p-3 bg-sky-500/10 text-sky-900 dark:text-sky-200 text-sm border-b border-sky-500/30",
                     role: "status",
@@ -1526,7 +1519,7 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
                     }
                 }
             }
-            if let DraftRecoveryStatus::Conflict { paths } = recovery_status_value.clone() {
+            if let Some(paths) = recovery_conflict_paths {
                 div {
                     class: "p-3 bg-destructive/10 text-destructive text-sm border-b border-destructive/30 space-y-2",
                     role: "alert",
