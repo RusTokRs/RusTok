@@ -1,4 +1,4 @@
-import { registerAdminModule } from './registry';
+import { registerAdminModule } from '@/modules/registry';
 
 registerAdminModule({
   id: 'seo',

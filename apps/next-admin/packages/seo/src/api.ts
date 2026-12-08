@@ -1,4 +1,4 @@
-import { GraphqlError, graphqlRequest } from './graphql';
+import { GraphqlError, graphqlRequest } from '@/shared/api/graphql';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5150';
 

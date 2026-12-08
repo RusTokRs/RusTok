@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 
-import { SeoOperatorPanel } from '@/features/seo/components/seo-operator-panel';
+import { SeoOperatorPanel } from '@rustok/seo-admin';
 import { PageContainer } from '@/widgets/app-shell';
 
 export const metadata = {

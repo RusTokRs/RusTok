@@ -254,8 +254,15 @@ installs both host bindings. The module manifest drives the Leptos registry,
 and the Next host imports the module's side-effect-only `/register` entry for
 navigation. Both bindings use the matching module slug for availability.
 The generator derives Records, Settings and Record settings from one page list.
-Both sidebars expose the group for an enabled tenant module. The settings
-operation checks `modules:manage` for the current actor.
+A registered group is shown only when the owner's effective policy enables
+its module for the current tenant and the operator passes the host's access
+checks. Enabling a module does not generate a page or mount a package that is
+absent from the deployed build. Backend-only modules, identity-only
+`future_ui` packages and reviewed Alloy design drafts therefore have no
+sidebar entry. When a screen is ready, wire its manifest, route and registry
+entry before building the affected hosts. A route nested under another
+module's section must still check the module that owns the screen.
+The settings operation checks `modules:manage` for the current actor.
 The persisted `--ui storefront` profile mounts a route and a separate slot
 link in both hosts. `--ui dual` with a persisted record and an explicit admin
 resource mounts both admin and storefront pairs. Identity-only UI packages

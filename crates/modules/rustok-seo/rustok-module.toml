@@ -29,6 +29,7 @@ axum_router = "controllers::axum_router"
 leptos_crate = "rustok-seo-admin"
 route_segment = "seo"
 nav_label = "SEO"
+next_package = "@rustok/seo-admin"
 
 [provides.admin_ui.i18n]
 default_locale = "en"

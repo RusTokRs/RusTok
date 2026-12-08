@@ -288,6 +288,12 @@ Additional sections are allowed, but this minimum must be preserved.
 - `[provides.admin_ui]` requires not only `leptos_crate`, but also non-empty `route_segment`, `nav_label` and `[provides.admin_ui.i18n]` with `default_locale`, `supported_locales`, `leptos_locales_path`.
 - `[provides.admin_ui].nav_group` and `nav_order` are optional navigation metadata for the host sidebar. If not specified, `apps/admin` uses standard groups `Content`, `Commerce`, `Runtime`, `Governance`, `Automation`, `Other`.
 - `[[provides.admin_ui.child_pages]]` is canonical metadata for nested admin navigation: each item declares `subpath`, `title`, `nav_label` and is mounted under `/modules/:route_segment/:subpath`.
+- `[[provides.admin_ui.components]]` with `slot = "nav_item"` registers an
+  additional no-prop sidebar component exported by the module's Leptos UI
+  crate. The shell applies the effective availability of the declaring
+  module before invoking it. Use the standard page and child-page
+  descriptors for ordinary navigation links instead of duplicating them in
+  the slot.
 - The presence of `[settings]` in `rustok-module.toml` does not create a module-owned settings page. The host shows a contextual settings link at `/modules?module_slug=<slug>` and uses the existing tenant settings editor.
 - `[provides.storefront_ui]` requires not only `leptos_crate`, but also non-empty `slot`, `route_segment`, `page_title` and `[provides.storefront_ui.i18n]` with `default_locale`, `supported_locales`, `leptos_locales_path`. The `slot` value must be one of the platform-known slots: `header_navigation`, `home_after_hero`, `home_after_catalog`, `home_before_footer`, `footer_navigation`, `checkout_shipping_handoff`, `checkout_payment_handoff`, `checkout_result_handoff`.
 - A surface sub-crate exports its root page component under the codegen convention name: `apps/storefront` mounts `{PascalCase(slug)}View` (for example `BlogView`) and `apps/admin` mounts `{PascalCase(slug)}Admin` (for example `BlogAdmin`). Host build scripts generate these references from the manifest slug; a differently named root component does not resolve.

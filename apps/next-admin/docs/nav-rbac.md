@@ -11,7 +11,8 @@ GraphQL, and server actions must perform their own access checks.
 - `src/shared/config/nav-config.ts` defines host-owned core navigation.
 - `src/modules/index.ts` imports module-owned entrypoints and assembles the registry.
 - `src/modules/registry.ts` exposes registered module-owned items.
-- `src/shared/hooks/use-nav.ts` filters items by session role and enabled modules.
+- `src/shared/hooks/use-nav.ts` reads session and module policy;
+  `src/shared/config/nav-policy.ts` filters the navigation tree.
 - `src/widgets/app-shell/app-sidebar.tsx` groups filtered items into the shell.
 - `src/widgets/command-palette/index.tsx` recursively indexes the same filtered items.
 
@@ -31,7 +32,10 @@ The dashboard shell loads module availability through the same-origin browser BF
 `useFilteredNavItems()` applies two synchronous UX filters:
 
 1. If an item has a `moduleSlug`, it is shown only when that slug is present in the
-   enabled modules list.
+   enabled modules list. An item without its own slug inherits the registering
+   module's slug. An independently enabled child uses its owner slug explicitly
+   (for example, `brand` or `product_bundles` in Catalog); the parent must also
+   be visible.
 2. If an item has `access.role`, the user's role must be at least the specified one
    in the hierarchy `customer < manager < admin < super_admin`.
 
@@ -94,7 +98,8 @@ Example module-owned item should live in the module package:
 
 ```ts
 registerAdminModule({
-  slug: 'product',
+  id: 'product',
+  name: 'Products',
   navItems: [
     {
       title: 'Catalog',
@@ -120,6 +125,7 @@ registerAdminModule({
 After navigation changes, run:
 
 - `npm run typecheck` in `apps/next-admin`;
+- `node --test apps/next-admin/src/shared/config/nav-policy.test.mjs` from the repository root;
 - visual sidebar check for active state and grouping;
 - verify that disabled module slugs do not show module-owned items.
 - verify command palette: child routes are indexed recursively and named
