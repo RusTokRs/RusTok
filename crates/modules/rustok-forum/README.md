@@ -556,8 +556,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   a revoked Forum grant. The public-only profile retains its anonymous admission.
   The Notifications storefront unread badge now counts only currently authorized rows
   through both native and GraphQL. Group summaries now count only authorized members
-  and use visible latest-item ordering, lookahead and cursors. Item-list and group-state
-  raw pagination metadata remain a separate review.
+  and use visible latest-item ordering, lookahead and cursors. Inbox and exact-group
+  item pages likewise use visible lookahead and cursors. Group-state mutation metadata
+  remains a separate review.
 - Reply notification audience pagination advances over raw subscription rows even when
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is

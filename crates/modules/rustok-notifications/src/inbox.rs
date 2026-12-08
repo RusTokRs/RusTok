@@ -131,7 +131,7 @@ impl NotificationInboxOpenService {
                 .filter(notification::Column::State.eq(NotificationState::Unread)),
             |_| {
                 count = count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
-                Ok(())
+                Ok(true)
             },
         )
         .await?;
@@ -140,13 +140,14 @@ impl NotificationInboxOpenService {
 
     /// Internal bounded keyset scan. The cursor is advanced from raw rows even
     /// when a whole batch is denied. Owner failures abort rather than returning
-    /// an incomplete aggregate. Never expose the raw scan position to callers.
+    /// an incomplete aggregate. Returning false from accept stops the scan.
+    /// Never expose the raw scan position to callers.
     pub(crate) async fn scan_authorized_rows(
         &self,
         tenant_id: Uuid,
         recipient_id: Uuid,
         select: Select<notification::Entity>,
-        mut accept: impl FnMut(notification::Model) -> NotificationResult<()> + Send,
+        mut accept: impl FnMut(notification::Model) -> NotificationResult<bool> + Send,
     ) -> NotificationResult<()> {
         if tenant_id.is_nil() || recipient_id.is_nil() {
             return Err(NotificationError::Validation(
@@ -199,7 +200,9 @@ impl NotificationInboxOpenService {
                     })
                     .await?;
                 if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
-                    accept(stored)?;
+                    if !accept(stored)? {
+                        return Ok(());
+                    }
                 }
             }
             if complete {
@@ -207,6 +210,34 @@ impl NotificationInboxOpenService {
             }
             cursor = Some(next);
         }
+    }
+
+    /// Public continuation names only an authorized row, never a raw scan position.
+    pub(crate) async fn visible_page(
+        &self,
+        tenant_id: Uuid,
+        recipient_id: Uuid,
+        select: Select<notification::Entity>,
+        limit: usize,
+    ) -> NotificationResult<NotificationInboxPage> {
+        let mut items = Vec::with_capacity(limit + 1);
+        self.scan_authorized_rows(tenant_id, recipient_id, select, |stored| {
+            items.push(materialize_inbox_item(stored)?);
+            Ok(items.len() <= limit)
+        })
+        .await?;
+        let has_more = items.len() > limit;
+        items.truncate(limit);
+        let next_cursor = if has_more {
+            items.last().map(|item| encode_inbox_position_cursor(&item.created_at, item.id))
+        } else {
+            None
+        };
+        Ok(NotificationInboxPage {
+            items,
+            next_cursor,
+            has_more,
+        })
     }
 
     pub async fn authorize_open(
@@ -285,15 +316,10 @@ impl NotificationInboxOpenService {
     }
 }
 
-/// Lists a bounded raw inbox page and keeps only notifications that still pass the exact open-time
-/// recipient and source authorization pipeline.
-///
-/// The cursor advances by the last scanned raw row, not the last returned item. A page may therefore
-/// contain no items while still returning a next cursor. This preserves bounded work and forward
-/// progress when current privacy or source policy suppresses a contiguous range of stored rows.
+/// Lists a bounded page of currently authorized inbox items. Raw scan positions
+/// remain internal; continuation and lookahead depend only on visible items.
 #[derive(Clone)]
 pub struct NotificationInboxListService {
-    db: DatabaseConnection,
     open: NotificationInboxOpenService,
 }
 
@@ -304,7 +330,6 @@ impl NotificationInboxListService {
         policy: Arc<dyn NotificationRecipientPolicy>,
     ) -> Self {
         Self {
-            db: db.clone(),
             open: NotificationInboxOpenService::new(db, registry, policy),
         }
     }
@@ -339,38 +364,9 @@ impl NotificationInboxListService {
             );
         }
 
-        let mut rows = select
-            .order_by_desc(notification::Column::CreatedAt)
-            .order_by_desc(notification::Column::Id)
-            .limit(limit + 1)
-            .all(&self.db)
-            .await?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let next_cursor = has_more
-            .then(|| rows.last().map(encode_inbox_cursor))
-            .flatten();
-
-        let mut items = Vec::with_capacity(rows.len());
-        for stored in rows {
-            let decision = self
-                .open
-                .authorize_open(NotificationInboxOpenRequest {
-                    tenant_id: request.tenant_id,
-                    recipient_id: request.recipient_id,
-                    notification_id: stored.id,
-                })
-                .await?;
-            if matches!(decision, NotificationInboxOpenDecision::Allowed { .. }) {
-                items.push(materialize_inbox_item(stored)?);
-            }
-        }
-
-        Ok(NotificationInboxPage {
-            items,
-            next_cursor,
-            has_more,
-        })
+        self.open
+            .visible_page(request.tenant_id, request.recipient_id, select, limit as usize)
+            .await
     }
 }
 

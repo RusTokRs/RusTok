@@ -263,17 +263,24 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         request: NotificationInboxStorefrontGroupItemsRequest,
     ) -> Result<NotificationInboxPage, PortError> {
         let scope = resolve_scope(&context, PortCallPolicy::read())?;
-        self.group_items
-            .list_page(NotificationInboxGroupListRequest {
+        let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
+        tokio::time::timeout(
+            deadline,
+            self.group_items.list_page(NotificationInboxGroupListRequest {
                 tenant_id: scope.tenant_id,
                 recipient_id: scope.recipient_id,
                 group_key: request.group_key,
                 state: request.state,
                 cursor: request.cursor,
                 limit: request.limit,
-            })
-            .await
-            .map_err(notification_error_to_port_error)
+            }),
+        )
+        .await
+        .map_err(|_| PortError::timeout(
+            "notifications.storefront.aggregate_deadline",
+            "notification inbox listing deadline exceeded",
+        ))?
+        .map_err(notification_error_to_port_error)
     }
 
     async fn authorize_open(

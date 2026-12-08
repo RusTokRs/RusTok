@@ -202,8 +202,8 @@ the UUID tie-breaker.
 
 Every raw row passes through `NotificationInboxOpenService`. The read model exposes
 typed source/template data, actor, priority, state, and inbox timestamps, but no
-dedicated route or structural target fields. Continuation derives from the last raw
-row, so suppression may produce an empty advancing page. Retryable owner failures
+dedicated route or structural target fields. Continuation derives from the last visible
+item and requires an authorized lookahead. Hidden-only rows expose no cursor. Retryable owner failures
 abort without a partial result. Listing mutates no state or delivery attempt.
 
 ### Exact and bounded inbox state commands
@@ -257,8 +257,7 @@ archives remain durable and retry-safe.
 `m20260726_000015_populate_notification_group_keys` makes group identity durable at
 the persistence boundary. `NotificationInboxGroupListService` reads one exact
 tenant/recipient/group with an optional state filter, shared page bounds, the `i1`
-cursor, and current open-time authorization. Suppressed rows produce sparse
-advancing pages. The read changes no state or delivery attempt.
+cursor, and current open-time authorization. Suppressed rows do not consume visible page capacity or determine continuation. The read changes no state or delivery attempt.
 
 ### Bounded group summaries
 

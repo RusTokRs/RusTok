@@ -32,9 +32,9 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
   boundary while preserving explicit keys;
 - recheck recipient privacy and source target authorization at inbox open/list
   time;
-- list exact-recipient inbox rows through bounded sparse keyset pages;
+- list exact-recipient inbox rows through bounded visibility-authorized keyset pages;
 - list one exact stored notification group through the same authorization-aware
-  sparse pagination contract;
+  visible pagination contract;
 - summarize non-archived groups through bounded latest-activity pages with exact
   visibility-authorized item/unread counts and the latest visible item;
 - apply exact-item seen/read/mark-unread/archive transitions with terminal archive;
@@ -226,9 +226,9 @@ exposing their distinction. Retryable owner failures remain retryable.
 `NotificationInboxListService` scans exact-recipient rows in
 `created_at DESC, id DESC` order with a default page of 20 and a hard cap of 64.
 The versioned cursor preserves timestamp nanoseconds and the UUID tie-breaker. Each
-raw row reuses the open-time privacy and source authorization pipeline; suppressed
-rows may produce an empty page with a next cursor because progress is based on the
-last scanned raw row. Retryable failures abort the page without a partial result.
+raw row reuses the open-time privacy and source authorization pipeline. Raw scan
+positions are internal; the last visible item and a visible lookahead determine
+continuation. Fully suppressed rows cannot produce a cursor. Retryable failures abort the page without a partial result.
 
 The list read model exposes typed semantic/template fields and inbox timestamps but
 adds no dedicated target route or structural target fields. Open and list reads do
@@ -369,7 +369,7 @@ keys remain unchanged. PostgreSQL uses a `BEFORE INSERT` trigger; SQLite uses an
 `NotificationInboxGroupListService` selects one exact tenant, recipient, and stored
 group key with an optional exact state filter. It reuses the shared 20/64 bounds,
 the versioned `i1` cursor, and the open-time privacy/source authorization pipeline.
-Sparse pages advance by raw rows. The read mutates no inbox timestamp and creates
+Public pages advance only by authorized items. The read mutates no inbox timestamp and creates
 no delivery attempt.
 
 SQLite evidence is `tests/group_key_population_sqlite.rs` and

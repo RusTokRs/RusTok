@@ -59,11 +59,11 @@ for (const delivered of [
   "bounded_cursor_input",
   "composite_descending_keyset_cursor",
   "nanosecond_cursor_precision",
-  "limit_plus_one_raw_scan",
+  "bounded_internal_raw_scan",
   "open_service_reuse",
   "privacy_and_source_filtering",
-  "last_scanned_raw_cursor",
-  "sparse_page_progress",
+  "last_visible_cursor",
+  "visible_lookahead",
   "typed_sanitized_read_model",
   "dedicated_route_and_target_fields_not_exposed",
   "retryable_failure_atomicity",
@@ -166,10 +166,10 @@ for (const marker of [
   "notification::Column::Id.lt(cursor.id)",
   ".order_by_desc(notification::Column::CreatedAt)",
   ".order_by_desc(notification::Column::Id)",
-  ".limit(limit + 1)",
-  "let has_more = rows.len() > limit as usize",
-  "rows.truncate(limit as usize)",
-  "rows.last().map(encode_inbox_cursor)",
+  ".limit(batch_size)",
+  "let has_more = items.len() > limit",
+  "items.truncate(limit)",
+  "items.last().map(|item| encode_inbox_position_cursor",
   ".authorize_open(NotificationInboxOpenRequest {",
   "if matches!(decision, NotificationInboxOpenDecision::Allowed { .. })",
   "items.push(materialize_inbox_item(stored)?)",
@@ -196,18 +196,12 @@ if (itemStart < 0 || pageStart <= itemStart) {
   }
 }
 
-const queryIndex = inbox.indexOf("notification::Entity::find()");
-const cursorIndex = inbox.indexOf("rows.last().map(encode_inbox_cursor)");
-const openIndex = inbox.indexOf(".authorize_open(NotificationInboxOpenRequest {");
-const materializeIndex = inbox.indexOf("items.push(materialize_inbox_item(stored)?)");
-if (
-  queryIndex < 0 ||
-  cursorIndex < 0 ||
-  openIndex < 0 ||
-  materializeIndex < 0 ||
-  !(queryIndex < cursorIndex && cursorIndex < openIndex && openIndex < materializeIndex)
-) {
-  failures.push("raw scan and last-scanned cursor must precede open authorization and materialization");
+const scanIndex = inbox.indexOf("async fn scan_authorized_rows(");
+const openIndex = inbox.indexOf(".authorize_open(NotificationInboxOpenRequest {", scanIndex);
+const visibleIndex = inbox.indexOf("async fn visible_page(");
+const cursorIndex = inbox.indexOf("items.last().map(|item| encode_inbox_position_cursor", visibleIndex);
+if (scanIndex < 0 || openIndex < scanIndex || visibleIndex < openIndex || cursorIndex < visibleIndex) {
+  failures.push("authorized scan must precede visible cursor materialization");
 }
 
 for (const forbidden of [
@@ -253,15 +247,15 @@ for (const marker of [
 }
 
 for (const marker of [
-  "sparse_pages_advance_by_raw_rows_and_return_only_currently_authorized_items",
+  "visible_pages_skip_denied_rows_and_use_only_authorized_lookahead",
   "state_filter_foreign_recipient_and_invalid_cursor_fail_closed_before_authorization",
   "retryable_policy_and_source_failures_abort_pages_without_mutating_rows",
   "NotificationInboxListService::new",
   "NotificationInboxListRequest",
   "NotificationRecipientPolicyDecision::Suppress",
   "NotificationOpenAuthorization::Unavailable",
-  "empty raw page should still advance its cursor",
-  "second raw page should advance its cursor",
+  "first visible page",
+  "visible lookahead",
   "foreign recipient page should be indistinguishably empty",
   "invalid inbox cursor must fail before authorization",
   "retryable recipient policy failure must abort the whole page",
@@ -279,8 +273,8 @@ for (const marker of [
   "Requests default to 20 rows, are capped at 64",
   "Every raw row passes through `NotificationInboxOpenService`",
   "but no dedicated route or structural target fields",
-  "Continuation derives from the last raw row",
-  "empty advancing page",
+  "Continuation derives from the last visible item",
+  "Hidden-only rows expose no cursor",
   "### Exact and bounded inbox state commands",
   "`mark_seen`, `mark_read`, `mark_unread`",
   "inbox_listing_sqlite",
@@ -294,7 +288,7 @@ for (const marker of [
   "NotificationInboxOpenService",
   "NotificationInboxListService",
   "default page of 20 and a hard cap of 64",
-  "empty page with a next cursor",
+  "Fully suppressed rows cannot produce a cursor",
   "exact seen/read/archive state APIs",
 ]) {
   requireProse(failures, rootReadme, marker, "notifications root README");
@@ -304,7 +298,7 @@ for (const marker of [
   "`NotificationInboxListService` provides exact-recipient bounded listing with default/hard limits 20/64",
   "### `FORUM-20T`",
   "each raw row reuses `NotificationInboxOpenService`",
-  "empty page with a next cursor",
+  "produces continuation from the last visible item",
   "the typed list item adds no route or structural target fields",
   "inbox_listing_sqlite",
   "verify-forum-notification-inbox-listing.mjs",

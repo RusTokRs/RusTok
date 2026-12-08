@@ -264,7 +264,7 @@ impl NotificationInboxGroupSummaryService {
                 if latest_item.is_none() {
                     latest_item = Some(materialize_item(stored)?);
                 }
-                Ok(())
+                Ok(true)
             })
             .await?;
 

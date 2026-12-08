@@ -122,7 +122,7 @@ impl NotificationSourceProvider for SelectiveSourceProvider {
 }
 
 #[tokio::test]
-async fn exact_group_sparse_pages_exclude_other_groups_and_preserve_progress() {
+async fn exact_group_visible_pages_exclude_other_groups_and_hidden_positions() {
     let db = setup().await;
     let tenant_id = Uuid::from_u128(1);
     let recipient_id = Uuid::from_u128(2);
@@ -152,7 +152,7 @@ async fn exact_group_sparse_pages_exclude_other_groups_and_preserve_progress() {
 
     let policy_calls = Arc::new(Mutex::new(Vec::new()));
     let source_calls = Arc::new(Mutex::new(Vec::new()));
-    let service = service(
+    let listing = service(
         db.clone(),
         BTreeSet::from([Uuid::from_u128(105)]),
         BTreeSet::new(),
@@ -162,46 +162,20 @@ async fn exact_group_sparse_pages_exclude_other_groups_and_preserve_progress() {
         source_calls.clone(),
     );
 
-    let first = service
-        .list_page(group_request(
-            tenant_id,
-            recipient_id,
-            GROUP_A,
-            None,
-            None,
-            2,
-        ))
-        .await
-        .expect("first sparse group page should load");
-    assert!(first.items.is_empty());
+    let first = listing
+        .list_page(group_request(tenant_id, recipient_id, GROUP_A, None, None, 1))
+        .await.expect("first visible group page");
+    assert_eq!(first.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(2)]);
     assert!(first.has_more);
-    let cursor = first
-        .next_cursor
-        .expect("suppressed raw group page should still advance");
-
-    let second = service
-        .list_page(group_request(
-            tenant_id,
-            recipient_id,
-            GROUP_A,
-            None,
-            Some(cursor),
-            2,
-        ))
-        .await
-        .expect("terminal group page should load");
-    assert_eq!(
-        second.items.iter().map(|item| item.id).collect::<Vec<_>>(),
-        vec![Uuid::from_u128(2), Uuid::from_u128(1)]
-    );
+    let cursor = first.next_cursor.expect("visible lookahead");
+    assert!(cursor.ends_with(&Uuid::from_u128(2).to_string()));
+    let second = listing
+        .list_page(group_request(tenant_id, recipient_id, GROUP_A, None, Some(cursor), 2))
+        .await.expect("terminal group page");
+    assert_eq!(second.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(1)]);
     assert!(!second.has_more);
     assert!(second.next_cursor.is_none());
-    assert!(
-        second
-            .items
-            .iter()
-            .all(|item| item.state == NotificationState::Unread)
-    );
+    assert!(second.items.iter().all(|item| item.state == NotificationState::Unread));
 
     let policy_targets = policy_calls
         .lock()
@@ -215,6 +189,8 @@ async fn exact_group_sparse_pages_exclude_other_groups_and_preserve_progress() {
             Uuid::from_u128(105),
             Uuid::from_u128(104),
             Uuid::from_u128(102),
+            Uuid::from_u128(101),
+            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );
@@ -234,6 +210,26 @@ async fn exact_group_sparse_pages_exclude_other_groups_and_preserve_progress() {
     );
     assert!(!policy_targets.contains(&Uuid::from_u128(103)));
     assert!(!source_targets.contains(&Uuid::from_u128(103)));
+
+    let revoked = service(
+        db.clone(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::from([105, 104, 102, 101].map(Uuid::from_u128)),
+        BTreeSet::new(),
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let hidden = revoked
+        .list_page(group_request(tenant_id, recipient_id, GROUP_A, None, None, 1))
+        .await.expect("revoked group");
+    let missing = revoked
+        .list_page(group_request(tenant_id, recipient_id, "missing", None, None, 1))
+        .await.expect("missing group");
+    assert_eq!(hidden, missing);
+    assert!(hidden.items.is_empty());
+    assert!(!hidden.has_more);
+    assert!(hidden.next_cursor.is_none());
 
     let stored = notification::Entity::find()
         .filter(notification::Column::TenantId.eq(tenant_id))
