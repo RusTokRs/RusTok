@@ -183,7 +183,7 @@ pub fn Header(
             .cloned()
     });
     // The host's existing locale policy is the sole source of links. No
-    // policy (e.g. rendering a standalone preview) means no language menu.
+    // policy (e.g. rendering a standalone preview) or only one language means no menu.
     #[cfg(feature = "ssr")]
     let language_links =
         build_language_links(policy.iter().flat_map(|policy| policy.enabled_locales()));
@@ -253,7 +253,7 @@ pub fn Header(
 
                     {has_languages.then(|| view! {
                     <div class="relative">
-                        <details class="group">
+                        <details class="group" data-storefront-language-switcher="true">
                             <summary class="inline-flex items-center gap-1.5 rounded-xl border border-border/80 bg-secondary/60 px-3 py-1.5 text-xs font-semibold text-foreground cursor-pointer hover:bg-secondary hover:border-primary/40 transition-all list-none shadow-xs">
                                 <svg class="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <circle cx="12" cy="12" r="10" />

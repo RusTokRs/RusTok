@@ -25,7 +25,7 @@ async function graphql<T>(request: APIRequestContext, query: string, variables =
 
 test('published Blog block shows the same articles and category names in EN, RU and FR', async ({ request, page, baseURL }) => {
   test.skip(process.env.RUSTOK_BROWSER_MUTATIONS !== '1', 'Requires an explicitly opted-in, disposable browser database.');
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   expect(baseURL && new URL(baseURL).hostname, 'Only mutate a loopback test host').toBe('127.0.0.1');
   expect(process.env.RUSTOK_BROWSER_TENANT_SLUG ?? 'default').toBe('default');
   const email = process.env.SUPERADMIN_EMAIL;
@@ -41,15 +41,23 @@ test('published Blog block shows the same articles and category names in EN, RU 
   const tenant = await readTenant();
   expect(tenant.name, 'Only mutate the workflow-owned fixture tenant').toBe('Browser Smoke');
 
-  if (!tenant.siteLanguageSelection.enabledLanguages.some(({ locale }) => locale === 'fr')) {
-    await page.goto('/admin/login');
-    await page.locator('#signin-tenant').fill('default');
-    await page.locator('#signin-email').fill(email);
-    await page.locator('#signin-password').fill(password);
-    await page.locator('form button[type=submit]').click();
-    await expect(page).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
+  const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Site languages', exact: true }) });
+  let signedIn = false;
+  const openLanguageSettings = async () => {
+    if (!signedIn) {
+      await page.goto('/admin/login');
+      await page.locator('#signin-tenant').fill('default');
+      await page.locator('#signin-email').fill(email);
+      await page.locator('#signin-password').fill(password);
+      await page.locator('form button[type=submit]').click();
+      await expect(page).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
+      signedIn = true;
+    }
     await page.goto('/admin/modules/tenant');
-    const panel = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Site languages', exact: true }) });
+    await expect(panel).toBeVisible();
+  };
+  if (!tenant.siteLanguageSelection.enabledLanguages.some(({ locale }) => locale === 'fr')) {
+    await openLanguageSettings();
     const restore = panel.getByRole('listitem').filter({ has: page.getByText(/ · fr$/) }).getByRole('button', { name: 'Enable', exact: true });
     if (await restore.isVisible()) {
       await restore.click();
@@ -114,6 +122,8 @@ test('published Blog block shows the same articles and category names in EN, RU 
     }
   });
 
+  const homeHeadings = { en: 'RusToK Storefront', ru: 'Витрина RusToK', fr: 'Vitrine RusToK' };
+  const switcher = page.locator('[data-storefront-language-switcher="true"]');
   await test.step('read the public content and check the home Blog slot in all three languages', async () => {
     for (const locale of pilotLocales) {
       for (const category of blogCategories) {
@@ -125,6 +135,9 @@ test('published Blog block shows the same articles and category names in EN, RU 
       }
       const home = await page.goto(`/${locale}`);
       expect(home?.status()).toBe(200);
+      await expect(page.getByRole('heading', { name: homeHeadings[locale], exact: true })).toBeVisible();
+      await expect(switcher).toHaveCount(1);
+      await expect(switcher.locator('a[hreflang]')).toHaveCount(3);
       for (const article of blogArticles) {
         const record = published.get(article.key)!;
         const { post } = await graphql<{ post: Post }>(request, postQuery, { id: record.id, locale }, undefined, locale);
@@ -140,5 +153,34 @@ test('published Blog block shows the same articles and category names in EN, RU 
     const detail = await page.goto(`/fr/modules/blog?slug=${encodeURIComponent(record.slug)}`);
     expect(detail?.status()).toBe(200);
     await expect(page.getByText(feature.copy.fr.body, { exact: true }).first()).toBeVisible();
+  });
+  await test.step('keep English only and verify the whole shared storefront header loses its language menu', async () => {
+    await openLanguageSettings();
+    for (const locale of ['ru', 'fr'] as const) {
+      const row = panel.getByRole('listitem').filter({ has: page.getByText(new RegExp(` · ${locale}$`)) });
+      await row.getByRole('button', { name: 'Disable', exact: true }).click();
+      await expect(row.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
+    }
+    await expect.poll(async () => (await readTenant()).siteLanguageSelection.enabledLanguages.map(({ locale }) => locale))
+      .toEqual(['en']);
+
+    // The enabled-language menu is absent, not merely hidden, including through a stale locale URL.
+    for (const path of ['/', '/en', '/ru', '/fr', '/?lang=fr']) {
+      const response = await page.goto(path);
+      expect(response?.status(), path).toBe(200);
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+      await expect(page.getByRole('heading', { name: homeHeadings.en, exact: true })).toBeVisible();
+      await expect(switcher).toHaveCount(0);
+      for (const article of blogArticles) {
+        await expect(page.getByText(article.copy.en.title, { exact: true }).first()).toBeVisible();
+      }
+    }
+    const feature = blogArticles[0];
+    const record = published.get(feature.key)!;
+    const detail = await page.goto(`/fr/modules/blog?slug=${encodeURIComponent(record.slug)}`);
+    expect(detail?.status()).toBe(200);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByText(feature.copy.en.body, { exact: true }).first()).toBeVisible();
+    await expect(switcher).toHaveCount(0);
   });
 });

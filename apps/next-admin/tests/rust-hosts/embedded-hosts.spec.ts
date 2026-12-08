@@ -133,13 +133,12 @@ test('embedded login updates its copy when toggling the interface language', asy
   await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
 });
 
-test('embedded storefront serves the three pilot interface catalogs', async ({
+test('embedded storefront serves the two initially enabled interface catalogs', async ({
   page
 }) => {
   for (const [locale, title] of [
     ['en', 'RusToK Storefront'],
-    ['ru', 'Витрина RusToK'],
-    ['fr', 'Vitrine RusToK']
+    ['ru', 'Витрина RusToK']
   ]) {
     const response = await page.goto(`/${locale}`);
     expect(response?.status()).toBe(200);
