@@ -1,5 +1,6 @@
 pub(crate) use graphql_adapter::{
-    fetch_layout_deletion_blockers, recover_starter, save_starter_document, starter_editor_document,
+    fetch_layout_deletion_blockers, preview_starter_recovery, recover_starter,
+    save_starter_document, starter_editor_document,
 };
 mod asset_provider_adapter;
 mod builder_rollout_adapter;

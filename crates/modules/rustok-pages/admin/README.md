@@ -194,8 +194,11 @@ metadata. Unknown receipts remain read-only and do not resubmit operations.
   before leaving. **Recover starter from JSON** in either catalog opens the
   interactive Rust admin. Select a downloaded UTF-8 JSON file, or paste the
   text directly (up to 1 MiB). Selecting a file only fills the review field
-  in this tab; nothing is sent until you choose to create the starter, and a
-  failed read does not replace existing text. Recovery does not require the
+  in this tab; a failed read does not replace existing text. **Preview first
+  page** sends the selected JSON and language to Pages and renders an inert
+  copy without external media or any writes. Changes to the JSON or
+  language clear the preview. Only **Create separate starter** writes to the
+  catalog. Recovery does not require the
   original starter. Choose the exact locale for shared sections and supply a new key,
   name and category; no original metadata, cover, or layout is carried over.
   There is no automatic browser backup, merge, or in-place reimport.

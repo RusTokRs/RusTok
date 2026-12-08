@@ -34,6 +34,7 @@ const UPDATE_STARTER_METADATA_MUTATION: &str = "mutation UpdatePageStarterMetada
 const DELETE_STARTER_MUTATION: &str = "mutation DeletePageStarter($key: String!, $expectedRevision: UUID!) { deletePageStarter(key: $key, expectedRevision: $expectedRevision) }";
 const REPLACE_STARTER_FROM_PAGE_MUTATION: &str = "mutation ReplaceStarterFromPage($input: ReplacePageStarterFromPageGqlInput!) { replacePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
 const STARTER_EDITOR_DOCUMENT_QUERY: &str = "query StarterEditorDocument($key: String!, $expectedRevision: UUID, $locale: String!) { pageStarterEditorDocument(key: $key, expectedRevision: $expectedRevision, locale: $locale) { revision contentJson } }";
+const PREVIEW_STARTER_RECOVERY_QUERY: &str = "query PreviewPageStarterRecovery($contentJson: String!, $locale: String!) { previewPageStarterRecovery(contentJson: $contentJson, locale: $locale) }";
 const RECOVER_STARTER_MUTATION: &str = "mutation RecoverPageStarter($input: RecoverPageStarterGqlInput!) { recoverPageStarter(input: $input) { key revision } }";
 const SAVE_STARTER_DOCUMENT_MUTATION: &str = "mutation SaveStarterDocument($input: SavePageStarterDocumentGqlInput!) { savePageStarterDocument(input: $input) }";
 const SAVE_STARTER_FROM_PAGE_MUTATION: &str = "mutation SaveStarterFromPage($input: SavePageStarterFromPageGqlInput!) { savePageStarterFromPage(input: $input) { sourceLocale sourceState sourceRevision } }";
@@ -539,6 +540,27 @@ pub(crate) async fn starter_editor_document(
     )
     .await?;
     Ok(response.page_starter_editor_document)
+}
+
+pub(crate) async fn preview_starter_recovery(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: String,
+    content_json: String,
+) -> Result<String, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        preview_page_starter_recovery: String,
+    }
+    let response: Response = request(
+        PREVIEW_STARTER_RECOVERY_QUERY,
+        serde_json::json!({ "locale": locale, "contentJson": content_json }),
+        token,
+        tenant_slug,
+    )
+    .await?;
+    Ok(response.preview_page_starter_recovery)
 }
 
 pub(crate) async fn recover_starter(

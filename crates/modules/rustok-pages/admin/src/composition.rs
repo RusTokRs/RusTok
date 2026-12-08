@@ -592,13 +592,8 @@ fn CreatePageCard(
             .map_err(|error| error.to_string())
             .and_then(|html| {
                 let nonce = preview_nonce.get_value();
-                match nonce.as_deref() {
-                    Some(nonce) => fly::document_html_with_style_nonce(&html, nonce),
-                    None => fly::document_html_stylesheet(&html)
-                        .is_some()
-                        .then_some(html),
-                }
-                .ok_or_else(|| preview_error.get_value())
+                core::starter_preview_for_console(html, nonce.as_deref())
+                    .ok_or_else(|| preview_error.get_value())
             });
             Some((target, result))
         }

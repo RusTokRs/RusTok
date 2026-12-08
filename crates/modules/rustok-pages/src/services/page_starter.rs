@@ -445,13 +445,7 @@ impl PageStarterService {
         require_scope(security, Action::Manage)?;
         let locale = normalize_locale(&input.locale)?;
         require_unused_builtin_key(&input.key)?;
-        const MAX_RECOVERY_JSON_BYTES: usize = 1024 * 1024;
-        if input.content_json.len() > MAX_RECOVERY_JSON_BYTES {
-            return Err(PagesError::validation("Starter draft JSON exceeds 1 MiB"));
-        }
-        let mut content = serde_json::from_str(&input.content_json).map_err(|error| {
-            PagesError::validation(format!("Invalid starter draft JSON: {error}"))
-        })?;
+        let mut content = parse_recovery_content(&input.content_json)?;
         self.validate_editor_blueprint(tenant_id, &locale, &mut content)
             .await?;
         self.save(
@@ -471,12 +465,40 @@ impl PageStarterService {
         .await
     }
 
+    /// Render the first page of a pasted recovery body without creating a row.
+    pub async fn preview_recovery_draft(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        locale: &str,
+        content_json: &str,
+    ) -> PagesResult<String> {
+        require_scope(security, Action::Manage)?;
+        let locale = normalize_locale(locale)?;
+        let mut content = parse_recovery_content(content_json)?;
+        let document = self
+            .validate_editor_blueprint(tenant_id, &locale, &mut content)
+            .await?;
+        // Cloning enforces the same identity checks as creating a new starter and
+        // turns the blueprint into the page shape consumed by the static renderer.
+        let page_document = document
+            .clone_as_page(&mut fly::UniqueIdGenerator::new("page"))
+            .map_err(|error| {
+                PagesError::validation(format!("Cannot instantiate starter: {error}"))
+            })?;
+        let mut resolved = fly::resolve_symbol_instances(&page_document)
+            .map_err(|error| PagesError::validation(format!("Invalid starter symbols: {error}")))?;
+        strip_site_symbol_projection(&mut resolved.project_mut().extensions);
+        let project = encode_starter_editor_document(&resolved)?;
+        render_starter_preview(sanitize_starter_preview_body(&project)?)
+    }
+
     async fn validate_editor_blueprint(
         &self,
         tenant_id: Uuid,
         locale: &str,
         content: &mut serde_json::Value,
-    ) -> PagesResult<()> {
+    ) -> PagesResult<fly::ProjectDocument> {
         strip_embedded_symbol_catalog(content);
         let mut document = decode_thin_starter_blueprint(content)?;
         if document.document_kind() != fly::DocumentKind::StarterPreset {
@@ -497,7 +519,7 @@ impl PageStarterService {
         if let Some(error) = report.errors().next() {
             return Err(PagesError::validation(error.message.clone()));
         }
-        Ok(())
+        Ok(document)
     }
 
     async fn update_document_at_revision(
@@ -893,24 +915,10 @@ impl PageStarterService {
             let project = serde_json::from_str(&resolved).map_err(|error| {
                 PagesError::validation(format!("Invalid starter preview: {error}"))
             })?;
-            rustok_page_builder::sanitize_static_landing_project(&project)
-                .map_err(|error| {
-                    PagesError::validation(format!("Unsafe starter preview: {error}"))
-                })?
-                .project_data()
-                .clone()
+            sanitize_starter_preview_body(&project)?
         };
         snapshot.commit().await?;
-        let html = rustok_page_builder::render::PageBuilderRenderer
-            .render_document_html(
-                project,
-                fly::PageSelection::First,
-                rustok_page_builder::static_landing::static_publish_render_policy(),
-            )
-            .map_err(|error| {
-                PagesError::validation(format!("Cannot render starter preview: {error}"))
-            })?;
-        isolate_starter_preview(html)
+        render_starter_preview(project)
     }
 
     async fn get_selected_on(
@@ -946,6 +954,34 @@ impl PageStarterService {
             PagesError::validation(format!("Cannot serialize instantiated page: {error}"))
         })
     }
+}
+
+fn parse_recovery_content(content: &str) -> PagesResult<serde_json::Value> {
+    const MAX_RECOVERY_JSON_BYTES: usize = 1024 * 1024;
+    if content.len() > MAX_RECOVERY_JSON_BYTES {
+        return Err(PagesError::validation("Starter draft JSON exceeds 1 MiB"));
+    }
+    serde_json::from_str(content)
+        .map_err(|error| PagesError::validation(format!("Invalid starter draft JSON: {error}")))
+}
+
+fn sanitize_starter_preview_body(project: &serde_json::Value) -> PagesResult<serde_json::Value> {
+    rustok_page_builder::sanitize_static_landing_project(project)
+        .map(|sanitized| sanitized.project_data().clone())
+        .map_err(|error| PagesError::validation(format!("Unsafe starter preview: {error}")))
+}
+
+fn render_starter_preview(project: serde_json::Value) -> PagesResult<String> {
+    let html = rustok_page_builder::render::PageBuilderRenderer
+        .render_document_html(
+            project,
+            fly::PageSelection::First,
+            rustok_page_builder::static_landing::static_publish_render_policy(),
+        )
+        .map_err(|error| {
+            PagesError::validation(format!("Cannot render starter preview: {error}"))
+        })?;
+    isolate_starter_preview(html)
 }
 
 // Keep Fly's canonical opening and body markers so the embedding host can

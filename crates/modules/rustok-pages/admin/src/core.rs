@@ -3,6 +3,16 @@ use rustok_page_builder::PAGE_BUILDER_DOCUMENT_FORMAT;
 use rustok_ui_core::{AdminQueryKey, normalize_ui_text, parse_ui_csv};
 use serde_json::{Value, json};
 
+/// Fit a static starter preview to the admin frame's inherited style policy.
+pub(crate) fn starter_preview_for_console(html: String, nonce: Option<&str>) -> Option<String> {
+    match nonce {
+        Some(nonce) => fly::document_html_with_style_nonce(&html, nonce),
+        None => fly::document_html_stylesheet(&html)
+            .is_some()
+            .then_some(html),
+    }
+}
+
 pub(crate) fn starter_body_is_dirty(
     draft: Option<&fly::ProjectDocument>,
     saved: Option<&fly::ProjectDocument>,

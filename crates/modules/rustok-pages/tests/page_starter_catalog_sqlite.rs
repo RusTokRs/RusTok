@@ -1884,3 +1884,55 @@ async fn raw_and_copied_starters_keep_references_not_catalog_snapshots() -> Test
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn recovery_preview_is_first_page_only_and_creates_no_records() -> TestResult<()> {
+    use rustok_api::Permission;
+    use rustok_core::UserRole;
+    use rustok_pages::entities::{page, page_starter};
+    use sea_orm::{EntityTrait, PaginatorTrait};
+
+    let tenant = Uuid::new_v4();
+    let db = setup_db(tenant).await?;
+    let service = PageStarterService::new(db.clone());
+    let actor = SecurityContext::system();
+    let body = json!({
+        "flyDocumentKind": "starter_preset",
+        "pages": [
+            {"id": "intro", "component": {"id": "root-intro", "type": "wrapper", "components": [
+                {"id": "intro-text", "type": "text", "content": "Recovery first page"}
+            ]}},
+            {"id": "more", "component": {"id": "root-more", "type": "wrapper", "components": [
+                {"id": "more-text", "type": "text", "content": "Another recovery page"}
+            ]}}
+        ]
+    })
+    .to_string();
+    let html = service
+        .preview_recovery_draft(tenant, &actor, "en", &body)
+        .await?;
+    assert!(html.contains("Recovery first page"));
+    assert!(!html.contains("Another recovery page"));
+    assert!(html.contains("form-action 'none'"));
+    assert!(html.contains("<div inert>"));
+    let reader = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::PAGES_READ],
+    );
+    assert!(matches!(
+        service
+            .preview_recovery_draft(tenant, &reader, "en", &body)
+            .await,
+        Err(PagesError::Forbidden(_))
+    ));
+    assert!(matches!(
+        service
+            .preview_recovery_draft(tenant, &actor, "en", "{}")
+            .await,
+        Err(PagesError::Validation(_))
+    ));
+    assert_eq!(page_starter::Entity::find().count(&db).await?, 0);
+    assert_eq!(page::Entity::find().count(&db).await?, 0);
+    Ok(())
+}

@@ -257,6 +257,22 @@ impl PageStarterQuery {
             .map_err(starter_error)
     }
 
+    /// Static preview of a recovery document. No catalog row or page is created.
+    async fn preview_page_starter_recovery(
+        &self,
+        ctx: &Context<'_>,
+        content_json: String,
+        locale: String,
+        tenant_id: Option<Uuid>,
+    ) -> Result<String> {
+        require_module_enabled(ctx, "pages").await?;
+        let (tenant_id, security) = scope(ctx, tenant_id, Permission::PAGES_MANAGE)?;
+        PageStarterService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .preview_recovery_draft(tenant_id, &security, &locale, &content_json)
+            .await
+            .map_err(starter_error)
+    }
+
     /// A null expected revision reads the current tenant row without modifying it.
     async fn page_starter_editor_document(
         &self,

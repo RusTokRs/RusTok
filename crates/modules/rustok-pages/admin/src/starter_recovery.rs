@@ -3,8 +3,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
-use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Button, Input, Textarea};
+use rustok_ui_core::{UiCspNonce, UiRouteContext};
+use rustok_ui_leptos::{Button, ButtonVariant, Input, Textarea};
 
 use crate::{
     access::effective_permissions_grant, i18n::t, model::StarterRecoveryInput,
@@ -37,6 +37,17 @@ pub(crate) fn StarterRecovery(
     let category_label = message("pages.starter.category", "Category");
     let locale_label = message("pages.starter.visualLocale", "Language for shared sections");
     let json_label = message("pages.starter.visualDraftJson", "Starter draft JSON");
+    let preview_label = message("pages.starter.recoveryPreview", "Preview first page");
+    let preview_help = message(
+        "pages.starter.recoveryPreviewHelp",
+        "Preview checks and renders the first page in the chosen language. It does not create a starter or load external media.",
+    );
+    let preview_failed = message(
+        "pages.starter.recoveryPreviewFailed",
+        "Could not preview this JSON.",
+    );
+    let preview_nonce =
+        StoredValue::new(use_context::<UiCspNonce>().map(|nonce| nonce.as_str().to_owned()));
     let submit_label = message("pages.starter.recoverySubmit", "Create separate starter");
     let open_label = message(
         "pages.starter.recoveryOpen",
@@ -55,10 +66,62 @@ pub(crate) fn StarterRecovery(
     crate::starter_leave_guard::warn_before_unload(Signal::derive(move || {
         json.with(|value| !value.trim().is_empty())
     }));
+    let previewing = RwSignal::new(false);
+    let preview = RwSignal::new(None::<String>);
+    let preview_generation = RwSignal::new(0u64);
+    let invalidate_preview = move || {
+        preview_generation.update(|value| *value = value.wrapping_add(1));
+        preview.set(None);
+    };
     let reading = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let failure = RwSignal::new(None::<String>);
     let created = RwSignal::new(None::<String>);
+
+    let show_preview = move || {
+        if busy.get_untracked()
+            || reading.get_untracked()
+            || previewing.get_untracked()
+            || created.with_untracked(Option::is_some)
+            || json.with_untracked(|text| text.trim().is_empty())
+        {
+            return;
+        }
+        let Some(context) = owner() else { return };
+        let request_locale = locale.get_untracked();
+        let request_json = json.get_untracked();
+        let generation = preview_generation.get_untracked();
+        let auth = token.get_untracked();
+        failure.set(None);
+        preview.set(None);
+        previewing.set(true);
+        spawn_local(async move {
+            let result = transport::preview_starter_recovery(
+                auth,
+                context.1.clone(),
+                request_locale,
+                request_json,
+            )
+            .await;
+            if preview.is_disposed() || owner() != Some(context) {
+                return;
+            }
+            previewing.set(false);
+            if preview_generation.get_untracked() != generation {
+                return;
+            }
+            match result {
+                Ok(html) => match crate::core::starter_preview_for_console(
+                    html,
+                    preview_nonce.get_value().as_deref(),
+                ) {
+                    Some(html) => preview.set(Some(html)),
+                    None => failure.set(Some(preview_failed.get_value())),
+                },
+                Err(error) => failure.set(Some(format!("{} {error}", preview_failed.get_value()))),
+            }
+        });
+    };
 
     #[cfg(target_arch = "wasm32")]
     let file_input = {
@@ -69,7 +132,7 @@ pub(crate) fn StarterRecovery(
         let label = message("pages.starter.recoveryFile", "Choose JSON file");
         let hint = message(
             "pages.starter.recoveryFileHint",
-            "A valid file replaces the text below. Nothing is sent until you create the starter.",
+            "Selecting a valid file fills the field locally. JSON is sent only when you request a preview or create the starter.",
         );
         let loading = message("pages.starter.recoveryFileLoading", "Reading JSON file…");
         let loaded = message(
@@ -99,6 +162,7 @@ pub(crate) fn StarterRecovery(
             };
             if busy.get_untracked()
                 || reading.get_untracked()
+                || previewing.get_untracked()
                 || created.with_untracked(Option::is_some)
             {
                 return;
@@ -114,6 +178,7 @@ pub(crate) fn StarterRecovery(
                 }
                 match result {
                     Ok(text) => {
+                        invalidate_preview();
                         json.set(text);
                         status.set(true);
                     }
@@ -151,7 +216,7 @@ pub(crate) fn StarterRecovery(
             <Show when=move || created.with(Option::is_none)>
                 <form class="space-y-3" on:submit=move |event| {
                     event.prevent_default();
-                    if busy.get_untracked() || reading.get_untracked() || created.with_untracked(Option::is_some) {
+                    if busy.get_untracked() || reading.get_untracked() || previewing.get_untracked() || created.with_untracked(Option::is_some) {
                         return;
                     }
                     let Some(context) = owner() else { return };
@@ -172,6 +237,7 @@ pub(crate) fn StarterRecovery(
                         match result {
                             Ok((key, revision)) => {
                                 json.set(String::new());
+                                preview.set(None);
                                 created.set(Some(recovered_editor_href(&path.get_value(), &key, &revision, launch_locale)));
                                 starter_generation.update(|value| *value = value.wrapping_add(1));
                             }
@@ -180,7 +246,7 @@ pub(crate) fn StarterRecovery(
                         busy.set(false);
                     });
                 }>
-                    <fieldset disabled=move || busy.get() || reading.get() class="space-y-2">
+                    <fieldset disabled=move || busy.get() || reading.get() || previewing.get() class="space-y-2">
                         <label class="block text-sm">{key_label.get_value()}
                             <Input value=key.read_only() set_value=key.write_only() required=true />
                         </label>
@@ -191,15 +257,31 @@ pub(crate) fn StarterRecovery(
                             <Input value=category.read_only() set_value=category.write_only() required=true />
                         </label>
                         <label class="block text-sm">{locale_label.get_value()}
-                            <Input value=locale.read_only() set_value=locale.write_only() required=true />
+                            <Input value=locale.read_only() set_value=locale.write_only() required=true
+                                on_change=Callback::new(move |_| invalidate_preview()) />
                         </label>
                         {file_input()}
                         <label class="block text-sm">{json_label.get_value()}
                             <Textarea value=json.read_only() set_value=json.write_only() rows=8
+                                on_input=Callback::new(move |_| invalidate_preview())
                                 class="font-mono text-xs" required=true />
                         </label>
                     </fieldset>
-                    <Button r#type="submit" loading=move || busy.get() disabled=move || reading.get()>{submit_label.get_value()}</Button>
+                    <div class="flex flex-wrap gap-2">
+                        <Button r#type="button" variant=ButtonVariant::Outline loading=move || previewing.get()
+                            disabled=move || busy.get() || reading.get() || json.with(|text| text.trim().is_empty())
+                            on_click=Box::new(show_preview)>{preview_label.get_value()}</Button>
+                        <Button r#type="submit" loading=move || busy.get() disabled=move || reading.get() || previewing.get()>
+                            {submit_label.get_value()}
+                        </Button>
+                    </div>
+                    {move || preview.get().map(|html| view! {
+                        <div class="space-y-2">
+                            <p class="text-sm">{preview_help.get_value()}</p>
+                            <iframe class="h-96 w-full rounded border border-border" title=preview_label.get_value()
+                                sandbox="" referrerpolicy="no-referrer" srcdoc=html />
+                        </div>
+                    })}
                 </form>
             </Show>
             {move || failure.get().map(|message| view! { <p role="alert">{message}</p> })}
