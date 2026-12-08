@@ -1,5 +1,6 @@
 use async_graphql::dataloader::DataLoader;
 use chrono::Utc;
+use rustok_api::Patch;
 use rustok_core::events::TransactionalEventBus;
 use rustok_profiles::dto::{ProfileVisibility, UpsertProfileInput};
 use rustok_profiles::entities;
@@ -544,13 +545,54 @@ async fn targeted_updates_modify_existing_profile() {
     let updated = mutations
         .update_profile_media_with_event(
             mutation_context(tenant_id, user_id, Some("en")),
-            Some(avatar_media_id),
-            Some(banner_media_id),
+            Patch::Set(avatar_media_id),
+            Patch::Set(banner_media_id),
         )
         .await
         .unwrap();
     assert_eq!(updated.avatar_media_id, Some(avatar_media_id));
     assert_eq!(updated.banner_media_id, Some(banner_media_id));
+}
+
+#[tokio::test]
+async fn media_patch_only_changes_the_supplied_slots() {
+    let (db, service, event_bus) = setup_context().await;
+    let mutations = ProfileMutationService::new(&db, &event_bus);
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let context = mutation_context(tenant_id, user_id, Some("en"));
+    let initial = mutations
+        .upsert_profile_with_event(context, profile_input())
+        .await
+        .unwrap();
+    let avatar_id = Uuid::new_v4();
+
+    let result = mutations
+        .update_profile_media_with_event(context, Patch::Set(avatar_id), Patch::Keep)
+        .await
+        .unwrap();
+    assert_eq!(result.avatar_media_id, Some(avatar_id));
+    assert_eq!(result.banner_media_id, initial.banner_media_id);
+    assert_eq!(result.preferred_locale, initial.preferred_locale);
+
+    let result = mutations
+        .update_profile_media_with_event(context, Patch::Clear, Patch::Keep)
+        .await
+        .unwrap();
+    assert_eq!(result.avatar_media_id, None);
+    assert_eq!(result.banner_media_id, initial.banner_media_id);
+    assert!(matches!(
+        mutations
+            .update_profile_media_with_event(context, Patch::Keep, Patch::Keep)
+            .await,
+        Err(ProfileError::Validation(_))
+    ));
+
+    let persisted = service
+        .get_profile(tenant_id, user_id, None, Some("en"))
+        .await
+        .unwrap();
+    assert_eq!(persisted, result);
 }
 
 #[tokio::test]

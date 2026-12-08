@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
-use async_graphql::{ComplexObject, Context, Enum, InputObject, SimpleObject};
-use rustok_api::{ChannelContext, PortActor, PortContext, RequestContext};
+use async_graphql::{ComplexObject, Context, Enum, InputObject, MaybeUndefined, SimpleObject};
+use rustok_api::{ChannelContext, Patch, PortActor, PortContext, RequestContext};
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_media::{MediaPublicImageProvider, MediaPublicImageReadPort, MediaPublicImageService};
 use rustok_storage::StorageRuntime;
@@ -266,6 +266,47 @@ pub struct GqlUpdateMyProfileContentInput {
 
 #[derive(InputObject, Debug, Clone)]
 pub struct GqlUpdateMyProfileMediaInput {
-    pub avatar_media_id: Option<Uuid>,
-    pub banner_media_id: Option<Uuid>,
+    /// Omit to keep the current avatar; pass null to remove it.
+    pub avatar_media_id: MaybeUndefined<Uuid>,
+    /// Omit to keep the current banner; pass null to remove it.
+    pub banner_media_id: MaybeUndefined<Uuid>,
+}
+
+impl GqlUpdateMyProfileMediaInput {
+    pub(super) fn into_patches(self) -> (Patch<Uuid>, Patch<Uuid>) {
+        fn media_patch(input: MaybeUndefined<Uuid>) -> Patch<Uuid> {
+            match input {
+                MaybeUndefined::Undefined => Patch::Keep,
+                MaybeUndefined::Null => Patch::Clear,
+                MaybeUndefined::Value(id) => Patch::Set(id),
+            }
+        }
+
+        (
+            media_patch(self.avatar_media_id),
+            media_patch(self.banner_media_id),
+        )
+    }
+}
+
+#[cfg(test)]
+mod profile_media_patch_tests {
+    use super::*;
+    use async_graphql::{InputType, Value};
+
+    #[test]
+    fn graphql_media_input_distinguishes_omission_null_and_asset() {
+        let id = Uuid::new_v4();
+        let value = Value::from_json(serde_json::json!({ "avatarMediaId": id })).unwrap();
+        let patch = GqlUpdateMyProfileMediaInput::parse(Some(value)).unwrap();
+        assert_eq!(patch.into_patches(), (Patch::Set(id), Patch::Keep));
+
+        let value = Value::from_json(serde_json::json!({ "bannerMediaId": null })).unwrap();
+        let patch = GqlUpdateMyProfileMediaInput::parse(Some(value)).unwrap();
+        assert_eq!(patch.into_patches(), (Patch::Keep, Patch::Clear));
+
+        let value = Value::from_json(serde_json::json!({})).unwrap();
+        let patch = GqlUpdateMyProfileMediaInput::parse(Some(value)).unwrap();
+        assert_eq!(patch.into_patches(), (Patch::Keep, Patch::Keep));
+    }
 }

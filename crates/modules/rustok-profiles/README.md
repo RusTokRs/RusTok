@@ -74,6 +74,13 @@
 - `migrations::*`
 - `storefront/` package exporting `ProfilesView`
 
+## Known limitations / pending implementation
+
+The self-service GraphQL API can update the preferred locale and change either
+media slot without replacing the other one. The storefront does not yet mount
+these editors. A future editor must bind the current tenant and actor and use
+a Media-owned asset picker for avatars; Auth keeps its separate account form.
+
 ## Docs
 
 - [Public Contract Reference (CRATE_API.md)](./CRATE_API.md)

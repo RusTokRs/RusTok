@@ -123,7 +123,7 @@ for (const marker of [
   "preferred production mutation boundary",
   "transactional event bus",
   "owner-write/outbox transaction",
-  "Publish `ProfileUpdated` through the transactional outbox as part of active production profile-write transactions.",
+  "Publish `ProfileUpdated` through the host-selected Events writer in profile-write transactions.",
 ]) {
   requireMarker(profilesReadme, marker, profilesReadmePath);
 }

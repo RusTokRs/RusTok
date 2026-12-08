@@ -2,7 +2,7 @@ use std::{future::Future, time::Duration};
 
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{
-    AuthContext, PortContext, PortError, PortErrorKind, TenantContext,
+    AuthContext, Patch, PortContext, PortError, PortErrorKind, TenantContext,
     graphql::{GraphQLError, require_module_enabled},
 };
 use rustok_core::events::TransactionalEventBus;
@@ -178,12 +178,17 @@ impl ProfilesMutation {
         let mutations = ProfileMutationService::new(db, event_bus);
         let tenant = ctx.data::<TenantContext>()?;
 
+        let (avatar_media_id, banner_media_id) = input.into_patches();
+        let asset_to_validate = |patch: &Patch<Uuid>| match patch {
+            Patch::Set(id) => Some(*id),
+            Patch::Clear | Patch::Keep => None,
+        };
         validate_profile_media_references(
             ctx,
             &auth,
             tenant.id,
-            input.avatar_media_id,
-            input.banner_media_id,
+            asset_to_validate(&avatar_media_id),
+            asset_to_validate(&banner_media_id),
         )
         .await?;
 
@@ -193,8 +198,8 @@ impl ProfilesMutation {
             auth.user_id,
             mutations.update_profile_media_with_event(
                 self_service_mutation_context(tenant, auth.user_id),
-                input.avatar_media_id,
-                input.banner_media_id,
+                avatar_media_id,
+                banner_media_id,
             ),
         )
         .await?;
@@ -237,13 +242,6 @@ async fn validate_profile_media_references(
     avatar_media_id: Option<Uuid>,
     banner_media_id: Option<Uuid>,
 ) -> Result<()> {
-    // INVARIANT: In-memory authorization check verifies the caller session tenant matches the target tenant.
-    if auth.tenant_id != tenant_id {
-        return Err(<FieldError as GraphQLError>::permission_denied(
-            "Profile media updates must use the current tenant",
-        ));
-    }
-
     if avatar_media_id.is_none() && banner_media_id.is_none() {
         return Ok(());
     }
@@ -300,6 +298,12 @@ fn require_human_user(ctx: &Context<'_>) -> Result<AuthContext> {
     if auth.is_service_principal() {
         return Err(<FieldError as GraphQLError>::permission_denied(
             "Profile self-service mutations require human-user credentials",
+        ));
+    }
+    let tenant = ctx.data::<TenantContext>()?;
+    if auth.tenant_id != tenant.id {
+        return Err(<FieldError as GraphQLError>::permission_denied(
+            "Profile self-service mutations must use the current tenant",
         ));
     }
     Ok(auth)

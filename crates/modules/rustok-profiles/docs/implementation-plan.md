@@ -29,6 +29,11 @@ In particular, it never authorizes from an event and never authorizes visibility
 Media descriptors remain Media-owned. Profiles validates tenant, uploader, and
 MIME constraints and exposes only Media-selected descriptors; storage keys,
 provider endpoints, and ingress construction remain outside Profiles.
+The self-service GraphQL media mutation distinguishes omitted slots from
+explicit removal, so editing an avatar does not overwrite the banner.
+The preferred-locale and media editors are not yet mounted in the client
+surface; a follow-up must use the self-service owner ports and a Media-backed
+asset chooser instead of restoring the old Auth form fields.
 
 The storefront mounts `/modules/profiles?handle=<handle>`, supports SSR-first
 native and explicit GraphQL transports, package i18n, approved avatar/banner

@@ -1,4 +1,5 @@
 use chrono::Utc;
+use rustok_api::Patch;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
@@ -15,9 +16,14 @@ pub(crate) async fn update_profile_media_with_event(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
     context: ProfileMutationContext<'_>,
-    avatar_media_id: Option<Uuid>,
-    banner_media_id: Option<Uuid>,
+    avatar_media_id: Patch<Uuid>,
+    banner_media_id: Patch<Uuid>,
 ) -> ProfileResult<ProfileRecord> {
+    if avatar_media_id.is_keep() && banner_media_id.is_keep() {
+        return Err(ProfileError::Validation(
+            "at least one profile media field must be supplied".to_string(),
+        ));
+    }
     let ProfileMutationContext {
         tenant_id,
         actor_id,
@@ -32,8 +38,18 @@ pub(crate) async fn update_profile_media_with_event(
         .ok_or(ProfileError::ProfileNotFound(user_id))?;
 
     let mut active: entities::profile::ActiveModel = profile.into();
-    active.avatar_media_id = Set(avatar_media_id);
-    active.banner_media_id = Set(banner_media_id);
+    // An omitted field stays Unchanged, so a concurrent write to the other
+    // slot is never overwritten by a stale read of the profile.
+    match avatar_media_id {
+        Patch::Keep => {}
+        Patch::Set(id) => active.avatar_media_id = Set(Some(id)),
+        Patch::Clear => active.avatar_media_id = Set(None),
+    }
+    match banner_media_id {
+        Patch::Keep => {}
+        Patch::Set(id) => active.banner_media_id = Set(Some(id)),
+        Patch::Clear => active.banner_media_id = Set(None),
+    }
     active.updated_at = Set(Utc::now().into());
     let profile = active.update(&txn).await?;
 

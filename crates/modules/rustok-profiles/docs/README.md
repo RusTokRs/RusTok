@@ -26,6 +26,11 @@
 - `ProfileImagePresentation`, which accepts Media-selected absolute or root-relative image descriptors and rejects storage-relative/opaque/non-image descriptors that have not been made public by Media;
 - public handle, display name, bio, avatar/banner references, locale, and visibility policy;
 - GraphQL read/write surfaces for public profile lookup and self-service edit paths;
+  self-service mutations require a human account in the request tenant.
+  `updateMyProfileMedia` patches the avatar and banner independently: omit a
+  slot to retain it, send `null` to remove it, or pass a Media asset UUID
+  validated for the caller, tenant and slot. An empty patch is invalid; the
+  media write still commits atomically with `profile.updated`.
 - `rustok-profiles-storefront` with `core`, explicit native/GraphQL `transport`, locale bundles, and Leptos UI;
 - `PROFILE_OPERATION_TARGET`, `PROFILE_BACKFILL_OPERATION`, `ProfileOperation`, `ProfileOperationTimer`, `ProfileBackfillTimer`, and stable `ProfileError` code/retryability classification;
 - event contract `profile.updated` and owner-local CLI backfill path for existing users.

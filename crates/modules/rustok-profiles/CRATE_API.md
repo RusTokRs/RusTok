@@ -31,6 +31,9 @@
 ## Minimum Contract Set
 - `ProfileService`: User profile fetching, handle normalization and reservation checks, presentation mapping.
 - `ProfileMutationService`: Profile creation, update, visibility changes, and deactivation.
+  `update_profile_media_with_event` accepts a `rustok_api::Patch<Uuid>`
+  for each slot: `Keep`, `Clear`, or `Set`. A patch that keeps both slots
+  is rejected. GraphQL maps omission and explicit null to different commands.
 - `ProfilesReader` & `ProfileSummaryReader`: Cross-boundary read port for profile summaries.
 - `ProfilePrivacyService`: Evaluates profile access rules (`evaluate_profile_access`) based on audience, owner status, blocks, and follower state.
 - `ProfileSummaryLoader`: Batch dataloader for high-performance profile resolution across downstream modules.

@@ -1,3 +1,4 @@
+use rustok_api::Patch;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -98,8 +99,8 @@ impl<'a> ProfileMutationService<'a> {
     pub async fn update_profile_media_with_event(
         &self,
         context: ProfileMutationContext<'_>,
-        avatar_media_id: Option<Uuid>,
-        banner_media_id: Option<Uuid>,
+        avatar_media_id: Patch<Uuid>,
+        banner_media_id: Patch<Uuid>,
     ) -> ProfileResult<ProfileRecord> {
         update_profile_media_with_event(
             self.db,
