@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-08](./2026-12-08-module-presets.md) | Module presets and installation defaults | Accepted | Not started | Partially supersedes deployment-extension exception in [Core and Optional](./2026-02-19-module-kind-core-vs-optional.md); extends [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md) |
 | [2026-12-08](./2026-12-08-module-physical-object-identity.md) | Modules physical object identity | Accepted | In progress | Extends [Direct object-store runtime and owner-local lifecycle](./2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md) |
 | [2026-12-08](./2026-12-08-leptos-module-package-selection.md) | Select Leptos module packages at build time | Accepted | In progress | Extends [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md) |
 | [2026-12-08](./2026-12-08-forum-quote-content-history.md) | Forum quote references pin immutable localized content snapshots with publication proof | Accepted | In progress | Extends [Forum first-publication event lifecycle](./2026-10-28-forum-first-publication-event-lifecycle.md) |
@@ -307,5 +308,5 @@ Non-ADR plans and research documents do not belong in this registry.
 | [2026-02-26](./2026-02-26-auth-lifecycle-unification-session-invalidation.md) | Auth lifecycle unification and session invalidation policy | Accepted | Not tracked | — |
 | [2026-02-25](./2026-02-25-shared-design-system-shadcn-port.md) | Unified design system with shadcn/ui CSS variables | Accepted | Not tracked | — |
 | [2026-02-19](./2026-02-19-rustok-events-canonical-contract.md) | Canonical event contract in `rustok-events` | Proposed | Not started | — |
-| [2026-02-19](./2026-02-19-module-kind-core-vs-optional.md) | Module split into Core and Optional | Accepted | Implemented | — |
+| [2026-02-19](./2026-02-19-module-kind-core-vs-optional.md) | Module split into Core and Optional | Accepted | Implemented | Deployment-extension exception partially superseded by [Module presets and installation defaults](./2026-12-08-module-presets.md); runtime cutover pending |
 | [2026-02-19](./2026-02-19-core-server-module-bundles-routing.md) | Auto-registration of HTTP routes and `core-server` / `module-bundles` split | Proposed | Not started | — |

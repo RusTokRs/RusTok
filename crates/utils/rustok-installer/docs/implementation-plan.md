@@ -1,5 +1,9 @@
 # Implementation Plan for `rustok-installer`
 
+## Functional preset delivery
+
+The cross-component [Module Presets and Installation Plan](../../../../docs/modules/module-presets-plan.md) owns the functional selection, default AI, opt-in infrastructure, preset preview, installer/UI wiring and demo-data milestones. It extends the existing installer contracts and rollout path; it does not replace this owner plan or change the current runtime behavior. Record preset progress there rather than duplicating its checklist here.
+
 ## Current state
 
 `rustok-installer` owns the neutral install-plan, preflight, state-machine,

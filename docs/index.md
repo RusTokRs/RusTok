@@ -83,6 +83,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [`rustok-manifest` Foundation Documentation](../crates/libs/rustok-manifest/docs/README.md)
 - [`rustok-runtime` Portable Instance and Deployment Primitives](../crates/libs/rustok-runtime/docs/README.md)
 - [Module Control-plane Consolidation Plan](./modules/module-control-plane-consolidation-plan.md)
+- [Module Presets and Installation Plan](./modules/module-presets-plan.md) — composable functional presets, default AI, opt-in infrastructure, install and demo-data delivery.
 - [`rustok-build-source` Deterministic Source Archives](../crates/utils/rustok-build-source/docs/README.md)
 - [`rustok-build-publication` Credential and Signing Foundation](../crates/utils/rustok-build-publication/docs/README.md)
 - [`rustok-module-build-worker` Documentation](../crates/workers/rustok-module-build-worker/docs/README.md)

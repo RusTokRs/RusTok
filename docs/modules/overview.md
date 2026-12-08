@@ -32,6 +32,10 @@ It is important to distinguish:
 - Support/library crate — a shared dependency or infrastructure layer that lives in `crates/` but is not a platform module;
 - Capability extension — a deployment-scoped runtime capability declared with `runtime = "extension"` and composed globally when compiled.
 
+## Accepted target: functional presets
+
+The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains only Core and Optional. AI is intended to be Optional and default-selected, with Iggy Connector and Alloy individually opt-in and default-off. Functional presets are combinable selection aids; Pages and Page Builder remain Optional. The generated topology below describes the current implementation, including the still-existing extension packaging and lifecycle protections. The safe cutover, dependency closure, installer, surface controls and demo data are tracked in the separate [Module Presets and Installation Plan](module-presets-plan.md). No runtime change is implied by this link.
+
 ## Documentation Sources of Truth
 
 - Root `README.md` of the component in English captures the public contract:
