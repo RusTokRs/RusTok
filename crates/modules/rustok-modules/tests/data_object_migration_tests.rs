@@ -252,6 +252,25 @@ impl Fixture {
             assert_eq!(actual, bytes);
             let size = i64::try_from(actual.len()).expect("checked object size");
             let hash = digest(&actual);
+            execute(
+                &db,
+                "INSERT INTO module_artifact_data_physical_keys
+                 (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
+                 VALUES (?1,?2,?3,?4,'reserved')",
+                vec![
+                    key.clone().into(),
+                    request.tenant_id.to_string().into(),
+                    request.data_owner_id.to_string().into(),
+                    request.source_namespace_instance_id.to_string().into(),
+                ],
+            )
+            .await;
+            execute(
+                &db,
+                "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key=?1",
+                vec![key.clone().into()],
+            )
+            .await;
             execute(&db,"INSERT INTO module_artifact_data_objects
                 (tenant_id,data_owner_id,namespace_instance_id,object_name,storage_key,content_type,size_bytes,digest_sha256,revision,created_at,updated_at)
                 VALUES (?1,?2,?3,?4,?5,'application/octet-stream',?6,?7,1,?8,?8)",
@@ -301,6 +320,17 @@ impl Fixture {
     async fn assert_copies(&self) {
         let keys = self.keys().await;
         assert_eq!(keys.len(), self.objects.len());
+        assert_eq!(
+            scalar(&self.db, "SELECT count(*) AS value
+                FROM module_artifact_data_object_copy_operations copy
+                JOIN module_artifact_data_physical_keys physical
+                  ON physical.storage_key=copy.target_storage_key
+                 AND physical.tenant_id=copy.tenant_id
+                 AND physical.data_owner_id=copy.data_owner_id
+                 AND physical.namespace_instance_id=copy.target_namespace_instance_id
+                WHERE physical.state='published' AND physical.retired_at IS NULL").await,
+            i64::try_from(keys.len()).expect("bounded inventory")
+        );
         for (object, key) in self.objects.iter().zip(&keys) {
             assert_ne!(key, &object.key);
             let prefix = format!(
@@ -317,7 +347,7 @@ impl Fixture {
                 .rsplit('/')
                 .next()
                 .expect("object component")
-                .strip_suffix(".bin")
+                .strip_suffix(".migration")
                 .expect("canonical extension");
             assert!(
                 !Uuid::parse_str(object_id)
@@ -510,6 +540,11 @@ async fn interrupted_publication_retains_keys_holds_and_current_policy_across_re
     );
     let keys = fixture.keys().await;
     assert_eq!(keys.len(), 2, "all intents must precede any publication");
+    assert_eq!(
+        scalar(&fixture.db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+            WHERE state='reserved' AND retired_at IS NULL").await,
+        2
+    );
     assert_eq!(
         scalar(
             &fixture.db,
@@ -769,6 +804,30 @@ async fn empty_inventory_still_requires_exact_scope_policy_and_durable_parent() 
     assert_eq!(
         service.migrate_objects(reused_target).await,
         Err(Error::NamespacePrecondition)
+    );
+    drop(service);
+    fixture.finish().await;
+}
+
+#[tokio::test]
+async fn retired_source_cannot_authorize_new_migration_bytes() {
+    let fixture = Fixture::new(1).await;
+    execute(
+        &fixture.db,
+        "UPDATE module_artifact_data_physical_keys SET retired_at=?1 WHERE storage_key=?2",
+        vec![Utc::now().into(), fixture.objects[0].key.clone().into()],
+    )
+    .await;
+    let service = fixture.service();
+    assert_eq!(
+        service.migrate_objects(fixture.request.clone()).await,
+        Err(Error::Integrity)
+    );
+    assert!(fixture.keys().await.is_empty());
+    assert_eq!(
+        scalar(&fixture.db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys").await,
+        1,
+        "failed source admission must roll back all destination allocations"
     );
     drop(service);
     fixture.finish().await;

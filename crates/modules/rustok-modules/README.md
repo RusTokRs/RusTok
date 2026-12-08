@@ -198,8 +198,10 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   conflicting or reused historical keys. Migration 000231 makes copy-intent
   identity append-only and enforces its monotonic lifecycle. Historical keys
   with no surviving metadata evidence cannot be reconstructed and still
-  require offline recovery. Object migration and published CAS
-  physical-generation cutover remain pending.
+  require offline recovery. Namespace object migration reserves and publishes through
+  the same ledger (migration 000232); pending copies retain reserved keys and
+  require active source identity. Published CAS physical-generation cutover and
+  external in-flight writer fencing remain pending.
 - Published CAS staging uses create-only writes, validates the exact canonical
   staging identity before publish/discard, and rechecks the bytes buffered by
   file staging. Inventory rejects noncanonical digest paths. Permanent

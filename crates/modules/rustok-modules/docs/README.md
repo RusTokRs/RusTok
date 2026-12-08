@@ -146,8 +146,16 @@ retired during cutover. Keys with no surviving database evidence cannot be
 reconstructed; old writers and collectors must be drained before migration,
 and unknown orphan keys still require offline reconciliation. Reserved-only
 allocations remain retained.
-Object migration and published digest CAS physical-generation cutover remain
-pending. See [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
+Namespace object migration also binds its durable per-copy intent to this ledger
+(migration 000232). Source identity must be published and non-retired; target
+identity must be reserved until the reference and checkpoint commit. Legacy
+copy evidence is backfilled only after scope and collision preflight; drain old
+writers and collectors first. New destinations use `.migration` keys. Pending
+copies are not GC-authorized; replays recheck owner state before issuing a
+create, and commit publishes the exact allocated key without external I/O in
+its transaction. This does not revoke already-dispatched storage requests.
+Published digest CAS physical-generation cutover and external in-flight writer
+fencing remain pending. See [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
 Regression sources are authored; database and storage execution are pending.
 
 ### Published CAS staging identity

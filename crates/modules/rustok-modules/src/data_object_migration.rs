@@ -17,7 +17,9 @@ use crate::backend::SupportedBackend;
 use crate::{
     ArtifactDataNamespace, ArtifactDataObject, ArtifactDataQuota, ModuleCommandContext,
     data::{
-        configure_tenant_scope, lock_artifact_data_namespace_on, revision_value, uuid_from_row,
+        configure_tenant_scope, lock_artifact_data_namespace_on, private_object_key_state,
+        publish_private_object_key_idempotent, reserve_private_object_key_on, revision_value,
+        uuid_from_row,
     },
     installation::valid_digest,
     promotion::digest_json,
@@ -200,7 +202,7 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
             return operation.receipt(&request);
         }
         for object in &operation.inventory.objects {
-            self.publish_copy(object).await?;
+            self.publish_copy(&request, operation.id, object).await?;
         }
         self.commit(&request, operation).await
     }
@@ -209,7 +211,9 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
         &self,
         request: &ArtifactDataObjectMigrationRequest,
     ) -> Result<MigrationOperation, ArtifactDataObjectMigrationError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -240,6 +244,9 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
                     &locked.target,
                 )
                 .await?;
+            for object in &operation.inventory.objects {
+                validate_copy_keys_on(&transaction, request, object).await?;
+            }
             transaction.commit().await.map_err(storage_error)?;
             return Ok(operation);
         }
@@ -312,7 +319,7 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
                 },
                 Utc::now(),
                 Uuid::new_v4(),
-                "bin",
+                "migration",
             )
             .map_err(storage_error)?
             .to_string();
@@ -344,6 +351,16 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
                  serde_json::to_string(&operation.inventory).map_err(storage_error)?.into(),Utc::now().into()]))
             .await.map_err(storage_error)?;
         for object in &operation.inventory.objects {
+            reserve_private_object_key_on(
+                &transaction,
+                request.tenant_id,
+                request.data_owner_id,
+                request.target_namespace_instance_id,
+                &object.target_storage_key,
+            )
+            .await
+            .map_err(storage_error)?;
+            validate_copy_keys_on(&transaction, request, object).await?;
             transaction.execute_raw(statement(backend,
                 "INSERT INTO module_artifact_data_object_copy_operations
                  (operation_id,migration_operation_id,tenant_id,data_owner_id,source_namespace_instance_id,target_namespace_instance_id,
@@ -365,8 +382,15 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
 
     async fn publish_copy(
         &self,
+        request: &ArtifactDataObjectMigrationRequest,
+        operation_id: Uuid,
         object: &ReservedObject,
     ) -> Result<(), ArtifactDataObjectMigrationError> {
+        // A replay may have committed while this worker was paused. Never
+        // issue a new create based solely on a stale in-memory reservation.
+        if !self.copy_still_preparing(request, operation_id, object).await? {
+            return Ok(());
+        }
         let target = Path::from(object.target_storage_key.as_str());
         match self.storage.objects.head(&target).await {
             Ok(_) => return self.verify_copy(object).await,
@@ -383,6 +407,9 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
             .await
             .map_err(storage_error)?;
         verify_bytes(&object.object, &bytes)?;
+        if !self.copy_still_preparing(request, operation_id, object).await? {
+            return Ok(());
+        }
         let mut options = self.storage.put_options(&object.object.content_type);
         options.mode = PutMode::Create;
         match self
@@ -395,6 +422,53 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
             Err(error) => return Err(storage_error(error)),
         }
         self.verify_copy(object).await
+    }
+
+    async fn copy_still_preparing(
+        &self,
+        request: &ArtifactDataObjectMigrationRequest,
+        operation_id: Uuid,
+        object: &ReservedObject,
+    ) -> Result<bool, ArtifactDataObjectMigrationError> {
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
+        configure_tenant_scope(&transaction, request.tenant_id)
+            .await
+            .map_err(storage_error)?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
+        // Serialize the admission read with the migration's owner commit.
+        // No object-store call is made while the owner transaction is open.
+        let _locked = lock_namespaces(&transaction, request).await?;
+        let row = transaction
+            .query_one_raw(statement(
+                backend,
+                "SELECT status FROM module_artifact_data_object_migration_operations
+                 WHERE operation_id={1} AND tenant_id={2} AND data_owner_id={3}
+                   AND source_namespace_instance_id={4} AND target_namespace_instance_id={5}",
+                vec![
+                    backend.uuid_value(operation_id),
+                    backend.uuid_value(request.tenant_id),
+                    backend.uuid_value(request.data_owner_id),
+                    backend.uuid_value(request.source_namespace_instance_id),
+                    backend.uuid_value(request.target_namespace_instance_id),
+                ],
+            ))
+            .await
+            .map_err(storage_error)?
+            .ok_or(ArtifactDataObjectMigrationError::Integrity)?;
+        let status: String = row.try_get("", "status").map_err(storage_error)?;
+        let preparing = match status.as_str() {
+            "committed" => false,
+            "preparing" => {
+                validate_copy_keys_on(&transaction, request, object).await?;
+                true
+            }
+            _ => return Err(ArtifactDataObjectMigrationError::Integrity),
+        };
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(preparing)
     }
 
     async fn verify_copy(
@@ -418,7 +492,9 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
         request: &ArtifactDataObjectMigrationRequest,
         mut operation: MigrationOperation,
     ) -> Result<ArtifactDataObjectMigrationReceipt, ArtifactDataObjectMigrationError> {
-        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(storage_error)?;
         configure_tenant_scope(&transaction, request.tenant_id)
             .await
             .map_err(storage_error)?;
@@ -470,7 +546,16 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
             return Err(ArtifactDataObjectMigrationError::Integrity);
         }
         for object in &operation.inventory.objects {
-            self.verify_copy(object).await?;
+            validate_copy_keys_on(&transaction, request, object).await?;
+            publish_private_object_key_idempotent(
+                &transaction,
+                request.tenant_id,
+                request.data_owner_id,
+                request.target_namespace_instance_id,
+                &object.target_storage_key,
+            )
+            .await
+            .map_err(storage_error)?;
             transaction.execute_raw(statement(backend,
                 "INSERT INTO module_artifact_data_objects
                  (tenant_id,data_owner_id,namespace_instance_id,object_name,storage_key,content_type,size_bytes,digest_sha256,revision,created_at,updated_at)
@@ -568,6 +653,43 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
         transaction.commit().await.map_err(storage_error)?;
         Ok(count)
     }
+}
+
+// The existing permanent allocation ledger is the sole physical authority.
+async fn validate_copy_keys_on<C: ConnectionTrait>(
+    db: &C,
+    request: &ArtifactDataObjectMigrationRequest,
+    object: &ReservedObject,
+) -> Result<(), ArtifactDataObjectMigrationError> {
+    if object.source_storage_key == object.target_storage_key {
+        return Err(ArtifactDataObjectMigrationError::Integrity);
+    }
+    for (namespace, key, required_state) in [
+        (
+            request.source_namespace_instance_id,
+            object.source_storage_key.as_str(),
+            "published",
+        ),
+        (
+            request.target_namespace_instance_id,
+            object.target_storage_key.as_str(),
+            "reserved",
+        ),
+    ] {
+        let allocation = private_object_key_state(
+            db,
+            request.tenant_id,
+            request.data_owner_id,
+            namespace,
+            key,
+        )
+        .await
+        .map_err(storage_error)?;
+        if !matches!(allocation, Some((ref state, false)) if state == required_state) {
+            return Err(ArtifactDataObjectMigrationError::Integrity);
+        }
+    }
+    Ok(())
 }
 
 fn validate_request(

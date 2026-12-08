@@ -50,6 +50,10 @@ pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let backend = SupportedBackend::new(manager.get_database_backend())?;
         let db = manager.get_connection();
@@ -384,9 +388,11 @@ impl MigrationTrait for Migration {
                (storage_key, tenant_id, data_owner_id, namespace_instance_id, state)
              SELECT storage_key, tenant_id, data_owner_id, namespace_instance_id, 'reserved'
                FROM known_keys
-              WHERE 1 = 1
-              GROUP BY storage_key, tenant_id, data_owner_id, namespace_instance_id
-             ON CONFLICT (storage_key) DO NOTHING"
+              WHERE NOT EXISTS (
+                SELECT 1 FROM module_artifact_data_physical_keys allocated
+                 WHERE allocated.storage_key = known_keys.storage_key
+              )
+              GROUP BY storage_key, tenant_id, data_owner_id, namespace_instance_id"
         );
         db.execute_raw(Statement::from_string(backend.db_backend(), reserve_sql))
             .await?;

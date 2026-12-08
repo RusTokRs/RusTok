@@ -25,7 +25,8 @@ continue to deduplicate content; resolve them to one active physical generation
 through the Modules owner, not through a storage listing or cache.
 
 The implementation covers direct private object and chunk uploads plus
-snapshot and restore copies. The permanent allocation table is keyed globally
+snapshot and restore copies, and maintenance-only namespace object migration.
+The permanent allocation table is keyed globally
 by storage key and records tenant, data owner, namespace instance, publication
 state and one-way retirement time. It is not a second object metadata index.
 The current live object/chunk/snapshot row remains the owner reference;
@@ -81,15 +82,24 @@ backfills known keys from live object rows, idempotency operations, upload
 chunks, GC candidates, snapshot objects and copy intents, and retires keys for
 snapshots already collecting. It aborts on conflicting owner mappings,
 repeated operation keys, or collisions between snapshot generations and other
-physical-key roles rather than guessing. Migration 000231 makes copy-intent
+physical-key roles rather than guessing. The backfill excludes already allocated
+keys before inserting so SQLite's permanent-key guard does not reject a valid
+existing allocation. Migration 000231 makes copy-intent
 physical identity immutable, forbids deletion, and enforces monotonic status
-and commit-time transitions. Historical keys with no surviving database
-evidence cannot be reconstructed and still require offline reconciliation.
+and commit-time transitions. Migration 000232 backfills namespace object-copy
+source and target allocations from immutable copy evidence, rejects conflicting
+scope, target aliases and ambiguous pending allocations, and binds new copy
+intents/checkpoints to the physical ledger. Namespace migration reserves all
+keys in its parent-intent transaction and publishes each with the reference and
+checkpoint; before external create it rechecks the pending owner decision.
+This check does not revoke an already-dispatched create, so external writer
+quiescence remains a separate production gate. Historical keys with no surviving
+database evidence cannot be reconstructed and still require offline reconciliation.
 Never prune the allocation table or downgrade it.
 
-New private object, chunk, snapshot and restore keys use disjoint suffixes
-`object`, `part`, `snapshot`, and `restore`. The remaining object-migration
-and published-CAS writers require a coordinated cutover with actual byte
+New private object, chunk, snapshot, restore and migration keys use disjoint suffixes
+`object`, `part`, `snapshot`, `restore`, and `migration`. The remaining
+published-CAS writers require a coordinated cutover with actual byte
 verification, a drain of old effects, and retained generation evidence. The
 target digest layout and migration must be specified before changing those
 writers. There is no automatic legacy recovery based on a missing candidate

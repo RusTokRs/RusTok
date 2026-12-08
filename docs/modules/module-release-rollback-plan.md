@@ -2112,6 +2112,11 @@ backend preflight.
   and every opaque target key in a committed transaction before actual byte
   publication. Digest/size-verified create-only copies and atomic target-reference
   checkpoints support exact persisted replay and policy-revalidated reconciliation.
+  Physical allocation migration 000232 joins those copy intents to the permanent
+  private-key ledger: exact active source, reserved target, atomic publication
+  with checkpoint, disjoint `.migration` keys, and fail-closed legacy backfill.
+  The refreshed regression sources have not been executed. External requests
+  already in flight still require production writer quiescence evidence.
   Pending source/target holds are checked by purge and recovery CAS and enforced
   by write/root/reference schema guards. File-backed fixtures now publish actual
   bytes and cover interrupted publication, corruption, policy denial, and reopen.

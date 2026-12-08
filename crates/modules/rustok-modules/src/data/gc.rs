@@ -446,6 +446,7 @@ impl SeaOrmArtifactDataObjectGcService {
                     || candidate.storage_key.ends_with(".part")
                     || candidate.storage_key.ends_with(".snapshot")
                     || candidate.storage_key.ends_with(".restore")
+                    || candidate.storage_key.ends_with(".migration")
                 {
                     transaction.commit().await.map_err(storage_error)?;
                     return Ok(None);
