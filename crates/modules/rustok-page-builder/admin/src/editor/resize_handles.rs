@@ -6,7 +6,7 @@ use leptos::prelude::*;
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 use crate::AdminCanvasController;
 #[cfg(any(all(target_arch = "wasm32", feature = "wasm-client"), test))]
-use crate::core::page_builder_resize_policy;
+use crate::core::{can_start_resize_pointer, page_builder_resize_policy};
 #[cfg(all(target_arch = "wasm32", feature = "wasm-client"))]
 use fly::ComponentPatch;
 #[cfg(any(all(target_arch = "wasm32", feature = "wasm-client"), test))]
@@ -32,11 +32,6 @@ struct SvgRectGeometry {
 struct SvgPoint {
     x: f64,
     y: f64,
-}
-
-#[cfg(any(all(target_arch = "wasm32", feature = "wasm-client"), test))]
-fn can_start_resize_pointer(listeners_ready: bool, button: i16, is_primary: bool) -> bool {
-    listeners_ready && button == 0 && is_primary
 }
 
 #[cfg(any(all(target_arch = "wasm32", feature = "wasm-client"), test))]
@@ -231,6 +226,7 @@ pub fn ResizeHandles(runtime: AdminEditorRuntime) -> impl IntoView {
                             move |event: PointerEvent| {
                                 if !can_start_resize_pointer(
                                     listeners_ready,
+                                    session.with_value(Option::is_some),
                                     event.button(),
                                     event.is_primary(),
                                 ) {
@@ -363,8 +359,21 @@ fn install_resize_listeners(
                 return;
             }
             let result = active.update(&event).or_else(|| up_preview.get_untracked());
+            cancel_active_resize(
+                &up_runtime,
+                up_session,
+                up_element,
+                up_context,
+                up_preview,
+                Some(event.pointer_id()),
+                true,
+            );
+            let current = up_runtime.controller.with(current_resize_context);
             if let Some(result) =
                 result.filter(|result| result.width_changed || result.height_changed)
+                && captured
+                    .as_ref()
+                    .is_some_and(|captured| resize_context_is_current(captured, current.as_ref()))
             {
                 apply_resize_patch(
                     &up_runtime,
@@ -372,15 +381,6 @@ fn install_resize_listeners(
                     active.resize.component_patch(result),
                 );
             }
-            if let Some(element) = up_element.get_value()
-                && let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id)
-            {
-                up_runtime.fail(error.to_string());
-            }
-            up_element.set_value(None);
-            up_context.set_value(None);
-            up_session.set_value(None);
-            up_preview.set(None);
         });
 
     let cancel_runtime = runtime.clone();
@@ -510,16 +510,17 @@ fn cancel_active_resize(
     if pointer_id.is_some_and(|pointer_id| pointer_id != active.pointer_id) {
         return;
     }
-    if release_capture
-        && let Some(element) = captured_element.get_value()
-        && let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id)
-    {
-        runtime.fail(error.to_string());
-    }
+    let element = captured_element.get_value();
     captured_element.set_value(None);
     resize_context.set_value(None);
     session.set_value(None);
     preview.set(None);
+    if release_capture
+        && let Some(element) = element
+        && let Err(error) = fly_leptos::release_pointer_capture(&element, active.pointer_id)
+    {
+        runtime.fail(error.to_string());
+    }
 }
 
 #[cfg(any(all(target_arch = "wasm32", feature = "wasm-client"), test))]
@@ -689,10 +690,11 @@ mod tests {
 
     #[test]
     fn resize_pointerdown_only_consumes_primary_left_gestures() {
-        assert!(can_start_resize_pointer(true, 0, true));
-        assert!(!can_start_resize_pointer(false, 0, true));
-        assert!(!can_start_resize_pointer(true, 2, true));
-        assert!(!can_start_resize_pointer(true, 0, false));
+        assert!(can_start_resize_pointer(true, false, 0, true));
+        assert!(!can_start_resize_pointer(false, false, 0, true));
+        assert!(!can_start_resize_pointer(true, false, 2, true));
+        assert!(!can_start_resize_pointer(true, false, 0, false));
+        assert!(!can_start_resize_pointer(true, true, 0, true));
     }
 
     #[test]

@@ -312,6 +312,10 @@ the isolated iframe canvas, forwards geometry/hover/focus/keyboard events, compl
 selected-layer drag/drop, commits bounded resize patches and participates in peer-write fencing.
 Both framework adapters use the same Page Builder resize policy for pointer and keyboard
 input: a 4px grid, 24px/20px minimum width/height and a 100,000px maximum on either axis.
+A canvas admits only one pointer resize at a time, even when different pointer types
+each report a primary pointer. The captured document, target, geometry and zoom must
+still match when a resize commits. Ending or cancelling the gesture clears its
+ownership before releasing browser pointer capture.
 The Leptos Rust runtime and JS adapter share a document nonce plus editor-root scope so their
 own confirmed writes advance one baseline; other tabs or editor roots fence stale editors.
 The Leptos workspace retains its browser-owned channel in local reactive storage
