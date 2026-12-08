@@ -45,6 +45,9 @@
 ## Primary Public Types and Signatures
 
 - `pub async fn lock_active_auth_tenant(tx: &DatabaseTransaction, tenant_id: Uuid) -> Result<bool, DbErr>`
+- `verify_sqlite_lock_observation`: reconcile a no-op write receipt and
+  the same scoped row lookup within one SQLite transaction. Conflicting
+  results are storage errors, never evidence of missing authority.
 - `pub struct AuthModule`
 - `pub struct AuthConfig`
 - `pub enum AuthError`

@@ -109,7 +109,7 @@ pub use rest::{
     TokenResponse, UpdateProfileParams, UserInfo, UserItem, UserResponse, UsersListParams,
     UsersResponse, VerificationRequestResponse,
 };
-pub use tenant_admission::lock_active_auth_tenant;
+pub use tenant_admission::{lock_active_auth_tenant, verify_sqlite_lock_observation};
 pub use verified_mailbox::{VerifiedMailbox, VerifiedMailboxReader};
 pub use worker_context::{
     WorkerServiceContextPort, WorkerServiceContextRequest, WorkerServiceContextRuntime,

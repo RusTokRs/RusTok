@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use rustok_auth::{AuthRefreshRetryKey, lock_active_auth_tenant};
+use rustok_auth::{AuthRefreshRetryKey, lock_active_auth_tenant, verify_sqlite_lock_observation};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect, Set, Statement, TransactionTrait,
@@ -67,10 +67,8 @@ impl AuthLifecycleService {
                     .execute_raw(statement)
                     .await
                     .map_err(AuthLifecycleError::from)?;
-                if result.rows_affected() != 1 {
-                    return Ok(None);
-                }
-                query.one(txn).await.map_err(AuthLifecycleError::from)
+                verify_sqlite_lock_observation(result.rows_affected(), query.one(txn).await?)
+                    .map_err(AuthLifecycleError::from)
             }
             _ => Err(AuthLifecycleError::Internal(Error::InternalServerError)),
         }
@@ -137,10 +135,8 @@ impl AuthLifecycleService {
                     .execute_raw(statement)
                     .await
                     .map_err(AuthLifecycleError::from)?;
-                if result.rows_affected() != 1 {
-                    return Ok(None);
-                }
-                query().one(txn).await.map_err(AuthLifecycleError::from)
+                verify_sqlite_lock_observation(result.rows_affected(), query().one(txn).await?)
+                    .map_err(AuthLifecycleError::from)
             }
             _ => Err(AuthLifecycleError::Internal(Error::InternalServerError)),
         }
@@ -232,10 +228,8 @@ impl AuthLifecycleService {
                     .execute_raw(statement)
                     .await
                     .map_err(AuthLifecycleError::from)?;
-                if result.rows_affected() != 1 {
-                    return Ok(None);
-                }
-                query.one(txn).await.map_err(AuthLifecycleError::from)?
+                verify_sqlite_lock_observation(result.rows_affected(), query.one(txn).await?)
+                    .map_err(AuthLifecycleError::from)?
             }
             _ => return Err(AuthLifecycleError::Internal(Error::InternalServerError)),
         };

@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rustok_auth::{CredentialAuthority, lock_active_auth_tenant};
+use rustok_auth::{CredentialAuthority, lock_active_auth_tenant, verify_sqlite_lock_observation};
 use rustok_events::DomainEvent;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
@@ -117,10 +117,7 @@ impl AuthLifecycleService {
                     .execute_raw(statement)
                     .await
                     .map_err(AuthLifecycleError::from)?;
-                if result.rows_affected() != 1 {
-                    return Ok(None);
-                }
-                query.one(txn).await.map_err(AuthLifecycleError::from)?
+                verify_sqlite_lock_observation(result.rows_affected(), query.one(txn).await?)?
             }
             _ => return Err(AuthLifecycleError::Internal(Error::InternalServerError)),
         };

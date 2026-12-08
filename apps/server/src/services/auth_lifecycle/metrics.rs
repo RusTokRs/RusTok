@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rustok_auth::lock_active_auth_tenant;
+use rustok_auth::{lock_active_auth_tenant, verify_sqlite_lock_observation};
 use rustok_events::DomainEvent;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait, QueryFilter,
@@ -69,14 +69,11 @@ impl AuthLifecycleService {
     /// row. PostgreSQL/MySQL use a row lock; SQLite reserves its writer before
     /// the read so a deferred read-to-write upgrade cannot race another user
     /// status, role, or credential mutation.
-    pub(crate) async fn lock_user_for_mutation<C>(
-        db: &C,
+    pub(crate) async fn lock_user_for_mutation(
+        db: &DatabaseTransaction,
         tenant_id: uuid::Uuid,
         user_id: uuid::Uuid,
-    ) -> Result<Option<users::Model>, sea_orm::DbErr>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> Result<Option<users::Model>, sea_orm::DbErr> {
         let query =
             || users::Entity::find_by_id(user_id).filter(users::Column::TenantId.eq(tenant_id));
 
@@ -94,10 +91,7 @@ impl AuthLifecycleService {
                     .filter(users::Column::TenantId.eq(tenant_id))
                     .exec(db)
                     .await?;
-                if result.rows_affected != 1 {
-                    return Ok(None);
-                }
-                query().one(db).await
+                verify_sqlite_lock_observation(result.rows_affected, query().one(db).await?)
             }
             _ => Err(sea_orm::DbErr::Custom(
                 "unsupported database backend for user mutation locking".to_string(),

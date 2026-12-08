@@ -1,6 +1,22 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use uuid::Uuid;
 
+/// Check the result of a no-op SQLite write used to acquire the
+/// transaction's writer against a read of the same scoped row. Callers must
+/// do both in the same transaction with identical selection predicates.
+pub fn verify_sqlite_lock_observation<T>(
+    affected: u64,
+    observed: Option<T>,
+) -> Result<Option<T>, DbErr> {
+    match (affected, observed) {
+        (0, None) => Ok(None),
+        (1, Some(row)) => Ok(Some(row)),
+        _ => Err(DbErr::Custom(
+            "SQLite auth write probe disagrees with its scoped row observation".into(),
+        )),
+    }
+}
+
 /// Acquire the shared auth tenant-admission fence for the lifetime of a
 /// caller-owned transaction. Missing, inactive, and nil tenants fail closed.
 ///
@@ -55,13 +71,14 @@ async fn lock_active_auth_tenant_with_mode(
                     [tenant_id.into()],
                 ))
                 .await?;
-            match result.rows_affected() {
-                0 => Ok(false),
-                1 => Ok(true),
-                _ => Err(DbErr::Custom(
-                    "auth tenant admission affected an unexpected number of rows".into(),
-                )),
-            }
+            let observed = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "SELECT id FROM tenants WHERE id = ?1 AND is_active = 1",
+                    [tenant_id.into()],
+                ))
+                .await?;
+            Ok(verify_sqlite_lock_observation(result.rows_affected(), observed)?.is_some())
         }
         _ => Err(DbErr::Custom(
             "unsupported auth tenant fence backend".into(),
@@ -71,9 +88,21 @@ async fn lock_active_auth_tenant_with_mode(
 
 #[cfg(test)]
 mod tests {
-    use super::lock_active_auth_tenant;
+    use super::{lock_active_auth_tenant, verify_sqlite_lock_observation};
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
     use uuid::Uuid;
+
+    #[test]
+    fn sqlite_lock_result_requires_agreement_between_write_and_read() {
+        assert_eq!(verify_sqlite_lock_observation(0, None::<()>).unwrap(), None);
+        assert_eq!(
+            verify_sqlite_lock_observation(1, Some(())).unwrap(),
+            Some(())
+        );
+        assert!(verify_sqlite_lock_observation(0, Some(())).is_err());
+        assert!(verify_sqlite_lock_observation(1, None::<()>).is_err());
+        assert!(verify_sqlite_lock_observation(2, Some(())).is_err());
+    }
 
     #[tokio::test]
     async fn shared_tenant_fence_admits_only_active_tenants() {

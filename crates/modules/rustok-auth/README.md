@@ -305,6 +305,12 @@ issuer-delete/FK SET NULL lock order; committed consumption is rejected before
 password hashing and again under the ledger fence before module/RBAC locks,
 with the unique receipt insert retained as final authority.
 SQLite starts with the user write fence. PostgreSQL contention is unverified.
+SQLite Auth admission compares the write-fence receipt with a read of the
+same scoped row inside the caller's transaction. An inconsistent result is a
+storage error, not evidence that the workspace, account, or session is absent.
+When a logout cannot prove the user or session write fence, it must not report
+successful revocation.
+
 
 Before invoking the email sender, the host re-reads the active account and
 checks the JWT's exact recipient, tenant, user and recovery revision. Reset
