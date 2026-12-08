@@ -261,7 +261,7 @@ impl PageTemplateMutation {
             )
             .await
             .map(Into::into)
-            .map_err(|err| async_graphql::Error::new(err.to_string()))
+            .map_err(super::mutation::map_pages_error)
     }
 
     async fn delete_page_template(

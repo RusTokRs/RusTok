@@ -11,7 +11,7 @@ use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token}
 use rustok_ui_core::{UiCspNonce, UiRouteContext};
 use rustok_ui_leptos::{
     Button, ButtonVariant, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
-    DialogTitle, DialogTrigger, Size,
+    DialogTitle, DialogTrigger, Input, Size,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     let editor_scope = RwSignal::new(template_scope());
     let editor_epoch = RwSignal::new(0_u64);
     let template_expected_revision = RwSignal::new(None::<String>);
-    let template_is_editing = RwSignal::new(false);
+    let template_is_editing = move || template_expected_revision.with(Option::is_some);
     let template_busy = RwSignal::new(false);
 
     // Symbol form state
@@ -419,7 +419,6 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         template_key.set(String::new());
         template_slots.set(LayoutSlots::default());
         template_expected_revision.set(None);
-        template_is_editing.set(false);
     };
 
     let reset_symbol_form = move || {
@@ -468,6 +467,38 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         }
     };
     let template_ui_locale = StoredValue::new(ui_locale.clone());
+    let review_copy = move || {
+        if template_busy.get_untracked()
+            || template_expected_revision.get_untracked().is_none()
+            || template_scope_now().as_ref() != Some(&editor_scope.get_untracked())
+        {
+            return;
+        }
+        // Keep the draft slots and locale; the next explicit save is create-only.
+        template_expected_revision.set(None);
+        template_key.set(String::new());
+        feedback.set(None);
+    };
+    let review_copy_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.layoutEditor.reviewCopy",
+        "Save as new layout…",
+    ));
+    let create_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.nativeLayout.create",
+        "Create layout",
+    ));
+    let save_label = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.nativeLayout.save",
+        "Save layout",
+    ));
+    let create_help = StoredValue::new(t(
+        ui_locale.as_deref(),
+        "pages.layoutEditor.createHelp",
+        "Choose a new key. Creating a layout does not change existing layouts or page assignments.",
+    ));
     let save_template_action = move |event: SubmitEvent| {
         event.prevent_default();
         let scope = template_scope();
@@ -525,6 +556,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
         let tok = token.get_untracked();
         let ten = tenant.get_untracked();
 
+        let creating = exp_rev.is_none();
         template_busy.set(true);
         feedback.set(None);
 
@@ -556,8 +588,26 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                     reset_template_form();
                     refresh_generation.update(|g| *g = g.wrapping_add(1));
                 }
-                Err(err) => {
-                    feedback.set(Some((true, format!("Failed to save template: {err}"))));
+                Err(error) => {
+                    let (key, fallback) = match (error, creating) {
+                        (transport::LayoutSaveFailure::RevisionConflict, true) => (
+                            "pages.nativeLayout.keyTaken",
+                            "A layout with this key already exists in this locale. Choose another key; your sections are still here.",
+                        ),
+                        (transport::LayoutSaveFailure::RevisionConflict, false) => (
+                            "pages.nativeLayout.conflict",
+                            "This layout changed in another editor. Reopen the current version or save your draft as a new layout.",
+                        ),
+                        (transport::LayoutSaveFailure::Unconfirmed, _) => (
+                            "pages.nativeLayout.saveUnconfirmed",
+                            "The save was not confirmed. Check the current version before trying again.",
+                        ),
+                    };
+                    feedback.set(Some((
+                        true,
+                        t(template_ui_locale.get_value().as_deref(), key, fallback),
+                    )));
+                    refresh_generation.update(|g| *g = g.wrapping_add(1));
                 }
             }
             template_busy.set(false);
@@ -830,6 +880,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                 </div>
                                                             </div>
                                                             <div class="flex items-center gap-2 self-end sm:self-center">
+                                                                {(!is_default).then(|| view! {
                                                                 <Button
                                                                     variant=ButtonVariant::Outline size=Size::Xs
                                                                     on_click=Box::new(move || {
@@ -839,11 +890,11 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                         template_key.set(edit_key.clone());
                                                                         template_slots.set(edit_slots.clone());
                                                                         template_expected_revision.set(Some(edit_rev.clone()));
-                                                                        template_is_editing.set(true);
                                                                     })
                                                                 >
                                                                     "Edit"
                                                                 </Button>
+                                                                })}
                                                                 {(!is_default).then(|| view! {
                                                                     <a class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted" href=layout_usage_href rel="external">{layout_usage_view}</a>
                                                                     <a class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted" href=layout_blockers_href target="_blank" rel="noopener noreferrer">{layout_blockers_view.get_value()}</a>
@@ -912,24 +963,24 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                         // Template Editor Card
                         <aside class="h-fit rounded-2xl border border-border bg-card p-5 shadow-sm">
                             <h3 class="mb-3 font-semibold text-card-foreground">
-                                {move || if template_is_editing.get() { "Edit Template" } else { "Create Template" }}
+                                {move || if template_is_editing() { "Edit Template" } else { "Create Template" }}
                             </h3>
                             <form on:submit=save_template_action class="space-y-4">
                                 <div>
-                                    <label class="block text-xs font-medium text-card-foreground">
+                                    <label for="interactive-layout-key" class="block text-xs font-medium text-card-foreground">
                                         "Template Key"
                                     </label>
-                                    <input
-                                        type="text"
-                                        class="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono"
+                                    <Input
+                                        id="interactive-layout-key" class="mt-1 font-mono"
                                         placeholder="e.g. landing, sidebar"
-                                        prop:value=move || template_key.get()
-                                        prop:disabled=move || template_is_editing.get() || template_busy.get()
-                                        on:input=move |event| template_key.set(event_target_value(&event))
-                                        required
+                                        value=template_key.read_only()
+                                        set_value=template_key.write_only()
+                                        disabled=Signal::derive(move || template_is_editing() || template_busy.get())
+                                        described_by="interactive-layout-create-help"
+                                        required=true
                                     />
-                                    <p class="mt-1 text-[11px] text-muted-foreground">
-                                        "Alphanumeric key identifying the layout frame."
+                                    <p id="interactive-layout-create-help" class="mt-1 text-[11px] text-muted-foreground">
+                                        {create_help.get_value()}
                                     </p>
                                 </div>
                                 <LayoutSlotsEditor slots=template_slots catalog=layout_catalog busy=template_busy />
@@ -943,25 +994,35 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                         </a>
                                     }
                                 })}
-                                <div class="flex items-center gap-2 pt-2">
+                                <div class="flex flex-wrap items-center gap-2 pt-2">
                                     <Button
                                         r#type="submit" class="flex-1"
                                         disabled=move || template_busy.get() || !template_symbols_ready()
                                     >
-                                        {move || if template_busy.get() { "Saving..." } else { "Save Template" }}
+                                        {move || if template_busy.get() {
+                                            "Saving…".to_owned()
+                                        } else if template_is_editing() {
+                                            save_label.get_value()
+                                        } else {
+                                            create_label.get_value()
+                                        }}
                                     </Button>
-                                    {move || if template_is_editing.get() {
-                                        view! {
-                                            <Button
-                                                variant=ButtonVariant::Outline size=Size::Sm
-                                                on_click=Box::new(reset_template_form)
-                                            >
-                                                "Cancel"
-                                            </Button>
-                                        }.into_any()
-                                    } else {
-                                        ().into_any()
-                                    }}
+                                    {move || template_is_editing().then(|| view! {
+                                        <Button
+                                            r#type="button" variant=ButtonVariant::Outline size=Size::Sm
+                                            disabled=move || template_busy.get()
+                                            on_click=Box::new(review_copy)
+                                        >
+                                            {review_copy_label.get_value()}
+                                        </Button>
+                                    })}
+                                    <Button
+                                        r#type="button" variant=ButtonVariant::Outline size=Size::Sm
+                                        disabled=move || template_busy.get()
+                                        on_click=Box::new(reset_template_form)
+                                    >
+                                        "Cancel"
+                                    </Button>
                                 </div>
                             </form>
                         </aside>

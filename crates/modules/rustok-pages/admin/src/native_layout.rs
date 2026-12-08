@@ -93,6 +93,17 @@ impl LayoutOrigin {
     }
 }
 
+const REVIEW_COPY_COMMAND: &str = "review-copy";
+const RELOAD_DRAFT_CATALOG_COMMAND: &str = "reload-draft-catalog";
+
+fn begin_layout_copy(input: &mut NativeLayoutForm, origin: LayoutOrigin) -> Option<LayoutOrigin> {
+    if !matches!(origin, LayoutOrigin::Saved(_)) {
+        return None;
+    }
+    input.key.clear();
+    Some(LayoutOrigin::New)
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct CatalogSymbol {
     id: String,
@@ -244,11 +255,11 @@ impl LayoutProblem {
             ),
             Self::MissingLayout => (
                 "pages.nativeLayout.missingLayout",
-                "This layout no longer exists in this locale.",
+                "This layout no longer exists in this locale. You can save the draft as a new layout.",
             ),
             Self::Conflict => (
                 "pages.nativeLayout.conflict",
-                "This layout changed in another editor. Reopen the current version before making changes.",
+                "This layout changed in another editor. Reopen the current version or save your draft as a new layout.",
             ),
             Self::MissingSymbol => (
                 "pages.layoutEditor.missing",
@@ -328,7 +339,7 @@ fn verified_manager(auth: ServerAuthSnapshot) -> Result<AuthSession, StatusCode>
 
 pub async fn edit_native_layout(
     Extension(auth): Extension<ServerAuthSnapshot>,
-    Form(input): Form<NativeLayoutForm>,
+    Form(mut input): Form<NativeLayoutForm>,
 ) -> Response {
     let session = match verified_manager(auth) {
         Ok(session) => session,
@@ -358,6 +369,11 @@ pub async fn edit_native_layout(
         return native_response((StatusCode::BAD_REQUEST, "Invalid native layout form."));
     }
 
+    let reviewing_copy = input.command == REVIEW_COPY_COMMAND;
+    let reloading_draft = input.command == RELOAD_DRAFT_CATALOG_COMMAND;
+    if reloading_draft && origin != LayoutOrigin::New {
+        return native_response((StatusCode::BAD_REQUEST, "Reopen the saved layout."));
+    }
     let deletion_command = matches!(
         input.command.as_str(),
         "review-delete" | "confirm-delete" | "cancel-delete"
@@ -372,6 +388,24 @@ pub async fn edit_native_layout(
     let (layouts, symbols, mut problem) = match load_editor_data(&session, &locale, true).await {
         Ok(data) => (data.layouts, data.symbols, None),
         Err(problem) => (Vec::new(), Vec::new(), Some(problem)),
+    };
+    // Copying is a draft transition, not a catalog mutation. Resolve it
+    // before comparing the source revision so stale/deleted edits can be rescued.
+    // If the catalog is unavailable, keep the source form usable for another attempt.
+    let origin = match (reviewing_copy, problem.is_none(), origin) {
+        (true, _, LayoutOrigin::New) => {
+            return native_response((
+                StatusCode::BAD_REQUEST,
+                "Only saved layout drafts can be copied.",
+            ));
+        }
+        (true, true, source) => {
+            let Some(copy) = begin_layout_copy(&mut input, source) else {
+                return native_response((StatusCode::BAD_REQUEST, "Invalid native layout form."));
+            };
+            copy
+        }
+        _ => origin,
     };
     let current = if problem.is_none() {
         if let LayoutOrigin::Saved(revision) = origin {
@@ -391,8 +425,14 @@ pub async fn edit_native_layout(
         None
     };
     let mut blocked = problem.is_some();
+    if reloading_draft
+        && !blocked
+        && origin.save_key(&input.key, &layouts) == Err(LayoutProblem::KeyTaken)
+    {
+        problem = Some(LayoutProblem::KeyTaken);
+    }
     let mut confirm_delete = false;
-    if !blocked {
+    if !blocked && !reviewing_copy && !reloading_draft {
         if input.command == "review-delete" {
             confirm_delete = true;
         } else if input.command == "confirm-delete" {
@@ -451,13 +491,23 @@ pub async fn edit_native_layout(
                             origin.expected_revision(),
                         )
                         .await;
-                        if result.is_ok() {
-                            return native_response(Redirect::to(&address));
+                        match result {
+                            Ok(_) => return native_response(Redirect::to(&address)),
+                            Err(transport::LayoutSaveFailure::RevisionConflict)
+                                if origin == LayoutOrigin::New =>
+                            {
+                                problem = Some(LayoutProblem::KeyTaken);
+                            }
+                            Err(transport::LayoutSaveFailure::RevisionConflict) => {
+                                problem = Some(LayoutProblem::Conflict);
+                                blocked = true;
+                            }
+                            Err(transport::LayoutSaveFailure::Unconfirmed) => {
+                                // Without an acknowledgement, check the catalog before retrying.
+                                problem = Some(LayoutProblem::SaveUnconfirmed);
+                                blocked = true;
+                            }
                         }
-                        // A create-only race cannot overwrite the winning layout.
-                        // Without an acknowledgement, check the catalog before retrying.
-                        problem = Some(LayoutProblem::SaveUnconfirmed);
-                        blocked = true;
                     }
                 }
             }
@@ -577,6 +627,15 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
     let preview_href = (!controls.blocked && !missing && !controls.confirm_delete)
         .then(|| layout_draft_preview_href(&controls.locale, &controls.draft));
     let review_delete = label("pages.nativeLayout.reviewDelete", "Delete layout…");
+    let review_copy = label("pages.layoutEditor.reviewCopy", "Save as new layout…");
+    let reload_catalog = label(
+        "pages.nativeLayout.reloadCatalog",
+        "Reload catalog and keep draft",
+    );
+    let copy_help = label(
+        "pages.layoutEditor.createHelp",
+        "Choose a new key. Creating a layout does not change existing layouts or page assignments.",
+    );
     let confirm = label(
         "pages.nativeLayout.confirmDelete",
         "Permanently delete layout",
@@ -598,6 +657,7 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
     view! {
         <h2>{heading}</h2>
         <p>{help}</p>
+        {creating.then(|| view! { <p>{copy_help}</p> })}
         {notice.map(|notice| view! { <p role="alert">{notice}</p> })}
         <form method="post" action=NATIVE_LAYOUT_EDIT_PATH class="space-y-3">
             {if creating {
@@ -605,7 +665,7 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
                     <label class="flex flex-col gap-1">
                         {key_label}
                         <Input name="key" default_value=controls.key render_value=true
-                            invalid=key_invalid disabled=controls.blocked described_by="native-layout-key-hint"
+                            invalid=key_invalid described_by="native-layout-key-hint"
                             attr:maxlength=MAX_CREATE_TEMPLATE_KEY_LENGTH.to_string() />
                     </label>
                     <p id="native-layout-key-hint">{key_hint}</p>
@@ -644,6 +704,16 @@ fn NativeLayoutControls(controls: LayoutControls, problem: Option<LayoutProblem>
                     </Button>
                 })}
             </fieldset>
+            {(creating && controls.blocked).then(|| view! {
+                <Button size=Size::Sm variant=ButtonVariant::Outline r#type="submit" name="command" attr:value=RELOAD_DRAFT_CATALOG_COMMAND>
+                    {reload_catalog}
+                </Button>
+            })}
+            {(!creating).then(|| view! {
+                <Button size=Size::Sm variant=ButtonVariant::Outline r#type="submit" name="command" attr:value=REVIEW_COPY_COMMAND>
+                    {review_copy}
+                </Button>
+            })}
                 }.into_any()
             }}
         </form>
@@ -910,6 +980,24 @@ mod tests {
     }
 
     #[test]
+    fn copying_a_submitted_draft_discards_the_source_identity_not_the_slots_or_scope() {
+        let mut input = form(REVIEW_COPY_COMMAND);
+        input.footer = "Legal:EU".into();
+        let source = LayoutOrigin::parse(&input.revision).unwrap();
+
+        // No catalog row or current revision is needed to prepare the new draft.
+        let copy = begin_layout_copy(&mut input, source).unwrap();
+        assert_eq!(copy.expected_revision(), None);
+        assert!(input.key.is_empty());
+        assert_eq!(input.locale, "fr-CA");
+        let draft = form_slots(&input.header, &input.footer).unwrap();
+        assert_eq!(draft.header, ["Site:Header", "nav"]);
+        assert_eq!(draft.footer, ["Legal:EU"]);
+        assert_eq!(copy.save_key("my-copy", &[]), Ok("my-copy".into()));
+        assert!(begin_layout_copy(&mut input, LayoutOrigin::New).is_none());
+    }
+
+    #[test]
     fn create_form_keeps_the_key_editable_and_the_draft_after_a_collision() {
         let input = form("save");
         let html = Owner::new().with(|| {
@@ -1022,7 +1110,10 @@ mod tests {
         assert!(html.contains("name=\"revision\""));
         assert!(html.contains("value=\"remove:header:Site:Header\""));
         assert!(html.contains("value=\"save\""));
-        assert!(html.contains(concat!("<", "fieldset disabled")));
+        let disabled = html.find(concat!("<", "fieldset disabled")).unwrap();
+        let end = html.rfind("</fieldset>").unwrap();
+        let copy = html.find("value=\"review-copy\"").unwrap();
+        assert!(disabled < end && end < copy);
         assert!(!html.contains(crate::core::LAYOUT_DRAFT_PREVIEW_PATH));
     }
 

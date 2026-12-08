@@ -4,7 +4,7 @@ use std::error::Error;
 use chrono::Utc;
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_pages::entities::{page, site_symbol};
-use rustok_pages::{PageTemplateService, PagesModule};
+use rustok_pages::{PageTemplateService, PagesModule, error::PagesError};
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
     Set,
@@ -94,6 +94,71 @@ async fn revision_migration_preserves_existing_layouts_and_allows_cas() -> TestR
         .delete(tenant, &actor, "site", "en", english.revision)
         .await?;
     assert_eq!(owner.get(tenant, &actor, "site", "fr").await?, Some(french));
+    Ok(())
+}
+
+#[tokio::test]
+async fn saving_a_draft_as_a_new_layout_inserts_only_the_new_exact_locale_key() -> TestResult<()> {
+    let db = fixture().await?;
+    let tenant = Uuid::new_v4();
+    let service = PageTemplateService::new(db.clone());
+    let actor = SecurityContext::system();
+    for id in ["Header:Main", "Header:Extra", "Footer:Main"] {
+        symbol(&db, tenant, "fr-CA", id).await?;
+    }
+    let source = service
+        .save(
+            tenant,
+            &actor,
+            "Original:Layout",
+            "fr-CA",
+            vec!["Header:Main".into()],
+            vec![],
+            None,
+        )
+        .await?;
+    let original_slots = vec!["Header:Main".to_owned()];
+    let draft_header = vec!["Header:Extra".to_owned(), "Header:Main".to_owned()];
+    let draft_footer = vec!["Footer:Main".to_owned()];
+    let occupied = service
+        .save(tenant, &actor, "variant", "fr", vec![], vec![], None)
+        .await?;
+    let copy = service
+        .save(
+            tenant,
+            &actor,
+            "variant",
+            "fr-CA",
+            draft_header.clone(),
+            draft_footer.clone(),
+            None,
+        )
+        .await?;
+
+    assert_eq!(copy.header_symbol_ids, draft_header);
+    assert_eq!(copy.footer_symbol_ids, draft_footer);
+    assert_ne!(copy.revision, source.revision);
+    assert_eq!(source.header_symbol_ids, original_slots);
+
+    let collision = service
+        .save(
+            tenant,
+            &actor,
+            "variant",
+            "fr-CA",
+            original_slots,
+            vec![],
+            None,
+        )
+        .await
+        .expect_err("creating a copy may never replace an existing target");
+    assert!(matches!(collision, PagesError::Rich(error)
+        if error.error_code.as_deref() == Some("PAGE_LAYOUT_REVISION_CONFLICT")));
+    assert_eq!(
+        service.list(tenant, &actor, "fr-CA").await?,
+        vec![source, copy]
+    );
+    assert_eq!(service.list(tenant, &actor, "fr").await?, vec![occupied]);
     Ok(())
 }
 

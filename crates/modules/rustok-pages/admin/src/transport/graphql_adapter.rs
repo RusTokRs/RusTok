@@ -1261,7 +1261,7 @@ pub async fn fetch_site_symbols(
     Ok(response.site_symbols)
 }
 
-pub async fn save_page_template(
+pub(super) async fn save_page_template(
     token: Option<String>,
     tenant_slug: Option<String>,
     key: String,
@@ -1269,18 +1269,22 @@ pub async fn save_page_template(
     header_symbol_ids: Vec<String>,
     footer_symbol_ids: Vec<String>,
     expected_revision: Option<String>,
-) -> Result<crate::model::PageTemplateSummary, ApiError> {
-    let response: SavePageTemplateResponse = request(
-        SAVE_PAGE_TEMPLATE_MUTATION,
-        SavePageTemplateVariables {
-            key,
-            locale,
-            header_symbol_ids,
-            footer_symbol_ids,
-            expected_revision,
-        },
+) -> Result<crate::model::PageTemplateSummary, GraphqlOperationError> {
+    let response: SavePageTemplateResponse = execute_with_metadata(
+        &graphql_url(),
+        GraphqlRequest::new(
+            SAVE_PAGE_TEMPLATE_MUTATION,
+            Some(SavePageTemplateVariables {
+                key,
+                locale,
+                header_symbol_ids,
+                footer_symbol_ids,
+                expected_revision,
+            }),
+        ),
         token,
         tenant_slug,
+        None,
     )
     .await?;
     Ok(response.save_page_template)

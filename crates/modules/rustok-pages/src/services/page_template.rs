@@ -495,7 +495,7 @@ impl PageTemplateService {
             Some(row) => {
                 if expected_revision != Some(row.revision) {
                     tx.rollback().await?;
-                    return Err(PagesError::translation_conflict(
+                    return Err(layout_revision_conflict(
                         "Template revision changed; reload before saving",
                     ));
                 }
@@ -518,15 +518,13 @@ impl PageTemplateService {
                     .await?;
                 if updated.rows_affected != 1 {
                     tx.rollback().await?;
-                    return Err(PagesError::translation_conflict(
-                        "Template changed during save",
-                    ));
+                    return Err(layout_revision_conflict("Template changed during save"));
                 }
             }
             None => {
                 if expected_revision.is_some() {
                     tx.rollback().await?;
-                    return Err(PagesError::translation_conflict(
+                    return Err(layout_revision_conflict(
                         "Template does not exist at the expected revision",
                     ));
                 }
@@ -600,10 +598,9 @@ impl PageTemplateService {
             .await?;
         if deleted.rows_affected != 1 {
             tx.rollback().await?;
-            return Err(PagesError::from(Box::new(
-                RichError::new(ErrorKind::Conflict, "Layout changed or no longer exists")
-                    .with_error_code("PAGE_LAYOUT_REVISION_CONFLICT"),
-            )));
+            return Err(layout_revision_conflict(
+                "Layout changed or no longer exists",
+            ));
         }
         tx.commit().await?;
         Ok(())
@@ -691,6 +688,13 @@ fn normalize_locale(value: &str) -> PagesResult<String> {
     TenantLocale::new(value)
         .map(TenantLocale::into_inner)
         .map_err(|_| PagesError::validation("Invalid template locale"))
+}
+
+fn layout_revision_conflict(message: &'static str) -> PagesError {
+    PagesError::from(Box::new(
+        RichError::new(ErrorKind::Conflict, message)
+            .with_error_code("PAGE_LAYOUT_REVISION_CONFLICT"),
+    ))
 }
 
 fn normalize_key(value: &str) -> PagesResult<String> {

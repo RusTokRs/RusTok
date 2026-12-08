@@ -386,7 +386,27 @@ pub async fn fetch_site_symbols(
     graphql_adapter::fetch_site_symbols(token, tenant_slug, locale).await
 }
 
-pub async fn save_page_template(
+/// A definitive revision rejection versus a save without an acknowledgement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutSaveFailure {
+    RevisionConflict,
+    Unconfirmed,
+}
+
+impl From<rustok_graphql::GraphqlOperationError> for LayoutSaveFailure {
+    fn from(error: rustok_graphql::GraphqlOperationError) -> Self {
+        match error
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.code.as_deref())
+        {
+            Some("PAGE_LAYOUT_REVISION_CONFLICT") => Self::RevisionConflict,
+            _ => Self::Unconfirmed,
+        }
+    }
+}
+
+pub(crate) async fn save_page_template(
     token: Option<String>,
     tenant_slug: Option<String>,
     key: String,
@@ -394,7 +414,7 @@ pub async fn save_page_template(
     header_symbol_ids: Vec<String>,
     footer_symbol_ids: Vec<String>,
     expected_revision: Option<String>,
-) -> Result<crate::model::PageTemplateSummary, TransportError> {
+) -> Result<crate::model::PageTemplateSummary, LayoutSaveFailure> {
     graphql_adapter::save_page_template(
         token,
         tenant_slug,
@@ -405,6 +425,7 @@ pub async fn save_page_template(
         expected_revision,
     )
     .await
+    .map_err(Into::into)
 }
 
 /// Result of an attempted catalog deletion, as acknowledged by Pages.
@@ -495,6 +516,25 @@ pub async fn fetch_site_symbol_usage_pages(
 mod tests {
     use super::*;
     use rustok_graphql::{GraphqlErrorExtensions, GraphqlHttpError, GraphqlOperationError};
+
+    #[test]
+    fn layout_save_distinguishes_a_revision_rejection_from_an_unconfirmed_write() {
+        let conflict = GraphqlOperationError {
+            error: GraphqlHttpError::Graphql("owner message".into()),
+            extensions: Some(GraphqlErrorExtensions {
+                code: Some("PAGE_LAYOUT_REVISION_CONFLICT".into()),
+                ..Default::default()
+            }),
+        };
+        assert_eq!(
+            LayoutSaveFailure::from(conflict),
+            LayoutSaveFailure::RevisionConflict
+        );
+        assert_eq!(
+            LayoutSaveFailure::from(GraphqlOperationError::from(GraphqlHttpError::Network)),
+            LayoutSaveFailure::Unconfirmed
+        );
+    }
 
     #[test]
     fn layout_deletion_distinguishes_owner_rejections_from_an_uncertain_response() {

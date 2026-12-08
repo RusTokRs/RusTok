@@ -120,7 +120,14 @@ submission disabled. Preview neither saves the layout nor republishes pages.
 The standalone SSR editor creates and arranges layouts without JavaScript.
 Add, remove and reorder operate on the submitted draft only. Explicit create
 never replaces an existing layout; editing checks the observed revision.
-Both validate exact-locale symbols and neither republishes pages. The native
+Both editors can reuse an unsaved arrangement as a new layout, even when the
+source changed or was removed. The operator must choose a new key in the same
+locale and explicitly create it; neither source layouts nor page assignments
+are changed. The owner returns `PAGE_LAYOUT_REVISION_CONFLICT` for saves that
+fail the create-only or revision precondition. These writes validate the
+exact-locale symbol references and do not republish pages. Layout arrangement
+is owned by the Rust admin; the classic Next admin exposes page and starter
+management, not shared layout arrangement. The native
 editor can also delete a saved layout after confirmation, without reassigning
 pages. The owner rejects deletion while any page carries the key, regardless
 of publication status or locale. Layout mutations compare opaque UUID

@@ -224,7 +224,14 @@ catalog's revision-checked mutation. A stale revision blocks saving and the
 draft remains visible for comparison with the current layout. Existing
 published pages do not change automatically. **Create layout** admits only
 an unused key in the selected locale; a detected key collision leaves the
-chosen sections in the draft. **Delete layout** opens a confirmation showing
+chosen sections in the draft. **Save as new layout…**, available in the
+standalone and interactive editors, opens the create form with the current
+ordered draft, including edits that could not be saved against a stale source
+revision. It does not write until the operator supplies a new key and chooses
+**Create layout** in the same locale. It copies section references, not symbol
+definitions; existing layouts, page assignments and artifacts are not changed.
+After an unconfirmed create, **Reload catalog and keep draft** checks the key
+without retrying the write or clearing the form. **Delete layout** opens a confirmation showing
 the saved key and its exact locale. Cancel returns to the submitted draft.
 Confirmed deletion checks the same saved revision, and Pages rejects it if
 any page still uses the key, including drafts or pages in other locales.
