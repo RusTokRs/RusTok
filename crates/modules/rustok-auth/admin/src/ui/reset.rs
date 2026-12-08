@@ -278,15 +278,15 @@ where
                         .into_any()
                     }}
                     <Show when=move || matches!(completed.get(), Some(ConfirmationCompletion::Unconfirmed | ConfirmationCompletion::UnusableToken))>
-                        <a class="text-primary underline underline-offset-4" href="/reset-password" rel="external noreferrer">
+                        <a class="text-primary underline underline-offset-4" href="./reset-password" rel="external noreferrer">
                             {t_local("reset.title", "Request reset email")}
                         </a>
                     </Show>
                     <div class="flex justify-between gap-3 text-sm">
-                        <a class="text-primary hover:underline underline-offset-4" href="/login" rel="external noreferrer">
+                        <a class="text-primary hover:underline underline-offset-4" href="./login" rel="external noreferrer">
                             {t_local("reset.loginLink", "Back to sign in")}
                         </a>
-                        <a class="text-primary hover:underline underline-offset-4" href="/register" rel="external noreferrer">
+                        <a class="text-primary hover:underline underline-offset-4" href="./register" rel="external noreferrer">
                             {t_local("reset.registerLink", "Create account")}
                         </a>
                     </div>

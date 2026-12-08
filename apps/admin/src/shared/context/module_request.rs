@@ -68,6 +68,7 @@ pub fn ModuleRequestProvider(
             &href,
             NavigateOptions {
                 replace: true,
+                resolve: false,
                 ..NavigateOptions::default()
             },
         );

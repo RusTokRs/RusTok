@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
+use leptos_ui_routing::mounted_href;
 
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user};
 use rustok_ui_leptos::{Icon, IconName};
@@ -142,7 +143,7 @@ pub fn UserMenu() -> impl IntoView {
 fn dropdown_link(href: &'static str, icon: &'static str, children: Children) -> impl IntoView {
     view! {
         <A
-            href=href
+            href=mounted_href(href)
             attr:class="flex items-center gap-3 px-4 py-2 text-sm text-popover-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
         >
             <MenuIcon icon=icon />

@@ -2,6 +2,7 @@ use leptos::prelude::*;
 use leptos_router::components::A;
 use leptos_router::hooks::use_params;
 use leptos_router::params::Params;
+use leptos_ui_routing::mounted_href;
 
 use crate::app::modules::{AdminPageLookup, lookup_page_for_route_segment};
 use crate::app::page_builder_contributions::PageBuilderContributionScope;
@@ -159,7 +160,7 @@ fn ModulePageSecondaryNav(
         <nav class="rounded-xl border border-border bg-card p-2 shadow-sm">
             <div class="flex flex-wrap gap-2">
                 <A
-                    href=root_href
+                    href=mounted_href(&root_href)
                     attr:class=move || secondary_nav_class(root_is_active)
                 >
                     {page.title}
@@ -178,7 +179,7 @@ fn ModulePageSecondaryNav(
                         );
                         view! {
                             <A
-                                href=href
+                                href=mounted_href(&href)
                                 attr:class=move || secondary_nav_class(is_active)
                             >
                                 {label}

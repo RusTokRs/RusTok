@@ -98,6 +98,7 @@ fi
   cd "$repo_root/apps/admin"
   "${trunk_env[@]}" \
     CARGO_TARGET_DIR="$target_dir" \
+    RUSTOK_ADMIN_ROUTE_BASE="$public_url" \
     TRUNK_BUILD_PUBLIC_URL="$public_url" \
     TRUNK_BUILD_LOCKED="true" \
     "$trunk" "${trunk_args[@]}"

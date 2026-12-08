@@ -4,6 +4,7 @@ use leptos::task::spawn_local;
 use leptos_router::NavigateOptions;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_navigate};
+use leptos_ui_routing::{mounted_href, unmounted_path};
 use leptos_use::use_debounce_fn;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_transport::UiTransportPath;
@@ -81,7 +82,11 @@ pub fn Header(
 
     let enabled_modules = use_enabled_modules();
     let breadcrumbs = Memo::new(move |_| {
-        resolve_breadcrumbs(&location.pathname.get(), i18n, &enabled_modules.get())
+        resolve_breadcrumbs(
+            unmounted_path(&location.pathname.get()),
+            i18n,
+            &enabled_modules.get(),
+        )
     });
 
     Effect::new(move |_| {
@@ -107,7 +112,7 @@ pub fn Header(
                 >
                     <SidebarToggleIcon sidebar_open=sidebar_open />
                 </button>
-                <A href="/dashboard" attr:class="flex items-center gap-2 font-medium text-foreground md:hidden">
+                <A href=mounted_href("/dashboard") attr:class="flex items-center gap-2 font-medium text-foreground md:hidden">
                     <span class="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">"R"</span>
                     <span>{move || i18n.translate("app.brand.title").to_string()}</span>
                 </A>
@@ -122,7 +127,7 @@ pub fn Header(
                             let label = crumb.label;
                             let is_last = index == last_index;
                             let content = if let Some(href) = crumb.href {
-                                view! { <A href=href attr:class="hover:text-foreground transition-colors">{label}</A> }.into_any()
+                                view! { <A href=mounted_href(&href) attr:class="hover:text-foreground transition-colors">{label}</A> }.into_any()
                             } else {
                                 view! { <span class="text-foreground">{label}</span> }.into_any()
                             };
@@ -402,7 +407,7 @@ fn HeaderGlobalSearchResultRow(
 
     view! {
         <a
-            href=href
+            href=mounted_href(&href)
             class="flex w-full flex-col gap-1 border-t border-border px-4 py-3 text-left hover:bg-accent hover:text-accent-foreground"
             on:mousedown=move |ev: MouseEvent| {
                 ev.prevent_default();

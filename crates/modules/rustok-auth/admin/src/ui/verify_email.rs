@@ -328,7 +328,7 @@ where
                         </Button>
                     </Show>
                     <div class="text-center text-sm">
-                        <a class="text-primary hover:underline underline-offset-4" href="/login" rel="external noreferrer">
+                        <a class="text-primary hover:underline underline-offset-4" href="./login" rel="external noreferrer">
                             {t_local("verifyEmail.loginLink", "Back to sign in")}
                         </a>
                     </div>

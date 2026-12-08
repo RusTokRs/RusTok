@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
+use leptos_ui_routing::mounted_href;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_grid::{
@@ -681,7 +682,7 @@ pub fn ProductGridPage() -> impl IntoView {
                 view! {
                     <div class="flex flex-col gap-0.5 max-w-full">
                         <a
-                            href=edit_href.clone()
+                            href=mounted_href(&edit_href)
                             class="font-medium text-foreground hover:text-primary transition-colors truncate text-xs"
                             title=item.title.clone()
                         >
@@ -772,7 +773,7 @@ pub fn ProductGridPage() -> impl IntoView {
                 view! {
                     <div class="flex items-center justify-end gap-1.5">
                         <a
-                            href=edit_href
+                            href=mounted_href(&edit_href)
                             class="inline-flex items-center justify-center h-7 px-2.5 rounded-md text-xs font-medium bg-secondary text-secondary-foreground hover:bg-accent transition"
                             title=if is_ru { "Редактировать" } else { "Edit" }
                         >
@@ -940,7 +941,7 @@ pub fn ProductGridPage() -> impl IntoView {
                 <div class="flex items-center gap-2.5 flex-wrap">
                     // Categories navigation link
                     <a
-                        href=format!("{base_route}/categories")
+                        href=mounted_href(&format!("{base_route}/categories"))
                         class="inline-flex items-center justify-center h-9 px-3 rounded-xl border border-border bg-background text-xs font-medium text-foreground hover:bg-accent transition"
                     >
                         {if is_ru { "📁 Категории" } else { "📁 Categories" }}
@@ -948,7 +949,7 @@ pub fn ProductGridPage() -> impl IntoView {
 
                     // Attributes navigation link
                     <a
-                        href=format!("{base_route}/attributes")
+                        href=mounted_href(&format!("{base_route}/attributes"))
                         class="inline-flex items-center justify-center h-9 px-3 rounded-xl border border-border bg-background text-xs font-medium text-foreground hover:bg-accent transition"
                     >
                         {if is_ru { "🏷️ Атрибуты" } else { "🏷️ Attributes" }}
@@ -968,7 +969,7 @@ pub fn ProductGridPage() -> impl IntoView {
                     <div class="relative">
                         <div class="inline-flex rounded-xl shadow-sm">
                             <a
-                                href=new_simple_href.clone()
+                                href=mounted_href(&new_simple_href)
                                 class="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-l-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-sm"
                             >
                                 <span>"+"</span>
@@ -994,7 +995,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                 </div>
                                 <div class="flex flex-col gap-1 mt-1">
                                     <a
-                                        href=new_simple_href.clone()
+                                        href=mounted_href(&new_simple_href)
                                         class="flex items-start gap-2.5 p-2 rounded-xl hover:bg-accent transition-colors"
                                     >
                                         <span class="text-lg">"📦"</span>
@@ -1004,7 +1005,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                         </div>
                                     </a>
                                     <a
-                                        href=new_variable_href.clone()
+                                        href=mounted_href(&new_variable_href)
                                         class="flex items-start gap-2.5 p-2 rounded-xl hover:bg-accent transition-colors"
                                     >
                                         <span class="text-lg">"🎨"</span>
@@ -1014,7 +1015,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                         </div>
                                     </a>
                                     <a
-                                        href=new_bundle_href.clone()
+                                        href=mounted_href(&new_bundle_href)
                                         class="flex items-start gap-2.5 p-2 rounded-xl hover:bg-accent transition-colors"
                                     >
                                         <span class="text-lg">"🎁"</span>
@@ -1024,7 +1025,7 @@ pub fn ProductGridPage() -> impl IntoView {
                                         </div>
                                     </a>
                                     <a
-                                        href=new_digital_href.clone()
+                                        href=mounted_href(&new_digital_href)
                                         class="flex items-start gap-2.5 p-2 rounded-xl hover:bg-accent transition-colors"
                                     >
                                         <span class="text-lg">"💾"</span>

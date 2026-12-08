@@ -2,6 +2,7 @@ use leptos::prelude::*;
 use leptos_router::SsrMode;
 use leptos_router::components::{ParentRoute, Redirect, Route, Router, Routes};
 use leptos_router::path;
+use leptos_ui_routing::AdminRouteMount;
 use rustok_auth_ui::ui::leptos::components::ProtectedRoute;
 use rustok_auth_ui::ui::leptos::context::AuthProvider;
 
@@ -19,10 +20,21 @@ use rustok_auth_admin::{
 
 #[component]
 pub fn App() -> impl IntoView {
+    // Only the embedded browser build sets this. The standalone host keeps
+    // its original root routes, independently of where it serves assets.
+    let mount = if cfg!(target_arch = "wasm32") {
+        option_env!("RUSTOK_ADMIN_ROUTE_BASE")
+            .unwrap_or("")
+            .trim_end_matches('/')
+    } else {
+        ""
+    };
+    provide_context(AdminRouteMount(mount));
+
     view! {
         <AdminLocaleProvider>
             <AuthProvider>
-                <Router>
+                <Router base=mount>
                     <Routes fallback=|| view! { <NotFound /> }>
                         <Route path=path!("/login") view=|| view! { <Login language_toggle=|| view! { <LanguageToggle /> } /> } />
                         <Route path=path!("/register") view=|| view! { <Register language_toggle=|| view! { <LanguageToggle /> } /> } />
