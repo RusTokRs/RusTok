@@ -226,9 +226,49 @@ async fn the_sitemap_lists_a_page_with_its_landing_image_and_omits_a_page_withou
 }
 
 #[tokio::test]
-async fn sitemap_uses_the_published_translation_when_the_default_locale_is_missing()
+async fn sitemap_uses_only_bound_translations_when_the_default_locale_has_no_landing()
 -> TestResult<()> {
     let fixture = reviewed_published_page_in_locale(None, None, "fr").await?;
+    let pages = PageService::new(fixture.db.clone(), fixture.event_bus.clone());
+    let published = pages
+        .get_with_locale_fallback(
+            fixture.tenant_id,
+            SecurityContext::system(),
+            fixture.page_id,
+            "fr",
+            None,
+        )
+        .await?;
+    // The tenant's default translation exists as metadata only. It must not
+    // displace the French landing or appear as an alternate language link.
+    pages
+        .patch_metadata(
+            fixture.tenant_id,
+            SecurityContext::system(),
+            fixture.page_id,
+            crate::PatchPageMetadataInput {
+                expected_version: published.version,
+                translations: Some(vec![
+                    PageTranslationInput {
+                        locale: "fr".into(),
+                        title: PAGE_TITLE.into(),
+                        slug: Some("shop".into()),
+                        meta_title: None,
+                        meta_description: None,
+                    },
+                    PageTranslationInput {
+                        locale: "en".into(),
+                        title: "Not yet published in English".into(),
+                        slug: Some("shop-en".into()),
+                        meta_title: None,
+                        meta_description: None,
+                    },
+                ]),
+                template: None,
+                channel_slugs: None,
+            },
+        )
+        .await?;
     let candidates = sitemap(&fixture).await?;
     assert_eq!(candidates.len(), 1);
     let candidate = &candidates[0];

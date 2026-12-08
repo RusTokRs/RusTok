@@ -215,7 +215,7 @@ async fn load_page_sitemap_candidate(
         .load_sitemap_bound_artifact(tenant_id, page.id, default_locale, &locales)
         .await
         .map_err(SeoTargetError::provider)?;
-    let Some(landing) = landing else {
+    let Some((landing, bound_locales)) = landing else {
         return Ok(None);
     };
     let Some(translation) = page
@@ -237,7 +237,11 @@ async fn load_page_sitemap_candidate(
         locale: mapped.effective_locale,
         route: mapped.canonical_route,
         images: mapped.open_graph.images,
-        alternates: mapped.alternates,
+        alternates: mapped
+            .alternates
+            .into_iter()
+            .filter(|alternate| bound_locales.contains(&alternate.locale))
+            .collect(),
     }))
 }
 
