@@ -31,6 +31,7 @@ path = "src/bin/verify_migrations.rs"
 
 [features]
 default = ["composition"]
+iggy-schema = ["composition"]
 composition = [
     "dep:rustok-api",
     "dep:rustok-modules",

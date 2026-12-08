@@ -84,6 +84,7 @@ use rustok_core::migrations::{
     MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
 };
 use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
+use sea_orm::{ConnectionTrait, DbBackend, DbErr};
 use sea_orm_migration::MigrationTrait;
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -245,5 +246,69 @@ impl MigrationSource for ForumMigrationSource {
             MigrationSafetyClass::MaintenanceOnly,
             MigrationPhaseConstraint::MaintenanceWindow,
         )]
+    }
+}
+
+// On a fresh Iggy schema the Outbox filter is never installed. Its creation
+// and later removal share one replacement that retains the Forum guards.
+const FORUM_LEGACY_FILTER_STEPS: [&str; 2] = [
+    "m20260713_000007_enforce_forum_reply_publication",
+    "m20261203_000048_retire_forum_outbox_reply_guard",
+];
+
+pub struct FreshIggyForumMigrationSource;
+
+impl rustok_core::MigrationSource for FreshIggyForumMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        let source = ForumMigrationSource;
+        let mut migrations = rustok_core::MigrationSource::migrations(&source);
+        migrations.retain(|step| !FORUM_LEGACY_FILTER_STEPS.contains(&step.name()));
+        migrations.push(Box::new(FreshIggyReplyPublication));
+        migrations
+    }
+
+    fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {
+        let source = ForumMigrationSource;
+        let mut dependencies = rustok_core::MigrationSource::migration_dependencies(&source);
+        dependencies.retain(|step| !FORUM_LEGACY_FILTER_STEPS.contains(&step.migration));
+        dependencies
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
+        let source = ForumMigrationSource;
+        let mut metadata = rustok_core::MigrationSource::migration_safety_metadata(&source);
+        metadata.retain(|step| !FORUM_LEGACY_FILTER_STEPS.contains(&step.migration));
+        metadata
+    }
+}
+
+struct FreshIggyReplyPublication;
+
+impl sea_orm_migration::MigrationName for FreshIggyReplyPublication {
+    fn name(&self) -> &str {
+        "m20260713_000007_enforce_forum_reply_publication_iggy"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for FreshIggyReplyPublication {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &sea_orm_migration::SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Err(DbErr::Migration("fresh Iggy requires PostgreSQL".into()));
+        }
+        if manager.has_table("sys_events").await? {
+            return Err(DbErr::Migration(
+                "fresh Iggy requires a schema without sys_events".into(),
+            ));
+        }
+        manager
+            .get_connection()
+            .execute_unprepared(include_str!("fresh_iggy_reply_publication.sql"))
+            .await?;
+        Ok(())
     }
 }

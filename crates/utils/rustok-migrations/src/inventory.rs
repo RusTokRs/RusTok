@@ -80,6 +80,8 @@ pub struct MigrationEntry {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MigrationInventoryError {
+    #[error("the {0} installation schema is unavailable in this build")]
+    SchemaUnavailable(&'static str),
     #[error("composed migration plan must not be empty")]
     EmptyPlan,
     #[error("invalid migration identity {0:?}")]

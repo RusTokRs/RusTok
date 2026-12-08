@@ -545,6 +545,8 @@ installer phase and migration CLI recover the selected plan from the target
 database. The PostgreSQL run rejected an Iggy request against a standard
 journal, resumed interrupted Iggy migrations through ordinary `migrate up`,
 and completed with `sys_events` present only on the standard schema.
+The candidate source is available through the opt-in `iggy-schema` build
+feature for rehearsals. The default build continues to use the standard plan.
 
 #### Before the first stable release
 
