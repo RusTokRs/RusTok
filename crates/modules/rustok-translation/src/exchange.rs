@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use bytes::Bytes;
 use chrono::{DateTime, Duration as ChronoDuration, FixedOffset, Utc};
@@ -232,6 +232,14 @@ impl TranslationExchangeService {
         validate_workflow_actor(&context.actor)?;
         validate_expiry(input.expires_in_seconds)?;
         self.expire_due_artifacts(tenant_id).await?;
+        let key = idempotency_key(&context)?;
+        if let Some(existing) = find_by_idempotency(&self.database, tenant_id, &key).await? {
+            verify_creation_replay(&existing, &context, &hash_manifest(&input)?)?;
+            let status = active_artifact_status(&existing, Utc::now().fixed_offset())?;
+            if has_published_document(&existing, status) {
+                return artifact_record(existing);
+            }
+        }
         let document = self
             .interchange
             .export_job(
@@ -277,9 +285,9 @@ impl TranslationExchangeService {
         let tenant_id = authorize(&context, Action::Import, PortCallPolicy::write())?;
         validate_workflow_actor(&context.actor)?;
         validate_expiry(input.expires_in_seconds)?;
-        validate_import_document(&input.document, input.job_id)?;
+        let job = ensure_job(&self.database, tenant_id, input.job_id).await?;
+        validate_import_document(&input.document, &job)?;
         self.expire_due_artifacts(tenant_id).await?;
-        ensure_job(&self.database, tenant_id, input.job_id).await?;
         let bytes = serialize_document(&input.document)?;
         self.persist_artifact(
             context,
@@ -342,6 +350,10 @@ impl TranslationExchangeService {
         let model = self
             .load_active_artifact(tenant_id, input.artifact_id)
             .await?;
+        let status = active_artifact_status(&model, Utc::now().fixed_offset())?;
+        if !has_published_document(&model, status) {
+            return Err(TranslationError::InterchangeArtifactNotReady);
+        }
         let artifact = artifact_record(model.clone())?;
         let document = self.load_document(&model).await?;
         Ok(TranslationInterchangeArtifactContent { artifact, document })
@@ -394,7 +406,10 @@ impl TranslationExchangeService {
                 return Err(error);
             }
         };
-        if let Err(error) = validate_import_document(&document, claimed.job_id) {
+        let validation = ensure_job(&self.database, tenant_id, claimed.job_id)
+            .await
+            .and_then(|job| validate_import_document(&document, &job));
+        if let Err(error) = validation {
             self.mark_import_failed(tenant_id, claimed.id, lease_token)
                 .await?;
             return Err(error);
@@ -493,19 +508,16 @@ impl TranslationExchangeService {
         model: exchange_job::Model,
         bytes: Vec<u8>,
     ) -> TranslationResult<TranslationInterchangeArtifactRecord> {
-        let status = TranslationInterchangeArtifactStatus::parse(&model.status)?;
-        if status == TranslationInterchangeArtifactStatus::Expired
-            || model.expires_at <= Utc::now().fixed_offset()
-        {
-            expire_interchange_artifact(&self.database, &self.storage, &model).await?;
-            return Err(TranslationError::InterchangeArtifactExpired);
-        }
-        if matches!(
-            status,
-            TranslationInterchangeArtifactStatus::Ready
-                | TranslationInterchangeArtifactStatus::Completed
-        ) {
+        let status = active_artifact_status(&model, Utc::now().fixed_offset())?;
+        if has_published_document(&model, status) {
             return artifact_record(model);
+        }
+        // A retry can only finish the exact snapshot registered by the first
+        // attempt, even if the job changed while storage was unavailable.
+        if i64::try_from(bytes.len()).ok() != Some(model.content_length)
+            || hex::encode(Sha256::digest(&bytes)) != model.checksum_sha256
+        {
+            return Err(TranslationError::WorkflowRevisionConflict);
         }
         if let Err(error) = self
             .storage
@@ -530,18 +542,42 @@ impl TranslationExchangeService {
             .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
             .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
             .filter(exchange_job::Column::Id.eq(model.id))
-            .filter(exchange_job::Column::Status.eq(model.status.clone()))
+            .filter(exchange_job::Column::Status.is_in([
+                TranslationInterchangeArtifactStatus::Writing.as_str(),
+                TranslationInterchangeArtifactStatus::Failed.as_str(),
+            ]))
+            .filter(exchange_job::Column::ProcessingIdempotencyKey.is_null())
+            .filter(exchange_job::Column::ExpiresAt.gt(now))
             .exec(&self.database)
             .await?;
-        if update.rows_affected != 1 {
-            return Err(TranslationError::WorkflowRevisionConflict);
-        }
         let persisted = exchange_job::Entity::find_by_id(model.id)
             .filter(exchange_job::Column::TenantId.eq(model.tenant_id))
             .one(&self.database)
             .await?
             .ok_or(TranslationError::InterchangeArtifactNotFound)?;
-        artifact_record(persisted)
+        let status = match active_artifact_status(&persisted, Utc::now().fixed_offset()) {
+            Ok(status) => status,
+            Err(TranslationError::InterchangeArtifactExpired) => {
+                // A slow put may finish after the expiry worker deleted the key.
+                // Reopen cleanup so a failed delete is retried by the worker.
+                exchange_job::Entity::update_many()
+                    .col_expr(
+                        exchange_job::Column::StorageDeletedAt,
+                        Expr::value(Option::<DateTime<FixedOffset>>::None),
+                    )
+                    .filter(exchange_job::Column::TenantId.eq(persisted.tenant_id))
+                    .filter(exchange_job::Column::Id.eq(persisted.id))
+                    .exec(&self.database)
+                    .await?;
+                expire_interchange_artifact(&self.database, &self.storage, &persisted).await?;
+                return Err(TranslationError::InterchangeArtifactExpired);
+            }
+            Err(error) => return Err(error),
+        };
+        if update.rows_affected == 1 || has_published_document(&persisted, status) {
+            return artifact_record(persisted);
+        }
+        Err(TranslationError::WorkflowRevisionConflict)
     }
 
     async fn claim_import_processing(
@@ -575,12 +611,13 @@ impl TranslationExchangeService {
         } else if status == TranslationInterchangeArtifactStatus::Completed {
             return Err(TranslationError::InterchangeArtifactAlreadyProcessed);
         }
-        if !matches!(
-            status,
-            TranslationInterchangeArtifactStatus::Ready
-                | TranslationInterchangeArtifactStatus::Failed
-        ) && !(status == TranslationInterchangeArtifactStatus::Processing
-            && model.processing_idempotency_key.is_some())
+        if status != TranslationInterchangeArtifactStatus::Ready
+            && !(model.processing_idempotency_key.is_some()
+                && matches!(
+                    status,
+                    TranslationInterchangeArtifactStatus::Processing
+                        | TranslationInterchangeArtifactStatus::Failed
+                ))
         {
             return Err(TranslationError::InterchangeArtifactNotReady);
         }
@@ -808,14 +845,14 @@ impl TranslationExchangeService {
             .one(&self.database)
             .await?
             .ok_or(TranslationError::InterchangeArtifactNotFound)?;
-        if TranslationInterchangeArtifactStatus::parse(&model.status)?
-            == TranslationInterchangeArtifactStatus::Expired
-            || model.expires_at <= Utc::now().fixed_offset()
-        {
-            expire_interchange_artifact(&self.database, &self.storage, &model).await?;
-            return Err(TranslationError::InterchangeArtifactExpired);
+        match active_artifact_status(&model, Utc::now().fixed_offset()) {
+            Ok(_) => Ok(model),
+            Err(TranslationError::InterchangeArtifactExpired) => {
+                expire_interchange_artifact(&self.database, &self.storage, &model).await?;
+                Err(TranslationError::InterchangeArtifactExpired)
+            }
+            Err(error) => Err(error),
         }
-        Ok(model)
     }
 
     async fn load_document(
@@ -1040,9 +1077,13 @@ pub fn parse_artifact_document(value: &str) -> TranslationResult<TranslationInte
 
 fn validate_import_document(
     document: &TranslationInterchangeDocument,
-    job_id: Uuid,
+    job: &job::Model,
 ) -> TranslationResult<()> {
-    if document.schema_version != INTERCHANGE_SCHEMA_VERSION || document.job_id != job_id {
+    if document.schema_version != INTERCHANGE_SCHEMA_VERSION
+        || document.job_id != job.id
+        || document.source_locale.as_str() != job.source_locale.as_str()
+        || document.target_locale.as_str() != job.target_locale.as_str()
+    {
         return Err(TranslationError::InvalidRequest(
             "translation interchange import document does not match its artifact job".to_string(),
         ));
@@ -1053,6 +1094,24 @@ fn validate_import_document(
         return Err(TranslationError::InvalidRequest(format!(
             "translation interchange import document must contain between 1 and {MAX_INTERCHANGE_ARTIFACT_LIST_LIMIT} items",
         )));
+    }
+    let mut item_ids = BTreeSet::new();
+    for item in &document.items {
+        if !item_ids.insert(item.item_id) {
+            return Err(TranslationError::InvalidRequest(
+                "translation interchange import document contains a duplicate item".to_string(),
+            ));
+        }
+        let mut keys = BTreeSet::new();
+        if item
+            .fields
+            .iter()
+            .any(|field| !keys.insert(field.key.as_str()))
+        {
+            return Err(TranslationError::InvalidRequest(
+                "translation interchange import item contains a duplicate field".to_string(),
+            ));
+        }
     }
     Ok(())
 }
@@ -1066,6 +1125,30 @@ fn validate_expiry(expires_in_seconds: u32) -> TranslationResult<()> {
         )));
     }
     Ok(())
+}
+
+fn active_artifact_status(
+    model: &exchange_job::Model,
+    now: DateTime<FixedOffset>,
+) -> TranslationResult<TranslationInterchangeArtifactStatus> {
+    let status = TranslationInterchangeArtifactStatus::parse(&model.status)?;
+    if status == TranslationInterchangeArtifactStatus::Expired || model.expires_at <= now {
+        return Err(TranslationError::InterchangeArtifactExpired);
+    }
+    Ok(status)
+}
+
+fn has_published_document(
+    model: &exchange_job::Model,
+    status: TranslationInterchangeArtifactStatus,
+) -> bool {
+    matches!(
+        status,
+        TranslationInterchangeArtifactStatus::Ready
+            | TranslationInterchangeArtifactStatus::Processing
+            | TranslationInterchangeArtifactStatus::Completed
+    ) || (status == TranslationInterchangeArtifactStatus::Failed
+        && model.processing_idempotency_key.is_some())
 }
 
 fn processing_lease_active(model: &exchange_job::Model, now: DateTime<FixedOffset>) -> bool {

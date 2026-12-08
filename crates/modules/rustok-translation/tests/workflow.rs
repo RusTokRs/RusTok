@@ -930,6 +930,115 @@ async fn bounded_interchange_exports_owner_snapshot_and_imports_through_canonica
 }
 
 #[tokio::test]
+async fn export_artifact_replay_keeps_the_registered_snapshot_when_the_job_grows() {
+    let (database, workflow, exchange, storage, _storage_directory, tenant_id) =
+        exchange_fixture().await;
+    let job = workflow
+        .create_job(
+            write_context(tenant_id, "export-snapshot-job"),
+            job_input("de"),
+        )
+        .await
+        .unwrap();
+    workflow
+        .add_item(
+            write_context(tenant_id, "export-snapshot-first-item"),
+            AddItemInput {
+                job_id: job.id,
+                identity: identity("export-snapshot-first-item"),
+            },
+        )
+        .await
+        .unwrap();
+
+    let ready_context = write_context(tenant_id, "export-snapshot-ready");
+    let ready_input = CreateInterchangeExportArtifactInput {
+        job_id: job.id,
+        max_items: 1,
+        expires_in_seconds: 300,
+    };
+    let ready = exchange
+        .create_export_artifact(ready_context.clone(), ready_input.clone())
+        .await
+        .unwrap();
+    let unfinished_context = write_context(tenant_id, "export-snapshot-unfinished");
+    let unfinished_input = CreateInterchangeExportArtifactInput {
+        max_items: 2,
+        ..ready_input.clone()
+    };
+    let unfinished = exchange
+        .create_export_artifact(unfinished_context.clone(), unfinished_input.clone())
+        .await
+        .unwrap();
+    // Model a crash after putting the object but before publishing its row.
+    let model = exchange_job::Entity::find_by_id(unfinished.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    let path = Path::from(model.object_key.as_str());
+    let original = storage
+        .objects
+        .get(&path)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    exchange_job::Entity::update_many()
+        .col_expr(
+            exchange_job::Column::Status,
+            Expr::value(TranslationInterchangeArtifactStatus::Writing.as_str()),
+        )
+        .filter(exchange_job::Column::Id.eq(unfinished.id))
+        .exec(&database)
+        .await
+        .unwrap();
+    let read = exchange
+        .read_artifact(
+            read_context(tenant_id),
+            ReadInterchangeArtifactInput {
+                artifact_id: unfinished.id,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(read, TranslationError::InterchangeArtifactNotReady));
+
+    workflow
+        .add_item(
+            write_context(tenant_id, "export-snapshot-second-item"),
+            AddItemInput {
+                job_id: job.id,
+                identity: identity("export-snapshot-second-item"),
+            },
+        )
+        .await
+        .unwrap();
+
+    let replay = exchange
+        .create_export_artifact(ready_context, ready_input)
+        .await
+        .unwrap();
+    assert_eq!(replay, ready);
+
+    let conflict = exchange
+        .create_export_artifact(unfinished_context, unfinished_input)
+        .await
+        .unwrap_err();
+    assert!(matches!(conflict, TranslationError::WorkflowRevisionConflict));
+    let stored = storage
+        .objects
+        .get(&path)
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(stored, original);
+}
+
+#[tokio::test]
 async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts() {
     let (database, workflow, exchange, storage, _storage_directory, tenant_id) =
         exchange_fixture().await;
@@ -1017,6 +1126,29 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
 
     let mut import_document = exported_content.document.clone();
     import_document.items[0].fields[0].proposed_value = Some("Titel".to_string());
+    let mut wrong_locale = import_document.clone();
+    wrong_locale.target_locale = TenantLocale::new("fr").unwrap();
+    let mut duplicate_item = import_document.clone();
+    let repeated_item = duplicate_item.items[0].clone();
+    duplicate_item.items.push(repeated_item);
+    let mut duplicate_field = import_document.clone();
+    let repeated_field = duplicate_field.items[0].fields[0].clone();
+    duplicate_field.items[0].fields.push(repeated_field);
+    for document in [wrong_locale, duplicate_item, duplicate_field] {
+        let rejected = exchange
+            .store_import_artifact(
+                write_context(tenant_id, "artifact-store-invalid"),
+                StoreInterchangeImportArtifactInput {
+                    job_id: job.id,
+                    document,
+                    expires_in_seconds: 300,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(rejected, TranslationError::InvalidRequest(_)));
+    }
+
     let import = exchange
         .store_import_artifact(
             write_context(tenant_id, "artifact-store-import"),

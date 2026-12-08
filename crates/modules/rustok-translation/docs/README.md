@@ -111,10 +111,15 @@ The implemented persistence foundation owns:
   bytes live at private object keys in a canonical camel-case wire document;
   lifecycle metadata records checksum, byte length, actor/idempotency binding,
   a short exclusive import-processing lease,
-  expiry/deletion, and aggregate import outcomes. Reads verify integrity,
-  a module-owned runtime worker deletes expired artifacts independently of
-  later tenant requests, missing storage fails closed, and concurrent import
-  retries fail retryably instead of running twice;
+  expiry/deletion, and aggregate import outcomes. Reads require a published
+  snapshot and verify its integrity. Export replays return the original
+  published artifact even if the job changes; an unfinished export can
+  publish only bytes matching the original length and checksum. Import
+  documents must match the job's source and target locales and contain unique
+  item IDs and field keys per item. A module-owned runtime worker deletes
+  expired artifacts independently of later tenant requests, missing storage
+  fails closed, and concurrent import retries fail retryably instead of
+  running twice;
 - revision-guarded memory retention, legal hold, tombstone, and purge with
   actor-bound durable idempotency receipts. Tombstoned entries are excluded
   from lookup, while purge preserves content-free operation evidence. Owner
