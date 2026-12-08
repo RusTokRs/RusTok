@@ -2,7 +2,7 @@
 
 - Date: 2026-12-08
 - Decision status: Accepted
-- Implementation status: Not started
+- Implementation status: In progress
 - Owners: rustok-modules, rustok-manifest, rustok-installer, rustok-distribution, platform UI hosts
 - Extends: [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md), [Installer topology composition identity](./2026-07-12-installer-topology-composition-identity.md)
 - Supersedes: The deployment-extension classification and permanent non-toggleability exception for AI/Iggy in [Core and Optional](./2026-02-19-module-kind-core-vs-optional.md) (partial; existing runtime behavior remains until safe cutover)

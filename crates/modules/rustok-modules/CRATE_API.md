@@ -43,6 +43,8 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 
 ## Primary Public Types and Operations
 
+- `module_preset_catalog` exposes the first-party functional root selections and independent optional defaults through `ModulePresetCatalog`. Its `validate_against` checks the complete trusted catalog's slug/required facts; it does not resolve dependencies, authorize installation, report availability or change state.
+
 - `ModulesModule` implements the platform module and migration-source contracts
   and registers the artifact-event and schedule-delivery workers.
 - `ModuleArtifactDescriptor`, `ArtifactReleaseDraft`, `ArtifactRelease`, and

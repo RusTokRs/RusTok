@@ -99,6 +99,7 @@ mod operational_maintenance;
 pub mod operations_tool;
 pub mod operator;
 mod policy;
+mod presets;
 mod policy_cache;
 mod policy_revision_consumer;
 mod policy_transition_event;
@@ -716,6 +717,10 @@ pub use security_state::{
 pub use settings::{
     ModuleSettingSpec, ModuleSettingsValidationError, normalize_module_settings,
     validate_module_settings_schema,
+};
+pub use presets::{
+    ModulePreset, ModulePresetCatalog, ModulePresetCatalogError, ModulePresetId, ModulePresetOption,
+    module_preset_catalog,
 };
 pub use static_package::{
     StaticModuleCatalogContract, StaticModuleCatalogValidationError,

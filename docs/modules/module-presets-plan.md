@@ -11,8 +11,8 @@ language: markdown
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Baseline reviewed: `412b3ef775e7d8968d226ff42b8869f5532c54d6` (2026-12-08).
-- Delivery progress: **0 / 10 acceptance stages**. The decisions are recorded; no runtime implementation or test result is claimed by this document.
-- Next stage: MP-01. Update this single plan after each integrated slice with its commit, evidence and remaining blockers. A source change without required verification does not close a stage.
+- Delivery progress: **0 / 10 acceptance stages**. MP-01 owner catalog is source-implemented; compilation, scoped tests and owner review are pending. No install or runtime behavior is claimed.
+- Next stage: finish MP-01 acceptance; then MP-02. Update this single plan after each integrated slice with its commit, evidence and remaining blockers. A source change without required verification does not close a stage.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
 
@@ -29,9 +29,9 @@ The twelve mandatory backend modules remain `modules`, `auth`, `rbac`, `tenant`,
 - No fixed number of optional modules or fixed edition. Multiple functional presets may be combined. Custom module selection remains available. No presets selected means the mandatory core plus explicitly selected/default AI and any manually selected extras; deselect AI to obtain exact core-only.
 - Separate module installation/composition, backend activation, Admin UI visibility and public Storefront activation. Only show controls for supported surfaces; preserve mandatory backend operation and auth/recovery access. Turning a public surface off must enforce actual server-side route/data access policy, not just hide navigation; authorized admin APIs and background responsibilities remain governed by their own policy. A hidden admin surface is not an authorization grant or revocation.
 
-## 2. Initial preset catalog (planned, reviewable)
+## 2. Initial preset catalog (owner source, pending verification)
 
-The following are proposed root selections, using existing manifest slugs. The implementation must resolve and verify the full closure from canonical package/catalog metadata; these rows are not a second dependency graph or evidence of product readiness. Localized labels and descriptions are projections. Each row is an independent checkbox.
+The following is a readable projection of the owner source in [presets.rs](../../crates/modules/rustok-modules/src/presets.rs), using existing manifest slugs. The implementation must resolve and verify the full closure from canonical package/catalog metadata; these rows are not a second dependency graph or evidence of product readiness. Localized labels and descriptions are projections. Each row is an independent checkbox.
 
 | Stable preset ID | Display label | Requested root modules |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ The following are proposed root selections, using existing manifest slugs. The i
 
 Default first-run functional checkbox: Website and CMS (editable; no forced storefront). AI is a separate default-on option. Iggy Connector and Alloy appear under Advanced infrastructure, both default-off. All three are ordinary Optional modules, never a new category. Custom selection can select none, some or all compatible modules. If an actual mandatory dependency requires an advanced optional module, explain the conflict and request an explicit reviewed choice rather than quietly activating it or bypassing dependency rules.
 
-The catalog should report unavailable/incomplete capabilities honestly; a preset label never certifies that all its modules are production-ready. Final membership is reviewed during MP-01 against live package contracts.
+The catalog should report unavailable/incomplete capabilities honestly; a preset label never certifies that all its modules are production-ready. The root paths and package presence were checked against the repository tree. The owner regression reads package slugs and all four shipped manifests; execution and final owner review are pending.
 
 ## 3. Shared selection and execution
 
@@ -83,6 +83,14 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 - [ ] **MP-09 — Surface activation and visibility.** Separate backend, administrative surface and storefront policy, scoped to supported deployment/tenant/channel/surface authority. Hide unsupported controls. Block public route/API/cache/search exposure when required; preserve authorized management, auth recovery and durable jobs. Gate: Leptos/Next, direct requests, stale cached route, unauthorized changes, headless behavior, core backend unaffected.
 - [ ] **MP-10 — Demo data and end-to-end acceptance.** Owner demo providers, deterministic tenant receipts, opt-in and cleanup with user-data protection. Gate: repeat install without duplicates, deletion not resurrected, multi-tenant isolation, no external side effects; complete fresh website, headless CRM, add-preset, disable/uninstall, failed-build recovery and exact core-only scenarios. Document operations and remaining owner blockers; do not mark done until required runtime evidence is retained.
 
+## MP-01 source checkpoint (2026-12-08)
+
+- Reviewed base: `9095927086221a1d6c86281318a59b46f48972e0`. Added owner-owned `module_preset_catalog` in `rustok-modules/src/presets.rs`: ten typed preset identifiers/root lists, Website default, AI separate default-on, Iggy/Alloy independent default-off. No runtime default or existing installation changed.
+- Added catalog validation for unknown and duplicate module facts, empty/duplicate roots, duplicate preset IDs/options, mandatory roots and independent-option leakage. Overlap between separate sets is intentional. Authored regression tests for exact defaults, root package slug checks, exact twelve mandatory entries in all four shipped manifests and rejection paths. Tests and compilation not run; owner review remains pending.
+- All preset roots and independent choices exist in the root manifest and have package manifests in the reviewed tree. The server's `builtin_module_catalog` is incomplete independently of active composition (for example it lacks AI, Iggy Connector, Alloy, Navigation and several CRM/Marketplace roots); the host's current catalog merges it with installed composition, so removing such modules can hide them. Complete selectable catalog and real package/version/availability resolution are required before MP-02 preview can be exposed. Do not equate root manifest membership with guaranteed installability.
+- `rustok-ai/server` directly enables Alloy, Media and Order dependencies plus domain adapters, while the AI package manifest declares no mandatory domain dependencies. Distribution AI/Translation is separately feature-gated. Keep these current dependencies visible as MP-03/MP-05 blockers; they cannot be satisfied by silently adding unrelated modules to every AI selection. AI and Iggy still use Core runtime protection while optional in the manifest; do not flip that protection before scoped lifecycle is safe. Alloy package is verified and capability-only; the neutral sandbox must remain independent.
+- Social Graph remains unconditionally registered and Flex an unconditional distribution dependency. These are existing core-only build blockers, not new required modules. No new Cargo dependency, transport, database schema, worker or lifecycle authority was introduced.
+
 ## 7. Existing blockers to carry forward
 
 At the reviewed baseline, module selection, seed profiles, shared installer, manifest validation and module lifecycle exist, but no complete functional preset workflow is verified. Current AI and Iggy are deployment-scoped extensions with Core runtime kind; no ordinary tenant toggle is safe for those globally active handles today. Current default enablement includes commerce and other modules independent of this proposed catalog. Native build candidate coverage is incomplete, and the installer owner plan reports unavailable desired/observed rollout adapters. Next.js is externally deployed. Core-only compilation, actual physical optional exclusion, full UI parity and durable lifecycle transitions have not been verified by this planning change.
@@ -93,4 +101,4 @@ Preserve and close these gaps in the owning stages. Existing install/update/roll
 
 Use focused crate tests for manifest, Modules and Installer; feature-neutral installer and exact composition checks; scoped server/native/GraphQL/CLI and both client checks; PostgreSQL lifecycle/replay and deployment evidence where applicable. Run repository documentation/ADR/manifest guards. Maintainer runs compilation and tests where agent execution is unavailable; report such evidence as pending, not passed.
 
-For each completed stage record date, main commit, changed owner contracts, verification evidence and any remaining blockers here. Start with MP-01; no runtime implementation has been performed by this document.
+For each completed stage record date, main commit, changed owner contracts, verification evidence and any remaining blockers here. MP-01 source is available; run `cargo test -p rustok-modules --no-default-features --lib presets::tests` and repository documentation/ADR guards, review the actual catalog and finish acceptance before marking it complete.

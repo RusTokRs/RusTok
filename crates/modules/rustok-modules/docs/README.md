@@ -40,6 +40,10 @@ verification remains required.
 
 This Core module owns the module platform control plane and artifact lifecycle.
 
+## Functional preset selection
+
+The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. No dependency resolution, installation, availability, HTTP, GraphQL or UI integration is implied. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).
+
 ## Responsibility Zone
 
 Maintenance object migration requires host-supplied storage and an explicit
