@@ -123,6 +123,8 @@
   An identical admitted vote is an atomic no-op: it preserves the vote row's
   timestamps and does not issue a Search projection invalidation. Inserts,
   changed votes, and effective clears retain transactional invalidation.
+  Both summary fields come from one grouped SQL statement: a concurrent vote
+  cannot split the score and the viewer's own vote across database snapshots.
 - Category and topic subscriptions live in forum-owned services and transport
   adapters; the read-path exposes viewer-specific `is_subscribed`, and GraphQL/REST
   can subscribe or unsubscribe without introducing a new permission family.

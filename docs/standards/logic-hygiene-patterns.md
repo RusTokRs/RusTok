@@ -4104,6 +4104,15 @@ Category: event delivery. Dimensions: startup admission and dependency direction
 
 ### P-UNJUSTIFIED-DERIVED-INFRASTRUCTURE — Require a real consumer or measured query before adding infrastructure
 
+- **Forum votes:** Setting the same value previously rewrote both vote tables
+  and allocated a Search projection revision without changing the projected score.
+  Use a value-conditional UPSERT and its affected-row count to publish only real
+  changes, within the owner transaction. Read the score and the viewer vote in
+  one grouped query (SUM and a conditional MAX) rather than combining two
+  potentially different snapshots. Detection: `rg -n 'upsert_.*vote_in_tx|current_user_vote' crates/modules/rustok-forum/src/services/vote.rs`.
+  Evidence: [vote owner](../../crates/modules/rustok-forum/src/services/vote.rs),
+  [regressions](../../crates/modules/rustok-forum/tests/votes.rs). Tests authored,
+  not executed.
 - **Forms:** Intake and triage use the owner submission table. Publishing
   `forms.submission.received` with every accepted insert made the form depend
   on event delivery even though no first-party consumer subscribed to the fact.

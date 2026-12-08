@@ -8,7 +8,7 @@ use sea_orm::{
 use tracing::instrument;
 use uuid::Uuid;
 
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{Expr, Func, OnConflict};
 
 use rustok_core::SecurityContext;
 
@@ -439,51 +439,42 @@ impl VoteService {
             return Ok(HashMap::new());
         }
 
-        // Aggregate in SQL: a popular topic's full vote history must not be
-        // loaded into memory just to render one list page. The current-user
-        // lookup stays a separate bounded query (one row per requested
-        // topic at most).
+        // A single grouped statement reads the score and the viewer's vote
+        // from the same snapshot, without loading individual vote rows.
+        let viewer_vote: Expr = match user_id {
+            Some(user_id) => Func::max(
+                Expr::case(
+                    forum_topic_vote::Column::UserId.eq(user_id),
+                    Expr::col((forum_topic_vote::Entity, forum_topic_vote::Column::Value)),
+                )
+                .finally(Expr::val(None::<i32>)),
+            )
+            .into(),
+            None => Expr::val(None::<i32>),
+        };
         let rows = forum_topic_vote::Entity::find()
             .select_only()
             .column(forum_topic_vote::Column::TopicId)
             .column_as(forum_topic_vote::Column::Value.sum(), "score")
+            .column_as(viewer_vote, "current_user_vote")
             .filter(forum_topic_vote::Column::TenantId.eq(tenant_id))
             .filter(forum_topic_vote::Column::TopicId.is_in(topic_ids.to_vec()))
             .group_by(forum_topic_vote::Column::TopicId)
-            .into_tuple::<(Uuid, Option<i64>)>()
+            .into_tuple::<(Uuid, Option<i64>, Option<i32>)>()
             .all(&self.db)
             .await?;
-        let mut summaries: HashMap<Uuid, VoteSummary> = rows
+        Ok(rows
             .into_iter()
-            .map(|(topic_id, score)| {
+            .map(|(topic_id, score, current_user_vote)| {
                 (
                     topic_id,
                     VoteSummary {
                         score: clamp_vote_score(score.unwrap_or(0)),
-                        current_user_vote: None,
+                        current_user_vote,
                     },
                 )
             })
-            .collect();
-        if let Some(user_id) = user_id {
-            let user_votes = forum_topic_vote::Entity::find()
-                .select_only()
-                .columns([
-                    forum_topic_vote::Column::TopicId,
-                    forum_topic_vote::Column::Value,
-                ])
-                .filter(forum_topic_vote::Column::TenantId.eq(tenant_id))
-                .filter(forum_topic_vote::Column::TopicId.is_in(topic_ids.to_vec()))
-                .filter(forum_topic_vote::Column::UserId.eq(user_id))
-                .into_tuple::<(Uuid, i32)>()
-                .all(&self.db)
-                .await?;
-            for (topic_id, value) in user_votes {
-                summaries.entry(topic_id).or_default().current_user_vote = Some(value);
-            }
-        }
-
-        Ok(summaries)
+            .collect())
     }
 
     pub async fn reply_vote_summary(
@@ -513,48 +504,42 @@ impl VoteService {
             return Ok(HashMap::new());
         }
 
-        // See `topic_vote_summaries` for why this aggregates in SQL.
+        // A single grouped statement reads the score and the viewer's vote
+        // from the same snapshot, without loading individual vote rows.
+        let viewer_vote: Expr = match user_id {
+            Some(user_id) => Func::max(
+                Expr::case(
+                    forum_reply_vote::Column::UserId.eq(user_id),
+                    Expr::col((forum_reply_vote::Entity, forum_reply_vote::Column::Value)),
+                )
+                .finally(Expr::val(None::<i32>)),
+            )
+            .into(),
+            None => Expr::val(None::<i32>),
+        };
         let rows = forum_reply_vote::Entity::find()
             .select_only()
             .column(forum_reply_vote::Column::ReplyId)
             .column_as(forum_reply_vote::Column::Value.sum(), "score")
+            .column_as(viewer_vote, "current_user_vote")
             .filter(forum_reply_vote::Column::TenantId.eq(tenant_id))
             .filter(forum_reply_vote::Column::ReplyId.is_in(reply_ids.to_vec()))
             .group_by(forum_reply_vote::Column::ReplyId)
-            .into_tuple::<(Uuid, Option<i64>)>()
+            .into_tuple::<(Uuid, Option<i64>, Option<i32>)>()
             .all(&self.db)
             .await?;
-        let mut summaries: HashMap<Uuid, VoteSummary> = rows
+        Ok(rows
             .into_iter()
-            .map(|(reply_id, score)| {
+            .map(|(reply_id, score, current_user_vote)| {
                 (
                     reply_id,
                     VoteSummary {
                         score: clamp_vote_score(score.unwrap_or(0)),
-                        current_user_vote: None,
+                        current_user_vote,
                     },
                 )
             })
-            .collect();
-        if let Some(user_id) = user_id {
-            let user_votes = forum_reply_vote::Entity::find()
-                .select_only()
-                .columns([
-                    forum_reply_vote::Column::ReplyId,
-                    forum_reply_vote::Column::Value,
-                ])
-                .filter(forum_reply_vote::Column::TenantId.eq(tenant_id))
-                .filter(forum_reply_vote::Column::ReplyId.is_in(reply_ids.to_vec()))
-                .filter(forum_reply_vote::Column::UserId.eq(user_id))
-                .into_tuple::<(Uuid, i32)>()
-                .all(&self.db)
-                .await?;
-            for (reply_id, value) in user_votes {
-                summaries.entry(reply_id).or_default().current_user_vote = Some(value);
-            }
-        }
-
-        Ok(summaries)
+            .collect())
     }
 
     async fn upsert_topic_vote_in_tx(

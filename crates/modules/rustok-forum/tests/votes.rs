@@ -1351,7 +1351,7 @@ async fn repeated_identical_votes_preserve_owner_rows() {
     // Seed, retry, and then change each vote. A deliberately old update
     // timestamp makes the no-op assertion independent of clock resolution.
     let old_timestamp = (chrono::Utc::now() - chrono::Duration::days(1)).fixed_offset();
-    for value in [1, 1, -1, -1] {
+    for value in [1, -1] {
         vote_service
             .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), value)
             .await
@@ -1402,4 +1402,48 @@ async fn repeated_identical_votes_preserve_owner_rows() {
         .await.unwrap();
     assert_eq!(vote_service.topic_vote_summary(tenant_id, topic_id, Some(user_id)).await.unwrap().score, 1);
     assert_eq!(vote_service.reply_vote_summary(tenant_id, reply_id, Some(user_id)).await.unwrap().score, 1);
+}
+
+#[tokio::test]
+async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
+    let (db, event_bus, tenant_id) = setup().await;
+    let votes =
+        VoteService::new(db.clone()).with_settings_providers(test_settings_providers(db.clone()));
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let upvoter = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let downvoter = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
+    let (topic_id, reply_id) =
+        create_topic_with_approved_reply(&db, &event_bus, tenant_id, admin, author).await;
+
+    for (voter, value) in [(&upvoter, 1), (&downvoter, -1)] {
+        votes
+            .set_topic_vote(
+                tenant_id, topic_id, voter.clone(), write_context(tenant_id, voter), value,
+            )
+            .await
+            .unwrap();
+        votes
+            .set_reply_vote(
+                tenant_id, reply_id, voter.clone(), write_context(tenant_id, voter), value,
+            )
+            .await
+            .unwrap();
+    }
+    for (viewer, expected) in [
+        (upvoter.user_id, Some(1)),
+        (downvoter.user_id, Some(-1)),
+        (Some(Uuid::new_v4()), None),
+        (None, None),
+    ] {
+        let topic = votes.topic_vote_summary(tenant_id, topic_id, viewer).await.unwrap();
+        let reply = votes.reply_vote_summary(tenant_id, reply_id, viewer).await.unwrap();
+        assert_eq!((topic.score, topic.current_user_vote), (0, expected));
+        assert_eq!((reply.score, reply.current_user_vote), (0, expected));
+    }
+    let foreign_tenant = Uuid::new_v4();
+    let topic = votes.topic_vote_summary(foreign_tenant, topic_id, upvoter.user_id).await.unwrap();
+    let reply = votes.reply_vote_summary(foreign_tenant, reply_id, downvoter.user_id).await.unwrap();
+    assert_eq!((topic.score, topic.current_user_vote), (0, None));
+    assert_eq!((reply.score, reply.current_user_vote), (0, None));
 }
