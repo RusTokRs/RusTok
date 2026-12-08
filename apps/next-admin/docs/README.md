@@ -416,6 +416,13 @@ the identity and refresh envelope before persisting cookies. HTTP 408 is
 unconfirmed, not a definitive rejection. Only refresh can retry an unconfirmed
 request, once with the same original proof and lineage.
 
+The access cookie uses an absolute expiry. The host caps the received TTL
+with the JWT expiry, checks the remaining lifetime again before publishing
+either Rustok cookie, and applies the normal refresh-early margin to the access
+cookie. Slow tenant lookup or response delivery does not restart the access
+TTL. The refresh cookie retains its own owner-issued lifetime. The parsed
+expiry only bounds the host projection; it does not authenticate a JWT.
+
 ### Confirmed logout
 
 `POST /api/auth/signout` is the only explicit host logout path. The credentials-only

@@ -12,6 +12,7 @@ import {
   RUSTOK_EXPECTED_SESSION_ID_HEADER,
   isCanonicalSessionId,
   rustokDirectSessionClaims,
+  rustokAccessTokenExpiryMs,
   encodeRustokRefreshCredential,
   parseRustokHostCookies,
   parseRustokSessionCookie,
@@ -42,7 +43,7 @@ export interface RustokSessionCredentials {
   accessToken: string;
   sessionId: string;
   tenantId: string;
-  expiresIn: number;
+  accessExpiresAtMs: number;
   refreshCredential: RustokRefreshCredential;
   refreshMaxAge: number;
   user: RustokSessionUser;
@@ -145,11 +146,17 @@ function toCredentials(
   if (!claims || claims.userId !== response.user.id) {
     throw new RustokSessionError(502, 'unknown', 'Invalid direct session identity');
   }
+  const nowMs = Date.now();
+  const tokenExpiryMs = rustokAccessTokenExpiryMs(response.access_token);
+  const ttlDeadlineMs = nowMs + response.expires_in * 1000;
+  if (tokenExpiryMs === null || tokenExpiryMs <= nowMs || !Number.isSafeInteger(ttlDeadlineMs)) {
+    throw new RustokSessionError(502, 'unknown', 'Invalid direct session lifetime');
+  }
   return {
     accessToken: response.access_token,
     sessionId: claims.sessionId,
     tenantId: claims.tenantId,
-    expiresIn: response.expires_in,
+    accessExpiresAtMs: Math.min(tokenExpiryMs, ttlDeadlineMs),
     refreshCredential: cookie.credential,
     refreshMaxAge: cookie.maxAge,
     user: response.user
@@ -354,18 +361,24 @@ export async function persistRustokSessionCookies(
   session: RustokSessionCredentials
 ): Promise<void> {
   const store = await cookies();
+  const nowMs = Date.now();
+  const earliestCookieExpiryMs = nowMs + 1000;
+  if (session.accessExpiresAtMs < earliestCookieExpiryMs) {
+    throw new RustokSessionError(502, 'unknown', 'Direct access expired before cookie publication');
+  }
+  const expires = new Date(Math.max(
+    earliestCookieExpiryMs,
+    session.accessExpiresAtMs - RUSTOK_ACCESS_REFRESH_SKEW_MS
+  ));
   // Retain the exact Auth-issued envelope, not a second BFF proof protocol.
   store.set(RUSTOK_SESSION_COOKIE_NAME, encodeRustokRefreshCredential(session.refreshCredential), {
     ...cookieOptions(RUSTOK_SESSION_COOKIE_PATH),
     maxAge: session.refreshMaxAge
   });
+  // Use an absolute deadline so a delayed host response cannot restart the TTL.
   store.set(RUSTOK_ACCESS_COOKIE_NAME, session.accessToken, {
     ...cookieOptions(RUSTOK_ACCESS_COOKIE_PATH),
-    maxAge: Math.max(
-      1,
-      session.expiresIn -
-        Math.ceil(RUSTOK_ACCESS_REFRESH_SKEW_MS / 1000)
-    )
+    expires
   });
 }
 
