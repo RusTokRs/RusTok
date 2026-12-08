@@ -10,7 +10,6 @@ use rustok_seo_targets::{
     SeoTargetRouteResolveRequest, SeoTargetRuntimeContext, SeoTargetSitemapRequest, SeoTargetSlug,
     SeoTemplateFieldMap, builtin_slug, populate_image_template_fields, schema,
 };
-use url::Url;
 
 use crate::search_projection::strip_html_tags;
 use crate::services::page::{PageSeoMetadata, page_route_path};
@@ -131,7 +130,7 @@ impl SeoTargetProvider for PagesSeoTargetProvider {
         runtime: &SeoTargetRuntimeContext,
         request: SeoTargetRouteResolveRequest<'_>,
     ) -> AnyResult<Option<SeoRouteMatchRecord>> {
-        let Some(slug) = parse_page_route(request.route)? else {
+        let Some(slug) = parse_page_route(request.route) else {
             return Ok(None);
         };
         let service = PageService::new(runtime.db.clone(), runtime.event_bus.clone());
@@ -557,43 +556,41 @@ fn page_route_for_slug(locale: &str, slug: Option<&str>) -> String {
     }
 }
 
-fn parse_page_route(route: &str) -> AnyResult<Option<String>> {
-    let parsed = Url::parse(format!("https://rustok.local{route}").as_str())
-        .map_err(SeoTargetError::provider)?;
-    let mut segments = parsed
-        .path_segments()
-        .map(|items| items.filter(|item| !item.is_empty()).collect::<Vec<_>>())
-        .unwrap_or_default();
-
-    if segments.len() >= 2
-        && segments
-            .first()
-            .and_then(|item| rustok_api::normalize_locale_tag(item))
-            .is_some()
-    {
-        segments.remove(0);
+fn parse_page_route(route: &str) -> Option<String> {
+    // Match the supplied path, not a URL parser's normalized interpretation of
+    // it. Empty interior segments and dot segments are not storefront routes.
+    let route = route.split('#').next()?;
+    let (path, query) = route.split_once('?').unwrap_or((route, ""));
+    let path = path.strip_prefix('/')?;
+    if path.contains('\\') || path.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return None;
     }
-
-    if segments.as_slice() == ["modules", "pages"] {
-        return Ok(parsed
-            .query_pairs()
-            .find(|(key, _)| key == "slug")
-            .map(|(_, value)| value.to_string())
-            .filter(|value| !value.trim().is_empty()));
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let segments: Vec<_> = path.splitn(4, '/').collect();
+    let locale_prefix = |locale: &str| rustok_api::normalize_locale_tag(locale).is_some();
+    match segments.as_slice() {
+        ["modules", "pages"] => parse_page_query_slug(query),
+        [locale, "modules", "pages"] if locale_prefix(locale) => parse_page_query_slug(query),
+        ["pages", slug] => decode_page_path_slug(slug),
+        [locale, "pages", slug] if locale_prefix(locale) => decode_page_path_slug(slug),
+        _ => None,
     }
+}
 
-    if segments.len() == 2 && segments[0] == "pages" {
-        // Next.js uses a path segment, which must be decoded without treating '+' as a space.
-        let Ok(slug) = percent_encoding::percent_decode_str(segments[1]).decode_utf8() else {
-            return Ok(None);
-        };
-        let slug = slug.trim();
-        if !slug.is_empty() {
-            return Ok(Some(slug.to_string()));
-        }
-    }
+fn parse_page_query_slug(query: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "slug")
+        .map(|(_, slug)| slug.into_owned())
+        .filter(|slug| !slug.trim().is_empty())
+}
 
-    Ok(None)
+fn decode_page_path_slug(slug: &str) -> Option<String> {
+    // A Next.js slug is a path segment: '+' is literal, unlike in a form query.
+    let Ok(slug) = percent_encoding::percent_decode_str(slug).decode_utf8() else {
+        return None;
+    };
+    let slug = slug.trim();
+    (!matches!(slug, "" | "." | "..")).then(|| slug.to_owned())
 }
 
 fn channel_visible(channel_slugs: &[String], requested_channel: Option<&str>) -> bool {
@@ -632,12 +629,7 @@ mod route_tests {
     fn seo_routes_encode_unicode_slugs_and_parse_them_back_once() {
         let path = page_route_for_slug("ru", Some("о-нас"));
         assert_eq!(path, "/ru/modules/pages?slug=%D0%BE-%D0%BD%D0%B0%D1%81");
-        assert_eq!(
-            parse_page_route(&path)
-                .expect("canonical route parses")
-                .as_deref(),
-            Some("о-нас")
-        );
+        assert_eq!(parse_page_route(&path).as_deref(), Some("о-нас"));
     }
 
     #[test]
@@ -647,10 +639,35 @@ mod route_tests {
             ("/pages/a+b%2520", Some("a+b%20")),
             ("/pages/%FF", None),
         ] {
+            assert_eq!(parse_page_route(path).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn only_real_storefront_path_shapes_select_a_page() {
+        for route in [
+            "/fr/modules/pages/?view=list&slug=bonjour#intro",
+            "/modules/pages?slug=bonjour",
+            "/fr/pages/bonjour/",
+            "/pages/bonjour?ref=menu",
+        ] {
             assert_eq!(
-                parse_page_route(path).expect("route parses").as_deref(),
-                expected
+                parse_page_route(route).as_deref(),
+                Some("bonjour"),
+                "{route}"
             );
+        }
+        for route in [
+            "/fr//modules/pages?slug=bonjour",
+            "/fr/elsewhere/../pages/bonjour",
+            "/fr/pages/bonjour/extra",
+            "/fr/pages/bonjour//",
+            "/fr/pages/",
+            "/fr/pages/%2e",
+            "fr.example/pages/bonjour",
+            "//fr/pages/bonjour",
+        ] {
+            assert_eq!(parse_page_route(route), None, "{route}");
         }
     }
 
@@ -661,12 +678,7 @@ mod route_tests {
             path,
             "/pt-br/modules/pages?slug=sobre+n%C3%B3s%2F%C3%A7%3Fx%3Dy"
         );
-        assert_eq!(
-            parse_page_route(&path)
-                .expect("canonical route parses")
-                .as_deref(),
-            Some("sobre nós/ç?x=y")
-        );
+        assert_eq!(parse_page_route(&path).as_deref(), Some("sobre nós/ç?x=y"));
     }
 }
 

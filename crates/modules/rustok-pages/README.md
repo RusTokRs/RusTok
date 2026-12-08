@@ -57,7 +57,8 @@ channel visibility, deterministic published landing artifacts and page routes.
   of candidate selection: an exact-language page hidden from the request channel
   does not prevent resolution to an eligible fallback language. Canonical and redirect paths
   encode the slug as a URL query value; stored slugs and the separate slug response field remain
-  unencoded. SEO uses the same formatter and decodes the Next.js path-segment form once.
+  unencoded. SEO uses the same formatter and decodes the Next.js path-segment form once,
+  only after matching the storefront route shape without collapsing interior segments.
   Route resolution reads current slugs, aliases, redirect targets and tombstones from one
   database snapshot, so a concurrent rename cannot appear as a conflicting route claim.
 - Page lists apply the same page-size bounds (1–100) for authors and visitors; totals

@@ -337,14 +337,15 @@ for (const marker of [
 
 for (const marker of [
   "Some(slug) => page_route_path(locale, slug)",
-  "page_route_for_slug(&effective_locale, translation.slug.as_deref())",
+  "page_route_for_slug(effective_locale, slug)",
   "page_route_for_slug(&item.locale, Some(slug.as_str()))",
   'None => format!("/{locale}/modules/pages")',
-  // The owner parses the route itself instead of reusing the Forum-style helper: the localized
-  // `/{locale}/modules/pages` form and the legacy unprefixed `/{locale}/pages/{slug}` form are
-  // two different shapes of the same claim.
-  'segments.as_slice() == ["modules", "pages"]',
-  'if segments.len() == 2 && segments[0] == "pages"',
+  // The native query form and the Next.js path-segment form each accept
+  // a locale prefix or the corresponding unprefixed form.
+  '["modules", "pages"] => parse_page_query_slug(query)',
+  '[locale, "modules", "pages"] if locale_prefix(locale) => parse_page_query_slug(query)',
+  '["pages", slug] => decode_page_path_slug(slug)',
+  '[locale, "pages", slug] if locale_prefix(locale) => decode_page_path_slug(slug)',
   '.find(|(key, _)| key == "slug")',
 ]) need(seo, marker, "localized canonical SEO route");
 
