@@ -90,6 +90,63 @@ struct PublishedFixture {
 }
 
 #[tokio::test]
+async fn public_page_by_slug_ranks_only_locales_visible_in_the_channel() -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let db = setup_db(tenant_id).await?;
+    enable_pages_module(&db, tenant_id).await?;
+    let service = PageService::new(db.clone(), event_bus(&db));
+    let mut pages = Vec::new();
+    for (locale, channel) in [("en", "web"), ("fr", "mobile")] {
+        let draft = service
+            .create(
+                tenant_id,
+                SecurityContext::system(),
+                CreatePageInput {
+                    translations: vec![PageTranslationInput {
+                        locale: locale.to_string(),
+                        title: "Home".to_string(),
+                        slug: Some("home".to_string()),
+                        meta_title: None,
+                        meta_description: None,
+                    }],
+                    template: None,
+                    body: None,
+                    channel_slugs: Some(vec![channel.to_string()]),
+                    publish: false,
+                },
+            )
+            .await?;
+        pages.push(
+            service
+                .publish_non_builder_if_current(
+                    tenant_id,
+                    SecurityContext::system(),
+                    draft.id,
+                    Some(draft.version),
+                )
+                .await?
+                .id,
+        );
+    }
+    let query = r#"{ pageBySlug(slug: "home", locale: "fr") { id effectiveLocale } }"#;
+    for (channel, page_id, locale) in [("web", pages[0], "en"), ("mobile", pages[1], "fr")] {
+        let response = execute(
+            &schema(&db, tenant_id, Some(channel), None),
+            query,
+            json!({}),
+        )
+        .await?;
+        assert_eq!(
+            response["pageBySlug"],
+            json!({ "id": page_id.to_string(), "effectiveLocale": locale }),
+        );
+    }
+    let response = execute(&schema(&db, tenant_id, None, None), query, json!({})).await?;
+    assert!(response["pageBySlug"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
 async fn public_page_by_slug_returns_the_published_landing_and_no_source() -> TestResult<()> {
     let tenant_id = Uuid::new_v4();
     let db = setup_db(tenant_id).await?;

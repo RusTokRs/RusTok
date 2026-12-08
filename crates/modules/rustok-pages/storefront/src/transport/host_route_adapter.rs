@@ -178,15 +178,16 @@ async fn storefront_page_route_native(
                 }
                 Err(error) => return Err(ServerFnError::new(error.to_string())),
             };
-            if page.status != ContentStatus::Published
-                || !is_visible_for_public_channel(
-                    page.channel_slugs.as_slice(),
-                    public_channel_slug.as_deref(),
-                )
-            {
+            if page.status != ContentStatus::Published {
                 return Ok(StorefrontPageRouteDecision::terminal(
                     StorefrontPageRouteDisposition::NotFound,
                 ));
+            }
+            if !is_visible_for_public_channel(
+                page.channel_slugs.as_slice(),
+                public_channel_slug.as_deref(),
+            ) {
+                continue;
             }
             // A storefront route renders only the published landing. A published page without
             // one in any candidate locale has nothing to render, so its route does not exist.

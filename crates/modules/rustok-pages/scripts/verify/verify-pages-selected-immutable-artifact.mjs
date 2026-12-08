@@ -193,12 +193,13 @@ ordered(publicRead, [
   'page.is_some_and(|page| page.status == "published")',
   "page_is_visible_for_channel_in_tx",
   "build_locale_candidates",
-  "async fn find_landing_binding_in_tx(",
+  "async fn find_landing_bindings_batch_in_tx(",
   "page_body::Entity::find()",
-  "page_published_landing_artifact::Entity::find_by_id(body.id)",
+  "page_published_landing_artifact::Entity::find()",
+  "bodies.get(&binding.page_body_id) == Some(&binding.locale)",
   "async fn load_bound_artifact_in_tx(",
   "page_static_landing_artifact::Entity::find_by_id(binding.artifact_id)",
-  "published_record(record).map(Some)"
+  "published_record(record)"
 ], "binding selected artifact ordering");
 need(artifactService, "verify_record(&record)?;", "immutable artifact integrity verification");
 need(artifactService, "PageBuilderMaterializedStaticLandingArtifact", "materialization envelope verification");
@@ -210,7 +211,7 @@ const nativeRead = between(
   "native storefront owner",
 );
 ordered(nativeRead, [
-  "get_by_slug_with_locale_fallback(",
+  "get_public_by_slug_with_locale_fallback(",
   "PageBuilderArtifactService::new(runtime_ctx.db_clone())",
   ".load_public_bound_artifact_with_fallback(",
   ".map(published_landing)"

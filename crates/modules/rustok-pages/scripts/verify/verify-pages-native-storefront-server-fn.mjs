@@ -216,7 +216,7 @@ requireOrder(
     "let channel_id = request_context",
     "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
     "let service = PageService::new",
-    "get_by_slug_with_locale_fallback(",
+    "get_public_by_slug_with_locale_fallback(",
     "load_public_bound_artifact_with_fallback(",
     "list_public_visible_with_locale_fallback(",
   ],

@@ -9,7 +9,7 @@ const read = (relative) => readFileSync(path.join(pages, relative), "utf8");
 const native = read("storefront/src/transport/native_server_adapter.rs");
 const fixture = read("storefront/tests/native_storefront_server_fn_sqlite.rs");
 
-const selectedPage = native.indexOf("get_by_slug_with_locale_fallback(");
+const selectedPage = native.indexOf("get_public_by_slug_with_locale_fallback(");
 const artifact = native.indexOf("load_public_bound_artifact_with_fallback(");
 const directory = native.indexOf("list_public_visible_with_locale_fallback(");
 if (selectedPage < 0 || artifact <= selectedPage || directory <= artifact

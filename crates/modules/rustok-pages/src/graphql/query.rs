@@ -156,27 +156,27 @@ impl PagesQuery {
         let locale = resolve_graphql_locale(ctx, locale.as_deref());
 
         let service = PageService::new(db.clone(), event_bus.clone());
-        let page = service
-            .get_by_slug_with_locale_fallback(
-                tenant_id,
-                security,
-                &locale,
-                &slug,
-                Some(tenant.default_locale.as_str()),
-            )
-            .await
-            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
-
-        let public_channel_slug = public_channel_slug(ctx);
-        Ok(page
-            .filter(|page| {
-                is_page_visible_for_request(
-                    &page.channel_slugs,
-                    public_channel_slug.as_deref(),
-                    !is_public_request(ctx),
+        let fallback = Some(tenant.default_locale.as_str());
+        let page = if can_read_non_public_pages(&security) {
+            service
+                .get_by_slug_with_locale_fallback(tenant_id, security, &locale, &slug, fallback)
+                .await
+        } else {
+            let channel_slug = public_channel_slug(ctx);
+            service
+                .get_public_by_slug_with_locale_fallback(
+                    tenant_id,
+                    security,
+                    &locale,
+                    &slug,
+                    fallback,
+                    channel_slug.as_deref(),
                 )
-            })
-            .map(Into::into))
+                .await
+        }
+        .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+
+        Ok(page.map(Into::into))
     }
 
     async fn pages(

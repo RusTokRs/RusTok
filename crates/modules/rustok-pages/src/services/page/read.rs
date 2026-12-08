@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat};
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
-    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
     TransactionTrait,
     prelude::DateTimeWithTimeZone,
     sea_query::{Expr, Query},
@@ -24,10 +24,17 @@ use crate::services::rbac::{can_read_non_public_pages, can_read_page_source, enf
 
 use super::helpers::{
     apply_public_page_channel_filter, available_locales, body_for_locale, body_for_locale_draft,
-    merge_working_bodies, normalize_locale, normalize_slug, page_body_response,
-    page_translation_response, resolve_translation_record, status_to_storage, storage_to_status,
+    is_page_visible_for_channel, merge_working_bodies, normalize_locale, normalize_slug,
+    page_body_response, page_translation_response, resolve_translation_record, status_to_storage,
+    storage_to_status,
 };
 use super::{PageResponseParts, PageService, WorkingBody};
+
+#[derive(Clone, Copy)]
+enum PublishedSlugVisibility<'a> {
+    AnyChannel,
+    PublicChannel(Option<&'a str>),
+}
 
 impl PageService {
     #[instrument(skip(self, security))]
@@ -298,16 +305,65 @@ impl PageService {
         slug: &str,
         fallback_locale: Option<&str>,
     ) -> PagesResult<Option<PageResponse>> {
+        self.find_published_by_slug(
+            tenant_id,
+            security,
+            locale,
+            slug,
+            fallback_locale,
+            PublishedSlugVisibility::AnyChannel,
+        )
+        .await
+    }
+
+    /// Resolve a public slug only among publications visible in the request channel.
+    /// A missing channel admits unrestricted pages, not every channel.
+    #[instrument(skip(self, security))]
+    pub async fn get_public_by_slug_with_locale_fallback(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        locale: &str,
+        slug: &str,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+    ) -> PagesResult<Option<PageResponse>> {
+        self.find_published_by_slug(
+            tenant_id,
+            security,
+            locale,
+            slug,
+            fallback_locale,
+            PublishedSlugVisibility::PublicChannel(channel_slug),
+        )
+        .await
+    }
+
+    async fn find_published_by_slug(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        locale: &str,
+        slug: &str,
+        fallback_locale: Option<&str>,
+        visibility: PublishedSlugVisibility<'_>,
+    ) -> PagesResult<Option<PageResponse>> {
         enforce_scope(&security, Resource::Pages, Action::Read)?;
         let requested_locale = normalize_locale(locale)?;
         let normalized_fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
         let slug = normalize_slug(slug)?;
-        let published_pages = Query::select()
+        let published_pages = page::Entity::find()
+            .select_only()
             .column(page::Column::Id)
-            .from(page::Entity)
-            .and_where(page::Column::TenantId.eq(tenant_id))
-            .and_where(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)))
-            .to_owned();
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)));
+        let published_pages = match visibility {
+            PublishedSlugVisibility::AnyChannel => published_pages,
+            PublishedSlugVisibility::PublicChannel(channel_slug) => {
+                apply_public_page_channel_filter(published_pages, tenant_id, channel_slug)
+            }
+        }
+        .into_query();
         let candidates = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
             .filter(page_translation::Column::Slug.eq(&slug))
@@ -334,6 +390,12 @@ impl PageService {
             return Ok(None);
         }
         let channel_slugs = self.load_channel_slugs(tenant_id, page.id).await?;
+        // Visibility may have changed since candidate selection.
+        if let PublishedSlugVisibility::PublicChannel(channel_slug) = visibility
+            && !is_page_visible_for_channel(&channel_slugs, channel_slug)
+        {
+            return Ok(None);
+        }
         let translations = self.load_translations(tenant_id, page.id).await?;
         let bodies = if can_read_page_source(&security, page.author_id) {
             self.load_bodies(tenant_id, page.id).await?

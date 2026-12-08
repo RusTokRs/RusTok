@@ -55,9 +55,10 @@
   the owner transaction. They do not require another read grant to acknowledge
   the mutation. Duplication copies current source documents only when the actor
   can read their authoring source, and never copies working drafts.
-- Published slug lookup resolves only among published candidates. The response
-  preserves the requested locale and uses the translation that matched the slug
-  as its effective locale, including when a fallback matched.
+- Public slug lookup filters for published pages visible in the request channel
+  before ranking locale candidates. Without a channel, only unrestricted pages
+  are eligible. Authoring reads may resolve across channels. The response
+  preserves the requested locale and uses the locale that owns the matched slug.
 - Published storefront output is selected through immutable landing artifacts.
 - There is no public block entity, block service, block DTO or block mutation.
 
