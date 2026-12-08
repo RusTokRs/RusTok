@@ -1768,7 +1768,25 @@ and translating content are distinct operations.
    The Translation workspace can separately choose which enabled languages
    are required. Preserve existing translations on disable; check eligibility
    again before starting or applying work intended for a disabled locale.
-3. **Publish two distinct file types.** For interface text, use versioned
+   Disabling the current default requires choosing another enabled default
+   in the same policy update. Recompute inherited values after the change,
+   but do not reset existing exact translations or treat the disabled
+   language as an active source.
+3. **Offer manual translation for missing fields.** In both admin clients,
+   use a shared field-level completeness state and an inline **Translate**
+   action. For an enabled target language and an editable, translatable
+   field, show the action only when the exact target value is missing and
+   the current default supplies source text. An inherited display value
+   never hides the action. If source text is missing too, show that it
+   needs to be added instead of offering to translate an empty value. Use
+   the owner's field semantics to distinguish missing from intentionally
+   empty. An exact translation removes the prompt without disabling normal
+   edits. The action opens manual editing with the current default value as
+   a reference and saves only the requested target field through the owner.
+   Do not require a separate switch per module and do not add a site-wide
+   bulk action for this slice. AI suggestions are a separate deliverable;
+   this action does not call an AI provider.
+4. **Publish two distinct file types.** For interface text, use versioned
    Fluent (`.ftl`) bundles distributed through the shared catalog delivery
    path. Package validated module strings by namespace; activation must not
    depend on every namespace having every locale. For tenant content,
@@ -1781,7 +1799,7 @@ and translating content are distinct operations.
    writes do not modify build assets or the app filesystem. Artifact
    publication should be replay-safe and must expose retryable failures
    separately from successfully saving the owner translation.
-4. **Verify the operator flow across clients.** Start with `en` and `ru`
+5. **Verify the operator flow across clients.** Start with `en` and `ru`
    enabled and exercise both. Add `fr` once; verify the same enabled list
    in both admin clients and both storefronts, with tenant isolation. Check
    that a French field stays French, a missing one reads from English with
@@ -1789,6 +1807,11 @@ and translating content are distinct operations.
    choosing `ru`. If it is also missing in Russian, do not show English
    merely because it exists. Also verify choosing the newly added language
    as default and that configuration changes do not rewrite stored values.
+   With an exact French title and an inherited description, verify that
+   **Translate** appears only beside the description, with the current
+   default as reference, and disappears after saving an exact French value.
+   Change or disable the old default and verify that the French title is
+   still complete. Check the no-source and read-only states as well.
    Save French product and category content; verify exact rendering and
    authorized download of the resulting artifact. Verify partial Fluent
    catalogs, switch-off and re-enable without data loss, duplicate saves,
