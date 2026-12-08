@@ -57,7 +57,7 @@ rustok-graphql.workspace = true
 reqwest = { workspace = true, optional = true }
 serde_urlencoded.workspace = true
 tracing.workspace = true
-web-sys = { version = "0.3", features = ["MouseEvent"] }
+web-sys = { version = "0.3", features = ["MouseEvent", "History", "Location", "Url", "UrlSearchParams", "Window"] }
 
 [lints]
 workspace = true

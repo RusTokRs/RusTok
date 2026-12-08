@@ -60,6 +60,12 @@ shell audience. Route and transport authorization are unchanged.
   the draft and checks the updated mailbox through that same session before
   reconciling the display. If the read fails, it reports a confirmed mailbox
   change but directs the user to reload rather than reuse the token.
+- Password-reset confirmation distinguishes an unusable token from an
+  unconfirmed write. Both outcomes retire the local draft and remove the token
+  from the matching URL if the browser permits, without replay or browser cookie
+  changes. The owner still revokes the target account's sessions when reset
+  commits. Definitive input or rate-limit refusals can be retried manually.
+  Request acceptance does not prove email delivery.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most

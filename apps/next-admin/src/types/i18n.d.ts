@@ -1912,6 +1912,8 @@ export type AppMessageKey =
   | 'reset.confirmationUnconfirmed'
   | 'reset-confirmPasswordLabel'
   | 'reset.confirmPasswordLabel'
+  | 'reset-confirmRejected'
+  | 'reset.confirmRejected'
   | 'reset-emailLabel'
   | 'reset.emailLabel'
   | 'reset-errorRequired'
@@ -1932,8 +1934,16 @@ export type AppMessageKey =
   | 'reset.newPasswordLabel'
   | 'reset-passwordMismatch'
   | 'reset.passwordMismatch'
+  | 'reset-rateLimited'
+  | 'reset.rateLimited'
   | 'reset-registerLink'
   | 'reset.registerLink'
+  | 'reset-rejectedInput'
+  | 'reset.rejectedInput'
+  | 'reset-requestAccepted'
+  | 'reset.requestAccepted'
+  | 'reset-requestFailed'
+  | 'reset.requestFailed'
   | 'reset-requestNewLink'
   | 'reset.requestNewLink'
   | 'reset-requestSent'
@@ -1960,6 +1970,8 @@ export type AppMessageKey =
   | 'reset.tokenSubtitle'
   | 'reset-tokenTitle'
   | 'reset.tokenTitle'
+  | 'reset-tokenUnusable'
+  | 'reset.tokenUnusable'
   | 'reset-updated'
   | 'reset.updated'
   | 'richText-apply_link'
@@ -4726,6 +4738,8 @@ export interface AppMessageArgs {
   'reset.confirmationUnconfirmed'?: Record<string, never>;
   'reset-confirmPasswordLabel'?: Record<string, never>;
   'reset.confirmPasswordLabel'?: Record<string, never>;
+  'reset-confirmRejected'?: Record<string, never>;
+  'reset.confirmRejected'?: Record<string, never>;
   'reset-emailLabel'?: Record<string, never>;
   'reset.emailLabel'?: Record<string, never>;
   'reset-errorRequired'?: Record<string, never>;
@@ -4746,8 +4760,16 @@ export interface AppMessageArgs {
   'reset.newPasswordLabel'?: Record<string, never>;
   'reset-passwordMismatch'?: Record<string, never>;
   'reset.passwordMismatch'?: Record<string, never>;
+  'reset-rateLimited'?: Record<string, never>;
+  'reset.rateLimited'?: Record<string, never>;
   'reset-registerLink'?: Record<string, never>;
   'reset.registerLink'?: Record<string, never>;
+  'reset-rejectedInput'?: Record<string, never>;
+  'reset.rejectedInput'?: Record<string, never>;
+  'reset-requestAccepted'?: Record<string, never>;
+  'reset.requestAccepted'?: Record<string, never>;
+  'reset-requestFailed'?: Record<string, never>;
+  'reset.requestFailed'?: Record<string, never>;
   'reset-requestNewLink'?: Record<string, never>;
   'reset.requestNewLink'?: Record<string, never>;
   'reset-requestSent'?: Record<string, never>;
@@ -4774,6 +4796,8 @@ export interface AppMessageArgs {
   'reset.tokenSubtitle'?: Record<string, never>;
   'reset-tokenTitle'?: Record<string, never>;
   'reset.tokenTitle'?: Record<string, never>;
+  'reset-tokenUnusable'?: Record<string, never>;
+  'reset.tokenUnusable'?: Record<string, never>;
   'reset-updated'?: Record<string, never>;
   'reset.updated'?: Record<string, never>;
   'richText-apply_link'?: Record<string, never>;
@@ -7541,6 +7565,8 @@ export interface AppMessages {
   'reset.confirmationUnconfirmed': Record<string, never>;
   'reset-confirmPasswordLabel': Record<string, never>;
   'reset.confirmPasswordLabel': Record<string, never>;
+  'reset-confirmRejected': Record<string, never>;
+  'reset.confirmRejected': Record<string, never>;
   'reset-emailLabel': Record<string, never>;
   'reset.emailLabel': Record<string, never>;
   'reset-errorRequired': Record<string, never>;
@@ -7561,8 +7587,16 @@ export interface AppMessages {
   'reset.newPasswordLabel': Record<string, never>;
   'reset-passwordMismatch': Record<string, never>;
   'reset.passwordMismatch': Record<string, never>;
+  'reset-rateLimited': Record<string, never>;
+  'reset.rateLimited': Record<string, never>;
   'reset-registerLink': Record<string, never>;
   'reset.registerLink': Record<string, never>;
+  'reset-rejectedInput': Record<string, never>;
+  'reset.rejectedInput': Record<string, never>;
+  'reset-requestAccepted': Record<string, never>;
+  'reset.requestAccepted': Record<string, never>;
+  'reset-requestFailed': Record<string, never>;
+  'reset.requestFailed': Record<string, never>;
   'reset-requestNewLink': Record<string, never>;
   'reset.requestNewLink': Record<string, never>;
   'reset-requestSent': Record<string, never>;
@@ -7589,6 +7623,8 @@ export interface AppMessages {
   'reset.tokenSubtitle': Record<string, never>;
   'reset-tokenTitle': Record<string, never>;
   'reset.tokenTitle': Record<string, never>;
+  'reset-tokenUnusable': Record<string, never>;
+  'reset.tokenUnusable': Record<string, never>;
   'reset-updated': Record<string, never>;
   'reset.updated': Record<string, never>;
   'richText-apply_link': Record<string, never>;

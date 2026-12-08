@@ -6,12 +6,53 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 
 use crate::core::{
-    AuthFormInputError, ResetConfirmationError, prepare_password_reset_confirmation,
-    prepare_password_reset_link, prepare_password_reset_request,
+    AuthFormInputError, PasswordResetFailure, ResetConfirmationError, password_reset_failure,
+    prepare_password_reset_confirmation, prepare_password_reset_link,
+    prepare_password_reset_request,
 };
 use crate::i18n::t;
 use crate::transport;
 use crate::ui::components::{Button, Input};
+
+#[derive(Clone, Copy)]
+enum ResetCompletion {
+    Confirmed,
+    Unconfirmed,
+    UnusableToken,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn clear_finished_reset_link(original_token: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Ok(href) = window.location().href() else {
+        return;
+    };
+    let Ok(url) = web_sys::Url::new(&href) else {
+        return;
+    };
+    let params = url.search_params();
+    if params.get("token").as_deref() != Some(original_token) {
+        return;
+    }
+    params.delete("token");
+    params.delete("email");
+    if let Ok(history) = window.history() {
+        let state = history
+            .state()
+            .unwrap_or(leptos::wasm_bindgen::JsValue::NULL);
+        if history
+            .replace_state_with_url(&state, "", Some(&url.href()))
+            .is_err()
+        {
+            tracing::debug!("Could not clear the completed password reset link");
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clear_finished_reset_link(_: &str) {}
 
 #[component]
 pub fn ResetPassword<F, IV>(language_toggle: F) -> impl IntoView
@@ -28,11 +69,13 @@ where
     let tenant_signal = use_tenant();
     let query = use_query_map();
     let query = query.get_untracked();
+    let original_token = query.get("token").unwrap_or_default();
     let (initial_tenant, initial_token, confirmation_mode) = prepare_password_reset_link(
         query.get("tenant").unwrap_or_default(),
         || tenant_signal.get(),
-        query.get("token").unwrap_or_default(),
+        original_token.clone(),
     );
+    let original_token = StoredValue::new(original_token);
 
     let (tenant, set_tenant) = signal(initial_tenant);
     let (email, set_email) = signal(String::new());
@@ -41,7 +84,7 @@ where
     let (confirm_password, set_confirm_password) = signal(String::new());
     let (form_state, set_form_state) = signal(FormState::idle());
     let (success_message, set_success_message) = signal(Option::<String>::None);
-    let (confirmed, set_confirmed) = signal(false);
+    let (completed, set_completed) = signal(None::<ResetCompletion>);
 
     let error_required_msg = StoredValue::new(t_local(
         "reset.errorRequired",
@@ -55,6 +98,12 @@ where
         StoredValue::new(t_local("reset.passwordMismatch", "Passwords do not match."));
 
     let on_request = Callback::new(move |_| {
+        if form_state
+            .try_get_untracked()
+            .is_none_or(|state| state.is_submitting)
+        {
+            return;
+        }
         let request = match prepare_password_reset_request(tenant.get(), email.get()) {
             Ok(request) => request,
             Err(AuthFormInputError::MissingRequiredFields) => {
@@ -67,20 +116,36 @@ where
         set_success_message.set(None);
 
         spawn_local(async move {
-            match transport::request_password_reset(request.email, request.tenant).await {
-                Ok(message) => {
+            let result = transport::request_password_reset(request.email, request.tenant).await;
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            match result {
+                Ok(_) => {
                     set_form_state.set(FormState::idle());
-                    set_success_message.set(Some(message));
+                    set_success_message.set(Some(t_local(
+                        "reset.requestAccepted",
+                        "If an account matches, a reset link will be sent.",
+                    )));
                 }
-                Err(error) => {
-                    set_form_state.set(FormState::with_form_error(error.to_string()));
-                    set_success_message.set(None);
-                }
+                Err(_) => set_form_state.set(FormState::with_form_error(t_local(
+                    "reset.requestFailed",
+                    "Could not request a reset link. Check the workspace and try again.",
+                ))),
             }
         });
     });
 
     let on_confirm = Callback::new(move |_| {
+        if completed
+            .try_get_untracked()
+            .is_none_or(|value| value.is_some())
+            || form_state
+                .try_get_untracked()
+                .is_none_or(|state| state.is_submitting)
+        {
+            return;
+        }
         let request = match prepare_password_reset_confirmation(
             tenant.get(),
             token.get(),
@@ -102,24 +167,65 @@ where
         set_success_message.set(None);
 
         spawn_local(async move {
-            match rustok_auth_ui::transport::confirm_password_reset(
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            let result = rustok_auth_ui::transport::confirm_password_reset(
                 request.token,
                 request.password,
                 request.tenant,
             )
-            .await
-            {
+            .await;
+            if form_state.try_get_untracked().is_none() {
+                return;
+            }
+            let terminal = match result {
                 Ok(()) => {
                     set_form_state.set(FormState::idle());
-                    set_confirmed.set(true);
                     set_success_message.set(Some(t_local(
                         "reset.confirmSuccess",
                         "Your password has been updated. You can now sign in.",
                     )));
+                    Some(ResetCompletion::Confirmed)
                 }
                 Err(error) => {
-                    set_form_state.set(FormState::with_form_error(error.to_string()));
+                    let (key, fallback, terminal) = match password_reset_failure(error) {
+                        PasswordResetFailure::UnusableToken => (
+                            "reset.tokenUnusable",
+                            "This reset token is invalid, expired, or already used. Request a new link.",
+                            Some(ResetCompletion::UnusableToken),
+                        ),
+                        PasswordResetFailure::Unconfirmed => (
+                            "reset.confirmationUnconfirmed",
+                            "We could not confirm whether your password changed. Try signing in with the new password first. If that does not work, request a new link.",
+                            Some(ResetCompletion::Unconfirmed),
+                        ),
+                        PasswordResetFailure::RejectedInput => (
+                            "reset.rejectedInput",
+                            "Check the reset token and password requirements, then try again.",
+                            None,
+                        ),
+                        PasswordResetFailure::RateLimited => (
+                            "reset.rateLimited",
+                            "Too many requests. Wait before trying again.",
+                            None,
+                        ),
+                        PasswordResetFailure::RejectedRequest => (
+                            "reset.confirmRejected",
+                            "The reset request was rejected. Check the workspace and try again.",
+                            None,
+                        ),
+                    };
+                    set_form_state.set(FormState::with_form_error(t_local(key, fallback)));
+                    terminal
                 }
+            };
+            if let Some(terminal) = terminal {
+                set_completed.set(Some(terminal));
+                set_token.set(String::new());
+                set_password.set(String::new());
+                set_confirm_password.set(String::new());
+                original_token.with_value(|value| clear_finished_reset_link(value));
             }
         });
     });
@@ -166,51 +272,60 @@ where
                         {language_toggle()}
                     </div>
                     <Show when=move || form_state.get().form_error.is_some()>
-                        <div class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                        <div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
                     <Show when=move || success_message.get().is_some()>
-                        <div class="rounded-md bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        <div role="status" class="rounded-md bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                             {move || success_message.get().unwrap_or_default()}
                         </div>
                     </Show>
                     {if confirmation_mode {
                         view! {
-                            <Show when=move || !confirmed.get()>
-                                <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
-                                <Input value=token set_value=set_token placeholder="reset-token" label=t_local("reset.tokenLabel", "Reset token") />
-                                <Input value=password set_value=set_password type_="password" placeholder="••••••••" label=t_local("reset.newPasswordLabel", "New password") />
-                                <Input value=confirm_password set_value=set_confirm_password type_="password" placeholder="••••••••" label=t_local("reset.confirmPasswordLabel", "Confirm new password") />
-                                <Button on_click=on_confirm disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
-                                    {move || if form_state.get().is_submitting {
-                                        t_local("reset.confirmSubmitting", "Updating password...")
-                                    } else {
-                                        t_local("reset.confirmSubmit", "Update password")
-                                    }}
-                                </Button>
+                            <Show when=move || completed.get().is_none()>
+                                <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
+                                    <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
+                                    <Input value=token set_value=set_token placeholder="reset-token" label=t_local("reset.tokenLabel", "Reset token") />
+                                    <Input value=password set_value=set_password type_="password" placeholder="••••••••" label=t_local("reset.newPasswordLabel", "New password") />
+                                    <Input value=confirm_password set_value=set_confirm_password type_="password" placeholder="••••••••" label=t_local("reset.confirmPasswordLabel", "Confirm new password") />
+                                    <Button on_click=on_confirm disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
+                                        {move || if form_state.get().is_submitting {
+                                            t_local("reset.confirmSubmitting", "Updating password...")
+                                        } else {
+                                            t_local("reset.confirmSubmit", "Update password")
+                                        }}
+                                    </Button>
+                                </fieldset>
                             </Show>
                         }
                         .into_any()
                     } else {
                         view! {
-                            <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
-                            <Input value=email set_value=set_email placeholder="admin@rustok.io" label=t_local("reset.emailLabel", "Email") />
-                            <Button on_click=on_request disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
-                                {move || if form_state.get().is_submitting {
-                                    t_local("reset.requestSubmitting", "Sending...")
-                                } else {
-                                    t_local("reset.requestSubmit", "Send reset link")
-                                }}
-                            </Button>
+                            <fieldset disabled=move || form_state.get().is_submitting class="grid gap-4">
+                                <Input value=tenant set_value=set_tenant placeholder="demo" label=t_local("reset.tenantLabel", "Tenant Slug") />
+                                <Input value=email set_value=set_email placeholder="admin@rustok.io" label=t_local("reset.emailLabel", "Email") />
+                                <Button on_click=on_request disabled=Signal::derive(move || form_state.get().is_submitting) class="w-full">
+                                    {move || if form_state.get().is_submitting {
+                                        t_local("reset.requestSubmitting", "Sending...")
+                                    } else {
+                                        t_local("reset.requestSubmit", "Send reset link")
+                                    }}
+                                </Button>
+                            </fieldset>
                         }
                         .into_any()
                     }}
+                    <Show when=move || matches!(completed.get(), Some(ResetCompletion::Unconfirmed | ResetCompletion::UnusableToken))>
+                        <a class="text-primary underline underline-offset-4" href="/reset-password" rel="external noreferrer">
+                            {t_local("reset.title", "Request reset email")}
+                        </a>
+                    </Show>
                     <div class="flex justify-between gap-3 text-sm">
-                        <a class="text-primary hover:underline underline-offset-4" href="/login">
+                        <a class="text-primary hover:underline underline-offset-4" href="/login" rel="external noreferrer">
                             {t_local("reset.loginLink", "Back to sign in")}
                         </a>
-                        <a class="text-primary hover:underline underline-offset-4" href="/register">
+                        <a class="text-primary hover:underline underline-offset-4" href="/register" rel="external noreferrer">
                             {t_local("reset.registerLink", "Create account")}
                         </a>
                     </div>

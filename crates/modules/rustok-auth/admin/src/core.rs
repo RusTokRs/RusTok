@@ -420,6 +420,32 @@ pub(crate) fn prepare_password_reset_link(
     (tenant, token.unwrap_or_default(), confirmation_mode)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PasswordResetFailure {
+    UnusableToken,
+    RejectedInput,
+    RateLimited,
+    RejectedRequest,
+    Unconfirmed,
+}
+
+pub(crate) fn password_reset_failure(
+    error: rustok_auth_ui::model::AuthError,
+) -> PasswordResetFailure {
+    use rustok_auth_ui::model::AuthError;
+
+    match error {
+        AuthError::Unauthorized | AuthError::Http(401) => PasswordResetFailure::UnusableToken,
+        AuthError::Http(400 | 422) => PasswordResetFailure::RejectedInput,
+        AuthError::Http(429) => PasswordResetFailure::RateLimited,
+        AuthError::Http(408) => PasswordResetFailure::Unconfirmed,
+        AuthError::Http(400..=499) => PasswordResetFailure::RejectedRequest,
+        // Timeout, malformed acknowledgement, and service/transport failure
+        // do not prove the single-use password write failed to commit.
+        _ => PasswordResetFailure::Unconfirmed,
+    }
+}
+
 pub(crate) fn prepare_password_reset_confirmation(
     tenant: String,
     token: String,
@@ -1340,5 +1366,24 @@ mod tests {
         let res = filter_oauth_apps(&list, &filters, None);
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].app.name, "Third Party ERP");
+    }
+
+    #[test]
+    fn password_reset_failure_does_not_confuse_rejection_with_lost_receipt() {
+        use super::{PasswordResetFailure, password_reset_failure};
+        use rustok_auth_ui::model::AuthError;
+
+        for (error, expected) in [
+            (AuthError::Unauthorized, PasswordResetFailure::UnusableToken),
+            (AuthError::Http(400), PasswordResetFailure::RejectedInput),
+            (AuthError::Http(422), PasswordResetFailure::RejectedInput),
+            (AuthError::Http(429), PasswordResetFailure::RateLimited),
+            (AuthError::Http(404), PasswordResetFailure::RejectedRequest),
+            (AuthError::Http(408), PasswordResetFailure::Unconfirmed),
+            (AuthError::Http(502), PasswordResetFailure::Unconfirmed),
+            (AuthError::Network, PasswordResetFailure::Unconfirmed),
+        ] {
+            assert_eq!(password_reset_failure(error), expected);
+        }
     }
 }

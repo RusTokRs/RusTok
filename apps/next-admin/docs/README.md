@@ -163,6 +163,11 @@ and surface read errors. Runtime and browser verification remain required.
   fields and replaces the session-list observation. The form and session card
   share one pending mutation lease per displayed session. Token-based password
   reset remains a separate flow that revokes all sessions.
+  For password recovery, a rejected token closes the attempt and offers a new
+  link. A timeout or invalid acknowledgement also closes the attempt, but tells
+  the user to check whether the new password works. Neither result replays the
+  confirmation or alters cookies; terminal forms clear secrets from the
+  matching link when browser history replacement is available.
   The session card displays up to 50 entries, verifies the first row's ID
   against the expected session, and requests one lookahead row before offering
   the next page. The current session repeats on every page. Refresh and

@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 
 import {
   confirmPasswordReset,
-  PasswordResetUnconfirmedError,
+  PasswordResetRejectedError,
   requestPasswordReset
 } from '@/shared/api/auth-lifecycle';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -17,7 +17,7 @@ import { Label } from '@/shared/ui/shadcn/label';
 export default function ResetPasswordView() {
   const t = useTranslations('reset');
   const searchParams = useSearchParams();
-  const initialToken = searchParams.get('token') ?? '';
+  const [initialToken] = useState(searchParams.get('token') ?? '');
   const [tenantSlug, setTenantSlug] = useState(
     searchParams.get('tenant') ?? 'demo'
   );
@@ -26,33 +26,36 @@ export default function ResetPasswordView() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const confirming = useRef(false);
-  const [outcome, setOutcome] = useState<'confirmed' | 'unconfirmed' | null>(
+  const pending = useRef(false);
+  const [outcome, setOutcome] = useState<'confirmed' | 'unconfirmed' | 'unusable-token' | null>(
     null
   );
   const confirmationMode = initialToken.trim().length > 0;
 
   const onRequest = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (pending.current) return;
     if (!tenantSlug.trim() || !email.trim()) {
       toast.error(t('errorRequired'));
       return;
     }
 
+    pending.current = true;
     setIsLoading(true);
     try {
       await requestPasswordReset(tenantSlug.trim(), email.trim());
-      toast.success(t('requestSent'));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('requestSent'));
+      toast.success(t('requestAccepted'));
+    } catch {
+      toast.error(t('requestFailed'));
     } finally {
+      pending.current = false;
       setIsLoading(false);
     }
   };
 
   const onConfirm = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (confirming.current || outcome) return;
+    if (pending.current || outcome) return;
     if (!tenantSlug.trim() || !token.trim() || !password) {
       toast.error(t('tokenRequired'));
       return;
@@ -62,32 +65,60 @@ export default function ResetPasswordView() {
       return;
     }
 
-    confirming.current = true;
+    pending.current = true;
     setIsLoading(true);
-    let result: 'confirmed' | 'unconfirmed';
+    const originalPath = window.location.pathname;
+    let result: 'confirmed' | 'unconfirmed' | 'unusable-token';
     try {
       await confirmPasswordReset(tenantSlug.trim(), token.trim(), password);
       result = 'confirmed';
     } catch (error) {
-      if (!(error instanceof PasswordResetUnconfirmedError)) {
-        toast.error(error instanceof Error ? error.message : t('tokenExpired'));
-        confirming.current = false;
-        return;
+      if (error instanceof PasswordResetRejectedError) {
+        if (error.reason === 'unusable-token') {
+          result = 'unusable-token';
+        } else {
+          toast.error(
+            t(
+              error.reason === 'input'
+                ? 'rejectedInput'
+                : error.reason === 'rate-limited'
+                  ? 'rateLimited'
+                  : 'confirmRejected'
+            )
+          );
+          pending.current = false;
+          return;
+        }
+      } else {
+        result = 'unconfirmed';
       }
-      result = 'unconfirmed';
     } finally {
       setIsLoading(false);
     }
 
-    // Do not offer to replay a single-use operation after an ambiguous result.
+    // Retire the draft on terminal outcomes. A lost receipt does not prove
+    // the write failed, and an unusable code cannot recover this account.
     setOutcome(result);
     setToken('');
     setPassword('');
     setConfirmPassword('');
     const url = new URL(window.location.href);
-    url.searchParams.delete('token');
-    url.searchParams.delete('email');
-    window.history.replaceState(null, '', url.pathname + url.search);
+    if (
+      url.pathname === originalPath &&
+      url.searchParams.get('token') === initialToken
+    ) {
+      url.searchParams.delete('token');
+      url.searchParams.delete('email');
+      try {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          url.pathname + url.search + url.hash
+        );
+      } catch {
+        // A browser history failure must not reopen a terminal reset attempt.
+      }
+    }
   };
 
   return (
@@ -106,14 +137,19 @@ export default function ResetPasswordView() {
 
         {outcome ? (
           <div className='space-y-3 text-sm'>
-            <p role='status'>
-              {outcome === 'confirmed'
-                ? t('updated')
-                : t('confirmationUnconfirmed')}
+            <p role={outcome === 'confirmed' ? 'status' : 'alert'}>
+              {t(
+                outcome === 'confirmed'
+                  ? 'updated'
+                  : outcome === 'unusable-token'
+                    ? 'tokenUnusable'
+                    : 'confirmationUnconfirmed'
+              )}
             </p>
-            {outcome === 'unconfirmed' && (
+            {outcome !== 'confirmed' && (
               <a
                 href='/reset-password'
+                rel='noreferrer'
                 className='text-primary underline underline-offset-4'
               >
                 {t('title')}
@@ -205,6 +241,7 @@ export default function ResetPasswordView() {
         <div className='text-center text-sm'>
           <a
             href='/auth/sign-in'
+            rel='noreferrer'
             className='text-primary underline underline-offset-4'
           >
             {t('loginLink')}

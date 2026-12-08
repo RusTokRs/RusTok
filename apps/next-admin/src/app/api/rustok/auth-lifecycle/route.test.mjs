@@ -5,6 +5,7 @@ import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import {
   confirmPasswordReset,
+  PasswordResetRejectedError,
   PasswordResetUnconfirmedError
 } from '../../../../shared/api/auth-lifecycle.ts';
 import { isSameOriginRequest } from '../../../../shared/api/auth-session.ts';
@@ -162,5 +163,14 @@ test('public lifecycle operations require an exact HTTP 200 acknowledgement', as
           : { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' }
       );
     }
+  }
+});
+
+
+test('password reset exposes terminal token rejection and retryable rate limits separately', async () => {
+  for (const [status, reason] of [[401, 'unusable-token'], [429, 'rate-limited']]) {
+    const { error } = await confirm(() => Response.json({}, { status }));
+    assert.ok(error instanceof PasswordResetRejectedError);
+    assert.equal(error.reason, reason);
   }
 });

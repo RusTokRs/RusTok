@@ -17,6 +17,29 @@ export class PasswordResetUnconfirmedError extends Error {
   }
 }
 
+type PasswordResetRejection =
+  | 'unusable-token'
+  | 'input'
+  | 'rate-limited'
+  | 'request';
+
+export class PasswordResetRejectedError extends Error {
+  readonly reason: PasswordResetRejection;
+
+  constructor(status: number) {
+    super(
+      status === 401
+        ? 'The token is invalid, expired, or has already been used.'
+        : 'The password reset request was rejected.'
+    );
+    this.name = 'PasswordResetRejectedError';
+    this.reason =
+      status === 401 ? 'unusable-token' :
+      status === 400 || status === 422 ? 'input' :
+      status === 429 ? 'rate-limited' : 'request';
+  }
+}
+
 async function postLifecycle(payload: LifecyclePayload): Promise<void> {
   const passwordConfirmation = payload.action === 'confirm-password-reset';
   let response: Response;
@@ -65,6 +88,7 @@ async function postLifecycle(payload: LifecyclePayload): Promise<void> {
     ) {
       throw new PasswordResetUnconfirmedError();
     }
+    if (passwordConfirmation) throw new PasswordResetRejectedError(response.status);
     if (response.status === 401) {
       throw new Error(
         'The token is invalid, expired, or has already been used.'
