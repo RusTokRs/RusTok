@@ -706,7 +706,7 @@
       "owner": "alloy",
       "kind": "mixed_identity_and_localized_copy",
       "status": "documented_open",
-      "path": "crates/modules/alloy/src/migrations/scripts/migration.rs",
+      "path": "crates/modules/alloy/src/migration.rs",
       "evidence_markers": [
         "ColumnDef::new(Scripts::Name).string_len(255).not_null()",
         "ColumnDef::new(Scripts::Description).text()",
