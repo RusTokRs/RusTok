@@ -213,9 +213,13 @@ selects a different build package is rejected before queueing. This is a
 feature-selection check, not proof of transitive Cargo exclusion, a successful
 build or deployment. Both dependency preview and mutation enforce it.
 
-Native installation resolves the selected package and its transitive ordinary
-dependencies against the active manifest and the local package catalog. The
-preview lists absent required packages; both admin clients allow confirmation
+Native installation resolves the selected package, transitive ordinary
+dependencies and deployment co-requisites against the active manifest and the
+local package catalog. Co-requisites expand membership without introducing
+reverse dependency or migration-order edges. For example, adding Product
+includes Inventory and Pricing and their missing ordinary prerequisites.
+Existing installed packages are not replaced or automatically re-enabled.
+The preview lists absent required packages; both admin clients allow confirmation
 only when the complete target passes validation. A confirmed revision submits
 one build request with the entire selected manifest and delta. Existing
 packages and their version selections are retained. Unavailable packages,

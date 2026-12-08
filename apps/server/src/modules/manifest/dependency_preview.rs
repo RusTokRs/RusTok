@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::corequisites::load_package_corequisites;
 use super::{
     ManifestError, ManifestManager, ManifestModuleSpec, ModulesManifest,
     apply_required_module_package_manifest, builtin_module_catalog, resolve_module_specs,
@@ -59,9 +60,10 @@ impl ManifestManager {
     }
 }
 
-/// Select the requested native package and every absent ordinary dependency from
-/// the same catalog and package contracts used by the preview. Existing
-/// selections are read for their edges but are never replaced.
+/// Select the requested native package, its absent ordinary dependencies and
+/// deployment co-requisites from the same package contracts used by admission.
+/// Co-requisites expand membership, not dependency or migration ordering.
+/// Existing selections are read for their edges but are never replaced.
 pub(super) fn builtin_install_specs(
     manifest: &ModulesManifest,
     slug: &str,
@@ -80,19 +82,40 @@ pub(super) fn builtin_install_specs(
         selected.depends_on = resolved.depends_on;
         Ok::<_, ManifestError>(selected)
     };
-    let root = select(slug)?;
     let installed = resolve_module_specs(manifest)?;
-    let mut additions = BTreeMap::new();
-    dependency_closure(slug, &root, |dependency| {
-        if let Some(spec) = installed.get(dependency) {
-            return Ok(spec.depends_on.clone());
+    let mut additions = BTreeMap::<String, ManifestModuleSpec>::new();
+    let mut pending = BTreeSet::from([slug.to_owned()]);
+    let mut checked_corequisites = BTreeSet::new();
+
+    // Walk the ordinary graph for each new root using the existing cycle
+    // check. Expand co-requisites separately: a co-requisite may legitimately
+    // depend on its consumer (Product and Inventory, for example).
+    while let Some(root_slug) = pending.pop_first() {
+        if installed.contains_key(&root_slug) || additions.contains_key(&root_slug) {
+            continue;
         }
-        let spec = select(dependency)?;
-        let dependencies = spec.depends_on.clone();
-        additions.insert(dependency.to_owned(), spec);
-        Ok(dependencies)
-    })?;
-    additions.insert(slug.to_owned(), root);
+        let root = select(&root_slug)?;
+        dependency_closure(&root_slug, &root, |dependency| {
+            if let Some(spec) = installed
+                .get(dependency)
+                .or_else(|| additions.get(dependency))
+            {
+                return Ok(spec.depends_on.clone());
+            }
+            let spec = select(dependency)?;
+            let dependencies = spec.depends_on.clone();
+            additions.insert(dependency.to_owned(), spec);
+            Ok(dependencies)
+        })?;
+        additions.insert(root_slug, root);
+
+        for (name, spec) in &additions {
+            if checked_corequisites.insert(name.clone()) {
+                pending.extend(load_package_corequisites(spec)?.into_keys());
+            }
+        }
+    }
+
     Ok(additions)
 }
 
@@ -178,6 +201,43 @@ mod tests {
             assert_eq!(serde_json::to_value(&candidate).unwrap(), before);
         }
         assert!(!candidate.modules["tax"].required);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn product_selection_expands_corequisites_without_dependency_cycles() {
+        let mut core = ManifestManager::load().unwrap();
+        core.modules.retain(|_, spec| spec.required);
+        core.settings.default_enabled.clear();
+        let before = serde_json::to_value(&core).unwrap();
+
+        for (root, expected) in [
+            ("product", vec!["inventory", "pricing", "region", "taxonomy"]),
+            (
+                "product_relations",
+                vec!["inventory", "pricing", "product", "region", "taxonomy"],
+            ),
+        ] {
+            let preview = ManifestManager::preview_install_dependencies(&core, root).unwrap();
+            assert_eq!(preview.missing_dependencies, expected);
+            assert_eq!(serde_json::to_value(&core).unwrap(), before);
+
+            let mut candidate = core.clone();
+            ManifestManager::install_builtin_module(&mut candidate, root, None).unwrap();
+            ManifestManager::validate_deployment_selection(&candidate).unwrap();
+            for slug in expected {
+                assert!(candidate.modules.contains_key(slug), "{slug}");
+            }
+            for slug in ["product", "inventory", "pricing"] {
+                assert!(candidate.settings.default_enabled.iter().any(|item| item == slug));
+            }
+            assert_eq!(candidate.modules["product"].depends_on, ["taxonomy"]);
+            assert!(candidate.modules["inventory"].depends_on.contains(&"product".to_owned()));
+            assert!(candidate.modules["pricing"].depends_on.contains(&"product".to_owned()));
+            assert!(!candidate.modules.contains_key("ai"));
+            assert!(!candidate.modules.contains_key("alloy"));
+            assert!(!candidate.modules.contains_key("iggy_connector"));
+        }
     }
 
     #[test]

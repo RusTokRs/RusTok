@@ -100,7 +100,7 @@ pub(super) fn validate_default_corequisite_selection(
         .map_err(ManifestError::DeploymentCoRequisite)
 }
 
-fn load_package_corequisites(
+pub(super) fn load_package_corequisites(
     spec: &ManifestModuleSpec,
 ) -> Result<BTreeMap<String, String>, ManifestError> {
     let Some(path) = module_package_manifest_path(spec) else {
