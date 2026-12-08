@@ -116,6 +116,7 @@ struct PlatformCompositionBuildReceiptRequest<'a> {
 }
 
 struct ServerCompositionBuildEnqueuer {
+    candidate: bool,
     manifest: ModulesManifest,
     manifest_diff: ManifestDiff,
     requested_by: String,
@@ -134,10 +135,23 @@ impl ModuleCompositionBuildEnqueuer for ServerCompositionBuildEnqueuer {
         let (build, _created) = BuildService::request_build_on_connection(
             transaction,
             BuildRequest {
-                manifest_ref: format!("platform_state:{}", snapshot.revision),
+                manifest_ref: if self.candidate {
+                    format!("platform_candidate:{}", snapshot.revision)
+                } else {
+                    format!("platform_state:{}", snapshot.revision)
+                },
                 manifest_revision: snapshot.revision,
                 manifest_snapshot: snapshot.manifest.clone(),
-                artifact_identity: snapshot.manifest_hash.clone(),
+                // Do not reuse an active-state build or a candidate prepared
+                // against a different serving base merely because its target matches.
+                artifact_identity: if self.candidate {
+                    format!(
+                        "platform_candidate:{}:{}",
+                        snapshot.revision, snapshot.manifest_hash
+                    )
+                } else {
+                    snapshot.manifest_hash.clone()
+                },
                 requested_by: self.requested_by.clone(),
                 reason: Some(self.reason.clone()),
                 modules_delta: self.manifest_diff.summary(),
@@ -295,9 +309,8 @@ fn static_installed_module_view(module: InstalledManifestModule) -> StaticInstal
 }
 
 impl PlatformCompositionBuildService {
-    /// Applies one static module mutation to the active composition and
-    /// enqueues its build through the owner-controlled transaction. GraphQL
-    /// and native transports provide only authenticated mutation intent.
+    /// Adapts a native module mutation and enqueues its build. Blog membership
+    /// changes prepare a candidate without mutating the serving composition.
     pub async fn apply_module_mutation_and_request_build(
         db: &DatabaseConnection,
         event_publisher: std::sync::Arc<dyn BuildEventPublisher>,
@@ -320,11 +333,16 @@ impl PlatformCompositionBuildService {
             ModuleCompositionBuildAdmission::Run(lease) => lease,
         };
 
+        let candidate = match &mutation.change {
+            PlatformCompositionModuleChange::Install { module_slug, .. }
+            | PlatformCompositionModuleChange::Uninstall { module_slug } => module_slug == "blog",
+            PlatformCompositionModuleChange::Upgrade { .. } => false,
+        };
         let command = match Self::adapt_module_mutation(db, mutation).await {
             Ok(command) => command,
             Err(error) => return Self::fail_admitted_operation(&owner, lease, error).await,
         };
-        Self::run_admitted_build(db, event_publisher, registry, &owner, lease, command).await
+        Self::run_admitted_build(event_publisher, registry, &owner, lease, command, candidate).await
     }
 
     #[tracing::instrument(
@@ -360,7 +378,7 @@ impl PlatformCompositionBuildService {
             }
             ModuleCompositionBuildAdmission::Run(lease) => lease,
         };
-        Self::run_admitted_build(db, event_publisher, registry, &owner, lease, command).await
+        Self::run_admitted_build(event_publisher, registry, &owner, lease, command, false).await
     }
 
     async fn adapt_module_mutation(
@@ -368,6 +386,13 @@ impl PlatformCompositionBuildService {
         mutation: PlatformCompositionModuleMutation,
     ) -> Result<PlatformCompositionBuildCommand, PlatformCompositionBuildError> {
         let snapshot = PlatformCompositionService::active_snapshot(db).await?;
+        if snapshot.revision != mutation.expected_revision {
+            return Err(PlatformCompositionError::RevisionConflict {
+                expected: mutation.expected_revision,
+                current: snapshot.revision,
+            }
+            .into());
+        }
         let mut manifest = snapshot.manifest;
         let (manifest_diff, reason) = match mutation.change {
             PlatformCompositionModuleChange::Install {
@@ -402,12 +427,12 @@ impl PlatformCompositionBuildService {
     }
 
     async fn run_admitted_build(
-        _db: &DatabaseConnection,
         event_publisher: std::sync::Arc<dyn BuildEventPublisher>,
         registry: &rustok_core::ModuleRegistry,
         owner: &SeaOrmModuleCompositionService,
         lease: ModuleCompositionBuildLease,
         command: PlatformCompositionBuildCommand,
+        candidate: bool,
     ) -> Result<PlatformCompositionBuildResult, PlatformCompositionBuildError> {
         let PlatformCompositionBuildCommand {
             context,
@@ -419,7 +444,9 @@ impl PlatformCompositionBuildService {
         let prepared = (|| -> Result<serde_json::Value, PlatformCompositionError> {
             ManifestManager::validate(&manifest)?;
             ManifestManager::validate_deployment_selection(&manifest)?;
-            ManifestManager::validate_with_registry(&manifest, registry)?;
+            if !candidate {
+                ManifestManager::validate_with_registry(&manifest, registry)?;
+            }
             PlatformCompositionService::manifest_snapshot_json(&manifest)
         })();
         let manifest_json = match prepared {
@@ -429,25 +456,29 @@ impl PlatformCompositionBuildService {
             }
         };
         let enqueuer = ServerCompositionBuildEnqueuer {
+            candidate,
             manifest,
             manifest_diff,
             requested_by: context.actor_id.to_string(),
             reason,
         };
-        let owner_result = owner
-            .replace_active_snapshot_and_enqueue(
-                ModuleCompositionUpdate {
-                    operation: ModuleCompositionOperation {
-                        context,
-                        expected_revision,
-                    },
-                    manifest: manifest_json,
-                },
-                &enqueuer,
-                lease,
-            )
-            .await
-            .map_err(PlatformCompositionError::from)?;
+        let update = ModuleCompositionUpdate {
+            operation: ModuleCompositionOperation {
+                context,
+                expected_revision,
+            },
+            manifest: manifest_json,
+        };
+        let owner_result = if candidate {
+            owner
+                .enqueue_candidate_build(update, &enqueuer, lease)
+                .await
+        } else {
+            owner
+                .replace_active_snapshot_and_enqueue(update, &enqueuer, lease)
+                .await
+        }
+        .map_err(PlatformCompositionError::from)?;
         Self::finalize_build_request(event_publisher, owner_result).await
     }
 

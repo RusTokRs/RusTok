@@ -186,10 +186,10 @@ selection, generates the embedded admin bundle first, and serializes jobs that
 write to the same workspace. Removing Blog UI does not remove shared dependencies
 such as the Blog owner crate reached by the current AI integration.
 
-This selects build inputs; it is not a serving-composition switch. The runtime
-still verifies the active manifest against its own compiled registry. A button
-request that changes native registry membership needs a separate candidate
-build and activation transition, rather than weakening that verification.
+Blog Install/Uninstall queues a revision-bound candidate without updating the
+serving composition. The runtime still verifies the active manifest against
+its own compiled registry. Candidate compilation is not deployment or
+activation, and does not change that verification.
 
 ## Production container configuration
 

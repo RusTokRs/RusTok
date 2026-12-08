@@ -45,3 +45,16 @@ The currently serving manifest must continue to match the currently serving
 binary. A proposed incompatible manifest may be used for a build plan, but must
 not be switched into the active runtime by bypassing serving-registry validation.
 Admission, compilation and atomic release activation are different boundaries.
+
+## Candidate requests from Leptos
+
+The Blog Install/Uninstall commands request candidate compilation only. The
+composition owner guards the base revision, canonicalizes the target, and
+atomically stores the queued build and idempotent request receipt without
+replacing the active state. A candidate `platform_candidate:<base revision>`
+build's `manifest_revision` is the active revision observed at admission, not a
+new serving revision. Its manifest snapshot and build hash identify the target.
+Queued, failed, and successful compilation leave the live selection unchanged.
+The deployed release must separately prove artifact identity, readiness, and a
+current base revision before activation. A local executor success does not
+constitute that proof. This pilot does not alter other native lifecycle commands.
