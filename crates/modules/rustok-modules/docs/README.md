@@ -89,6 +89,20 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Artifact tenant lifecycle admission
+
+Tenant enable/disable discovers the scoped immutable installation slug before
+acquiring the platform and tenant lifecycle fences. Under those fences it
+rechecks the durable operation receipt, then current installation eligibility
+(including absence of uninstall evidence) and descriptor identity. A delayed
+command cannot recreate tenant intent after a concurrent uninstall commits.
+A concurrent exact retry that reaches the fenced receipt check returns the
+original committed revision without another event or revision increment.
+The shared installation lifecycle command validator rejects a revision at
+the signed database maximum: every mutating command must have room for a
+representable successor. Boundary regression assertions are authored, not
+run; PostgreSQL concurrent replay and uninstall ordering remain to be tested.
+
 ### Static settings boundary
 
 `rustok-modules` owns static tenant settings persistence, revision/CAS,

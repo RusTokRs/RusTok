@@ -178,7 +178,9 @@ impl SeaOrmArtifactInstallationStore {
             return Ok(revision);
         }
 
-        let slug = load_optional_tenant_artifact_slug(
+        // Discover only the immutable, scoped installation identity before
+        // admission. Eligibility can change while waiting for the slug fence.
+        let slug = load_tenant_artifact_slug(
             &transaction,
             backend,
             request.installation_id,
@@ -188,6 +190,30 @@ impl SeaOrmArtifactInstallationStore {
         // Platform before tenant: a platform checkpoint can affect this
         // tenant's effective selection even for a tenant-scoped change.
         acquire_artifact_serving_locks(&transaction, &scope, &slug).await?;
+        // A concurrent exact request may have committed while this one
+        // waited for the same fence. Consult its durable receipt before
+        // checking mutable eligibility, revision or applying side effects.
+        if let Some(revision) =
+            replay_artifact_tenant_lifecycle_operation(&transaction, &request).await?
+        {
+            transaction
+                .commit()
+                .await
+                .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+            return Ok(revision);
+        }
+
+        // Uninstall shares the platform slug fence and removes tenant
+        // intent. Re-read eligibility now, not from a pre-lock snapshot,
+        // so a delayed command cannot recreate a retired selection.
+        validate_optional_tenant_artifact(
+            &transaction,
+            backend,
+            request.installation_id,
+            request.tenant_id,
+            &slug,
+        )
+        .await?;
         assert_no_unresolved_governed_checkpoint(&transaction, &scope, &slug, "tenant lifecycle")
             .await?;
 
@@ -252,18 +278,47 @@ fn tenant_visible_scope_clause(backend: SupportedBackend) -> String {
     )
 }
 
-async fn load_optional_tenant_artifact_slug(
+async fn load_tenant_artifact_slug(
     transaction: &DatabaseTransaction,
     backend: SupportedBackend,
     installation_id: Uuid,
     tenant_id: Uuid,
 ) -> Result<String, ModuleInstallationError> {
     let tenant_scope = tenant_visible_scope_clause(backend);
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT installation.slug FROM module_artifact_installations installation \
+                 WHERE installation.installation_id = {} AND ({tenant_scope})",
+                backend.placeholder(1),
+            ),
+            vec![backend.uuid_value(installation_id), backend.uuid_value(tenant_id)],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?
+        .ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "artifact is unavailable in the requested tenant scope".into(),
+            )
+        })?;
+    row.try_get("", "slug")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))
+}
+
+async fn validate_optional_tenant_artifact(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    installation_id: Uuid,
+    tenant_id: Uuid,
+    slug: &str,
+) -> Result<(), ModuleInstallationError> {
+    let tenant_scope = tenant_visible_scope_clause(backend);
     let artifact = transaction
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT CAST(installation.descriptor AS TEXT) AS descriptor \
+                "SELECT installation.slug, CAST(installation.descriptor AS TEXT) AS descriptor \
                  FROM module_artifact_installations installation \
                  JOIN module_artifact_admissions admission \
                    ON admission.installation_id = installation.installation_id \
@@ -297,7 +352,15 @@ async fn load_optional_tenant_artifact_slug(
             "tenant lifecycle changes are allowed only for Optional artifacts".into(),
         ));
     }
-    Ok(descriptor.slug)
+    let stored_slug: String = artifact
+        .try_get("", "slug")
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    if stored_slug != slug || descriptor.slug != slug {
+        return Err(ModuleInstallationError::AdmissionRevisionConflict(
+            "artifact identity does not match the acquired lifecycle fence".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn upsert_tenant_lifecycle_row(
@@ -332,14 +395,16 @@ async fn upsert_tenant_lifecycle_row(
                 "tenant lifecycle revision is stale".into(),
             ));
         }
-        let next_revision = u64::try_from(current)
-            .ok()
-            .and_then(|revision| revision.checked_add(1))
-            .ok_or_else(|| {
-                ModuleInstallationError::AdmissionRevisionConflict(
-                    "tenant lifecycle revision is outside the supported range".into(),
-                )
-            })?;
+        let next_revision = current.checked_add(1).ok_or_else(|| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "tenant lifecycle revision exceeds database range".into(),
+            )
+        })?;
+        let next_revision = u64::try_from(next_revision).map_err(|_| {
+            ModuleInstallationError::AdmissionRevisionConflict(
+                "tenant lifecycle revision is outside the supported range".into(),
+            )
+        })?;
         let updated = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),

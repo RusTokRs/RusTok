@@ -212,13 +212,16 @@ pub(super) fn validate_lifecycle_command(
     };
     if installation_id.is_nil()
         || expected_revision == 0
-        || expected_revision > i64::MAX as u64
+        // Every lifecycle mutation advances a signed database revision.
+        // Leave room for the successor; SQLite may otherwise promote an
+        // overflowing INTEGER expression to REAL.
+        || expected_revision >= i64::MAX as u64
         || reason.trim().is_empty()
         || context.tenant_id != scope_tenant_id
         || context.validate().is_err()
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
-            "lifecycle command requires validated command evidence, a matching scope, a positive revision, and a non-empty reason".into(),
+            "lifecycle command requires validated command evidence, a matching scope, a positive revision below the database maximum, and a non-empty reason".into(),
         ));
     }
     Ok(())

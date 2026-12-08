@@ -343,6 +343,28 @@ fn lifecycle_command_requires_non_nil_identities_and_tenant_scope() {
         )
     };
     assert!(valid().is_ok());
+    // The last representable successor is valid; a command starting at
+    // the signed database maximum has no representable successor.
+    assert!(
+        validate_lifecycle_command(
+            installation_id,
+            &ModuleInstallationScope::Platform,
+            (i64::MAX - 1) as u64,
+            &lifecycle_context(None),
+            "operator request",
+        )
+        .is_ok()
+    );
+    assert!(
+        validate_lifecycle_command(
+            installation_id,
+            &ModuleInstallationScope::Platform,
+            i64::MAX as u64,
+            &lifecycle_context(None),
+            "operator request",
+        )
+        .is_err()
+    );
     assert!(
         validate_lifecycle_command(
             Uuid::nil(),
