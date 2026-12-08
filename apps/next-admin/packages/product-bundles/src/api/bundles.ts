@@ -6,13 +6,12 @@
  * See the LICENSE file in the project root for full license terms.
  */
 
-import { graphqlRequest } from '@/lib/graphql';
+import { graphqlRequest, type GqlOpts } from '@/lib/graphql';
 import {
   requireOwnerResult,
   requireOwnerWriteConfirmation
-} from './write-confirmation';
+} from '@/shared/api/owner-write-confirmation';
 import type {
-  GqlOpts,
   ProductBundle,
   BundleItem,
   CreateBundleInput,

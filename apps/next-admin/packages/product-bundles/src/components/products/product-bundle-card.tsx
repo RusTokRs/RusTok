@@ -53,7 +53,7 @@ import type {
   UpdateBundleInput,
   AddBundleItemInput
 } from '../../api/types';
-import { isDefinitiveProductWriteRefusal } from '../../api/write-outcome';
+import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
 import { ProductBundleItemDialog } from './product-bundle-item-dialog';
 
 interface ProductBundleCardProps {
@@ -180,7 +180,7 @@ export function ProductBundleCard({
       );
       initBundleAttemptKey.current = null;
     } catch (err) {
-      if (isDefinitiveProductWriteRefusal(err)) {
+      if (isDefinitiveOwnerWriteRefusal(err)) {
         initBundleAttemptKey.current = null;
       }
       toast.error(

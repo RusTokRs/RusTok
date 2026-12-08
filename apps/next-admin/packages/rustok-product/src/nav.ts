@@ -29,21 +29,9 @@ export const productNavItems: NavItem[] = [
         i18nKey: 'categories'
       },
       {
-        title: 'Brands',
-        url: '/dashboard/brands',
-        i18nKey: 'brands',
-        moduleSlug: 'brand'
-      },
-      {
         title: 'Attributes',
         url: '/dashboard/product/attributes',
         i18nKey: 'attributes'
-      },
-      {
-        title: 'Bundles',
-        url: '/dashboard/product/bundles',
-        i18nKey: 'bundles',
-        moduleSlug: 'product_bundles'
       }
     ],
     access: { role: 'manager' }

@@ -24,7 +24,7 @@ import { Label } from '@/shared/ui/shadcn/label';
 import { Switch } from '@/shared/ui/shadcn/switch';
 import { Search, Loader2, Package } from 'lucide-react';
 import type { AddBundleItemInput } from '../../api/types';
-import { isDefinitiveProductWriteRefusal } from '../../api/write-outcome';
+import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
 
 interface SearchProductResult {
   id: string;
@@ -153,7 +153,7 @@ export function ProductBundleItemDialog({
       resetAddAttempt();
       onOpenChange(false);
     } catch (err) {
-      if (isDefinitiveProductWriteRefusal(err)) resetAddAttempt();
+      if (isDefinitiveOwnerWriteRefusal(err)) resetAddAttempt();
       toast.error(
         err instanceof Error ? err.message : 'Failed to add bundle item.'
       );

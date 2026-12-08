@@ -11,7 +11,7 @@ import { brandLogoInput } from './brand-logo';
 import {
   requireOwnerResult,
   requireOwnerWriteConfirmation
-} from './write-confirmation';
+} from '@/shared/api/owner-write-confirmation';
 import type {
   BrandSummary,
   BrandFilterInput,

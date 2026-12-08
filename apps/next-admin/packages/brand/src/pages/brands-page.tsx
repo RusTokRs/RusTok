@@ -9,10 +9,13 @@
 'use client';
 
 import * as React from 'react';
+import type { GqlOpts } from '@/lib/graphql';
 import { useLocale } from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
-import { listCatalogCategories } from '../api/categories';
+import { listCatalogCategories, type CatalogCategorySummary } from '@rustok/product-admin';
+import { MediaImagePicker } from '@rustok/media-admin';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import {
   Card,
   CardContent,
@@ -30,17 +33,17 @@ import {
 } from '@/shared/ui/shadcn/select';
 import { listBrands, createBrand, updateBrand, deleteBrand } from '../api/brands';
 import type {
-  GqlOpts,
   BrandSummary,
   CreateBrandPayload,
-  CatalogCategorySummary
 } from '../api/types';
 import { BrandsTable } from '../components/brands/brands-table';
 import { BrandCreateDialog, type BrandLogoPickerRenderer } from '../components/brands/brand-create-dialog';
 
-export function BrandsPage({ renderLogoPicker }: {
-  renderLogoPicker?: BrandLogoPickerRenderer;
-}) {
+export function BrandsPage() {
+  const { enabledModules } = useEnabledModulesContext();
+  const renderLogoPicker: BrandLogoPickerRenderer | undefined = enabledModules.includes('media')
+    ? (onPick, disabled) => <MediaImagePicker onPick={onPick} disabled={disabled} />
+    : undefined;
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
   const locale = useLocale();
   const load = React.useCallback(async () => {

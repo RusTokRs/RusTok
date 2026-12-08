@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { GraphqlError } from '../../../src/shared/api/graphql.ts';
+import { isDefinitiveOwnerWriteRefusal } from '../../../src/shared/api/owner-write-confirmation.ts';
 import { UNKNOWN_PRODUCT_WRITE } from './write-attempt.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -20,40 +21,40 @@ const executable = (source) =>
   );
 
 // Exercise the real predicates, not a duplicate implementation.
-const { isDefinitiveProductWriteRefusal, productWriteOutcome } =
+const { productWriteOutcome } =
   vm.runInNewContext(
     executable(read('./api/write-outcome.ts')) +
-      '\n({ isDefinitiveProductWriteRefusal, productWriteOutcome });',
+      '\n({ productWriteOutcome });',
     { GraphqlError, UNKNOWN_PRODUCT_WRITE }
   );
 
 const refused = (code = 'PRODUCT_OPERATION_FAILED') =>
   new GraphqlError('Owner refused the write.', code, false, 'rejected');
 
-test('isDefinitiveProductWriteRefusal admits only owner-rejected GraphqlErrors', () => {
-  assert.equal(isDefinitiveProductWriteRefusal(refused()), true);
+test('isDefinitiveOwnerWriteRefusal admits only owner-rejected GraphqlErrors', () => {
+  assert.equal(isDefinitiveOwnerWriteRefusal(refused()), true);
   assert.equal(
-    isDefinitiveProductWriteRefusal(refused('IDEMPOTENCY_KEY_CONFLICT')),
+    isDefinitiveOwnerWriteRefusal(refused('IDEMPOTENCY_KEY_CONFLICT')),
     true,
     'a receipt bound to a different payload must rotate the intent key'
   );
   assert.equal(
-    isDefinitiveProductWriteRefusal(
+    isDefinitiveOwnerWriteRefusal(
       new GraphqlError('Transient', 'PRODUCT_OPERATION_FAILED', true, 'unknown')
     ),
     false,
     'retryable transport failures stay ambiguous so the receipt can replay'
   );
   assert.equal(
-    isDefinitiveProductWriteRefusal(
+    isDefinitiveOwnerWriteRefusal(
       new GraphqlError('Unknown', 'PRODUCT_OPERATION_FAILED', false, 'unknown')
     ),
     false,
     'unknown outcomes stay ambiguous so the receipt can replay'
   );
-  assert.equal(isDefinitiveProductWriteRefusal(new Error('plain')), false);
-  assert.equal(isDefinitiveProductWriteRefusal('conflict'), false);
-  assert.equal(isDefinitiveProductWriteRefusal(null), false);
+  assert.equal(isDefinitiveOwnerWriteRefusal(new Error('plain')), false);
+  assert.equal(isDefinitiveOwnerWriteRefusal('conflict'), false);
+  assert.equal(isDefinitiveOwnerWriteRefusal(null), false);
 });
 
 test('productWriteOutcome maps the secondary-mutation refusal codes', async () => {
@@ -81,7 +82,7 @@ test('productWriteOutcome maps the secondary-mutation refusal codes', async () =
 // The relation dialog handler is extracted from the real component source and
 // executed with intercepted owner IO; the intent key lifecycle is the contract.
 const relationDialog = read(
-  './components/products/product-relation-add-dialog.tsx'
+  '../../product-relations/src/components/products/product-relation-add-dialog.tsx'
 );
 
 function relationSubmitter(owner, overrides = {}) {
@@ -96,7 +97,7 @@ function relationSubmitter(owner, overrides = {}) {
   const context = {
     // Align `err instanceof Error` with the realm that builds the failures.
     Error,
-    isDefinitiveProductWriteRefusal,
+    isDefinitiveOwnerWriteRefusal,
     crypto: { randomUUID },
     onAddRelation: async (input, idempotencyKey) => {
       state.inputs.push(structuredClone(input));
@@ -195,7 +196,7 @@ test('relation dialog rejects an unparsable position without calling the owner',
 });
 
 test('numeric fields in secondary dialogs fail closed instead of coercing', () => {
-  const relation = read('./components/products/product-relation-add-dialog.tsx');
+  const relation = read('../../product-relations/src/components/products/product-relation-add-dialog.tsx');
   assert.ok(
     relation.includes(
       'setErrorMessage(\'Position must be a non-negative whole number.\');'
@@ -204,7 +205,7 @@ test('numeric fields in secondary dialogs fail closed instead of coercing', () =
   );
 
   const bundleItem = read(
-    './components/products/product-bundle-item-dialog.tsx'
+    '../../product-bundles/src/components/products/product-bundle-item-dialog.tsx'
   );
   assert.ok(
     bundleItem.includes(
@@ -253,27 +254,27 @@ test('numeric fields in secondary dialogs fail closed instead of coercing', () =
 const secondaryContracts = [
   {
     label: 'relation add dialog intent',
-    file: './components/products/product-relation-add-dialog.tsx',
+    file: '../../product-relations/src/components/products/product-relation-add-dialog.tsx',
     mint: 'addAttemptKey.current ??= crypto.randomUUID();',
-    rotate: 'if (isDefinitiveProductWriteRefusal(err)) resetAddAttempt();',
+    rotate: 'if (isDefinitiveOwnerWriteRefusal(err)) resetAddAttempt();',
     resetFn: 'resetAddAttempt',
     resetCalls: 4,
     ownerCall: /await onAddRelation\(\s*\{[\s\S]*?\},\s*addAttemptKey\.current\s*\);/
   },
   {
     label: 'bundle create dialog intent',
-    file: './components/bundles/bundle-create-dialog.tsx',
+    file: '../../product-bundles/src/components/bundles/bundle-create-dialog.tsx',
     mint: 'createAttemptKey.current ??= crypto.randomUUID();',
-    rotate: 'if (isDefinitiveProductWriteRefusal(err)) resetCreateAttempt();',
+    rotate: 'if (isDefinitiveOwnerWriteRefusal(err)) resetCreateAttempt();',
     resetFn: 'resetCreateAttempt',
     resetCalls: 4,
     ownerCall: /await onCreate\(\s*\{[\s\S]*?\},\s*createAttemptKey\.current\s*\);/
   },
   {
     label: 'bundle item dialog intent',
-    file: './components/products/product-bundle-item-dialog.tsx',
+    file: '../../product-bundles/src/components/products/product-bundle-item-dialog.tsx',
     mint: 'addAttemptKey.current ??= crypto.randomUUID();',
-    rotate: 'if (isDefinitiveProductWriteRefusal(err)) resetAddAttempt();',
+    rotate: 'if (isDefinitiveOwnerWriteRefusal(err)) resetAddAttempt();',
     resetFn: 'resetAddAttempt',
     resetCalls: 4,
     ownerCall: /await onAdd\(\s*\{[\s\S]*?\},\s*addAttemptKey\.current\s*\);/
@@ -285,7 +286,7 @@ test('secondary ADD dialogs mint, keep, and rotate one intent key', () => {
     const source = read(contract.file);
     assert.ok(
       source.includes(
-        "import { isDefinitiveProductWriteRefusal } from '../../api/write-outcome';"
+        "import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';"
       ),
       `${contract.label}: must classify failures with the shared predicate`
     );
@@ -326,7 +327,7 @@ test('media writes use the durable Product intent journal, not ephemeral card ke
 });
 
 test('bundle card init intent is keyed and the item dialog key is forwarded', () => {
-  const source = read('./components/products/product-bundle-card.tsx');
+  const source = read('../../product-bundles/src/components/products/product-bundle-card.tsx');
   assert.ok(
     source.includes(
       'initBundleAttemptKey.current ??= crypto.randomUUID();'
@@ -343,7 +344,7 @@ test('bundle card init intent is keyed and the item dialog key is forwarded', ()
     'the item dialog intent key must be forwarded to the host action'
   );
   assert.ok(
-    source.includes('isDefinitiveProductWriteRefusal'),
+    source.includes('isDefinitiveOwnerWriteRefusal'),
     'the init failure path must classify definitive refusals'
   );
 });
@@ -425,7 +426,7 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
   );
 
   const relationsHost = read(
-    './pages/product-relations.tsx'
+    '../../product-relations/src/pages/product-relations.tsx'
   );
   assert.ok(
     relationsHost.includes('addProductRelation(graphqlScope, input, idempotencyKey)'),
@@ -433,7 +434,7 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
   );
 
   const bundlesHost = read(
-    './pages/bundles-page.tsx'
+    '../../product-bundles/src/pages/bundles-page.tsx'
   );
   assert.ok(
     bundlesHost.includes('createBundle(scope, input, locale, idempotencyKey)'),
@@ -463,7 +464,7 @@ test('host pages forward the intent key from the dialogs to the actions', () => 
     'recovery must resume pending image writes with the original owner action'
   );
 
-  const bundlesPage = read('./pages/bundles-page.tsx');
+  const bundlesPage = read('../../product-bundles/src/pages/bundles-page.tsx');
   assert.ok(
     bundlesPage.includes('createBundle(scope, input, locale, idempotencyKey)'),
     'bundles page must forward the intent key'

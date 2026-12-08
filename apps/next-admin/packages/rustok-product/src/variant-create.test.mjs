@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
-import { requireOwnerResult } from './api/write-confirmation.ts';
+import { requireOwnerResult } from '../../../src/shared/api/owner-write-confirmation.ts';
 import { ProductWriteAttempt } from './write-attempt.ts';
 import { memoryJournal, testScope } from './write-test-support.mjs';
 import {

@@ -2,33 +2,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { authNavItems } from '../../../packages/auth/src/nav.ts';
 import { productNavItems } from '../../../packages/rustok-product/src/nav.ts';
+import { navItems as brandNavItems } from '../../../packages/brand/src/nav.ts';
+import { navItems as bundlesNavItems } from '../../../packages/product-bundles/src/nav.ts';
+import { navItems as relationsNavItems } from '../../../packages/product-relations/src/nav.ts';
 import { getAdminNavItems, registerAdminModule } from '../../modules/registry.ts';
 import { filterNavItems } from './nav-policy.ts';
 
-test('Catalog and optional sections follow their own module availability', () => {
-  registerAdminModule({
-    id: 'product',
-    name: 'Products',
-    navItems: productNavItems
-  });
-  const items = getAdminNavItems();
-  const visible = (modules, role = 'manager') =>
-    filterNavItems(items, role, modules, false);
-  const links = (modules) => visible(modules)[0].items.map(({ url }) => url);
+test('Catalog owner entries are registered and filtered by their own slugs', () => {
+  for (const [id, navItems] of [
+    ['product', productNavItems],
+    ['brand', brandNavItems],
+    ['product_bundles', bundlesNavItems],
+    ['product_relations', relationsNavItems]
+  ]) {
+    registerAdminModule({ id, name: id, navItems });
+  }
 
-  assert.deepEqual(visible(['brand', 'product_bundles']), []);
-  assert.deepEqual(visible(['product'], 'customer'), []);
-  assert.deepEqual(links(['product']), [
-    '/dashboard/product',
-    '/dashboard/product/categories',
-    '/dashboard/product/attributes'
+  const links = (modules, role = 'manager') =>
+    filterNavItems(getAdminNavItems(), role, modules, false)
+      .flatMap(({ url, items }) => url === '#' ? items.map((item) => item.url) : [url]);
+  const catalog = ['/dashboard/product', '/dashboard/product/categories', '/dashboard/product/attributes'];
+
+  assert.deepEqual(links(['product']), catalog);
+  assert.deepEqual(links(['product', 'brand']), [...catalog, '/dashboard/brands']);
+  assert.deepEqual(links(['product', 'product_bundles']), [...catalog, '/dashboard/bundles']);
+  assert.deepEqual(links(['product', 'product_relations']), [...catalog, '/dashboard/product-relations']);
+  assert.deepEqual(links(['brand', 'product_bundles', 'product_relations']), [
+    '/dashboard/brands', '/dashboard/bundles', '/dashboard/product-relations'
   ]);
-  assert.ok(links(['product', 'brand']).includes('/dashboard/brands'));
-  assert.ok(!links(['product', 'brand']).includes('/dashboard/product/bundles'));
-  assert.ok(
-    links(['product', 'product_bundles']).includes('/dashboard/product/bundles')
-  );
-  assert.ok(!links(['product', 'product_bundles']).includes('/dashboard/brands'));
+  assert.deepEqual(links(['product', 'brand', 'product_bundles', 'product_relations'], 'customer'), []);
 });
 
 test('navigation does not render an empty container or a disabled module link', () => {

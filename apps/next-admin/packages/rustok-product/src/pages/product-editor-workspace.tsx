@@ -14,11 +14,12 @@ import { useCallback, useMemo } from 'react';
 import { PageContainer } from '@/widgets/app-shell';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { fetchProductDetail, fetchProductAttributeValues } from '../api/products';
-import { fetchProductRelations } from '../api/relations';
-import { fetchProductBundles } from '../api/bundles';
+import { fetchProductRelations } from '@rustok/product-relations-admin/api';
+import { fetchProductBundles } from '@rustok/product-bundles-admin/api';
 import { listCatalogCategories, getCategoryEffectiveForm } from '../api/categories';
-import { listBrands } from '../api/brands';
+import { listBrands } from '@rustok/brand-admin/api';
 import { isProductEditorIntent } from '../write-journal';
 import { productEditorCommands, type ProductSession } from '../transport/editor-commands';
 import type { ProductMediaLibraryItem } from '../components/products/product-media-card';
@@ -32,16 +33,26 @@ interface WorkspaceProps {
   loadMediaLibrary?: (session: ProductSession) => Promise<ProductMediaLibraryItem[]>;
 }
 
-async function loadEditor(session: ProductSession, productId: string) {
+interface CatalogOwnerAvailability {
+  brand: boolean;
+  bundles: boolean;
+  relations: boolean;
+}
+
+async function loadEditor(
+  session: ProductSession,
+  productId: string,
+  availability: CatalogOwnerAvailability
+) {
   const { locale } = session;
   const isNew = productId === 'new';
   const [categoriesResult, brandsResult, productResult] = await Promise.allSettled([
     listCatalogCategories(session, locale),
-    listBrands(session, undefined, locale),
+    availability.brand ? listBrands(session, undefined, locale) : null,
     isNew ? null : fetchProductDetail(session, productId, locale)
   ]);
   const categories = categoriesResult.status === 'fulfilled' ? categoriesResult.value : [];
-  const brands = brandsResult.status === 'fulfilled' ? brandsResult.value.items : [];
+  const brands = brandsResult.status === 'fulfilled' ? brandsResult.value?.items : undefined;
   const product = productResult.status === 'fulfilled' ? productResult.value : null;
   const warnings: string[] = [];
   if (categoriesResult.status === 'rejected') warnings.push('Product categories could not be loaded.');
@@ -52,8 +63,8 @@ async function loadEditor(session: ProductSession, productId: string) {
     ? await Promise.allSettled([
       product.primaryCategoryId ? getCategoryEffectiveForm(session, product.primaryCategoryId, locale) : null,
       fetchProductAttributeValues(session, productId, locale),
-      fetchProductRelations(session, productId),
-      fetchProductBundles(session, productId, locale)
+      availability.relations ? fetchProductRelations(session, productId) : null,
+      availability.bundles ? fetchProductBundles(session, productId, locale) : null
     ])
     : [];
   if (effectiveForm?.status === 'rejected') warnings.push('The category form could not be loaded.');
@@ -74,13 +85,19 @@ export function ProductEditorWorkspace({
   loadMediaLibrary
 }: WorkspaceProps) {
   const { scope, graphqlScope, loading } = useDashboardSessionScope();
+  const { enabledModules } = useEnabledModulesContext();
+  const availability = useMemo(() => ({
+    brand: enabledModules.includes('brand'),
+    bundles: enabledModules.includes('product_bundles'),
+    relations: enabledModules.includes('product_relations')
+  }), [enabledModules]);
   const session = useMemo(() => scope && graphqlScope
     ? { ...graphqlScope, actorId: scope.actorId, locale }
     : null, [scope, graphqlScope, locale]);
   const load = useCallback(async () => {
     if (!session) throw new Error('Sign in to manage products.');
-    return loadEditor(session, productId);
-  }, [session, productId]);
+    return loadEditor(session, productId, availability);
+  }, [session, productId, availability]);
   const { result, reload } = useAdminQuery(load);
   const commands = useMemo(() => session ? productEditorCommands(session, reload) : null, [session, reload]);
   const handleListMedia = useCallback(
@@ -138,7 +155,7 @@ export function ProductEditorWorkspace({
           writeScope={writeScope}
           isNew={true}
           categories={categories}
-          brands={brands}
+          brands={availability.brand ? brands : undefined}
           onSaveProduct={saveProductAction}
           onChangeStatus={changeProductStatusAction}
           fetchEffectiveForm={fetchEffectiveFormAction}
@@ -183,8 +200,10 @@ export function ProductEditorWorkspace({
   const effectiveForm = result.data.effectiveForm?.status === 'fulfilled' ? result.data.effectiveForm.value : null;
   const attributeValuesLoaded = result.data.attributeValues?.status === 'fulfilled';
   const attributeValues = result.data.attributeValues?.status === 'fulfilled' ? result.data.attributeValues.value : [];
-  const relations = result.data.relations?.status === 'fulfilled' ? result.data.relations.value : [];
-  const bundles = result.data.bundles?.status === 'fulfilled' ? result.data.bundles.value : [];
+  const relations = availability.relations && result.data.relations?.status === 'fulfilled'
+    ? result.data.relations.value ?? undefined : undefined;
+  const bundles = availability.bundles && result.data.bundles?.status === 'fulfilled'
+    ? result.data.bundles.value ?? undefined : undefined;
 
   const primaryTranslation = product.translations[0] || null;
 
@@ -201,7 +220,7 @@ export function ProductEditorWorkspace({
         isNew={false}
         initialProduct={product}
         categories={categories}
-        brands={brands}
+        brands={availability.brand ? brands : undefined}
         initialEffectiveForm={effectiveForm}
         initialAttributeValues={attributeValues}
         initialAttributeValuesLoaded={attributeValuesLoaded}

@@ -10,7 +10,7 @@ import {
   removeProductRelation,
   reorderProductRelations
 } from '../api/relations';
-import { listProducts } from '..';
+import { listProducts } from '@rustok/product-admin';
 import { ProductRelationsCard } from '../components/products/product-relations-card';
 
 export function ProductRelations({ productId }: { productId: string }) {

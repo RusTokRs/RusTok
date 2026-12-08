@@ -1,3 +1,5 @@
+import { GraphqlError } from './graphql.ts';
+
 /** Require an explicit positive acknowledgement from a domain owner. */
 export function requireOwnerWriteConfirmation(
   value: boolean | null | undefined,
@@ -20,8 +22,11 @@ export function requireOwnerResult<T>(
   return value;
 }
 
-export function requireSchemaWriteConfirmation(
-  value: boolean | null | undefined
-): true {
-  return requireOwnerWriteConfirmation(value, 'Product schema write');
+/** Only a definitive owner rejection cancels an uncertain write attempt. */
+export function isDefinitiveOwnerWriteRefusal(error: unknown): boolean {
+  return (
+    error instanceof GraphqlError &&
+    error.retryable === false &&
+    error.outcome === 'rejected'
+  );
 }

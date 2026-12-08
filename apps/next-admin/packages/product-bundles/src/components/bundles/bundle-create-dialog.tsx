@@ -30,7 +30,7 @@ import {
 } from '@/shared/ui/shadcn/select';
 import { Loader2 } from 'lucide-react';
 import type { CreateBundleInput } from '../../api/types';
-import { isDefinitiveProductWriteRefusal } from '../../api/write-outcome';
+import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
 
 interface BundleCreateDialogProps {
   open: boolean;
@@ -105,7 +105,7 @@ export function BundleCreateDialog({
       resetCreateAttempt();
       onOpenChange(false);
     } catch (err) {
-      if (isDefinitiveProductWriteRefusal(err)) resetCreateAttempt();
+      if (isDefinitiveOwnerWriteRefusal(err)) resetCreateAttempt();
       toast.error(
         err instanceof Error ? err.message : 'Failed to create bundle.'
       );

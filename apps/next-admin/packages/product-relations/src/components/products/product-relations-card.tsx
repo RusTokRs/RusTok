@@ -39,10 +39,10 @@ import {
   ExternalLink,
   Loader2
 } from 'lucide-react';
+import type { ProductListItem } from '@rustok/product-admin';
 import type {
   ProductRelation,
   ProductRelationType,
-  ProductListItem,
   AddProductRelationInput
 } from '../../api/types';
 import { ProductRelationAddDialog } from './product-relation-add-dialog';

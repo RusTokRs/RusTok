@@ -12,7 +12,7 @@ import { graphqlRequest, type GqlOpts } from '@/lib/graphql';
 import {
   requireOwnerResult,
   requireOwnerWriteConfirmation
-} from './write-confirmation';
+} from '@/shared/api/owner-write-confirmation';
 import type {
   ProductRelation,
   ProductRelationType,

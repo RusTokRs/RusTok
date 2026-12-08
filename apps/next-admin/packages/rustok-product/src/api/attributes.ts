@@ -7,7 +7,7 @@
  */
 
 import { graphqlRequest } from '@/shared/api/graphql';
-import { requireSchemaWriteConfirmation } from './write-confirmation';
+import { requireOwnerWriteConfirmation } from '@/shared/api/owner-write-confirmation';
 import type {
   GqlOpts,
   ProductAttributeSummary,
@@ -190,7 +190,7 @@ export async function createProductAttribute(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return requireSchemaWriteConfirmation(data.createProductAttribute);
+  return requireOwnerWriteConfirmation(data.createProductAttribute, 'Product schema write');
 }
 
 export async function createProductAttributeOption(
@@ -227,7 +227,7 @@ export async function createProductAttributeOption(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return requireSchemaWriteConfirmation(data.createProductAttributeOption);
+  return requireOwnerWriteConfirmation(data.createProductAttributeOption, 'Product schema write');
 }
 
 export async function listProductAttributeSchemas(
@@ -286,7 +286,7 @@ export async function createProductAttributeSchema(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return requireSchemaWriteConfirmation(data.createProductAttributeSchema);
+  return requireOwnerWriteConfirmation(data.createProductAttributeSchema, 'Product schema write');
 }
 
 export async function bindSchemaAttribute(
@@ -329,7 +329,7 @@ export async function bindSchemaAttribute(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
-  return requireSchemaWriteConfirmation(data.bindProductAttributeSchemaAttribute);
+  return requireOwnerWriteConfirmation(data.bindProductAttributeSchemaAttribute, 'Product schema write');
 }
 
 export async function createProductAttributeSchemaGroup(
@@ -366,5 +366,5 @@ export async function createProductAttributeSchemaGroup(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return requireSchemaWriteConfirmation(data.createProductAttributeSchemaGroup);
+  return requireOwnerWriteConfirmation(data.createProductAttributeSchemaGroup, 'Product schema write');
 }

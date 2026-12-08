@@ -351,6 +351,9 @@ assertContains(
 // `../../packages/*/src` paths into package internals.
 for (const packageImport of [
   "@rustok/auth-admin/register",
+  "@rustok/brand-admin/register",
+  "@rustok/product-bundles-admin/register",
+  "@rustok/product-relations-admin/register",
   "@rustok/blog-admin",
   "@rustok/cache-admin",
   "@rustok/commerce-admin",
@@ -369,6 +372,21 @@ for (const packageImport of [
     packageImport,
     `apps/next-admin/src/modules/index.ts: missing package registry import ${packageImport}`,
   );
+}
+
+for (const [route, pkg, slug] of [
+  ["brands", "brand", "brand"],
+  ["bundles", "product-bundles", "product_bundles"],
+  ["product-relations", "product-relations", "product_relations"],
+]) {
+  const page = `apps/next-admin/src/app/dashboard/${route}/page.tsx`;
+  const layout = `apps/next-admin/src/app/dashboard/${route}/layout.tsx`;
+  assertContains(readRepo(page), `@rustok/${pkg}-admin`, `${page}: mount its owner package`);
+  assertContains(readRepo(layout), `slug='${slug}'`, `${layout}: use its owner enablement guard`);
+}
+for (const route of ["brands", "bundles"]) {
+  const retired = `apps/next-admin/src/app/dashboard/product/${route}/page.tsx`;
+  assertMissing(retired, `${retired}: duplicated Product-hosted Catalog page`);
 }
 
 assertNotContains(

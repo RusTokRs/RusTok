@@ -8,7 +8,7 @@
 
 import { Suspense } from 'react';
 import { PageContainer } from '@/widgets/app-shell';
-import { BundlesPage } from '@rustok/product-admin';
+import { BundlesPage } from '@rustok/product-bundles-admin';
 
 export const metadata = {
   title: 'RusTok Admin: Product Bundles'

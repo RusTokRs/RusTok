@@ -23,9 +23,9 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Search, Loader2, Package, Check } from 'lucide-react';
-import { isDefinitiveProductWriteRefusal } from '../../api/write-outcome';
+import { isDefinitiveOwnerWriteRefusal } from '@/shared/api/owner-write-confirmation';
+import type { ProductListItem } from '@rustok/product-admin';
 import type {
-  ProductListItem,
   ProductRelationType,
   AddProductRelationInput
 } from '../../api/types';
@@ -176,7 +176,7 @@ export function ProductRelationAddDialog({
       resetAddAttempt();
       onOpenChange(false);
     } catch (err: unknown) {
-      if (isDefinitiveProductWriteRefusal(err)) resetAddAttempt();
+      if (isDefinitiveOwnerWriteRefusal(err)) resetAddAttempt();
       setErrorMessage(
         err instanceof Error ? err.message : 'Failed to add relation'
       );
