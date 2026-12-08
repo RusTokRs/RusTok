@@ -301,9 +301,17 @@ impl PageService {
         enforce_scope(&security, Resource::Pages, Action::Read)?;
         let requested_locale = normalize_locale(locale)?;
         let normalized_fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
+        let slug = normalize_slug(slug)?;
+        let published_pages = Query::select()
+            .column(page::Column::Id)
+            .from(page::Entity)
+            .and_where(page::Column::TenantId.eq(tenant_id))
+            .and_where(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)))
+            .to_owned();
         let candidates = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
-            .filter(page_translation::Column::Slug.eq(normalize_slug(slug)?))
+            .filter(page_translation::Column::Slug.eq(&slug))
+            .filter(page_translation::Column::PageId.in_subquery(published_pages))
             .all(&self.db)
             .await?;
         let resolved = resolve_translation_record(
@@ -315,7 +323,13 @@ impl PageService {
             return Ok(None);
         };
 
-        let page = self.find_page(tenant_id, translation.page_id).await?;
+        let Some(page) = page::Entity::find_by_id(translation.page_id)
+            .filter(page::Column::TenantId.eq(tenant_id))
+            .one(&self.db)
+            .await?
+        else {
+            return Ok(None);
+        };
         if storage_to_status(&page.status)? != ContentStatus::Published {
             return Ok(None);
         }
@@ -326,22 +340,33 @@ impl PageService {
         } else {
             Vec::new()
         };
-        self.build_page_response(
-            &self.db,
-            &security,
-            page,
-            translations,
-            bodies,
-            Vec::new(),
-            false,
-            PageResponseParts {
-                channel_slugs,
-                locale: requested_locale,
-                fallback_locale: normalized_fallback_locale,
-            },
-        )
-        .await
-        .map(Some)
+        let mut response = self
+            .build_page_response(
+                &self.db,
+                &security,
+                page,
+                translations,
+                bodies,
+                Vec::new(),
+                false,
+                PageResponseParts {
+                    channel_slugs,
+                    locale: resolved.effective_locale.clone(),
+                    fallback_locale: None,
+                },
+            )
+            .await?;
+        if response.effective_locale.as_deref() != Some(resolved.effective_locale.as_str())
+            || response
+                .translation
+                .as_ref()
+                .and_then(|translation| translation.slug.as_deref())
+                != Some(slug.as_str())
+        {
+            return Ok(None);
+        }
+        response.requested_locale = Some(requested_locale);
+        Ok(Some(response))
     }
 
     #[instrument(skip(self, security))]

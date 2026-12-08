@@ -71,6 +71,8 @@ pub struct EditorSessionState {
     pub preview_in_progress: bool,
     pub trait_schemas: Arc<TraitSchemaRegistry>,
     pub editor_capability_evaluation: Option<Arc<EditorCapabilityEvaluation>>,
+    // Host defaults and the editor's active preview context have different owners.
+    pub(crate) host_runtime_context: Option<Value>,
     pub runtime_context: Value,
     pub runtime_context_configured: bool,
     pub runtime_scenarios: Arc<Vec<RuntimeContextScenario>>,
@@ -96,6 +98,7 @@ impl EditorSessionState {
             preview_in_progress: false,
             trait_schemas: Arc::new(TraitSchemaRegistry::with_builtins()),
             editor_capability_evaluation: None,
+            host_runtime_context: None,
             runtime_context: Value::Object(Map::new()),
             runtime_context_configured: false,
             runtime_scenarios: Arc::new(Vec::new()),
@@ -126,6 +129,7 @@ impl EditorSessionState {
     }
 
     pub fn with_runtime_context(mut self, runtime_context: Value) -> Self {
+        self.host_runtime_context = Some(runtime_context.clone());
         self.runtime_context = runtime_context;
         self.runtime_context_configured = true;
         self.active_runtime_scenario = None;
@@ -164,8 +168,7 @@ impl EditorSessionState {
         runtime_publish_gate_policy: Option<Arc<RuntimePublishGatePolicy>>,
         facade_available: bool,
     ) {
-        let runtime_context_configured = runtime_context.is_some();
-        let runtime_context = runtime_context.unwrap_or_else(|| Value::Object(Map::new()));
+        let host_context_changed = self.host_runtime_context != runtime_context;
         let trait_schemas =
             trait_schemas.unwrap_or_else(|| Arc::new(TraitSchemaRegistry::with_builtins()));
         let trait_schemas_changed = self.trait_schemas != trait_schemas;
@@ -173,8 +176,7 @@ impl EditorSessionState {
             Some(next) => (self.runtime_scenarios != next, next),
             None => (!self.runtime_scenarios.is_empty(), Arc::new(Vec::new())),
         };
-        let runtime_inputs_changed = self.runtime_context != runtime_context
-            || self.runtime_context_configured != runtime_context_configured
+        let runtime_inputs_changed = host_context_changed
             || trait_schemas_changed
             || optional_arc_changed(
                 &self.editor_capability_evaluation,
@@ -188,13 +190,27 @@ impl EditorSessionState {
 
         self.trait_schemas = trait_schemas;
         self.editor_capability_evaluation = editor_capability_evaluation;
-        self.runtime_context = runtime_context;
-        self.runtime_context_configured = runtime_context_configured;
+        self.host_runtime_context = runtime_context;
         self.runtime_scenarios = runtime_scenarios;
         self.runtime_publish_gate_policy = runtime_publish_gate_policy;
 
+        if host_context_changed {
+            self.restore_host_runtime_context();
+        } else if runtime_scenarios_changed
+            && let Some(scenario_id) = self.active_runtime_scenario.as_deref()
+        {
+            if let Some(scenario) = self
+                .runtime_scenarios
+                .iter()
+                .find(|scenario| scenario.id == scenario_id)
+            {
+                self.runtime_context = scenario.context.clone();
+            } else {
+                self.restore_host_runtime_context();
+            }
+        }
+
         if runtime_inputs_changed {
-            self.active_runtime_scenario = None;
             self.runtime_publish_gate_evaluation = None;
             self.server_preview_html = None;
             self.preview_request = None;
@@ -203,6 +219,15 @@ impl EditorSessionState {
         if facade_available && self.last_error.as_deref() == Some(self.facade_missing.as_str()) {
             self.last_error = None;
         }
+    }
+
+    fn restore_host_runtime_context(&mut self) {
+        self.runtime_context_configured = self.host_runtime_context.is_some();
+        self.runtime_context = self
+            .host_runtime_context
+            .clone()
+            .unwrap_or_else(|| Value::Object(Map::new()));
+        self.active_runtime_scenario = None;
     }
 
     pub fn apply_runtime_scenario(&mut self, scenario_id: &str) -> bool {
@@ -928,6 +953,44 @@ mod tests {
         assert_eq!(session.active_runtime_scenario.as_deref(), Some("vip_user"));
         assert_eq!(session.runtime_context["user"]["role"], "vip");
         assert!(session.last_announcement.is_some());
+    }
+
+    #[test]
+    fn host_refresh_preserves_preview_context_until_its_source_changes() {
+        let host = json!({ "audience": "default" });
+        let scenario_context = json!({ "audience": "vip" });
+        let scenario = RuntimeContextScenario::new("vip", "VIP", scenario_context.clone());
+        let scenarios = Arc::new(vec![scenario]);
+        let mut state = EditorSessionState::new(sample_controller(), "Missing", "Saved")
+            .with_runtime_context(host.clone())
+            .with_runtime_scenarios(scenarios.clone());
+        assert!(state.apply_runtime_scenario("vip"));
+        state
+            .prepare_server_preview_request()
+            .expect("scenario preview");
+
+        state.update_host_configuration(
+            None,
+            None,
+            Some(host.clone()),
+            Some(scenarios),
+            None,
+            true,
+        );
+        assert_eq!(state.active_runtime_scenario.as_deref(), Some("vip"));
+        assert_eq!(state.runtime_context, scenario_context);
+        assert!(state.preview_in_progress);
+
+        state.update_host_configuration(None, None, Some(host.clone()), None, None, true);
+        assert!(state.active_runtime_scenario.is_none());
+        assert_eq!(state.runtime_context, host);
+        assert!(!state.preview_in_progress);
+        assert!(state.preview_request.is_none());
+
+        let custom = json!({ "audience": "custom" });
+        state.set_runtime_context(custom.clone());
+        state.update_host_configuration(None, None, Some(host), None, None, true);
+        assert_eq!(state.runtime_context, custom);
     }
 
     #[test]

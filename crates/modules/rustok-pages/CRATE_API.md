@@ -51,6 +51,13 @@
   invariant.
 - `pages[].component` is the component-tree authority.
 - Page metadata, channel visibility and the Fly document are Pages-owned data.
+- Metadata patch and page duplication acknowledge the accepted snapshot inside
+  the owner transaction. They do not require another read grant to acknowledge
+  the mutation. Duplication copies current source documents only when the actor
+  can read their authoring source, and never copies working drafts.
+- Published slug lookup resolves only among published candidates. The response
+  preserves the requested locale and uses the translation that matched the slug
+  as its effective locale, including when a fallback matched.
 - Published storefront output is selected through immutable landing artifacts.
 - There is no public block entity, block service, block DTO or block mutation.
 

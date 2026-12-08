@@ -52,11 +52,6 @@ impl PageService {
             enforce_scope(&security, Resource::Pages, Action::Publish)?;
         }
 
-        let template = input
-            .template
-            .clone()
-            .unwrap_or_else(|| observed.template.clone());
-        let metadata = build_page_metadata(&template, Some(&observed.metadata));
         let channel_slugs = input
             .channel_slugs
             .as_ref()
@@ -71,7 +66,12 @@ impl PageService {
         let locked = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         enforce_expected_version(Some(input.expected_version), locked.version)?;
         enforce_owned_scope(&security, Resource::Pages, Action::Update, locked.author_id)?;
-        let locked_status = locked.status.clone();
+        let locked_status = storage_to_status(&locked.status)?;
+        if locked_status == ContentStatus::Published {
+            enforce_scope(&security, Resource::Pages, Action::Publish)?;
+        }
+        let template = input.template.unwrap_or_else(|| locked.template.clone());
+        let metadata = build_page_metadata(&template, Some(&locked.metadata));
 
         for translation in input.translations.as_deref().unwrap_or(&[]) {
             let slug = normalize_slug(
@@ -94,7 +94,7 @@ impl PageService {
                 &txn,
                 tenant_id,
                 page_id,
-                &locked_status,
+                &locked.status,
                 translations,
             )
             .await?;
@@ -102,7 +102,7 @@ impl PageService {
 
         let now = Utc::now();
         let next_version = next_page_version(page_id, locked.version)?;
-        let lifecycle = match storage_to_status(&locked_status)? {
+        let lifecycle = match locked_status {
             ContentStatus::Archived => "archived",
             ContentStatus::Draft | ContentStatus::Published => "active",
         };
@@ -134,7 +134,7 @@ impl PageService {
         )
         .await?;
 
-        if storage_to_status(&locked_status)? == ContentStatus::Published {
+        if locked_status == ContentStatus::Published {
             self.event_bus
                 .publish_in_tx(
                     &txn,
@@ -147,15 +147,16 @@ impl PageService {
                 )
                 .await?;
         }
+        let response = self
+            .get_page_response_for_authorized_mutation_in_tx(
+                &txn,
+                tenant_id,
+                &security,
+                page_id,
+                &response_locale,
+            )
+            .await?;
         txn.commit().await?;
-
-        self.get_with_locale_fallback(
-            tenant_id,
-            security,
-            page_id,
-            &response_locale,
-            Some(PLATFORM_FALLBACK_LOCALE),
-        )
-        .await
+        Ok(response)
     }
 }
