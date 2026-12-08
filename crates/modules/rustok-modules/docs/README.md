@@ -261,6 +261,41 @@ and GC coherently. A missing prepared target requires explicit reconciliation
 with a fresh identity, not automatic overwrite. No legacy cleanup or
 production switch is enabled. Migration and regression sources are unrun.
 
+### Durable storage cutover and database-side drain
+
+Migration 000237 installs a permanent singleton owner row, initially
+`legacy`/0. The trusted platform-maintenance composition
+`ModuleControlPlane::artifact_storage_cutover` exposes current status,
+`begin_drain(drain_id)` and `confirm_database_drained(drain_id)`.
+The first command commits `draining`/1 with an immutable non-nil operation
+UUID and timestamp. Admission triggers reject new publication reservations,
+new GC delete claims and new node claim identities; existing claim
+heartbeats/reports, GC completion and reservation release remain possible.
+PostgreSQL admission transactions hold a shared cutover-row lock until commit;
+the phase update conflicts with that lock and does not lock digest or node
+rows. SQLite uses its serialized writer. A missing phase row is closed.
+
+Confirmation advances exactly once to `database_drained`/2 only when all
+persisted publication reservations, deleting GC candidates and active node
+assignment claims are absent. Expired but persisted rows count; the command
+does not reclaim claims or delete reservations. The owner expiry reaper also
+checks the cutover row under the shared fence and stops deleting expired
+reservations during the drain; exact release/consumption remains allowed. The same drain UUID is
+required for replay, and schema guards reject reset, deletion, replacement,
+skipped states and premature confirmation. PostgreSQL fails closed on
+incomplete row-security visibility. No activation or freeze state exists yet.
+
+These SQL counts cannot prove that external requests have finished or that
+legacy adapters lacking a durable admission are stopped. Existing node claims
+can still replay while draining; new claims cannot be issued. The irreversible
+maintenance operation must not be started on a serving fleet without the
+complete runbook. Old readers and production composition are unchanged;
+prepared copy allocations remain non-serving. Fleet drain/fencing, external
+effect settlement, complete frozen inventory, coherent activation and
+legacy cleanup remain separate gates. Regression sources include SQLite
+owner replay/guard checks and an opt-in PostgreSQL shared-lock race fixture;
+none have been executed.
+
 ### Durable CAS retention/collection admission
 
 Migration m20261208_000227 makes a durable published-blob delete claim and

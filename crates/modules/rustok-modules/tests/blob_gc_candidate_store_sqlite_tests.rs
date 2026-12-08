@@ -824,3 +824,107 @@ async fn legacy_copy_does_not_infer_safety_from_an_expired_delete_claim() {
     assert!(generation.prepare_legacy_blob_generation(&digest).await.is_err());
     assert_eq!(legacy.get_verified(&digest).await.unwrap(), payload);
 }
+
+
+#[tokio::test]
+async fn storage_cutover_drain_is_monotonic_and_blocks_new_durable_admissions() {
+    use rustok_modules::ArtifactStorageCutoverPhase;
+
+    let db = setup_test_db().await;
+    let owner = ModuleControlPlane::new(db.clone());
+    let cutover = owner.artifact_storage_cutover();
+    let store = owner.installation();
+    let old = fixed_time() - Duration::days(2);
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let reservation_digest = format!("sha256:{}", "b".repeat(64));
+    let next_digest = format!("sha256:{}", "c".repeat(64));
+    let next_reservation_digest = format!("sha256:{}", "d".repeat(64));
+    let old_reservation = StagedArtifactBlob {
+        stage_id: Uuid::new_v4(),
+        digest: reservation_digest,
+        media_type: "application/octet-stream".into(),
+        size_bytes: 1,
+        staging_object_key: None,
+    };
+    store.reserve_blob_publication(&old_reservation, old).await.unwrap();
+    store.mark_unreferenced_blob(&digest, old, old).await.unwrap();
+    let claim = match store.claim_unreferenced_blob_gc(&digest, old).await.unwrap() {
+        ArtifactBlobGcClaimOutcome::Claimed(candidate) => candidate,
+        other => panic!("expected claim, got {other:?}"),
+    };
+    let initial = cutover.status().await.unwrap();
+    assert_eq!(initial.phase, ArtifactStorageCutoverPhase::Legacy);
+    assert_eq!(initial.revision, 0);
+    assert_eq!(initial.publication_reservations, 1, "expired persisted rows still count");
+    assert_eq!(initial.deleting_gc_candidates, 1);
+    let drain_id = Uuid::new_v4();
+    assert!(cutover.begin_drain(Uuid::nil()).await.is_err());
+    assert!(cutover.confirm_database_drained(drain_id).await.is_err());
+    let draining = cutover.begin_drain(drain_id).await.unwrap();
+    assert_eq!(draining.phase, ArtifactStorageCutoverPhase::Draining);
+    assert_eq!(draining.revision, 1);
+    assert_eq!(draining.drain_id, Some(drain_id));
+    assert!(draining.has_outstanding_admissions());
+    let reopened = ModuleControlPlane::new(db.clone()).artifact_storage_cutover();
+    assert_eq!(reopened.begin_drain(drain_id).await.unwrap(), draining);
+    assert!(reopened.begin_drain(Uuid::new_v4()).await.is_err());
+    assert!(reopened.confirm_database_drained(drain_id).await.is_err());
+
+    let new_reservation = StagedArtifactBlob {
+        stage_id: Uuid::new_v4(),
+        digest: next_reservation_digest,
+        ..old_reservation.clone()
+    };
+    assert!(store.reserve_blob_publication(&new_reservation, Utc::now()).await.is_err());
+    store.mark_unreferenced_blob(&next_digest, old, old).await.unwrap();
+    assert!(store.claim_unreferenced_blob_gc(&next_digest, Utc::now()).await.is_err());
+    assert!(matches!(store.claim_unreferenced_blob_gc(&digest, Utc::now()).await.unwrap(),
+        ArtifactBlobGcClaimOutcome::ClaimInProgress(_)), "legacy timeout is not settlement");
+
+    // Raw DML cannot invent a new binding or skip the SQL drain check.
+    let claim_id = Uuid::new_v4();
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO module_artifact_node_claim_payloads
+         (claim_id,reconciliation_id,node_id,installation_id,release_digest,payload_digest,generation_id)
+         VALUES (?1,?2,?3,?4,?5,?5,NULL)",
+        vec![claim_id.to_string().into(), Uuid::new_v4().to_string().into(),
+             Uuid::new_v4().to_string().into(), Uuid::new_v4().to_string().into(),
+             digest.clone().into()],
+    )).await.is_err());
+    assert!(db.execute_unprepared(
+        "UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,
+         database_drained_at=drain_started_at WHERE state_id='current'",
+    ).await.is_err());
+    assert!(store.complete_blob_gc(&digest, claim.revision).await.unwrap());
+    assert!(reopened.confirm_database_drained(drain_id).await.is_err(), "reservation is still outstanding");
+    // A routine GC observation is not explicit settlement of an expired
+    // reservation during the drain.
+    store.mark_unreferenced_blob(&old_reservation.digest, Utc::now(), Utc::now()+Duration::hours(24)).await.unwrap();
+    assert_eq!(reopened.status().await.unwrap().publication_reservations, 1);
+    assert!(reopened.confirm_database_drained(drain_id).await.is_err());
+    assert!(store.release_blob_publication_reservation(&old_reservation).await.unwrap());
+    let confirmed = reopened.confirm_database_drained(drain_id).await.unwrap();
+    assert_eq!(confirmed.phase, ArtifactStorageCutoverPhase::DatabaseDrained);
+    assert_eq!(confirmed.revision, 2);
+    assert_eq!(confirmed.drain_started_at, draining.drain_started_at);
+    assert!(confirmed.database_drained_at.is_some());
+    assert!(!confirmed.has_outstanding_admissions());
+    assert_eq!(reopened.confirm_database_drained(drain_id).await.unwrap(), confirmed);
+    assert_eq!(reopened.begin_drain(drain_id).await.unwrap(), confirmed);
+    assert!(reopened.confirm_database_drained(Uuid::new_v4()).await.is_err());
+    assert!(store.reserve_blob_publication(&new_reservation, Utc::now()).await.is_err());
+    assert!(store.claim_unreferenced_blob_gc(&next_digest, Utc::now()).await.is_err());
+    for sql in [
+        "DELETE FROM module_artifact_storage_cutover",
+        "INSERT OR REPLACE INTO module_artifact_storage_cutover(state_id,phase,revision)
+         VALUES ('current','legacy',0)",
+        "UPDATE module_artifact_storage_cutover SET phase='legacy',revision=0,
+         drain_id=NULL,drain_started_at=NULL,database_drained_at=NULL",
+        "UPDATE module_artifact_storage_cutover SET phase='generation_active',revision=3",
+        "UPDATE module_artifact_storage_cutover SET revision=revision+1",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
+    }
+    assert_eq!(reopened.status().await.unwrap(), confirmed);
+}

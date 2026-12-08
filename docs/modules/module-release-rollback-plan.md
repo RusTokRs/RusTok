@@ -1912,6 +1912,14 @@ backend preflight.
   and concurrent losers are never reused. Full inventory freeze, drain proof,
   activation barrier and legacy cleanup are still open; preparation does not
   publish a generation or certify production migration.
+  Migration 000237 establishes permanent monotonic CAS cutover authority
+  with owner-only drain start and SQL-drained confirmation. New durable
+  publication reservations, GC delete claims and node claim identities
+  cannot cross the drain transition. The database-drained phase requires
+  empty persisted sets and does not treat expiry as completion. It is not
+  the frozen/activated phase; external worker and unreserved effect
+  quiescence, full inventory and coordinated production activation remain
+  open. Migration and concurrency regression sources are unrun.
 - [x] Replace first-install per-role activation with one base-bundle install
   operation that consumes an admitted bundle, pre-stages candidate-only roles,
   verifies the pre-install recovery boundary, then applies schema/seed/admin and

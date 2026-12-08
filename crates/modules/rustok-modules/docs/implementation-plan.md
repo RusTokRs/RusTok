@@ -128,10 +128,16 @@ GC in the explicit owner composition (000233–000235). Migration 000236 and
 byte preparation: a committed one-shot allocation, create-only copy,
 source/target digest and size verification, and immutable selected receipt.
 A retry never writes an allocated key; replay checks both actual objects.
-No copy allocation is published or collectible by this path. These source
-changes do not certify a complete inventory or writer quiescence. The
-remaining cutover must drain/fence legacy publishers, collectors and node
-agents, reconcile outstanding claims without timeout takeover, freeze and
+No copy allocation is published or collectible by this path. Migration
+000237 introduces the permanent `legacy` -> `draining` ->
+`database_drained` phase row and owner maintenance API. Admission triggers
+close new reservation/GC/node claim births at the drain transition, and
+database confirmation requires the actual durable admission sets to be empty.
+Existing claims can settle; no expiry-driven completion is introduced.
+Operation identity and phase cannot reset or skip. The migration remains
+legacy until explicitly invoked; this is not a complete fleet-drain proof.
+The remaining cutover must fence old processes and unreserved legacy storage
+effects, reconcile outstanding claims without timeout takeover, freeze and
 re-verify complete retained/referenced bytes and copy evidence, switch
 production readers/writers/claims/GC under durable monotonic authority, and
 only then permit separately authorized legacy cleanup. Reserved orphan

@@ -221,9 +221,15 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   legacy bytes into a fresh reserved key; it cannot publish or collect that
   key. Replay rehashes both source and selected target. A failed create
   remains reserved; never retry the key or treat AlreadyExists as ownership.
-  This is preparation only: fleet drain, frozen complete inventory, final
-  re-verification, coordinated activation, legacy cleanup and reserved-orphan
-  reconciliation remain pending. Migration and regression sources are unrun.
+  Migration 000237 introduces a permanent storage cutover phase row and an
+  explicit owner maintenance command to start an irreversible database drain.
+  New publication reservations, GC claims and node claim identities are
+  rejected once draining starts; existing durable admissions can settle.
+  Only empty persisted admission sets allow database-drained confirmation.
+  This is not external quiescence. Fleet drain, frozen complete inventory,
+  final re-verification, coordinated activation, legacy cleanup and reserved
+  orphan reconciliation remain pending. The migration starts in legacy and
+  does not invoke the drain. Migration and regression sources are unrun.
 
 Migration preflight now shares `rustok-core::MigrationSafetyAssessment` with
 schema tooling. Automatic admission checks that fact, settings protection and

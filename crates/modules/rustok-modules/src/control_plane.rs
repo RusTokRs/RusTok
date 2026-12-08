@@ -501,6 +501,12 @@ impl ModuleControlPlane {
         SeaOrmArtifactSandboxPolicyResolver::new(self.db.clone())
     }
 
+    /// Trusted platform maintenance only. Starting this irreversible drain
+    /// blocks new durable CAS admissions; it does not stop external effects.
+    pub fn artifact_storage_cutover(&self) -> crate::ArtifactStorageCutoverService {
+        crate::ArtifactStorageCutoverService::new(self.db.clone(), self.infrastructure.clone())
+    }
+
     /// Returns the platform-storage-backed admitted artifact CAS using this
     /// facade's identity source for private staging objects.
     pub fn artifact_blob_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {

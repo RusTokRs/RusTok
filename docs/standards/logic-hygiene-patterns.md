@@ -4453,3 +4453,25 @@ actual objects and must not recreate its key. Keep prepared allocations
 non-serving until the coordinated cutover. Detect:
 `rg -n 'prepare_legacy_blob_generation|module_artifact_blob_cutover_copies' crates/modules/rustok-modules`.
 Preparation regressions are authored, not executed.
+
+## P-CAS-DRAIN-ADMISSION-RACE — Empty SQL counts are not a fleet drain
+
+The Modules CAS cutover must not count reservations, delete claims or node
+assignments and then independently set a freeze flag. A publisher or agent
+can acquire a new permit between those operations, and a lease reaper can
+remove an expired reservation while a PUT is still in flight.
+
+Close new durable admissions under the same permanent phase authority that
+advances the drain. PostgreSQL admission takes a shared row lock until
+commit, while the phase transition takes the write lock without acquiring
+digest or assignment row locks; SQLite serializes writers. Stop automatic
+expiry reaping during drain. Allow existing explicit settlement and require
+the persisted sets to be empty before recording database-drained status.
+That status does not establish process/provider quiescence or a frozen
+inventory; unreserved effects require separate fencing and drain evidence.
+
+Detect: `rg -n 'module_artifact_storage_cutover|delete_expired_blob_publication_reservations|active_claim_id' crates/modules/rustok-modules/src`.
+Category: maintenance cutover. Dimensions: concurrency, evidence, destructive effects.
+Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
+[migration 000237](../../crates/modules/rustok-modules/src/migrations/m20261208_000237_artifact_storage_cutover_drain.rs).
+SQLite and PostgreSQL regression sources are authored, not executed.

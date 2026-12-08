@@ -127,6 +127,41 @@ locator and verifies the digest without fallback, then echoes it in the
 report and health evidence. Existing claims remain legacy. Drain old agents
 and claims before enabling generation publication for the live fleet.
 
+## Durable storage cutover authority
+
+The platform CAS cutover has one permanent owner row, initially `legacy`
+at revision zero. An explicit trusted maintenance command starts a unique
+drain operation (`draining`, revision one), retaining the operation UUID
+and start time. The admission fence rejects new publication reservations,
+new GC delete claims and new node assignment claim identities once draining
+starts. Existing reservations, delete claims and node claims can settle;
+automatic expiry reaping of publication reservations is suspended under the
+same cutover-row fence. Expiry alone is not settlement. On PostgreSQL admissions hold a shared
+lock on the cutover row until commit; the phase transition takes the row
+write lock and does not lock individual digest or assignment rows. SQLite
+serializes writers. New admissions fail on missing/closed authority.
+
+A second transition records `database_drained` (revision two) only when
+the persisted publication-reservation table, deleting GC candidate set and
+active node assignment claim set are all empty. The same drain UUID and
+start time remain immutable. The check is not based on lease expiry or a
+caller-provided counter. Both backends enforce exact monotonic transitions
+and forbid deleting, replacing or resetting the row. Retry of the same
+drain operation observes the current state; another operation UUID is
+rejected. No public tenant/browser command is introduced.
+
+Database-drained is deliberately distinct from `frozen`: it proves that
+these durable admissions have settled and cannot be newly issued, not that
+all processes, external PUT/DELETE requests, unreserved legacy adapter
+calls, node caches or provider credentials are quiescent. Actual worker
+drain/fencing and a complete frozen inventory need separate authoritative
+evidence. The later freeze, verified inventory, coordinated activation and
+legacy retirement transitions must not be callable until their own gates
+exist. Legacy readers are unchanged and prepared copies remain non-serving.
+The maintenance boundary is intentionally irreversible; do not begin it
+against a serving fleet without the complete cutover runbook and release
+verification.
+
 ## Context and projections
 
 Private allocations use tenant/owner/namespace context and PostgreSQL tenant

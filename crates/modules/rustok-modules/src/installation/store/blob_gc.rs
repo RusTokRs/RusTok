@@ -672,6 +672,26 @@ pub(super) async fn delete_expired_blob_publication_reservations<C: ConnectionTr
     digest: &str,
     now: DateTime<Utc>,
 ) -> Result<(), ModuleInstallationError> {
+    // Do not let a background mark or failed admission erase persisted
+    // drain blockers merely because their time lease has elapsed. Serialize
+    // reaping with drain start, just like new reservation admission. Exact
+    // owner release/consumption remains a separate settlement operation.
+    let lock = match backend {
+        SupportedBackend::Postgres => " FOR SHARE NOWAIT",
+        SupportedBackend::Sqlite => "",
+    };
+    let row = connection.query_one_raw(Statement::from_string(
+        backend.db_backend(),
+        format!("SELECT phase FROM module_artifact_storage_cutover
+                 WHERE state_id='current'{lock}"),
+    )).await.map_err(gc_store_error)?
+        .ok_or_else(|| gc_store_error("CAS cutover authority is missing"))?;
+    let phase: String = row.try_get("", "phase").map_err(gc_store_error)?;
+    match phase.as_str() {
+        "legacy" => {}
+        "draining" | "database_drained" => return Ok(()),
+        _ => return Err(gc_store_error("unknown CAS cutover phase")),
+    }
     connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),

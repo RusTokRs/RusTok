@@ -55,6 +55,16 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `ArtifactDataPurgeAuthorizer` with a transaction-held `LockedAuthority`;
   it admits the operator before receipt lookup or installation locks, validates
   the exact owner for new effects, and rechecks authority before every commit.
+- `ModuleControlPlane::artifact_storage_cutover` returns the trusted
+  maintenance-only `ArtifactStorageCutoverService`. Its `status` reports
+  the permanent phase/revision/drain UUID/timestamps and persisted reservation,
+  deleting-GC and active-node-claim counts. `begin_drain(drain_id)` closes
+  new durable admissions irreversibly; `confirm_database_drained(drain_id)`
+  requires empty persisted admission sets. The same UUID replays current
+  status; a different UUID cannot replace it. Database-drained is not an
+  external quiescence, frozen inventory, or activation certificate.
+  Do not invoke against the serving fleet before the complete maintenance
+  procedure. No browser/tenant command is exposed.
 - `ModuleControlPlane::artifact_blob_generation_store` returns the explicit
   generation-bound CAS composition. Its `reconcile_generation_blobs` operation
   requires a retention policy, scans owner ledger identities, commits the
