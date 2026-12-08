@@ -68,6 +68,23 @@ impl ForumSettingsProviders {
             .allow_anonymous_reading)
     }
 
+    /// Quote reads require the anonymous policy and visibility inputs to be
+    /// sampled inside the same database transaction. A default-only or
+    /// incomplete settings composition is not proof of public admission.
+    pub(crate) async fn anonymous_reading_allowed_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> ForumResult<bool> {
+        if self.static_reader.is_none() || self.transactional_reader.is_none() {
+            return Err(ForumError::capability_unavailable(
+                "static_module_settings_transactional",
+                "FORUM_PUBLIC_SETTINGS_UNAVAILABLE",
+            ));
+        }
+        Ok(self.module_settings_in_tx(txn, tenant_id).await?.allow_anonymous_reading)
+    }
+
     fn static_settings_reader(&self) -> ForumResult<Option<&SharedStaticModuleSettingsReader>> {
         match (
             self.static_reader.as_ref(),

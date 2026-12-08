@@ -151,7 +151,7 @@ impl ForumQuoteContentReadService {
         channel_slug: Option<&str>,
         owner_read: bool,
     ) -> ForumResult<Option<ForumQuoteContentResponse>> {
-        if tenant_id.is_nil() {
+        if tenant_id.is_nil() || security.user_id.is_some_and(|id| id.is_nil()) {
             return Ok(None);
         }
         let Ok(reference) = ForumQuoteReference::new(target, revision_id) else {
@@ -166,26 +166,41 @@ impl ForumQuoteContentReadService {
         )
         .with_taxonomy_port(self.taxonomy_port.clone())
         .with_settings_providers(self.settings.clone());
-        if !viewer.is_authenticated() {
-            match visibility.anonymous_reading_allowed(tenant_id).await {
-                Ok(true) => {}
-                Ok(false) => return Ok(None),
-                Err(error) => {
-                    tracing::warn!(error = %error, "forum quote anonymous admission unavailable");
-                    return Ok(None);
-                }
-            }
+        // Reject foreign or malformed authenticated context before any owner
+        // data or settings reads, including when a target happens to exist.
+        if visibility.validate_viewer_context(tenant_id, &viewer).is_err() {
+            return Ok(None);
         }
 
         // All persisted admission inputs and the immutable mapping are read in
         // one snapshot. Remote audience facts are not a distributed snapshot.
+        // The Modules transactional settings port uses FOR SHARE on Postgres,
+        // which cannot run in a READ ONLY transaction. Only anonymous reads
+        // need that locking policy read; no Forum writes are performed.
         let txn = match self.db.get_database_backend() {
             DatabaseBackend::Postgres => self.db.begin_with_config(
-                Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly),
+                Some(IsolationLevel::RepeatableRead),
+                Some(if viewer.is_authenticated() { AccessMode::ReadOnly } else { AccessMode::ReadWrite }),
             ).await?,
             DatabaseBackend::Sqlite => self.db.begin().await?,
             _ => return Ok(None),
         };
+        if !viewer.is_authenticated() {
+            match self.settings.anonymous_reading_allowed_in_tx(&txn, tenant_id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    txn.rollback().await?;
+                    return Ok(None);
+                }
+                Err(error) => {
+                    tracing::warn!(error = %error, "forum quote anonymous admission unavailable");
+                    if let Err(rollback_error) = txn.rollback().await {
+                        tracing::warn!(error = %rollback_error, "forum quote admission rollback failed");
+                    }
+                    return Ok(None);
+                }
+            }
+        }
         let result = resolve_in_tx(
             &txn, &visibility, tenant_id, &reference, &locale, security,
             &viewer, channel_slug, owner_read,
@@ -473,6 +488,71 @@ mod tests {
         .await
         .expect("quote history fixture schema");
         db
+    }
+
+    #[tokio::test]
+    async fn quote_reads_reject_foreign_context_before_touching_owner_storage() {
+        use rustok_api::{Permission, PortActor};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        // Intentionally no Forum tables: a rejected principal must not reach SQL.
+        let service = ForumQuoteContentReadService::new(db, None);
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let target = ForumContentTarget::topic(Uuid::new_v4());
+        let security = SecurityContext::from_permission_snapshot(
+            Some(user), &[Permission::FORUM_TOPICS_READ],
+        );
+        for context_tenant in [Uuid::new_v4().to_string(), "invalid".to_string()] {
+            let context = PortContext::new(
+                context_tenant, PortActor::user(user.to_string()), "en", "quote-tenant",
+            );
+            assert!(service.resolve_authenticated_owner_visible(
+                tenant, security.clone(), context.clone(), target, 1, "en",
+            ).await.unwrap().is_none());
+            assert!(service.resolve_authenticated_storefront_visible(
+                tenant, security.clone(), context, target, 1, "en",
+            ).await.unwrap().is_none());
+        }
+    }
+
+    struct QuoteAnonymousPolicy;
+    #[async_trait::async_trait]
+    impl rustok_api::StaticModuleSettingsReader for QuoteAnonymousPolicy {
+        async fn settings(&self, _: Uuid, _: &str)
+            -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
+        {
+            panic!("quote admission must not use a pretransaction policy snapshot");
+        }
+    }
+    #[async_trait::async_trait]
+    impl rustok_api::StaticModuleSettingsTransactionReader for QuoteAnonymousPolicy {
+        async fn settings_in_tx(&self, _: &DatabaseTransaction, _: Uuid, _: &str)
+            -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
+        {
+            Ok(Some(rustok_api::StaticModuleSettingsSnapshot {
+                enabled: Some(true),
+                settings: serde_json::json!({"allow_anonymous_reading": false}),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn quote_anonymous_policy_denial_and_missing_transaction_reader_fail_closed() {
+        use rustok_api::{SharedStaticModuleSettingsReader, SharedStaticModuleSettingsTransactionReader};
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let target = ForumContentTarget::topic(Uuid::new_v4());
+        for with_transaction_reader in [false, true] {
+            let providers = ForumSettingsProviders::from_optional_readers(
+                Some(SharedStaticModuleSettingsReader(Arc::new(QuoteAnonymousPolicy))),
+                with_transaction_reader.then(|| SharedStaticModuleSettingsTransactionReader(Arc::new(QuoteAnonymousPolicy))),
+            );
+            let service = ForumQuoteContentReadService::new(db.clone(), None)
+                .with_settings_providers(providers);
+            // No Forum tables: denial must occur before any target lookup.
+            assert!(service.resolve_public_storefront_visible(tenant, target, 1, "en", None)
+                .await.unwrap().is_none());
+        }
     }
 
     #[tokio::test]

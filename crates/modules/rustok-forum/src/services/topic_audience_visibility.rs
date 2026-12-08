@@ -301,7 +301,7 @@ impl ForumTopicAudienceVisibilityService {
         Ok(true)
     }
 
-    fn validate_viewer_context(
+    pub(super) fn validate_viewer_context(
         &self,
         tenant_id: Uuid,
         viewer: &ForumTopicAudienceViewer,

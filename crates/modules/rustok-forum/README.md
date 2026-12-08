@@ -864,6 +864,12 @@ into README files, issues, or additional planning documents.
 
 ## Quote content resolution
 
+Authenticated quote reads reject a mismatched tenant context and nil user
+identity before target storage access. Anonymous quote reads require the
+transactional settings capability and evaluate the tenant anonymous-reading
+policy inside the same database snapshot as content and audience admission.
+The PostgreSQL anonymous path permits the Modules owner's shared settings row
+lock; authenticated reads retain read-only snapshot transactions.
 All three transports preserve authenticated principal kind; Native quote reads
 also check tenant-module enablement before dispatch, like REST and GraphQL.
 The existing Leptos reply-quote button verifies the exact rendered content and

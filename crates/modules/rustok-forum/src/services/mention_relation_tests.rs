@@ -195,6 +195,7 @@ async fn setup_db() -> DatabaseConnection {
     audience_table!(forum_category_audience_channel);
     audience_table!(forum_category_audience_group);
     audience_table!(forum_category_audience_user);
+    audience_table!(forum_topic_channel_access);
     audience_table!(forum_topic_audience_policy);
     audience_table!(forum_topic_audience_role);
     audience_table!(forum_topic_audience_channel);
@@ -809,6 +810,45 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
         }
         txn.commit().await.unwrap();
         assert_eq!(relation_revision_count(&db, tenant).await, before + if admit { 1 } else { 0 });
+    }
+    // The historical resolver must enforce the same inherited and topic
+    // policy for both target kinds, not only the quote-link command.
+    let reader = super::quote_content_read::ForumQuoteContentReadService::new(
+        db.clone(), Some(Arc::new(QuoteTrustFacts { allowed })),
+    ).with_taxonomy_port(Arc::new(taxonomy.clone()));
+    let context = |actor: Uuid| PortContext::new(
+        tenant.to_string(), PortActor::user(actor.to_string()), "en", "quote-read-audience",
+    ).with_deadline(std::time::Duration::from_secs(5));
+    let security = |actor: Uuid| SecurityContext::from_permission_snapshot(
+        Some(actor), &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
+    );
+    for quote in &quotes {
+        for (actor, admit) in [(allowed, true), (denied, false), (low_trust, false)] {
+            let result = reader.resolve_authenticated_owner_visible(
+                tenant, security(actor), context(actor), quote.target(), quote.revision_id(), "en",
+            ).await.unwrap();
+            assert_eq!(result.is_some(), admit);
+        }
+        assert!(reader.resolve_authenticated_owner_visible(
+            tenant, security(allowed), context(allowed), quote.target(), quote.revision_id(), "ru",
+        ).await.unwrap().is_none());
+    }
+    crate::entities::forum_topic_channel_access::ActiveModel {
+        tenant_id: Set(tenant),
+        topic_id: Set(topic),
+        channel_slug: Set("members".to_string()),
+    }.insert(&db).await.unwrap();
+    for quote in &quotes {
+        for (channel, admit) in [(None, false), (Some("other"), false), (Some("members"), true)] {
+            let mut ctx = context(allowed);
+            if let Some(channel) = channel {
+                ctx = ctx.with_channel(channel.to_string());
+            }
+            let result = reader.resolve_authenticated_storefront_visible(
+                tenant, security(allowed), ctx, quote.target(), quote.revision_id(), "en",
+            ).await.unwrap();
+            assert_eq!(result.is_some(), admit);
+        }
     }
     assert!(taxonomy.calls.lock().unwrap().contains(&"parents"));
 }
