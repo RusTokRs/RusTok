@@ -243,3 +243,8 @@ pages-nativeLayout-reviewDelete = Delete layout…
 pages-nativeLayout-confirmDelete = Permanently delete layout
 pages-nativeLayout-cancelDelete = Keep layout and return to draft
 pages-nativeLayout-deleteHelp = This deletes the saved layout in the locale shown above and discards this editor draft. Published pages are not rewritten.
+
+pages-layoutDelete-cancel = Cancel
+pages-layoutDelete-help = Only this saved layout will be deleted. Your editor draft will stay open, but cannot be saved back to a deleted layout. Published pages will not change.
+pages-layoutDelete-deleted = Layout deleted.
+pages-layoutDelete-changed = This layout changed or no longer exists. Review the refreshed catalog before trying again.

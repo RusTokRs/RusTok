@@ -9,7 +9,10 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_ui_core::{UiCspNonce, UiRouteContext};
-use rustok_ui_leptos::{Button, ButtonVariant, Size};
+use rustok_ui_leptos::{
+    Button, ButtonVariant, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
+    DialogTitle, DialogTrigger, Size,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplatesTab {
@@ -747,7 +750,7 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                 {move || {
                                     let scope = resource_scope();
                                     templates_resource.get().filter(|(loaded_scope, _)| *loaded_scope == scope)
-                                        .map(|(_, result)| match result {
+                                        .map(|(loaded_scope, result)| match result {
                                         Ok(templates) if templates.is_empty() => view! {
                                             <div class="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                                                 "No custom layout templates found for this locale. The default canvas layout is available."
@@ -764,14 +767,13 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                         header: template.header_symbol_ids.clone(),
                                                         footer: template.footer_symbol_ids.clone(),
                                                     };
-                                                    let edit_scope = editor_scope.get_untracked();
+                                                    let edit_scope = loaded_scope.0.clone();
                                                     let edit_rev = template.revision.clone();
                                                     let delete_key = template.key.clone();
                                                     let delete_rev = template.revision.clone();
                                                     let delete_locale = template.locale.clone();
                                                     let delete_scope = edit_scope.clone();
-                                                    let tok = token;
-                                                    let ten = tenant;
+                                                    let delete_generation = loaded_scope.1;
 
                                                     view! {
                                                         <div class="flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-5 shadow-sm sm:flex-row sm:items-center">
@@ -841,45 +843,45 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
                                                                 })}
                                                                 {if !is_default {
                                                                     view! {
-                                                                        <Button
-                                                                            variant=ButtonVariant::Destructive size=Size::Xs
-                                                                            on_click=Box::new(move || {
+                                                                        <LayoutDeleteControl
+                                                                            layout_key=delete_key.clone()
+                                                                            locale=delete_locale.clone()
+                                                                            ui_locale=template_ui_locale.get_value()
+                                                                            busy=Signal::derive(move || template_busy.get())
+                                                                            on_confirm=Callback::new(move |()| {
                                                                                 let scope = delete_scope.clone();
                                                                                 if template_busy.get_untracked()
                                                                                     || template_scope_now().as_ref() != Some(&scope)
-                                                                                    || scope.2 != delete_locale
+                                                                                    || !layout_delete_locale_matches(&scope.2, &delete_locale)
+                                                                                    || refresh_generation.try_get_untracked() != Some(delete_generation)
                                                                                 {
                                                                                     return;
                                                                                 }
                                                                                 let epoch = editor_epoch.get_untracked();
-                                                                                let k = delete_key.clone();
+                                                                                let key = delete_key.clone();
+                                                                                let locale = delete_locale.clone();
                                                                                 let revision = delete_rev.clone();
-                                                                                let t = tok.get_untracked();
-                                                                                let tn = ten.get_untracked();
-                                                                                let l = delete_locale.clone();
+                                                                                let token = token.get_untracked();
+                                                                                let tenant = scope.1.clone();
                                                                                 template_busy.set(true);
+                                                                                feedback.set(None);
                                                                                 spawn_local(async move {
-                                                                                    let result = transport::delete_page_template(t, tn, k.clone(), l, revision).await;
+                                                                                    let result = transport::delete_page_template(token, tenant, key.clone(), locale.clone(), revision).await;
                                                                                     if template_scope_now().as_ref() != Some(&scope)
                                                                                         || editor_epoch.try_get_untracked() != Some(epoch)
                                                                                     {
                                                                                         return;
                                                                                     }
                                                                                     template_busy.set(false);
-                                                                                    match result {
-                                                                                        Ok(()) => {
-                                                                                            feedback.set(Some((false, format!("Template `{k}` deleted"))));
-                                                                                            refresh_generation.update(|g| *g = g.wrapping_add(1));
-                                                                                        }
-                                                                                        Err(err) => {
-                                                                                            feedback.set(Some((true, format!("Failed to delete template: {err}"))));
-                                                                                        }
+                                                                                    let (message_key, fallback) = layout_delete_message(result);
+                                                                                    let message = t(template_ui_locale.get_value().as_deref(), message_key, fallback);
+                                                                                    feedback.set(Some((result.is_err(), format!("{key} · {locale}: {message}"))));
+                                                                                    if result != Err(transport::LayoutDeleteFailure::InUse) {
+                                                                                        refresh_generation.update(|g| *g = g.wrapping_add(1));
                                                                                     }
                                                                                 });
                                                                             })
-                                                                        >
-                                                                            "Delete"
-                                                                        </Button>
+                                                                        />
                                                                     }.into_any()
                                                                 } else {
                                                                     ().into_any()
@@ -1467,6 +1469,95 @@ pub fn TemplatesAdmin(default_locale: String) -> impl IntoView {
     }
 }
 
+fn layout_delete_locale_matches(requested: &str, observed: &str) -> bool {
+    // The catalog returns the canonical tag; the selected input may use
+    // different case or separators. Never accept a language fallback.
+    rustok_ui_i18n::normalize_locale_tag(requested).as_deref() == Some(observed)
+}
+
+fn layout_delete_message(
+    result: Result<(), transport::LayoutDeleteFailure>,
+) -> (&'static str, &'static str) {
+    use transport::LayoutDeleteFailure;
+    match result {
+        Ok(()) => ("pages.layoutDelete.deleted", "Layout deleted."),
+        Err(LayoutDeleteFailure::InUse) => (
+            "pages.nativeLayout.inUse",
+            "A page still uses this layout key. Drafts and other locales can also prevent deletion.",
+        ),
+        Err(LayoutDeleteFailure::RevisionConflict) => (
+            "pages.layoutDelete.changed",
+            "This layout changed or no longer exists. Review the refreshed catalog before trying again.",
+        ),
+        Err(LayoutDeleteFailure::Unconfirmed) => (
+            "pages.nativeLayout.deleteUnconfirmed",
+            "Deletion was not confirmed. Check the current catalog before trying again.",
+        ),
+    }
+}
+
+#[component]
+fn LayoutDeleteControl(
+    layout_key: String,
+    locale: String,
+    ui_locale: Option<String>,
+    busy: Signal<bool>,
+    on_confirm: Callback<()>,
+) -> impl IntoView {
+    let label = |key, fallback| StoredValue::new(t(ui_locale.as_deref(), key, fallback));
+    let review = label("pages.nativeLayout.reviewDelete", "Delete layout…");
+    let confirm = label(
+        "pages.nativeLayout.confirmDelete",
+        "Permanently delete layout",
+    );
+    let cancel = label("pages.layoutDelete.cancel", "Cancel");
+    let help = label(
+        "pages.layoutDelete.help",
+        "Only this saved layout will be deleted. Your editor draft will stay open, but cannot be saved back to a deleted layout. Published pages will not change.",
+    );
+    let id = format!("pages-layout-delete-{locale}-{layout_key}");
+    let description_id = StoredValue::new(format!("{id}-description"));
+    let target = StoredValue::new(format!("{layout_key} · {locale}"));
+    let open = RwSignal::new(false);
+    view! {
+        <Dialog
+            id=id
+            open=Signal::derive(move || open.get())
+            on_open_change=Callback::new(move |next: bool| {
+                if !next || !busy.get_untracked() {
+                    open.set(next);
+                }
+            })
+        >
+            <DialogTrigger class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-destructive hover:bg-muted">
+                {review.get_value()}
+            </DialogTrigger>
+            <DialogContent aria_describedby=description_id.get_value()>
+                <DialogHeader>
+                    <DialogTitle>{confirm.get_value()}</DialogTitle>
+                    <DialogDescription>
+                        <code>{target.get_value()}</code>
+                        <span class="block">{help.get_value()}</span>
+                    </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                    <Button variant=ButtonVariant::Outline on_click=Box::new(move || open.set(false))>
+                        {cancel.get_value()}
+                    </Button>
+                    <Button variant=ButtonVariant::Destructive disabled=busy on_click=Box::new(move || {
+                        if open.get_untracked() && !busy.get_untracked() {
+                            open.set(false);
+                            on_confirm.run(());
+                        }
+                    })>
+                        {confirm.get_value()}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    }
+}
+
 #[component]
 fn SymbolUsagePageLink(page: SiteSymbolUsagePage, locale: String) -> impl IntoView {
     #[cfg(feature = "ssr")]
@@ -1617,6 +1708,36 @@ pub(crate) fn SiteSymbolUsageLookup(default_locale: String) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_delete_requires_the_same_document_locale_without_fallback() {
+        assert!(layout_delete_locale_matches("fr-ca", "fr-CA"));
+        assert!(layout_delete_locale_matches("pt_BR", "pt-BR"));
+        assert!(!layout_delete_locale_matches("fr-CA", "fr"));
+        assert!(!layout_delete_locale_matches("pt-PT", "pt-BR"));
+        assert!(!layout_delete_locale_matches("not a locale", "fr"));
+    }
+
+    #[cfg(feature = "ssr")]
+    #[test]
+    fn layout_delete_starts_as_a_dialog_trigger_not_a_destructive_submit() {
+        let html = Owner::new().with(|| {
+            view! {
+                <LayoutDeleteControl
+                    layout_key="Article:Main".to_owned()
+                    locale="fr-CA".to_owned()
+                    ui_locale=Some("en".to_owned())
+                    busy=Signal::derive(|| false)
+                    on_confirm=Callback::new(|()| panic!("cannot confirm on render"))
+                />
+            }
+            .to_html()
+        });
+        assert!(html.contains("aria-haspopup=\"dialog\""));
+        assert!(html.contains("aria-expanded=\"false\""));
+        assert!(html.contains("aria-controls=\"pages-layout-delete-fr-CA-Article:Main-content\""));
+        assert!(!html.contains("Permanently delete layout"));
+    }
 
     #[test]
     fn usage_report_result_cannot_replace_a_newer_request_or_other_locale() {

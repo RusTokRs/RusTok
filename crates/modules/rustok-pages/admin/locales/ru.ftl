@@ -239,3 +239,8 @@ pages-nativeLayout-reviewDelete = Удалить макет…
 pages-nativeLayout-confirmDelete = Удалить макет окончательно
 pages-nativeLayout-cancelDelete = Оставить макет и вернуться к черновику
 pages-nativeLayout-deleteHelp = Будет удалён сохранённый макет для указанного выше языка, а черновик в редакторе будет потерян. Опубликованные страницы не изменятся.
+
+pages-layoutDelete-cancel = Отмена
+pages-layoutDelete-help = Удалится только этот сохранённый макет. Черновик останется в редакторе, но сохранить его поверх удалённого макета нельзя. Опубликованные страницы не изменятся.
+pages-layoutDelete-deleted = Макет удалён.
+pages-layoutDelete-changed = Макет изменился или больше не существует. Проверьте обновлённый каталог, прежде чем повторять попытку.

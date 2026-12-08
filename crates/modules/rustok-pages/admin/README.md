@@ -229,3 +229,11 @@ the saved key and its exact locale. Cancel returns to the submitted draft.
 Confirmed deletion checks the same saved revision, and Pages rejects it if
 any page still uses the key, including drafts or pages in other locales.
 Deletion neither reassigns pages nor republishes them.
+
+The interactive **Templates & Symbols** catalog also asks for confirmation
+before deleting. It shows the exact layout key and document locale, and
+submits only the observed revision for that catalog row. Cancel leaves the
+catalog and editor unchanged. The owner checks all page assignments, not just
+the pages listed in the published-usage report. When the saved revision has
+changed or the outcome is uncertain, the catalog reloads without retrying
+the deletion or clearing the current editor draft.

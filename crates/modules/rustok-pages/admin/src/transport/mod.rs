@@ -406,14 +406,38 @@ pub async fn save_page_template(
     .await
 }
 
-pub async fn delete_page_template(
+/// Result of an attempted catalog deletion, as acknowledged by Pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutDeleteFailure {
+    InUse,
+    RevisionConflict,
+    Unconfirmed,
+}
+
+impl From<rustok_graphql::GraphqlOperationError> for LayoutDeleteFailure {
+    fn from(error: rustok_graphql::GraphqlOperationError) -> Self {
+        match error
+            .extensions
+            .as_ref()
+            .and_then(|ext| ext.code.as_deref())
+        {
+            Some("PAGE_LAYOUT_IN_USE") => Self::InUse,
+            Some("PAGE_LAYOUT_REVISION_CONFLICT") => Self::RevisionConflict,
+            _ => Self::Unconfirmed,
+        }
+    }
+}
+
+pub(crate) async fn delete_page_template(
     token: Option<String>,
     tenant_slug: Option<String>,
     key: String,
     locale: String,
     expected_revision: String,
-) -> Result<(), rustok_graphql::GraphqlOperationError> {
-    graphql_adapter::delete_page_template(token, tenant_slug, key, locale, expected_revision).await
+) -> Result<(), LayoutDeleteFailure> {
+    graphql_adapter::delete_page_template(token, tenant_slug, key, locale, expected_revision)
+        .await
+        .map_err(Into::into)
 }
 
 pub async fn save_site_symbol(
@@ -464,4 +488,36 @@ pub async fn fetch_site_symbol_usage_pages(
     locale: String,
 ) -> Result<Vec<crate::model::SiteSymbolUsagePage>, TransportError> {
     graphql_adapter::fetch_site_symbol_usage_pages(token, tenant_slug, symbol_id, locale).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_graphql::{GraphqlErrorExtensions, GraphqlHttpError, GraphqlOperationError};
+
+    #[test]
+    fn layout_deletion_distinguishes_owner_rejections_from_an_uncertain_response() {
+        for (code, expected) in [
+            ("PAGE_LAYOUT_IN_USE", LayoutDeleteFailure::InUse),
+            (
+                "PAGE_LAYOUT_REVISION_CONFLICT",
+                LayoutDeleteFailure::RevisionConflict,
+            ),
+            ("PAGES_OPERATION_FAILED", LayoutDeleteFailure::Unconfirmed),
+        ] {
+            let error = GraphqlOperationError {
+                error: GraphqlHttpError::Graphql("owner message".into()),
+                extensions: Some(GraphqlErrorExtensions {
+                    code: Some(code.into()),
+                    ..Default::default()
+                }),
+            };
+            assert_eq!(LayoutDeleteFailure::from(error), expected);
+        }
+        let network = GraphqlOperationError::from(GraphqlHttpError::Network);
+        assert_eq!(
+            LayoutDeleteFailure::from(network),
+            LayoutDeleteFailure::Unconfirmed
+        );
+    }
 }

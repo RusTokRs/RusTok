@@ -305,18 +305,6 @@ fn apply_slot_command(
     changed.then_some(()).ok_or(LayoutProblem::Invalid)
 }
 
-fn deletion_problem(error: &rustok_graphql::GraphqlOperationError) -> LayoutProblem {
-    match error
-        .extensions
-        .as_ref()
-        .and_then(|ext| ext.code.as_deref())
-    {
-        Some("PAGE_LAYOUT_IN_USE") => LayoutProblem::InUse,
-        Some("PAGE_LAYOUT_REVISION_CONFLICT") => LayoutProblem::Conflict,
-        _ => LayoutProblem::DeleteUnconfirmed,
-    }
-}
-
 fn native_response(response: impl IntoResponse) -> Response {
     let mut response = response.into_response();
     response.headers_mut().insert(
@@ -425,7 +413,13 @@ pub async fn edit_native_layout(
             match result {
                 Ok(()) => return native_response(Redirect::to(&layout_address(&locale, None))),
                 Err(error) => {
-                    let outcome = deletion_problem(&error);
+                    let outcome = match error {
+                        transport::LayoutDeleteFailure::InUse => LayoutProblem::InUse,
+                        transport::LayoutDeleteFailure::RevisionConflict => LayoutProblem::Conflict,
+                        transport::LayoutDeleteFailure::Unconfirmed => {
+                            LayoutProblem::DeleteUnconfirmed
+                        }
+                    };
                     blocked = outcome != LayoutProblem::InUse;
                     problem = Some(outcome);
                 }
