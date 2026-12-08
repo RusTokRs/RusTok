@@ -383,7 +383,7 @@ pub struct CommerceGraphqlRuntimeData {
     order_admin_command_runtime: OrderAdminCommandRuntime,
     order_post_order_command_runtime: OrderPostOrderCommandRuntime,
     product_catalog_read_runtime: ProductCatalogReadRuntime,
-    product_storefront_catalog_list_runtime: ProductStorefrontCatalogListRuntime,
+    product_storefront_catalog_list_runtime: Option<ProductStorefrontCatalogListRuntime>,
     product_catalog_command_runtime: ProductCatalogCommandRuntime,
 }
 
@@ -441,8 +441,10 @@ impl CommerceGraphqlRuntimeData {
         self.product_catalog_read_runtime.clone()
     }
 
-    pub fn product_storefront_catalog_list_runtime(&self) -> &ProductStorefrontCatalogListRuntime {
-        &self.product_storefront_catalog_list_runtime
+    pub fn product_storefront_catalog_list_runtime(
+        &self,
+    ) -> Option<&ProductStorefrontCatalogListRuntime> {
+        self.product_storefront_catalog_list_runtime.as_ref()
     }
 
     pub fn product_catalog_command_runtime(&self) -> ProductCatalogCommandRuntime {
@@ -526,11 +528,10 @@ pub fn attach_schema_data(
         product_catalog_read_runtime: inputs.shared_get::<ProductCatalogReadRuntime>().ok_or(
             CommerceGraphqlRuntimeError::MissingHostDependency("ProductCatalogReadRuntime"),
         )?,
+        // Embedded schemas that do not expose the filtered list can omit this
+        // capability. The resolver itself fails closed; it never creates a provider.
         product_storefront_catalog_list_runtime: inputs
-            .shared_get::<ProductStorefrontCatalogListRuntime>()
-            .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(
-                "ProductStorefrontCatalogListRuntime",
-            ))?,
+            .shared_get::<ProductStorefrontCatalogListRuntime>(),
         product_catalog_command_runtime: inputs
             .shared_get::<ProductCatalogCommandRuntime>()
             .ok_or(CommerceGraphqlRuntimeError::MissingHostDependency(

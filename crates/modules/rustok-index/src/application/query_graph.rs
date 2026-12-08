@@ -47,3 +47,59 @@ impl DirectQueryPlan {
 /// The selected Direct operation could not complete within the caller's remaining budget.
 #[derive(Debug, Clone, Copy)]
 pub struct DirectQueryTimeout;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, future, time::Duration};
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Error {
+        OwnerDenied,
+        Timeout,
+    }
+
+    impl From<DirectQueryTimeout> for Error {
+        fn from(_: DirectQueryTimeout) -> Self {
+            Self::Timeout
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn executes_one_owner_and_keeps_its_result_or_failure() {
+        for result in [Ok(vec![1]), Ok(vec![]), Err(Error::OwnerDenied)] {
+            let calls = Cell::new(0);
+            let plan = DirectQueryPlan::within("test", Duration::from_millis(50)).unwrap();
+            let response = plan
+                .execute(|remaining| {
+                    calls.set(calls.get() + 1);
+                    assert_eq!(remaining, Duration::from_millis(50));
+                    future::ready(match &result {
+                        Ok(rows) => Ok(rows.clone()),
+                        Err(_) => Err(Error::OwnerDenied),
+                    })
+                })
+                .await;
+            assert_eq!(response, result);
+            assert_eq!(calls.get(), 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_budget_dispatches_nothing_and_timeout_never_retries() {
+        assert!(DirectQueryPlan::within("test", Duration::ZERO).is_none());
+        assert!(DirectQueryPlan::within("test", Duration::MAX).is_none());
+        let calls = Cell::new(0);
+        let plan = DirectQueryPlan::within("test", Duration::from_millis(2)).unwrap();
+        tokio::time::advance(Duration::from_millis(2)).await;
+        let invoke = |_| {
+            calls.set(calls.get() + 1);
+            future::pending::<Result<(), Error>>()
+        };
+        assert_eq!(plan.execute(invoke).await, Err(Error::Timeout));
+        assert_eq!(calls.get(), 0);
+        let plan = DirectQueryPlan::within("test", Duration::from_millis(2)).unwrap();
+        assert_eq!(plan.execute(invoke).await, Err(Error::Timeout));
+        assert_eq!(calls.get(), 1);
+    }
+}

@@ -856,3 +856,100 @@ async fn admin_rest_fulfillment_list_preserves_typed_errors_and_request_context(
         );
     }
 }
+
+#[derive(Default)]
+struct StorefrontListProbe(
+    Mutex<
+        Vec<(
+            PortContext,
+            rustok_product::FilteredPublishedProductsRequest,
+        )>,
+    >,
+);
+
+#[async_trait]
+impl rustok_product::ProductStorefrontCatalogListPort for StorefrontListProbe {
+    async fn list_filtered_published_products(
+        &self,
+        context: PortContext,
+        request: rustok_product::FilteredPublishedProductsRequest,
+    ) -> Result<rustok_product::StorefrontProductList, PortError> {
+        let mut calls = self.0.lock().unwrap();
+        let unavailable = !calls.is_empty();
+        let page = rustok_product::StorefrontProductList {
+            applied_brand_id: request.brand_id,
+            items: vec![],
+            total: 0,
+            page: request.query.page,
+            per_page: request.query.per_page,
+            has_next: false,
+        };
+        calls.push((context, request));
+        if unavailable {
+            Err(PortError::unavailable(
+                "product.offline",
+                "private owner detail",
+            ))
+        } else {
+            Ok(page)
+        }
+    }
+}
+
+#[tokio::test]
+async fn storefront_filtered_list_uses_one_host_binding_and_fails_closed_without_it() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id).await;
+    enable_module(&db, tenant_id, "product").await;
+    let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()));
+    let probe = Arc::new(StorefrontListProbe::default());
+    let bound =
+        host.clone()
+            .with_shared_value(rustok_product::ProductStorefrontCatalogListRuntime::new(
+                probe.clone(),
+            ));
+    let schema = |host| {
+        let runtime =
+            rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(host))
+                .unwrap();
+        Schema::build(
+            CommerceQuery,
+            CommerceMutation::default(),
+            EmptySubscription,
+        )
+        .data(db.clone())
+        .data(tenant_context(tenant_id))
+        .data(runtime)
+        .finish()
+    };
+    let query = r#"{ storefrontProductCatalog(locale: "fi", filter: { page: 835, perPage: 12, search: "50%" }) { total page perPage } }"#;
+    let mounted = schema(bound);
+    let first = mounted.execute(query).await;
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(
+        first.data.into_json().unwrap(),
+        json!({
+            "storefrontProductCatalog": {"total": 0, "page": 835, "perPage": 12}
+        })
+    );
+    let owner_error = mounted.execute(query).await;
+    let absent_binding = schema(host).execute(query).await;
+    for response in [owner_error, absent_binding] {
+        assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
+        assert_eq!(
+            response.errors[0].message,
+            "Product data is temporarily unavailable"
+        );
+    }
+    let calls = probe.0.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    for (context, request) in calls.iter() {
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert_eq!(context.deadline_ms, Some(2_000));
+        assert_eq!(request.locale.as_deref(), Some("fi"));
+        assert_eq!(request.query.page, 835);
+        assert_eq!(request.query.search.as_deref(), Some("50%"));
+    }
+}

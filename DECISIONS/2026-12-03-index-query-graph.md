@@ -1,8 +1,8 @@
 # Query Graph execution inside rustok-index
 
 - Date: 2026-12-03
-- Decision status: Proposed
-- Implementation status: Not started
+- Decision status: Accepted
+- Implementation status: In progress
 - Owners: Index, Distribution, participating read contract owners
 - Extends: [Index Engine](./2026-07-23-index-engine-rewrite.md), [Distribution owner reads](./2026-11-08-distribution-index-owner-read-contracts.md)
 - Supersedes: None
@@ -17,7 +17,7 @@ Replicating every linked entity adds refresh, deletion and recovery work even fo
 display-only fields. Calling each owner after paging can lose matches and corrupt totals.
 
 Today the Index planner targets materialized PostgreSQL records. Product serves the
-catalog through its typed port. This proposal extends the set of execution strategies
+catalog through its typed port. This decision extends the set of execution strategies
 inside the existing core module. The [delivery plan](../crates/modules/rustok-index/docs/implementation-plan.md#query-graph-delivery)
 records the current paths, first consumer and evidence required for adoption.
 
@@ -86,7 +86,7 @@ Expose the choice and rejection reasons to operators. Keep selection internal.
 
 Keep commands, checkout prices, reservations, posting, privacy and permission decisions
 with their owners. Keep REST, GraphQL, native functions and gRPC as transports. The
-proposal adds no public arbitrary query endpoint, new module slug or universal data mirror.
+decision adds no public arbitrary query endpoint, new module slug or universal data mirror.
 
 ## Data, transaction, and concurrency boundary
 
@@ -129,8 +129,12 @@ embedded provider when the selected remote provider fails.
 
 ## Migration and cutover
 
-Start at the filtered Product list. Move the serving operation to Query Graph once,
-with Direct delegating to the selected Product owner. Do not first cut over to a
+The first supported operation is the filtered Product list. The server binds one
+typed list capability for both native and GraphQL storefronts. The Direct plan
+captures the selected Product read port, preserves the typed contract and needs no
+materialized source. No other strategy is admitted for this operation. Product
+facets and other reads keep their existing owner paths. Move the serving operation
+to Query Graph once, with Direct delegating to the selected Product owner. Do not first cut over to a
 separate materialized storefront. For any serving request, execute exactly one root
 plan. Do not mirror live traffic, run a second root read for telemetry, race plans,
 or retry a failed plan with a different root. Bounded enrichment within the selected

@@ -9,9 +9,10 @@ use rustok_index::{
 };
 use rustok_product::{
     FilteredPublishedProductsRequest, ProductCatalogReadRuntime,
-    ProductStorefrontAttributeFilterResolutionRequest, ProductStorefrontTagHydration,
-    ProductStorefrontTagHydrationRequest, StorefrontProductCardDetails,
-    StorefrontProductCardDetailsRequest, StorefrontProductList, StorefrontProductListQuery,
+    ProductStorefrontAttributeFilterResolutionRequest, ProductStorefrontCatalogListRuntime,
+    ProductStorefrontTagHydration, ProductStorefrontTagHydrationRequest,
+    StorefrontProductCardDetails, StorefrontProductCardDetailsRequest, StorefrontProductList,
+    StorefrontProductListQuery,
 };
 
 use super::storefront_projection::{
@@ -158,12 +159,18 @@ pub(crate) fn classify_product_storefront_index_page_scope(
 #[derive(Clone)]
 pub(crate) struct ProductStorefrontIndexShadowExecutor {
     product: ProductCatalogReadRuntime,
+    direct: ProductStorefrontCatalogListRuntime,
     index: SharedIndexQueryRuntime,
 }
 
 impl ProductStorefrontIndexShadowExecutor {
     pub(crate) fn new(product: ProductCatalogReadRuntime, index: SharedIndexQueryRuntime) -> Self {
-        Self { product, index }
+        let direct = super::compose_product_storefront_catalog_list(&product);
+        Self {
+            product,
+            direct,
+            index,
+        }
     }
 
     pub(crate) async fn execute(
@@ -174,11 +181,15 @@ impl ProductStorefrontIndexShadowExecutor {
         public_channel_id: Option<Uuid>,
         query: StorefrontProductListQuery,
     ) -> Result<ProductStorefrontIndexShadowExecution, PortError> {
+        // This isolated harness receives the trusted fixture channel separately.
+        let direct_context = PortContext {
+            channel: public_channel_slug.clone(),
+            ..context.clone()
+        };
         let authoritative = self
-            .product
-            .read_port()
+            .direct
             .list_filtered_published_products(
-                context.clone(),
+                direct_context,
                 FilteredPublishedProductsRequest {
                     brand_id: None,
                     locale: Some(context.locale.clone()),

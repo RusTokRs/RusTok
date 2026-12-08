@@ -15,8 +15,8 @@ mod product;
 #[cfg(test)]
 pub(crate) use product::PRODUCT_INDEX_SOURCE;
 mod query_admission;
-mod storefront_query_graph;
-pub use storefront_query_graph::compose_product_storefront_catalog_list;
+mod storefront_query_graph_direct;
+pub use storefront_query_graph_direct::compose_product_storefront_catalog_list;
 mod refresh_event;
 #[cfg(test)]
 pub(crate) mod relation_admission;

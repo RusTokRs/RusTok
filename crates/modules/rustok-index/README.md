@@ -7,11 +7,18 @@ publish generic schemas, records, mutations, links, and bounded replay sources;
 Index materializes them into optimized storage and executes filtering, projection,
 sorting, counting, and pagination without runtime fan-out to source modules.
 
-The [Query Graph proposal](../../../DECISIONS/2026-12-03-index-query-graph.md)
-would let Index select a direct owner read, a shared-database join, bounded
-federation or materialized execution for a supported operation. The
-[delivery plan](docs/implementation-plan.md#query-graph-delivery) starts with
-the Product storefront, which currently reads through the Product catalog port.
+The [Query Graph decision](../../../DECISIONS/2026-12-03-index-query-graph.md)
+keeps planning inside Index, separate from its materialized executor. The first
+binding in the [delivery plan](docs/implementation-plan.md#query-graph-delivery)
+uses Direct for the storefront filtered Product list: one call to the selected
+Product catalog port and no materialized lookup. Joins, federation and the
+materialized executor are not admitted alternatives for this operation.
+
+Keep [Query Graph planning](src/application/query_graph.rs) independent of
+[PostgreSQL Index execution](src/infrastructure/postgres). Product-specific
+binding stays in [Distribution](../rustok-distribution/src/product_index/storefront_query_graph_direct.rs).
+Split strategies into a dedicated Query Graph submodule when a second strategy
+is admitted; do not move owner adapters or SQL storage into that layer.
 
 Backward compatibility with the rejected source-specific implementation is not
 a rewrite goal.

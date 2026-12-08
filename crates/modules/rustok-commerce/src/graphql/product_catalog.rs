@@ -407,7 +407,7 @@ impl ProductCatalogQuery {
             None => port_context,
         };
         let list_runtime = ctx.data_opt::<crate::graphql_runtime::CommerceGraphqlRuntimeData>()
-            .map(crate::graphql_runtime::CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime)
+            .and_then(crate::graphql_runtime::CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime)
             .ok_or_else(|| {
                 product_catalog_port_error(
                     &port_context,

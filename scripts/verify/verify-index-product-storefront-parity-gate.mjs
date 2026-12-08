@@ -18,19 +18,19 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-// Both serving transports must use one owner list call until the Direct
-// binding replaces it. An isolated comparison must not be a runtime feature.
+// Both serving transports use one host-bound Direct operation. An isolated
+// comparison must not be a runtime feature.
 const nativePath = 'crates/modules/rustok-product/storefront/src/transport/catalog_list_native.rs';
 const graphqlPath = 'crates/modules/rustok-commerce/src/graphql/product_catalog.rs';
 const native = requireMarkers(nativePath, [
-  'native_server_adapter::product_read_port(&scope)',
+  '.shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()',
 ]);
 const graphql = requireMarkers(graphqlPath, [
-  'product_catalog_read_runtime_for_current_graphql_scope(',
-  '.read_port()',
+  'CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime',
+  'ProductStorefrontCatalogListRuntime::missing_binding',
 ]);
 const graphqlListStart = graphql.indexOf('async fn storefront_product_catalog(');
-const graphqlListEnd = graphql.indexOf('async fn admin_product_catalog(', graphqlListStart);
+const graphqlListEnd = graphql.indexOf('async fn storefront_product_catalog_facets(', graphqlListStart);
 if (graphqlListStart < 0 || graphqlListEnd <= graphqlListStart) {
   fail(`${graphqlPath} must expose a distinct storefront catalog resolver`);
 }
@@ -40,9 +40,12 @@ for (const [relative, source] of [
 ]) {
   const rootReads = [...source.matchAll(/\.list_filtered_published_products\s*\(/g)];
   if (rootReads.length !== 1) {
-    fail(`${relative} must contain exactly one owner list call; found ${rootReads.length}`);
+    fail(`${relative} must dispatch exactly one bound list call; found ${rootReads.length}`);
   }
   for (const forbidden of [
+    'product_read_port(&scope)',
+    'product_catalog_read_runtime_for_current_graphql_scope',
+    '::in_process',
     'rustok_index',
     'IndexQueryPort',
     'SharedIndexQueryRuntime',
@@ -57,6 +60,23 @@ for (const [relative, source] of [
     }
   }
 }
+
+const directPath = 'crates/modules/rustok-distribution/src/product_index/storefront_query_graph_direct.rs';
+const direct = requireMarkers(directPath, [
+  'owner: selected.read_port()',
+  'DirectQueryPlan::within(OPERATION, budget)',
+  '.list_filtered_published_products(context, request)',
+]);
+const directImpl = direct.split('#[cfg(test)]')[0];
+if ([...directImpl.matchAll(/\.list_filtered_published_products\s*\(/g)].length !== 1 ||
+    /(?:SharedIndexQueryRuntime|IndexQueryPort|::in_process|execute_localized_query)/.test(directImpl)) {
+  fail(`${directPath} must use one selected owner call, without a second root or local provider`);
+}
+requireMarkers('apps/server/src/services/commerce_provider_runtime.rs', [
+  'compose_product_storefront_catalog_list(',
+  'server.shared_insert(list.clone());',
+  'host.with_shared_value(runtime).with_shared_value(list)',
+]);
 
 const distributionModulesPath = 'crates/modules/rustok-distribution/src/product_index/mod.rs';
 const distributionModules = read(distributionModulesPath);
@@ -243,4 +263,4 @@ requireMarkers('scripts/verify/verify-index-query-contract.mjs', [
   "'verify-index-product-storefront-budgeted-execution-evidence.mjs'",
 ]);
 
-console.log('[verify-index-product-storefront-parity-gate] both storefront transports use one owner list call and keep comparison test-only; key4 promotion PostgreSQL packet, budget policy, timeout enforcement and deterministic timeout evidence are source-complete with local evidence recorded separately from deployment admission');
+console.log('[verify-index-product-storefront-parity-gate] both storefront transports dispatch one bound list call and keep comparison test-only; key4 promotion PostgreSQL packet, budget policy, timeout enforcement and deterministic timeout evidence are source-complete with local evidence recorded separately from deployment admission');

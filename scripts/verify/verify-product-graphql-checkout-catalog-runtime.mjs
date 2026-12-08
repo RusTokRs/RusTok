@@ -57,11 +57,14 @@ for (const marker of [
   "product_catalog_read_runtime: ProductCatalogReadRuntime",
   "pub fn product_catalog_read_runtime(&self)",
   "shared_get::<ProductCatalogReadRuntime>()",
-  "commerce GraphQL requires ProductCatalogReadRuntime in host composition",
   "product_catalog_read_runtime_for_current_graphql_scope",
-  "ProductCatalogReadRuntime::in_process_with_pricing(db, event_bus, Some(pricing))",
 ]) {
   requireText(graphqlRuntime, marker, "Commerce GraphQL runtime");
+}
+
+const attach = findFunctionBody(graphqlRuntime, "attach_schema_data") ?? "";
+if (!/\.shared_get::<ProductCatalogReadRuntime>\(\)\s*\.ok_or\(\s*CommerceGraphqlRuntimeError::MissingHostDependency\(\s*"ProductCatalogReadRuntime"\s*,?\s*\)\s*,?\s*\)\?/.test(attach)) {
+  failures.push("Commerce GraphQL runtime must require the host Product catalog read binding");
 }
 
 const scopeHelper = findFunctionBody(
@@ -72,7 +75,9 @@ if (!scopeHelper) {
   failures.push("Commerce GraphQL Product runtime scope helper is missing");
 } else {
   requireText(scopeHelper, "try_with(Clone::clone)", "Commerce GraphQL Product runtime scope helper");
-  requireText(scopeHelper, "ProductCatalogReadRuntime::in_process", "Commerce GraphQL Product runtime scope helper");
+  if (!/ProductCatalogReadRuntime::in_process_with_collaborators\(\s*db\s*,\s*event_bus\s*,\s*Some\(pricing\)\s*,\s*Some\(inventory\)\s*,\s*None\s*,?\s*\)/.test(scopeHelper)) {
+    failures.push("Commerce GraphQL Product runtime scope helper must compose the embedded owner with Pricing and Inventory");
+  }
 }
 
 const wrapperBody = findFunctionBody(staged, "complete_storefront_checkout_input");

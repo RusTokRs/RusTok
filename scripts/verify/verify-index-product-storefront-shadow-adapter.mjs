@@ -91,7 +91,7 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [
 
 const storefrontPath = 'crates/modules/rustok-product/storefront/src/transport/catalog_list_native.rs';
 const storefront = requireMarkers(storefrontPath, [
-  'native_server_adapter::product_read_port(&scope).list_filtered_published_products(',
+  'list_runtime.list_filtered_published_products(',
 ]);
 for (const forbidden of ['rustok_index', 'SharedIndexQueryRuntime', 'execute_localized_query']) {
   if (storefront.includes(forbidden)) fail(`${storefrontPath} must remain owner-native; found ${forbidden}`);

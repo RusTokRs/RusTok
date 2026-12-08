@@ -99,7 +99,7 @@ The repository owner still executes and retains the PostgreSQL packet. Source-co
 ## Related documents
 
 - [Implementation Plan](./implementation-plan.md)
-- [Proposed Query Graph execution](../../../../DECISIONS/2026-12-03-index-query-graph.md) and [source map, delivery sequence and release criteria](./implementation-plan.md#query-graph-delivery)
+- [Query Graph execution](../../../../DECISIONS/2026-12-03-index-query-graph.md) and [source map, delivery sequence and release criteria](./implementation-plan.md#query-graph-delivery)
 - [Index Operations and Recovery](./operations.md)
 - [Source Module Integration Contract](./module-source-integration.md)
 - [M5 Mutation Event Commit/Ack Contract](./m5-mutation-event-ack-contract.md)

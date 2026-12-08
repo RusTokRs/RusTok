@@ -1,10 +1,10 @@
 # Implementation plan for `rustok-index`
 
 The active materialized read work is [M7](#m7---first-vertical-slice), with outstanding
-M5/M6 delivery and recovery evidence. Start with the Product category parity case in
-[Query Graph delivery](#query-graph-delivery). The investigation and owner parity
-work fit the existing Index decision. Multi-strategy execution awaits the
-[proposed ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md).
+M5/M6 delivery and recovery evidence. [Query Graph delivery](#query-graph-delivery)
+starts with a single Direct Product list binding. The
+[accepted ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) governs future
+strategy qualification; no second strategy is admitted for this operation.
 
 ## Selected Inventory consumption and neutral replay work (2026-11-02; source only)
 
@@ -281,12 +281,13 @@ destructive partition cutover without retained evidence and rollback proof.
 
 ## Query Graph delivery
 
-**Status on 2026-12-03.** Design proposed, implementation pending. This is the
-delivery sequence within M7–M11. The [proposal](../../../../DECISIONS/2026-12-03-index-query-graph.md)
-owns the proposed execution rules. The [accepted engine decision](../../../../DECISIONS/2026-07-23-index-engine-rewrite.md)
-and [owner read boundary](../../../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
-govern current work. Resolve the proposal before introducing strategy selection or
-replacing the M9 scope. Record results here as each consumer qualifies.
+**Status on 2026-12-08.** Decision accepted; Direct Product list binding is wired
+in source. This is the delivery sequence within M7–M11. The
+[Query Graph ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) owns execution
+rules, together with the [Index Engine](../../../../DECISIONS/2026-07-23-index-engine-rewrite.md)
+and [owner read boundary](../../../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md).
+Direct is the sole mounted list plan. It does not select from the materialized
+registry. Deployment, HTTP/UI evidence and multi-strategy qualification are separate.
 
 ### Source map and gaps
 
@@ -310,8 +311,8 @@ cost and deployment readiness require separate evidence.
 
 ### Preparation under the current decision
 
-Do not change mounted routing in this batch. Keep parity runs on an isolated stand
-and keep their adapters out of the serving runtime. The following checks preserve
+This preparation did not change mounted routing. Keep parity runs on an isolated
+stand and their adapters out of the serving runtime. The following checks preserve
 the existing evidence for the first Direct Query Graph slice.
 
 - [x] Add a Product/Distribution parity fixture with a parent, a child, a sibling,
@@ -341,7 +342,7 @@ the existing evidence for the first Direct Query Graph slice.
 Exit with a reproducible regression, corrected shadow result or explicit exclusion,
 and the mounted path still serving the owner. Retain the [M7 gates](m7-product-storefront-parity-gate.md).
 
-### M7 after acceptance — select one catalog read
+### M7 — one catalog read
 
 The first serving contract preserves the complete typed Product list, including exact
 total and page metadata, localized title and handle, tags, primary image, and owner
@@ -355,7 +356,7 @@ and do not rebuild an embedded provider on external failure. Facets remain a sep
 Product read. No new public API, Index schema promotion, or Events transport change is
 needed for Direct.
 
-1. [ ] **Describe the operation.** Start with `list_filtered_published_products`,
+1. [x] **Describe the operation.** Start with `list_filtered_published_products`,
    a trusted channel, published products, one requested locale plus fallback, existing
    timestamp order and a bounded first page. Keep category, text, attribute, deeper
    page and other shapes direct until each passes. Document supported fields,
@@ -367,12 +368,14 @@ needed for Direct.
    replay and persisted readiness local to strategies that need them. Derive capability
    descriptors from selected owner contracts. Test a direct-only binding with zero
    materialized sources, duplicate registration, missing targets and ambiguous paths.
-3. [ ] **Select direct or materialized execution.** In Index, validate trusted scope,
+3. [ ] **Qualify a second plan only if justified.** The Direct-only plan
+   has no materialized execution edge. If a materialized candidate is proposed, validate trusted scope,
    then eliminate unsupported plans before comparing cost. Unit-test the decision table
    below. Preserve the original Product port outside the routed operation so shadow,
    replay and rollback cannot call the router recursively. Adapt the existing
    `IndexQueryPort` for materialized execution. Keep existing query callers working.
-4. [ ] **Bind the real callers.** Distribution maps owner requests and responses.
+4. [ ] **Verify the bound callers.** Distribution passes the typed owner request
+   and response through Direct. The server publishes one binding for both callers.
    Compose through host runtime extensions. Check both [native lookup](../../rustok-product/storefront/src/transport/native_server_adapter.rs)
    and [GraphQL lookup](../../rustok-commerce/src/graphql_runtime.rs), including paths
    that can reconstruct an in-process provider when the binding is missing. In the
@@ -386,9 +389,8 @@ needed for Direct.
    from mismatches. A Direct binding must work with zero materialized sources and
    make exactly one Product list call on success, empty result, denial, timeout and
    unavailable-owner failure. Assert zero Index reads in those cases. Verify both
-   mounted callers and a selected remote owner. Replace the mounted route only after
-   the [release evidence](#release-evidence-and-withdrawal). Do not register a second
-   mounted read path, including a live shadow flag. An admitted non-Direct plan would
+   mounted callers and a selected remote owner before deployment. Do not register
+   a second mounted read path, including a live shadow flag. An admitted non-Direct plan would
    replace Direct for its scope and must not fall back after an execution error.
 
 | Condition | Expected decision |
@@ -825,9 +827,9 @@ Use the [first parity regression](#preparation-under-the-current-decision) and
 - [ ] Add durable Product/ProductVariant-to-SalesChannel relations with owner revision semantics.
 - [ ] Support tenant, locale, status, projection, link filters, sorting, and cursor
       pagination across the complete Product/Variant/Channel slice.
-- [ ] Move one Storefront list operation to Query Graph with Direct Product as its
-      sole serving plan, after acceptance and qualification. Do not separately move
-      Storefront to materialized Index.
+- [ ] Qualify the single Direct Query Graph binding for deployment. The native and
+      GraphQL storefront list now use it in source. Do not separately move Storefront
+      to materialized Index.
 - [ ] Prove no source-module filtering fan-out.
 
 The current [Product schema promotion](m7-product-current-schema-promotion.md) uses

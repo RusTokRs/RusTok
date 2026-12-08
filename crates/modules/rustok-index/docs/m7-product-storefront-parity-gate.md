@@ -4,11 +4,12 @@ Status: `local_evidence_passed_serving_admission_pending`.
 
 ## Current boundary
 
-Mounted Storefront remains owner-native through the typed Product catalog read port. No Index traffic
-switch is part of this state. The retained comparisons are for isolated test runs
-only; they are not a second storefront, a live shadow path, or a fallback.
-The planned Query Graph cutover must execute one root read per serving request.
-It starts with Product Direct and does not require a Product Index promotion.
+Mounted Storefront remains owner-native in data ownership: the filtered list now
+calls the selected Product catalog read port through Query Graph Direct. Both
+native and GraphQL use one host binding, with no reconstruction of a local owner
+on an error. No Index traffic switch or Product Index promotion is part of this
+state. The retained comparisons are for isolated test runs only; they are not
+a second storefront, a live shadow path, or a fallback. Facets stay separate.
 
 The Distribution shadow adapter and comparator are compiled under `cfg(test)`.
 The adapter now asks Product for its current structural category subtree and uses the
@@ -28,6 +29,24 @@ transitions, linked target availability/recreation/replay checkpoint redelivery,
 absence and key4 promotion (15 PostgreSQL tests across the retained packets). Replay
 checkpoint redelivery uses the attached Index source; this is not broker delivery,
 production admission or a full serving-readiness claim.
+
+## Query Graph Direct — isolated execution evidence
+
+The authoritative read in the isolated parity harness now uses the same
+Distribution Direct binding as the storefront. The comparison runs afterward
+only in tests. On 2026-12-08, an isolated PostgreSQL 16.13 run passed 45 storefront
+tests and the separate collation packet under each of `C.UTF-8`, `fi_FI.UTF-8` and
+`tr_TR.UTF-8`. The 20-step lifecycle reached archive in each profile.
+
+The Direct-only tests use no materialized source or query port. They verify that
+a channel-less deep page preserves its exact request, empty results and typed
+owner errors do not trigger a second call, an expired deadline or mismatched
+channel dispatches nothing, and an in-flight timeout does not retry. A real
+loopback Product gRPC adapter preserves the selected external owner, including
+when it rejects a request or is stopped. The server with `mod-commerce` and the
+Product storefront with `ssr` pass the scoped `cargo check`. This is not a
+mounted HTTP/UI or deployment check and does not establish server-side SQL
+cancellation for all direct reads.
 
 ## Request-shape policy — source complete
 

@@ -160,9 +160,11 @@ uuid.workspace = true
 async-graphql.workspace = true
 rustok-core = { workspace = true, features = ["server"] }
 rustok-migrations.workspace = true
-rustok-product-ports = { workspace = true, features = ["grpc-client"] }
+rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 rustok-test-utils.workspace = true
 sea-orm-migration.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic.workspace = true
 
 [package.metadata.cargo-udeps.ignore]
 normal = ["rustok-groups", "rustok-content-orchestration", "rustok-social-graph", "flex", "rustok-docs"]

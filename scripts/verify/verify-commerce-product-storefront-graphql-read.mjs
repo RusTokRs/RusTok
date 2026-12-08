@@ -128,7 +128,7 @@ for (const required of [
 }
 
 const source = read("crates/modules/rustok-commerce/src/graphql/product_catalog.rs");
-const storefront = resolverSlice(source, "storefront_product_catalog", "admin_product_catalog");
+const storefront = resolverSlice(source, "storefront_product_catalog", "storefront_product_catalog_facets");
 const admin = resolverSlice(source, "admin_product_catalog", null);
 
 for (const required of [
@@ -137,8 +137,8 @@ for (const required of [
   "PortActor::service(\"commerce-storefront-graphql\")",
   ".with_deadline(std::time::Duration::from_secs(2))",
   "public_channel_slug.as_deref()",
-  "product_catalog_read_runtime_for_current_graphql_scope(",
-  ".read_port()",
+  "CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime",
+  "ProductStorefrontCatalogListRuntime::missing_binding",
   ".list_filtered_published_products(",
   "rustok_product::FilteredPublishedProductsRequest",
   "fallback_locale: Some(tenant.default_locale.clone())",
