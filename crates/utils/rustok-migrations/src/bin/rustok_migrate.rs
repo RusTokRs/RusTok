@@ -9,18 +9,20 @@ use std::{
 };
 
 use rustok_migrations::{
-    Migrator,
+    InstallationSchema,
     execution::{ExecutionPhase, StepRunner},
+    installation_inventory, pending_installation_migrations,
     verification::APPLIED_STEP_PREFIX,
 };
-use sea_orm_migration::{prelude::MigratorTrait, sea_orm::Database};
+use sea_orm_migration::sea_orm::Database;
 
 const PHASE_LIMIT: u64 = 1024 * 1024;
-const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file>]|status>";
+const USAGE: &str = "usage: rustok-migrate <up [--phase <json-file> | --schema iggy]|status>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Up { phase: Option<PathBuf> },
+    InitializeIggy,
     Status,
 }
 
@@ -37,6 +39,9 @@ fn parse_command(arguments: &[String]) -> Result<Command, Box<dyn Error + Send +
             Ok(Command::Up {
                 phase: Some(path.into()),
             })
+        }
+        [command, flag, value] if command == "up" && flag == "--schema" && value == "iggy" => {
+            Ok(Command::InitializeIggy)
         }
         [command] if command == "status" => Ok(Command::Status),
         [] => Err(invalid_input(format!("missing command; {USAGE}"))),
@@ -64,60 +69,66 @@ async fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     if database_url.trim().is_empty() {
         return Err(invalid_input("DATABASE_URL must not be empty"));
     }
-    let inventory = Migrator::inventory()?;
-
-    match command {
-        Command::Up { phase } => {
-            let bounded = phase.is_some();
-            let mut runner = match phase {
-                Some(path) => {
-                    StepRunner::connect_phase(
-                        &database_url,
-                        inventory.into_migrations(),
-                        read_phase(File::open(path)?)?,
-                    )
-                    .await?
-                }
-                None => StepRunner::connect(&database_url, inventory.into_migrations()).await?,
-            };
-            let result = async {
-                while let Some(name) = runner.apply_next().await? {
-                    println!("{APPLIED_STEP_PREFIX}{name}");
-                }
-                Ok::<_, rustok_migrations::execution::ExecutionError>(())
-            }
-            .await;
-            let close = runner.close().await;
-            match (result, close) {
-                (Err(error), Err(cleanup)) => {
-                    return Err(
-                        io::Error::other(format!("{error}; session cleanup: {cleanup}")).into(),
-                    );
-                }
-                (Err(error), _) | (_, Err(error)) => return Err(error.into()),
-                (Ok(()), Ok(())) => {}
-            }
-            if bounded {
-                println!("requested migration phase is complete");
-            } else {
-                println!("all migrations are applied");
-            }
+    let database = Database::connect(&database_url).await?;
+    if command == Command::Status {
+        let pending = pending_installation_migrations(&database).await?;
+        if pending.is_empty() {
+            println!("all migrations are applied");
+            return Ok(());
         }
-        Command::Status => {
-            let database = Database::connect(database_url).await?;
-            let pending =
-                <Migrator as MigratorTrait>::get_pending_migrations_read_only(&database).await?;
-            if pending.is_empty() {
-                println!("all migrations are applied");
-            } else {
-                return Err(invalid_input(format!(
-                    "{} migration(s) are pending",
-                    pending.len(),
-                )));
-            }
-        }
+        return Err(invalid_input(format!(
+            "{} migration(s) are pending",
+            pending.len(),
+        )));
     }
 
+    let requested = (command == Command::InitializeIggy).then_some(InstallationSchema::Iggy);
+    let inventory = installation_inventory(&database, requested).await?;
+    database.close().await?;
+    match command {
+        Command::Up { phase } => run_up(&database_url, phase, inventory).await,
+        Command::InitializeIggy => run_up(&database_url, None, inventory).await,
+        Command::Status => unreachable!("status returned before selecting a write plan"),
+    }
+}
+
+async fn run_up(
+    database_url: &str,
+    phase: Option<PathBuf>,
+    inventory: rustok_migrations::MigrationInventory,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let bounded = phase.is_some();
+    let mut runner = match phase {
+        Some(path) => {
+            StepRunner::connect_phase(
+                database_url,
+                inventory.into_migrations(),
+                read_phase(File::open(path)?)?,
+            )
+            .await?
+        }
+        None => StepRunner::connect(database_url, inventory.into_migrations()).await?,
+    };
+    let result = async {
+        while let Some(name) = runner.apply_next().await? {
+            println!("{APPLIED_STEP_PREFIX}{name}");
+        }
+        Ok::<_, rustok_migrations::execution::ExecutionError>(())
+    }
+    .await;
+    let close = runner.close().await;
+    match (result, close) {
+        (Err(error), Err(cleanup)) => {
+            return Err(io::Error::other(format!("{error}; session cleanup: {cleanup}")).into());
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error.into()),
+        (Ok(()), Ok(())) => {}
+    }
+    if bounded {
+        println!("requested migration phase is complete");
+    } else {
+        println!("all migrations are applied");
+    }
     Ok(())
 }
 
@@ -148,6 +159,20 @@ mod tests {
         }
         assert!(parse_command(&[]).is_err());
         assert!(parse_command(&["up".to_string(), "extra".to_string()]).is_err());
+    }
+
+    #[test]
+    fn fresh_iggy_selection_requires_an_explicit_up_command() {
+        let parse = |arguments: &[&str]| {
+            parse_command(&arguments.iter().map(|s| (*s).into()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            parse(&["up", "--schema", "iggy"]).unwrap(),
+            Command::InitializeIggy
+        );
+        assert!(parse(&["status", "--schema", "iggy"]).is_err());
+        assert!(parse(&["up", "--schema", "unknown"]).is_err());
+        assert!(parse(&["up", "--phase", "phase.json", "--schema", "iggy"]).is_err());
     }
 
     #[test]

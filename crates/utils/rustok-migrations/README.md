@@ -174,6 +174,21 @@ exercise the two schema stages and installer retry with:
 cargo test --locked -p rustok-migrations --test postgres_zero_migration_smoke postgres_installer_schema_preserves_the_owner_boundary -- --ignored --exact
 ```
 
+### Iggy schema candidate
+
+In this candidate, `apply_installer_owner_schema_for` can bind a fresh
+PostgreSQL database to `InstallationSchema::Iggy`. The first migration journal
+entry identifies the Iggy plan, and commits with the other owner steps.
+The remaining installer phase and plain `rustok-migrate status` and `up`
+select the plan from that journal. An existing standard journal rejects an
+explicit Iggy request. `rustok-migrate up --schema iggy` also exercises the
+fresh plan directly in a disposable database.
+
+The Iggy plan keeps the shared owner receipts and Forum guards. The existing
+standard inventory continues to supply `sys_events` for Outbox. Release
+admission and the installer request binding are tracked in the
+[Events plan](../../libs/rustok-events/docs/implementation-plan.md#before-the-first-stable-release).
+
 ### Verification tool
 
 `export-migration-plan --output FILE` exports the same validated composition

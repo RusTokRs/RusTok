@@ -23,9 +23,9 @@ pub use schema_diff::{
 #[path = "."]
 mod composition {
 
-    use sea_orm_migration::Migration;
     use sea_orm_migration::prelude::{ConnectionTrait, DbErr, MigrationTrait, MigratorTrait};
-    use sea_orm_migration::sea_orm::{DatabaseConnection, DbBackend};
+    use sea_orm_migration::sea_orm::{DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait};
+    use sea_orm_migration::{Migration, seaql_migrations::Entity as Journal};
 
     use super::execution::{CheckedMigrationPlan, InstallerSchemaPhase};
 
@@ -243,13 +243,16 @@ mod composition {
         "m20261118_000002_add_installer_attempt_fencing",
     ];
 
-    fn validate_installer_owner_schema(inventory: &super::MigrationInventory) -> Result<(), DbErr> {
+    fn validate_installer_owner_schema(
+        inventory: &super::MigrationInventory,
+        owner_steps: &[&str],
+    ) -> Result<(), DbErr> {
         let selected: Vec<_> = inventory
             .entries()
             .iter()
-            .filter(|entry| INSTALLER_OWNER_SCHEMA.contains(&entry.migration.as_str()))
+            .filter(|entry| owner_steps.contains(&entry.migration.as_str()))
             .collect();
-        if selected.len() != INSTALLER_OWNER_SCHEMA.len() {
+        if selected.len() != owner_steps.len() {
             return Err(DbErr::Migration(
                 "compiled composition is missing required installer migrations".into(),
             ));
@@ -276,34 +279,239 @@ mod composition {
         Ok(())
     }
 
-    /// Applies the installer journal and static-distribution owner migrations
-    /// required before importing a signed base distribution.
-    pub async fn apply_installer_owner_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
-        apply_installer_schema(db, InstallerSchemaPhase::Owner).await
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum InstallationSchema {
+        Standard,
+        Iggy,
     }
 
-    /// Completes the same canonical migration sequence after the installer has
-    /// imported or revalidated the exact base distribution in `rustok-modules`.
+    const IGGY_SCHEMA_BINDING: &str = "m20250101_000000_bind_iggy_installation_schema";
+
+    async fn journal_schema(db: &DatabaseConnection) -> Result<Option<InstallationSchema>, DbErr> {
+        let manager = sea_orm_migration::prelude::SchemaManager::new(db);
+        if !manager.has_table("seaql_migrations").await? {
+            return Ok(None);
+        }
+        if Journal::find_by_id(IGGY_SCHEMA_BINDING)
+            .one(db)
+            .await?
+            .is_some()
+        {
+            return Ok(Some(InstallationSchema::Iggy));
+        }
+        Ok(Journal::find()
+            .one(db)
+            .await?
+            .map(|_| InstallationSchema::Standard))
+    }
+
+    /// Resolve the compiled plan for a database. Explicit schema selection is
+    /// accepted for a new journal and must match an already bound journal.
+    pub async fn installation_inventory(
+        db: &DatabaseConnection,
+        requested: Option<InstallationSchema>,
+    ) -> Result<super::MigrationInventory, DbErr> {
+        let schema = installation_schema(db, requested).await?;
+        schema
+            .inventory()
+            .map_err(|error| DbErr::Migration(error.to_string()))
+    }
+
+    async fn installation_schema(
+        db: &DatabaseConnection,
+        requested: Option<InstallationSchema>,
+    ) -> Result<InstallationSchema, DbErr> {
+        if db.get_database_backend() != DbBackend::Postgres {
+            if requested == Some(InstallationSchema::Iggy) {
+                return Err(DbErr::Migration("fresh Iggy requires PostgreSQL".into()));
+            }
+            return Ok(InstallationSchema::Standard);
+        }
+
+        let bound = journal_schema(db).await?;
+        if let (Some(requested), Some(bound)) = (requested, bound)
+            && requested != bound
+        {
+            return Err(DbErr::Migration(
+                "the database is already bound to another migration plan".into(),
+            ));
+        }
+        Ok(bound.or(requested).unwrap_or(InstallationSchema::Standard))
+    }
+
+    /// Apply the owner bootstrap using the bound or default layout.
+    pub async fn apply_installer_owner_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
+        apply_installer_owner_schema_for(db, None).await
+    }
+
+    /// Select a schema at the start of installation. Iggy binds that selection
+    /// in the migration journal in the same transaction as the owner bootstrap.
+    pub async fn apply_installer_owner_schema_for(
+        db: &DatabaseConnection,
+        requested: Option<InstallationSchema>,
+    ) -> Result<(), DbErr> {
+        let schema = installation_schema(db, requested).await?;
+        apply_installer_schema(db, InstallerSchemaPhase::Owner, schema).await
+    }
+
+    /// Resume the plan identified by the target database's journal.
     pub async fn apply_installer_remaining_schema(db: &DatabaseConnection) -> Result<(), DbErr> {
         if db.get_database_backend() != DbBackend::Postgres {
             return Migrator::up(db, None).await;
         }
-        apply_installer_schema(db, InstallerSchemaPhase::Remaining).await
+        let schema = installation_schema(db, None).await?;
+        apply_installer_schema(db, InstallerSchemaPhase::Remaining, schema).await
+    }
+
+    pub async fn pending_installation_migrations(
+        db: &DatabaseConnection,
+    ) -> Result<Vec<Migration>, DbErr> {
+        let inventory = installation_inventory(db, None).await?;
+        let plan = CheckedMigrationPlan::from_inventory(Ok(inventory))?;
+        sea_orm_migration::MigratorTraitSelf::get_pending_migrations_read_only(&plan, db).await
     }
 
     async fn apply_installer_schema(
         db: &DatabaseConnection,
         phase: InstallerSchemaPhase,
+        schema: InstallationSchema,
     ) -> Result<(), DbErr> {
-        let inventory =
-            Migrator::inventory().map_err(|error| DbErr::Migration(error.to_string()))?;
-        validate_installer_owner_schema(&inventory)?;
+        let inventory = schema
+            .inventory()
+            .map_err(|error| DbErr::Migration(error.to_string()))?;
+        let owner_schema = schema.owner_steps();
+        validate_installer_owner_schema(&inventory, owner_schema)?;
         CheckedMigrationPlan::from_inventory(Ok(inventory))?
-            .apply_installer_schema(db, INSTALLER_OWNER_SCHEMA, phase)
+            .apply_installer_schema(db, owner_schema, phase)
             .await
     }
 
-    fn module_migration_sources() -> Vec<super::ModuleMigrationSource<'static>> {
+    impl InstallationSchema {
+        fn owner_steps(self) -> &'static [&'static str] {
+            match self {
+                Self::Standard => INSTALLER_OWNER_SCHEMA,
+                Self::Iggy => IGGY_INSTALLER_OWNER_SCHEMA,
+            }
+        }
+
+        pub fn inventory(
+            self,
+        ) -> Result<super::MigrationInventory, super::MigrationInventoryError> {
+            super::MigrationInventory::compose(
+                platform_migrations(self),
+                &module_migration_sources(self),
+            )
+        }
+    }
+
+    const IGGY_INSTALLER_OWNER_SCHEMA: &[&str] = {
+        let [first, second, third, fourth, fifth] = *INSTALLER_OWNER_SCHEMA else {
+            panic!("update the Iggy owner phase when the standard owner phase changes");
+        };
+        &[IGGY_SCHEMA_BINDING, first, second, third, fourth, fifth]
+    };
+
+    struct BindIggyInstallation;
+    impl sea_orm_migration::MigrationName for BindIggyInstallation {
+        fn name(&self) -> &str {
+            IGGY_SCHEMA_BINDING
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MigrationTrait for BindIggyInstallation {
+        fn use_transaction(&self) -> Option<bool> {
+            Some(true)
+        }
+
+        async fn up(&self, manager: &sea_orm_migration::SchemaManager) -> Result<(), DbErr> {
+            let database = manager.get_connection();
+            if database.get_database_backend() != DbBackend::Postgres {
+                return Err(DbErr::Migration("fresh Iggy requires PostgreSQL".into()));
+            }
+            if Journal::find().count(database).await? != 0
+                || manager.has_table("tenants").await?
+                || manager.has_table("sys_events").await?
+            {
+                return Err(DbErr::Migration(
+                    "an Iggy plan can only be bound to a fresh installation".into(),
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    struct IggyOwnerReceipts;
+    impl sea_orm_migration::MigrationName for IggyOwnerReceipts {
+        fn name(&self) -> &str {
+            "m20261127_000200_prepare_iggy_owner_operation_receipts"
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MigrationTrait for IggyOwnerReceipts {
+        async fn up(&self, manager: &sea_orm_migration::SchemaManager) -> Result<(), DbErr> {
+            rustok_outbox::migration::prepare_owner_operation_receipt_schema(manager).await
+        }
+    }
+
+    const IGGY_EXCLUDED_OUTBOX_STEPS: &[&str] = &[
+        "m20260211_000001_add_event_versioning",
+        "m20260211_000002_create_sys_events",
+        "m20261007_000014_add_sys_events_claim_index",
+        "m20261007_000015_add_sys_events_retention_index",
+        "m20261007_000016_drop_sys_events_superseded_indexes",
+        "m20261118_000001_add_sys_event_consumer_retention",
+        "m20261121_000001_add_sys_events_tenant_projection",
+        "m20261127_000200_create_outbox_temporal_clock",
+        "m20261127_000201_create_outbox_execution_policy",
+        "m20261127_000202_fence_outbox_execution_policy",
+        "m20261127_000203_fence_outbox_temporal_clock",
+        "m20261127_000204_create_outbox_dispatch_attempts",
+        "m20261127_000205_create_outbox_delivery_checkpoints",
+        "m20261128_000206_fence_outbox_delivery_history",
+        "m20261128_000207_fence_outbox_event_envelope",
+        "m20261128_000208_create_outbox_event_retention_policy",
+        "m20261128_000209_fence_outbox_event_state",
+        "m20261128_000210_fence_outbox_consumer_receipts",
+        "m20261128_000211_fence_outbox_owner_receipts",
+        "m20261128_000212_bind_outbox_retry_policy",
+        "m20261128_000213_reserve_outbox_event_identities",
+        "m20261201_000214_fence_outbox_replay_generation",
+        "m20261201_000215_create_outbox_dlq_replay_audit",
+        "m20261201_000217_fence_outbox_delete_locks",
+        "m20261201_000219_fence_outbox_relation_locks",
+        "m20261201_000220_fence_outbox_policy_relation_locks",
+        "m20261201_000221_fence_outbox_attempt_settlement",
+        "m20261201_000222_allow_outbox_broker_recovery",
+        "m20261201_000223_fence_outbox_delivery_time",
+        "m20261201_000225_fence_outbox_checkpoint_outcome",
+        "m20261201_000226_fence_outbox_attempt_accounting",
+        "m20261201_000227_fence_outbox_retry_deadline",
+        "m20261201_000228_bind_outbox_primary_attempt",
+        "m20261201_000229_create_outbox_admission_waiters",
+        "m20261201_000230_fence_outbox_admission_waiters",
+        "m20261201_000231_fence_outbox_live_claims",
+        "m20261201_000232_fence_outbox_ack_time",
+        "m20261201_000233_fence_outbox_replay_audit_time",
+        "m20261201_000234_fence_outbox_trigger_schema",
+        "m20261201_000235_fence_outbox_settlement_locks",
+        "m20261201_000236_fence_outbox_receipt_admission_clock",
+        "m20261201_000237_fence_outbox_event_clock",
+        "m20261201_000238_require_outbox_replay_audit",
+        "m20261203_000001_create_outbox_consumer_positions",
+        "m20261203_000002_create_outbox_iggy_cutovers",
+        "m20261203_000003_add_outbox_consumer_routes",
+        "m20261203_000004_create_outbox_consumer_completions",
+    ];
+
+    fn module_migration_sources(
+        schema: InstallationSchema,
+    ) -> Vec<super::ModuleMigrationSource<'static>> {
+        let forum: &'static dyn rustok_core::MigrationSource = match schema {
+            InstallationSchema::Standard => &rustok_forum_migrations::ForumMigrationSource,
+            InstallationSchema::Iggy => &rustok_forum_migrations::FreshIggyForumMigrationSource,
+        };
         vec![
             super::ModuleMigrationSource::new(&rustok_modules::ModulesModule),
             super::ModuleMigrationSource::new(&rustok_tenant::TenantModule),
@@ -345,10 +553,7 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_comments::CommentsModule),
             super::ModuleMigrationSource::new(&rustok_pages::PagesModule),
             super::ModuleMigrationSource::new(&rustok_seo::SeoModule),
-            super::ModuleMigrationSource::from_source(
-                rustok_forum_migrations::MODULE_SLUG,
-                &rustok_forum_migrations::ForumMigrationSource,
-            ),
+            super::ModuleMigrationSource::from_source(rustok_forum_migrations::MODULE_SLUG, forum),
             super::ModuleMigrationSource::new(&rustok_index::IndexModule),
             super::ModuleMigrationSource::new(&rustok_search::SearchModule),
             super::ModuleMigrationSource::new(&rustok_taxonomy::TaxonomyModule),
@@ -370,7 +575,7 @@ mod composition {
 
     #[cfg(test)]
     fn collect_migration_descriptors() -> Vec<MigrationDescriptor> {
-        module_migration_sources()
+        module_migration_sources(InstallationSchema::Standard)
             .iter()
             .flat_map(|module| module.source().migration_dependencies())
             .map(MigrationDescriptor::from)
@@ -381,7 +586,7 @@ mod composition {
         /// The same compiled composition used by execution, with owner declarations.
         /// This diagnostic inventory grants no release or production authority.
         pub fn inventory() -> Result<super::MigrationInventory, super::MigrationInventoryError> {
-            super::MigrationInventory::compose(platform_migrations(), &module_migration_sources())
+            InstallationSchema::Standard.inventory()
         }
 
         fn checked_plan() -> Result<CheckedMigrationPlan, DbErr> {
@@ -424,7 +629,7 @@ mod composition {
         }
     }
 
-    fn platform_migrations() -> Vec<Box<dyn MigrationTrait>> {
+    fn platform_migrations(schema: InstallationSchema) -> Vec<Box<dyn MigrationTrait>> {
         let mut all = super::identity::migrations();
         all.extend::<Vec<Box<dyn MigrationTrait>>>(vec![
             Box::new(m20250201_000001_alter_status_to_enums::Migration),
@@ -623,6 +828,11 @@ mod composition {
         all.push(Box::new(
             rustok_iggy::migrations::JournalRetirementMigration,
         ));
+        if schema == InstallationSchema::Iggy {
+            all.retain(|step| !IGGY_EXCLUDED_OUTBOX_STEPS.contains(&step.name()));
+            all.push(Box::new(BindIggyInstallation));
+            all.push(Box::new(IggyOwnerReceipts));
+        }
         all
     }
 
@@ -825,7 +1035,7 @@ mod composition {
 
         #[test]
         fn module_migration_sources_cover_server_module_crates() {
-            let slugs = super::module_migration_sources()
+            let slugs = super::module_migration_sources(super::InstallationSchema::Standard)
                 .iter()
                 .map(|module| module.slug())
                 .collect::<Vec<_>>();
@@ -1177,7 +1387,7 @@ mod composition {
 
         #[test]
         fn migrator_collects_product_family_migration_sources() {
-            let sources = super::module_migration_sources();
+            let sources = super::module_migration_sources(super::InstallationSchema::Standard);
             for slug in ["product_relations", "product_bundles"] {
                 assert!(
                     sources.iter().any(|source| source.slug() == slug),
