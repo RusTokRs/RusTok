@@ -182,7 +182,7 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     if response.status().is_redirection() || response.url() != &endpoint {
         return Err(AuthError::Network);
     }
-    if !response.status().is_success() {
+    if response.status() != reqwest::StatusCode::OK {
         return Err(AuthError::from_status(response.status().as_u16(), is_login));
     }
     response.json::<T>().await.map_err(|_| AuthError::Network)
@@ -217,7 +217,13 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     let init = web_sys::RequestInit::new();
     init.set_method("POST");
     init.set_mode(web_sys::RequestMode::SameOrigin);
-    init.set_credentials(web_sys::RequestCredentials::SameOrigin);
+    // Public token operations must neither send the browser session nor
+    // apply a cookie returned by that operation's response.
+    init.set_credentials(if session_request {
+        web_sys::RequestCredentials::SameOrigin
+    } else {
+        web_sys::RequestCredentials::Omit
+    });
     init.set_redirect(web_sys::RequestRedirect::Error);
     init.set_cache(web_sys::RequestCache::NoStore);
     let signal = super::browser_lock::timeout_signal(10_000)?;
@@ -239,7 +245,7 @@ async fn request_session<T: serde::de::DeserializeOwned>(
     if response.redirected() || response.url() != endpoint.as_str() {
         return Err(AuthError::Network);
     }
-    if !response.ok() {
+    if response.status() != reqwest::StatusCode::OK.as_u16() {
         return Err(AuthError::from_status(response.status(), is_login));
     }
     let text = JsFuture::from(response.text().map_err(|_| AuthError::Network)?)
@@ -407,8 +413,8 @@ async fn sign_out_cookie_at(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{
-        AuthError, cookie_session_endpoint, cookie_session_is_same_origin, public_auth_endpoint,
-        sign_out_cookie_at,
+        AuthError, RestStatusResponse, cookie_session_endpoint, cookie_session_is_same_origin,
+        public_auth_endpoint, request_session, sign_out_cookie_at,
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -462,6 +468,7 @@ mod tests {
         for (status, body) in [
             ("200 OK", r#"{"status":"unknown"}"#),
             ("200 OK", "<html>login</html>"),
+            ("202 Accepted", r#"{"status":"ok"}"#),
             ("503 Service Unavailable", r#"{"status":"ok"}"#),
         ] {
             let (url, request) = mock_api(status, body, "").await;
@@ -471,6 +478,18 @@ mod tests {
             ));
             request.await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn public_auth_does_not_treat_an_accepted_request_as_a_receipt() {
+        let (url, received) = mock_api("202 Accepted", r#"{"status":"ok"}"#, "").await;
+        let endpoint = public_auth_endpoint(&url, "/api/auth/verify/confirm").unwrap();
+        let result =
+            request_session::<RestStatusResponse>(endpoint, "shop", None, false, false, None).await;
+        assert!(matches!(result, Err(AuthError::Http(202))));
+        let request = received.await.unwrap().to_ascii_lowercase();
+        assert!(!request.contains("\r\ncookie:"));
+        assert!(!request.contains("\r\nx-rustok-session-request:"));
     }
 
     #[test]

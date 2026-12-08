@@ -224,7 +224,9 @@ Confirming an email only verifies the account named by the token. Next Admin
 does not sign out or promote the browser's existing session. The completed screen
 removes the token from the URL and offers fresh sign-in. Lifecycle requests send
 no cookies and use an origin-only referrer so the same-origin admission check
-can work without receiving the token-bearing page URL.
+can work without receiving the token-bearing page URL. The lifecycle proxy
+acknowledges success only on the owner's HTTP 200 with `status: "ok"`; a
+provisional HTTP 202 is not rewritten into a success response.
 
 ### Password reset acknowledgement
 

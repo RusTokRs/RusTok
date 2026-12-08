@@ -125,6 +125,10 @@ export async function POST(request: Request): Promise<Response> {
   const passwordConfirmation = action.action === 'confirm-password-reset';
   const unconfirmedReset = (status: 502 | 503) =>
     json(status, { status: 'unconfirmed', code: 'PASSWORD_RESET_UNCONFIRMED' });
+  const invalidAcknowledgement = () =>
+    passwordConfirmation
+      ? unconfirmedReset(502)
+      : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
 
   let upstream: Response;
   try {
@@ -162,10 +166,8 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  if (!upstream.ok) {
-    const status =
-      upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
-    return json(status, {
+  if (upstream.status >= 400 && upstream.status <= 599) {
+    return json(upstream.status, {
       status: 'rejected',
       code: action.action.startsWith('confirm-')
         ? 'TOKEN_REJECTED'
@@ -173,13 +175,13 @@ export async function POST(request: Request): Promise<Response> {
     });
   }
 
+  if (upstream.status !== 200) return invalidAcknowledgement();
+
   let upstreamBody: unknown;
   try {
     upstreamBody = await upstream.json();
   } catch {
-    return passwordConfirmation
-      ? unconfirmedReset(502)
-      : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
+    return invalidAcknowledgement();
   }
   if (
     !upstreamBody ||
@@ -187,9 +189,7 @@ export async function POST(request: Request): Promise<Response> {
     !('status' in upstreamBody) ||
     upstreamBody.status !== 'ok'
   ) {
-    return passwordConfirmation
-      ? unconfirmedReset(502)
-      : json(502, { status: 'rejected', code: 'INVALID_AUTH_RESPONSE' });
+    return invalidAcknowledgement();
   }
 
   // The owner invalidated sessions for the account named by the reset token.

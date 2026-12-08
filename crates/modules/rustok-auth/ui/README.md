@@ -44,6 +44,12 @@ The server uses Leptos's registered POST paths to apply the shared Auth
 ingress budget before a relay forwards the request. Read-only current-user
 and the general GraphQL relay stay on the general API budget.
 
+Direct Leptos browser requests for public email verification, password
+reset confirmation and invite acceptance use Fetch's omit-credentials mode
+while keeping same-origin enforcement. Session operations retain same-origin
+cookie credentials. JSON REST writes and refresh require HTTP 200 and a valid
+owner response before acknowledging success.
+
 ## Host-resolved public tenant binding
 
 `AuthProvider` accepts optional `tenant_slug`. Before browser silent refresh, it calls

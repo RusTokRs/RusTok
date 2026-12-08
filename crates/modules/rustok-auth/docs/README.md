@@ -2012,6 +2012,14 @@ for reset and verification. It enforces same-origin requests, bounded JSON
 bodies, a fixed upstream path allow-list, and non-cacheable responses. It does
 not forward browser cookies or arbitrary upstream paths.
 
+The Next Admin lifecycle proxy and Leptos REST clients accept a final HTTP
+200 and validate the expected response body before acknowledging success.
+An HTTP 202 does not confirm email verification, password reset, invite
+acceptance or a session transition. In the Leptos browser, public REST
+verification, reset confirmation and invitation calls omit cookie
+credentials in both directions; session endpoints retain their cookie
+behavior. Regression sources are authored, unrun.
+
 The Leptos verification screen refreshes an existing registration session after
 confirmation. If invite acceptance did not establish a session, or that refresh
 cannot be confirmed, the client does not treat the stale projection as
