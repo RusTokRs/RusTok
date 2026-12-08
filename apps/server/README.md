@@ -56,6 +56,9 @@ database or task-drain operations.
   the mounted admin shell or return the JSON 404 if it is disabled.
   Explicit server routes continue to take precedence.
 - Host runtime orchestration, background tasks, and platform-owned control planes.
+  When `OTEL_ENABLED` selects OTLP export, initialize the exporter on the
+  server's Tokio runtime before host startup and flush it before that runtime
+  is dropped, including when host startup returns an error.
 
 ## Entry points
 

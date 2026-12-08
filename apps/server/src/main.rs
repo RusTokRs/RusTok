@@ -32,16 +32,21 @@ fn main() -> eyre::Result<()> {
         return Err(eyre::eyre!("Unknown rustok-server command"));
     }
 
-    let telemetry_cfg = telemetry_config();
-    let has_otel = telemetry_cfg.otel.is_some();
-    let _telemetry = rustok_telemetry::init(telemetry_cfg)?;
     let stack_size =
         parse_thread_stack_size(std::env::var("RUSTOK_THREAD_STACK_SIZE").ok().as_deref());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(stack_size)
         .build()?;
-    let result = runtime.block_on(rustok_server::host::run());
+    runtime.block_on(run_server())
+}
+
+async fn run_server() -> eyre::Result<()> {
+    // The OTLP gRPC channel spawns its worker on the current Tokio runtime.
+    let telemetry_cfg = telemetry_config();
+    let has_otel = telemetry_cfg.otel.is_some();
+    let _telemetry = rustok_telemetry::init(telemetry_cfg)?;
+    let result = rustok_server::host::run().await;
     if result.is_err() {
         tracing::error!(
             failure_code = "server_host_terminated",
@@ -49,7 +54,7 @@ fn main() -> eyre::Result<()> {
         );
     }
     if has_otel {
-        runtime.block_on(rustok_telemetry::otel::shutdown());
+        rustok_telemetry::otel::shutdown().await;
     }
     result.map_err(Into::into)
 }

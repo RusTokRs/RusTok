@@ -14,7 +14,7 @@ pub use principal_registry::{StoragePrincipalPurpose, StoragePrincipalRegistrati
     StoragePrincipalRecord};
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::{OnceCell, OwnedRwLockReadGuard, RwLock};
 use uuid::Uuid;
