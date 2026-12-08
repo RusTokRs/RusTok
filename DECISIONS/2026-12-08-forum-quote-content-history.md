@@ -1,8 +1,8 @@
 # Forum quote references pin immutable localized content snapshots with publication proof
 
 - Date: 2026-12-08
-- Decision status: Proposed
-- Implementation status: Not started
+- Decision status: Accepted
+- Implementation status: In progress
 - Owners: rustok-forum
 - Extends: [Forum first-publication event lifecycle](./2026-10-28-forum-first-publication-event-lifecycle.md)
 - Supersedes: None
@@ -28,48 +28,54 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Decision
 
-**Proposed architecture:**
+**Accepted architecture:**
 
 1. Keep `forum_relation_revisions.revision_id` as the stable quote-reference
    identity. Do not reinterpret it as a content revision ID.
-2. Add immutable, tenant-scoped localized content snapshots containing the exact
-   canonical serialized discussion body, target kind, target ID, locale and creation
-   time.
-3. Add an immutable mapping from each quoteable relation revision to exactly one
-   content snapshot. The mapping must match tenant, target kind, target ID and locale.
-   Relation-only edits may reuse the same content snapshot when the body is unchanged.
-4. Add an immutable publication-admission record for a content snapshot. It must
-   reference the exact `forum_domain_events.sequence_no` that proves the target's
-   publication lifecycle admission:
-   - topics: `forum.topic.created` with a public status or
-     `forum.topic.status_changed` with a public `new_status`;
-   - replies: `forum.reply.created` with `approved` status or
-     `forum.reply.status_changed` with `approved` `new_status`.
-   Admission is written in the same transaction that captures or publishes the
-   corresponding content version. A pending edit is not admitted until its
-   publication transition is recorded.
-5. Every body writer must atomically capture the exact localized body and advance
-   the relation-revision mapping. This includes normal topic/reply writes, import,
-   fork/split, exact UGC translation application and lifecycle restore/approval
-   paths. A writer that cannot preserve or materialize the relation projection must
-   fail closed rather than create a misleading quote version.
-6. New quote references require a matching relation-revision mapping, publication
-   admission and current target Read authority. Reply targets additionally require
-   current parent-topic Read authority and the canonical topic audience decision.
-7. A public historical resolver returns only the exact mapped locale/body, verifies
-   its publication admission, then rechecks current target and parent visibility.
-   It never falls back to another locale or to the current body.
-8. Existing relation revisions without an exact mapping and publication proof remain
-   unavailable. Do not backfill them from current content, infer publication from
-   current status, reverse a fingerprint, or guess from timestamps. Existing exact
-   references remain preservable but are not rendered when their history is
-   unprovable.
+2. Add immutable, tenant-scoped `forum_quote_content_snapshots`. Each row stores
+   the exact target kind/ID, locale, topic title when applicable, canonical
+   serialized discussion body, and the sequence number of the domain event emitted
+   for that exact content capture.
+3. Add immutable `forum_quote_revision_content` mappings. Every new relation
+   revision maps to the exact content snapshot for its target and locale. Relation-
+   only revisions may reuse the latest unchanged body snapshot.
+4. Add immutable `forum_quote_content_publications` admission records. A snapshot
+   is admitted only when it is captured while its topic is `open` or its reply is
+   `approved`, or when it was captured while non-public and the target later
+   transitions to those states. The admission row records the exact
+   `forum_domain_events.sequence_no`, evidence kind and public status. It never
+   infers publication from current status during a read.
+5. Database triggers capture every topic translation and reply-body insert/update,
+   append the exact locale-scoped content event, create the immutable snapshot, and
+   append a relation revision when a body writer bypasses relation materialization.
+   A relation-revision insert trigger maps the revision to the latest snapshot for
+   that exact tenant/target/locale. The canonical relation service's later
+   fingerprinted revision maps to the same snapshot.
+6. Status-transition triggers append publication admission for the latest snapshot
+   of every locale when a topic becomes `open` or a reply becomes `approved`.
+   A body snapshot captured while already public is admitted against its own
+   content event. Already admitted snapshots are not re-admitted.
+7. At migration cutover, capture one new current-content snapshot for every
+   existing localized topic/reply body, append a new relation revision for each,
+   and admit only bodies whose current lifecycle status is public. This is a
+   current-state cutover, not a historical backfill: pre-cutover relation revision
+   IDs remain unmapped and unavailable.
+8. New quote references require a matching snapshot mapping, publication admission,
+   target Read authority, and current parent-topic Read/audience admission for
+   reply targets.
+9. The shared historical quote resolver returns only the exact mapped locale/body,
+   verifies publication admission, then rechecks current target and parent access.
+   It never falls back to the current body or another locale.
+10. GraphQL, REST and Native APIs are adapters over the same Forum quote-read owner.
+    No transport may resolve historical quote bodies independently.
 
 ## Sources of truth and ownership
 
 - `rustok-forum` owns relation revisions, localized content snapshots, their
   mapping, publication-admission records and the public quote resolver.
-- `forum_domain_events` remains the canonical immutable publication journal.
+- `forum_domain_events` is the canonical immutable lifecycle/content event journal.
+  Content-capture events identify the exact snapshot; status-transition events
+  establish later publication admission.
 - Topic/reply current rows and audience policies remain the current-visibility
   authority; publication history does not grant current access.
 - GraphQL, REST and Native APIs are adapters over the same Forum quote-read owner.
@@ -82,8 +88,8 @@ The host `sys_events` outbox is not a historical source of truth.
 - A relation revision with an exact snapshot mapping and publication admission can
   be resolved only while current target access also succeeds.
 - A relation-only revision may map to an existing exact body snapshot.
-- A content revision that becomes public after moderation receives admission only
-  after the publication transition is durably recorded.
+- A snapshot captured while pending receives no admission until a status-transition
+  event makes its target public.
 - A historical quote remains pinned to its original target, relation revision,
   localized body and locale.
 
@@ -108,11 +114,13 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Data, transaction, and concurrency boundary
 
-- Snapshot creation, relation-revision mapping, relation projection writes and
-  publication admission commit atomically with the owning content/relation write.
-- Database constraints bind mapping rows to the same tenant, target and locale as
-  both the relation revision and content snapshot.
-- Publication admission references a Forum domain-event sequence and is append-only.
+- Content event, content snapshot, relation revision and mapping are captured in
+  the same database transaction as the body insert/update.
+- Status event and publication admission commit atomically with the status
+  transition.
+- Database constraints bind tenant, target kind, target ID and locale to both the
+  relation revision and content snapshot.
+- Snapshot, mapping and publication rows are append-only and deletion-restricted.
 - Quote resolution is a read operation; it does not repair or mutate history.
 - Current access is re-evaluated for every resolution. A publication record is not
   an authorization grant.
@@ -127,12 +135,20 @@ The host `sys_events` outbox is not a historical source of truth.
 - Principal: current authenticated/public reader context is checked on every read.
 - Audience: current category/topic policy and host facts are evaluated through the
   canonical owner context.
-- Time: publication evidence uses the immutable event sequence, not timestamp
-  ordering heuristics.
+- Lifecycle: topic `open` and reply `approved` are the publication states.
+- Event sequence: exact immutable Forum journal rows are referenced; timestamps
+  are not used to infer publication order.
 
 ## Events and projections
 
-- `forum_domain_events` is the only durable publication-history journal.
+- Content capture emits locale-scoped `forum.topic.updated` /
+  `forum.reply.updated` domain events and stores their sequence numbers with the
+  snapshots. Initial locale/body inserts also emit a content-capture event.
+- Status transitions to `open` / `approved` use the existing
+  `forum.topic.status_changed` / `forum.reply.status_changed` journal events
+  as publication evidence.
+- The cutover emits explicit `change_scope=quote_content_snapshot` events; it
+  does not claim that old revisions were historically reconstructed.
 - Snapshot and mapping tables are authoritative owner state, not caches.
 - Content updates that change a quoteable version advance the relation revision
   mapping in the same transaction.
@@ -150,15 +166,16 @@ The host `sys_events` outbox is not a historical source of truth.
 ## Migration and cutover
 
 - Additive schema only; no rewrite of existing relation revisions.
-- Do not backfill old rows unless an independent, exact body and publication proof
-  exists. The initial cutover deliberately leaves unprovable legacy revisions
-  unavailable.
+- Capture the exact current body at cutover as a new snapshot and a new relation
+  revision. Do not map the pre-cutover revision ID to that new snapshot.
+- Historical pre-cutover relation revisions remain unavailable unless an exact
+  mapping and publication proof already exists.
 - New content/relation writes begin producing mapped snapshots after the migration
   and owner cutover.
 - GraphQL, REST and Native adapters must switch to the canonical resolver before
   historical quote text is considered delivered.
-- Rollback must not delete snapshots or admission evidence after they have become
-  referenced by committed quote relations.
+- Rollback is refused once snapshot rows exist; immutable history must not be
+  silently discarded.
 
 ## Alternatives considered
 
@@ -176,8 +193,9 @@ The host `sys_events` outbox is not a historical source of truth.
 
 ## Verification
 
-- SQLite and PostgreSQL migration tests prove tenant/target/locale mapping integrity,
-  append-only snapshots, event-backed publication admission and rollback safety.
+- SQLite and PostgreSQL migration tests prove tenant/target/locale mapping
+  integrity, current-state cutover, append-only snapshots, event-backed
+  publication admission and rollback protection.
 - Owner tests cover exact locale, historical body after later edits, pending edits,
   publication approval, legacy unmapped revisions, no fallback, and revocation of
   target/parent access.
@@ -191,9 +209,9 @@ The host `sys_events` outbox is not a historical source of truth.
 ## Consequences
 
 - Historical quote text becomes a first-class, immutable Forum-owned read model.
-- Some legacy quote references will remain unavailable rather than displaying
-  potentially incorrect text.
-- Every content writer must participate in snapshot/relation revision admission;
-  UGC and import paths require particular care.
+- Existing quotes pinned to pre-cutover revisions remain unavailable until their
+  source is explicitly updated to a new provable reference.
+- Every body writer is covered by database capture triggers, including UGC and
+  import paths that do not materialize mention relations.
 - The public resolver must remain coupled to current target and parent audience
   authorization, even after a version has publication proof.

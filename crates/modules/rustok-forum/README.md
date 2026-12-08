@@ -592,8 +592,8 @@ wrappers. Each one has an owner decision or a follow-up task in
 - Topic move (`FORUM-21A`) has an owner service but no transport or UI.
   Topic revision history has services but no API or UI. History and relation snapshot services require
   resource Read plus Manage-All; ordinary current-content read is not historical access. Historical
-  quote text is not yet publicly resolvable; the proposed [quote content history ADR](../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
-  defines immutable body snapshots and publication proof. Newly added
+  quote text is not yet publicly resolvable; the accepted [quote content history ADR](../../../DECISIONS/2026-12-08-forum-quote-content-history.md)
+  defines immutable body snapshots, revision mappings and publication proof. Newly added
   quote references require target Read and parent topic Read (including reply targets), plus
   non-public target/parent admission, while exact existing references remain preservable. New targets use the canonical transactional parent-topic audience,
   including inherited category and topic-local restrictions, with host facts and the actual caller context.
