@@ -150,7 +150,12 @@ When `use_reactions` is true, the Reactions module must be enabled: missing/disa
 Reactions yields `FORUM_REACTIONS_CAPABILITY_UNAVAILABLE`, never a silent switch to
 internal votes. Optional Reactions absence does not block locally decidable unrelated
 operations. An incomplete configured settings-reader pair is a separate dependency
-failure, not evidence that no engagement override exists.
+failure, not evidence that no engagement override exists. Both topic and reply
+cursor read models preserve the configured engagement settings. Vote summaries
+suppress internal votes only for Reactions mode or its specific missing capability;
+other settings capability failures remain typed errors. The topic cursor read
+model also retains the selected Taxonomy provider for inherited base visibility.
+Regressions are authored, not executed.
 
 See the canonical settings contract in
 [`docs/architecture/settings.md`](../../../docs/architecture/settings.md).

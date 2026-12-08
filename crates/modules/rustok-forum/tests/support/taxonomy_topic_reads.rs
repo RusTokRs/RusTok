@@ -96,6 +96,20 @@ async fn inherited_base_floor_hides_descendant_topic_across_read_and_discovery_o
         .unwrap()
         .is_empty()
     );
+    let read_model = rustok_forum::ForumReadModelService::new(db.clone())
+        .with_taxonomy_port(Arc::new(port.clone()))
+        .with_settings_providers(public_read_settings());
+    let page = read_model
+        .list_topics(
+            port.tenant,
+            rustok_core::SecurityContext::public_read(),
+            rustok_forum::TopicCursorQuery::default(),
+        )
+        .await
+        .unwrap();
+    assert!(page.items.is_empty());
+    assert!(!page.has_more);
+
     // No translation/body/revision tables exist: denial must happen before any content hydration.
     for field in [
         "forumStorefrontAudienceTopic",
