@@ -24,30 +24,36 @@ future physical generation of a published digest. Logical digest references
 continue to deduplicate content; resolve them to one active physical generation
 through the Modules owner, not through a storage listing or cache.
 
-The first implementation slice covers direct private object and chunk uploads.
-The permanent allocation table is keyed globally by storage key and records
-tenant, data owner, namespace instance and publication state. It is not a
-second object metadata index. The current live object/chunk row remains the
-owner reference; allocation evidence remains even after that row disappears.
+The implementation covers direct private object and chunk uploads plus
+snapshot and restore copies. The permanent allocation table is keyed globally
+by storage key and records tenant, data owner, namespace instance, publication
+state and one-way retirement time. It is not a second object metadata index.
+The current live object/chunk/snapshot row remains the owner reference;
+allocation evidence remains after that row disappears. Snapshot copy intents
+also persist the source namespace identity so source bytes cannot be read from
+a different owner instance on replay.
 
 ## Invariants and transaction boundary
 
-Reserve the exact key and commit before any external create. A duplicate
-allocation is an error, never a retry using that key. The only state transition
-is reserved to published, in the same owner transaction as live metadata.
-The database forbids deletion and identity/state reset. No remote storage
-call holds the owner SQL transaction. Failed or ambiguous operations preserve
-the allocation indefinitely. Reserved keys may have an in-flight write and
-do not authorize collection; future orphan reconciliation must establish
-terminal publication authority before deleting them.
+Reserve the exact destination key and commit before any external create. A
+duplicate allocation is an error, never a retry using that key. The only
+publication transition is reserved to published, in the same owner transaction
+as live metadata. Published keys may transition once to retired before an
+authorized delete; retirement is irreversible. The database forbids deletion,
+identity rewriting, state reset and retirement reversal. No remote storage call
+holds the owner SQL transaction. Failed or ambiguous reservations remain
+reserved and do not authorize collection.
 
-Collection requires the exact owner scope, live-reference and retention
-checks and a durable claim before deletion. Only permanent published identities
-authorize expired-claim takeover; an already absent object may complete that
-claim. An old collector cannot delete a later upload through the canonical
-allocator. Unregistered keys cannot be reclaimed automatically. The direct
-upload slice does not establish independent retention-hold atomicity or
-authorize cleanup of other object classes.
+Snapshot/restore intents bind both source and destination namespace identities.
+A source must match the exact snapshot object/manifest and be published and
+non-retired before copying. A target may be written only while reserved. If a
+published target is missing, retry fails closed instead of recreating bytes at
+the same physical key. Snapshot collection retires all snapshot keys atomically
+with the durable collecting decision; resumed deletion validates the exact
+retired identity and accepts NotFound. Object GC retires the exact key in the
+same transaction as its durable claim. An old worker cannot delete a later
+allocation because the key can never be reused. Unregistered historical
+orphans cannot be reclaimed automatically.
 
 For the future digest CAS cutover, a durable active mapping and a separate
 physical generation ledger must be bound to publication reservations and GC
@@ -66,19 +72,23 @@ not an allocation authority.
 
 ## Migration and failure semantics
 
-Drain old writers and collectors before applying the migration. New direct
-private object/chunk allocations retain the calendar/shard policy and use
-the disjoint object and part suffixes. Confirm those suffix spaces are unused
-before cutover. Existing bin/chunk/snapshot and digest keys retain their
-references without guessing deleted history. Older queued collection can
-perform its initial delete; interrupted older claims require offline
+Drain old writers and collectors before applying the migration. Migration
+000230 binds source namespace identity to existing snapshot/restore intents,
+backfills known keys from live object rows, idempotency operations, upload
+chunks, GC candidates, snapshot objects and copy intents, and retires keys for
+snapshots already collecting. It aborts on conflicting owner mappings,
+repeated operation keys, or collisions between snapshot generations and other
+physical-key roles rather than guessing. Historical keys with no surviving
+database evidence cannot be reconstructed and still require offline
 reconciliation. Never prune the allocation table or downgrade it.
 
-The remaining CAS and copy/snapshot/restore writers require a coordinated
-cutover with actual byte verification, a drain of old effects, and retention
-of historical allocation evidence. The target digest layout and migration
-must be specified before changing those writers. There is no automatic
-legacy recovery based on a missing candidate or expired lease.
+New private object, chunk, snapshot and restore keys use disjoint suffixes
+`object`, `part`, `snapshot`, and `restore`. The remaining object-migration
+and published-CAS writers require a coordinated cutover with actual byte
+verification, a drain of old effects, and retained generation evidence. The
+target digest layout and migration must be specified before changing those
+writers. There is no automatic legacy recovery based on a missing candidate
+or expired lease alone.
 
 ## Alternatives and consequences
 

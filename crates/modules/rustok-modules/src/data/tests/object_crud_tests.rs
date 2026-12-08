@@ -181,6 +181,21 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
         .sweep_tenant(scope.tenant_id, 10, &policy).await.unwrap();
     assert_eq!(result.deleted, 1);
     assert!(storage.objects.head(&Path::from(stored.storage_key.as_str())).await.is_err());
+    let retired_row = database
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT retired_at IS NOT NULL AS retired
+                 FROM module_artifact_data_physical_keys WHERE storage_key = {}",
+                backend.placeholder(1),
+            ),
+            vec![stored.storage_key.clone().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let retired: i64 = retired_row.try_get("", "retired").unwrap();
+    assert_eq!(retired, 1, "GC must retire the physical identity before delete");
     // The physical key remains allocated after the candidate and bytes disappear.
     assert!(broker.put_object(&scope, upload("after-gc", b"new")).await.is_err());
     assert!(database.execute_unprepared("DELETE FROM module_artifact_data_physical_keys").await.is_err());

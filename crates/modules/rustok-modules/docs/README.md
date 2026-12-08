@@ -119,17 +119,28 @@ namespace-first calendar/shard layout but use the disjoint `.object` and
 or an uncertain allocation result never authorizes a put. Only the exact
 owner transaction publishing live metadata advances reserved to published.
 The allocation survives deletion, failed writes, and namespace purge.
-Database guards prohibit deletion, rewriting identities, and state reset.
+Snapshot and restore copy intents persist both the source namespace identity
+and the destination allocation. A source must still be published and
+non-retired before it can be copied. Only a reserved destination may receive
+bytes; a published key is never rewritten if its bytes disappear.
 
-GC rechecks live chunks in addition to object and staging-snapshot
-references. Reserved-only keys cannot be collected. Expired claims are
-reclaimable only with published allocation evidence, and a missing object
-can then complete the exact claim. Older queued keys still permit their
-first delete, but an interrupted claim needs offline reconciliation.
-Drain old writers/collectors before migration and ensure the new suffix
-space is empty; historical deleted keys cannot be reconstructed. Reserved
-orphan allocations are intentionally retained. Independent retention races,
-copy/restore/snapshot key reuse, and published digest CAS generations remain
+The one-way lifecycle is reserved, published, then retired. Snapshot collection
+retires every exact snapshot-owned key in the same transaction that commits
+the collecting decision, before crossing the object-store boundary. A resumed
+collector verifies the retired owner-scoped identity and accepts NotFound;
+it never recreates or republishes those bytes. Object GC similarly retires
+the key with its durable delete claim. Database guards prohibit key deletion,
+identity rewriting, state reset, and retirement reversal.
+
+Migration 000230 adds retirement authority, binds source namespace identity
+to existing copy intents, and backfills surviving legacy evidence from live
+objects, idempotency receipts, upload chunks, GC candidates, snapshot rows and
+copy intents. It aborts on conflicting or reused physical keys rather than
+guessing. Existing collecting snapshots are retired during cutover. Keys with
+no surviving database evidence cannot be reconstructed; old writers and
+collectors must be drained before migration, and unknown orphan keys still
+require offline reconciliation. Reserved-only allocations remain retained.
+Object migration and published digest CAS physical-generation cutover remain
 pending. See [physical object identity ADR](../../../../DECISIONS/2026-12-08-module-physical-object-identity.md).
 Regression sources are authored; database and storage execution are pending.
 
@@ -1118,7 +1129,11 @@ but cannot shorten retention. The bounded collector requires separate host
 authorization plus an explicit policy-snapshot rule with no audit or rollback hold before persisting a
 resumable `collecting` decision. Missing policy retains data; final collection
 preserves independent audit facts and emits an outbox event rather than using
-implicit age-only GC.
+implicit age-only GC. The collector retires all snapshot-owned physical keys
+in the same transaction as the durable `collecting` decision, then deletes
+bytes outside the transaction. A resumed collection validates the exact
+retired owner-scoped key and treats NotFound as completion; retired keys can
+never be reserved or republished.
 
 Post-purge recovery derives the exact retired installation, stable owner,
 contract, and current tombstoned namespace. Prepare requires the exact purge

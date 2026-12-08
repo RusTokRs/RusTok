@@ -131,6 +131,19 @@ async fn scalar(db: &DatabaseConnection, sql: &str) -> i64 {
         .expect("scalar value")
 }
 
+async fn scalar_with(
+    db: &DatabaseConnection,
+    sql: &str,
+    values: Vec<sea_orm::Value>,
+) -> i64 {
+    db.query_one_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
+        .await
+        .expect("parameterized scalar SQL")
+        .expect("parameterized scalar row")
+        .try_get("", "value")
+        .expect("parameterized scalar value")
+}
+
 #[tokio::test]
 async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_holds() {
     let db = Database::connect("sqlite::memory:").await.expect("sqlite");
@@ -251,6 +264,25 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
          revision,created_at,updated_at) VALUES (?1,?2,?3,'payload',?4,'application/octet-stream',?5,?6,4,?7,?7)",
         vec![tenant_id.to_string().into(),owner_id.to_string().into(),source.namespace_instance_id.to_string().into(),
              source_key.clone().into(),i64::try_from(bytes.len()).expect("size").into(),digest.into(),now.into()]).await;
+    execute(
+        &db,
+        "INSERT INTO module_artifact_data_physical_keys
+         (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
+         VALUES (?1,?2,?3,?4,'reserved')",
+        vec![
+            source_key.clone().into(),
+            tenant_id.to_string().into(),
+            owner_id.to_string().into(),
+            source.namespace_instance_id.to_string().into(),
+        ],
+    )
+    .await;
+    execute(
+        &db,
+        "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key=?1",
+        vec![source_key.clone().into()],
+    )
+    .await;
     let context = ModuleCommandContext {
         actor_id,
         tenant_id: Some(tenant_id),
@@ -281,7 +313,7 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .await
         .expect("copy and finalize actual snapshot");
     assert_eq!(
-        service.create(create).await.expect("exact snapshot replay"),
+        service.create(create.clone()).await.expect("exact snapshot replay"),
         snapshot
     );
     assert_eq!(
@@ -302,24 +334,68 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .expect("snapshot object")
         .try_get("", "snapshot_storage_key")
         .expect("snapshot key");
-    execute(
-        &db,
-        "UPDATE module_artifact_data_namespaces SET state='purged',purged_at=?1
-        WHERE namespace_instance_id=?2",
-        vec![now.into(), source.namespace_instance_id.to_string().into()],
-    )
-    .await;
+    assert_eq!(
+        scalar_with(
+            &db,
+            "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+             WHERE storage_key=?1 AND tenant_id=?2 AND data_owner_id=?3
+               AND namespace_instance_id=?4 AND state='published' AND retired_at IS NULL",
+            vec![
+                snapshot_key.clone().into(),
+                tenant_id.to_string().into(),
+                owner_id.to_string().into(),
+                source.namespace_instance_id.to_string().into(),
+            ],
+        )
+        .await,
+        1
+    );
+    storage
+        .objects
+        .delete(&Path::from(snapshot_key.as_str()))
+        .await
+        .expect("simulate missing published snapshot bytes");
+    assert!(matches!(
+        service.create(create.clone()).await,
+        Err(ArtifactDataError::SnapshotIntegrity)
+    ));
+    assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_err());
+    storage
+        .objects
+        .put(&Path::from(snapshot_key.as_str()), bytes.clone().into())
+        .await
+        .expect("restore immutable snapshot fixture bytes");
     execute(
         &db,
         "DELETE FROM module_artifact_data_objects WHERE namespace_instance_id=?1",
         vec![source.namespace_instance_id.to_string().into()],
     )
     .await;
+    execute(
+        &db,
+        "UPDATE module_artifact_data_physical_keys SET retired_at=?1
+         WHERE storage_key=?2 AND state='published' AND retired_at IS NULL",
+        vec![now.into(), source_key.clone().into()],
+    )
+    .await;
     storage
         .objects
-        .delete(&Path::from(source_key))
+        .delete(&Path::from(source_key.as_str()))
         .await
-        .expect("remove purged source bytes");
+        .expect("remove retired source bytes");
+    // A committed snapshot replay reads its immutable snapshot target only;
+    // it must not require or recreate its now-retired source object.
+    assert_eq!(
+        service.create(create.clone()).await.expect("replay committed snapshot"),
+        snapshot
+    );
+    execute(
+        &db,
+        "UPDATE module_artifact_data_namespaces SET state='purged',purged_at=?1
+         WHERE namespace_instance_id=?2",
+        vec![now.into(), source.namespace_instance_id.to_string().into()],
+    )
+    .await;
     storage
         .objects
         .put(
@@ -418,7 +494,7 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .await.expect("restore reservation SQL").expect("restore intent").try_get("","target_storage_key").expect("reserved key");
     storage
         .objects
-        .put(&Path::from(snapshot_key), bytes.clone().into())
+        .put(&Path::from(snapshot_key.as_str()), bytes.clone().into())
         .await
         .expect("repair fixture bytes");
     let restored = service
@@ -468,6 +544,22 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
             "SELECT count(*) AS value FROM module_artifact_data_snapshot_copy_intents WHERE status='committed'"
         ).await,
         2
+    );
+    assert_eq!(
+        scalar_with(
+            &db,
+            "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+             WHERE storage_key=?1 AND tenant_id=?2 AND data_owner_id=?3
+               AND namespace_instance_id=?4 AND state='published' AND retired_at IS NULL",
+            vec![
+                reserved.clone().into(),
+                tenant_id.to_string().into(),
+                owner_id.to_string().into(),
+                target.namespace_instance_id.to_string().into(),
+            ],
+        )
+        .await,
+        1
     );
     assert_eq!(
         scalar(
@@ -544,13 +636,112 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
             .await
             .is_ok()
     );
+    // Simulate a process crash after the durable collection decision and
+    // physical-key retirement, but after the external delete has completed.
+    // The resumed collector must accept NotFound only for this retired key.
+    let collection_id = Uuid::new_v4();
+    execute(
+        &db,
+        "INSERT INTO module_artifact_data_snapshot_collections
+         (collection_id,tenant_id,snapshot_id,data_owner_id,namespace_instance_id,
+          policy_snapshot_id,actor_id,trace_id,correlation_id,idempotency_key,reason,
+          object_count,collecting_at,completed_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,1,?12,NULL)",
+        vec![
+            collection_id.to_string().into(),
+            tenant_id.to_string().into(),
+            snapshot.snapshot_id.to_string().into(),
+            owner_id.to_string().into(),
+            source.namespace_instance_id.to_string().into(),
+            collection.policy_snapshot_id.clone().into(),
+            actor_id.to_string().into(),
+            collection.context.trace_id.clone().into(),
+            collection.context.correlation_id.to_string().into(),
+            collection.context.idempotency_key.to_string().into(),
+            collection.reason.clone().into(),
+            now.into(),
+        ],
+    )
+    .await;
+    execute(
+        &db,
+        "UPDATE module_artifact_data_snapshots SET status='collecting'
+         WHERE tenant_id=?1 AND snapshot_id=?2 AND status='ready'",
+        vec![
+            tenant_id.to_string().into(),
+            snapshot.snapshot_id.to_string().into(),
+        ],
+    )
+    .await;
+    execute(
+        &db,
+        "UPDATE module_artifact_data_physical_keys SET retired_at=?1
+         WHERE storage_key=?2 AND tenant_id=?3 AND data_owner_id=?4
+           AND namespace_instance_id=?5 AND state='published' AND retired_at IS NULL",
+        vec![
+            now.into(),
+            snapshot_key.clone().into(),
+            tenant_id.to_string().into(),
+            owner_id.to_string().into(),
+            source.namespace_instance_id.to_string().into(),
+        ],
+    )
+    .await;
+    storage
+        .objects
+        .delete(&Path::from(snapshot_key.as_str()))
+        .await
+        .expect("simulate delete before collection completion");
+
+    let resumed = collector
+        .collect(collection, &collection_policy)
+        .await
+        .expect("resume retired snapshot collection");
+    assert_eq!(resumed.collected, 1);
+    assert_eq!(resumed.resumed, 1);
+    assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_err());
+    assert!(storage.objects.head(&Path::from(reserved.as_str())).await.is_ok());
     assert_eq!(
-        collector
-            .collect(collection, &collection_policy)
-            .await
-            .expect("released collection")
-            .collected,
+        scalar_with(
+            &db,
+            "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+             WHERE storage_key=?1 AND state='published' AND retired_at IS NOT NULL",
+            vec![snapshot_key.clone().into()],
+        )
+        .await,
         1
     );
-    assert!(storage.objects.head(&Path::from(reserved)).await.is_ok());
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_data_physical_keys SET retired_at=NULL WHERE storage_key=?1",
+        vec![snapshot_key.clone().into()],
+    )).await.is_err());
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_data_physical_keys SET state='reserved' WHERE storage_key=?1",
+        vec![snapshot_key.clone().into()],
+    )).await.is_err());
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_physical_keys WHERE storage_key=?1",
+        vec![snapshot_key.clone().into()],
+    )).await.is_err());
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE module_artifact_data_snapshot_copy_intents
+         SET source_namespace_instance_id=?1 WHERE operation_kind='snapshot'",
+        vec![Uuid::new_v4().to_string().into()],
+    )).await.is_err());
+    assert!(db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO module_artifact_data_physical_keys
+         (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
+         VALUES (?1,?2,?3,?4,'reserved')",
+        vec![
+            snapshot_key.into(),
+            tenant_id.to_string().into(),
+            owner_id.to_string().into(),
+            source.namespace_instance_id.to_string().into(),
+        ],
+    )).await.is_err());
 }

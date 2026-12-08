@@ -18,8 +18,8 @@ use crate::{
     ArtifactDataError, ArtifactDataObject, ArtifactDataQuota, ArtifactDataRecord,
     ArtifactDataScope, ControlPlaneInfrastructure, ModuleCommandContext,
     data::{
-        artifact_data_value_size, configure_tenant_scope, namespace_lock_clause, revision_value,
-        uuid_from_row,
+        artifact_data_value_size, configure_tenant_scope, namespace_lock_clause,
+        private_object_key_state, retire_private_object_key, revision_value, uuid_from_row,
     },
     data_snapshot_intents::{
         ArtifactDataSnapshotIntentService, SnapshotCopyIntent, SnapshotCopyKind,
@@ -296,7 +296,7 @@ where
         reserve_restore_snapshot_hold_on(&transaction, &request, &request_digest).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
         let copied = self
-            .copy_restore_objects(&request, &request_digest, &objects)
+            .copy_restore_objects(&request, &request_digest, &snapshot.scope, &objects)
             .await?;
         // Reservations and bytes survive an uncertain metadata commit. They are
         // reconciled from exact parent metadata, never deleted because commit failed.
@@ -517,6 +517,7 @@ where
                 .publish_reserved_copy(
                     SnapshotCopyRequest {
                         scope: &scope,
+                        source_scope: &scope,
                         snapshot_id,
                         operation_id: snapshot_id,
                         operation_kind: SnapshotCopyKind::Snapshot,
@@ -536,7 +537,7 @@ where
             if !matches!(status.as_str(), "staging" | "ready") {
                 return Err(ArtifactDataError::SnapshotPrecondition);
             }
-            transaction
+            let linked = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
@@ -559,6 +560,9 @@ where
                 ))
                 .await
                 .map_err(snapshot_storage_error)?;
+            if linked.rows_affected() != 1 {
+                return Err(ArtifactDataError::SnapshotPrecondition);
+            }
             mark_copy_intent_committed_on(&transaction, &intent)
                 .await
                 .map_err(snapshot_storage_error)?;
@@ -579,6 +583,23 @@ where
             .reserve_intent(request, candidate)
             .await
             .map_err(snapshot_storage_error)?;
+        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id).await?;
+        let allocation = private_object_key_state(
+            &transaction,
+            intent.tenant_id,
+            intent.data_owner_id,
+            intent.namespace_instance_id,
+            &intent.target_storage_key,
+        )
+        .await?;
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        let Some((allocation_state, retired)) = allocation else {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        };
+        if retired || !matches!(allocation_state.as_str(), "reserved" | "published") {
+            return Err(ArtifactDataError::SnapshotPrecondition);
+        }
         match self
             .storage
             .objects
@@ -592,7 +613,12 @@ where
                     .map_err(snapshot_storage_error)?;
                 return Ok(intent);
             }
-            Err(object_store::Error::NotFound { .. }) => {}
+            Err(object_store::Error::NotFound { .. }) if allocation_state == "reserved" => {}
+            Err(object_store::Error::NotFound { .. }) => {
+                // A published identity is immutable. Never recreate bytes at
+                // the same key after they disappear from object storage.
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
             Err(error) => return Err(snapshot_storage_error(error)),
         }
         let bytes = self
@@ -758,6 +784,7 @@ where
         &self,
         request: &ArtifactDataRestoreRequest,
         request_digest: &str,
+        source_scope: &ArtifactDataScope,
         objects: &[SnapshotObject],
     ) -> Result<Vec<SnapshotCopyIntent>, ArtifactDataError> {
         let mut copied = Vec::with_capacity(objects.len());
@@ -777,7 +804,7 @@ where
                 },
                 self.infrastructure.now(),
                 self.infrastructure.new_id(),
-                "bin",
+                "restore",
             )
             .map_err(snapshot_storage_error)?
             .to_string();
@@ -785,6 +812,7 @@ where
                 self.publish_reserved_copy(
                     SnapshotCopyRequest {
                         scope,
+                        source_scope,
                         snapshot_id: request.snapshot_id,
                         operation_id: request.context.idempotency_key,
                         operation_kind: SnapshotCopyKind::Restore,
@@ -1260,15 +1288,17 @@ where
                 self.start_collection(&request, &candidate.snapshot, now.to_owned())
                     .await?
             };
-            let objects = self
-                .load_snapshot_storage_keys(request.tenant_id, work.snapshot_id)
-                .await?;
+            let objects = self.load_snapshot_storage_keys(&work).await?;
             for storage_key in &objects {
-                self.storage
+                match self
+                    .storage
                     .objects
                     .delete(&Path::from(storage_key.as_str()))
                     .await
-                    .map_err(snapshot_storage_error)?;
+                {
+                    Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+                    Err(error) => return Err(snapshot_storage_error(error)),
+                }
             }
             self.finish_collection(&work, objects.len() as u64).await?;
             result.collected = result
@@ -1350,6 +1380,27 @@ where
         {
             return Err(ArtifactDataError::SnapshotCollectionPrecondition);
         }
+        let snapshot_objects =
+            query_stored_snapshot_objects(&transaction, request.tenant_id, candidate.snapshot_id)
+                .await?;
+        if u64::try_from(snapshot_objects.len()).ok() != Some(candidate.object_count) {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        for object in &snapshot_objects {
+            let storage_key = object
+                .snapshot_storage_key
+                .as_deref()
+                .ok_or(ArtifactDataError::SnapshotIntegrity)?;
+            retire_private_object_key(
+                &transaction,
+                request.tenant_id,
+                candidate.scope.data_owner_id,
+                candidate.scope.namespace_instance_id,
+                storage_key,
+            )
+            .await?;
+        }
+
         let collection_id = self.infrastructure.new_id();
         transaction
             .execute_raw(Statement::from_sql_and_values(
@@ -1418,6 +1469,8 @@ where
             collection_id,
             tenant_id: request.tenant_id,
             snapshot_id: candidate.snapshot_id,
+            data_owner_id: candidate.scope.data_owner_id,
+            namespace_instance_id: candidate.scope.namespace_instance_id,
             module_slug: candidate.scope.module_slug.clone(),
             data_contract_revision: candidate.scope.data_contract_revision,
             policy_snapshot_id: request.policy_snapshot_id.clone(),
@@ -1446,28 +1499,37 @@ where
 
     async fn load_snapshot_storage_keys(
         &self,
-        tenant_id: Uuid,
-        snapshot_id: Uuid,
+        work: &CollectionWork,
     ) -> Result<Vec<String>, ArtifactDataError> {
-        let objects = {
-            let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
-            configure_tenant_scope(&transaction, tenant_id).await?;
-            let objects =
-                query_stored_snapshot_objects(&transaction, tenant_id, snapshot_id).await?;
-            transaction.commit().await.map_err(snapshot_storage_error)?;
-            objects
-        };
-        if objects.len() > MAX_SNAPSHOT_OBJECTS {
-            return Err(ArtifactDataError::SnapshotLimitExceeded);
+        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        configure_tenant_scope(&transaction, work.tenant_id).await?;
+        let objects =
+            query_stored_snapshot_objects(&transaction, work.tenant_id, work.snapshot_id).await?;
+        if objects.len() > MAX_SNAPSHOT_OBJECTS
+            || u64::try_from(objects.len()).ok() != Some(work.object_count)
+        {
+            return Err(ArtifactDataError::SnapshotIntegrity);
         }
-        objects
-            .into_iter()
-            .map(|object| {
-                object
-                    .snapshot_storage_key
-                    .ok_or(ArtifactDataError::SnapshotIntegrity)
-            })
-            .collect()
+        let mut keys = Vec::with_capacity(objects.len());
+        for object in objects {
+            let storage_key = object
+                .snapshot_storage_key
+                .ok_or(ArtifactDataError::SnapshotIntegrity)?;
+            let allocation = private_object_key_state(
+                &transaction,
+                work.tenant_id,
+                work.data_owner_id,
+                work.namespace_instance_id,
+                &storage_key,
+            )
+            .await?;
+            if !matches!(allocation, Some((ref state, true)) if state == "published") {
+                return Err(ArtifactDataError::SnapshotIntegrity);
+            }
+            keys.push(storage_key);
+        }
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(keys)
     }
 
     async fn finish_collection(
@@ -1568,6 +1630,8 @@ struct CollectionWork {
     collection_id: Uuid,
     tenant_id: Uuid,
     snapshot_id: Uuid,
+    data_owner_id: Uuid,
+    namespace_instance_id: Uuid,
     module_slug: String,
     data_contract_revision: u64,
     policy_snapshot_id: String,
@@ -2205,6 +2269,8 @@ async fn collection_work_in<C: ConnectionTrait>(
         collection_id: uuid_from_row(&row, "collection_id", backend)?,
         tenant_id: stored_tenant_id,
         snapshot_id: uuid_from_row(&row, "snapshot_id", backend)?,
+        data_owner_id: uuid_from_row(&row, "data_owner_id", backend)?,
+        namespace_instance_id: uuid_from_row(&row, "namespace_instance_id", backend)?,
         module_slug: row
             .try_get("", "module_slug")
             .map_err(snapshot_storage_error)?,

@@ -428,25 +428,29 @@ impl SeaOrmArtifactDataObjectGcService {
 
         let key_state = private_object_key_state(
             &transaction,
-            &candidate.scope,
+            tenant_id,
+            candidate.scope.data_owner_id,
+            candidate.scope.namespace_instance_id,
             &candidate.storage_key,
         )
         .await?;
-        let permanent_identity = match key_state.as_deref() {
-            Some("published") => true,
-            Some("reserved") => {
+        let (permanent_identity, key_retired) = match key_state.as_ref() {
+            Some((state, retired)) if state == "published" => (true, *retired),
+            Some((state, _)) if state == "reserved" => {
                 transaction.commit().await.map_err(storage_error)?;
                 return Ok(None);
             }
             None => {
-                // Missing allocation evidence for the new layout fails closed.
+                // New physical-key layouts fail closed without allocation evidence.
                 if candidate.storage_key.ends_with(".object")
                     || candidate.storage_key.ends_with(".part")
+                    || candidate.storage_key.ends_with(".snapshot")
+                    || candidate.storage_key.ends_with(".restore")
                 {
                     transaction.commit().await.map_err(storage_error)?;
                     return Ok(None);
                 }
-                false
+                (false, false)
             }
             Some(_) => return Err(storage_error("unknown physical key state")),
         };
@@ -541,15 +545,23 @@ impl SeaOrmArtifactDataObjectGcService {
                     "SELECT COUNT(*) AS reference_count
                      FROM module_artifact_data_snapshot_objects snapshot_object
                      JOIN module_artifact_data_snapshots snapshot
-                       ON snapshot.snapshot_id = snapshot_object.snapshot_id
+                       ON snapshot.tenant_id = snapshot_object.tenant_id
+                      AND snapshot.snapshot_id = snapshot_object.snapshot_id
                      WHERE snapshot_object.tenant_id = {}
-                       AND snapshot_object.source_storage_key = {}
-                       AND snapshot.status = 'staging'",
+                       AND (
+                         (snapshot_object.source_storage_key = {}
+                           AND snapshot.status = 'staging')
+                         OR
+                         (snapshot_object.snapshot_storage_key = {}
+                           AND snapshot.status IN ('staging', 'ready', 'collecting'))
+                       )",
                     backend.placeholder(1),
                     backend.placeholder(2),
+                    backend.placeholder(3),
                 ),
                 vec![
                     backend.uuid_value(tenant_id),
+                    candidate.storage_key.clone().into(),
                     candidate.storage_key.clone().into(),
                 ],
             ))
@@ -604,6 +616,17 @@ impl SeaOrmArtifactDataObjectGcService {
                 "artifact data object GC candidate changed while its collection claim was recorded"
                     .to_string(),
             ));
+        }
+
+        if permanent_identity && !key_retired {
+            retire_private_object_key(
+                &transaction,
+                tenant_id,
+                candidate.scope.data_owner_id,
+                candidate.scope.namespace_instance_id,
+                &candidate.storage_key,
+            )
+            .await?;
         }
 
         transaction.commit().await.map_err(storage_error)?;

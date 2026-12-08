@@ -51,16 +51,16 @@ pub(crate) async fn configure_tenant_scope<C: ConnectionTrait>(
 
 /// Permanently allocate a key before any external write. A failed or
 /// ambiguous write never releases the allocation.
-pub(crate) async fn reserve_private_object_key(
-    db: &DatabaseConnection,
-    scope: &ArtifactDataScope,
+pub(crate) async fn reserve_private_object_key_on<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    data_owner_id: Uuid,
+    namespace_instance_id: Uuid,
     storage_key: &str,
 ) -> Result<(), ArtifactDataError> {
-    let transaction = db.begin().await.map_err(storage_error)?;
-    configure_tenant_scope(&transaction, scope.tenant_id).await?;
     let backend =
-        SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-    let result = transaction
+        SupportedBackend::new(connection.get_database_backend()).map_err(storage_error)?;
+    let result = connection
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -74,9 +74,9 @@ pub(crate) async fn reserve_private_object_key(
             ),
             vec![
                 storage_key.to_owned().into(),
-                backend.uuid_value(scope.tenant_id),
-                backend.uuid_value(scope.data_owner_id),
-                backend.uuid_value(scope.namespace_instance_id),
+                backend.uuid_value(tenant_id),
+                backend.uuid_value(data_owner_id),
+                backend.uuid_value(namespace_instance_id),
             ],
         ))
         .await
@@ -84,11 +84,29 @@ pub(crate) async fn reserve_private_object_key(
     if result.rows_affected() != 1 {
         return Err(storage_error("physical key allocation was not recorded"));
     }
+    Ok(())
+}
+
+pub(crate) async fn reserve_private_object_key(
+    db: &DatabaseConnection,
+    scope: &ArtifactDataScope,
+    storage_key: &str,
+) -> Result<(), ArtifactDataError> {
+    let transaction = db.begin().await.map_err(storage_error)?;
+    configure_tenant_scope(&transaction, scope.tenant_id).await?;
+    reserve_private_object_key_on(
+        &transaction,
+        scope.tenant_id,
+        scope.data_owner_id,
+        scope.namespace_instance_id,
+        storage_key,
+    )
+    .await?;
     transaction.commit().await.map_err(storage_error)
 }
 
 /// Publication evidence becomes visible atomically with the live metadata.
-/// A reserved-only key may still have an in-flight write.
+/// Only a reserved, non-retired identity can be published.
 pub(crate) async fn publish_private_object_key(
     transaction: &DatabaseTransaction,
     scope: &ArtifactDataScope,
@@ -102,7 +120,7 @@ pub(crate) async fn publish_private_object_key(
             format!(
                 "UPDATE module_artifact_data_physical_keys SET state = 'published'
                  WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
-                   AND namespace_instance_id = {} AND state = 'reserved'",
+                   AND namespace_instance_id = {} AND state = 'reserved' AND retired_at IS NULL",
                 backend.placeholder(1),
                 backend.placeholder(2),
                 backend.placeholder(3),
@@ -123,18 +141,76 @@ pub(crate) async fn publish_private_object_key(
     Ok(())
 }
 
-pub(crate) async fn private_object_key_state(
-    transaction: &DatabaseTransaction,
-    scope: &ArtifactDataScope,
+/// Idempotent publication for the exact durable snapshot-copy intent. It
+/// accepts an already-published key, but never a retired identity.
+pub(crate) async fn publish_private_object_key_idempotent<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    data_owner_id: Uuid,
+    namespace_instance_id: Uuid,
     storage_key: &str,
-) -> Result<Option<String>, ArtifactDataError> {
+) -> Result<(), ArtifactDataError> {
+    match private_object_key_state(
+        connection,
+        tenant_id,
+        data_owner_id,
+        namespace_instance_id,
+        storage_key,
+    )
+    .await?
+    {
+        Some((state, false)) if state == "published" => Ok(()),
+        Some((state, false)) if state == "reserved" => {
+            let backend =
+                SupportedBackend::new(connection.get_database_backend()).map_err(storage_error)?;
+            let result = connection
+                .execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "UPDATE module_artifact_data_physical_keys SET state = 'published'
+                         WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
+                           AND namespace_instance_id = {} AND state = 'reserved'
+                           AND retired_at IS NULL",
+                        backend.placeholder(1),
+                        backend.placeholder(2),
+                        backend.placeholder(3),
+                        backend.placeholder(4),
+                    ),
+                    vec![
+                        storage_key.to_owned().into(),
+                        backend.uuid_value(tenant_id),
+                        backend.uuid_value(data_owner_id),
+                        backend.uuid_value(namespace_instance_id),
+                    ],
+                ))
+                .await
+                .map_err(storage_error)?;
+            if result.rows_affected() != 1 {
+                return Err(storage_error("physical key publication was not recorded"));
+            }
+            Ok(())
+        }
+        _ => Err(storage_error(
+            "snapshot copy cannot publish an absent or retired physical key",
+        )),
+    }
+}
+
+pub(crate) async fn private_object_key_state<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    data_owner_id: Uuid,
+    namespace_instance_id: Uuid,
+    storage_key: &str,
+) -> Result<Option<(String, bool)>, ArtifactDataError> {
     let backend =
-        SupportedBackend::new(transaction.get_database_backend()).map_err(storage_error)?;
-    let row = transaction
+        SupportedBackend::new(connection.get_database_backend()).map_err(storage_error)?;
+    let row = connection
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT state FROM module_artifact_data_physical_keys
+                "SELECT state, retired_at IS NOT NULL AS is_retired
+                 FROM module_artifact_data_physical_keys
                  WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
                    AND namespace_instance_id = {}",
                 backend.placeholder(1),
@@ -144,15 +220,66 @@ pub(crate) async fn private_object_key_state(
             ),
             vec![
                 storage_key.to_owned().into(),
-                backend.uuid_value(scope.tenant_id),
-                backend.uuid_value(scope.data_owner_id),
-                backend.uuid_value(scope.namespace_instance_id),
+                backend.uuid_value(tenant_id),
+                backend.uuid_value(data_owner_id),
+                backend.uuid_value(namespace_instance_id),
             ],
         ))
         .await
         .map_err(storage_error)?;
-    row.map(|row| row.try_get("", "state").map_err(storage_error))
-        .transpose()
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let state: String = row.try_get("", "state").map_err(storage_error)?;
+    let retired = match backend {
+        SupportedBackend::Postgres => row.try_get("", "is_retired").map_err(storage_error)?,
+        SupportedBackend::Sqlite => row
+            .try_get::<i64>("", "is_retired")
+            .map_err(storage_error)?
+            != 0,
+    };
+    Ok(Some((state, retired)))
+}
+
+/// Permanently retire a published key before its external bytes are deleted.
+/// The transaction that records the destructive operation must call this
+/// before crossing the object-store boundary.
+pub(crate) async fn retire_private_object_key<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    data_owner_id: Uuid,
+    namespace_instance_id: Uuid,
+    storage_key: &str,
+) -> Result<(), ArtifactDataError> {
+    let backend =
+        SupportedBackend::new(connection.get_database_backend()).map_err(storage_error)?;
+    let result = connection
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "UPDATE module_artifact_data_physical_keys SET retired_at = {}
+                 WHERE storage_key = {} AND tenant_id = {} AND data_owner_id = {}
+                   AND namespace_instance_id = {} AND state = 'published'
+                   AND retired_at IS NULL",
+                backend.now_sql(),
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4),
+            ),
+            vec![
+                storage_key.to_owned().into(),
+                backend.uuid_value(tenant_id),
+                backend.uuid_value(data_owner_id),
+                backend.uuid_value(namespace_instance_id),
+            ],
+        ))
+        .await
+        .map_err(storage_error)?;
+    if result.rows_affected() != 1 {
+        return Err(storage_error("physical key retirement was not recorded"));
+    }
+    Ok(())
 }
 
 /// Rechecks that an object namespace is still serving and is not held by
