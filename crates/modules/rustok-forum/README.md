@@ -401,7 +401,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   while REST `DELETE /api/forum/topics/{topic_id}/subscription` returns
   `204 No Content` (both changed from full topic responses). They remove only
   the caller's own row, including when the topic is hidden or absent, without
-  revealing content or a post-write 404. GraphQL category set/clear and topic
+  revealing content or a post-write 404. A topic clear resets an existing row
+  to Normal; it decides absence under the category-tree and topic subscription
+  writer scopes, so a concurrent auto-subscribe is not missed and a merged-away
+  source row is not recreated. SQLite takes its writer lock without inserting
+  a scope row for a missing topic. GraphQL category set/clear and topic
   set, and REST category set/clear, pre-read their owner-authorized response
   before writing and overlay the resulting `isSubscribed` / `is_subscribed` flag.
 - Widget previews (`forum.topic_list`, `forum.topic_detail`, `forum.reply_stream`)

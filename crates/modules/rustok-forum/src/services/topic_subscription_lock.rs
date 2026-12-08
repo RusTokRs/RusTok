@@ -101,12 +101,18 @@ pub(crate) async fn lock_topic_subscription_scopes_in_tx(
         }
         DatabaseBackend::Sqlite => {
             for topic_id in ids {
+                // Acquire SQLite's writer lock even if the topic is absent,
+                // but never insert a scope row whose topic FK would fail.
+                // Blind clears must not distinguish missing from hidden targets.
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Sqlite,
                     r#"
                     INSERT INTO forum_topic_subscription_locks (
                         tenant_id, topic_id, touched_at
-                    ) VALUES (?, ?, CURRENT_TIMESTAMP)
+                    )
+                    SELECT tenant_id, id, CURRENT_TIMESTAMP
+                    FROM forum_topics
+                    WHERE tenant_id = ? AND id = ?
                     ON CONFLICT(tenant_id, topic_id)
                     DO UPDATE SET touched_at = CURRENT_TIMESTAMP
                     "#,

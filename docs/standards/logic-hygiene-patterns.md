@@ -89,6 +89,23 @@ automatic diagnostic or requires evidence from the owner.
   [PostgreSQL regressions](../../crates/modules/rustok-forum/tests/vote_subscription_audience_concurrency_postgres.rs).
   Regression tests authored, not executed.
 
+### P-FORUM-SUBSCRIPTION-CLEAR-ADMISSION — Decide blind clear under the owner writer scopes
+
+- **Failure:** a topic subscription clear checked for its row outside the
+  transaction. It could acknowledge a no-op while auto-subscription was
+  committing, or recreate a source subscription that merge reconciliation had
+  removed while the clear waited for the topic scope.
+- **Correction:** acquire the existing category-tree and topic-subscription
+  writer scopes before the exact actor-row read, then reset an existing row to
+  Normal or return the implicit state without insertion. SQLite's scope write
+  must acquire the writer lock without materializing a foreign-key lock row for
+  an absent topic. Preserve the blind transport acknowledgement.
+- **Evidence:** [topic owner](../../crates/modules/rustok-forum/src/services/subscription/topic.rs),
+  [scope lock](../../crates/modules/rustok-forum/src/services/topic_subscription_lock.rs),
+  [PostgreSQL regressions](../../crates/modules/rustok-forum/tests/vote_subscription_audience_concurrency_postgres.rs),
+  [SQLite regression](../../crates/modules/rustok-forum/tests/subscription_levels_sqlite.rs).
+  Regression tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do
