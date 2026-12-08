@@ -28,8 +28,8 @@ pub struct BuildCandidateHandoff {
 /// separately so a terminal report never exposes the manifest contents.
 #[derive(Clone)]
 pub struct BuildCandidateReleaseInput {
-    pub handoff: BuildCandidateHandoff,
-    pub manifest_sha256: String,
+    handoff: BuildCandidateHandoff,
+    manifest_sha256: String,
     manifest_toml: String,
 }
 
@@ -41,6 +41,14 @@ impl BuildCandidateReleaseInput {
             manifest_sha256: hex::encode(Sha256::digest(manifest_toml.as_bytes())),
             manifest_toml,
         }
+    }
+
+    pub fn handoff(&self) -> &BuildCandidateHandoff {
+        &self.handoff
+    }
+
+    pub fn manifest_sha256(&self) -> &str {
+        &self.manifest_sha256
     }
 
     pub fn manifest_bytes(&self) -> &[u8] {

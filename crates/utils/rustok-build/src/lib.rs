@@ -11,6 +11,7 @@ pub mod execution;
 pub mod executor;
 pub mod module_manifest_contribution;
 pub mod plan;
+mod release_overlay;
 pub mod report;
 pub mod request;
 pub mod service;
@@ -31,6 +32,9 @@ pub use module_manifest_contribution::{
 pub use plan::{
     BuildExecutionPlan, BuildRuntimeMode, FrontendArtifactKind, FrontendBuildPlan,
     FrontendBuildTool, RoleBuildPlan, parse_execution_plan,
+};
+pub use release_overlay::{
+    NativeCandidateOverlayBinding, NativeCandidateOverlayReceipt, load_native_candidate_overlay,
 };
 pub use report::{BuildCandidateHandoff, BuildCandidateReleaseInput, BuildExecutionReport};
 pub use request::{BuildRequest, ModuleSpec};

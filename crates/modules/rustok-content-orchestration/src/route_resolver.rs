@@ -264,7 +264,9 @@ mod sliced_tests {
 
     #[tokio::test]
     async fn absent_route_owner_never_accesses_its_tables() {
-        let resolver = OwnerCanonicalRouteResolver::new(DatabaseConnection::Disconnected);
+        // A database with no owner tables fails any accidental lookup.
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let resolver = OwnerCanonicalRouteResolver::new(db);
         let tenant_id = Uuid::new_v4();
         #[cfg(not(feature = "mod-forum"))]
         let (kind, route) = ("forum_topic", "/modules/forum?topic=deadbeef");

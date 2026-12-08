@@ -217,8 +217,8 @@ mod tests {
     fn release_input_exports_verified_queued_bytes_without_requiring_local_success() {
         let (mut build, _, binding) = queued_candidate();
         let exported = release_input(&build).unwrap();
-        assert_eq!(exported.handoff.binding, binding);
-        assert_eq!(exported.handoff.request_hash, build.manifest_hash);
+        assert_eq!(exported.handoff().binding, binding);
+        assert_eq!(exported.handoff().request_hash, build.manifest_hash);
         assert_eq!(
             exported.manifest_bytes(),
             crate::execution::encode_manifest_toml(build.id, &build.manifest_snapshot)
@@ -226,8 +226,8 @@ mod tests {
                 .as_bytes()
         );
         assert_eq!(
-            exported.manifest_sha256,
-            release_input(&build).unwrap().manifest_sha256
+            exported.manifest_sha256(),
+            release_input(&build).unwrap().manifest_sha256()
         );
         build.status = BuildStatus::Running;
         assert_eq!(

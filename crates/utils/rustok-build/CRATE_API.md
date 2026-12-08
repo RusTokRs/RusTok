@@ -65,3 +65,15 @@ Key responsibilities:
    - Builds claimed atomically inside transactions before spawning child processes.
    - Events are published after the database commit, without an atomic outbox; retries or failures can duplicate or lose notifications.
    - Dry-run previews do not claim, write, publish or start a process; they are non-reserving read snapshots.
+
+## Native Candidate Overlay
+
+- `BuildCandidateReleaseInput` is created from a validated durable build and
+  exposes the binding, exact manifest bytes, and raw-byte SHA-256 read-only.
+- `publish_native_candidate_overlay` writes one deterministic data-only source
+  object with the manifest and its binding to the supplied platform code
+  digest. The code archive is not read or approved by this operation.
+- `load_native_candidate_overlay` requires the caller's independently obtained
+  expected binding and overlay digest. It rejects substituted bytes and
+  returns the exact manifest for release preparation.
+- None of these methods grants admission, signs a release, or activates one.

@@ -19,6 +19,10 @@ Key responsibilities:
 3. `core rebuild`: Executes a specific or next-queued build plan; declares `supports_dry_run: true`.
    `--handoff` reads completed candidate input identities. `--release-input <new-file>`
    exports the bound TOML and raw-byte SHA-256 without claiming a build or deploying it.
+   `--release-overlay-cas <absolute-directory> --platform-source-digest <digest>`
+   publishes the bound overlay. Add `--release-overlay-digest <digest>` and
+   `--release-input <new-file>` together to verify it against the durable candidate
+   and export its exact manifest. Neither form admits the signing worker.
 4. `migrate up`: Applies all pending SeaORM database migrations against the configured host database.
 5. `migrate status`: Queries and returns the list of unapplied migration identifiers.
 

@@ -27,6 +27,13 @@ Production admission, activation, rollout, recovery, and retention are outside
 this crate and owned by `rustok-modules`. Future build changes must not
 reintroduce a release head, direct deployment, or rollback fallback here.
 
+The data-only candidate overlay now binds immutable manifest bytes, build
+request, serving base and target, and the supplied code-source identity.
+The release preparation CLI can publish and reopen it against the durable
+candidate. The next owner step is admission that pins both CAS digests and
+rechecks the active base before handing the work to the trusted signing
+worker. Worker role evidence and activation are not implemented by the overlay.
+
 ## Execution and notification recovery
 
 New build enqueue returns the inserted model rather than a pre-insert

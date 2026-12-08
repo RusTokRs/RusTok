@@ -411,13 +411,34 @@ async fn managed_membership_buttons_queue_candidate_builds_without_mutating_the_
             exported["modules"].get(slug).is_some(),
             !currently_installed,
         );
-        assert_eq!(release_input.handoff.build_id, outcome.build.id);
-        assert_eq!(release_input.handoff.binding.base_revision, base.revision);
+        assert_eq!(release_input.handoff().build_id, outcome.build.id);
+        assert_eq!(release_input.handoff().binding.base_revision, base.revision);
         assert_eq!(
-            release_input.handoff.binding.target_manifest_hash,
+            release_input.handoff().binding.target_manifest_hash,
             outcome.snapshot.manifest_hash
         );
-        assert_snapshot_unchanged(&db, &base, "export cannot activate a candidate").await;
+        let source_cas = tempfile::tempdir().unwrap();
+        let base_code = format!("sha256:{}", "a".repeat(64));
+        let overlay = release_input
+            .publish_native_candidate_overlay(source_cas.path(), &base_code)
+            .unwrap();
+        assert_eq!(overlay.binding.candidate, release_input.handoff().binding);
+        assert_eq!(
+            release_input
+                .read_native_candidate_overlay(
+                    source_cas.path(),
+                    &base_code,
+                    &overlay.overlay_digest
+                )
+                .unwrap(),
+            release_input.manifest_bytes()
+        );
+        assert_snapshot_unchanged(
+            &db,
+            &base,
+            "export and CAS publication cannot activate a candidate",
+        )
+        .await;
         builds
             .claim_queued_build(outcome.build.id)
             .await

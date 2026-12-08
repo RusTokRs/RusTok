@@ -131,6 +131,17 @@ integrity check, not authorization or proof that the serving base is current.
 The trusted signed-build owner must still admit the candidate and bind the
 verified input to its CAS source and artifact evidence.
 
+The build owner now exports a separate, data-only source CAS overlay. Its
+two files bind the checked candidate input and exact manifest bytes to the
+supplied platform code archive digest; the export does not assert that the
+code archive is reviewed. Reopening the overlay requires an independently
+selected binding and content digest and rejects a different candidate, source
+digest, or manifest. The local CLI derives the expected candidate from the
+durable build record and can stage an exact manifest without claiming the job.
+The overlay does not contain a Cargo workspace and is not accepted as a
+replacement for the trusted platform code archive. Admission must bind both
+CAS digests and validate the currently serving base under the owner fence.
+
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test
 payload. A Blog or Forum candidate still needs a trusted source preparation path that

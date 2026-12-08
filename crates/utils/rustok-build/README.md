@@ -42,3 +42,22 @@ composition candidate and revalidates the target snapshot and execution plan.
 It returns metadata and the SHA-256 of exactly the TOML bytes produced by
 the local executor's renderer. It neither claims a build nor checks serving
 freshness. The exported snapshot is not an artifact attestation.
+
+
+### Native candidate CAS overlay
+
+`BuildCandidateReleaseInput::publish_native_candidate_overlay` packages only the
+raw `modules.toml` and its binding to the build ID, request hash, serving-base
+identity, target identity, and pinned platform code digest. It writes one
+deterministic source-CAS object and never runs a tool from that object.
+`load_native_candidate_overlay` requires the expected binding and overlay
+digest from the caller's authority, validates the fixed contents and manifest
+hash, and returns only the TOML bytes. The CLI uses the validated durable
+candidate to reconstruct the expected binding when exporting from CAS.
+
+### Known Limitations / Pending Implementation
+
+The overlay and its CAS receipt grant no release authority. The signing worker
+still lacks a trusted admission path that pins the reviewed code and exact
+overlay, builds the selected native roles and Leptos inputs, and returns the
+verified role-bundle evidence required for activation.
