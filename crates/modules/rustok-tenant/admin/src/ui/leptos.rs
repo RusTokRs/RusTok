@@ -63,6 +63,7 @@ pub fn TenantAdmin() -> impl IntoView {
     ));
 
     let tenant_bootstrap = bootstrap;
+    let languages_locale = locale.clone();
     view! {
         <div class="space-y-6">
             <header class="rounded-2xl border border-border bg-card p-6 shadow-sm">
@@ -78,6 +79,8 @@ pub fn TenantAdmin() -> impl IntoView {
                     </p>
                 </div>
             </header>
+
+            <super::languages::LanguagesPanel locale=languages_locale />
 
             <Suspense fallback=move || view! { <div class="h-32 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {

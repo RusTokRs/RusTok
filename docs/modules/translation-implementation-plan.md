@@ -1730,6 +1730,96 @@ tenant export/delete, remote-provider, and multi-replica evidence.
 Done when tenant business translation and release-time product localization are
 both truthful, separately owned, and never share an implicit fallback store.
 
+## Delivery slice — Add one site language and publish translation files
+
+This is an operator workflow, not a new locale authority. Follow the
+[platform i18n contract](../architecture/i18n.md) and the
+[Tenant owner plan](../../crates/modules/rustok-tenant/docs/implementation-plan.md).
+In Drupal's terms, adding a language to the site, translating the interface,
+and translating content are distinct operations.
+
+1. **Register the language once.** Add a site Languages screen, independent
+   of whether the optional Translation workspace is enabled. Expose one
+   tenant-scoped management contract through the Tenant owner port, with
+   explicit permission, authenticated tenant binding, revision checking and
+   idempotency. Reuse the owner's transactional `LocaleEnabled` and
+   `LocaleDisabled` events and the host's locale-policy projection. Use the
+   same enabled languages in admin and storefront content selectors. Modules
+   declare translatable resources and supply messages; no module can require
+   its own language activation. An enabled language without copy is
+   supported but untranslated, not a failed installation. The initial test
+   configuration enables English (`en`) and Russian (`ru`), with English
+   as the default, with at least one active default storefront channel.
+   The channel consumes the site's locale policy rather than owning a
+   second enabled-language list. The operator can make any enabled
+   language the single site default from this same screen, including Russian or a newly added
+   language. Use the existing revisioned Tenant policy. A default change
+   updates selection, not the language labels or bytes of stored content.
+2. **Fill missing fields from the site default only.** Keep exact values
+   in the requested language wherever they exist. At field granularity,
+   show the exact value in the current site default only when the requested
+   value is missing. In the editor, distinguish inherited values from stored
+   translations. If both values are missing, preserve the owner's missing
+   value behavior; do not select a third language. Do not copy inherited
+   values into translation rows, count them as translated, or export them
+   as exact translations. No separate fallback-language setting is exposed.
+   This target differs from the current shared content selector, which can
+   descend through additional fallback candidates. Reconcile the owning
+   i18n contract, existing fallback configuration and shared consumers
+   before cutover, rather than adding a second selector per module.
+   The Translation workspace can separately choose which enabled languages
+   are required. Preserve existing translations on disable; check eligibility
+   again before starting or applying work intended for a disabled locale.
+   Disabling the current default requires choosing another enabled default
+   in the same policy update. Recompute inherited values after the change,
+   but do not reset existing exact translations or treat the disabled
+   language as an active source.
+3. **Offer manual translation for missing fields.** In both admin clients,
+   use a shared field-level completeness state and an inline **Translate**
+   action. For an enabled target language and an editable, translatable
+   field, show the action only when the exact target value is missing and
+   the current default supplies source text. An inherited display value
+   never hides the action. If source text is missing too, show that it
+   needs to be added instead of offering to translate an empty value. Use
+   the owner's field semantics to distinguish missing from intentionally
+   empty. An exact translation removes the prompt without disabling normal
+   edits. The action opens manual editing with the current default value as
+   a reference and saves only the requested target field through the owner.
+   Do not require a separate switch per module and do not add a site-wide
+   bulk action for this slice. AI suggestions are a separate deliverable;
+   this action does not call an AI provider.
+4. **Publish two distinct artifact families in Fluent.** For interface text, use versioned
+   Fluent (`.ftl`) bundles distributed through the shared catalog delivery
+   path. Package validated module strings by namespace; activation must not
+   depend on every namespace having every locale. For tenant content,
+   publish a private downloadable Fluent (`.ftl`) artifact of approved and
+   applied values with exact locale and owner revision provenance. Do not
+   introduce a JSON file format. Reuse authenticated, bounded, checksum-
+   verified interchange storage and lifecycle, not its current document
+   encoding. The present job export is a source snapshot for translators,
+   not an export of published values. Keep the two contracts separate;
+   content files do not become runtime database truth, and editorial
+   writes do not modify build assets or the app filesystem. Artifact
+   publication should be replay-safe and must expose retryable failures
+   separately from successfully saving the owner translation.
+5. **Verify the operator flow across clients.** Start with `en` and `ru`
+   enabled and exercise both. Add `fr` once; verify the same enabled list
+   in both admin clients and both storefronts, with tenant isolation. Check
+   that a French field stays French, a missing one reads from English with
+   `en` as default, and the same missing field now reads from Russian after
+   choosing `ru`. If it is also missing in Russian, do not show English
+   merely because it exists. Also verify choosing the newly added language
+   as default and that configuration changes do not rewrite stored values.
+   With an exact French title and an inherited description, verify that
+   **Translate** appears only beside the description, with the current
+   default as reference, and disappears after saving an exact French value.
+   Change or disable the old default and verify that the French title is
+   still complete. Check the no-source and read-only states as well.
+   Save French product and category content; verify exact rendering and
+   authorized download of the resulting artifact. Verify partial Fluent
+   catalogs, switch-off and re-enable without data loss, duplicate saves,
+   and artifact failure/retry.
+
 ## Verification matrix
 
 | Area | Required evidence |

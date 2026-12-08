@@ -608,7 +608,14 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
         .expect("initial locale policy should load");
     assert_eq!(initial.revision, 1);
     assert_eq!(initial.default_locale.as_str(), "en");
-    assert_eq!(initial.locales.len(), 1);
+    assert_eq!(
+        initial
+            .locales
+            .iter()
+            .map(|locale| (locale.locale.as_str(), locale.is_enabled, locale.is_default))
+            .collect::<Vec<_>>(),
+        vec![("en", true, true), ("ru", true, false)]
+    );
 
     let request = ReplaceTenantLocalePolicyRequest {
         expected_revision: initial.revision,
@@ -654,6 +661,72 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
         .await
         .expect_err("stale revision must conflict");
     assert_eq!(stale.kind, PortErrorKind::Conflict);
+}
+
+#[tokio::test]
+async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_languages() {
+    let service = outbox_service(setup_db().await);
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Multilingual site".into(),
+            slug: "multilingual-site".into(),
+            domain: None,
+        })
+        .await
+        .expect("create site");
+    let initial = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .expect("read startup languages");
+
+    let mut languages = initial.locales.clone();
+    languages.push(locale_entry("fr", false, true, None));
+    let added = service
+        .replace_locale_policy(
+            locale_port_context(tenant.id, Some("add-fr")),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: initial.revision,
+                locales: languages,
+            },
+        )
+        .await
+        .expect("enable French once for the site");
+    assert_eq!(added.default_locale.as_str(), "en");
+
+    let mut languages = added.locales.clone();
+    for language in &mut languages {
+        language.is_default = language.locale.as_str() == "fr";
+        if language.locale.as_str() == "en" {
+            language.is_enabled = false;
+        }
+    }
+    let changed = service
+        .replace_locale_policy(
+            locale_port_context(tenant.id, Some("make-fr-default")),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: added.revision,
+                locales: languages,
+            },
+        )
+        .await
+        .expect("change default and retire English in one revision");
+    let mut reread = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .expect("a consumer reads the updated site policy");
+    reread
+        .locales
+        .sort_by(|left, right| left.locale.cmp(&right.locale));
+    assert_eq!(reread, changed);
+    assert_eq!(reread.default_locale.as_str(), "fr");
+    assert_eq!(
+        reread
+            .locales
+            .iter()
+            .map(|locale| (locale.locale.as_str(), locale.is_enabled))
+            .collect::<Vec<_>>(),
+        vec![("en", false), ("fr", true), ("ru", true)]
+    );
 }
 
 #[tokio::test]

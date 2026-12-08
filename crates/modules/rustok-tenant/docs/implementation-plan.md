@@ -11,6 +11,9 @@ business rules.
 
 The current source contract includes:
 
+- English (default) and Russian enabled for newly provisioned tenants; no rewrite of existing locale policies;
+- a native Tenant admin language panel backed by the revisioned owner port, with tenant-bound read and manage authorization;
+
 - compare-and-set locale-policy replacement with a required idempotency key,
   canonical non-`und` locales, exactly one enabled default, enabled fallback
   targets and an acyclic fallback graph;

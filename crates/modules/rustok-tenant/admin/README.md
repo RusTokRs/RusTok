@@ -12,7 +12,8 @@ Leptos admin UI package for the `rustok-tenant` module.
 - Exposes the tenancy overview used by `apps/admin`.
 - Keeps tenant-specific runtime visibility inside the module package.
 - Participates in the manifest-driven admin UI composition path through `rustok-module.toml`.
-- Uses native Leptos `#[server]` functions for the bootstrap surface.
+- Uses authenticated native Leptos server functions for the bootstrap and site language settings.
+- Reads the site-wide Tenant locale policy and allows Tenant managers to add, enable, disable, and choose a default language. This does not depend on the optional Translation workspace.
 
 ## Entry Points
 

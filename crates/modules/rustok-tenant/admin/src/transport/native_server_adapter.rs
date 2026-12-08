@@ -60,7 +60,10 @@ fn tenant_admin_correlation_id() -> String {
 }
 
 #[cfg(feature = "ssr")]
-fn tenant_admin_scope_matches(auth_tenant_id: uuid::Uuid, resolved_tenant_id: uuid::Uuid) -> bool {
+pub(super) fn tenant_admin_scope_matches(
+    auth_tenant_id: uuid::Uuid,
+    resolved_tenant_id: uuid::Uuid,
+) -> bool {
     !auth_tenant_id.is_nil() && auth_tenant_id == resolved_tenant_id
 }
 
@@ -146,7 +149,7 @@ fn tenant_admin_internal_error<E: std::fmt::Debug>(
     ServerFnError::new(public_message)
 }
 
-#[server(prefix = "/api/fn", endpoint = "tenant/bootstrap")]
+#[server(prefix = "/api/fn", endpoint = "tenant/bootstrap", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 pub async fn tenant_bootstrap_native() -> Result<TenantAdminBootstrap, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
