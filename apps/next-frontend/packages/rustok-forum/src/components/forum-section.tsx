@@ -496,7 +496,7 @@ export function ForumSection({
             categories={categories}
             onSubmitted={handleSubmitted}
           />
-          <QuoteTooltip tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined} locale={locale}
+          <QuoteTooltip tenantId={tenantId ?? undefined} tenantSlug={tenantSlug ?? undefined}
             replyTopic={selectedTopic && canReplyToTopic(selectedTopic)
               ? { id: selectedTopic.id, title: selectedTopic.title } : null} />
         </section>

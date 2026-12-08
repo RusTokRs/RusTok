@@ -1762,7 +1762,7 @@ async fn storefront_reply_quote_revision_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
-        use rustok_core::SecurityContext;
+        use rustok_core::security_context_from_access_token;
         use rustok_core::events::TransactionalEventBus;
         use rustok_forum::{
             ForumContentTarget, ForumReplyAudienceReadService, ForumReplyReadOperation,
@@ -1781,6 +1781,11 @@ async fn storefront_reply_quote_revision_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        match rustok_api::is_tenant_module_enabled(&runtime_ctx.db_clone(), tenant.id, "forum").await {
+            Ok(true) => {}
+            Ok(false) => return Err(ServerFnError::new("Module 'forum' is not enabled for this tenant")),
+            Err(error) => return Err(server_error(rustok_forum::ForumError::Database(error))),
+        }
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
             return Err(ServerFnError::new(
                 "Forum module is not enabled for this channel",
@@ -1809,13 +1814,13 @@ async fn storefront_reply_quote_revision_native(
             }
             None => ForumReplyAudienceReadService::new(db.clone(), event_bus),
         }
+        .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(super::native_server_adapter::forum_settings_providers(
             &runtime_ctx,
         ));
         let approved_statuses = [ReplyStatus::Approved];
         let reply = if let Some(auth) = auth.as_ref() {
-            let security =
-                SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
+            let security = security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions);
             let context = reply_read_audience_port_context(
                 ForumReplyReadTransport::NativeServer,
                 ForumReplyReadOperation::SelectedReply,

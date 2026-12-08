@@ -14,6 +14,7 @@ const detail = readFileSync(
   new URL('./topic-detail-view.tsx', import.meta.url),
   'utf8',
 );
+const threadPanel = readFileSync(new URL('./thread-panel.tsx', import.meta.url), 'utf8');
 
 test('a quote from a closed composer opens a reply to the rendered topic before fetching its revision', () => {
   const click = tooltip.slice(tooltip.indexOf('async function onQuoteClick()'));
@@ -72,7 +73,7 @@ function quoteBindings(opened) {
       categoryId: null,
       parentReplyId: null,
     },
-    targetContext: { targetKind: 'REPLY', targetId: 'selected-reply' },
+    targetContext: { targetKind: 'REPLY', targetId: 'selected-reply', locale: 'en' },
     quoteInFlight: { current: false },
     quoteActiveRef: { current: true },
     selectionVersionRef: { current: 0 },
@@ -83,7 +84,6 @@ function quoteBindings(opened) {
     captureEditorSession: () => () => true,
     tenantId: 'tenant-id',
     tenantSlug: 'shop',
-    locale: 'en',
     selectedText: 'selected text',
     normalizeQuoteText: (value) => value.replace(/\s+/g, ' ').trim(),
     fetchStorefrontQuoteRevision: async () => {
@@ -318,4 +318,49 @@ test('finishing an earlier quote preserves a newer text selection and releases t
   );
   assert.deepEqual(pendingStates, [true, false]);
   assert.equal(b.quoteInFlight.current, false);
+});
+
+test('both thread surfaces bind quote identity to each rendered effective locale', () => {
+  for (const surface of [detail, threadPanel]) {
+    assert.match(surface, /data-target-id=\{topic\.id\}\s+data-content-locale=\{topic\.effectiveLocale\}/);
+    assert.match(surface, /data-target-id=\{reply\.id\}\s+data-content-locale=\{reply\.effectiveLocale\}/);
+  }
+  assert.match(tooltip, /postContainer\.getAttribute\('data-content-locale'\)/);
+});
+
+test('a post rendered in a fallback locale pins that locale rather than the route language', async () => {
+  const b = quoteBindings(true);
+  b.targetContext.locale = 'de-DE';
+  b.fetchStorefrontQuoteRevision = async (options) => {
+    assert.equal(options.locale, 'de-DE');
+    return 7;
+  };
+  b.fetchStorefrontQuoteContent = async (options) => {
+    assert.equal(options.locale, 'de-DE');
+    return {
+      targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+      locale: 'de-DE', title: null, contentPlainText: 'selected text',
+    };
+  };
+  await (await quoteClick(b))();
+  assert.equal(b.calls[0][0].revisionId, 7);
+});
+
+test('a snapshot in the route locale cannot pin a post rendered in another locale', async () => {
+  const b = quoteBindings(true);
+  b.targetContext.locale = 'de-DE';
+  b.fetchStorefrontQuoteRevision = async () => 7;
+  b.fetchStorefrontQuoteContent = async () => ({
+    targetKind: 'reply', targetId: 'selected-reply', revisionId: 7,
+    locale: 'en', title: null, contentPlainText: 'selected text',
+  });
+  await (await quoteClick(b))();
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
+});
+
+test('unknown rendered locale is text-only without a revision lookup', async () => {
+  const b = quoteBindings(true);
+  b.targetContext.locale = null;
+  await (await quoteClick(b))();
+  assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
 });

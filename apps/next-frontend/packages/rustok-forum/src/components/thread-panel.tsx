@@ -151,6 +151,7 @@ export function ThreadPanel({
             data-thread-post-number={1}
             data-target-kind="TOPIC"
             data-target-id={topic.id}
+            data-content-locale={topic.effectiveLocale}
             data-author-handle={topic.authorId ? memberCards.get(topic.authorId)?.profile.handle : undefined}
             className="rounded-2xl border border-border/80 bg-background/60 p-4"
           >
@@ -204,6 +205,7 @@ export function ThreadPanel({
                   data-thread-post-number={index + 2}
                   data-target-kind="REPLY"
                   data-target-id={reply.id}
+                  data-content-locale={reply.effectiveLocale}
                   data-author-handle={reply.authorId ? memberCards.get(reply.authorId)?.profile.handle : undefined}
                         className="rounded-[1.25rem] border border-border bg-card p-4 transition hover:border-border/80 data-[focused=true]:border-primary/60 data-[focused=true]:ring-2 data-[focused=true]:ring-primary/40"
                 >

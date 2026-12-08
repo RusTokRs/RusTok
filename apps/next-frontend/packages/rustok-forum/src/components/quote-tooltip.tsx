@@ -14,12 +14,11 @@ function normalizeQuoteText(value: string): string {
 interface QuoteTooltipProps {
   tenantId?: string;
   tenantSlug?: string;
-  locale: string;
   /** The currently rendered thread. A quote from a closed composer replies here. */
   replyTopic: { id: string; title: string } | null;
 }
 
-export function QuoteTooltip({ tenantId, tenantSlug, locale, replyTopic }: QuoteTooltipProps) {
+export function QuoteTooltip({ tenantId, tenantSlug, replyTopic }: QuoteTooltipProps) {
   const { state, openReply, appendQuote, captureEditorSession } = useComposer();
   const forum = useTranslations('Forum');
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -46,6 +45,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, locale, replyTopic }: Quote
   const [targetContext, setTargetContext] = useState<{
     targetKind: 'TOPIC' | 'REPLY';
     targetId: string;
+    locale: string | null;
     authorHandle?: string;
   } | null>(null);
 
@@ -91,6 +91,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, locale, replyTopic }: Quote
       setTargetContext({
         targetKind,
         targetId,
+        locale: postContainer.getAttribute('data-content-locale')?.trim() || null,
         authorHandle: postContainer.getAttribute('data-author-handle') || undefined,
       });
     } catch {
@@ -137,7 +138,7 @@ export function QuoteTooltip({ tenantId, tenantSlug, locale, replyTopic }: Quote
     };
     quoteInFlight.current = true;
     setIsQuoting(true);
-    const { targetKind, targetId, authorHandle } = targetContext;
+    const { targetKind, targetId, authorHandle, locale } = targetContext;
     const snippet = selectedText;
     const selectionVersion = selectionVersionRef.current;
     try {
@@ -147,15 +148,17 @@ export function QuoteTooltip({ tenantId, tenantSlug, locale, replyTopic }: Quote
         token: !tenantSlug || auth.tenant === tenantSlug ? auth.token || undefined : undefined,
         targetKind,
         targetId,
-        locale,
       };
-      const revisionId = await fetchStorefrontQuoteRevision(quoteLookup);
+      // The rendered post, not the route, owns the exact quote locale.
+      // Without a known rendered locale we can only copy the selected text.
+      const revisionId = locale ? await fetchStorefrontQuoteRevision({ ...quoteLookup, locale }) : null;
       let exactRevisionId: number | null = null;
-      if (revisionId !== null && stillEditingTarget()) {
+      if (locale && revisionId !== null && stillEditingTarget()) {
         // The selected DOM text may be stale. Only attach a relation when the
         // exact published snapshot for this revision still contains that text.
         const snapshot = await fetchStorefrontQuoteContent({
           ...quoteLookup,
+          locale,
           revisionId,
         });
         const selected = normalizeQuoteText(snippet);

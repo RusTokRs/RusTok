@@ -3,7 +3,7 @@ use rustok_api::{
     AuthContext, Permission, RequestContext, TenantContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
 };
-use rustok_core::SecurityContext;
+use rustok_core::{SecurityContext, security_context_from_access_token};
 use rustok_core::events::TransactionalEventBus;
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
@@ -295,7 +295,7 @@ async fn load_visible_storefront_reply(
 }
 
 fn forum_security(auth: &AuthContext) -> SecurityContext {
-    SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions)
+    security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions)
 }
 
 fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {

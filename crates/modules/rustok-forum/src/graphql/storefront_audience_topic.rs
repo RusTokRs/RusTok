@@ -1,7 +1,7 @@
 use async_graphql::{Context, Object, Result};
 use rustok_api::graphql::{require_module_enabled, resolve_graphql_locale};
 use rustok_api::{AuthContext, RequestContext, TenantContext};
-use rustok_core::SecurityContext;
+use rustok_core::security_context_from_access_token;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -104,8 +104,7 @@ async fn load_storefront_audience_topic(
     let service = runtime.topic_audience_read_service(db.clone(), event_bus.clone());
 
     let topic = if let Some(auth) = ctx.data_opt::<AuthContext>() {
-        let security =
-            SecurityContext::from_permission_snapshot(Some(auth.user_id), &auth.permissions);
+        let security = security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions);
         let audience_context = topic_read_audience_port_context(
             ForumTopicReadTransport::Graphql,
             ForumTopicReadOperation::SelectedTopic,

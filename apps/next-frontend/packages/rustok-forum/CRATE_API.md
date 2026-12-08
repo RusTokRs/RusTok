@@ -42,7 +42,7 @@
 
 ### Transport Boundary
 - Dispatches typed GraphQL operations over shared `storefrontGraphql`.
-- Before creating a pinned quote relation, `QuoteTooltip` resolves the exact published snapshot and verifies the captured selection is present in that snapshot. Missing, stale, inaccessible or mismatched content becomes text-only; it never fabricates a revision link.
+- Before creating a pinned quote relation, `QuoteTooltip` resolves the exact published snapshot using the rendered post's effective locale (not the route locale) and verifies the captured selection is present in that snapshot. A post without a known effective locale remains text-only. Missing, stale, inaccessible or mismatched content becomes text-only; it never fabricates a revision link.
 - Respects backend `topics_per_page` and `replies_per_page` settings by omitting client-side override parameters.
 - Error handling: Preserves GraphQL error details and renders contextual retry banners instead of masking errors as empty topic feeds.
 - Read receipts: `markForumTopicRead` is strictly authenticated and never executed for anonymous viewers or missing topics.

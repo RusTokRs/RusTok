@@ -96,6 +96,17 @@ pinning; closed/switched/submitted editors reject delayed completions.
 Added pure storefront regressions and OpenAPI route coverage; runtime verification
 remains pending. No new UI or API is introduced.
 
+Next.js selection quoting now binds both thread surfaces to each rendered post's
+effective locale, not the route locale, matching the existing Leptos full-reply
+quote flow. Missing effective locale is text-only without a revision request;
+a different-locale snapshot cannot pin a relation even when its text matches.
+The Native reply quote-revision lookup now forwards the host taxonomy provider,
+checks tenant-module enablement and uses the grant-aware principal like the
+historical resolver. The GraphQL topic/reply lookup paths also preserve the
+grant-aware principal. Updated the revision transport source verifier to use the
+actual consolidated adapters and assert quote lookup admission; added Next.js
+regression cases. Runtime verification remains pending.
+
 SQLite insert guards now prevent REPLACE from rewriting snapshots, mappings,
 admission records or their journal evidence when recursive triggers are off.
 Repeated approval skips existing admission rows; their original proof remains

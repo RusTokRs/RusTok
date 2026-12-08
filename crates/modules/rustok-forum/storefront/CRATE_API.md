@@ -32,7 +32,7 @@
 ### Input DTOs/Commands
 - `ForumView`: Entrypoint storefront view mounting forum discussions.
 - Topic and reply creation commands with inline quote support.
-- Historical quote content reads pin target kind, target ID, relation revision ID and exact locale; no current-body or locale fallback is permitted.
+- Historical quote content reads pin target kind, target ID, relation revision ID and the rendered effective locale; no current-body or locale fallback is permitted. The Native reply quote-revision lookup uses tenant/channel module enablement, the host taxonomy provider and grant-aware security before returning a revision fact.
 - Mark-read commands for topics and categories.
 
 ### Domain Invariants

@@ -11,9 +11,11 @@ const requireAbsent = (text, needle, message) => {
 };
 
 const facade = read("crates/modules/rustok-forum/storefront/src/transport/mod.rs");
-const graphql = read("crates/modules/rustok-forum/storefront/src/transport/revision_graphql_adapter.rs");
-const native = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_revision.rs");
+const graphql = read("crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs");
+const native = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
 const cargo = read("crates/modules/rustok-forum/storefront/Cargo.toml");
+const topicGraphql = read("crates/modules/rustok-forum/src/graphql/storefront_audience_topic.rs");
+const replyGraphql = read("crates/modules/rustok-forum/src/graphql/reply_audience_query.rs");
 const contract = JSON.parse(
   read("crates/modules/rustok-forum/contracts/forum-storefront-current-revision-transport-parity.json"),
 );
@@ -71,6 +73,30 @@ requireContains(
   "Some(&approved_statuses)",
   "Native reply revision must stay limited to approved storefront replies",
 );
+
+const quoteStart = native.indexOf("async fn storefront_reply_quote_revision_native(");
+const quoteEnd = native.indexOf("async fn storefront_quote_content_native(", quoteStart);
+if (quoteStart < 0 || quoteEnd <= quoteStart) {
+  throw new Error("Native quote revision boundary must be present");
+}
+const nativeQuote = native.slice(quoteStart, quoteEnd);
+for (const gate of [
+  "is_tenant_module_enabled(",
+  "forum_channel_enabled(",
+  ".with_taxonomy_port(forum_taxonomy_port(",
+  "security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions)",
+  ".current_quote_revision(",
+  "&reply.effective_locale",
+]) {
+  requireContains(nativeQuote, gate, `Native quote revision must preserve ${gate}`);
+}
+for (const source of [topicGraphql, replyGraphql]) {
+  requireContains(
+    source,
+    "security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions)",
+    "GraphQL revision lookups must preserve the grant-aware principal",
+  );
+}
 
 for (const source of [graphql, native]) {
   for (const forbidden of [
