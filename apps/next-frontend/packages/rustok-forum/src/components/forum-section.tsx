@@ -467,6 +467,8 @@ export function ForumSection({
                 topic={selectedTopic}
                 replies={replies}
                 repliesTotal={repliesTotal}
+                tenantId={tenantId} tenantSlug={tenantSlug}
+                quoteViewerReady={auth !== null} quoteViewerToken={token}
                 onMarkRead={token ? handleMarkTopicRead : undefined}
                 isMarkingRead={isMarkingRead}
                 hasMoreReplies={Boolean(repliesCursor)}

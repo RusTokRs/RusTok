@@ -896,8 +896,13 @@ revision as the body. The target locale comes from the immutable target
 relation revision; these are authored reference descriptors only, not target
 content or proof of current access. Historical text must still be obtained
 through the shared resolver. The persisted author-written text in a post is
-not a revocable snapshot projection. UI display of saved historical references
-and the administrative editors remain pending.
+not a revocable snapshot projection. Both storefronts now expose an explicit
+open/close action for each saved reference, fetch only on open, verify exact
+target/revision/locale and render the owner-projected RichText. Closing or
+replacing the source discards the preview; access denial or transport failure
+shows an unavailable state without a current-body fallback. Mounted lifecycle
+and access-revocation verification, full JavaScript i64 transport support and
+the administrative editors remain pending.
 The standalone revision transport endpoints remain source-wired pending
 repository-wide consumer review and removal. Runtime verification is pending.
 

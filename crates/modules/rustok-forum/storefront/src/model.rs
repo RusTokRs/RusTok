@@ -51,6 +51,16 @@ impl StorefrontForumQuoteTargetKind {
     }
 }
 
+/// Authored reference metadata from the displayed post; not an access grant.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorefrontForumSavedQuoteReference {
+    pub target_kind: String,
+    pub target_id: String,
+    pub revision_id: String,
+    pub locale: String,
+}
+
 /// Access-checked immutable quote content returned by either selected storefront transport.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +256,8 @@ pub struct ForumTopicDetail {
     pub id: String,
     #[serde(rename = "quoteRevisionId")]
     pub quote_revision_id: Option<String>,
+    #[serde(rename = "savedQuotes")]
+    pub saved_quotes: Vec<StorefrontForumSavedQuoteReference>,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "availableLocales")]
@@ -278,6 +290,8 @@ pub struct ForumReplyDetail {
     pub id: String,
     #[serde(rename = "quoteRevisionId")]
     pub quote_revision_id: Option<String>,
+    #[serde(rename = "savedQuotes")]
+    pub saved_quotes: Vec<StorefrontForumSavedQuoteReference>,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "topicId")]

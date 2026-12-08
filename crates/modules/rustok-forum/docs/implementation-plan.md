@@ -149,8 +149,14 @@ Runtime verification remains pending.
 The source detail DTOs now carry saved quote references from the same database
 snapshot and exact localized source revision. REST and GraphQL expose only
 reference metadata, including the immutable target revision's own locale;
-no historical text is fetched by this projection. Both storefront adapters,
-explicit access-checked presentation, and admin editors remain pending.
+no historical text is fetched by this projection. Both storefront adapters
+consume these references. Both thread surfaces in Next and the Leptos topic
+and reply cards explicitly open the exact historical preview through the
+canonical resolver and discard it on close/replacement. A denied or failed
+read never falls back to current content. Source regressions cover exact
+preview identity and wiring; mounted runtime/lifecycle checks and admin
+editors remain pending. Next cannot resolve IDs outside the safe integer
+range until the numeric historical GraphQL contract is replaced.
 The separately authored post text is not a revocable historical preview.
 
 The historical reader and new quote-link admission now reuse one current target

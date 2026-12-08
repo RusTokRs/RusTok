@@ -1,5 +1,5 @@
 import { storefrontGraphql, type GraphqlResponse } from "@/shared/lib/graphql";
-import type { RichTextDocument, RichTextView } from "@rustok/richtext";
+import { getRichTextProfile, validateRichTextDocument, type RichTextDocument, type RichTextView } from "@rustok/richtext";
 import { collectForumCategoryPages, readForumCategoryConnection, type ForumCategoryConnection } from './category-pages';
 
 export interface ForumCategoryListItem {
@@ -33,9 +33,17 @@ export interface ForumTopicListItem {
   voteScore?: number;
 }
 
+export interface ForumSavedQuoteReference {
+  targetKind: "topic" | "reply";
+  targetId: string;
+  revisionId: string;
+  locale: string;
+}
+
 export interface ForumTopicDetail {
   id: string;
   quoteRevisionId: string | null;
+  savedQuotes: ForumSavedQuoteReference[];
   effectiveLocale: string;
   availableLocales: string[];
   categoryId: string;
@@ -56,6 +64,7 @@ export interface ForumTopicDetail {
 export interface ForumReplyDetail {
   id: string;
   quoteRevisionId: string | null;
+  savedQuotes: ForumSavedQuoteReference[];
   effectiveLocale: string;
   topicId: string;
   authorId: string | null;
@@ -105,6 +114,7 @@ export interface ForumQuoteContentPreview {
   title: string | null;
   contentPlainText: string;
   content: string;
+  contentHtml: string;
 }
 
 export interface CreateForumReplyWithQuotesInput {
@@ -171,7 +181,7 @@ const STOREFRONT_UNREAD_TOPICS_QUERY = `
 const STOREFRONT_TOPIC_QUERY = `
   query StorefrontForumTopic($tenantId: UUID, $id: UUID!, $locale: String) {
     forumStorefrontAudienceTopic(tenantId: $tenantId, id: $id, locale: $locale) {
-      id quoteRevisionId effectiveLocale availableLocales categoryId authorId title slug
+      id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale availableLocales categoryId authorId title slug
       body { document html }
       bodyPlainText status tags isPinned isLocked replyCount createdAt updatedAt
     }
@@ -183,7 +193,7 @@ const STOREFRONT_REPLIES_QUERY = `
     forumStorefrontReplies(tenantId: $tenantId, topicId: $topicId, locale: $locale, after: $after, perPage: $perPage) {
       nextCursor
       items {
-        id quoteRevisionId effectiveLocale topicId authorId
+        id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
         content { document html }
         contentPlainText status parentReplyId createdAt updatedAt
       }
@@ -194,7 +204,7 @@ const STOREFRONT_REPLIES_QUERY = `
 const STOREFRONT_QUOTE_CONTENT_QUERY = `
   query StorefrontForumQuoteContent($tenantId: UUID, $targetKind: GqlForumQuoteTargetKind!, $targetId: UUID!, $revisionId: Int!, $locale: String!) {
     forumQuoteContent(tenantId: $tenantId, targetKind: $targetKind, targetId: $targetId, revisionId: $revisionId, locale: $locale) {
-      targetKind targetId revisionId locale title contentPlainText content
+      targetKind targetId revisionId locale title contentPlainText content contentHtml
     }
   }
 `;
@@ -224,7 +234,7 @@ const MARK_TOPIC_READ_MUTATION = `
 const CREATE_REPLY_MUTATION = `
   mutation CreateForumReplyWithQuotes($tenantId: UUID, $topicId: UUID!, $input: CreateForumReplyWithQuotesInput!) {
     createForumReplyWithQuotes(tenantId: $tenantId, topicId: $topicId, input: $input) {
-      id quoteRevisionId effectiveLocale topicId authorId
+      id quoteRevisionId savedQuotes { targetKind targetId revisionId locale } effectiveLocale topicId authorId
       content { document html }
       contentPlainText status parentReplyId createdAt updatedAt
     }
@@ -453,6 +463,43 @@ export async function fetchStorefrontQuoteContent(options: {
   });
   assertGraphqlResult("forum quote content", result);
   return result.data?.forumQuoteContent ?? null;
+}
+
+/** Open only a saved reference, never a current revision or route locale. */
+export async function fetchSavedForumQuote(
+  reference: ForumSavedQuoteReference,
+  context: { tenantId?: string; tenantSlug?: string; token?: string },
+): Promise<{ title: string | null; locale: string; view: RichTextView } | null> {
+  if (
+    (reference.targetKind !== "topic" && reference.targetKind !== "reply") ||
+    !reference.locale || !/^[1-9]\d*$/.test(reference.revisionId)
+  ) return null;
+  const revisionId = Number(reference.revisionId);
+  if (!Number.isSafeInteger(revisionId)) return null;
+  const snapshot = await fetchStorefrontQuoteContent({
+    ...context,
+    targetKind: reference.targetKind === "topic" ? "TOPIC" : "REPLY",
+    targetId: reference.targetId,
+    revisionId,
+    locale: reference.locale,
+  });
+  if (!snapshot ||
+    snapshot.targetKind !== reference.targetKind ||
+    snapshot.targetId !== reference.targetId ||
+    snapshot.revisionId !== revisionId ||
+    snapshot.locale !== reference.locale ||
+    (reference.targetKind === "topic") !== (snapshot.title !== null) ||
+    typeof snapshot.contentHtml !== "string"
+  ) return null;
+  let document: unknown;
+  try {
+    document = JSON.parse(snapshot.content);
+  } catch {
+    return null;
+  }
+  if (!validateRichTextDocument(document, getRichTextProfile("discussion")).valid) return null;
+  return { title: snapshot.title, locale: snapshot.locale,
+    view: { document: document as RichTextDocument, html: snapshot.contentHtml } };
 }
 
 /** Authenticated member cards are supplementary. The owner accepts at most 100

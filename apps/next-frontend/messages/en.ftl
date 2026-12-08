@@ -488,3 +488,8 @@ ProfilesSettings-avatarUploadHint = PNG, JPEG or WebP, up to 512 KiB. Media crea
 ProfilesSettings-avatarUploaded = Image uploaded. Save the avatar to use it.
 ProfilesSettings-avatarUploadInvalid = Choose a PNG, JPEG or WebP image up to 512 KiB.
 ProfilesSettings-avatarUploadFailed = Image upload could not be confirmed.
+
+Forum-openHistoricalQuote = Open historical quote
+Forum-closeHistoricalQuote = Close historical quote
+Forum-loadingHistoricalQuote = Loading historical quote…
+Forum-historicalQuoteUnavailable = Historical quote unavailable

@@ -440,3 +440,15 @@ test('missing and unsafe rendered IDs never request a historical snapshot', asyn
     assert.deepEqual(b.calls, [[null, 'selected text', undefined]]);
   }
 });
+
+
+test('saved historical quotes are outside the selectable body and wired to both thread surfaces', () => {
+  for (const surface of [detail, threadPanel]) {
+    assert.match(surface, /<SavedForumQuotes[\s\S]*?references=\{topic\.savedQuotes\}/);
+    assert.match(surface, /<SavedForumQuotes[\s\S]*?references=\{reply\.savedQuotes\}/);
+  }
+  const preview = readFileSync(new URL('./saved-forum-quotes.tsx', import.meta.url), 'utf8');
+  assert.match(preview, /await fetchSavedForumQuote\(/);
+  assert.match(preview, /requestGeneration\.current === request/);
+  assert.doesNotMatch(preview, /data-forum-quote-body|fetchStorefrontQuoteRevision/);
+});

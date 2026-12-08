@@ -855,6 +855,12 @@ fn map_topic_detail(value: rustok_forum::TopicResponse) -> ForumTopicDetail {
     ForumTopicDetail {
         id: value.id.to_string(),
         quote_revision_id: value.quote_revision_id,
+        saved_quotes: value.saved_quotes.into_iter().map(|reference| crate::model::StorefrontForumSavedQuoteReference {
+            target_kind: reference.target_kind,
+            target_id: reference.target_id.to_string(),
+            revision_id: reference.revision_id,
+            locale: reference.locale,
+        }).collect(),
         effective_locale: value.effective_locale,
         available_locales: value.available_locales,
         category_id: value.category_id.to_string(),
@@ -878,6 +884,12 @@ pub(super) fn map_reply(value: rustok_forum::ReplyResponse) -> ForumReplyDetail 
     ForumReplyDetail {
         id: value.id.to_string(),
         quote_revision_id: value.quote_revision_id,
+        saved_quotes: value.saved_quotes.into_iter().map(|reference| crate::model::StorefrontForumSavedQuoteReference {
+            target_kind: reference.target_kind,
+            target_id: reference.target_id.to_string(),
+            revision_id: reference.revision_id,
+            locale: reference.locale,
+        }).collect(),
         effective_locale: value.effective_locale,
         topic_id: value.topic_id.to_string(),
         author_id: value.author_id.map(|id| id.to_string()),

@@ -13,11 +13,16 @@ import { focusForumReplyPost } from './reply-anchor';
 import { useTranslations } from '@rustok/next-fluent';
 import { threadPostTotal, type ThreadJump, type ThreadPostTarget } from './thread-navigation';
 import { useThreadNavigation } from './use-thread-navigation';
+import { SavedForumQuotes } from './saved-forum-quotes';
 
 interface ThreadPanelProps {
   topic: ForumTopicDetail | null;
   replies: ForumReplyDetail[];
   repliesTotal: number;
+  tenantId?: string | null;
+  tenantSlug?: string | null;
+  quoteViewerReady?: boolean;
+  quoteViewerToken?: string;
   onMarkRead?: (topicId: string) => void;
   isMarkingRead?: boolean;
   hasMoreReplies?: boolean;
@@ -36,6 +41,10 @@ export function ThreadPanel({
   topic,
   replies,
   repliesTotal,
+  tenantId,
+  tenantSlug,
+  quoteViewerReady = false,
+  quoteViewerToken = '',
   onMarkRead,
   isMarkingRead = false,
   hasMoreReplies = false,
@@ -166,6 +175,12 @@ export function ThreadPanel({
             />
           </div>
 
+          <SavedForumQuotes
+            key={JSON.stringify([topic.id, topic.quoteRevisionId, topic.effectiveLocale, tenantId, tenantSlug, quoteViewerToken])}
+            references={topic.savedQuotes}
+            tenantId={tenantId} tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
+          />
+
           {/* Tags */}
           {topic.tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
@@ -246,6 +261,11 @@ export function ThreadPanel({
                       className="richtext text-sm leading-6 text-foreground"
                     />
                   </div>
+                  <SavedForumQuotes
+                    key={JSON.stringify([reply.id, reply.quoteRevisionId, reply.effectiveLocale, tenantId, tenantSlug, quoteViewerToken])}
+                    references={reply.savedQuotes}
+                    tenantId={tenantId} tenantSlug={tenantSlug} ready={quoteViewerReady} token={quoteViewerToken}
+                  />
                 </article>
               ))}
             </div>

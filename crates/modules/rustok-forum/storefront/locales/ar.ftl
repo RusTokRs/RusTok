@@ -132,3 +132,8 @@ forum-feed-noMatches = لا توجد مناقشات مطابقة
 forum-feed-noMatchesBody = لا توجد مواضيع تطابق الخلاصة أو البحث المحدد.
 forum-feed-newTopic = موضوع جديد
 forum-topic-solved = محلولة
+
+forum-thread-openHistoricalQuote = فتح الاقتباس التاريخي
+forum-thread-closeHistoricalQuote = إغلاق الاقتباس التاريخي
+forum-thread-loadingHistoricalQuote = جارٍ تحميل الاقتباس التاريخي…
+forum-thread-historicalQuoteUnavailable = الاقتباس التاريخي غير متاح

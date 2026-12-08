@@ -12,6 +12,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { RichTextHtml } from '@rustok/richtext/view';
+import { SavedForumQuotes } from './saved-forum-quotes';
 import type {
   ForumCategoryListItem,
   ForumMemberCard,
@@ -531,6 +532,11 @@ function TopicDetailContent({
               <div data-forum-quote-body className="prose prose-sm max-w-none text-foreground dark:prose-invert">
                 <RichTextHtml view={topic.body} contentLocale={topic.effectiveLocale} />
               </div>
+              <SavedForumQuotes
+                key={JSON.stringify([contentKey, topic.quoteRevisionId, topic.effectiveLocale])}
+                references={topic.savedQuotes}
+                tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
+              />
 
               <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4">
                 <div className="flex items-center gap-2">
@@ -594,6 +600,11 @@ function TopicDetailContent({
                     <div data-forum-quote-body className="prose prose-sm mt-4 max-w-none text-foreground dark:prose-invert">
                       <RichTextHtml view={reply.content} contentLocale={reply.effectiveLocale} />
                     </div>
+                    <SavedForumQuotes
+                      key={JSON.stringify([contentKey, reply.id, reply.quoteRevisionId, reply.effectiveLocale])}
+                      references={reply.savedQuotes}
+                      tenantId={tenantId} tenantSlug={tenantSlug} ready={auth !== null} token={token}
+                    />
 
                     {canReply && (
                       <div className="mt-4 flex items-center justify-end border-t border-border/40 pt-3">

@@ -488,3 +488,8 @@ ProfilesSettings-avatarUploadHint = PNG, JPEG ou WebP, jusqu’à 512 Kio. Vous 
 ProfilesSettings-avatarUploaded = Image téléversée. Enregistrez la photo pour l’utiliser.
 ProfilesSettings-avatarUploadInvalid = Choisissez une image PNG, JPEG ou WebP de 512 Kio maximum.
 ProfilesSettings-avatarUploadFailed = Impossible de confirmer le téléversement de l’image.
+
+Forum-openHistoricalQuote = Ouvrir la citation historique
+Forum-closeHistoricalQuote = Fermer la citation historique
+Forum-loadingHistoricalQuote = Chargement de la citation historique…
+Forum-historicalQuoteUnavailable = Citation historique indisponible

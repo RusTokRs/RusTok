@@ -1,6 +1,6 @@
 use crate::model::{
     CreateStorefrontForumReplyDraft, CreateStorefrontForumTopicDraft, StorefrontForumComposerQuote,
-    StorefrontForumQuoteContent,
+    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind, StorefrontForumSavedQuoteReference,
 };
 use rustok_ui_core::css_hex_accent_class;
 use uuid::Uuid;
@@ -234,6 +234,44 @@ pub fn forum_storefront_quote_target_kind(kind: &str) -> Option<&'static str> {
 /// instead of inventing a revision number.
 pub fn forum_storefront_quote_revision(revision_id: Option<i64>) -> Option<i64> {
     revision_id.filter(|value| *value > 0)
+}
+
+/// Parse the authored reference without substituting a current revision or locale.
+pub(crate) fn saved_quote_request(
+    reference: &StorefrontForumSavedQuoteReference,
+) -> Option<(StorefrontForumQuoteTargetKind, i64)> {
+    let kind = match reference.target_kind.as_str() {
+        "topic" => StorefrontForumQuoteTargetKind::Topic,
+        "reply" => StorefrontForumQuoteTargetKind::Reply,
+        _ => return None,
+    };
+    let revision = reference.revision_id.parse::<i64>().ok()?;
+    if revision <= 0
+        || revision.to_string() != reference.revision_id
+        || Uuid::parse_str(&reference.target_id).is_err()
+        || rustok_api::normalize_locale_tag(&reference.locale).as_deref() != Some(reference.locale.as_str())
+    {
+        return None;
+    }
+    Some((kind, revision))
+}
+
+/// Recheck the exact response identity before showing its server-owned RichText view.
+pub(crate) fn verified_saved_quote_view(
+    reference: &StorefrontForumSavedQuoteReference,
+    snapshot: &StorefrontForumQuoteContent,
+) -> Option<rustok_api::RichTextView> {
+    let (_, revision) = saved_quote_request(reference)?;
+    if snapshot.target_kind != reference.target_kind
+        || snapshot.target_id != reference.target_id
+        || snapshot.revision_id != revision
+        || snapshot.locale != reference.locale
+        || (reference.target_kind == "topic") != snapshot.title.is_some()
+    {
+        return None;
+    }
+    let document = serde_json::from_str::<rustok_api::RichTextDocument>(&snapshot.content).ok()?;
+    Some(rustok_api::RichTextView { document, html: snapshot.content_html.clone() })
 }
 
 /// The existing full-reply quote button may pin only the snapshot matching
@@ -712,6 +750,37 @@ mod composer_tests {
             snippet: Some("quoted text".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn saved_quote_preview_never_substitutes_a_new_revision_or_locale() {
+        let reference = StorefrontForumSavedQuoteReference {
+            target_kind: "reply".into(),
+            target_id: "00000000-0000-0000-0000-000000000001".into(),
+            revision_id: "7".into(),
+            locale: "de".into(),
+        };
+        let document = rustok_api::RichTextDocument::single_paragraph("historical");
+        let mut snapshot = StorefrontForumQuoteContent {
+            target_kind: "reply".into(),
+            target_id: reference.target_id.clone(),
+            revision_id: 7,
+            snapshot_id: 11,
+            locale: "de".into(),
+            title: None,
+            content: serde_json::to_string(&document).unwrap(),
+            content_html: "<p>historical</p>".into(),
+            content_plain_text: "historical".into(),
+        };
+        assert_eq!(verified_saved_quote_view(&reference, &snapshot).unwrap().document, document);
+        snapshot.revision_id = 8;
+        assert!(verified_saved_quote_view(&reference, &snapshot).is_none());
+        snapshot.revision_id = 7;
+        snapshot.locale = "en".into();
+        assert!(verified_saved_quote_view(&reference, &snapshot).is_none());
+        snapshot.locale = "de".into();
+        snapshot.content = "invalid JSON".into();
+        assert!(verified_saved_quote_view(&reference, &snapshot).is_none());
     }
 
     #[test]

@@ -21,12 +21,12 @@ use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels,
     forum_storefront_category_card_view_model, forum_storefront_quote_revision,
     forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, topic_status_class,
-    verified_reply_quote_revision,
+    saved_quote_request, verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{
     ForumCategoryListItem, ForumReplyDetail, ForumReplyPage, ForumTopicDetail, StorefrontForumData,
-    StorefrontForumQuoteTargetKind,
+    StorefrontForumQuoteTargetKind, StorefrontForumSavedQuoteReference,
 };
 use crate::transport;
 
@@ -706,6 +706,7 @@ fn ForumThreadPanel(
                     content_locale=body_locale
                     class="richtext text-sm leading-7 text-muted-foreground"
                 />
+                <SavedQuoteList references=topic.saved_quotes />
                 <div class="flex flex-wrap items-center gap-2">
                     {read_state_available.then(|| {
                         let topic_id = topic_id.clone();
@@ -999,7 +1000,107 @@ fn ReplyCard(
                 content_locale=content_locale
                 class="richtext mt-3 text-sm leading-6 text-muted-foreground"
             />
+            <SavedQuoteList references=reply.saved_quotes />
         </article>
+    }
+}
+
+#[component]
+fn SavedQuoteList(references: Vec<StorefrontForumSavedQuoteReference>) -> impl IntoView {
+    view! {
+        {(!references.is_empty()).then(|| view! {
+            <div class="mt-3 space-y-2">
+                {references.into_iter().map(|reference| view! {
+                    <SavedQuoteCard reference />
+                }).collect_view()}
+            </div>
+        })}
+    }
+}
+
+#[derive(Clone)]
+enum SavedQuoteState {
+    Closed,
+    Loading,
+    Unavailable,
+    Ready {
+        title: Option<String>,
+        locale: String,
+        view: rustok_api::RichTextView,
+    },
+}
+
+#[component]
+fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoView {
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let locale = route_context.locale.as_deref();
+    let open_label = t(locale, "forum.thread.openHistoricalQuote", "Open historical quote");
+    let close_label = t(locale, "forum.thread.closeHistoricalQuote", "Close historical quote");
+    let loading_label = t(locale, "forum.thread.loadingHistoricalQuote", "Loading historical quote…");
+    let unavailable_label = t(locale, "forum.thread.historicalQuoteUnavailable", "Historical quote unavailable");
+    let state = RwSignal::new(SavedQuoteState::Closed);
+    let generation = RwSignal::new(0_u64);
+
+    view! {
+        <div class="rounded-lg border border-border p-3">
+            <button type="button"
+                class="text-xs font-medium text-primary hover:underline"
+                aria-expanded=move || if matches!(state.get(), SavedQuoteState::Closed) { "false" } else { "true" }
+                on:click=move |_| {
+                    let request = generation.get_untracked().wrapping_add(1);
+                    generation.set(request);
+                    if !matches!(state.get_untracked(), SavedQuoteState::Closed) {
+                        state.set(SavedQuoteState::Closed);
+                        return;
+                    }
+                    let Some((kind, revision)) = saved_quote_request(&reference) else {
+                        state.set(SavedQuoteState::Unavailable);
+                        return;
+                    };
+                    let reference = reference.clone();
+                    state.set(SavedQuoteState::Loading);
+                    spawn_local(async move {
+                        let result = transport::fetch_storefront_quote_content(
+                            kind, reference.target_id.clone(), revision, reference.locale.clone(),
+                        ).await;
+                        let next = match result {
+                            Ok(Some(snapshot)) => match verified_saved_quote_view(&reference, &snapshot) {
+                                Some(view) => SavedQuoteState::Ready {
+                                    title: snapshot.title, locale: snapshot.locale, view,
+                                },
+                                None => SavedQuoteState::Unavailable,
+                            },
+                            Ok(None) | Err(_) => SavedQuoteState::Unavailable,
+                        };
+                        // Disposed/replaced cards and closed previews cannot consume a late result.
+                        if generation.try_get_untracked() == Some(request) {
+                            state.try_update(|current| *current = next);
+                        }
+                    });
+                }
+            >
+                {move || if matches!(state.get(), SavedQuoteState::Closed) {
+                    open_label.clone()
+                } else {
+                    close_label.clone()
+                }}
+            </button>
+            {move || match state.get() {
+                SavedQuoteState::Closed => ().into_any(),
+                SavedQuoteState::Loading => view! {
+                    <p role="status" class="mt-2 text-xs text-muted-foreground">{loading_label.clone()}</p>
+                }.into_any(),
+                SavedQuoteState::Unavailable => view! {
+                    <p role="status" class="mt-2 text-xs text-muted-foreground">{unavailable_label.clone()}</p>
+                }.into_any(),
+                SavedQuoteState::Ready { title, locale, view } => view! {
+                    <div class="mt-2 space-y-2" lang=locale.clone() dir="auto">
+                        {title.map(|title| view! { <p class="font-semibold">{title}</p> })}
+                        <RichTextHtml view content_locale=locale class="richtext text-sm leading-6 text-foreground" />
+                    </div>
+                }.into_any(),
+            }}
+        </div>
     }
 }
 

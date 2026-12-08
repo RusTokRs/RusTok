@@ -491,3 +491,8 @@ ProfilesSettings-avatarUploadHint = PNG, JPEG или WebP до 512 КиБ. Тр�
 ProfilesSettings-avatarUploaded = Изображение загружено. Сохраните аватар, чтобы применить его.
 ProfilesSettings-avatarUploadInvalid = Выберите PNG, JPEG или WebP до 512 КиБ.
 ProfilesSettings-avatarUploadFailed = Не удалось подтвердить загрузку изображения.
+
+Forum-openHistoricalQuote = Открыть историческую цитату
+Forum-closeHistoricalQuote = Закрыть историческую цитату
+Forum-loadingHistoricalQuote = Загрузка исторической цитаты…
+Forum-historicalQuoteUnavailable = Историческая цитата недоступна
