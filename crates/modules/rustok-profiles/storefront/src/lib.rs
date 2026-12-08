@@ -5,6 +5,8 @@
 //! Exposes public profile views, identity presentation, and follow relationship
 //! management controls for customer-facing applications.
 
+#![recursion_limit = "256"]
+
 pub mod core;
 mod i18n;
 mod model;

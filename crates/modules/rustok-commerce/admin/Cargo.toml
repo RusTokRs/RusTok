@@ -32,7 +32,7 @@ ssr = [
 
 [dependencies]
 rustok-ui-core.workspace = true
-leptos = { workspace = true, features = ["csr"] }
+leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
 rustok-graphql.workspace = true
@@ -60,3 +60,5 @@ tokio.workspace = true
 [lints]
 workspace = true
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+leptos = { workspace = true, features = ["csr"] }
