@@ -183,5 +183,5 @@ not exposed by the current Comments DTO/port contract and is not consumed by
 Blog. Audit for any other owner-local consumer; if none exists, remove this
 unused state in a forward migration rather than retaining it for a superseded
 event design. The Blog consumer cutover and fail-closed degraded-read policy are implemented;
-the decision remains in progress until persisted-count reconciliation and
-PostgreSQL acceptance are complete.
+the decision remains in progress until the command has been run for every tenant
+and PostgreSQL acceptance is complete.

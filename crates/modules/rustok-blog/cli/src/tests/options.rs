@@ -111,9 +111,8 @@ fn request_options_extraction() {
     assert_eq!(opts.limit, 42);
 }
 
-
 #[test]
-fn parse_comment_count_reconciliation_requires_tenant_and_validates_cursor() {
+fn parse_comment_count_reconciliation_requires_tenant_and_validates_cursor {
     let valid_tenant = "11111111-2222-3333-4444-555555555555";
     let request = CommandRequest {
         namespace: "blog".to_string(),

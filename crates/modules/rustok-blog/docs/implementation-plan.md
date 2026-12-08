@@ -233,9 +233,10 @@ removal is approved.
 4. **Reconcile existing counts.** Historical ledger deltas are not authoritative
    after the cutover. Run `blog reconcile-comment-counts --tenant-id <uuid>`
    for every tenant, continuing with the returned `--after-post-id` cursor
-   until the command returns no next cursor. Review every changed count and
-   complete PostgreSQL replay/concurrency/retention/rollback verification before
-   declaring the projection fully reconciled.
+   until the command returns no next cursor. Review the returned per-post
+   previous/authoritative count pairs and complete PostgreSQL
+   replay/concurrency/retention/rollback verification before declaring the
+   projection fully reconciled.
 5. **Keep Search refresh proportional to actual Search changes.** Continue using
    the canonical Search/Events contract. Publish a reindex request only when the
    indexed Blog document actually changes; use an existing Search coalescing or

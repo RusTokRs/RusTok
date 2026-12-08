@@ -118,11 +118,20 @@ fn authoritative_comment_count(total: u64) -> Result<i32, Error> {
 /// post. A changed revision forces a fresh owner read before the absolute count
 /// can be committed. Event IDs are exact-delivery identities, never causal order.
 /// Result of one bounded, tenant-scoped comment-count reconciliation page.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct BlogCommentCountReconciliationChange {
+    pub post_id: Uuid,
+    pub previous_count: i32,
+    pub authoritative_count: i32,
+}
+
+/// Result of one bounded, tenant-scoped comment-count reconciliation page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct BlogCommentCountReconciliationReport {
     pub scanned: u64,
     pub would_change: u64,
     pub updated: u64,
+    pub changes: Vec<BlogCommentCountReconciliationChange>,
     pub next_after_post_id: Option<Uuid>,
 }
 
@@ -221,6 +230,11 @@ impl BlogCommentProjectionHandler {
                     }
                     if post.comment_count != authoritative_count {
                         report.would_change += 1;
+                        report.changes.push(BlogCommentCountReconciliationChange {
+                            post_id: post.id,
+                            previous_count: post.comment_count,
+                            authoritative_count,
+                        });
                     }
                     reconciled = true;
                     break;
@@ -287,6 +301,11 @@ impl BlogCommentProjectionHandler {
                         )
                         .await
                         .map_err(BlogError::from)?;
+                    report.changes.push(BlogCommentCountReconciliationChange {
+                        post_id: post.id,
+                        previous_count: current_post.comment_count,
+                        authoritative_count,
+                    });
                     report.updated += 1;
                 }
                 txn.commit().await?;

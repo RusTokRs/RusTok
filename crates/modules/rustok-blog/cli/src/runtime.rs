@@ -28,7 +28,6 @@ pub(crate) async fn owner_resources(
     Ok((db, events))
 }
 
-
 pub(crate) fn comments_thread_port(
     runtime: &RuntimeComposition,
 ) -> CliCoreResult<Arc<dyn CommentsThreadPort>> {

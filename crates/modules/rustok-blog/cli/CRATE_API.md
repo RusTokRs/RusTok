@@ -14,6 +14,7 @@
 - `PublishScheduledOptions` and `parse_publish_scheduled_options` provide typed options for scheduled publishing.
 - `CleanupTokensOptions` and `parse_cleanup_tokens_options` provide typed options for preview token cleanup.
 - `ReconcileCommentCountsOptions` and `parse_reconcile_comment_counts_options` provide a required tenant, optional post-ID cursor and bounded limit for count repair.
+- Reconciliation outcomes include each changed post ID, previous count and authoritative count for operator review.
 
 ## Minimum Contract Set
 

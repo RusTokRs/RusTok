@@ -360,8 +360,9 @@ Pre-existing persisted `comment_count` values are repaired by the bounded,
 tenant-scoped `blog reconcile-comment-counts` CLI command. The command uses the
 Comments owner port, a resumable post-ID cursor and the per-post projection
 revision fence; it does not create synthetic delivery receipts or mutate the
-post business revision. Run it for every tenant. PostgreSQL concurrency, replay,
-retention and rollback execution evidence remains pending.
+post business revision. Its machine-readable result includes each changed
+post's previous and authoritative counts. Run it for every tenant. PostgreSQL
+concurrency, replay, retention and rollback execution evidence remains pending.
 
 - public comment creation performs the public post/channel boundary twice: before
   the external Comments create and again after it; if publication, channel
