@@ -16250,7 +16250,7 @@ name = "rustok-forum-migrations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "flex",
+ "flex-migrations",
  "rustok-api",
  "rustok-core",
  "sea-orm",

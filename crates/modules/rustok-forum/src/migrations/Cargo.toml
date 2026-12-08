@@ -16,7 +16,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-flex.workspace = true
+flex-migrations.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 sea-orm.workspace = true
