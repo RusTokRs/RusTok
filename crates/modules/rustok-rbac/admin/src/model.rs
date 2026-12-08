@@ -41,10 +41,28 @@ pub struct RbacGrantReplacement {
     pub expected_snapshot: String,
 }
 
-/// Identity bound when the operator confirms deletion.
+/// Persisted role identity captured by an editor or deletion confirmation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RbacRoleDeletionTarget {
+pub struct RbacRoleTarget {
     pub slug: String,
     pub role_id: String,
+}
+
+impl RbacRoleTarget {
+    pub fn matches(&self, role_id: &str, slug: &str) -> bool {
+        role_id.eq_ignore_ascii_case(&self.role_id) && slug.eq_ignore_ascii_case(self.slug.trim())
+    }
+
+    pub fn confirm_update(&self, role: RbacRoleInfo) -> Result<RbacRoleInfo, String> {
+        if role
+            .id
+            .as_deref()
+            .is_some_and(|id| self.matches(id, &role.slug))
+        {
+            Ok(role)
+        } else {
+            Err("Role update was not confirmed for the requested identity".to_string())
+        }
+    }
 }

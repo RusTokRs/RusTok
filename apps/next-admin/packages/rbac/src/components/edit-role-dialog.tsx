@@ -73,6 +73,7 @@ export function EditRoleDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || !role.id) return;
     const cleanName = name.trim();
 
     if (!cleanName) {
@@ -96,6 +97,7 @@ export function EditRoleDialog({
       const result = await updateRole(
         {
           slug: role.slug,
+          roleId: role.id,
           name: cleanName === role.displayName.trim() ? undefined : cleanName,
           description: description.trim() === (role.description ?? '').trim()
             ? undefined
@@ -205,7 +207,7 @@ export function EditRoleDialog({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={submitting} className='text-xs'>
+            <Button type='submit' disabled={submitting || !role.id} className='text-xs'>
               {submitting ? t('btn-saving') : t('btn-save')}
             </Button>
           </DialogFooter>

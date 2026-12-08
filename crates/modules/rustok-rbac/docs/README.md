@@ -57,6 +57,15 @@ including an empty list. A missing, null, malformed or orphaned snapshot
 does not authorize a write. Live owner authority and transaction rules
 continue to apply.
 
+## Role update identity
+
+`updateRole` requires `roleId` and `slug` even for name and description
+edits. The owner verifies the selection in the routed tenant and uses that
+same identity through live authority re-admission, locking, and retries.
+A replacement role cannot receive the earlier draft. An update containing
+`permissions` still also requires `expectedGrantSnapshot`. Admin clients
+apply the update receipt only to the same UUID in their local lists.
+
 ## Role deletion identity
 
 `deleteRole` requires the confirmed role's `roleId` and `slug`. The owner

@@ -13,7 +13,7 @@ use crate::core::{
     role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacGrantReplacement, RbacRoleDeletionTarget, RbacRoleInfo};
+use crate::model::{RbacGrantReplacement, RbacRoleTarget, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -199,7 +199,7 @@ fn RbacRolesGridSection(
     let (slug, set_slug) = signal(String::new());
     let (description, set_description) = signal(String::new());
     let (permissions_text, set_permissions_text) = signal(String::new());
-    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleDeletionTarget>);
+    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleTarget>);
     let (saving, set_saving) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -253,6 +253,9 @@ fn RbacRolesGridSection(
     });
 
     let open_edit = Callback::new(move |role: RbacRoleInfo| {
+        if saving.get_untracked() || role.id.is_none() {
+            return;
+        }
         set_name.set(role.display_name.clone());
         set_slug.set(role.slug.clone());
         set_description.set(role.description.clone().unwrap_or_default());
@@ -263,7 +266,7 @@ fn RbacRolesGridSection(
         set_editor_open.set(true);
     });
 
-    let request_delete = Callback::new(move |target: RbacRoleDeletionTarget| {
+    let request_delete = Callback::new(move |target: RbacRoleTarget| {
         if saving.get_untracked() {
             return;
         }
@@ -281,6 +284,13 @@ fn RbacRolesGridSection(
             return;
         }
         let editing = editing_role.get_untracked();
+        let edit_target = match &editing {
+            Some(role) => {
+                let Some(role_id) = role.id.clone() else { return };
+                Some(RbacRoleTarget { slug: role.slug.clone(), role_id })
+            }
+            None => None,
+        };
         let name_value = name.get_untracked().trim().to_string();
         let slug_value = slug.get_untracked().trim().to_lowercase();
         if name_value.is_empty() {
@@ -319,13 +329,13 @@ fn RbacRolesGridSection(
         let on_mutated = on_mutated_after_save;
 
         spawn_local(async move {
-            let result = match editing {
-                Some(role) => {
+            let result = match edit_target {
+                Some(target) => {
                     transport::update_role(
                         token,
                         tenant,
                         locale,
-                        role.slug,
+                        target,
                         name_value,
                         description_value,
                         grant_replacement,
@@ -351,7 +361,7 @@ fn RbacRolesGridSection(
                 Ok(updated_role) => {
                     roles.update(|items| {
                         if let Some(existing) =
-                            items.iter_mut().find(|item| item.slug == updated_role.slug)
+                            items.iter_mut().find(|item| item.id.is_some() && item.id == updated_role.id)
                         {
                             *existing = updated_role.clone();
                         } else {
@@ -460,8 +470,9 @@ fn RbacRolesGridSection(
             }
             "actions" => {
                 let role_for_edit = item.clone();
+                let missing_role_id = item.id.is_none();
                 let delete_target = item.id.filter(|_| item.slug != "super_admin").map(|role_id| {
-                    RbacRoleDeletionTarget {
+                    RbacRoleTarget {
                         slug: item.slug,
                         role_id,
                     }
@@ -473,6 +484,7 @@ fn RbacRolesGridSection(
                         <Button
                             variant=ButtonVariant::Outline
                             size=Size::Sm
+                            disabled=missing_role_id
                             on_click=Box::new(move || edit_callback.run(role_for_edit.clone()))
                         >
                             {edit_label.get_value()}

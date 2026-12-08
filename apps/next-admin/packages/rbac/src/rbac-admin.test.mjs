@@ -172,7 +172,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     return {
       updateRole: {
         success: true,
-        role: { slug: vars.input.slug, displayName: vars.input.name ?? '' }
+        role: { id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' }
       }
     };
   });
@@ -185,6 +185,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
   // When updating super_admin, permissions MUST be undefined to prevent revoking root permissions
   await api.updateRole({
     slug: 'super_admin',
+    roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Root Administrator',
     permissions: [] // Attempting to clear permissions
   });
@@ -194,6 +195,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
   // Normal custom role update preserves permissions
   await api.updateRole({
     slug: 'moderator',
+    roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Lead Moderator',
     permissions: ['content:delete'],
     expectedGrantSnapshot: '11111111-1111-4111-8111-111111111111:9223372036854775807'
@@ -201,7 +203,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
   assert.deepEqual(capturedVars.input.permissions, ['content:delete']);
   assert.equal(capturedVars.input.expectedGrantSnapshot,
     '11111111-1111-4111-8111-111111111111:9223372036854775807');
-  await assert.rejects(() => api.updateRole({ slug: 'moderator', permissions: [] }),
+  await assert.rejects(() => api.updateRole({ slug: 'moderator', roleId: '11111111-1111-4111-8111-111111111111', permissions: [] }),
     /Reopen the role/);
 });
 
@@ -212,7 +214,7 @@ test('updateRole rejects blank name and preserves explicit null description clea
     return {
       updateRole: {
         success: true,
-        role: { slug: vars.input.slug, displayName: vars.input.name ?? '' }
+        role: { id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' }
       }
     };
   });
@@ -224,15 +226,32 @@ test('updateRole rejects blank name and preserves explicit null description clea
 
   await api.updateRole({
     slug: 'editor',
+    roleId: '11111111-1111-4111-8111-111111111111',
     name: '  Content Editor  ',
     description: '   ',
   });
   assert.deepEqual(capturedVars?.input, {
     slug: 'editor',
+    roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Content Editor',
     description: null,
     permissions: undefined,
   });
+});
+
+test('updateRole rejects missing identity or a receipt for a different role', async () => {
+  const roleId = '123e4567-e89b-12d3-a456-426614174000';
+  let calls = 0;
+  const api = createApiModule(async () => {
+    calls += 1;
+    return { updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } } };
+  });
+  await assert.rejects(() => api.updateRole({ slug: 'editor', name: 'Updated' }), /Role ID must be/);
+  assert.equal(calls, 0);
+  await assert.rejects(
+    () => api.updateRole({ slug: 'editor', roleId, name: 'Updated' }), /not confirmed/
+  );
+  assert.equal(calls, 1);
 });
 
 test('roles-page fails closed without hardcoded fallback permissions and permissions-table is localized', async () => {
@@ -448,7 +467,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     calls.push(args);
     return {
       roles: [], platformPermissions: [],
-      createRole: { success: true }, updateRole: { success: true },
+      createRole: { success: true }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
       deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
         success: true, userId: '11111111-1111-4111-8111-111111111111', role: 'editor'
       }
@@ -459,7 +478,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
   await api.listRoles(opts);
   await api.listPlatformPermissions(opts);
   await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
-  await api.updateRole({ slug: 'editor', name: 'Editor' }, opts);
+  await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor' }, opts);
   await api.deleteRole('editor', '11111111-1111-4111-8111-111111111111', opts);
   await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
   assert.equal(calls.length, 7);

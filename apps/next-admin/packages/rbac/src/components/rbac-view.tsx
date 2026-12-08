@@ -151,7 +151,7 @@ export function RbacView({
 
   const handleRoleUpdated = (updatedRole: RoleInfo) => {
     setRoles((prev) =>
-      prev.map((r) => (r.slug === updatedRole.slug ? updatedRole : r))
+      prev.map((r) => (r.id && r.id === updatedRole.id ? updatedRole : r))
     );
   };
 

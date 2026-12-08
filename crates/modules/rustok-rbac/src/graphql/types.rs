@@ -72,6 +72,8 @@ pub struct CreateRoleInput {
 #[derive(InputObject)]
 pub struct UpdateRoleInput {
     pub slug: String,
+    /// UUID of the role the caller selected, including for metadata-only edits.
+    pub role_id: Uuid,
     pub name: Option<String>,
     pub description: MaybeUndefined<String>,
     pub permissions: Option<Vec<String>>,

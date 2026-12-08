@@ -82,15 +82,9 @@ struct DeleteRoleReceipt {
 }
 
 impl DeleteRoleData {
-    pub(super) fn confirm(
-        self,
-        target: &crate::model::RbacRoleDeletionTarget,
-    ) -> Result<(), String> {
+    pub(super) fn confirm(self, target: &crate::model::RbacRoleTarget) -> Result<(), String> {
         let receipt = self.delete_role;
-        if receipt.success
-            && receipt.slug.eq_ignore_ascii_case(target.slug.trim())
-            && receipt.role_id.eq_ignore_ascii_case(&target.role_id)
-        {
+        if receipt.success && target.matches(&receipt.role_id, &receipt.slug) {
             Ok(())
         } else {
             Err("Role deletion was not confirmed for the requested identity".to_string())
@@ -101,12 +95,12 @@ impl DeleteRoleData {
 #[cfg(test)]
 mod tests {
     use super::DeleteRoleData;
-    use crate::model::RbacRoleDeletionTarget;
+    use crate::model::RbacRoleTarget;
     use serde_json::json;
 
     #[test]
     fn deletion_receipt_must_match_the_confirmed_role() {
-        let target = RbacRoleDeletionTarget {
+        let target = RbacRoleTarget {
             slug: "editor".to_string(),
             role_id: "11111111-1111-4111-8111-111111111111".to_string(),
         };

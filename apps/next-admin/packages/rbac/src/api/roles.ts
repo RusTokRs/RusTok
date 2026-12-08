@@ -41,6 +41,7 @@ export interface CreateRoleInput {
 
 export interface UpdateRoleInput {
   slug: string;
+  roleId: string;
   name?: string | null;
   description?: string | null;
   permissions?: string[] | null;
@@ -253,6 +254,17 @@ export async function createRole(
   return data.createRole;
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+function requireRoleId(value: string): string {
+  const roleId = value?.trim().toLowerCase();
+  if (!roleId || !UUID_PATTERN.test(roleId) || roleId === NIL_UUID) {
+    throw new Error('Role ID must be a non-nil UUID');
+  }
+  return roleId;
+}
+
 export async function updateRole(
   input: UpdateRoleInput,
   opts: GqlOpts = {}
@@ -266,6 +278,7 @@ export async function updateRole(
   if (cleanName !== undefined && cleanName.length === 0) {
     throw new Error('Role name cannot be empty');
   }
+  const roleId = requireRoleId(input.roleId);
   const permissions =
     cleanSlug === 'super_admin' ? undefined : (input.permissions ?? undefined);
   const grantSnapshot = input.expectedGrantSnapshot;
@@ -274,6 +287,7 @@ export async function updateRole(
   }
   const payload: UpdateRoleInput = {
     slug: cleanSlug,
+    roleId,
     name: cleanName,
     description:
       input.description !== undefined
@@ -289,11 +303,13 @@ export async function updateRole(
     UpdateRoleResponse
   >(UPDATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  return data.updateRole;
+  const receipt = data.updateRole;
+  if (receipt?.success !== true || receipt.role?.slug !== cleanSlug ||
+      typeof receipt.role.id !== 'string' || receipt.role.id.toLowerCase() !== roleId) {
+    throw new Error('Role update was not confirmed for the requested identity');
+  }
+  return receipt;
 }
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 export async function deleteRole(
   slug: string,
@@ -307,10 +323,7 @@ export async function deleteRole(
   if (cleanSlug === 'super_admin') {
     throw new Error("Cannot delete protected system role 'super_admin'");
   }
-  const cleanId = roleId?.trim().toLowerCase();
-  if (!cleanId || !UUID_PATTERN.test(cleanId) || cleanId === NIL_UUID) {
-    throw new Error('Role ID must be a non-nil UUID');
-  }
+  const cleanId = requireRoleId(roleId);
   const data = await graphqlRequest<{ slug: string; roleId: string }, DeleteRoleResponse>(
     DELETE_ROLE_MUTATION,
     { slug: cleanSlug, roleId: cleanId },

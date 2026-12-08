@@ -346,3 +346,12 @@ retry. A replacement at the same slug cannot satisfy an earlier confirmation.
 The response returns the committed UUID and slug; admin transports require a
 matching acknowledgement. Existing role lifecycle, membership, and artifact
 cleanup rules are unchanged.
+
+## Role update identity precondition
+
+Every role update requires the selected UUID and slug, including changes
+limited to the role name or description. The owner uses the same identity
+check and locked tenant/UUID/slug binding as deletion. Grant replacement
+still requires the exact static grant snapshot. This does not add a
+presentation revision or change how concurrent edits to the same role's
+presentation are resolved.

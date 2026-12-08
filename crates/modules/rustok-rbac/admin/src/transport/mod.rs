@@ -7,9 +7,7 @@ use rustok_ui_transport::{
     UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
 };
 
-use crate::model::{
-    RbacAdminBootstrap, RbacGrantReplacement, RbacRoleDeletionTarget, RbacRoleInfo,
-};
+use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo, RbacRoleTarget};
 
 pub use native_server_adapter::{
     create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
@@ -91,12 +89,12 @@ pub async fn update_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    slug: String,
+    target: RbacRoleTarget,
     name: String,
     description: Option<String>,
     grant_replacement: Option<RbacGrantReplacement>,
 ) -> UiTransportResult<RbacRoleInfo> {
-    let native_slug = slug.clone();
+    let native_target = target.clone();
     let native_name = name.clone();
     let native_description = description.clone();
     let native_grant_replacement = grant_replacement.clone();
@@ -107,7 +105,7 @@ pub async fn update_role(
         false,
         || {
             update_role_native(
-                native_slug,
+                native_target,
                 native_name,
                 native_description,
                 native_grant_replacement,
@@ -118,7 +116,7 @@ pub async fn update_role(
                 token,
                 tenant_slug,
                 locale,
-                slug,
+                target,
                 name,
                 description,
                 grant_replacement,
@@ -132,7 +130,7 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleDeletionTarget,
+    target: RbacRoleTarget,
 ) -> UiTransportResult<()> {
     let native_target = target.clone();
     execute_transport_policy(

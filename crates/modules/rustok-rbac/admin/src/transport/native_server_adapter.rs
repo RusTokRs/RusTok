@@ -2,9 +2,7 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
-use crate::model::{
-    RbacAdminBootstrap, RbacGrantReplacement, RbacRoleDeletionTarget, RbacRoleInfo,
-};
+use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo, RbacRoleTarget};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -390,7 +388,7 @@ pub async fn create_role_native(
 
 #[server(prefix = "/api/fn", endpoint = "rbac/update-role")]
 pub async fn update_role_native(
-    slug: String,
+    target: RbacRoleTarget,
     name: String,
     description: Option<String>,
     grant_replacement: Option<RbacGrantReplacement>,
@@ -403,7 +401,8 @@ pub async fn update_role_native(
             UPDATE_ROLE_MUTATION,
             serde_json::json!({
                 "input": {
-                    "slug": slug,
+                    "slug": target.slug,
+                    "roleId": target.role_id,
                     "name": name,
                     "description": description,
                     "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
@@ -412,11 +411,12 @@ pub async fn update_role_native(
             }),
         )
         .await?;
-        decode_owner_role_mutation(data, "updateRole")
+        let role = decode_owner_role_mutation(data, "updateRole")?;
+        target.confirm_update(role).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (slug, name, description, grant_replacement);
+        let _ = (target, name, description, grant_replacement);
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))
@@ -424,7 +424,7 @@ pub async fn update_role_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/delete-role")]
-pub async fn delete_role_native(target: RbacRoleDeletionTarget) -> Result<(), ServerFnError> {
+pub async fn delete_role_native(target: RbacRoleTarget) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use super::documents::{DELETE_ROLE_MUTATION, DeleteRoleData};

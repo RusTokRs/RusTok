@@ -135,6 +135,41 @@ impl From<crate::RbacInvalidationGenerationError> for RoleAttemptError {
     }
 }
 
+/// Match the caller's confirmed identity before starting the write. The
+/// transaction still locks and rechecks the same tenant, slug and UUID.
+async fn require_role_identity(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    slug: &str,
+    role_id: Uuid,
+) -> Result<()> {
+    if role_id.is_nil() {
+        return Err(<FieldError as GraphQLError>::bad_user_input(
+            "A non-nil role ID is required",
+        ));
+    }
+    let row = db
+        .query_one_raw(prepare_statement(
+            db.get_database_backend(),
+            "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? LIMIT 1",
+            vec![tenant_id.into(), slug.into()],
+        ))
+        .await
+        .map_err(|error| internal_db_error("rbac role identity lookup", error))?
+        .ok_or_else(|| {
+            <FieldError as GraphQLError>::not_found(&format!("Role '{slug}' not found"))
+        })?;
+    let persisted_id: Uuid = row
+        .try_get("", "id")
+        .map_err(|error| internal_db_error("rbac role identity lookup", error))?;
+    if persisted_id != role_id {
+        return Err(<FieldError as GraphQLError>::conflict(
+            "The role identity changed. Reload the role list before continuing.",
+        ));
+    }
+    Ok(())
+}
+
 /// Returns Ok only when a fresh attempt is permitted. Commit and host port
 /// errors must never be passed to this SQL-statement-only retry boundary.
 async fn retry_role_attempt(
@@ -738,22 +773,8 @@ impl RbacMutation {
             .or_else(|_| StoredLocale::new("en"))
             .map_err(|e| internal_db_error("rbac role presentation locale", e))?;
 
-        let find_role_sql = "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? LIMIT 1";
-        let existing = db
-            .query_one_raw(prepare_statement(
-                backend,
-                find_role_sql,
-                vec![tenant.id.into(), slug.clone().into()],
-            ))
-            .await
-            .map_err(|e| internal_db_error("rbac role mutation", e))?
-            .ok_or_else(|| {
-                <FieldError as GraphQLError>::not_found(&format!("Role '{slug}' not found"))
-            })?;
-
-        let role_id: Uuid = existing
-            .try_get("", "id")
-            .map_err(|e| internal_db_error("rbac role mutation", e))?;
+        let role_id = input.role_id;
+        require_role_identity(db, tenant.id, &slug, role_id).await?;
 
         // Default roles are persisted tenant records and are editable
         // (name, description, permissions) within the actor's authority
@@ -1162,30 +1183,9 @@ impl RbacMutation {
         }
 
         let slug = slug.trim().to_lowercase();
-        if role_id.is_nil() {
-            return Err(<FieldError as GraphQLError>::bad_user_input(
-                "A non-nil role ID is required for deletion",
-            ));
-        }
         let db = ctx.data::<DatabaseConnection>()?;
         let backend = db.get_database_backend();
-
-        let find_role_sql = "SELECT id FROM roles WHERE tenant_id = ? AND slug = ? LIMIT 1";
-        let existing = db
-            .query_one_raw(prepare_statement(
-                backend,
-                find_role_sql,
-                vec![tenant.id.into(), slug.clone().into()],
-            ))
-            .await
-            .map_err(|e| internal_db_error("rbac role mutation", e))?
-            .ok_or_else(|| {
-                <FieldError as GraphQLError>::not_found(&format!("Role '{slug}' not found"))
-            })?;
-
-        let persisted_id: Uuid = existing
-            .try_get("", "id")
-            .map_err(|e| internal_db_error("rbac role mutation", e))?;
+        require_role_identity(db, tenant.id, &slug, role_id).await?;
 
         // Core platform invariant: the super administrator role must NEVER be
         // deleted (break-glass recovery account). All other roles, including
@@ -1195,12 +1195,6 @@ impl RbacMutation {
         if slug == "super_admin" {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "Cannot delete the super administrator role",
-            ));
-        }
-
-        if persisted_id != role_id {
-            return Err(<FieldError as GraphQLError>::conflict(
-                "The role identity changed. Reload the role list before deleting.",
             ));
         }
 

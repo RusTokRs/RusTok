@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleDeletionTarget,
-    RbacRoleInfo,
+    RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleInfo,
+    RbacRoleTarget,
 };
 
 use super::documents::{
@@ -197,7 +197,7 @@ pub async fn update_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    slug: String,
+    target: RbacRoleTarget,
     name: String,
     description: Option<String>,
     grant_replacement: Option<RbacGrantReplacement>,
@@ -206,7 +206,8 @@ pub async fn update_role(
         UPDATE_ROLE_MUTATION,
         Some(json!({
             "input": {
-                "slug": slug,
+                "slug": target.slug,
+                    "roleId": target.role_id,
                 "name": name,
                 "description": description,
                 "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
@@ -221,18 +222,19 @@ pub async fn update_role(
     if !response.update_role.success {
         return Err("RBAC owner rejected role update".to_string());
     }
-    response
+    let role = response
         .update_role
         .role
         .map(Into::into)
-        .ok_or_else(|| "RBAC owner returned no updated role payload".to_string())
+        .ok_or_else(|| "RBAC owner returned no updated role payload".to_string())?;
+    target.confirm_update(role)
 }
 
 pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleDeletionTarget,
+    target: RbacRoleTarget,
 ) -> Result<(), String> {
     let response: DeleteRoleData = execute_graphql(
         DELETE_ROLE_MUTATION,
