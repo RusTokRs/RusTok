@@ -2239,9 +2239,12 @@ serialization boundary even though SQLite does not implement row-level
   no-ops confirm the exact tenant, author, status and version with a conditional
   self-update before commit. Version-matched empty `UpdatePost` patches use the
   same confirmation.
-- The lifecycle transition CAS and post update/delete CAS include the author
-  snapshot, so a concurrent ownership change cannot reuse an earlier
-  authorization decision. Delete keeps the established tag-attachment ->
+- The lifecycle transition CAS includes the author, expected source status and
+  predecessor version, and the shared write primitive rejects edges outside the
+  canonical transition graph. A stale source-state snapshot cannot be overwritten
+  even if a writer failed to advance the version. Post update/delete CAS also
+  include the author snapshot, so a concurrent ownership change cannot reuse an
+  earlier authorization decision. Delete keeps the established tag-attachment ->
   post -> child-row lock order and evaluates the Published prohibition inside
   that transaction.
 - Pin/unpin keeps its separate presentation-state revision contract. Both

@@ -3,7 +3,7 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_query_map};
 use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant};
 
-use crate::app::modules::module_navigation_entries;
+use crate::app::modules::{AdminSlot, components_for_slot, module_navigation_entries};
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::{
@@ -109,18 +109,31 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                     NavChild { href: "/install".to_string(), label: i18n.translate("app.nav.installer").to_string() },
                                 ]
                             />
-                            <NavContainer
-                                sidebar_open=sidebar_open
-                                label=move || i18n.translate("app.nav.group.operations").to_string()
-                                icon="activity"
-                                children=vec![
-                                    NavChild { href: "/ai".to_string(), label: i18n.translate("app.nav.ai").to_string() },
-                                    NavChild { href: "/mcp".to_string(), label: i18n.translate("app.nav.mcp").to_string() },
-                                    NavChild { href: "/email".to_string(), label: i18n.translate("app.nav.email").to_string() },
-                                    NavChild { href: "/cache".to_string(), label: i18n.translate("app.nav.cache").to_string() },
-                                    NavChild { href: "/events".to_string(), label: i18n.translate("events.title").to_string() },
+                            {move || {
+                                let enabled = enabled_modules.get();
+                                let links: Vec<_> = [
+                                    ("mcp", "/mcp", "app.nav.mcp"),
+                                    ("email", "/email", "app.nav.email"),
                                 ]
-                            />
+                                .into_iter()
+                                .filter(|(slug, _, _)| enabled.contains(*slug))
+                                .map(|(_, href, key)| NavChild {
+                                    href: href.to_string(),
+                                    label: i18n.translate(key),
+                                })
+                                .collect();
+                                if links.is_empty() {
+                                    return ().into_any();
+                                }
+                                view! {
+                                    <NavContainer
+                                        sidebar_open=sidebar_open
+                                        label=move || i18n.translate("app.nav.group.operations").to_string()
+                                        icon="activity"
+                                        children=links
+                                    />
+                                }.into_any()
+                            }}
 
                             <Show when=move || !module_nav_groups.get().is_empty()>
                                 <div class="pt-3">
@@ -158,6 +171,13 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                                     }}
                                 </div>
                             </Show>
+                            {move || {
+                                let enabled = enabled_modules.get();
+                                components_for_slot(AdminSlot::NavItem, Some(&enabled))
+                                    .into_iter()
+                                    .map(|component| (component.render)())
+                                    .collect_view()
+                            }}
                         </div>
                     }
                     .into_any()

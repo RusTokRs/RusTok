@@ -115,6 +115,20 @@ sign-in and registration validate the response before persisting the BFF cookie.
 Both REST adapters require an explicit success acknowledgment for invitation
 acceptance and public recovery operations; GraphQL password-reset requests
 require the mutation's success flag. Malformed responses do not report success.
+Native REST server functions preserve the upstream HTTP status for failures
+without reading or forwarding the upstream error body. Invalid success
+acknowledgements are classified as a bad gateway response, rather than being
+reported as invalid login credentials. Source regressions added, unrun.
+The GraphQL current-user and password-reset request adapters use the shared
+metadata-preserving transport. Known Auth extension codes distinguish an
+unauthenticated caller, bad input, a quota response and an unavailable
+rate-limit backend. HTTP error status codes are retained even when accompanied
+by a reason phrase. Unknown GraphQL errors do not become an authentication
+failure based on their message and are not automatically replayed.
+These two Auth GraphQL requests refuse redirects in both native and browser
+transports. The browser also omits ambient cookies and disables caching;
+the current-user query uses only the explicitly supplied bearer credential.
+Other modules retain their existing default GraphQL transport policy.
 
 ## Proof-bound native refresh (source implementation)
 
@@ -125,6 +139,9 @@ slug as `X-Tenant-Slug`. Tenant-scoped SSR refresh also carries the independentl
 resolved tenant UUID as `X-Tenant-ID`. The server-only exchange derives
 a distinct HMAC-SHA256 operation proof for each presented generation, forwards
 only the bare token and proof, and retries an ambiguous upstream refresh once.
+Both native and direct cookie transports treat HTTP 408 like a transport timeout
+or 5xx: the request may have committed. HTTP 409 and 429 are not retried, and
+login, registration and logout are never retried by this policy.
 The same envelope works across replicas; it is not a browser-readable credential.
 The shared client now attempts refresh rather than logout when access expiry
 passes while a tab sleeps. Admin SSR excludes Auth server functions from its

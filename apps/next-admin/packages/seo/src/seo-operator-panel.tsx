@@ -8,7 +8,7 @@ import {
   formatSeoReplayErrorMessage,
   runSeoIndexRepairReplay,
   type SeoIndexDeliveryStatusRecord
-} from '@/shared/api/seo';
+} from './api';
 
 type SeoActionKind = 'repair_only' | 'repair_replay';
 

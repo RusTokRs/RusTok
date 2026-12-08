@@ -159,13 +159,6 @@ impl RestAcceptInviteResponse {
     }
 }
 
-#[cfg(feature = "ssr")]
-#[derive(Debug, Clone, Deserialize)]
-struct RestApiErrorPayload {
-    error: Option<String>,
-    message: Option<String>,
-}
-
 fn get_api_url() -> String {
     if let Some(url) = option_env!("RUSTOK_GRAPHQL_URL") {
         return url.trim_end_matches("/api/graphql").to_string();
@@ -243,31 +236,9 @@ fn rest_payload_to_native(
     })
 }
 
-fn map_graphql_auth_error(error: rustok_graphql::GraphqlHttpError, is_login: bool) -> AuthError {
-    match error {
-        rustok_graphql::GraphqlHttpError::Unauthorized => {
-            if is_login {
-                AuthError::InvalidCredentials
-            } else {
-                AuthError::Unauthorized
-            }
-        }
-        rustok_graphql::GraphqlHttpError::Graphql(message) => {
-            let lower = message.to_ascii_lowercase();
-            if is_login && (lower.contains("invalid") || lower.contains("credential")) {
-                AuthError::InvalidCredentials
-            } else if lower.contains("unauthorized") || lower.contains("unauthenticated") {
-                AuthError::Unauthorized
-            } else {
-                AuthError::Http(400)
-            }
-        }
-        rustok_graphql::GraphqlHttpError::Http(status) => status
-            .parse::<u16>()
-            .map(AuthError::Http)
-            .unwrap_or(AuthError::Http(500)),
-        rustok_graphql::GraphqlHttpError::Network => AuthError::Network,
-    }
+/// A timeout is not evidence that the owner failed to rotate the credential.
+fn ambiguous_refresh_status(status: u16) -> bool {
+    matches!(status, 408 | 500..=599)
 }
 
 fn map_server_auth_error(error: impl std::fmt::Display, is_login: bool) -> AuthError {
@@ -275,6 +246,14 @@ fn map_server_auth_error(error: impl std::fmt::Display, is_login: bool) -> AuthE
     let clean_message = message
         .strip_prefix("error running server function: ")
         .unwrap_or(&message);
+    if let Some(status) = clean_message
+        .strip_prefix("HTTP error: ")
+        .or_else(|| clean_message.strip_prefix("Http error: "))
+        .and_then(|value| value.split_whitespace().next())
+        .and_then(|value| value.parse::<u16>().ok())
+    {
+        return AuthError::from_status(status, is_login);
+    }
     let lower = clean_message.to_ascii_lowercase();
 
     if is_login && (lower.contains("invalid") || lower.contains("credential")) {
@@ -283,13 +262,6 @@ fn map_server_auth_error(error: impl std::fmt::Display, is_login: bool) -> AuthE
         AuthError::Unauthorized
     } else if lower.contains("network") {
         AuthError::Network
-    } else if let Some(status) = clean_message
-        .strip_prefix("HTTP error: ")
-        .or_else(|| clean_message.strip_prefix("Http error: "))
-        .and_then(|value| value.split_whitespace().next())
-        .and_then(|value| value.parse::<u16>().ok())
-    {
-        AuthError::Http(status)
     } else {
         AuthError::Http(500)
     }
@@ -541,6 +513,32 @@ mod tests {
 #[cfg(test)]
 mod response_contract_tests {
     use super::*;
+
+    #[test]
+    fn refresh_status_distinguishes_ambiguous_outcomes_from_rejections() {
+        for status in [408, 500, 503, 504] {
+            assert!(ambiguous_refresh_status(status));
+        }
+        for status in [200, 202, 400, 401, 409, 429] {
+            assert!(!ambiguous_refresh_status(status));
+        }
+    }
+
+    #[test]
+    fn native_auth_status_is_not_parsed_as_error_prose() {
+        assert_eq!(
+            map_server_auth_error("HTTP error: 401", true),
+            AuthError::InvalidCredentials
+        );
+        assert_eq!(
+            map_server_auth_error("HTTP error: 401", false),
+            AuthError::Unauthorized
+        );
+        assert_eq!(
+            map_server_auth_error("HTTP error: 429", true),
+            AuthError::Http(429)
+        );
+    }
 
     #[test]
     fn access_session_deadline_requires_positive_representable_ttl() {

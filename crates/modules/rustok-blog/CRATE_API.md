@@ -288,7 +288,11 @@ Production commands consult the same domain transition table:
 - `archive_post`
 - `restore_post`
 
-Invalid transitions fail; transports/UI do not reinterpret them.
+Invalid transitions fail; transports/UI do not reinterpret them. Each transition write
+is conditional on the exact tenant, author, source status and predecessor version.
+The owner write primitive validates the transition edge and repeats the source-status
+predicate in the SQL mutation, so a stale status snapshot cannot be overwritten even
+if another writer failed to advance the version.
 
 ### Reads and lists
 

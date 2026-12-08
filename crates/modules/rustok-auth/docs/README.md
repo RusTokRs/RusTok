@@ -1486,6 +1486,15 @@ share an IP-only Auth namespace budget; authenticated password change, logout,
 `revokeSession` and `revokeAllSessions` also consume it. Tenant, actor and mutation
 names do not partition the budget. Backend-failure semantics remain unchanged.
 The session-revocation alias and fragment regression is authored, unrun.
+The Leptos password-reset request and current-user adapters consume these
+owner error codes rather than localized messages. They preserve 429 for
+`AUTH_RATE_LIMITED` and 503 for `AUTH_RATE_LIMIT_BACKEND_UNAVAILABLE`, whether
+the error is reported in GraphQL metadata or in the HTTP status itself.
+Unknown GraphQL errors do not become unauthenticated based on message text.
+The Leptos password-reset and current-user GraphQL transport also refuses
+redirects and omits browser cookies, rather than carrying Auth inputs or
+credentials through an implicit second request. No redirect fallback is added.
+Source regressions are authored, unrun.
 
 The host selects the Auth budget from mounted REST route declarations and the
 Leptos server-function registry, before dispatch and using the original trusted
@@ -2018,7 +2027,10 @@ An HTTP 202 does not confirm email verification, password reset, invite
 acceptance or a session transition. In the Leptos browser, public REST
 verification, reset confirmation and invitation calls omit cookie
 credentials in both directions; session endpoints retain their cookie
-behavior. Regression sources are authored, unrun.
+behavior. Native Leptos REST relays preserve HTTP errors by status without
+forwarding response bodies. The Leptos refresh transports permit exactly one
+proof-bound retry after an ambiguous network or HTTP 408/5xx result, but not
+after HTTP 409 or 429. Regression sources are authored, unrun.
 
 The Leptos verification screen refreshes an existing registration session after
 confirmation. If invite acceptance did not establish a session, or that refresh

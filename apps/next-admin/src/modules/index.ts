@@ -17,7 +17,7 @@ import '@rustok/pages-admin';
 import '@rustok/search-admin';
 import '@rustok/translation-admin';
 import '@rustok/workflow-admin';
-import './seo';
+import '@rustok/seo-admin/register';
 
 export type {
   AdminModule,

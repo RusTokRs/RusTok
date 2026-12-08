@@ -66,6 +66,14 @@ after lifecycle commands rather than optimistically mutating a local enabled
 set. Core identity does not bypass a channel, maintenance, or other unavailable
 owner decision.
 
+The shell consumes module-owned page descriptors and the `nav_item` slot
+from the generated registry. Both follow the current effective module policy;
+changing a tenant toggle does not require rebuilding the host. Adding a new
+native UI package does require composing it into the build. Existing
+host-mounted Email settings and MCP routes are not a template for custom
+modules and retain their own guarded links until their surface composition
+can use the registry.
+
 Installed static-module reads use `rustok_api::StaticInstalledModuleView`. The
 server injects `SharedStaticInstalledModuleReader` into the host runtime;
 GraphQL maps the same projection and the Admin entity aliases it. Native Admin

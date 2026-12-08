@@ -34,7 +34,10 @@ is certified.
 
 ## Architecture
 
-- **Host Integration**: Registers `/dashboard/product`, `/dashboard/product/categories`, `/dashboard/product/attributes`, and `/dashboard/product/bundles` under `modulePlugins` via `@/modules/registry`.
+- **Host Integration**: Registers Catalog links via `@/modules/registry`. Products,
+  categories, and attributes use Product availability. Brands opens the guarded
+  `/dashboard/brands` route and also requires `brand`; Bundles also requires
+  `product_bundles`.
 - **Backend Boundary**: Communicates with the async-graphql catalog schema via `graphqlRequest` with tenant and session token propagation.
 - **Shared FFA Primitives**: Renders data using `@/widgets/data-table`, `@/shared/ui/shadcn/*`, and Project Fluent translations.
 

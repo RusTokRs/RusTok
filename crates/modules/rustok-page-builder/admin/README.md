@@ -29,8 +29,10 @@ For Dioxus hosts, configure
 `DioxusPageBuilderAdminHostContext::with_draft_recovery_scope` (or the
 `draft_recovery_scope` prop) with a stable, opaque value derived from the
 authenticated tenant and actor. Do not pass an email address or other direct
-identifier. This enables browser-local recovery in `localStorage`: each tab
-writes immutable per-save records under its own writer identity and records the
+identifier. On `wasm32-unknown-unknown` with `dioxus-web`, this enables browser-local
+recovery in `localStorage`. Native Dioxus keeps the server revision and save protections,
+but does not create browser recovery records. In the browser, each tab writes immutable
+per-save records under its own writer identity and records the
 server base revision/document plus the unsaved document. Recovery selects only
 the latest sequence from each writer, while retaining older record references
 for safe cleanup if a tab was interrupted between writing and pruning. Before selecting active records, the reader validates the complete persisted supersession graph; any cycle is a fatal recovery error and leaves every record untouched, even when unrelated writers have valid records. The host's
@@ -145,7 +147,10 @@ not replace a running Pages-server integration test.
 
 The current canvas supports rendering, geometry, hover, selection, overlays and persistence. It
 also provides the block palette, drag-and-drop insertion, resize handles, keyboard editing,
-traits/styles editors and asset management. The iframe forwards only admitted editor shortcuts;
+traits/styles editors and asset management. Duplicate inserts the selected subtree immediately
+after its source, does not use or replace the internal clipboard, and is one undoable edit.
+The toolbar and keyboard use the same clipboard capability and mutation admission.
+The iframe forwards only admitted editor shortcuts;
 ordinary text input, IME composition, AltGraph, repeated save/duplicate and native text editing
 are not dispatched as authoring intents. The nearest contenteditable boundary controls text admission.
 Storefront real-DOM editing remains outside this

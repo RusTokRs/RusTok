@@ -25,6 +25,49 @@ pub struct ProjectFragment {
     pub extensions: Map<String, Value>,
 }
 
+impl FlyEditor {
+    /// Copies a subtree immediately after its source, without using a clipboard.
+    ///
+    /// The fragment insert reissues identities and applies all project changes
+    /// in one history entry. Selection remains owned by the caller.
+    pub fn duplicate_component_as_sibling(&mut self, component_id: &str) -> FlyResult<Vec<String>> {
+        let location = self
+            .document()
+            .component_location(component_id)
+            .ok_or_else(|| FlyError::ComponentNotFound(component_id.to_string()))?;
+        let Some(parent_id) = location.parent_component_id.filter(|_| location.depth > 0) else {
+            return Err(FlyError::InvalidProjectBundle(
+                "the page root or a component without an identified parent cannot be duplicated"
+                    .to_string(),
+            ));
+        };
+        let component_type = self
+            .document()
+            .component_type_for_id(component_id)
+            .ok_or_else(|| FlyError::ComponentNotFound(component_id.to_string()))?;
+        let parent_type = self
+            .document()
+            .component_type_for_id(&parent_id)
+            .ok_or_else(|| FlyError::ComponentNotFound(parent_id.clone()))?;
+        if !self
+            .registries()
+            .accepts_child_type(Some(parent_type), component_type)
+        {
+            return Err(FlyError::InvalidProjectBundle(format!(
+                "component `{component_type}` is not accepted by its parent"
+            )));
+        }
+        let index = location.index.checked_add(1).ok_or_else(|| {
+            FlyError::InvalidProjectBundle("duplicate insertion index overflow".to_string())
+        })?;
+        ProjectFragment::from_component(self.document(), component_id)?.insert(
+            self,
+            Some(parent_id),
+            index,
+        )
+    }
+}
+
 impl ProjectFragment {
     pub fn from_component(document: &ProjectDocument, component_id: &str) -> FlyResult<Self> {
         let component = document

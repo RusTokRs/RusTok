@@ -5,7 +5,8 @@
 > [Implementation](../../../../docs/UI/module-package-implementation.md) |
 > [Verification](../../../../docs/UI/module-package-verification.md)
 
-Leptos admin UI for `rustok-seo`.
+Leptos admin UI for `rustok-seo`. The [Next.js operator package](../../../../apps/next-admin/packages/seo/README.md)
+owns the parallel index-delivery panel and its sidebar registration.
 
 For full public surface, architectural invariants, and minimum contract sets, see [CRATE_API.md](CRATE_API.md).
 

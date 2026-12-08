@@ -18,7 +18,10 @@ pub use widget::BlogWidgetService;
 
 pub use category::{CategoryCommandService, CategoryService};
 pub use comment::CommentService;
-pub use comment_projection::BlogCommentProjectionHandler;
+pub use comment_projection::{
+    BlogCommentCountReconciliationReport, BlogCommentProjectionHandler,
+    MAX_COMMENT_COUNT_RECONCILIATION_BATCH,
+};
 pub use orchestration::*;
 pub(crate) use post::BLOG_POST_TARGET_TYPE;
 pub(crate) use post::MAX_POST_ARTICLE_BYTES;

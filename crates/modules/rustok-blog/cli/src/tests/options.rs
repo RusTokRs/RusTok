@@ -2,7 +2,7 @@ use rustok_cli_core::CommandRequest;
 use uuid::Uuid;
 
 use crate::commands::options::{parse_limit, parse_optional_tenant_id};
-use crate::parse_publish_scheduled_options;
+use crate::{parse_publish_scheduled_options, parse_reconcile_comment_counts_options};
 
 #[test]
 fn parse_limit_handles_defaults_strings_and_numbers() {
@@ -109,4 +109,47 @@ fn request_options_extraction() {
         Some(Uuid::parse_str("11111111-2222-3333-4444-555555555555").unwrap())
     );
     assert_eq!(opts.limit, 42);
+}
+
+
+#[test]
+fn parse_comment_count_reconciliation_requires_tenant_and_validates_cursor() {
+    let valid_tenant = "11111111-2222-3333-4444-555555555555";
+    let request = CommandRequest {
+        namespace: "blog".to_string(),
+        name: "reconcile-comment-counts".to_string(),
+        args: serde_json::json!({
+            "options": {
+                "tenant_id": valid_tenant,
+                "after_post_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "limit": 50
+            }
+        }),
+        dry_run: true,
+    };
+    let parsed = parse_reconcile_comment_counts_options(&request).expect("valid options");
+    assert_eq!(parsed.tenant_id, Uuid::parse_str(valid_tenant).unwrap());
+    assert_eq!(
+        parsed.after_post_id,
+        Some(Uuid::parse_str("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap())
+    );
+    assert_eq!(parsed.limit, 50);
+
+    let missing_tenant = CommandRequest {
+        namespace: "blog".to_string(),
+        name: "reconcile-comment-counts".to_string(),
+        args: serde_json::json!({"options": {"limit": 10}}),
+        dry_run: true,
+    };
+    assert!(parse_reconcile_comment_counts_options(&missing_tenant).is_err());
+
+    let invalid_cursor = CommandRequest {
+        namespace: "blog".to_string(),
+        name: "reconcile-comment-counts".to_string(),
+        args: serde_json::json!({
+            "options": {"tenant_id": valid_tenant, "after_post_id": "not-a-uuid"}
+        }),
+        dry_run: true,
+    };
+    assert!(parse_reconcile_comment_counts_options(&invalid_cursor).is_err());
 }

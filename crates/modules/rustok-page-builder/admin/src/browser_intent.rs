@@ -69,8 +69,7 @@ pub fn dispatch_browser_intent(
     validate_revision(controller, &envelope)?;
     let mutating = is_mutating_intent(&envelope);
     // An intent is one user gesture even when it internally performs several
-    // controller operations (selection hint + insert, duplicate copy + paste,
-    // create/move page + activate). A later failure must not commit only the
+    // controller operations (selection hint + insert, create/move page + activate). A later failure must not commit only the
     // first steps. Read-only hot paths without hints keep their clone-free path.
     let applies_selection_hint = envelope.payload.get("selected_component_id").is_some()
         && !intent_skips_selection_hint(&envelope.intent);
@@ -234,11 +233,7 @@ fn dispatch_named_intent(
         "copy" => controller.dispatch(UiIntent::CopySelection)?,
         "cut" => controller.dispatch(UiIntent::CutSelection)?,
         "paste" => controller.dispatch(UiIntent::PasteClipboard)?,
-        "duplicate" => {
-            let mut effects = controller.dispatch(UiIntent::CopySelection)?;
-            effects.extend(controller.dispatch(UiIntent::PasteClipboard)?);
-            effects
-        }
+        "duplicate" => controller.dispatch(UiIntent::DuplicateSelection)?,
         "cancel_drag" | "cancel_drag_requested" => controller.dispatch(UiIntent::CancelDrag)?,
         "set_theme_token" => {
             let name = required_string(payload, "name")?;
@@ -525,11 +520,7 @@ fn dispatch_shortcut(
         EditorShortcut::Copy => Ok(controller.dispatch(UiIntent::CopySelection)?),
         EditorShortcut::Cut => Ok(controller.dispatch(UiIntent::CutSelection)?),
         EditorShortcut::Paste => Ok(controller.dispatch(UiIntent::PasteClipboard)?),
-        EditorShortcut::Duplicate => {
-            let mut effects = controller.dispatch(UiIntent::CopySelection)?;
-            effects.extend(controller.dispatch(UiIntent::PasteClipboard)?);
-            Ok(effects)
-        }
+        EditorShortcut::Duplicate => Ok(controller.dispatch(UiIntent::DuplicateSelection)?),
         EditorShortcut::DeleteSelection => {
             let intent = controller
                 .remove_selected_intent()
@@ -1127,6 +1118,43 @@ mod tests {
                 if field == "command_sequence"
         ));
         assert_eq!(controller, before);
+    }
+
+    #[test]
+    fn browser_duplicate_button_and_shortcut_share_the_same_operation() {
+        for (name, payload) in [
+            ("duplicate", json!({})),
+            (
+                "key_stroke",
+                json!({
+                    "key": "d",
+                    "code": "KeyD",
+                    "modifiers": { "control": true, "shift": false, "alt": false, "meta": false },
+                    "repeat": false,
+                    "editing_text": false
+                }),
+            ),
+        ] {
+            let mut controller = controller();
+            controller
+                .dispatch(UiIntent::Select(Some("hero".to_string())))
+                .expect("select container");
+            let request = intent_for(&controller, name, payload);
+            let result = dispatch_browser_intent(&mut controller, request).expect("duplicate");
+            assert!(matches!(
+                result.effects.as_slice(),
+                [BrowserIntentEffect::Announce { message }] if message == "Component duplicated"
+            ));
+            let id = controller.editor().selection().expect("duplicate selected");
+            let location = controller
+                .editor()
+                .document()
+                .component_location(id)
+                .expect("sibling");
+            assert_eq!(location.parent_component_id.as_deref(), Some("root"));
+            assert_eq!(location.index, 1);
+            assert!(!controller.has_clipboard());
+        }
     }
 
     #[test]

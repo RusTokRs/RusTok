@@ -114,6 +114,33 @@ mod tests {
     }
 
     #[test]
+    fn custom_module_navigation_tracks_policy_by_slug_not_route() {
+        let entries = [GeneratedModuleNavigationEntry {
+            module_slug: "sample_scaffold",
+            route_segment: "sample-scaffold",
+            nav_label: "Sample Scaffold",
+            nav_group: "Other",
+            nav_order: 10,
+            has_settings: false,
+            child_pages: &[],
+        }];
+        let mut enabled = HashSet::from(["sample-scaffold".to_owned()]);
+        let groups = |enabled: &HashSet<String>| {
+            build_module_nav_groups(&entries, enabled, "en", "Overview", "Settings")
+        };
+
+        assert!(groups(&enabled).is_empty());
+        enabled.insert("sample_scaffold".to_owned());
+        let visible = groups(&enabled);
+        assert_eq!(
+            visible[0].items[0].children[0].href,
+            "/modules/sample-scaffold"
+        );
+        enabled.remove("sample_scaffold");
+        assert!(groups(&enabled).is_empty());
+    }
+
+    #[test]
     fn module_nav_groups_filter_sort_and_append_settings_link() {
         static BLOG_CHILDREN: &[AdminChildPageRegistration] = &[AdminChildPageRegistration {
             subpath: "posts",

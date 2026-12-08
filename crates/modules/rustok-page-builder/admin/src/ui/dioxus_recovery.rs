@@ -1,17 +1,26 @@
 use crate::model::AdminCanvasController;
 use fly::GrapesJsCodec;
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
+use serde_json::Map;
+use serde_json::Value;
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 use std::cell::RefCell;
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 use std::{cell::Cell, rc::Rc};
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 const RECOVERY_FORMAT: u8 = 1;
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 const MAX_RECOVERY_RECORD_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 const MAX_RECOVERY_SUPERSEDED_KEYS: usize = 256;
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 const MAX_RECOVERY_RECORDS_PER_SCOPE: usize = 256;
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 const RECOVERY_KEY_PREFIX: &str = "rustok:fly:draft:v1:";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,20 +32,68 @@ pub(crate) struct DraftRecoveryBase {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DraftRecoveryStatus {
     Ready,
-    Restored { draft_count: usize },
-    Merged { draft_count: usize },
-    Conflict { paths: Vec<String> },
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+    Restored {
+        draft_count: usize,
+    },
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+    Merged {
+        draft_count: usize,
+    },
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+    Conflict {
+        paths: Vec<String>,
+    },
     Disabled(String),
     Error(String),
     SaveError(String),
 }
 
+impl DraftRecoveryStatus {
+    pub(crate) fn blocks_persistence(&self) -> bool {
+        self.conflict_paths().is_some() || matches!(self, Self::Error(_))
+    }
+
+    pub(crate) fn clears_after_clean_save(&self) -> bool {
+        self.restored_draft_count().is_some()
+            || self.merged_draft_count().is_some()
+            || matches!(self, Self::SaveError(_))
+    }
+
+    pub(crate) fn conflict_paths(&self) -> Option<&[String]> {
+        #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+        if let Self::Conflict { paths } = self {
+            return Some(paths);
+        }
+        None
+    }
+
+    pub(crate) fn restored_draft_count(&self) -> Option<usize> {
+        #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+        if let Self::Restored { draft_count } = self {
+            return Some(*draft_count);
+        }
+        None
+    }
+
+    pub(crate) fn merged_draft_count(&self) -> Option<usize> {
+        #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+        if let Self::Merged { draft_count } = self {
+            return Some(*draft_count);
+        }
+        None
+    }
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 #[derive(Clone)]
 pub(crate) struct RecoveryRecordRef {
     key: String,
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     raw: String,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DraftRecoveryRecord {
     format: u8,
@@ -65,20 +122,24 @@ pub(crate) struct DraftRecoveryBootstrap {
     pub merged_document: Option<Value>,
     pub status: DraftRecoveryStatus,
     pub conflict_json: Option<String>,
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     pub consumed_records: Vec<RecoveryRecordRef>,
     pub persisted: bool,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 struct LoadedRecoveryRecord {
     record: DraftRecoveryRecord,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 struct LoadedRecoveryRecords {
     records: Vec<LoadedRecoveryRecord>,
     references: Vec<RecoveryRecordRef>,
     supersedes_keys: BTreeSet<String>,
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn recovery_record_storage_key(prefix: &str, writer_id: &str, record_id: &str) -> String {
     if record_id.is_empty() {
         // Read compatibility for the original one-key-per-writer format.
@@ -88,6 +149,7 @@ fn recovery_record_storage_key(prefix: &str, writer_id: &str, record_id: &str) -
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn valid_recovery_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -96,6 +158,7 @@ fn valid_recovery_token(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn valid_recovery_storage_key(prefix: &str, key: &str) -> bool {
     let Some(suffix) = key.strip_prefix(prefix) else {
         return false;
@@ -108,6 +171,7 @@ fn valid_recovery_storage_key(prefix: &str, key: &str) -> bool {
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn recovery_record_is_newer(
     candidate: &DraftRecoveryRecord,
     current: &DraftRecoveryRecord,
@@ -126,6 +190,7 @@ fn recovery_record_is_newer(
 /// Validate the complete persisted lineage before projecting one record per writer.
 /// Superseded records can still participate in a cycle, and an unrelated live
 /// record must not hide that corruption.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn recovery_lineage_has_cycle(entries: &[(RecoveryRecordRef, DraftRecoveryRecord)]) -> bool {
     let keys = entries
         .iter()
@@ -188,6 +253,7 @@ fn recovery_lineage_has_cycle(entries: &[(RecoveryRecordRef, DraftRecoveryRecord
     visited != keys.len()
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn latest_recovery_records(
     entries: Vec<(RecoveryRecordRef, DraftRecoveryRecord)>,
 ) -> Result<LoadedRecoveryRecords, String> {
@@ -525,34 +591,27 @@ impl DraftRecoveryStore {
         }
     }
 
+    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     pub(crate) fn clear_if_unchanged(
         &self,
         references: &[RecoveryRecordRef],
     ) -> Result<(), String> {
-        #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-        {
-            let storage = self.storage()?;
-            // Each write has an immutable key. A peer can add a newer key, but cannot
-            // replace the bytes at a key we observed, so this comparison cannot race a newer save.
-            for reference in references {
-                if storage
-                    .get_item(&reference.key)
-                    .map_err(|error| format!("Cannot verify a recovered draft: {error:?}"))?
-                    .as_deref()
-                    == Some(reference.raw.as_str())
-                {
-                    storage
-                        .remove_item(&reference.key)
-                        .map_err(|error| format!("Cannot retire a recovered draft: {error:?}"))?;
-                }
+        let storage = self.storage()?;
+        // Each write has an immutable key. A peer can add a newer key, but cannot
+        // replace the bytes at a key we observed, so this comparison cannot race a newer save.
+        for reference in references {
+            if storage
+                .get_item(&reference.key)
+                .map_err(|error| format!("Cannot verify a recovered draft: {error:?}"))?
+                .as_deref()
+                == Some(reference.raw.as_str())
+            {
+                storage
+                    .remove_item(&reference.key)
+                    .map_err(|error| format!("Cannot retire a recovered draft: {error:?}"))?;
             }
-            Ok(())
         }
-        #[cfg(not(all(target_arch = "wasm32", feature = "dioxus-web")))]
-        {
-            let _ = (self, references);
-            Ok(())
-        }
+        Ok(())
     }
 
     pub(crate) fn clear_all(&self) -> Result<(), String> {
@@ -607,6 +666,7 @@ pub(crate) fn initialize_draft_recovery(
                         "Cannot snapshot the server document for local recovery: {error}"
                     )),
                     conflict_json: None,
+                    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
                     consumed_records: Vec::new(),
                     persisted: false,
                 };
@@ -774,7 +834,6 @@ pub(crate) fn initialize_draft_recovery(
                 "Browser-local recovery is available only in a Dioxus web build.".to_string(),
             ),
             conflict_json: None,
-            consumed_records: Vec::new(),
             persisted: false,
         }
     }
@@ -782,6 +841,7 @@ pub(crate) fn initialize_draft_recovery(
 
 /// A conservative three-way merge. Objects merge recursively; arrays of uniquely identified
 /// objects merge by id; all other simultaneous edits to the same value are reported as conflicts.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn merge_optional(
     base: Option<&Value>,
     server: Option<&Value>,
@@ -833,6 +893,7 @@ fn merge_optional(
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
 fn merge_arrays_by_id(
     base: &[Value],
     server: &[Value],
@@ -840,7 +901,7 @@ fn merge_arrays_by_id(
     path: &str,
     conflicts: &mut Vec<String>,
 ) -> Option<Value> {
-    fn indexed<'a>(values: &'a [Value]) -> Option<(Vec<String>, BTreeMap<String, &'a Value>)> {
+    fn indexed(values: &[Value]) -> Option<(Vec<String>, BTreeMap<String, &Value>)> {
         let mut order = Vec::with_capacity(values.len());
         let mut items = BTreeMap::new();
         for value in values {
@@ -880,17 +941,14 @@ fn merge_arrays_by_id(
     let mut merged_items = BTreeMap::<String, Value>::new();
     for id in keys {
         let child_path = format!("{path}[id={id}]");
-        match merge_optional(
+        if let Some(Some(value)) = merge_optional(
             base_items.get(&id).copied(),
             server_items.get(&id).copied(),
             local_items.get(&id).copied(),
             &child_path,
             conflicts,
         ) {
-            Some(Some(value)) => {
-                merged_items.insert(id, value);
-            }
-            Some(None) | None => {}
+            merged_items.insert(id, value);
         }
     }
 
@@ -1132,6 +1190,34 @@ fn merge_arrays_by_id(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(not(all(target_arch = "wasm32", feature = "dioxus-web")))]
+    #[test]
+    fn native_recovery_keeps_the_server_base_without_browser_state() {
+        let project = json!({
+            "pages": [{
+                "id": "home",
+                "component": { "id": "root", "type": "wrapper" }
+            }]
+        });
+        let controller = AdminCanvasController::new("home", "rev-1", project).expect("controller");
+        let bootstrap = initialize_draft_recovery(Some("opaque-test-scope"), &controller);
+
+        assert_eq!(bootstrap.base.revision_id, "rev-1");
+        assert_eq!(
+            bootstrap.base.project_data,
+            GrapesJsCodec::encode_value(controller.editor().document()).expect("server project")
+        );
+        assert!(bootstrap.store.is_none());
+        assert!(bootstrap.merged_document.is_none());
+        assert!(!bootstrap.persisted);
+        assert!(matches!(
+            &bootstrap.status,
+            DraftRecoveryStatus::Disabled(_)
+        ));
+        assert!(bootstrap.status.conflict_paths().is_none());
+        assert!(!bootstrap.status.blocks_persistence());
+    }
 
     #[test]
     fn three_way_merge_keeps_non_overlapping_object_edits() {
@@ -1538,6 +1624,7 @@ mod tests {
     fn test_record_ref(key: &str) -> RecoveryRecordRef {
         RecoveryRecordRef {
             key: key.to_string(),
+            #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
             raw: key.to_string(),
         }
     }

@@ -426,6 +426,7 @@ impl PostService {
             post_id,
             post.author_id,
             post.version,
+            current,
             BlogPostStatus::Published,
             // published_at records the first publication and is never reset.
             Some(post.published_at.map(Into::into).unwrap_or(now)),
@@ -486,6 +487,7 @@ impl PostService {
             post_id,
             post.author_id,
             post.version,
+            current,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
             None,
@@ -554,6 +556,7 @@ impl PostService {
             post_id,
             post.author_id,
             post.version,
+            current,
             BlogPostStatus::Archived,
             post.published_at.map(Into::into),
             Some(now),
@@ -613,6 +616,7 @@ impl PostService {
             post_id,
             post.author_id,
             post.version,
+            current,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
             None,
@@ -809,10 +813,15 @@ pub(super) async fn apply_status_transition_in_tx(
     post_id: Uuid,
     expected_author_id: Uuid,
     expected_version: i32,
+    expected_status: BlogPostStatus,
     next: BlogPostStatus,
     published_at: Option<chrono::DateTime<chrono::Utc>>,
     archived_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> BlogResult<()> {
+    if !expected_status.can_transition_to(next) {
+        return Err(BlogError::invalid_transition(expected_status, next));
+    }
+
     let now = chrono::Utc::now();
     let mut update = blog_post::Entity::update_many()
         .col_expr(
@@ -848,6 +857,7 @@ pub(super) async fn apply_status_transition_in_tx(
         .filter(blog_post::Column::Id.eq(post_id))
         .filter(blog_post::Column::TenantId.eq(tenant_id))
         .filter(blog_post::Column::AuthorId.eq(expected_author_id))
+        .filter(blog_post::Column::Status.eq(status_to_storage(expected_status)))
         .filter(blog_post::Column::Version.eq(expected_version))
         .exec(txn)
         .await

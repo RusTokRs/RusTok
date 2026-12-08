@@ -246,6 +246,35 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_contributions_follow_the_declaring_modules_availability() {
+        use super::{
+            AdminComponentRegistration, AdminSlot, components_for_slot, register_component,
+        };
+
+        let id = "test_custom_sidebar";
+        register_component(AdminComponentRegistration {
+            id,
+            module_slug: Some("custom_sidebar"),
+            slot: AdminSlot::NavItem,
+            order: 10,
+            render: || ().into_any(),
+        });
+        let is_visible = |enabled: Option<&std::collections::HashSet<String>>| {
+            components_for_slot(AdminSlot::NavItem, enabled)
+                .iter()
+                .any(|component| component.id == id)
+        };
+
+        assert!(!is_visible(None));
+        let mut enabled = super::HashSet::new();
+        assert!(!is_visible(Some(&enabled)));
+        enabled.insert("custom_sidebar".to_owned());
+        assert!(is_visible(Some(&enabled)));
+        enabled.clear();
+        assert!(!is_visible(Some(&enabled)));
+    }
+
+    #[test]
     fn components_for_slot_filters_by_slot_and_module_availability() {
         use super::{
             AdminComponentRegistration, AdminSlot, components_for_slot, register_component,

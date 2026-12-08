@@ -357,6 +357,7 @@ for (const packageImport of [
   "@rustok/iggy-connector-admin",
   "@rustok/rbac-admin",
   "@rustok/product-admin",
+  "@rustok/seo-admin/register",
   "@rustok/translation-admin",
   "@rustok/workflow-admin",
 ]) {
@@ -500,6 +501,12 @@ for (const marker of [
     `apps/admin/src/widgets/app_shell/sidebar.rs: Leptos adapter must consume core helper ${marker}`,
   );
 }
+
+assertContains(
+  adminSidebar,
+  "components_for_slot(AdminSlot::NavItem, Some(&enabled))",
+  "apps/admin: sidebar contributions must use the owner-issued enabled module set",
+);
 
 assertContains(
   storefrontHeaderCore,

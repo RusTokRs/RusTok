@@ -29,6 +29,7 @@ pub enum UiIntent {
     CopySelection,
     CutSelection,
     PasteClipboard,
+    DuplicateSelection,
     Execute(Box<EditorCommand>),
     Undo,
     Redo,
@@ -62,9 +63,12 @@ impl UiIntent {
             Self::Execute(command) => {
                 !CommandCapabilityRequirement::for_command(command).is_empty()
             }
-            Self::Drop | Self::CutSelection | Self::PasteClipboard | Self::Undo | Self::Redo => {
-                true
-            }
+            Self::Drop
+            | Self::CutSelection
+            | Self::PasteClipboard
+            | Self::DuplicateSelection
+            | Self::Undo
+            | Self::Redo => true,
             _ => false,
         }
     }
@@ -85,6 +89,7 @@ pub enum UiEffect {
     CopySelection,
     CutSelection,
     PasteClipboard,
+    DuplicateSelection,
     Persist {
         expected_hash: Option<ProjectHash>,
         command_sequence: u64,
@@ -280,6 +285,16 @@ impl FlyUiStateMachine {
                 self.require_edit_capability(EditorCapability::Clipboard)?;
                 self.mark_dirty()?;
                 vec![UiEffect::PasteClipboard]
+            }
+            UiIntent::DuplicateSelection => {
+                self.require_edit_capability(EditorCapability::Clipboard)?;
+                if self.state.selection.component_id.is_none() {
+                    return Err(UiError::CapabilityUnavailable(
+                        "duplicate requires a selected component".to_string(),
+                    ));
+                }
+                self.mark_dirty()?;
+                vec![UiEffect::DuplicateSelection]
             }
             UiIntent::Execute(command) => {
                 let requirement = CommandCapabilityRequirement::for_command(command.as_ref());

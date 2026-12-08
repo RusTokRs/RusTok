@@ -308,7 +308,10 @@ pub(super) async fn refresh_session_cookie(
     )
     .await;
     let payload = match first {
-        Err(AuthError::Network | AuthError::Http(500..=599)) => {
+        Err(ref error)
+            if matches!(error, AuthError::Network)
+                || matches!(error, AuthError::Http(status) if super::ambiguous_refresh_status(*status)) =>
+        {
             post_session(
                 "/api/auth/session/refresh",
                 &tenant,

@@ -13,8 +13,8 @@ use crate::{
 
 #[cfg(feature = "ssr")]
 use super::{
-    RestAcceptInviteResponse, RestApiErrorPayload, RestAuthResponse, RestStatusResponse,
-    RestUserResponse, get_api_url, rest_payload_to_native,
+    RestAcceptInviteResponse, RestAuthResponse, RestStatusResponse, RestUserResponse, get_api_url,
+    rest_payload_to_native,
 };
 #[cfg(feature = "ssr")]
 use rustok_graphql::TENANT_HEADER;
@@ -98,8 +98,8 @@ fn refresh_cookie_from(
         .map_err(|_| ServerFnError::new("Invalid authentication cookie"))
 }
 
-/// Refresh through one owner endpoint. Only an ambiguous transport or 5xx
-/// response may retry; never replay after a definitive rejection.
+/// Retry an ambiguous transport result, HTTP 408 or 5xx only once,
+/// retaining the same proof. Never replay after a definitive rejection.
 #[cfg(feature = "ssr")]
 pub(super) async fn exchange_refresh_token_ssr(
     credential: RefreshCredential,
@@ -149,7 +149,7 @@ async fn exchange_refresh_token_at(
             Err(_) => return Err(AuthError::Network),
         };
         let status = response.status();
-        if status.is_server_error() && attempt == 0 {
+        if attempt == 0 && super::ambiguous_refresh_status(status.as_u16()) {
             continue;
         }
         if status != reqwest::StatusCode::OK {
@@ -618,18 +618,11 @@ where
         request = request.header(TENANT_HEADER, tenant);
     }
 
-    let response = request.send().await.map_err(ServerFnError::new)?;
-    let status = response.status();
-    if status != reqwest::StatusCode::OK {
-        if status.is_success() || status.is_redirection() {
-            return Err(ServerFnError::new(format!(
-                "Unexpected Auth acknowledgement status: {status}"
-            )));
-        }
-        return Err(ServerFnError::new(rest_error_message(response).await));
-    }
-
-    response.json::<T>().await.map_err(ServerFnError::new)
+    let response = request
+        .send()
+        .await
+        .map_err(|_| ServerFnError::new("Network error"))?;
+    decode_auth_rest(response).await
 }
 
 #[cfg(feature = "ssr")]
@@ -652,36 +645,32 @@ where
         request = request.header(TENANT_HEADER, tenant);
     }
 
-    let response = request.send().await.map_err(ServerFnError::new)?;
-    if !response.status().is_success() {
-        return Err(ServerFnError::new(rest_error_message(response).await));
-    }
-
-    response.json::<T>().await.map_err(ServerFnError::new)
+    let response = request
+        .send()
+        .await
+        .map_err(|_| ServerFnError::new("Network error"))?;
+    decode_auth_rest(response).await
 }
 
 #[cfg(feature = "ssr")]
-async fn rest_error_message(response: reqwest::Response) -> String {
+async fn decode_auth_rest<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<T, ServerFnError> {
     let status = response.status();
-    let text = response.text().await.unwrap_or_default();
-    let trimmed = text.trim();
-
-    if trimmed.is_empty() {
-        return format!("request failed with status {status}");
+    if status != reqwest::StatusCode::OK {
+        // Only the status crosses the server-function boundary; never read
+        // or publish a proxy or owner error body.
+        let code = if status.is_client_error() || status.is_server_error() {
+            status.as_u16()
+        } else {
+            502
+        };
+        return Err(ServerFnError::new(format!("HTTP error: {code}")));
     }
-
-    if let Ok(payload) = serde_json::from_str::<RestApiErrorPayload>(trimmed)
-        && let Some(message) = payload
-            .message
-            .as_deref()
-            .or(payload.error.as_deref())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    {
-        return message.to_string();
-    }
-
-    trimmed.to_string()
+    response
+        .json::<T>()
+        .await
+        .map_err(|_| ServerFnError::new("HTTP error: 502"))
 }
 
 #[cfg(all(test, feature = "ssr"))]
@@ -774,27 +763,48 @@ mod tests {
             "token_type": "Bearer", "expires_in": 900,
             "user": {"id":"user", "email":"user@example.test", "name":null, "role":"member", "status":"active"}
         }).to_string();
-        let (url, requests) = mock_refresh_api(vec![
-            http_reply("503 Service Unavailable", "unknown", ""),
-            http_reply("200 OK", &body, "content-type: application/json\r\n"),
-        ])
-        .await;
-        let (payload, rotated) = exchange_refresh_token_at(&url, credential, None, None)
-            .await
-            .unwrap();
-        assert_eq!(payload.session.token, "access");
-        assert_eq!(rotated.token(), successor);
-        assert_ne!(rotated.retry_key().unwrap(), proof);
-        let requests = requests.await.unwrap();
-        assert_eq!(requests.len(), 2);
-        for request in requests {
-            let headers = request.to_ascii_lowercase();
-            assert!(headers.contains("\r\nx-tenant-slug: shop\r\n"));
-            assert!(!headers.contains("\r\nx-tenant-id:"));
-            assert!(headers.contains(&format!("\r\nx-rustok-refresh-retry-key: {proof}\r\n")));
-            assert!(request.contains(&bearer));
-            assert!(!request.contains(&seed));
+        for ambiguous in ["408 Request Timeout", "503 Service Unavailable"] {
+            let (url, requests) = mock_refresh_api(vec![
+                http_reply(ambiguous, "unknown", ""),
+                http_reply("200 OK", &body, "content-type: application/json\r\n"),
+            ])
+            .await;
+            let (payload, rotated) =
+                exchange_refresh_token_at(&url, credential.clone(), None, None)
+                    .await
+                    .unwrap();
+            assert_eq!(payload.session.token, "access");
+            assert_eq!(rotated.token(), successor);
+            assert_ne!(rotated.retry_key().unwrap(), proof);
+            let requests = requests.await.unwrap();
+            assert_eq!(requests.len(), 2);
+            for request in requests {
+                let headers = request.to_ascii_lowercase();
+                assert!(headers.contains("\r\nx-tenant-slug: shop\r\n"));
+                assert!(!headers.contains("\r\nx-tenant-id:"));
+                assert!(headers.contains(&format!("\r\nx-rustok-refresh-retry-key: {proof}\r\n")));
+                assert!(request.contains(&bearer));
+                assert!(!request.contains(&seed));
+            }
         }
+    }
+
+    #[tokio::test]
+    async fn native_rest_errors_publish_status_without_upstream_body() {
+        let (url, received) = mock_logout_api(http_reply(
+            "429 Too Many Requests",
+            "upstream diagnostic",
+            "",
+        ))
+        .await;
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        let error = super::decode_auth_rest::<RestStatusResponse>(response)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("HTTP error: 429"));
+        assert!(!error.contains("upstream diagnostic"));
+        received.await.unwrap();
     }
 
     #[tokio::test]

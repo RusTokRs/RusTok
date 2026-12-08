@@ -3,7 +3,7 @@ use rustok_cli_core::{
 };
 use rustok_runtime::RuntimeComposition;
 
-use crate::commands::{cleanup_tokens, publish_scheduled};
+use crate::commands::{cleanup_tokens, publish_scheduled, reconcile_comment_counts};
 
 pub struct BlogCommandProvider {
     runtime: RuntimeComposition,
@@ -25,6 +25,12 @@ impl CommandProvider for BlogCommandProvider {
                 "Remove expired blog preview tokens",
             )
             .with_dry_run(),
+            CommandDescriptor::new(
+                "blog",
+                "reconcile-comment-counts",
+                "Reconcile stored Blog comment counts from the Comments owner",
+            )
+            .with_dry_run(),
         ]
     }
 
@@ -34,6 +40,9 @@ impl CommandProvider for BlogCommandProvider {
                 publish_scheduled::execute(&self.runtime, request).await
             }
             ("blog", "cleanup-tokens") => cleanup_tokens::execute(&self.runtime, request).await,
+            ("blog", "reconcile-comment-counts") => {
+                reconcile_comment_counts::execute(&self.runtime, request).await
+            },
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,
