@@ -190,7 +190,6 @@ async fn exact_group_visible_pages_exclude_other_groups_and_hidden_positions() {
             Uuid::from_u128(104),
             Uuid::from_u128(102),
             Uuid::from_u128(101),
-            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );
@@ -205,6 +204,7 @@ async fn exact_group_visible_pages_exclude_other_groups_and_hidden_positions() {
         vec![
             Uuid::from_u128(104),
             Uuid::from_u128(102),
+            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );

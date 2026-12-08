@@ -197,7 +197,6 @@ async fn visible_pages_skip_denied_rows_and_use_only_authorized_lookahead() {
             Uuid::from_u128(103),
             Uuid::from_u128(102),
             Uuid::from_u128(101),
-            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );
@@ -213,6 +212,7 @@ async fn visible_pages_skip_denied_rows_and_use_only_authorized_lookahead() {
             Uuid::from_u128(104),
             Uuid::from_u128(103),
             Uuid::from_u128(102),
+            Uuid::from_u128(101),
             Uuid::from_u128(101)
         ]
     );
