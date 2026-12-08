@@ -89,6 +89,31 @@ shared digest for commands whose top-level context/reason fields follow this
 contract; owners with a narrower identity define an explicit fingerprint
 instead of hashing arbitrary nested payload conventions.
 
+### Durable CAS retention/collection admission
+
+Migration m20261208_000227 makes a durable published-blob delete claim and
+a persisted hold protecting the same CAS digest mutually exclusive. The
+database guards use serialized target facts, including both referrer and
+subject digests. PostgreSQL uses a shared nonblocking transaction gate and
+requires read committed; SQLite uses its serialized writer. The gate is
+global (brief cross-digest contention is possible); a busy transaction
+must retry, never wait on a new lock while holding an unrelated owner row.
+The GC store checks persisted holds at mark, claim and completion; the
+claim trigger closes the race with a concurrent hold insert or update.
+An elapsed hold conservatively protects physical bytes until reaped.
+A new hold is rejected while a durable deleting claim exists, not silently
+accepted after external deletion has been authorized. Drain old collectors
+and hold writers before applying the migration. Existing hold/claim conflicts
+block the migration and require offline storage reconciliation.
+
+This protects published-blob GC claims, not all GC adapters or independent
+data-object storage. A hold is not proof of byte existence after a claim
+has completed. The external store still lacks a generation-conditioned
+delete; a stalled worker that resumes after its lease was reclaimed and
+bytes were republished remains a separate storage-authority risk.
+Regression tests are authored, not executed; PostgreSQL concurrency
+and migration execution remain unverified.
+
 ### Direct rollback predecessor uninstall fence
 
 Uninstall cannot retire an inactive installation while an active release in

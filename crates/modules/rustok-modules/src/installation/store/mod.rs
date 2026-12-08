@@ -75,9 +75,7 @@ impl SeaOrmArtifactInstallationStore {
     pub(super) async fn begin_platform_blob_gc_transaction(
         &self,
     ) -> Result<(DatabaseTransaction, SupportedBackend), ModuleInstallationError> {
-        let transaction = self
-            .db
-            .begin()
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         configure_rls_scope(&transaction, &ModuleInstallationScope::Platform).await?;

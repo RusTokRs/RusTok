@@ -4,7 +4,8 @@ use rustok_modules::{
     ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS, ArtifactAdmissionStore, ArtifactBlobGcCandidateState,
     ArtifactBlobGcCandidateStore, ArtifactBlobGcClaimOutcome, ArtifactBlobGcMarkOutcome,
     ModuleControlPlane, ModuleInstallationError, SeaOrmArtifactInstallationStore,
-    StagedArtifactBlob,
+    StagedArtifactBlob, RetentionHoldKind, RetentionHoldRecord, RetentionHoldStore,
+    RetentionTarget,
 };
 use rustok_storage::StorageRuntime;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Statement};
@@ -260,6 +261,59 @@ async fn blob_gc_candidate_requires_grace_and_final_unreferenced_claim() {
             .expect("candidates after final completion")
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn blob_gc_and_durable_retention_hold_admission_are_mutually_exclusive() {
+    let db = setup_test_db().await;
+    let store = SeaOrmArtifactInstallationStore::new(db.clone());
+    let digest = format!("sha256:{}", "b".repeat(64));
+    let now = fixed_time();
+    let grace = now + Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS);
+    assert!(matches!(
+        store.mark_unreferenced_blob(&digest, now, grace).await.unwrap(),
+        ArtifactBlobGcMarkOutcome::Marked(_)
+    ));
+    // A hold committed after the mark must defeat a final delete claim,
+    // even when a caller's retention snapshot was taken before the hold.
+    let hold = RetentionHoldRecord {
+        hold_id: Uuid::new_v4(),
+        target: RetentionTarget::OciReferrer {
+            digest: format!("sha256:{}", "c".repeat(64)),
+            subject_digest: digest.clone(),
+        },
+        kind: RetentionHoldKind::LegalHold { reference: "test".into() },
+        created_at: now,
+    };
+    RetentionHoldStore::insert_hold(&db, &hold).await.unwrap();
+    assert_eq!(
+        store.claim_unreferenced_blob_gc(&digest, grace).await.unwrap(),
+        ArtifactBlobGcClaimOutcome::Referenced { revoked: true }
+    );
+    assert_eq!(
+        store.mark_unreferenced_blob(&digest, now, grace).await.unwrap(),
+        ArtifactBlobGcMarkOutcome::Referenced
+    );
+    assert!(RetentionHoldStore::delete_hold(&db, hold.hold_id).await.unwrap());
+
+    assert!(matches!(
+        store.mark_unreferenced_blob(&digest, now, grace).await.unwrap(),
+        ArtifactBlobGcMarkOutcome::Marked(_)
+    ));
+    let claim = match store.claim_unreferenced_blob_gc(&digest, grace).await.unwrap() {
+        ArtifactBlobGcClaimOutcome::Claimed(candidate) => candidate,
+        other => panic!("expected claim, got {other:?}"),
+    };
+    // A committed external-delete authority cannot be retroactively
+    // cancelled by accepting a new hold, including a referrer subject.
+    assert!(RetentionHoldStore::insert_hold(&db, &hold).await.is_err());
+    let payload_hold = RetentionHoldRecord {
+        hold_id: Uuid::new_v4(),
+        target: RetentionTarget::AdmittedPayloadCas { digest: digest.clone() },
+        ..hold
+    };
+    assert!(RetentionHoldStore::insert_hold(&db, &payload_hold).await.is_err());
+    assert!(store.complete_blob_gc(&digest, claim.revision).await.unwrap());
 }
 
 #[tokio::test]

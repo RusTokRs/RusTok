@@ -37,6 +37,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         )
         .await?;
         if referenced_blob_exists(&transaction, backend, digest).await?
+            || retained_blob_exists(&transaction, backend, digest).await?
             || live_blob_publication_reservation_exists(
                 &transaction,
                 backend,
@@ -131,7 +132,9 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
             return Ok(ArtifactBlobGcClaimOutcome::Referenced { revoked: false });
         }
 
-        if referenced_blob_exists(&transaction, backend, digest).await? {
+        if referenced_blob_exists(&transaction, backend, digest).await?
+            || retained_blob_exists(&transaction, backend, digest).await?
+        {
             let revoked = match candidate.state {
                 ArtifactBlobGcCandidateState::Marked => {
                     delete_marked_blob_gc_candidate(&transaction, backend, &candidate).await?
@@ -311,6 +314,7 @@ impl ArtifactBlobGcCandidateStore for SeaOrmArtifactInstallationStore {
         if candidate.state != ArtifactBlobGcCandidateState::Deleting
             || candidate.revision != claimed_revision
             || referenced_blob_exists(&transaction, backend, digest).await?
+            || retained_blob_exists(&transaction, backend, digest).await?
             || blob_publication_reservation_exists(&transaction, backend, digest).await?
         {
             transaction
@@ -351,6 +355,28 @@ fn validate_blob_gc_digest(digest: &str) -> Result<(), ModuleInstallationError> 
         ));
     }
     Ok(())
+}
+
+/// Persisted holds (including elapsed holds awaiting reaping) prevent a
+/// physical claim. The database claim trigger repeats this check under the
+/// same admission gate as hold insertion; this read alone is not a fence.
+async fn retained_blob_exists<C: ConnectionTrait>(
+    connection: &C,
+    backend: SupportedBackend,
+    digest: &str,
+) -> Result<bool, ModuleInstallationError> {
+    let row = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT 1 AS present FROM module_retention_cas_digest_refs WHERE digest = {} LIMIT 1",
+                backend.placeholder(1),
+            ),
+            vec![digest.into()],
+        ))
+        .await
+        .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
+    Ok(row.is_some())
 }
 
 async fn referenced_blob_exists<C: ConnectionTrait>(
