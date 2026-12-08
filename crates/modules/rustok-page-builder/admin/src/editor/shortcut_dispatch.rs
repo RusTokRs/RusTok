@@ -1,6 +1,6 @@
 use crate::editor::AdminEditorRuntime;
 use fly_ui::{EditorShortcut, UiIntent};
-use leptos::prelude::{GetUntracked, With};
+use leptos::prelude::With;
 
 pub fn dispatch_shortcut(runtime: &AdminEditorRuntime, shortcut: EditorShortcut) {
     match shortcut {
@@ -10,12 +10,7 @@ pub fn dispatch_shortcut(runtime: &AdminEditorRuntime, shortcut: EditorShortcut)
         EditorShortcut::Copy => runtime.dispatch(UiIntent::CopySelection),
         EditorShortcut::Cut => runtime.dispatch(UiIntent::CutSelection),
         EditorShortcut::Paste => runtime.dispatch(UiIntent::PasteClipboard),
-        EditorShortcut::Duplicate => {
-            runtime.dispatch(UiIntent::CopySelection);
-            if runtime.last_error.get_untracked().is_none() {
-                runtime.dispatch(UiIntent::PasteClipboard);
-            }
-        }
+        EditorShortcut::Duplicate => runtime.dispatch(UiIntent::DuplicateSelection),
         EditorShortcut::DeleteSelection => {
             let intent = runtime
                 .controller

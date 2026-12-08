@@ -496,6 +496,7 @@ fn peer_conflict_blocks_ui_intent(intent: &UiIntent) -> bool {
             | UiIntent::Drop
             | UiIntent::CutSelection
             | UiIntent::PasteClipboard
+            | UiIntent::DuplicateSelection
             | UiIntent::Execute(_)
             | UiIntent::Undo
             | UiIntent::Redo
@@ -2002,6 +2003,9 @@ mod props_regression_tests {
     fn peer_write_fence_blocks_mutations_but_allows_selection_and_cancel() {
         assert!(peer_conflict_blocks_ui_intent(&UiIntent::Drop));
         assert!(peer_conflict_blocks_ui_intent(&UiIntent::Undo));
+        assert!(peer_conflict_blocks_ui_intent(
+            &UiIntent::DuplicateSelection
+        ));
         assert!(!peer_conflict_blocks_ui_intent(&UiIntent::Select(Some(
             "hero".to_string()
         ))));

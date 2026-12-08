@@ -590,6 +590,7 @@ fn exhausted_sequence_rejects_all_mutating_intents_without_state_changes() {
         UiIntent::Drop,
         UiIntent::CutSelection,
         UiIntent::PasteClipboard,
+        UiIntent::DuplicateSelection,
         UiIntent::execute(EditorCommand::Patch {
             component_id: "hero".to_string(),
             patch: ComponentPatch::default().set_field("content", json!("edit")),
@@ -1110,6 +1111,7 @@ fn revision_conflict_fences_mutations_across_policy_refresh_and_rehydration() {
         UiIntent::Undo,
         UiIntent::Redo,
         UiIntent::PasteClipboard,
+        UiIntent::DuplicateSelection,
         UiIntent::RequestSave,
     ] {
         let before = restored.clone();
@@ -1131,6 +1133,7 @@ fn inconsistent_projection_cannot_bypass_edit_denial_or_host_ceiling() {
             component: ComponentNode::object("section"),
         }),
         UiIntent::PasteClipboard,
+        UiIntent::DuplicateSelection,
         UiIntent::Undo,
         UiIntent::Redo,
         UiIntent::execute(EditorCommand::Patch {

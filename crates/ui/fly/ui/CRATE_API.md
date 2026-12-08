@@ -28,6 +28,7 @@ Framework-neutral visual editor state machine, user intents, capability ceilings
 - **Capability Ceiling**: Switching to preview or read-only modes masks capabilities temporarily; returning to full or inline mode restores the verified capability ceiling rather than granting unconditional full permissions.
 - **Atomic Contribution Assembly**: Duplicate renderer or property editor registrations fail atomically without leaving partial or corrupted contracts.
 
+- **Duplication intent**: `DuplicateSelection` requires the clipboard capability and an editable selection. It is a document mutation for peer-write fencing, but emits a separate effect without reading or updating the clipboard.
 - **Typed Style Admission**: `style_patch` rejects duplicate normalized property names, non-finite numbers and whitespace-separated length units. New declarations use the core renderer's property-name policy; syntactically valid imported declarations can still be removed.
 
 ## 3. Error Handling & Edge Cases

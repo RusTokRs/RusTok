@@ -564,6 +564,13 @@ impl AdminCanvasController {
                 )));
                 Ok(())
             }
+            UiEffect::DuplicateSelection => {
+                self.duplicate_selection()?;
+                outgoing.push(AdminCanvasEffect::Announce(
+                    "Component duplicated".to_string(),
+                ));
+                Ok(())
+            }
             UiEffect::Persist {
                 expected_hash,
                 command_sequence,
@@ -620,6 +627,28 @@ impl AdminCanvasController {
             .ok_or_else(|| AdminCanvasError::Authoring("no component is selected".to_string()))?
             .to_string();
         let report = self.editor.apply(EditorCommand::Remove { component_id })?;
+        self.synchronize(report);
+        Ok(())
+    }
+
+    fn duplicate_selection(&mut self) -> Result<(), AdminCanvasError> {
+        let component_id = self
+            .editor
+            .selection()
+            .filter(|id| self.component_on_active_page(id))
+            .ok_or_else(|| {
+                AdminCanvasError::Authoring(
+                    "no component is selected on the active page".to_string(),
+                )
+            })?
+            .to_string();
+        let inserted = self.editor.duplicate_component_as_sibling(&component_id)?;
+        if let Some(component_id) = inserted.into_iter().next() {
+            self.editor.apply(EditorCommand::Select {
+                component_id: Some(component_id),
+            })?;
+        }
+        let report = self.editor.validate();
         self.synchronize(report);
         Ok(())
     }
@@ -1469,6 +1498,65 @@ mod tests {
             .dispatch(UiIntent::CutSelection)
             .expect("cut pasted component");
         assert!(!controller.editor().document().contains_component(&selected));
+    }
+
+    #[test]
+    fn duplicate_inserts_a_sibling_without_replacing_the_clipboard() {
+        let mut controller = controller();
+        controller
+            .dispatch(UiIntent::Select(Some("copy-me".to_string())))
+            .expect("select text");
+        controller
+            .dispatch(UiIntent::CopySelection)
+            .expect("copy text");
+        let clipboard = controller.clipboard.clone();
+        controller
+            .dispatch(UiIntent::Select(Some("hero".to_string())))
+            .expect("select container");
+        let before = controller.editor().revision().project_hash;
+
+        let effects = controller
+            .dispatch(UiIntent::DuplicateSelection)
+            .expect("duplicate container");
+        assert_eq!(
+            effects,
+            vec![AdminCanvasEffect::Announce(
+                "Component duplicated".to_string()
+            )]
+        );
+        let duplicate = controller
+            .editor()
+            .selection()
+            .expect("duplicate selected")
+            .to_string();
+        let document = controller.editor().document();
+        let source = document.component_location("hero").expect("source remains");
+        let clone = document
+            .component_location(&duplicate)
+            .expect("copy exists");
+        assert_ne!(duplicate, "hero");
+        assert_eq!(clone.page_index, source.page_index);
+        assert_eq!(clone.parent_component_id, source.parent_component_id);
+        assert_eq!(clone.index, source.index + 1);
+        assert_eq!(document.component_child_count("hero"), Some(1));
+        assert_eq!(document.component_child_count(&duplicate), Some(1));
+        assert_eq!(controller.clipboard, clipboard);
+
+        controller.dispatch(UiIntent::Undo).expect("undo duplicate");
+        assert_eq!(controller.editor().revision().project_hash, before);
+        assert!(!controller.can_undo());
+        assert_eq!(controller.clipboard, clipboard);
+    }
+
+    #[test]
+    fn duplicate_rejects_the_page_root_without_changing_the_controller() {
+        let mut controller = controller();
+        controller
+            .dispatch(UiIntent::Select(Some("root".to_string())))
+            .expect("select root");
+        let before = controller.clone();
+        assert!(controller.dispatch(UiIntent::DuplicateSelection).is_err());
+        assert_eq!(controller, before);
     }
 
     #[test]

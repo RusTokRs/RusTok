@@ -145,7 +145,10 @@ not replace a running Pages-server integration test.
 
 The current canvas supports rendering, geometry, hover, selection, overlays and persistence. It
 also provides the block palette, drag-and-drop insertion, resize handles, keyboard editing,
-traits/styles editors and asset management. The iframe forwards only admitted editor shortcuts;
+traits/styles editors and asset management. Duplicate inserts the selected subtree immediately
+after its source, does not use or replace the internal clipboard, and is one undoable edit.
+The toolbar and keyboard use the same clipboard capability and mutation admission.
+The iframe forwards only admitted editor shortcuts;
 ordinary text input, IME composition, AltGraph, repeated save/duplicate and native text editing
 are not dispatched as authoring intents. The nearest contenteditable boundary controls text admission.
 Storefront real-DOM editing remains outside this
