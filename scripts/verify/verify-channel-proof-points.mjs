@@ -33,7 +33,8 @@ const pagesStorefront = assertAll('crates/modules/rustok-pages/storefront/src/tr
   'ChannelService::new',
   '.is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)',
   'normalize_channel_slug',
-  'is_visible_for_public_channel',
+  '.get_public_by_slug_with_locale_fallback(',
+  '.list_public_visible_with_locale_fallback(',
   'ctx.channel_slug.as_deref()',
 ]);
 assertContains(pagesStorefront, "Module '{MODULE_SLUG}' is not enabled for channel", 'pages storefront must return channel-binding denial context');
@@ -94,7 +95,8 @@ assertAll('crates/modules/rustok-blog/src/integrations/seo_targets.rs', [
   // Channel-aware SEO resolution: public loads and route matches expose only
   // published posts visible for the requesting channel.
   'SeoTargetLoadScope::PublicRoute',
-  'is_post_visible_for_channel',
+  '.get_post_with_locale_fallback_on_channel(',
+  '.get_post_by_slug_on_channel(',
   'request.channel_slug',
 ]);
 assertAll('crates/modules/rustok-blog/README.md', [

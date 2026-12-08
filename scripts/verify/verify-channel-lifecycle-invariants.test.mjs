@@ -151,15 +151,33 @@ test("fails when default promotion stops mapping the unique violation", () => {
   }, "default promotion must map conflicts");
 });
 
+test("fails when deactivation promotes a default outside its transaction", () => {
+  expectFailure(({ write, original }) => {
+    write(
+      SERVICE,
+      original(SERVICE).replace(
+        "self.promote_oldest_active_channel(&txn, tenant_id, now)",
+        "self.promote_oldest_active_channel(&self.db, tenant_id, now)",
+      ),
+    );
+  }, "set_channel_active must promote the oldest active channel in the same transaction");
+});
+
 test("fails when the default pointer is set before it is cleared", () => {
   expectFailure(({ write, original }) => {
     const source = original(SERVICE);
-    const body = source.slice(source.indexOf("async fn replace_default_channel("));
-    const rewritten = body
-      .replace("Expr::value(false)", "__FIRST__")
-      .replace("Expr::value(true)", "Expr::value(false)")
-      .replace("__FIRST__", "Expr::value(true)");
-    write(SERVICE, source.slice(0, source.indexOf("async fn replace_default_channel(")) + rewritten);
+    const start = source.indexOf("async fn replace_default_channel(");
+    const clear = source.indexOf("        let clear = channel::Entity::update_many()", start);
+    const promote = source.indexOf("        let mut active: channel::ActiveModel = target.into();", clear);
+    const after = source.indexOf("        self.publish_index_refresh(&txn, tenant_id, channel_id, false)", promote);
+    assert.ok(start >= 0 && start < clear && clear < promote && promote < after);
+    write(
+      SERVICE,
+      source.slice(0, clear) +
+        source.slice(promote, after) +
+        source.slice(clear, promote) +
+        source.slice(after),
+    );
   }, "replace_default_channel clears the previous default");
 });
 
@@ -180,8 +198,8 @@ test("fails when update_channel stops validating the settings shape", () => {
     write(
       SERVICE,
       original(SERVICE).replace(
-        "active.settings = Set(normalize_channel_settings(settings)?);",
-        "active.settings = Set(settings);",
+        "input.settings.map(normalize_channel_settings).transpose()?",
+        "input.settings",
       ),
     );
   }, "validate the settings shape");

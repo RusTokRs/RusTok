@@ -37,7 +37,9 @@ Key decisions:
 - the current host-based lookup by `web_domain` is treated as a built-in typed resolution slice, not as the foundation for a generic rule engine;
 - future configuration for richer matching will be called `tenant-scoped typed resolution policies` and will be placed before the explicit default channel;
 - the policy layer must not be Turing-complete:
-  only typed predicates/action model, without scripting and without arbitrary eval.
+  only typed predicates/action model, without scripting and without arbitrary eval;
+- within the active policy set, evaluate active rules in ascending priority,
+  creation timestamp and UUID order. Admin reads use the same order.
 
 `rustok-api` remains the owner of the host-facing `ChannelResolutionSource`, while the domain resolver in `rustok-channel` holds its own resolution contract and maps to the shared host contract at the server boundary.
 

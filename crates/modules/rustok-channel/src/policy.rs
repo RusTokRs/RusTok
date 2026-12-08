@@ -63,21 +63,20 @@ impl ChannelResolutionRuleDefinition {
             .map(ResolutionPredicate::validated)
             .collect::<ChannelResult<Vec<_>>>()?;
 
-        // A rule must be an explicit, unambiguous conjunction: a duplicated
-        // predicate is dead configuration, and `host_equals` together with
-        // `host_suffix` can never both hold for the values the predicate admits.
-        let mut seen_host_equals = false;
-        let mut seen_host_suffix = false;
+        // A rule is a conjunction: reject duplicate kinds and host predicates
+        // that cannot match the same host.
+        let mut host_equals = None;
+        let mut host_suffix = None;
         let mut seen_oauth_app = false;
         let mut seen_surface = false;
         let mut seen_locale = false;
         for predicate in &predicates {
             let already_seen = match predicate {
-                ResolutionPredicate::HostEquals(_) => {
-                    std::mem::replace(&mut seen_host_equals, true)
+                ResolutionPredicate::HostEquals(host) => {
+                    host_equals.replace(host.as_str()).is_some()
                 }
-                ResolutionPredicate::HostSuffix(_) => {
-                    std::mem::replace(&mut seen_host_suffix, true)
+                ResolutionPredicate::HostSuffix(suffix) => {
+                    host_suffix.replace(suffix.as_str()).is_some()
                 }
                 ResolutionPredicate::OAuthAppEquals(_) => {
                     std::mem::replace(&mut seen_oauth_app, true)
@@ -92,10 +91,11 @@ impl ChannelResolutionRuleDefinition {
                 )));
             }
         }
-        if seen_host_equals && seen_host_suffix {
+        if let (Some(host), Some(suffix)) = (host_equals, host_suffix)
+            && !host_matches_suffix(host, suffix)
+        {
             return Err(ChannelError::InvalidPolicyDefinition(
-                "resolution rule cannot combine `host_equals` with `host_suffix`: the exact host and the suffix can never both match"
-                    .to_string(),
+                "resolution rule's `host_equals` must match its `host_suffix`".to_string(),
             ));
         }
 
@@ -160,16 +160,7 @@ impl ResolutionPredicate {
                 .is_some_and(|host| host == expected),
             Self::HostSuffix(expected_suffix) => normalized_request_host(facts)
                 .as_deref()
-                .is_some_and(|host| {
-                    // `host == suffix` or a strict subdomain: stripping the suffix
-                    // must leave a label separator, so `badexample.test` never
-                    // matches `example.test`. This runs per rule per request, so it
-                    // avoids the per-comparison `format!` allocation.
-                    host == expected_suffix
-                        || host
-                            .strip_suffix(expected_suffix)
-                            .is_some_and(|prefix| prefix.ends_with('.'))
-                }),
+                .is_some_and(|host| host_matches_suffix(host, expected_suffix)),
             Self::OAuthAppEquals(app_id) => facts.oauth_app_id == Some(*app_id),
             Self::SurfaceIs(surface) => &facts.surface == surface,
             Self::LocaleEquals(expected) => facts
@@ -179,6 +170,14 @@ impl ResolutionPredicate {
                 .is_some_and(|locale| locale == *expected),
         }
     }
+}
+
+// Match the suffix itself or a strict subdomain, never a partial label.
+fn host_matches_suffix(host: &str, suffix: &str) -> bool {
+    host == suffix
+        || host
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
 fn normalize_host_predicate(raw: &str, predicate_name: &str) -> ChannelResult<String> {
@@ -228,6 +227,33 @@ mod tests {
     };
     use crate::resolution::{RequestFacts, TargetSurface};
     use uuid::Uuid;
+
+    #[test]
+    fn exact_host_and_suffix_must_agree_on_domain_labels() {
+        let channel_id = Uuid::new_v4();
+        for (host, valid) in [
+            ("example.test", true),
+            ("shop.example.test", true),
+            ("badexample.test", false),
+            ("example.test.invalid", false),
+        ] {
+            let definition = ChannelResolutionRuleDefinition {
+                predicates: vec![
+                    ResolutionPredicate::HostEquals(host.to_string()),
+                    ResolutionPredicate::HostSuffix("example.test".to_string()),
+                ],
+                action: ResolutionAction::ResolveToChannel { channel_id },
+            };
+            let result = definition.validated();
+            assert_eq!(result.is_ok(), valid, "{host}");
+            if let Ok(rule) = result {
+                assert!(rule.matches(&RequestFacts {
+                    host: Some(host.to_string()),
+                    ..Default::default()
+                }));
+            }
+        }
+    }
 
     #[test]
     fn validates_and_normalizes_host_and_locale_predicates() {

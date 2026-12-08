@@ -463,19 +463,21 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
     assert_eq!(list_page.total, 2);
     assert_eq!(list_page.items.len(), 2);
 
-    // Zero pagination returns Validation error
-    let zero_page_err = port
-        .list_channels_for_tenant(
-            context,
-            ChannelListRequest {
-                page: 0,
-                per_page: 10,
-                include_inactive: true,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(zero_page_err.kind, PortErrorKind::Validation);
+    for (page, per_page) in [(0, 10), (1, 251), (u64::MAX, 2)] {
+        let error = port
+            .list_channels_for_tenant(
+                context.clone(),
+                ChannelListRequest {
+                    page,
+                    per_page,
+                    include_inactive: true,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, "channel.pagination_invalid");
+    }
 
     // Nil tenant ID in context returns Validation error
     let nil_context = PortContext::new(

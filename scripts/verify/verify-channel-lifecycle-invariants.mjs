@@ -166,15 +166,21 @@ requireText(service, "ChannelError::Conflict(format!(", "owner returns a typed c
 
 const defaultPromotionPattern =
   /map_unique_violation\(\s*error,\s*"promote the tenant default channel",?\s*\)/;
-for (const [name, signature] of [
-  ["set_channel_active", "pub async fn set_channel_active("],
-  ["delete_channel", "pub async fn delete_channel("],
-  ["replace_default_channel", "async fn replace_default_channel("],
+const defaultPromotion = functionBody(service, "async fn replace_default_channel(");
+const oldestPromotion = functionBody(service, "async fn promote_oldest_active_channel(");
+for (const [name, body] of [
+  ["replace_default_channel", defaultPromotion],
+  ["promote_oldest_active_channel", oldestPromotion],
 ]) {
-  const body = functionBody(service, signature);
-  if (!defaultPromotionPattern.test(body)) {
-    problems.push(`default promotion must map conflicts in ${name}`);
-  }
+  requirePattern(body, defaultPromotionPattern, `default promotion must map conflicts in ${name}`);
+}
+for (const name of ["set_channel_active", "delete_channel"]) {
+  const body = functionBody(service, `pub async fn ${name}(`);
+  requireText(
+    body,
+    "self.promote_oldest_active_channel(&txn, tenant_id,",
+    `${name} must promote the oldest active channel in the same transaction`,
+  );
 }
 const policySites =
   service.match(
@@ -182,12 +188,16 @@ const policySites =
   )?.length ?? 0;
 if (policySites < 1) problems.push("policy-set activation must map conflicts");
 
-const defaultPromotion = functionBody(service, "async fn replace_default_channel(");
+const defaultClearBeforeSet =
+  "replace_default_channel clears the previous default before setting the new one";
+for (const clearWrite of ["clear.exec_with_returning(&txn).await?", "clear.exec(&txn).await?"]) {
+  requireOrder(defaultPromotion, clearWrite, "active.is_default = Set(true);", defaultClearBeforeSet);
+}
 requireOrder(
-  defaultPromotion,
-  "Expr::value(false)",
-  "Expr::value(true)",
-  "replace_default_channel clears the previous default before setting the new one",
+  defaultPromotion.replace(/\s+/g, " "),
+  "active.is_default = Set(true);",
+  ".update(&txn)",
+  "replace_default_channel persists the new default in the same transaction",
 );
 
 const policyPromotion = functionBody(service, "async fn replace_active_policy_set_in_tx(");
@@ -209,12 +219,14 @@ if (/\.delete\(&self\.db\)/.test(service)) {
   problems.push("the owner must not use ActiveModel::delete() (it surfaces a lost race as DbErr::RecordNotDeleted -> 500)");
 }
 
-const settingsSites = service.split("normalize_channel_settings(").length - 1;
-if (settingsSites < 3) {
-  problems.push(
-    `create_channel and update_channel must validate the settings shape through normalize_channel_settings (found ${settingsSites} references)`,
-  );
-}
+const createChannel = functionBody(service, "pub async fn create_channel(");
+const updateChannel = functionBody(service, "pub async fn update_channel(");
+requireText(createChannel, "normalize_channel_settings(", "create_channel must validate the settings shape");
+requirePattern(
+  updateChannel,
+  /\.map\(normalize_channel_settings\)\s*\.transpose\(\)\?/,
+  "update_channel must validate the settings shape",
+);
 
 // Target claims: the collision is classified from state, not from index names,
 // so a lost race in the primary slot is a retryable conflict, not a false

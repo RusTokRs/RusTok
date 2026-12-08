@@ -24,6 +24,7 @@ pub struct ChannelReadRequest {
 }
 
 /// Transport-neutral request for tenant channel list consumers.
+/// Pages are one-based, with 1–250 channels per page and a signed 64-bit offset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelListRequest {
     pub page: u64,
@@ -191,12 +192,8 @@ impl ChannelReadPort for crate::ChannelService {
         context.require_policy(PortCallPolicy::read())?;
         let budget = deadline_budget(&context);
         let tenant_id = parse_tenant_id(&context)?;
-        if request.page == 0 || request.per_page == 0 {
-            return Err(PortError::validation(
-                "channel.pagination_invalid",
-                "channel read port requires non-zero page and per_page",
-            ));
-        }
+        crate::services::validate_channel_page(request.page, request.per_page)
+            .map_err(|message| PortError::validation("channel.pagination_invalid", message))?;
         let (items, total) = within_deadline(
             budget,
             self.list_channel_details_page(

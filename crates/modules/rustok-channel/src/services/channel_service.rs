@@ -538,15 +538,13 @@ impl ChannelService {
                 "channel tenant_id must not be nil".to_string(),
             ));
         }
-        if page == 0 || per_page == 0 {
-            return Err(ChannelError::Validation(
-                "channel pagination requires non-zero page and per_page".to_string(),
-            ));
-        }
+        super::validate_channel_page(page, per_page)
+            .map_err(|message| ChannelError::Validation(message.to_string()))?;
         let paginator = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel::Column::IsDefault)
             .order_by_asc(channel::Column::CreatedAt)
+            .order_by_asc(channel::Column::Id)
             .paginate(&self.db, per_page);
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
@@ -576,7 +574,8 @@ impl ChannelService {
         let query = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel::Column::IsDefault)
-            .order_by_asc(channel::Column::CreatedAt);
+            .order_by_asc(channel::Column::CreatedAt)
+            .order_by_asc(channel::Column::Id);
         let query = if include_inactive {
             query
         } else {
@@ -598,15 +597,13 @@ impl ChannelService {
                 "channel tenant_id must not be nil".to_string(),
             ));
         }
-        if page == 0 || per_page == 0 {
-            return Err(ChannelError::Validation(
-                "channel pagination requires non-zero page and per_page".to_string(),
-            ));
-        }
+        super::validate_channel_page(page, per_page)
+            .map_err(|message| ChannelError::Validation(message.to_string()))?;
         let query = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel::Column::IsDefault)
-            .order_by_asc(channel::Column::CreatedAt);
+            .order_by_asc(channel::Column::CreatedAt)
+            .order_by_asc(channel::Column::Id);
         let query = if include_inactive {
             query
         } else {
@@ -633,6 +630,7 @@ impl ChannelService {
             .filter(channel::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel::Column::IsDefault)
             .order_by_asc(channel::Column::CreatedAt)
+            .order_by_asc(channel::Column::Id)
             .all(&self.db)
             .await?;
 
@@ -1387,6 +1385,15 @@ impl ChannelService {
             if let Some(value) = locale {
                 predicates.push(ResolutionPredicate::LocaleEquals(value));
             }
+            // Keep existing predicate order for partial updates. New kinds follow
+            // existing ones in the same order used to build the patch above.
+            predicates.sort_by_key(|predicate| {
+                next_definition
+                    .predicates
+                    .iter()
+                    .position(|existing| existing.kind() == predicate.kind())
+                    .unwrap_or(next_definition.predicates.len())
+            });
             next_definition.predicates = predicates;
             next_definition = next_definition.validated()?;
         }
@@ -1434,6 +1441,7 @@ impl ChannelService {
             .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id))
             .order_by_asc(channel_resolution_policy_rule::Column::Priority)
             .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
+            .order_by_asc(channel_resolution_policy_rule::Column::Id)
             .all(&self.db)
             .await?;
         if rules.is_empty() {
@@ -1497,6 +1505,7 @@ impl ChannelService {
             .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id))
             .order_by_asc(channel_resolution_policy_rule::Column::Priority)
             .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
+            .order_by_asc(channel_resolution_policy_rule::Column::Id)
             .all(&self.db)
             .await?
             .into_iter()
@@ -1565,6 +1574,7 @@ impl ChannelService {
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
             .order_by_desc(channel_resolution_policy_set::Column::IsActive)
             .order_by_asc(channel_resolution_policy_set::Column::CreatedAt)
+            .order_by_asc(channel_resolution_policy_set::Column::Id)
             .all(&self.db)
             .await?;
 
@@ -1578,6 +1588,7 @@ impl ChannelService {
                 .filter(channel_resolution_policy_rule::Column::PolicySetId.is_in(policy_set_ids))
                 .order_by_asc(channel_resolution_policy_rule::Column::Priority)
                 .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
+                .order_by_asc(channel_resolution_policy_rule::Column::Id)
                 .all(&self.db)
                 .await?;
             for rule in rules {
@@ -1657,6 +1668,7 @@ impl ChannelService {
             .filter(channel_resolution_policy_set::Column::IsActive.eq(true))
             .order_by_asc(channel_resolution_policy_rule::Column::Priority)
             .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
+            .order_by_asc(channel_resolution_policy_rule::Column::Id)
             .all(&self.db)
             .await?;
 
@@ -2827,6 +2839,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn policy_reads_break_priority_and_timestamp_ties_by_id() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant-policy-order").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant_id, "policy-target").await;
+        let policy_set = service
+            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                tenant_id,
+                slug: "default".to_string(),
+                name: "Default".to_string(),
+                is_active: true,
+            })
+            .await
+            .expect("policy set");
+
+        let mut expected = Vec::new();
+        for host in ["www.example.test", "shop.example.test"] {
+            let rule = service
+                .create_resolution_rule(
+                    policy_set.id,
+                    CreateChannelResolutionRuleInput {
+                        priority: 10,
+                        is_active: true,
+                        definition: ChannelResolutionRuleDefinition {
+                            predicates: vec![ResolutionPredicate::HostEquals(host.to_string())],
+                            action: ResolutionAction::ResolveToChannel { channel_id },
+                        },
+                    },
+                )
+                .await
+                .expect("policy rule");
+            expected.push(rule.id);
+        }
+        expected.sort();
+        db.execute_unprepared(
+            "UPDATE channel_resolution_policy_rules SET created_at = CURRENT_TIMESTAMP",
+        )
+        .await
+        .expect("align rule timestamps");
+
+        let sets = service
+            .list_resolution_policy_sets(tenant_id)
+            .await
+            .expect("admin policy read");
+        let admin_ids: Vec<_> = sets[0].rules.iter().map(|rule| rule.id).collect();
+        let runtime_ids: Vec<_> = service
+            .list_active_resolution_rules(tenant_id)
+            .await
+            .expect("runtime policy read")
+            .into_iter()
+            .map(|rule| rule.id)
+            .collect();
+        assert_eq!(admin_ids, expected);
+        assert_eq!(runtime_ids, expected);
+    }
+
+    #[tokio::test]
     async fn rejects_policy_rule_that_targets_channel_from_another_tenant() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
@@ -2955,8 +3025,8 @@ mod tests {
                     is_active: true,
                     definition: ChannelResolutionRuleDefinition {
                         predicates: vec![
-                            ResolutionPredicate::HostSuffix("example.test".to_string()),
                             ResolutionPredicate::LocaleEquals("ru-by".to_string()),
+                            ResolutionPredicate::HostSuffix("example.test".to_string()),
                         ],
                         action: ResolutionAction::ResolveToChannel {
                             channel_id: first_channel_id,
@@ -2966,6 +3036,29 @@ mod tests {
             )
             .await
             .expect("rule should be created");
+
+        let action_only = service
+            .update_resolution_rule(
+                policy_set.id,
+                rule.id,
+                UpdateChannelResolutionRuleInput {
+                    priority: None,
+                    is_active: None,
+                    action_channel_id: Some(second_channel_id),
+                    host_equals: None,
+                    host_suffix: None,
+                    oauth_app_id: None,
+                    surface: None,
+                    locale: None,
+                },
+            )
+            .await
+            .expect("action-only patch should succeed");
+        assert_eq!(action_only.action_channel_id, second_channel_id);
+        assert_eq!(
+            action_only.definition.predicates,
+            rule.definition.predicates
+        );
 
         let updated = service
             .update_resolution_rule(
@@ -2990,10 +3083,10 @@ mod tests {
         assert_eq!(
             updated.definition.predicates,
             vec![
+                ResolutionPredicate::LocaleEquals("en-us".to_string()),
                 ResolutionPredicate::HostEquals("shop.example.test".to_string()),
                 ResolutionPredicate::OAuthAppEquals(oauth_app_id),
                 ResolutionPredicate::SurfaceIs(crate::TargetSurface::Http),
-                ResolutionPredicate::LocaleEquals("en-us".to_string()),
             ]
         );
     }
@@ -3263,23 +3356,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_channels_rejects_zero_pagination() {
+    async fn list_channels_rejects_invalid_pagination() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-a").await;
         let service = ChannelService::new(db);
 
-        let err_page_zero = service
-            .list_channels(tenant_id, 0, 10)
-            .await
-            .expect_err("page 0 must be rejected");
-        assert!(matches!(err_page_zero, ChannelError::Validation(_)));
-
-        let err_per_page_zero = service
-            .list_channels(tenant_id, 1, 0)
-            .await
-            .expect_err("per_page 0 must be rejected");
-        assert!(matches!(err_per_page_zero, ChannelError::Validation(_)));
+        for (page, per_page) in [(0, 10), (1, 0), (1, 251), (u64::MAX, 1), (u64::MAX, 2)] {
+            let error = service
+                .list_channels(tenant_id, page, per_page)
+                .await
+                .expect_err("invalid pagination must be rejected");
+            assert!(matches!(error, ChannelError::Validation(_)));
+        }
     }
 
     #[tokio::test]
@@ -3330,6 +3419,39 @@ mod tests {
         assert_eq!(total, 2);
         assert_eq!(page2.len(), 1);
         assert_ne!(page1[0].id, page2[0].id);
+    }
+
+    #[tokio::test]
+    async fn channel_catalog_reads_break_timestamp_ties_by_id() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant-page-order").await;
+        let service = ChannelService::new(db.clone());
+        let default = create_channel(&service, tenant_id, "default").await;
+        let mut tied = [
+            create_channel(&service, tenant_id, "one").await,
+            create_channel(&service, tenant_id, "two").await,
+        ];
+        tied.sort();
+        db.execute_unprepared("UPDATE channels SET created_at = CURRENT_TIMESTAMP")
+            .await
+            .expect("align channel timestamps");
+
+        for (page, id) in [(1, default), (2, tied[0]), (3, tied[1])] {
+            let (items, total) = service
+                .list_channels(tenant_id, page, 1)
+                .await
+                .expect("channel page");
+            assert_eq!(total, 3);
+            assert_eq!(items[0].id, id);
+
+            let (details, total) = service
+                .list_channel_details_page(tenant_id, page, 1, true)
+                .await
+                .expect("channel detail page");
+            assert_eq!(total, 3);
+            assert_eq!(details[0].channel.id, id);
+        }
     }
 
     #[tokio::test]

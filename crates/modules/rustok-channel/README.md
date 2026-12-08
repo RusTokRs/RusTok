@@ -13,6 +13,12 @@
   execution evidence. See the [owner plan](docs/implementation-plan.md#selected-commerce-channel-reads-2026-10-30-source-work).
   This does not certify the pre-existing cache/routing flows or promote their readiness.
 
+- Channel bootstrap still loads all channel details and policy sets for the tenant;
+  the bounded owner channel list is not yet wired into either admin bootstrap transport.
+- Channel and policy-set display names still live in base rows. Locale-attributed
+  storage and exact-locale/fallback projections are tracked in the
+  [owner plan](docs/implementation-plan.md#open-results).
+
 ## Purpose
 
 `rustok-channel` owns the canonical channel model and resolution pipeline for RusToK delivery surfaces.
@@ -96,6 +102,18 @@ It does not yet provide:
 - `rustok-distribution` consumes the neutral selection marker and Channel-owned live/tombstone/identity-generation table contracts to publish generic SalesChannel Index capabilities and Product-to-SalesChannel freshness composition; Index core and server remain Channel-agnostic.
 - Domain modules may gradually become channel-aware by reading channel context or channel bindings.
 - The Leptos admin UI lives in `crates/modules/rustok-channel/admin` and is mounted by `apps/admin` through manifest-driven wiring.
+
+## Catalog and policy ordering
+
+Paged owner catalog reads accept one-based pages of 1–250 channels and reject
+offsets outside the signed 64-bit database range. Catalog reads sort by default
+first, then creation timestamp and UUID. Policy rules are evaluated in ascending
+priority, creation timestamp and UUID order, which also governs admin reads.
+
+Rule predicates are a conjunction. An exact host and a host suffix may coexist
+only when the exact host equals the suffix or is its subdomain on a label
+boundary. A partial update preserves the relative order of existing predicate
+kinds; new kinds are appended.
 
 ## Entry points
 

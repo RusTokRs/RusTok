@@ -275,18 +275,15 @@ contracts documented and source-locked.
    requested -> tenant default -> first available selection without returning
    storage-only `und` as a request fallback.
 
-2. **Merge and verify the tenant/concurrency invariant fix.** The invariant work
-   described above now lives in `main`'s branch history (lifecycle commands,
-   partial unique indexes, upserts, single-transaction promotion); it still needs
-   the compile/migration/concurrency evidence listed below. PR #2469 added
-   database-owned default/active/primary promotion, host-claim serialization,
-   tenant relation guards, historical-data preflights and an SQLite transaction
-   seal. Reconcile the old branch with current `main`, fix every channel-specific
-   format, compile, migration, PostgreSQL or Redis failure, and do not treat
-   queued, cancelled or stale-head jobs as evidence.
-   **Depends on:** a Rust 1.96 runner plus PostgreSQL 17 and Redis 7 jobs.
-   **Done when:** the relevant jobs pass on one current PR SHA and the source
-   changes are merged into `main` without weakening fail-closed migrations.
+2. **Verify the current tenant/concurrency invariants.** The lifecycle
+   implementation in [#4826](https://github.com/RusTokRs/RusTok/pull/4826)
+   is the baseline. The earlier [#2469](https://github.com/RusTokRs/RusTok/pull/2469)
+   was closed without merging and is historical design evidence only. Run the
+   lifecycle migrations and concurrent default, active-policy and target writes
+   against current `main`; do not treat queued, cancelled or stale jobs as evidence.
+   **Depends on:** the repository-pinned Rust toolchain, PostgreSQL and SQLite
+   lifecycle jobs.
+   **Done when:** both backends pass the lifecycle suites on the same revision.
 
 3. **Execute the permanent durable cache gate.** Run the source-complete SQLite,
    server two-replica, lagged-listener resolved-value, PostgreSQL, Redis readiness,
@@ -320,6 +317,11 @@ contracts documented and source-locked.
    **Depends on:** a demonstrated runtime/product need.
    **Done when:** a new type has resolution semantics, migration ownership,
    operator UI implications, and focused contract tests.
+
+7. **Paginate admin bootstrap.** The owner catalog page has bounded inputs and
+   deterministic ordering, but REST and native admin bootstrap still load every
+   detail and policy set. Replace the unbounded bootstrap reads with matching
+   paged operator flows, preserving actions and selection across pages.
 
 ## Verification
 
