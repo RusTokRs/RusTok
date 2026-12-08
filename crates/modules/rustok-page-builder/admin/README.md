@@ -45,9 +45,11 @@ A replacement with a distinct ID is not an edit of the prior item. Simultaneous
 edits to the same value, ambiguous arrays and
 incompatible reorderings stop in a read-only conflict state. The local copies
 and conflicting paths remain visible until the author copies or explicitly
-discards them. Records are retired only after a confirmed save. Each save uses a fresh immutable
-storage key, so compare-before-delete cannot race a peer replacing the bytes of
-a record that was already read.
+discards them. A confirmed server save may retire local records only when no newer
+edits remain. Otherwise the editor updates its base revision and retains the existing
+records until the newer draft is written to browser storage. Each browser save uses a
+fresh immutable storage key and retires consumed records only after that write succeeds,
+so it cannot delete a peer's newer record.
 
 Browser recovery is disabled when the host does not supply a scope. A single
 record is limited to 2 MiB to stay within common browser storage quotas; quota,
