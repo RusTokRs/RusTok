@@ -109,6 +109,48 @@ where
     }
 }
 
+/// Extract a single bounded W3C version-00 traceparent for transport propagation.
+pub fn extract_traceparent(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all("traceparent").iter();
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+
+    let bytes = value.as_bytes();
+    let lower_hex = |byte: &u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte);
+    if bytes.len() != 55
+        || &bytes[..3] != b"00-"
+        || bytes[35] != b'-'
+        || bytes[52] != b'-'
+        || !bytes[3..35].iter().all(lower_hex)
+        || !bytes[36..52].iter().all(lower_hex)
+        || !bytes[53..55].iter().all(lower_hex)
+        || bytes[3..35].iter().all(|byte| *byte == b'0')
+        || bytes[36..52].iter().all(|byte| *byte == b'0')
+    {
+        return None;
+    }
+    value.to_str().ok()
+}
+
+/// Axum extractor for the optional, validated transport trace parent (not authority).
+pub struct RequestTraceParent(Option<String>);
+
+impl RequestTraceParent {
+    pub fn into_inner(self) -> Option<String> {
+        self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for RequestTraceParent {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(extract_traceparent(&parts.headers).map(str::to_owned)))
+    }
+}
+
 /// Validate incoming correlation identifiers.
 /// Must be non-empty, bounded to 128 ASCII bytes, and contain only safe,
 /// visible header characters (alphanumeric, -, _, ., :, +).
@@ -523,6 +565,29 @@ mod tests {
         assert!(!is_valid_correlation_id("id with spaces"));
         assert!(!is_valid_correlation_id("id\nwith\nnewlines"));
         assert!(!is_valid_correlation_id("id\r\nCRLF"));
+    }
+
+    #[test]
+    fn traceparent_accepts_only_one_valid_version_zero_header() {
+        const VALID: &str = "00-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01";
+        let mut headers = HeaderMap::new();
+        assert_eq!(extract_traceparent(&headers), None);
+        headers.insert("traceparent", VALID.parse().unwrap());
+        assert_eq!(extract_traceparent(&headers), Some(VALID));
+        headers.append("traceparent", VALID.parse().unwrap());
+        assert_eq!(extract_traceparent(&headers), None);
+
+        for invalid in [
+            "00-00000000000000000000000000000000-0020000000000001-01",
+            "00-463ac35c9f6413ad48485a3953bb6124-0000000000000000-01",
+            "00-463ac35c9f6413ad48485a3953bb612A-0020000000000001-01",
+            "ff-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01",
+            "00-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01-00",
+            "00-secret-value",
+        ] {
+            headers.insert("traceparent", invalid.parse().unwrap());
+            assert_eq!(extract_traceparent(&headers), None);
+        }
     }
 
     #[test]

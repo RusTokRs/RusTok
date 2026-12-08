@@ -9,8 +9,8 @@ use crate::{
     AdminProductList, StorefrontCatalogFacet, StorefrontProductList, StorefrontProductListQueryExt,
 };
 use rustok_product_ports::{
-    MAX_PUBLISHED_PRODUCTS_PER_PAGE, StorefrontProductCardDetails,
-    StorefrontProductCardDetailsRequest, StorefrontProductListQuery,
+    LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION, MAX_PUBLISHED_PRODUCTS_PER_PAGE,
+    StorefrontProductCardDetails, StorefrontProductCardDetailsRequest, StorefrontProductListQuery,
 };
 
 use super::diagnostics::{
@@ -31,7 +31,6 @@ const READ_PRODUCT_PROJECTION_OPERATION: &str = "read_product_projection";
 const READ_VARIANT_PRODUCT_PROJECTION_OPERATION: &str = "read_variant_product_projection";
 const READ_STOREFRONT_PRODUCT_PROJECTION_OPERATION: &str = "read_storefront_product_projection";
 const LIST_PUBLISHED_PRODUCTS_OPERATION: &str = "list_published_products";
-const LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION: &str = "list_filtered_published_products";
 const LOAD_STOREFRONT_CATALOG_FACETS_OPERATION: &str = "load_storefront_catalog_facets";
 const LOAD_ADMIN_CATALOG_FACETS_OPERATION: &str = "load_admin_catalog_facets";
 const LIST_LEGACY_STOREFRONT_PRODUCTS_OPERATION: &str = "list_legacy_storefront_products";
@@ -132,9 +131,20 @@ impl ProductCatalogReadPort for crate::CatalogService {
             request.public_channel_slug.as_deref(),
             request.query,
             request.brand_id,
+            Some(&context),
         )
         .await
-        .map_err(|error| product_error_to_port_error(&context, owner_operation, error))
+        .map_err(|error| match &error {
+            crate::error::CommerceError::Database(error)
+                if crate::services::catalog::helpers::is_catalog_read_sql_timeout(error) =>
+            {
+                PortError::timeout(
+                    "product.storefront_list_sql_deadline",
+                    "Product storefront list SQL deadline elapsed",
+                )
+            }
+            _ => product_error_to_port_error(&context, owner_operation, error),
+        })
     }
 
     async fn load_storefront_product_card_details(
@@ -185,20 +195,13 @@ impl ProductCatalogReadPort for crate::CatalogService {
         use crate::{
             error::CommerceError,
             services::catalog::helpers::{
-                begin_catalog_read_snapshot, configure_card_read_sql, is_card_read_sql_timeout,
+                begin_catalog_read_snapshot, catalog_sql_deadline, configure_catalog_read_sql,
+                is_catalog_read_sql_timeout,
             },
         };
-        use std::time::{Duration, Instant};
-
-        // Keep time to roll back before the budgeted caller drops its future.
-        let sql_deadline = context.deadline_ms.map(|budget_ms| {
-            let reserved_ms = (budget_ms / 4).clamp(1, 25);
-            let now = Instant::now();
-            now.checked_add(Duration::from_millis(budget_ms.saturating_sub(reserved_ms)))
-                .unwrap_or(now)
-        });
+        let sql_deadline = catalog_sql_deadline(std::time::Instant::now(), context.deadline_ms);
         let map_card_error = |error| match &error {
-            CommerceError::Database(error) if is_card_read_sql_timeout(error) => {
+            CommerceError::Database(error) if is_catalog_read_sql_timeout(error) => {
                 PortError::timeout(
                     "product.storefront_card_details_sql_deadline",
                     "Product card details SQL deadline elapsed",
@@ -212,7 +215,7 @@ impl ProductCatalogReadPort for crate::CatalogService {
             .map_err(|error| product_storage_error(&context, OPERATION, error))?;
         let result = async {
             let channel = Some(normalized_channel.as_str());
-            configure_card_read_sql(&tx, sql_deadline)
+            configure_catalog_read_sql(&tx, sql_deadline)
                 .await
                 .map_err(|error| map_card_error(error.into()))?;
             let scoped = self

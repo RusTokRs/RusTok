@@ -40,6 +40,7 @@ use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 const TEST_TENANT_SLUG: &str = "catalog-consumer";
+const PRODUCT_CATALOG_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";
 
 #[tokio::test]
 #[ignore = "requires the standalone Product and Taxonomy process fixture"]
@@ -62,7 +63,7 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
     }
     let app = tokio::time::timeout(
         Duration::from_secs(60),
-        compose_storefront(tenant_id, browser_probe.is_some()),
+        compose_storefront(tenant_id, cfg!(feature = "embed-storefront")),
     )
     .await
     .map_err(|_| std::io::Error::other("Timed out preparing the Commerce HTTP runtime"))??;
@@ -101,6 +102,14 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
     eprintln!("Commerce storefront GraphQL responded");
     let (rest_status, rest_body) = response_json(rest).await?;
     let (graphql_status, graphql_body) = response_json(graphql).await?;
+    let direct_result = verify_standalone_direct_catalog(
+        &client,
+        &endpoint,
+        tenant_id,
+        product_id,
+        taxonomy_available,
+    )
+    .await;
     let browser_result = if let Some(probe) = browser_probe {
         let mut child = tokio::process::Command::new(probe)
             .env("RUSTOK_STOREFRONT_PROBE_API", &endpoint)
@@ -165,7 +174,91 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
         );
         assert!(graphql_body["data"]["storefrontProducts"].is_null());
     }
+    direct_result?;
     println!("PRODUCT_REMOTE_STOREFRONT_HTTP_OK");
+    Ok(())
+}
+
+/// Exercise Query Graph Direct through the live standalone Product owner, not
+/// through the legacy list operations or the scripted binding in the other tests.
+async fn verify_standalone_direct_catalog(
+    client: &reqwest::Client,
+    endpoint: &str,
+    tenant_id: Uuid,
+    tagged_product_id: Uuid,
+    taxonomy_available: bool,
+) -> TestResult<()> {
+    for (search, expected_count) in [("Published", 2), ("no-fixture-match-451e", 0)] {
+        let graphql = client
+            .post(format!("{endpoint}/api/graphql"))
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .json(&json!({
+                "query": "query DirectCatalog($search: String!) { storefrontProductCatalog(locale: \"de\", filter: { page: 1, perPage: 12, search: $search }) { items { id title handle tags } total page perPage hasNext } }",
+                "variables": { "search": search },
+            }))
+            .send()
+            .await?;
+        let (graphql_status, graphql) = response_json(graphql).await?;
+        assert_eq!(graphql_status, StatusCode::OK, "{graphql}");
+        let native = if cfg!(feature = "embed-storefront") {
+            let response = client
+                .post(format!("{endpoint}{PRODUCT_CATALOG_NATIVE_PATH}"))
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("accept", "application/json")
+                .body(format!("locale=de&page=1&search={search}"))
+                .send()
+                .await?;
+            Some((response.status(), response.text().await?))
+        } else {
+            None
+        };
+
+        if expected_count != 0 && !taxonomy_available {
+            assert_eq!(
+                graphql["errors"][0]["extensions"]["code"], "PRODUCT_TEMPORARILY_UNAVAILABLE",
+                "{graphql}"
+            );
+            assert_eq!(graphql["errors"][0]["extensions"]["retryable"], true);
+            assert!(graphql["data"]["storefrontProductCatalog"].is_null());
+            if let Some((status, body)) = native {
+                assert!(status.is_server_error(), "{status}: {body}");
+            }
+            continue;
+        }
+
+        assert!(graphql.get("errors").is_none(), "{graphql}");
+        let page = &graphql["data"]["storefrontProductCatalog"];
+        assert_eq!(page["total"], expected_count);
+        assert_eq!(page["page"], 1);
+        assert_eq!(page["perPage"], 12);
+        assert_eq!(page["hasNext"], false);
+        let items = page["items"].as_array().expect("catalog items");
+        assert_eq!(items.len(), expected_count as usize);
+        if expected_count != 0 {
+            let tagged = items
+                .iter()
+                .find(|item| item["id"] == tagged_product_id.to_string())
+                .expect("tagged Product must be in the requested tenant and channel");
+            assert_eq!(tagged["title"], "Published fixture");
+            assert_eq!(tagged["tags"], json!(["Remote tag"]));
+        }
+
+        if let Some((status, body)) = native {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let native: Value = serde_json::from_str(&body)?;
+            for key in ["total", "page", "perPage", "hasNext"] {
+                assert_eq!(native[key], page[key], "{key}");
+            }
+            let native_items = native["items"].as_array().expect("native catalog items");
+            assert_eq!(native_items.len(), items.len());
+            for (native_item, graphql_item) in native_items.iter().zip(items) {
+                for key in ["id", "title", "handle", "tags"] {
+                    assert_eq!(native_item[key], graphql_item[key], "{key}");
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -318,16 +411,24 @@ mod query_graph_direct_http {
 
     use rustok_api::{PortContext, PortError};
     use rustok_product::{
-        FilteredPublishedProductsRequest, ProductCatalogReadPort, ProductCatalogReadRuntime,
-        ProductProjectionRequest, ProductStatus, PublishedProductsRequest, StorefrontProductList,
-        StorefrontProductListItem, VariantProductProjectionRequest, dto::ProductResponse,
+        FilteredPublishedProductsRequest, ProductCatalogReadPort, ProductCatalogReadProfile,
+        ProductCatalogReadRuntime, ProductProjectionRequest, ProductStatus,
+        PublishedProductsRequest, StorefrontProductList, StorefrontProductListItem,
+        VariantProductProjectionRequest, dto::ProductResponse,
     };
+    use rustok_product_ports::grpc::{
+        GrpcProductCatalogReadProvider, ProductCatalogGrpcOperation, ProductCatalogGrpcService,
+        TrustedProductCatalogAuthority,
+        proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
+    };
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::transport::{Endpoint, Server};
 
     use super::*;
 
-    const NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";
     const GRAPHQL_PATH: &str = "/api/graphql";
     const PRIVATE_OWNER_DETAIL: &str = "fixture-internal-product-endpoint";
+    const TRACE_PARENT: &str = "00-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01";
 
     struct CountingProductOwner {
         id: Uuid,
@@ -369,11 +470,23 @@ mod query_graph_direct_http {
                 .lock()
                 .expect("fixture calls")
                 .push((context, request.clone()));
-            if request.query.search.as_deref() == Some("offline") {
-                return Err(PortError::unavailable(
-                    "product.fixture_offline",
-                    PRIVATE_OWNER_DETAIL,
-                ));
+            match request.query.search.as_deref() {
+                Some("offline") => {
+                    return Err(PortError::unavailable(
+                        "product.fixture_offline",
+                        PRIVATE_OWNER_DETAIL,
+                    ));
+                }
+                Some("denied") => {
+                    return Err(PortError::forbidden(
+                        "product.fixture_denied",
+                        PRIVATE_OWNER_DETAIL,
+                    ));
+                }
+                // A late successful empty page still must not escape the two-second
+                // budget. Keep the fixture bounded even if cancellation is not delivered.
+                Some("timeout") => tokio::time::sleep(Duration::from_secs(3)).await,
+                _ => {}
             }
 
             let visible = request.query.search.as_deref() == Some("match");
@@ -410,17 +523,69 @@ mod query_graph_direct_http {
     async fn mounted_native_and_graphql_catalog_use_one_direct_product_read_per_request()
     -> TestResult<()> {
         let tenant_id = Uuid::new_v4();
-        let product = Arc::new(CountingProductOwner {
+        let product = product_owner_fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = Endpoint::from_shared(format!("http://{}", listener.local_addr()?))?
+            .connect_timeout(Duration::from_secs(2));
+        let authority = TrustedProductCatalogAuthority::new(
+            tenant_id.to_string(),
+            rustok_api::PortActor::service("mounted-catalog-fixture"),
+        )
+        .allow_operation(ProductCatalogGrpcOperation::ListFilteredPublishedProducts);
+        let service = ProductCatalogReadServiceServer::with_interceptor(
+            ProductCatalogGrpcService::new(product.clone()),
+            move |mut request: tonic::Request<()>| {
+                request.extensions_mut().insert(authority.clone());
+                Ok(request)
+            },
+        );
+        let (stop, shutdown) = tokio::sync::oneshot::channel();
+        let grpc = tokio::spawn(async move {
+            Server::builder()
+                .add_service(service)
+                .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                    drop(shutdown.await);
+                })
+                .await
+        });
+
+        let result = async {
+            let client = GrpcProductCatalogReadProvider::connect(endpoint).await?;
+            let runtime = ProductCatalogReadRuntime::external(Arc::new(client));
+            run_mounted_catalog_fixture(tenant_id, &product, runtime).await
+        }
+        .await;
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(5), grpc).await???;
+        result
+    }
+
+    #[tokio::test]
+    async fn mounted_native_and_graphql_catalog_use_the_embedded_direct_product_binding()
+    -> TestResult<()> {
+        let product = product_owner_fixture();
+        let runtime = ProductCatalogReadRuntime::new(
+            product.clone(),
+            ProductCatalogReadProfile::EmbeddedNative,
+        );
+        run_mounted_catalog_fixture(Uuid::new_v4(), &product, runtime).await
+    }
+
+    fn product_owner_fixture() -> Arc<CountingProductOwner> {
+        Arc::new(CountingProductOwner {
             id: Uuid::new_v4(),
             received: Mutex::new(Vec::new()),
-        });
+        })
+    }
+
+    async fn run_mounted_catalog_fixture(
+        tenant_id: Uuid,
+        product: &CountingProductOwner,
+        runtime: ProductCatalogReadRuntime,
+    ) -> TestResult<()> {
         let app = tokio::time::timeout(
             Duration::from_secs(60),
-            compose_storefront_with_product(
-                tenant_id,
-                true,
-                Some(ProductCatalogReadRuntime::external(product.clone())),
-            ),
+            compose_storefront_with_product(tenant_id, true, Some(runtime)),
         )
         .await??;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -440,7 +605,7 @@ mod query_graph_direct_http {
             .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()?;
-        let result = exercise(&client, &base, tenant_id, &product).await;
+        let result = exercise(&client, &base, tenant_id, product).await;
         drop(client);
         let _ = stop.send(());
         tokio::time::timeout(Duration::from_secs(5), server).await???;
@@ -453,10 +618,26 @@ mod query_graph_direct_http {
         tenant_id: Uuid,
         product: &CountingProductOwner,
     ) -> TestResult<()> {
-        for (case, search) in ["match", "empty", "offline"].into_iter().enumerate() {
+        for (case, (search, expected_error)) in [
+            ("match", None),
+            ("empty", None),
+            ("offline", Some("PRODUCT_TEMPORARILY_UNAVAILABLE")),
+            ("denied", Some("PRODUCT_ACCESS_DENIED")),
+            ("timeout", Some("PRODUCT_TEMPORARILY_UNAVAILABLE")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let traceparent = if search == "empty" {
+                "invalid"
+            } else {
+                TRACE_PARENT
+            };
+            let expected_traceparent = (search != "empty").then_some(TRACE_PARENT);
             let native = client
-                .post(format!("{base}{NATIVE_PATH}"))
+                .post(format!("{base}{PRODUCT_CATALOG_NATIVE_PATH}"))
                 .header("x-tenant-id", tenant_id.to_string())
+                .header("traceparent", traceparent)
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("accept", "application/json")
                 .body(format!("locale=de&page=2&search={search}"))
@@ -475,6 +656,7 @@ mod query_graph_direct_http {
 
             let graphql = client.post(format!("{base}{GRAPHQL_PATH}"))
                 .header("x-tenant-id", tenant_id.to_string())
+                .header("traceparent", traceparent)
                 .json(&json!({
                     "query": "query Catalog($search: String!) { storefrontProductCatalog(locale: \"de\", filter: { page: 2, perPage: 12, search: $search }) { items { id title tags } total page perPage hasNext } }",
                     "variables": { "search": search },
@@ -495,6 +677,7 @@ mod query_graph_direct_http {
                 for context in [native, graphql] {
                     assert_eq!(context.tenant_id, tenant_id.to_string());
                     assert_eq!(context.locale, "de");
+                    assert_eq!(context.traceparent.as_deref(), expected_traceparent);
                     assert!(!context.correlation_id.is_empty());
                     assert!(context.deadline_ms.is_some_and(|ms| ms > 0 && ms <= 2_000));
                 }
@@ -508,7 +691,7 @@ mod query_graph_direct_http {
             }
 
             assert_eq!(graphql_status, StatusCode::OK, "{graphql_body}");
-            if search == "offline" {
+            if let Some(expected_error) = expected_error {
                 assert!(
                     native_status.is_server_error(),
                     "{native_status}: {native_body}"
@@ -516,7 +699,7 @@ mod query_graph_direct_http {
                 assert!(!native_body.contains(PRIVATE_OWNER_DETAIL), "{native_body}");
                 assert_eq!(
                     graphql_body["errors"][0]["extensions"]["code"],
-                    "PRODUCT_TEMPORARILY_UNAVAILABLE"
+                    expected_error
                 );
                 assert!(
                     !graphql_body.to_string().contains(PRIVATE_OWNER_DETAIL),

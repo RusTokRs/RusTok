@@ -222,29 +222,6 @@ fn trace_safe_request_id(value: Option<&HeaderValue>) -> &str {
     }
 }
 
-/// W3C trace-context version 00 has a fixed 55-byte ASCII grammar. Invalid,
-/// all-zero or future-version strings stay available to the downstream
-/// transport but are not reflected into diagnostic spans.
-fn trace_safe_traceparent(value: Option<&HeaderValue>) -> &str {
-    let Some(value) = value else {
-        return "-";
-    };
-    let bytes = value.as_bytes();
-    if bytes.len() != 55
-        || &bytes[0..3] != b"00-"
-        || bytes[35] != b'-'
-        || bytes[52] != b'-'
-        || !bytes[3..35].iter().all(|byte| byte.is_ascii_hexdigit())
-        || !bytes[36..52].iter().all(|byte| byte.is_ascii_hexdigit())
-        || !bytes[53..55].iter().all(|byte| byte.is_ascii_hexdigit())
-        || bytes[3..35].iter().all(|byte| *byte == b'0')
-        || bytes[36..52].iter().all(|byte| *byte == b'0')
-    {
-        return "-";
-    }
-    value.to_str().unwrap_or("-")
-}
-
 /// Custom [`MakeSpan`] that attaches validated, bounded tracing identifiers
 /// to the root HTTP span. Untrusted custom header content never becomes a
 /// log field, but routing and response-header propagation are unchanged.
@@ -255,7 +232,7 @@ impl<B> MakeSpan<B> for RusTokMakeSpan {
     fn make_span(&mut self, request: &axum::http::Request<B>) -> tracing::Span {
         let request_id = trace_safe_request_id(request.headers().get("x-request-id"));
         let correlation_id = trace_safe_request_id(request.headers().get("x-correlation-id"));
-        let traceparent = trace_safe_traceparent(request.headers().get("traceparent"));
+        let traceparent = rustok_api::extract_traceparent(request.headers()).unwrap_or("-");
         tracing::info_span!(
             "http_request",
             method = trace_method_family(request.method()),
@@ -1249,23 +1226,6 @@ mod tests {
             );
         }
         assert_eq!(trace_safe_request_id(None), "-");
-
-        let valid_parent =
-            HeaderValue::from_static("00-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01");
-        assert_eq!(
-            trace_safe_traceparent(Some(&valid_parent)),
-            valid_parent.to_str().unwrap()
-        );
-        for invalid in [
-            "00-00000000000000000000000000000000-0020000000000001-01",
-            "00-463ac35c9f6413ad48485a3953bb6124-0000000000000000-01",
-            "ff-463ac35c9f6413ad48485a3953bb6124-0020000000000001-01",
-            "00-secret-value",
-        ] {
-            let header = HeaderValue::from_str(invalid).unwrap();
-            assert_eq!(trace_safe_traceparent(Some(&header)), "-");
-        }
-        assert_eq!(trace_safe_traceparent(None), "-");
 
         assert_eq!(trace_method_family(&Method::GET), "GET");
         assert_eq!(

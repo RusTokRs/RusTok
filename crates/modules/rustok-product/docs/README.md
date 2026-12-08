@@ -13,7 +13,13 @@
 ## Scope
 
 - `rustok-product` owns module-owned admin/storefront UI packages, native `#[server]` internal paths and product-owned GraphQL contract types; the umbrella `rustok-commerce` remains the ecommerce composition layer, but does not mask the product owner boundary.
-- The storefront read-side for published catalog now lives in `rustok-product/storefront` and uses host-neutral native Leptos server functions over `CatalogService` with `HostRuntimeContext` DB/event-bus handles, keeping the GraphQL storefront contract as a fallback.
+- The filtered Storefront catalog list uses a single host-selected Product read
+  port through Query Graph Direct. Leptos and Commerce GraphQL use that same
+  binding rather than reconstructing an embedded owner on failure. In Product,
+  the typed list port applies the remaining request deadline to transaction-local
+  PostgreSQL statement timeouts; a cancelled read returns a retryable timeout instead
+  of a partial page. Tag names are resolved after commit with the remaining budget.
+  See [the M7 verification boundary](../../rustok-index/docs/m7-product-storefront-parity-gate.md#product-owner-sql-cancellation).
 - Storefront catalog filters, sorting, and pagination are carried together in
   `StorefrontProductListQuery`; transports construct this owner query instead
   of passing page controls as an independent positional service contract.

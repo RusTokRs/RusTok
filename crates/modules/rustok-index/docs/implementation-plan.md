@@ -362,19 +362,21 @@ needed for Direct.
    page and other shapes direct until each passes. Document supported fields,
    visibility, response completeness, freshness and latency limits per deployment.
    Preserve owner-valid requests, including channel-less reads and offsets above 10,000.
-2. [ ] **Separate logical validation from storage.** Trace [query types](../src/domain/query.rs),
-   schema validation, planning, admissions, reference evaluation and both cursor codecs.
-   Reuse typed fields, link paths and budgets. Keep physical aliases, SQL bindings,
-   replay and persisted readiness local to strategies that need them. Derive capability
-   descriptors from selected owner contracts. Test a direct-only binding with zero
-   materialized sources, duplicate registration, missing targets and ambiguous paths.
+2. [x] **Separate logical validation from storage for the Direct slice.**
+   Trace [query types](../src/domain/query.rs), schema validation, planning,
+   admissions, reference evaluation and both cursor codecs. Reuse typed fields,
+   link paths and budgets. Keep physical aliases, SQL bindings, replay and persisted
+   readiness local to strategies that need them. The selected typed Product port
+   describes the only Direct capability. Additional strategy descriptors belong
+   to step 3. Tests cover a Direct binding with zero materialized sources, duplicate
+   registration, missing targets and distinct or ambiguous named paths.
 3. [ ] **Qualify a second plan only if justified.** The Direct-only plan
    has no materialized execution edge. If a materialized candidate is proposed, validate trusted scope,
    then eliminate unsupported plans before comparing cost. Unit-test the decision table
    below. Preserve the original Product port outside the routed operation so shadow,
    replay and rollback cannot call the router recursively. Adapt the existing
    `IndexQueryPort` for materialized execution. Keep existing query callers working.
-4. [ ] **Verify the bound callers.** Distribution passes the typed owner request
+4. [x] **Verify the bound callers.** Distribution passes the typed owner request
    and response through Direct. The server publishes one binding for both callers.
    Compose through host runtime extensions. Check both [native lookup](../../rustok-product/storefront/src/transport/native_server_adapter.rs)
    and [GraphQL lookup](../../rustok-commerce/src/graphql_runtime.rs), including paths
@@ -383,15 +385,87 @@ needed for Direct.
    provider error must not construct an embedded provider. Preserve remaining
    deadlines and trace scope.
    Verify embedded and gRPC requests through their normal entry points.
-5. [ ] **Qualify one shape without dual serving.** Use the retained
+5. [x] **Qualify one Direct shape on the selected isolated profile without dual serving.** Use the retained
    [parity and lifecycle fixtures](m7-product-storefront-parity-gate.md) on an isolated
    stand; keep the comparison budget separate and concurrent source changes distinct
    from mismatches. A Direct binding must work with zero materialized sources and
    make exactly one Product list call on success, empty result, denial, timeout and
    unavailable-owner failure. Assert zero Index reads in those cases. Verify both
-   mounted callers and a selected remote owner before deployment. Do not register
-   a second mounted read path, including a live shadow flag. An admitted non-Direct plan would
-   replace Direct for its scope and must not fall back after an execution error.
+   mounted callers and a selected remote owner before deployment. Run the
+   [repeatable PostgreSQL reference workflow](m7-product-storefront-parity-gate.md#repeatable-ci-reference-profile)
+   to collect the mounted and separate-owner packets from one candidate revision.
+   The [selected isolated profile passed](m7-product-storefront-parity-gate.md#selected-direct-profile--isolated-run-passed).
+   It does not replace release validation and authorization. Do not register a
+   second mounted read path, including a live shadow flag. An admitted non-Direct
+   plan would replace Direct for its scope and must not fall back after an execution error.
+
+#### M7 Direct hardening
+
+- Ordinary validation, aggregate ordering and field metadata in the Index planner
+  resolve the same explicitly named logical path against the schema registry.
+  Two differently named links can reach the same schema with different join keys and
+  cardinalities: planning keeps the paths and aliases distinct and still rejects
+  scalar ordering through a many-valued path. It does not infer a link from the target
+  schema alone. SQL aliases, plan fingerprints and both cursor formats are unchanged.
+  Registry regressions cover duplicate batch registrations and dangling link targets
+  without partial registration. After the planner change, 347 Index library
+  cases and all 11 ignored PostgreSQL/reference cases passed, the latter
+  serially on disposable PostgreSQL 16.16 (`C.UTF-8`).
+- The [reference evaluator](../src/application/reference.rs) and both cursor
+  codecs ([ordinary](../src/application/cursor.rs), [localized](../src/application/localized_cursor.rs))
+  validate logical query semantics. Alias assignment and bind construction are part
+  of Index physical planning. SQL entity admission and persisted schema readiness
+  are enforced by the [PostgreSQL port](../src/infrastructure/postgres/query_port.rs);
+  replay remains a separate materialization concern. Direct takes its capability
+  from Product's selected typed read port, not from an Index schema or readiness row.
+- Distribution uses Product's published operation name and calls the selected typed
+  owner without a materialized registry. The Direct plan rejects results at or after
+  its absolute deadline, even when the owner and timer are ready in the same poll.
+  Commerce GraphQL spends one two-second budget on module/channel admission and owner
+  execution and forwards only the remaining budget. The native path retains its own
+  existing absolute request deadline. Both HTTP transports use the shared
+  version-00 traceparent validator and propagate at most one valid parent to
+  the selected Product binding. Malformed or repeated headers are ignored,
+  not used for authority. The mounted regression covers accepted and rejected
+  headers on both transports.
+- The Direct adapter tests check nonempty and empty payloads, scope and trace context,
+  one call on owner denial, timeout and unavailability, and loopback gRPC provider
+  selection. The category-subtree PostgreSQL fixture compares the complete Direct
+  response with Product's typed owner result and verifies facets separately. The
+  mounted native and GraphQL fixture covers the embedded Product binding and an
+  actual loopback gRPC Product provider. It includes denial and timeout as
+  distinct owner outcomes, each with a one-call assertion. None of these source
+  changes admits a materialized category route or establishes browser/deployment parity.
+- Verified on base `3f528b3409cc`: `cargo test --locked -p rustok-index --lib`
+  (346 passed, 11 ignored), the Index aggregate query contract and both storefront
+  source guards, and the architecture dependency guard. Both focused Direct adapter
+  cases passed, including the loopback gRPC round trip. On disposable PostgreSQL
+  16.16, eight Storefront PostgreSQL cases passed (one latency test ignored),
+  including category reparenting, full Direct payload parity and facet snapshots.
+  The Commerce GraphQL failure-contract suite passed all ten tests, including
+  validated trace forwarding, deadline exhaustion and absence of a local fallback.
+  All 17 `rustok-api` request-context cases passed with trace propagation.
+  Both mounted HTTP regressions passed with the embedded Product binding and
+  the loopback gRPC Product provider. Each transport preserved the same typed
+  owner request, scope, trace and remaining deadline, with exactly one Product
+  call per result or error case. This was an isolated server fixture, not a
+  browser run or a deployment admission.
+- The standalone-owner fixture passed on disposable PostgreSQL 16.16 with
+  Product and Taxonomy in separate processes and Commerce/Leptos on loopback.
+  The native and GraphQL Direct lists agreed on the filtered page, including its
+  total, Product identity and localized tags. Both returned an empty page for
+  unmatched search even with Taxonomy stopped, and neither served a partial
+  tagged page during that outage. The subsequent local Chromium run against the
+  same separate-process fixture passed on both Leptos and Next: each rendered
+  the matching Product and its link, accepted a search submitted in the UI and
+  displayed the no-results state. This covers the catalog list, not Product
+  detail or the target deployment.
+- [Product owner SQL cancellation](m7-product-storefront-parity-gate.md#product-owner-sql-cancellation)
+  is enforced by transaction-local PostgreSQL timeouts, not by dropping the
+  Direct future alone. Both embedded and standalone gRPC Product returned a
+  typed timeout on a real blocked count on disposable PostgreSQL 16.16.
+  The SQL wait ended before lock release and both providers recovered afterward.
+  This does not qualify the target deployment or change traffic routing.
 
 | Condition | Expected decision |
 | --- | --- |
@@ -669,6 +743,12 @@ relations.
       default-off owner-authoritative Social Graph privacy parity shadow.
 - [ ] Execute PostgreSQL/reference-engine equivalence capture and admit retained live evidence.
 
+The 2026-12-08 local run passed all 11 PostgreSQL/reference fixture and hardening
+tests on disposable PostgreSQL 17.12 and on PostgreSQL 16.16 with one test thread.
+The parallel PostgreSQL 16 suite had two transient relation-OID errors during schema
+setup; the canonical capture uses one test thread. These local runs did not produce
+the clean-commit capture or owner admission receipt required by this gate.
+
 The first M4 slice is database independent. `SchemaRegistry::plan_query` validates
 before planning, assigns stable `t0`, `t1`, ... aliases from sorted explicit link
 prefixes, and captures every referenced field with type, cardinality, nullability,
@@ -827,9 +907,10 @@ Use the [first parity regression](#preparation-under-the-current-decision) and
 - [ ] Add durable Product/ProductVariant-to-SalesChannel relations with owner revision semantics.
 - [ ] Support tenant, locale, status, projection, link filters, sorting, and cursor
       pagination across the complete Product/Variant/Channel slice.
-- [ ] Qualify the single Direct Query Graph binding for deployment. The native and
-      GraphQL storefront list now use it in source. Do not separately move Storefront
-      to materialized Index.
+- [x] Qualify the single Direct Query Graph binding on a disposable instance of
+      the selected PostgreSQL 16 / C.UTF-8 / standalone gRPC profile. The [bounded
+      Direct run](m7-product-storefront-parity-gate.md#selected-direct-profile--isolated-run-passed)
+      does not admit materialized serving or authorize a production rollout.
 - [ ] Prove no source-module filtering fan-out.
 
 The current [Product schema promotion](m7-product-current-schema-promotion.md) uses

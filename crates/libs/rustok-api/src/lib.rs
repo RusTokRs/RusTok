@@ -146,8 +146,8 @@ pub use ports::{
 };
 #[cfg(feature = "server")]
 pub use request::{
-    RequestContext, ResolvedRequestLocale, extract_correlation_id, is_valid_correlation_id,
-    resolve_request_locale,
+    RequestContext, RequestTraceParent, ResolvedRequestLocale, extract_correlation_id,
+    extract_traceparent, is_valid_correlation_id, resolve_request_locale,
 };
 pub use richtext::{
     RichTextDocument, RichTextMark, RichTextNode, RichTextProfileId, RichTextProfileIdError,

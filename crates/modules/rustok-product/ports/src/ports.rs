@@ -17,6 +17,9 @@ use crate::types::{
     StorefrontVariantProductProjectionRequest, VariantProductProjectionRequest,
 };
 
+/// Stable operation name for the typed filtered storefront list and its adapters.
+pub const LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION: &str = "list_filtered_published_products";
+
 /// Transport-neutral owner boundary for product catalog read projections.
 #[async_trait]
 pub trait ProductCatalogReadPort: Send + Sync {

@@ -737,6 +737,20 @@ async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResul
             assert_eq!(facet.values[0].value, "true");
             assert_eq!(facet.values[0].count, facet.total_products);
         }
+        // Compare Direct with the complete typed owner response, not only the
+        // subset that the materialized comparison is able to reconstruct.
+        let owner_context = port_context();
+        let owner_input = rustok_product::FilteredPublishedProductsRequest {
+            brand_id: None,
+            locale: Some(owner_context.locale.clone()),
+            fallback_locale: Some("en".to_owned()),
+            public_channel_slug: owner_context.channel.clone(),
+            query: query.clone(),
+        };
+        let owner_page = owner
+            .read_port()
+            .list_filtered_published_products(owner_context, owner_input)
+            .await?;
         let execution = executor
             .execute(
                 port_context(),
@@ -756,6 +770,10 @@ async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResul
             expected,
         );
         assert_eq!(execution.authoritative.total, expected.len() as u64);
+        assert_eq!(
+            serde_json::to_value(&execution.authoritative)?,
+            serde_json::to_value(&owner_page)?,
+        );
         assert!(
             execution
                 .comparison

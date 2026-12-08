@@ -102,10 +102,10 @@ pub enum QueryValidationError {
     EmptyInFilter,
 }
 
-struct ResolvedField<'a> {
-    schema: &'a SchemaRef,
-    field: &'a IndexField,
-    traverses_many: bool,
+pub(super) struct ResolvedField<'a> {
+    pub(super) schema: &'a SchemaRef,
+    pub(super) field: &'a IndexField,
+    pub(super) traverses_many: bool,
 }
 
 impl SchemaRegistry {
@@ -415,7 +415,8 @@ impl SchemaRegistry {
         Ok(resolved)
     }
 
-    fn resolve_field<'a>(
+    /// Resolve an explicitly named logical path without storage aliases or bindings.
+    pub(super) fn resolve_field<'a>(
         &'a self,
         root: &SchemaRef,
         path: &FieldPath,

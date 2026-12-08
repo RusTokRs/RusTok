@@ -1,9 +1,6 @@
 use thiserror::Error;
 
-use crate::domain::{
-    FieldCardinality, FieldName, FieldPath, IndexQuery, IndexValueType, LinkCardinality,
-    Pagination, SchemaRef,
-};
+use crate::domain::{FieldCardinality, FieldPath, IndexQuery, IndexValueType, Pagination};
 
 use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
 
@@ -58,21 +55,28 @@ impl SchemaRegistry {
             .iter()
             .filter(|order| order.direction.aggregate().is_some())
         {
-            let resolved = resolve_order_field(self, &query.schema, &order.field)?;
+            let resolved = self
+                .resolve_field(&query.schema, &order.field)
+                .map_err(|error| match error {
+                    QueryValidationError::Registry(error) => {
+                        AggregateOrderValidationError::Registry(error)
+                    }
+                    error => AggregateOrderValidationError::Query(error),
+                })?;
             if !resolved.traverses_many {
                 return Err(AggregateOrderValidationError::AggregateRequiresManyLink(
                     order.field.clone(),
                 ));
             }
-            if !resolved.sortable {
+            if !resolved.field.sortable {
                 return Err(QueryValidationError::FieldNotSortable {
-                    schema: resolved.schema,
-                    field: resolved.field,
+                    schema: resolved.schema.clone(),
+                    field: resolved.field.name.clone(),
                 }
                 .into());
             }
-            if resolved.cardinality != FieldCardinality::One
-                || !is_aggregate_ordered_type(resolved.value_type)
+            if resolved.field.cardinality != FieldCardinality::One
+                || !is_aggregate_ordered_type(resolved.field.value_type)
             {
                 return Err(
                     AggregateOrderValidationError::AggregateRequiresOrderedScalar(
@@ -84,61 +88,6 @@ impl SchemaRegistry {
 
         Ok(())
     }
-}
-
-struct ResolvedOrderField {
-    schema: SchemaRef,
-    field: FieldName,
-    cardinality: FieldCardinality,
-    value_type: IndexValueType,
-    sortable: bool,
-    traverses_many: bool,
-}
-
-fn resolve_order_field(
-    registry: &SchemaRegistry,
-    root: &SchemaRef,
-    path: &FieldPath,
-) -> Result<ResolvedOrderField, AggregateOrderValidationError> {
-    let mut registered = registry
-        .get(root)
-        .ok_or_else(|| SchemaRegistryError::SchemaNotFound(root.clone()))?;
-    let mut traverses_many = false;
-
-    for link_name in path.links() {
-        let link = registered
-            .schema
-            .links
-            .iter()
-            .find(|link| link.name == *link_name)
-            .ok_or_else(|| QueryValidationError::UnknownLink {
-                schema: registered.schema.reference.clone(),
-                link: link_name.clone(),
-            })?;
-        traverses_many |= link.cardinality == LinkCardinality::Many;
-        registered = registry
-            .get(&link.target_schema)
-            .ok_or_else(|| SchemaRegistryError::SchemaNotFound(link.target_schema.clone()))?;
-    }
-
-    let field = registered
-        .schema
-        .fields
-        .iter()
-        .find(|field| field.name == *path.field())
-        .ok_or_else(|| QueryValidationError::UnknownField {
-            schema: registered.schema.reference.clone(),
-            field: path.field().clone(),
-        })?;
-
-    Ok(ResolvedOrderField {
-        schema: registered.schema.reference.clone(),
-        field: field.name.clone(),
-        cardinality: field.cardinality,
-        value_type: field.value_type,
-        sortable: field.sortable,
-        traverses_many,
-    })
 }
 
 fn is_aggregate_ordered_type(value_type: IndexValueType) -> bool {
@@ -157,8 +106,9 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        EntityName, FieldName, IndexField, IndexLink, IndexQueryScope, IndexSchema, LinkName,
-        LocaleKey, LocaleMode, ModuleName, OrderDirection, OrderExpr, Pagination, SchemaVersion,
+        EntityName, FieldName, IndexField, IndexLink, IndexQueryScope, IndexSchema,
+        LinkCardinality, LinkName, LocaleKey, LocaleMode, ModuleName, OrderDirection, OrderExpr,
+        SchemaRef, SchemaVersion,
     };
 
     fn reference(entity: &str) -> SchemaRef {
@@ -262,6 +212,36 @@ mod tests {
                 QueryValidationError::AmbiguousManyLinkSort(_)
             ))
         ));
+    }
+
+    #[test]
+    fn aggregate_order_requires_an_explicit_registered_path() {
+        let registry = registry(IndexValueType::Integer, true);
+        let mut query = query(OrderDirection::MinAsc, true);
+        let wrong_link = LinkName::new("other_children").unwrap();
+        query.order_by[0].field =
+            FieldPath::linked([wrong_link.clone()], FieldName::new("score").unwrap());
+        assert_eq!(
+            registry.validate_query_with_aggregate_ordering(&query),
+            Err(AggregateOrderValidationError::Query(
+                QueryValidationError::UnknownLink {
+                    schema: query.schema.clone(),
+                    link: wrong_link,
+                }
+            ))
+        );
+        let wrong_field = FieldName::new("other_score").unwrap();
+        query.order_by[0].field =
+            FieldPath::linked([LinkName::new("children").unwrap()], wrong_field.clone());
+        assert_eq!(
+            registry.validate_query_with_aggregate_ordering(&query),
+            Err(AggregateOrderValidationError::Query(
+                QueryValidationError::UnknownField {
+                    schema: reference("child"),
+                    field: wrong_field,
+                }
+            ))
+        );
     }
 
     #[test]

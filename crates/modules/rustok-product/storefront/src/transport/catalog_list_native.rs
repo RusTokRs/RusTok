@@ -114,14 +114,20 @@ async fn storefront_catalog_list_native(
             .shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()
             .ok_or_else(rustok_product::ProductStorefrontCatalogListRuntime::missing_binding)
             .map_err(native_server_adapter::map_product_port_error)?;
+        let traceparent = leptos_axum::extract::<rustok_api::RequestTraceParent>()
+            .await
+            .ok()
+            .and_then(rustok_api::RequestTraceParent::into_inner);
+        let mut context = native_server_adapter::product_read_context(
+            &scope,
+            requested_locale.clone(),
+            public_channel_slug.clone(),
+        );
+        context.traceparent = traceparent;
         let products = native_server_adapter::product_read_call(
             &scope,
             list_runtime.list_filtered_published_products(
-                native_server_adapter::product_read_context(
-                    &scope,
-                    requested_locale.clone(),
-                    public_channel_slug.clone(),
-                ),
+                context,
                 rustok_product::FilteredPublishedProductsRequest {
                     brand_id: None,
                     locale: Some(requested_locale),

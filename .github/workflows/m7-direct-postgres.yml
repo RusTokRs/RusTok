@@ -1,0 +1,83 @@
+name: M7 Direct PostgreSQL evidence
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+
+jobs:
+  reference-profile:
+    name: Direct catalog with standalone Product and Taxonomy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16-bookworm@sha256:05bb94c3949035f4da16815d91b389443f3dbc5db95d65e2cb9b1abbf8565974
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Free space for the linked host test
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+
+      - name: Record reference profile and source
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/m7-direct"
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$GITHUB_SHA"
+          profile="$(psql "$RUSTOK_MIGRATION_SMOKE_ADMIN_URL" -XAt -v ON_ERROR_STOP=1 -c "
+            SELECT current_setting('server_version_num'), pg_encoding_to_char(encoding),
+                   datlocprovider, datcollate, datctype
+              FROM pg_database WHERE datname = current_database();")"
+          IFS='|' read -r version encoding provider collate ctype <<< "$profile"
+          test "$(( version / 10000 ))" = 16
+          test "$encoding/$provider/$collate/$ctype" = "UTF8/c/C.UTF-8/C.UTF-8"
+          {
+            echo "sha=$actual"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            rustc --version --verbose
+            psql "$RUSTOK_MIGRATION_SMOKE_ADMIN_URL" -X -v ON_ERROR_STOP=1 -c "
+              SELECT current_setting('server_version') AS server_version,
+                     pg_encoding_to_char(encoding) AS encoding,
+                     datlocprovider, datcollate, datctype
+                FROM pg_database WHERE datname = current_database();"
+          } | tee "$RUNNER_TEMP/m7-direct/profile.txt"
+
+      - name: Run mounted parity, one-root and SQL cancellation checks
+        run: bash scripts/ci/run-m7-direct-postgres.sh "$RUNNER_TEMP/m7-direct"
+
+      - name: Upload reference profile evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m7-direct-postgres-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/m7-direct
+          if-no-files-found: warn

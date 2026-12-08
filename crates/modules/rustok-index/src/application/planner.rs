@@ -216,40 +216,31 @@ impl SchemaRegistry {
             .collect::<BTreeSet<_>>();
         let mut referenced_fields = BTreeMap::new();
         for path in referenced_paths {
-            let link_path = path.links().to_vec();
-            let schema = schemas
-                .get(&link_path)
-                .cloned()
-                .ok_or_else(|| QueryPlanError::ValidatedAliasMissing(path.clone()))?;
-            let registered = self
-                .get(&schema)
-                .ok_or_else(|| SchemaRegistryError::SchemaNotFound(schema.clone()))?;
-            let field = registered
-                .schema
-                .fields
-                .iter()
-                .find(|field| field.name == *path.field())
-                .ok_or_else(|| QueryPlanError::ValidatedFieldMissing {
-                    schema: schema.clone(),
-                    field: path.field().clone(),
+            let link_path = path.links();
+            // Field type and cardinality come from the same logical lookup as
+            // validation. Only the relation alias belongs to plan construction.
+            let resolved = self
+                .resolve_field(&query.schema, &path)
+                .map_err(|error| match error {
+                    QueryValidationError::Registry(error) => QueryPlanError::Registry(error),
+                    QueryValidationError::UnknownField { schema, field } => {
+                        QueryPlanError::ValidatedFieldMissing { schema, field }
+                    }
+                    error => QueryPlanError::Validation(error),
                 })?;
             let relation_alias = aliases
-                .get(&link_path)
+                .get(link_path)
                 .cloned()
-                .ok_or_else(|| QueryPlanError::ValidatedAliasMissing(path.clone()))?;
-            let traverses_many = many_paths
-                .get(&link_path)
-                .copied()
                 .ok_or_else(|| QueryPlanError::ValidatedAliasMissing(path.clone()))?;
             referenced_fields.insert(
                 path.clone(),
                 PlannedField {
                     path,
                     relation_alias,
-                    value_type: field.value_type,
-                    cardinality: field.cardinality,
-                    nullable: field.nullable,
-                    traverses_many,
+                    value_type: resolved.field.value_type,
+                    cardinality: resolved.field.cardinality,
+                    nullable: resolved.field.nullable,
+                    traverses_many: resolved.traverses_many,
                 },
             );
         }

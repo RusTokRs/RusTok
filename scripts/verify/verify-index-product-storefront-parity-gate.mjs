@@ -24,6 +24,8 @@ const nativePath = 'crates/modules/rustok-product/storefront/src/transport/catal
 const graphqlPath = 'crates/modules/rustok-commerce/src/graphql/product_catalog.rs';
 const native = requireMarkers(nativePath, [
   '.shared_get::<rustok_product::ProductStorefrontCatalogListRuntime>()',
+  'leptos_axum::extract::<rustok_api::RequestTraceParent>()',
+  'context.traceparent = traceparent;',
 ]);
 const graphql = requireMarkers(graphqlPath, [
   'CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime',
@@ -33,6 +35,9 @@ const graphqlListStart = graphql.indexOf('async fn storefront_product_catalog(')
 const graphqlListEnd = graphql.indexOf('async fn storefront_product_catalog_facets(', graphqlListStart);
 if (graphqlListStart < 0 || graphqlListEnd <= graphqlListStart) {
   fail(`${graphqlPath} must expose a distinct storefront catalog resolver`);
+}
+if (!graphql.slice(graphqlListStart, graphqlListEnd).includes('.and_then(rustok_api::extract_traceparent)')) {
+  fail(`${graphqlPath} must forward only the validated traceparent for the bound list`);
 }
 for (const [relative, source] of [
   [nativePath, native],
@@ -64,7 +69,7 @@ for (const [relative, source] of [
 const directPath = 'crates/modules/rustok-distribution/src/product_index/storefront_query_graph_direct.rs';
 const direct = requireMarkers(directPath, [
   'owner: selected.read_port()',
-  'DirectQueryPlan::within(OPERATION, budget)',
+  'DirectQueryPlan::within(LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION, budget)',
   '.list_filtered_published_products(context, request)',
 ]);
 const directImpl = direct.split('#[cfg(test)]')[0];
@@ -76,6 +81,22 @@ requireMarkers('apps/server/src/services/commerce_provider_runtime.rs', [
   'compose_product_storefront_catalog_list(',
   'server.shared_insert(list.clone());',
   'host.with_shared_value(runtime).with_shared_value(list)',
+]);
+
+// The separate-process evidence must exercise the mounted Direct endpoints,
+// not only the legacy compatibility readers over the same Product port.
+requireMarkers('apps/server/tests/product_remote_storefront_http.rs', [
+  'let direct_result = verify_standalone_direct_catalog(',
+  'query DirectCatalog($search: String!) { storefrontProductCatalog(',
+  'const PRODUCT_CATALOG_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";',
+  'direct_result?;',
+]);
+
+requireMarkers('crates/modules/rustok-product/tests/flex_schema_projection.rs', [
+  'verify_storefront_list_sql_cancels_under_lock(db, embedded, context.clone())',
+  'verify_storefront_list_sql_cancels_under_lock(db, &remote, context.clone())',
+  'product.storefront_list_sql_deadline',
+  'PRODUCT_STOREFRONT_LIST_SQL_CANCELLATION_OK',
 ]);
 
 const distributionModulesPath = 'crates/modules/rustok-distribution/src/product_index/mod.rs';
