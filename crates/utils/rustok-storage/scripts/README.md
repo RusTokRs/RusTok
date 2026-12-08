@@ -104,3 +104,8 @@ Offline regression source: `python3 -m unittest discover -s . -p 'test_aws_s3_ca
 from this directory. Live AWS verification needs a dedicated non-production
 bucket, independent principal/credential matrix and deployment approval.
 Regression sources authored; no tests or provider commands were executed.
+
+
+### Owner-side offline AWS STS issuance
+
+The module owner implements a separate [AWS STS adapter](../../../modules/rustok-modules/src/storage_cutover/aws_sts.rs) through the durable credential broker. This script remains a bucket-policy operator tool, not an issuer. RoleId and trust observations from plan v2 must be independently reviewed for the exact generation target; the adapter accepts a canonical request digest and explicit temporary issuer session. It does not authenticate manifest membership or close other role-assumption paths. No serving composition is wired.

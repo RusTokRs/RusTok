@@ -1954,9 +1954,10 @@ backend preflight.
   retirement records. Migration 000302 adds one-shot generation issuance
   reservations and independent no-live-credential settlement evidence.
   Migration 000303 adds the owner maintenance broker port, committed one-shot
-  dispatch and retirement-fenced response admission. No concrete provider
-  adapter or authenticated deployment composition is wired; actual provider
-  issuance and revocation enforcement remain open. The AWS tool does not certify target coverage or privileged
+  dispatch and retirement-fenced response admission. The concrete offline AWS
+  STS adapter binds issuer/target RoleId, exact request, session policy and
+  response; exclusive issuer enforcement, authenticated deployment and live
+  provider permission verification remain open. The AWS tool does not certify target coverage or privileged
   administrator/role isolation. Generation maintenance has separate
   legacy/staging and generation clients without fallback. Non-AWS providers
   and production integration remain open. The receipt is not a provider

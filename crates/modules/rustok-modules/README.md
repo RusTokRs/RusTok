@@ -279,7 +279,9 @@ digests and cannot change the active composition or an existing intake record.
   Migration 000302 adds one-shot generation credential reservations and
   independent no-live-credential settlement facts. Migration 000303 adds an
   owner-only one-shot provider dispatch/return journal and maintenance broker
-  port; no concrete provider or serving composition is wired.
+  port and a concrete offline AWS STS adapter with immutable RoleId/issuer
+  readback, scoped 900-second sessions and no retry. No serving composition
+  or provider-side exclusive issuer enforcement is wired.
   This is not a fleet census or external quiescence: old binaries with direct
   storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,

@@ -3,6 +3,8 @@
 mod principal_registry;
 mod credential_issuance;
 mod credential_broker;
+mod aws_sts;
+pub use aws_sts::{AwsStsGenerationPlan, AwsStsCli, AwsStsBootstrapCredentials, AwsStsGenerationCredential};
 pub use credential_broker::{StorageCredentialProvider, StorageCredentialProviderError,
     StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome};
 pub use credential_issuance::{StorageCredentialIssuance, StorageCredentialIssuanceReceipt,

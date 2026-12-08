@@ -4602,3 +4602,16 @@ require provider-side fencing even if the local response is discarded.
 Owner: [maintenance broker](../../crates/modules/rustok-modules/src/storage_cutover/credential_broker.rs),
 [migration 000303](../../crates/modules/rustok-modules/src/migrations/m20261208_000303_storage_credential_dispatch.rs).
 SQLite regression sources authored, unrun; concrete provider adapter pending.
+
+
+### P-STORAGE-STS-IMMUTABLE-SESSION — exact issuer and returned role identity
+
+Category: maintenance cutover. Dimensions: identity, external effects, authorization.
+The role ARN can be reused after deletion. Bind the immutable role ID and
+issuer ID, exact reviewed request and session policy; verify GetCallerIdentity,
+GetRole and the returned assumed-role ID/session ARN. Recheck role drift after
+the call, prohibit automatic retries and do not admit an unexpected or expired
+response. Treat failed readback as an unresolved issuance. Local readback does
+not enforce exclusive role assumption or prove effective permissions.
+Owner: [AWS STS adapter](../../crates/modules/rustok-modules/src/storage_cutover/aws_sts.rs).
+Offline regressions authored, unrun; no live AWS evidence.

@@ -507,6 +507,38 @@ executable with a supplied trusted adapter, but no AWS/OS provider
 adapter, authenticated maintenance composition, serving activation or
 FROZEN transition is wired. SQLite regression sources authored, unrun.
 
+The AWS-only offline broker adapter now implements a concrete STS
+AssumeRole path without adding SDK dependencies. It accepts a
+deployment-pinned CLI v2 executable and an explicit temporary bootstrap
+session of a distinct same-account issuer role. No ambient profiles,
+IMDS or credential_process fallback is used. It checks GetCallerIdentity
+against the reviewed issuer RoleId, reads the exact target RoleId and
+trust policy immediately before AssumeRole, checks the returned
+AssumedRoleId and session ARN against the issuance UUID, and rereads the
+role before admitting the response. A recreated role, drift, timeout
+or mismatched response remains an unresolved effect, not retry authority.
+The immutable AWS principal commitment is SHA-256 of compact JSON
+[`"rustok.storage.principal.aws-role.v1"`, `"aws"`, account, RoleId].
+The separate request commitment binds operation IDs, both identities,
+exact role ARN, reviewed trust digest, bucket, region, fixed generation
+prefix, 900-second lifetime and canonical session policy. The policy
+allows only GetObject/PutObject/DeleteObject on that prefix and explicitly
+denies other actions and those actions on other resources (AWS
+GetCallerIdentity is an exception to ordinary permission evaluation).
+The private adapter is reached through the owner broker; it makes a
+single AssumeRole call with AWS_MAX_ATTEMPTS=1, bounded output and
+redacted errors. No raw credentials are persisted or exposed in Debug.
+This intentionally does not implement listing, multipart-specific
+operations or automatic refresh. The trusted OS deployment must isolate
+the CLI installation, child environment and secret material. Binary hash
+readback is not an immutable executable handle.
+The request digest does not authenticate manifest membership or prove
+that role trust, bucket ownership, administration and effective
+permissions remain unchanged; a provider-side trust/enforcement
+boundary and independent verification are still mandatory. No IAM policy
+is changed, no storage client is activated, no FROZEN transition is
+introduced. Offline regression sources authored, not executed.
+
 The generation owner additionally exposes an explicit separated-client
 composition: legacy reads and staging use the first client, while
 generation publication, copy-target verification, reads and GC use the
