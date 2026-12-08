@@ -112,12 +112,7 @@ fn authoritative_comment_count(total: u64) -> Result<i32, Error> {
 
 /// Projects Comments lifecycle invalidations into Blog-owned reply-count state.
 ///
-/// The Comments owner remains authoritative. The handler captures the current
-/// per-post projection revision, reads the public total through Comments outside
-/// a Blog transaction, then opens a short transaction and locks the tenant-scoped
-/// post. A changed revision forces a fresh owner read before the absolute count
-/// can be committed. Event IDs are exact-delivery identities, never causal order.
-/// Result of one bounded, tenant-scoped comment-count reconciliation page.
+/// One post whose stored public count differed from the authoritative Comments total.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct BlogCommentCountReconciliationChange {
     pub post_id: Uuid,
@@ -135,6 +130,11 @@ pub struct BlogCommentCountReconciliationReport {
     pub next_after_post_id: Option<Uuid>,
 }
 
+/// The Comments owner remains authoritative. The handler captures the current
+/// per-post projection revision, reads the public total through Comments outside
+/// a Blog transaction, then opens a short transaction and locks the tenant-scoped
+/// post. A changed revision forces a fresh owner read before the absolute count
+/// can be committed. Event IDs are exact-delivery identities, never causal order.
 pub struct BlogCommentProjectionHandler {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
@@ -1194,9 +1194,7 @@ mod tests {
             "maintenance reconciliation must not invent event receipt identities"
         );
     }
-
 }
-
 
 async fn latest_comment_projection_revision<C>(
     connection: &C,
