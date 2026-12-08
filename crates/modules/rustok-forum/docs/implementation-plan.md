@@ -69,6 +69,19 @@ shared current-access-aware resolver and GraphQL/REST/Native integration. No
 current-body fallback, locale fallback, timestamp inference or fingerprint
 reconstruction is allowed. Pre-cutover relation revisions remain unavailable.
 
+### Quote history publication ordering prerequisite
+
+Reply edits that re-enter moderation now persist the Pending owner state before
+writing the changed localized body or its relation projection, matching the topic
+edit ordering. This prevents a statement-local history capture from admitting an
+unreviewed body using the old Approved state. Status, body, relation, accounting
+and outbox writes remain in one transaction. The SQLite lifecycle regression
+observes the status at the body statement, verifies journal sequence ordering and
+checks first-publication event and counter semantics after reapproval. Run
+`cargo test -p rustok-forum --test topic_publication_lifecycle_sqlite`.
+Not executed in this session. Snapshot schema and historical resolver remain
+open; this prerequisite does not expose historical quote content.
+
 ## Notification recipient Read authority — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The Forum provider

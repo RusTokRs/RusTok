@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumModule,
-    ModerationService, ReplyService, TopicService,
+    ModerationService, ReplyService, TopicService, UpdateReplyInput,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -490,6 +490,91 @@ async fn hidden_before_first_approval_notifies_once() -> TestResult<()> {
     moderation
         .approve_reply(tenant, reply.id, topic_id, admin)
         .await?;
+    assert_eq!(replied_events(&db).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn moderated_reply_edit_records_pending_before_localized_body_change() -> TestResult<()> {
+    let (db, events) = setup().await?;
+    let tenant = Uuid::new_v4();
+    let admin = security(UserRole::Admin, Uuid::new_v4());
+    let author_id = Uuid::new_v4();
+    let author = security(UserRole::Customer, author_id);
+    let category_id = category(&db, tenant, admin.clone(), true).await?;
+    let topic_id = topic(&db, &events, tenant, admin.clone(), category_id, false).await?;
+    let replies = ReplyService::new(db.clone(), events.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let reply = replies
+        .create(
+            tenant,
+            author.clone(),
+            topic_id,
+            CreateReplyInput {
+                locale: "en".to_owned(),
+                content: rustok_api::RichTextDocument::single_paragraph("Reviewed body"),
+                parent_reply_id: None,
+            },
+        )
+        .await?;
+    let moderation = ModerationService::new(db.clone(), events);
+    moderation
+        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .await?;
+
+    // Capture the status observed by the same SQL statement that changes the
+    // body, not merely the final status after the transaction commits.
+    db.execute_unprepared(
+        "CREATE TRIGGER test_reply_edit_requires_pending
+         BEFORE UPDATE OF body ON forum_reply_bodies
+         FOR EACH ROW
+         WHEN OLD.body IS NOT NEW.body AND NOT EXISTS (
+             SELECT 1 FROM forum_replies r
+             WHERE r.tenant_id = NEW.tenant_id AND r.id = NEW.reply_id
+               AND r.status = 'pending'
+         )
+         BEGIN SELECT RAISE(ABORT, 'edited body was not pending'); END",
+    )
+    .await?;
+    let edited = replies
+        .update(
+            tenant,
+            reply.id,
+            author,
+            UpdateReplyInput {
+                locale: "en".to_owned(),
+                content: Some(rustok_api::RichTextDocument::single_paragraph("Unreviewed edit")),
+            },
+        )
+        .await?;
+    assert_eq!(edited.status, "pending");
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "SELECT
+                 MAX(CASE WHEN event_type = 'forum.reply.status_changed'
+                     AND json_extract(payload, '$.new_status') = 'pending'
+                     THEN sequence_no END) AS pending_sequence,
+                 MAX(CASE WHEN event_type = 'forum.reply.updated'
+                     AND json_extract(payload, '$.change_scope') = 'body'
+                     THEN sequence_no END) AS body_sequence
+             FROM forum_domain_events
+             WHERE tenant_id = ? AND aggregate_type = 'reply' AND aggregate_id = ?",
+            [tenant.into(), reply.id.into()],
+        ))
+        .await?
+        .ok_or("reply journal is unavailable")?;
+    let pending_sequence: i64 = row.try_get("", "pending_sequence")?;
+    let body_sequence: i64 = row.try_get("", "body_sequence")?;
+    assert!(pending_sequence < body_sequence);
+    assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 0);
+    assert_eq!(user_stat(&db, tenant, author_id, "reply_count").await?, 0);
+    assert_eq!(replied_events(&db).await?, 1);
+
+    moderation
+        .approve_reply(tenant, reply.id, topic_id, admin)
+        .await?;
+    assert_eq!(category_count(&db, tenant, category_id, "reply_count").await?, 1);
     assert_eq!(replied_events(&db).await?, 1);
     Ok(())
 }

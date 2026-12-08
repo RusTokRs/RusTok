@@ -809,13 +809,20 @@ impl ReplyService {
                 .module_settings_in_tx(&txn, tenant_id)
                 .await?
                 .pre_moderation_enabled;
-            if category.moderated || pre_moderation_enabled {
-                // The status write itself happens through the ActiveModel
-                // below (built from `existing`), which would otherwise
-                // rewrite the stale `Approved` status over this change.
-                repended_for_moderation = true;
-            }
+            repended_for_moderation = category.moderated || pre_moderation_enabled;
         }
+
+        // Persist the new lifecycle before the localized body. Content capture
+        // and relation observers must never see an unreviewed edit as Approved.
+        // The source lock and enclosing transaction also roll this transition
+        // back if body persistence or relation admission fails.
+        let mut active: forum_reply::ActiveModel = existing.into();
+        active.updated_at = Set(Utc::now().into());
+        if repended_for_moderation {
+            active.status = Set(ReplyStatus::Pending);
+        }
+        let updated = active.update(&txn).await?;
+
         if body_changed && let Some(stored_body) = stored_body {
             self.upsert_body_in_tx(&txn, tenant_id, reply_id, &locale, stored_body)
                 .await?;
@@ -823,13 +830,6 @@ impl ReplyService {
         relation_service
             .persist_in_tx(&txn, prepared_relations)
             .await?;
-
-        let mut active: forum_reply::ActiveModel = existing.into();
-        active.updated_at = Set(Utc::now().into());
-        if repended_for_moderation {
-            active.status = Set(ReplyStatus::Pending);
-        }
-        let updated = active.update(&txn).await?;
         if repended_for_moderation {
             // Counter guards query canonical rows: persist Pending before applying
             // the same public-state effects as an explicit moderation transition.
