@@ -25,7 +25,9 @@ blog reconcile-comment-counts --tenant-id <tenant-uuid> --dry-run
 ```
 
 Review the returned `changes` entries (post ID, previous count and
-authoritative count), then run without `--dry-run` to apply the repairs. If
+authoritative count), then run without `--dry-run` to apply the repairs. The
+dry-run is a read-only estimate; concurrent comments can change before apply,
+while the write pass rechecks the per-post projection revision under lock. If
 `next_after_post_id` is non-null, continue with
 `--after-post-id <cursor>` until a page returns a null cursor. The default
 and maximum page size are 100 posts. The command requires the host-composed
