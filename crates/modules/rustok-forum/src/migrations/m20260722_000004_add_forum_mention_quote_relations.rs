@@ -218,7 +218,7 @@ CREATE TABLE forum_quote_content_publications (
 
 
 CREATE OR REPLACE FUNCTION forum_validate_quote_content_snapshot_event()
-RETURNS trigger AS $
+RETURNS trigger AS $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM forum_domain_events event
@@ -261,7 +261,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION forum_validate_quote_content_publication()
 RETURNS trigger AS $$
