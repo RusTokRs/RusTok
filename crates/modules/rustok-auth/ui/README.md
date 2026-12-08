@@ -119,6 +119,12 @@ Native REST server functions preserve the upstream HTTP status for failures
 without reading or forwarding the upstream error body. Invalid success
 acknowledgements are classified as a bad gateway response, rather than being
 reported as invalid login credentials. Source regressions added, unrun.
+The GraphQL current-user and password-reset request adapters use the shared
+metadata-preserving transport. Known Auth extension codes distinguish an
+unauthenticated caller, bad input, a quota response and an unavailable
+rate-limit backend. HTTP error status codes are retained even when accompanied
+by a reason phrase. Unknown GraphQL errors do not become an authentication
+failure based on their message and are not automatically replayed.
 
 ## Proof-bound native refresh (source implementation)
 

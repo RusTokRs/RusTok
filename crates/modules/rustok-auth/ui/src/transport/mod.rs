@@ -236,33 +236,6 @@ fn rest_payload_to_native(
     })
 }
 
-fn map_graphql_auth_error(error: rustok_graphql::GraphqlHttpError, is_login: bool) -> AuthError {
-    match error {
-        rustok_graphql::GraphqlHttpError::Unauthorized => {
-            if is_login {
-                AuthError::InvalidCredentials
-            } else {
-                AuthError::Unauthorized
-            }
-        }
-        rustok_graphql::GraphqlHttpError::Graphql(message) => {
-            let lower = message.to_ascii_lowercase();
-            if is_login && (lower.contains("invalid") || lower.contains("credential")) {
-                AuthError::InvalidCredentials
-            } else if lower.contains("unauthorized") || lower.contains("unauthenticated") {
-                AuthError::Unauthorized
-            } else {
-                AuthError::Http(400)
-            }
-        }
-        rustok_graphql::GraphqlHttpError::Http(status) => status
-            .parse::<u16>()
-            .map(AuthError::Http)
-            .unwrap_or(AuthError::Http(500)),
-        rustok_graphql::GraphqlHttpError::Network => AuthError::Network,
-    }
-}
-
 /// A timeout is not evidence that the owner failed to rotate the credential.
 fn ambiguous_refresh_status(status: u16) -> bool {
     matches!(status, 408 | 500..=599)

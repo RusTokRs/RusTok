@@ -1486,6 +1486,12 @@ share an IP-only Auth namespace budget; authenticated password change, logout,
 `revokeSession` and `revokeAllSessions` also consume it. Tenant, actor and mutation
 names do not partition the budget. Backend-failure semantics remain unchanged.
 The session-revocation alias and fragment regression is authored, unrun.
+The Leptos password-reset request and current-user adapters consume these
+owner error codes rather than localized messages. They preserve 429 for
+`AUTH_RATE_LIMITED` and 503 for `AUTH_RATE_LIMIT_BACKEND_UNAVAILABLE`, whether
+the error is reported in GraphQL metadata or in the HTTP status itself.
+Unknown GraphQL errors do not become unauthenticated based on message text.
+Source regressions are authored, unrun.
 
 The host selects the Auth budget from mounted REST route declarations and the
 Leptos server-function registry, before dispatch and using the original trusted
