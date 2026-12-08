@@ -284,6 +284,26 @@ mod tests {
     }
 
     #[test]
+    fn shipped_profiles_keep_canonical_dependency_edges() {
+        let canonical = manifest_modules(include_str!("../../../../modules.toml"));
+        for (profile, content) in [
+            ("example", include_str!("../../../../modules.toml.example")),
+            ("runtime-local", include_str!("../../../../modules.runtime-local.toml")),
+            ("browser-smoke", include_str!("../../../../modules.browser-smoke.toml")),
+        ] {
+            for (slug, spec) in manifest_modules(content) {
+                let owner = canonical.get(&slug)
+                    .unwrap_or_else(|| panic!("{profile}: unknown shipped module {slug}"));
+                assert_eq!(
+                    spec.get("depends_on"), owner.get("depends_on"),
+                    "{profile}: {slug} dependency drift"
+                );
+                assert_eq!(required(&spec), required(owner), "{profile}: {slug} required drift");
+            }
+        }
+    }
+
+    #[test]
     fn shipped_manifests_preserve_exact_core_membership() {
         // Regression fixture for the accepted twelve-module kernel. Production
         // membership remains sourced from the authoritative manifest/catalog.

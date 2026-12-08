@@ -4,6 +4,10 @@
 
 `mod-cart` selects Tax, Region and Fulfillment through their respective module features. Tax has an ordinary optional registry identity and no migrations; it is not registered when its feature is absent. The native package/registry graph is distinct from individual physical/digital checkout rules. Source regressions remain unrun.
 
+## Optional registry selection
+
+Social Graph is registered only under `mod-social_graph`, which `mod-profiles` and the matching server feature select. `mod-flex` owns the direct optional Flex dependency and registration; `mod-docs` selects it. `mod-forum` includes its declared Media dependency, not Page Builder. The optional builder integration remains governed by the Forum consumer contract. These changes do not eliminate all transitive domain or host dependencies: Flex and other owners can still be linked by their consumers. Feature-specific registry regressions are authored, not executed.
+
 ## Scope
 
 This support crate is the selected-distribution module registry owner. It has

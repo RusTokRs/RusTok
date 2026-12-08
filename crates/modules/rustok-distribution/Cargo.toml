@@ -21,7 +21,8 @@ mod-product = ["dep:rustok-product", "mod-taxonomy", "dep:rustok-taxonomy-ports"
 mod-product_relations = ["dep:rustok-product-relations", "mod-product"]
 mod-brand = ["dep:rustok-brand", "mod-product"]
 mod-product_bundles = ["dep:rustok-product-bundles", "mod-product"]
-mod-profiles = ["dep:rustok-profiles", "mod-media", "mod-taxonomy"]
+mod-social_graph = ["dep:rustok-social-graph"]
+mod-profiles = ["dep:rustok-profiles", "mod-media", "mod-social_graph", "mod-taxonomy"]
 mod-groups = ["dep:rustok-groups"]
 mod-region = ["dep:rustok-region"]
 mod-pricing = ["dep:rustok-pricing", "mod-product"]
@@ -50,7 +51,7 @@ mod-billing = ["dep:rustok-billing"]
 mod-deal = ["dep:rustok-deal"]
 mod-party = ["dep:rustok-party"]
 mod-reactions = ["dep:rustok-reactions"]
-mod-forum = ["dep:rustok-forum", "mod-content", "mod-taxonomy", "mod-page_builder", "rustok-content-orchestration/mod-forum"]
+mod-forum = ["dep:rustok-forum", "mod-content", "mod-media", "mod-taxonomy", "rustok-content-orchestration/mod-forum"]
 mod-notifications = ["dep:rustok-notifications"]
 mod-comments = ["dep:rustok-comments", "rustok-comments/tcp-transport", "rustok-content-orchestration/mod-comments"]
 mod-pages = ["dep:rustok-pages", "mod-content", "mod-page_builder"]
@@ -60,7 +61,7 @@ mod-newsletter = ["dep:rustok-newsletter", "rustok-newsletter/server"]
 mod-page_builder = ["dep:rustok-page-builder"]
 mod-taxonomy = ["dep:rustok-taxonomy"]
 mod-alloy = ["dep:alloy"]
-mod-flex = []
+mod-flex = ["dep:flex"]
 mod-docs = ["dep:rustok-docs", "mod-flex"]
 mod-messenger = ["dep:rustok-messenger", "rustok-messenger/graphql"]
 mod-media = ["dep:rustok-media"]
@@ -108,7 +109,7 @@ rustok-product-relations = { workspace = true, optional = true }
 rustok-brand = { workspace = true, optional = true }
 rustok-product-bundles = { workspace = true, optional = true }
 rustok-profiles = { workspace = true, optional = true, features = ["server"] }
-rustok-social-graph = { path = "../rustok-social-graph", features = ["index"] }
+rustok-social-graph = { path = "../rustok-social-graph", optional = true, features = ["index"] }
 rustok-groups = { path = "../rustok-groups", optional = true }
 rustok-region = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
@@ -150,7 +151,7 @@ rustok-security = { path = "../rustok-security", optional = true }
 rustok-ai = { workspace = true, optional = true }
 rustok-ai-translation = { workspace = true, optional = true, features = ["server"] }
 alloy = { workspace = true, optional = true }
-flex.workspace = true
+flex = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

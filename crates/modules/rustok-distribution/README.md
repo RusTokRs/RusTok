@@ -20,9 +20,14 @@ The native `mod-cart` feature includes `mod-tax`, `mod-region`, and `mod-fulfill
   registry source, and machine-readable composition manifest consumed only in
   immutable static-distribution CI workspaces.
 - Provide the same selected registry to HTTP hosts and standalone operations.
-- Register the baseline Social Graph owner with its Index integration so its
-  runtime dependencies match the module manifest in headless builds. The
-  server's `mod-social_graph` feature also enables GraphQL and the broker consumer.
+- Register Social Graph only under `mod-social_graph`, with Index integration.
+  Profiles selects this owner through its declared dependency; the server's
+  feature additionally enables GraphQL and the broker consumer.
+- Select the direct Flex dependency and registry identity only under `mod-flex`;
+  Docs selects Flex. Other consumers and host code can still link Flex
+  transitively; this does not establish physical absence from a complete binary.
+- Forum selects Content, Media and Taxonomy (Events is Core). Page Builder
+  remains independently selectable for the optional builder integration.
 - Keep routing, lifecycle, command providers and domain logic outside this crate.
 - Keep executable hosts capability-neutral: they call
   `build_runtime_extensions(...)` and never import selected bridge types.

@@ -168,8 +168,10 @@ fn test_build_registry_contains_core_modules() {
     ] {
         assert!(registry.is_core(slug), "{slug} must be Core");
     }
-    assert!(slugs.contains(&"social_graph"));
+    assert_eq!(registry.contains("social_graph"), cfg!(feature = "mod-social_graph"));
+    assert_eq!(registry.contains("flex"), cfg!(feature = "mod-flex"));
     assert!(!registry.is_core("social_graph"));
+    assert!(!registry.is_core("flex"));
     #[cfg(not(feature = "mod-ai"))]
     assert!(!registry.contains("ai"));
 }

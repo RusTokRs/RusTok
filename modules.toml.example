@@ -34,7 +34,7 @@ email = { crate = "rustok-email", source = "path", path = "crates/modules/rustok
 index = { crate = "rustok-index", source = "path", path = "crates/modules/rustok-index", required = true }
 search = { crate = "rustok-search", source = "path", path = "crates/modules/rustok-search", required = true }
 outbox = { crate = "rustok-outbox", source = "path", path = "crates/modules/rustok-outbox", required = true }
-events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true, depends_on = ["outbox"] }
+events = { crate = "rustok-events-module", source = "path", path = "crates/modules/rustok-events-module", required = true }
 tenant = { crate = "rustok-tenant", source = "path", path = "crates/modules/rustok-tenant", required = true }
 rbac = { crate = "rustok-rbac", source = "path", path = "crates/modules/rustok-rbac", required = true }
 translation = { crate = "rustok-translation", source = "path", path = "crates/modules/rustok-translation", required = true }
@@ -49,8 +49,8 @@ product_relations = { crate = "rustok-product-relations", source = "path", path 
 brand = { crate = "rustok-brand", source = "path", path = "crates/modules/rustok-brand", depends_on = ["product"] }
 product_bundles = { crate = "rustok-product-bundles", source = "path", path = "crates/modules/rustok-product-bundles", depends_on = ["product"] }
 profiles = { crate = "rustok-profiles", source = "path", path = "crates/modules/rustok-profiles", depends_on = ["media", "social_graph", "taxonomy"] }
-social_graph = { crate = "rustok-social-graph", source = "path", path = "crates/modules/rustok-social-graph", depends_on = ["index", "outbox"] }
-reactions = { crate = "rustok-reactions", source = "path", path = "crates/modules/rustok-reactions", depends_on = ["outbox"] }
+social_graph = { crate = "rustok-social-graph", source = "path", path = "crates/modules/rustok-social-graph", depends_on = ["index", "events"] }
+reactions = { crate = "rustok-reactions", source = "path", path = "crates/modules/rustok-reactions", depends_on = ["events"] }
 groups = { crate = "rustok-groups", source = "path", path = "crates/modules/rustok-groups" }
 region = { crate = "rustok-region", source = "path", path = "crates/modules/rustok-region" }
 pricing = { crate = "rustok-pricing", source = "path", path = "crates/modules/rustok-pricing", depends_on = ["product", "region"] }
@@ -59,39 +59,39 @@ order = { crate = "rustok-order", source = "path", path = "crates/modules/rustok
 payment = { crate = "rustok-payment", source = "path", path = "crates/modules/rustok-payment" }
 fulfillment = { crate = "rustok-fulfillment", source = "path", path = "crates/modules/rustok-fulfillment" }
 commerce = { crate = "rustok-commerce", source = "path", path = "crates/modules/rustok-commerce", depends_on = ["tenant", "cart", "customer", "product", "region", "pricing", "inventory", "order", "payment", "fulfillment"] }
-marketplace_seller = { crate = "rustok-marketplace-seller", source = "path", path = "crates/modules/rustok-marketplace-seller" }
+marketplace_seller = { crate = "rustok-marketplace-seller", source = "path", path = "crates/modules/rustok-marketplace-seller", depends_on = ["events"] }
 marketplace_listing = { crate = "rustok-marketplace-listing", source = "path", path = "crates/modules/rustok-marketplace-listing", depends_on = ["marketplace_seller", "product"] }
 marketplace_allocation = { crate = "rustok-marketplace-allocation", source = "path", path = "crates/modules/rustok-marketplace-allocation", depends_on = ["order", "marketplace_seller", "marketplace_listing"] }
 marketplace_commission = { crate = "rustok-marketplace-commission", source = "path", path = "crates/modules/rustok-marketplace-commission", depends_on = ["marketplace_allocation"] }
 marketplace_balance = { crate = "rustok-marketplace-balance", source = "path", path = "crates/modules/rustok-marketplace-balance", depends_on = ["marketplace_commission", "accounting"] }
 marketplace_payout = { crate = "rustok-marketplace-payout", source = "path", path = "crates/modules/rustok-marketplace-payout", depends_on = ["marketplace_balance"] }
 marketplace = { crate = "rustok-marketplace", source = "path", path = "crates/modules/rustok-marketplace", depends_on = ["marketplace_seller", "marketplace_listing", "marketplace_allocation", "marketplace_commission", "marketplace_balance", "marketplace_payout"] }
-accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting", depends_on = ["outbox"] }
+accounting = { crate = "rustok-accounting", source = "path", path = "crates/modules/rustok-accounting" }
 moderation = { crate = "rustok-moderation", source = "path", path = "crates/modules/rustok-moderation" }
 blog = { crate = "rustok-blog", source = "path", path = "crates/modules/rustok-blog", depends_on = ["content", "events", "taxonomy", "channel"] }
 forum = { crate = "rustok-forum", source = "path", path = "crates/modules/rustok-forum", depends_on = ["content", "events", "media", "taxonomy"] }
 notifications = { crate = "rustok-notifications", source = "path", path = "crates/modules/rustok-notifications" }
-newsletter = { crate = "rustok-newsletter", source = "path", path = "crates/modules/rustok-newsletter", depends_on = ["email", "outbox"] }
+newsletter = { crate = "rustok-newsletter", source = "path", path = "crates/modules/rustok-newsletter", depends_on = ["email"] }
 comments = { crate = "rustok-comments", source = "path", path = "crates/modules/rustok-comments" }
-pages = { crate = "rustok-pages", source = "path", path = "crates/modules/rustok-pages", depends_on = ["content", "outbox", "page_builder"] }
-navigation = { crate = "rustok-navigation", source = "path", path = "crates/modules/rustok-navigation", depends_on = ["channel", "outbox"] }
-forms = { crate = "rustok-forms", source = "path", path = "crates/modules/rustok-forms", depends_on = ["outbox", "email"] }
+pages = { crate = "rustok-pages", source = "path", path = "crates/modules/rustok-pages", depends_on = ["content", "events", "page_builder"] }
+navigation = { crate = "rustok-navigation", source = "path", path = "crates/modules/rustok-navigation", depends_on = ["channel"] }
+forms = { crate = "rustok-forms", source = "path", path = "crates/modules/rustok-forms", depends_on = ["email"] }
 page_builder = { crate = "rustok-page-builder", source = "path", path = "crates/modules/rustok-page-builder" }
-taxonomy = { crate = "rustok-taxonomy", source = "path", path = "crates/modules/rustok-taxonomy", depends_on = ["outbox"] }
-media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media", depends_on = ["outbox"] }
+taxonomy = { crate = "rustok-taxonomy", source = "path", path = "crates/modules/rustok-taxonomy", depends_on = ["events"] }
+media = { crate = "rustok-media", source = "path", path = "crates/modules/rustok-media" }
 seo = { crate = "rustok-seo", source = "path", path = "crates/modules/rustok-seo", depends_on = ["content"] }
 workflow = { crate = "rustok-workflow", source = "path", path = "crates/modules/rustok-workflow" }
 alloy = { crate = "alloy", source = "path", path = "crates/modules/alloy" }
 flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
-docs = { crate = "rustok-docs", source = "path", path = "crates/modules/rustok-docs", depends_on = ["outbox", "flex"] }
+docs = { crate = "rustok-docs", source = "path", path = "crates/modules/rustok-docs", depends_on = ["flex"] }
 messenger = { crate = "rustok-messenger", source = "path", path = "crates/modules/rustok-messenger" }
-party = { crate = "rustok-party", source = "path", path = "crates/modules/rustok-party", depends_on = ["outbox"] }
-deal = { crate = "rustok-deal", source = "path", path = "crates/modules/rustok-deal", depends_on = ["outbox"] }
-billing = { crate = "rustok-billing", source = "path", path = "crates/modules/rustok-billing", depends_on = ["outbox"] }
-finance = { crate = "rustok-finance", source = "path", path = "crates/modules/rustok-finance", depends_on = ["outbox"] }
-calls = { crate = "rustok-calls", source = "path", path = "crates/modules/rustok-calls", depends_on = ["outbox"] }
-calendar = { crate = "rustok-calendar", source = "path", path = "crates/modules/rustok-calendar", depends_on = ["outbox"] }
-tasks = { crate = "rustok-tasks", source = "path", path = "crates/modules/rustok-tasks", depends_on = ["outbox"] }
+party = { crate = "rustok-party", source = "path", path = "crates/modules/rustok-party" }
+deal = { crate = "rustok-deal", source = "path", path = "crates/modules/rustok-deal" }
+billing = { crate = "rustok-billing", source = "path", path = "crates/modules/rustok-billing" }
+finance = { crate = "rustok-finance", source = "path", path = "crates/modules/rustok-finance" }
+calls = { crate = "rustok-calls", source = "path", path = "crates/modules/rustok-calls" }
+calendar = { crate = "rustok-calendar", source = "path", path = "crates/modules/rustok-calendar" }
+tasks = { crate = "rustok-tasks", source = "path", path = "crates/modules/rustok-tasks" }
 # Capability extensions are deployment-scoped `RusToKModule` entries. They are
 # globally active when compiled and never tenant-toggled; the generic
 # runtime-extension host seam composes their handles and workers.

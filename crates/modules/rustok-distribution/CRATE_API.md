@@ -29,7 +29,7 @@
 
 ## Domain Collaborations
 
-- Registers all active platform domain modules into the core registry.
+- Registers selected platform domain modules into the registry. Social Graph is gated by `mod-social_graph` (required by Profiles); Flex by `mod-flex` (required by Docs); Forum selects Media without forcing Page Builder.
 - Bridges product indices when `mod-product` feature is enabled.
 - Publishes the Product Taxonomy port factory when Product and Taxonomy are both selected, while retaining an explicitly registered host factory.
 - Bridges inventory stock index when `mod-inventory` feature is enabled.

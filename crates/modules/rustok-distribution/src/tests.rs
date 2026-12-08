@@ -80,11 +80,13 @@ fn selected_composition_identity_is_stable_and_contains_modules() {
             .all(|character| character.is_ascii_hexdigit())
     );
     assert!(first.modules.iter().any(|module| module.slug == "tenant"));
-    assert!(
-        first
-            .modules
-            .iter()
-            .any(|module| module.slug == "social_graph")
+    assert_eq!(
+        first.modules.iter().any(|module| module.slug == "social_graph"),
+        cfg!(feature = "mod-social_graph")
+    );
+    assert_eq!(
+        first.modules.iter().any(|module| module.slug == "flex"),
+        cfg!(feature = "mod-flex")
     );
     #[cfg(feature = "mod-reactions")]
     assert!(
@@ -97,6 +99,37 @@ fn selected_composition_identity_is_stable_and_contains_modules() {
     assert!(first.modules.iter().any(|module| module.slug == "ai"));
     #[cfg(feature = "mod-security")]
     assert!(first.modules.iter().any(|module| module.slug == "security"));
+}
+
+#[cfg(feature = "mod-profiles")]
+#[test]
+fn profiles_distribution_selects_declared_owners() {
+    let registry = super::build_registry();
+    let profiles = registry.get("profiles").unwrap();
+    for slug in ["media", "social_graph", "taxonomy"] {
+        assert!(profiles.dependencies().contains(&slug), "{slug}");
+        assert!(registry.contains(slug), "{slug}");
+    }
+}
+
+#[cfg(feature = "mod-forum")]
+#[test]
+fn forum_distribution_selects_media_without_forcing_page_builder() {
+    let registry = super::build_registry();
+    let forum = registry.get("forum").unwrap();
+    for slug in ["content", "events", "media", "taxonomy"] {
+        assert!(forum.dependencies().contains(&slug), "{slug}");
+        assert!(registry.contains(slug), "{slug}");
+    }
+    assert_eq!(registry.contains("page_builder"), cfg!(feature = "mod-page_builder"));
+}
+
+#[cfg(feature = "mod-docs")]
+#[test]
+fn documents_distribution_selects_flex() {
+    let registry = super::build_registry();
+    assert!(registry.contains("docs"));
+    assert!(registry.contains("flex"));
 }
 
 #[cfg(feature = "mod-cart")]

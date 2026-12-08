@@ -29,6 +29,7 @@ use rustok_modules::ModulesModule;
 use rustok_outbox::OutboxModule;
 use rustok_rbac::RbacModule;
 use rustok_search::SearchModule;
+#[cfg(feature = "mod-social_graph")]
 use rustok_social_graph::SocialGraphModule;
 use rustok_tenant::TenantModule;
 use serde::Serialize;
@@ -161,8 +162,10 @@ pub fn build_registry() -> ModuleRegistry {
         .register(EventsModule)
         .register(TenantModule)
         .register(RbacModule)
-        .register(rustok_translation::TranslationModule)
-        .register(SocialGraphModule);
+        .register(rustok_translation::TranslationModule);
+
+    #[cfg(feature = "mod-social_graph")]
+    let registry = registry.register(SocialGraphModule);
 
     #[cfg(feature = "mod-tax")]
     let registry = registry.register(rustok_tax::TaxModule);

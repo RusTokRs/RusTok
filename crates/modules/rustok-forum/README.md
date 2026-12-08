@@ -108,7 +108,7 @@
   when the host passes the matching request channel slug into the shared SEO contract.
 - Depends on `rustok-channel` for public channel module gating and topic/reply/SEO visibility filtering with host-provided request channel slugs.
 - Depends on `rustok-core` for module contracts, permissions, and `SecurityContext`.
-- Declares the runtime module dependency set `content`, `media`, `taxonomy` in
+- Declares the runtime module dependency set `content`, `events`, `media`, `taxonomy` in
   `rustok-module.toml`, `modules.toml`, and `RusToKModule::dependencies()`; the
   xtask manifest-parity validator keeps the three artifacts aligned (`tenant` is
   intentionally not a module dependency: the tenant module is a required core
