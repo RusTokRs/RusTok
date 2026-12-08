@@ -300,6 +300,44 @@ impl AuthContext {
         scope
     }
 
+    /// Reconcile only the display name returned by Auth's account-name mutation.
+    /// The receipt cannot replace credentials, email, roles, or permissions.
+    pub fn accept_account_name(
+        &self,
+        expected_scope: ClientAuthScope,
+        actor_id: &str,
+        name: Option<String>,
+    ) -> bool {
+        if !expected_scope.is_ready() || self.client_scope_untracked() != expected_scope {
+            return false;
+        }
+        let Some(session) = self.session.try_get_untracked().flatten() else {
+            return false;
+        };
+        let Some(user) = self.user.try_get_untracked().flatten() else {
+            return false;
+        };
+        let Some(epoch) = self.projection_epoch.try_get_untracked() else {
+            return false;
+        };
+        if session.is_expired(now_unix_secs())
+            || user.email_verification_required
+            || user.id != actor_id
+        {
+            return false;
+        }
+        let updated = AuthUser {
+            name,
+            ..user.clone()
+        };
+        if !storage::replace_projected_user(&session, &user, &updated, &epoch) {
+            return false;
+        }
+        self.user_state
+            .try_update(|slot| *slot = Some(updated))
+            .is_some()
+    }
+
     pub fn scope_source(&self) -> &str {
         &self.source
     }
@@ -966,6 +1004,39 @@ mod tests {
             email_verification_required: false,
             permissions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn account_name_receipt_changes_only_name_and_requires_current_actor_and_scope() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let auth = AuthContext::new();
+            let original = AuthUser {
+                permissions: vec!["pages:update".to_owned()],
+                ..user()
+            };
+            auth.session_state.set(Some(session()));
+            auth.user_state.set(Some(original.clone()));
+            let scope = auth.client_scope_untracked();
+
+            assert!(!auth.accept_account_name(scope, "other-user", Some("Wrong".into())));
+            assert_eq!(auth.user.get(), Some(original.clone()));
+            assert!(auth.accept_account_name(scope, &original.id, Some("Saved".into())));
+            assert_eq!(
+                auth.user.get(),
+                Some(AuthUser {
+                    name: Some("Saved".into()),
+                    ..original.clone()
+                }),
+            );
+            assert_eq!(auth.session.get(), Some(session()));
+            assert!(auth.accept_account_name(scope, &original.id, None));
+            assert_eq!(auth.user.get(), Some(original.clone()));
+
+            auth.scope.update(|scope| scope.set_verified(true));
+            assert!(!auth.accept_account_name(scope, &original.id, Some("Late".into())));
+            assert_eq!(auth.user.get(), Some(original));
+        });
     }
 
     #[test]

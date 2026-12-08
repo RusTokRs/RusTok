@@ -48,6 +48,7 @@ profile-nameLabel = Full name
 profile-preferencesTitle = Interface settings
 profile-save = Save name
 profile-saved = Name saved.
+profile-nameSaveUnconfirmed = The saved name could not be confirmed. Reload the page before trying again.
 profile-sectionSubtitle = Keep your admin identity current across tenants.
 profile-sectionTitle = Profile details
 profile-subtitle = Manage your account name, email and admin interface language.

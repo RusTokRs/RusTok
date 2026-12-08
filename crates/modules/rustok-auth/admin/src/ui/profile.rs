@@ -1,8 +1,11 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
+use rustok_auth_ui::model::ClientAuthScope;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::storage::matches_request_tenant;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
+use rustok_ui_leptos::{Input as DesignInput, Label};
 
 use crate::core::{
     prepare_email_change_confirmation, prepare_email_change_request, prepare_profile_name,
@@ -23,68 +26,119 @@ where
         locale_stored.with_value(|l| t(l.as_deref(), key, fallback))
     };
 
-    let current_user = use_current_user();
+    let auth = use_auth();
+    let current_user = auth.user();
     let token = use_token();
     let tenant = use_tenant();
 
-    let initial_name = current_user
-        .get()
-        .and_then(|user| user.name)
-        .unwrap_or_default();
     let initial_email = current_user
-        .get()
+        .get_untracked()
         .map(|user| user.email)
         .unwrap_or_default();
-
-    let (name, set_name) = signal(initial_name);
     let (email, set_email) = signal(initial_email);
+
+    // Keep an explicit blank draft distinct from no edit, and never carry a draft
+    // or a success notice into another provider generation.
+    let scope = Signal::derive({
+        let auth = auth.clone();
+        move || auth.client_scope()
+    });
+    let draft = RwSignal::new(None::<(ClientAuthScope, String)>);
+    let name = Signal::derive(move || {
+        let scope = scope.get();
+        if !scope.is_ready() {
+            return String::new();
+        }
+        draft
+            .get()
+            .filter(|(started, _)| *started == scope)
+            .map(|(_, name)| name)
+            .or_else(|| current_user.get().and_then(|user| user.name))
+            .unwrap_or_default()
+    });
+    let name_busy = RwSignal::new(false);
+    let name_feedback = RwSignal::new(None::<(ClientAuthScope, FormState)>);
+    let form_state = Signal::derive(move || {
+        let scope = scope.get();
+        name_feedback
+            .get()
+            .filter(|(started, _)| *started == scope)
+            .map(|(_, feedback)| feedback)
+            .unwrap_or_default()
+    });
+    let name_disabled = Signal::derive({
+        let auth = auth.clone();
+        move || name_busy.get() || !auth.is_authenticated()
+    });
+
     let (new_email, set_new_email) = signal(String::new());
     let (email_change_password, set_email_change_password) = signal(String::new());
     let (email_change_token, set_email_change_token) = signal(String::new());
     let (email_change_error, set_email_change_error) = signal(Option::<String>::None);
     let (email_change_success, set_email_change_success) = signal(Option::<String>::None);
     let (email_change_busy, set_email_change_busy) = signal(false);
-    let (form_state, set_form_state) = signal(FormState::idle());
-    let (success_message, set_success_message) = signal(Option::<String>::None);
-
     let on_save = Callback::new(move |_| {
-        let token_value = token.get();
-        let tenant_value = tenant.get();
-        if token_value.is_none() {
-            set_form_state.set(FormState::with_form_error(t_local(
-                "errors.auth.unauthorized",
-                "You are not authorized to perform this action.",
-            )));
+        if name_busy.try_get_untracked() != Some(false) {
             return;
         }
-
-        let name_value = prepare_profile_name(name.get());
-
-        set_form_state.set(FormState::submitting());
-        set_success_message.set(None);
-
-        spawn_local(async move {
-            let result = update_profile(
-                token_value.clone().unwrap_or_default(),
-                tenant_value.clone().unwrap_or_default(),
-                name_value,
+        let started = auth.client_scope_untracked();
+        let (Some(token), Some(tenant), Some(actor)) = untrack(|| {
+            (
+                auth.get_token(),
+                auth.get_tenant(),
+                auth.user().try_get_untracked().flatten(),
             )
-            .await;
+        }) else {
+            return;
+        };
+        if !started.is_ready() || untrack(|| auth.is_token_expired()) {
+            return;
+        }
+        let name_value = prepare_profile_name(name.get_untracked());
+        name_busy.set(true);
+        name_feedback.set(None);
 
-            match result {
-                Ok(user) => {
-                    set_name.set(user.name.unwrap_or_default());
-                    set_form_state.set(FormState::idle());
-                    set_success_message.set(Some(t_local("profile.saved", "Name saved.")));
-                }
-                Err(err_str) => {
-                    let message = locale_stored.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &err_str)
-                    });
-                    set_form_state.set(FormState::with_form_error(message));
-                    set_success_message.set(None);
-                }
+        let auth = auth.clone();
+        spawn_local(async move {
+            if name_busy.try_get_untracked().is_none() {
+                return;
             }
+            if auth.client_scope_untracked() != started
+                || untrack(|| auth.is_token_expired())
+                || !matches_request_tenant(&tenant)
+            {
+                let _ = name_busy.try_update(|busy| *busy = false);
+                return;
+            }
+            let result = update_profile(token, tenant, name_value).await;
+            if name_busy.try_get_untracked().is_none() {
+                return;
+            }
+            if auth.client_scope_untracked() != started {
+                let _ = name_busy.try_update(|busy| *busy = false);
+                return;
+            }
+
+            let feedback = match result {
+                Ok(user)
+                    if user.id == actor.id
+                        && auth.accept_account_name(started, &user.id, user.name.clone()) =>
+                {
+                    let _ = draft.try_update(|draft| *draft = None);
+                    FormState::success()
+                }
+                Ok(_) => FormState::with_form_error(t_local(
+                    "profile.nameSaveUnconfirmed",
+                    "The saved name could not be confirmed. Reload the page before trying again.",
+                )),
+                Err(error) => {
+                    FormState::with_form_error(locale_stored.with_value(|locale| {
+                        auth_transport_error_message(locale.as_deref(), &error)
+                    }))
+                }
+            };
+            let _ = name_feedback.try_update(|slot| *slot = Some((started, feedback)));
+            let _ = name_busy.try_update(|busy| *busy = false);
         });
     });
 
@@ -183,7 +237,7 @@ where
                 subtitle=t_local("profile.subtitle", "Manage your account name, email and admin interface language.")
                 eyebrow=t_local("profile.badge", "Profile")
                 actions=view! {
-                    <Button on_click=on_save>{t_local("profile.save", "Save name")}</Button>
+                    <Button on_click=on_save disabled=name_disabled>{t_local("profile.save", "Save name")}</Button>
                 }
                 .into_any()
             />
@@ -196,12 +250,22 @@ where
                     <p class="text-sm text-muted-foreground">
                         {t_local("profile.sectionSubtitle", "Keep your admin identity current across tenants.")}
                     </p>
-                    <Input
-                        value=name
-                        set_value=set_name
-                        placeholder="Alex Morgan"
-                        label=t_local("profile.nameLabel", "Full name")
-                    />
+                    <div class="flex flex-col gap-2">
+                        <Label r#for="account-profile-name">{t_local("profile.nameLabel", "Full name")}</Label>
+                        <DesignInput
+                            id="account-profile-name"
+                            derived_value=name
+                            set_value=SignalSetter::map(move |value| {
+                                let started = scope.get_untracked();
+                                if started.is_ready() && !name_disabled.get_untracked() {
+                                    draft.set(Some((started, value)));
+                                }
+                            })
+                            disabled=name_disabled
+                            placeholder="Alex Morgan"
+                            render_value=true
+                        />
+                    </div>
                     <div class="flex flex-col gap-2">
                         <label class="text-sm text-muted-foreground">
                             {t_local("profile.emailLabel", "Email")}
@@ -265,9 +329,9 @@ where
                             {move || form_state.get().form_error.unwrap_or_default()}
                         </div>
                     </Show>
-                    <Show when=move || success_message.get().is_some()>
+                    <Show when=move || form_state.get().is_success>
                         <div class="rounded-xl bg-emerald-100 border border-emerald-200 px-4 py-2 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
-                            {move || success_message.get().unwrap_or_default()}
+                            {t_local("profile.saved", "Name saved.")}
                         </div>
                     </Show>
                 </div>

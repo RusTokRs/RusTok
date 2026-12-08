@@ -41,6 +41,12 @@ shell audience. Route and transport authorization are unchanged.
 - Mounted by the Leptos admin host under the auth module route segment.
 - Calls server auth, user, and OAuth app endpoints through module-owned transport adapters while keeping host routing outside the package.
 - Native user and OAuth server functions use `HostRuntimeContext` for DB access and the host-provided `ModuleRuntimeExtensions` handle for owner mutation runtimes; the package has no host-framework dependency.
+- The name field follows the shared Auth projection until edited. Its draft and
+  feedback belong to the captured auth scope. The form allows one name save at
+  a time; it does not apply a late result after navigation or a scope change.
+  Only a receipt for the current actor updates the shared name in the page and
+  shell. The write remains server-owned and may already have committed when a
+  client discards a late response.
 - Profile saves send an explicit blank name when the field is cleared. Password
   changes require a positive owner receipt before showing success. Native
   profile and password requests use the tenant-slug header, require HTTP 200,

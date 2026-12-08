@@ -48,6 +48,7 @@ profile-nameLabel = Имя и фамилия
 profile-preferencesTitle = Настройки интерфейса
 profile-save = Сохранить имя
 profile-saved = Имя сохранено.
+profile-nameSaveUnconfirmed = Не удалось подтвердить сохранение имени. Обновите страницу перед повторной попыткой.
 profile-sectionSubtitle = Держите админские данные актуальными.
 profile-sectionTitle = Данные профиля
 profile-subtitle = Измените имя, почту и язык интерфейса админ-панели.

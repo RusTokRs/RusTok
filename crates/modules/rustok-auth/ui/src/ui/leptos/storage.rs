@@ -48,6 +48,30 @@ mod memory {
         IDENTITY.with(|cell| *cell.borrow_mut() = Some((epoch, session, user)));
     }
 
+    pub(super) fn replace_user(
+        session: &AuthSession,
+        previous: &AuthUser,
+        updated: &AuthUser,
+        epoch: &browser_epoch::Epoch,
+    ) -> bool {
+        IDENTITY.with(|cell| {
+            let mut cell = cell.borrow_mut();
+            let Some((observed_epoch, observed_session, observed_user)) = cell.as_mut() else {
+                return false;
+            };
+            if observed_epoch != epoch
+                || observed_session != session
+                || observed_user != previous
+                || !browser_epoch::matches(epoch)
+                || super::read_tenant().as_deref() != Some(session.tenant.as_str())
+            {
+                return false;
+            }
+            *observed_user = updated.clone();
+            true
+        })
+    }
+
     pub(super) fn current() -> Option<(AuthSession, AuthUser)> {
         IDENTITY.with(|cell| {
             let mut cell = cell.borrow_mut();
@@ -146,6 +170,28 @@ pub(crate) fn publish_identity(
     _epoch: &crate::transport::browser_epoch::Epoch,
 ) -> Result<(), AuthError> {
     Ok(())
+}
+
+/// Update the existing verified pair without writing a tenant key or publishing a new epoch.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn replace_projected_user(
+    session: &AuthSession,
+    previous: &AuthUser,
+    updated: &AuthUser,
+    epoch: &crate::transport::browser_epoch::Epoch,
+) -> bool {
+    memory::replace_user(session, previous, updated, epoch)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn replace_projected_user(
+    _session: &AuthSession,
+    _previous: &AuthUser,
+    _updated: &AuthUser,
+    _epoch: &crate::transport::browser_epoch::Epoch,
+) -> bool {
+    // The host's SSR snapshot is immutable input, not a second mutable projection.
+    true
 }
 
 #[cfg(target_arch = "wasm32")]
