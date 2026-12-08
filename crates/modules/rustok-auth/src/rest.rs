@@ -167,6 +167,8 @@ pub struct AuthResponse {
     pub refresh_token: String,
     pub token_type: &'static str,
     pub expires_in: u64,
+    /// Owner-confirmed refresh expiry as whole Unix seconds, bounded by the lineage cap.
+    pub refresh_expires_at: i64,
     pub user: UserInfo,
 }
 
@@ -178,6 +180,7 @@ impl std::fmt::Debug for AuthResponse {
             .field("refresh_token", &"<redacted>")
             .field("token_type", &self.token_type)
             .field("expires_in", &self.expires_in)
+            .field("refresh_expires_at", &self.refresh_expires_at)
             .field("user", &self.user)
             .finish()
     }
@@ -424,6 +427,7 @@ mod tests {
             refresh_token: "super-secret-refresh-token".to_string(),
             token_type: "Bearer",
             expires_in: 3600,
+            refresh_expires_at: 1_800_000_000,
             user: UserInfo {
                 id: Uuid::new_v4(),
                 email: "admin@example.com".to_string(),
@@ -434,6 +438,8 @@ mod tests {
                 permissions: Vec::new(),
             },
         };
+        let serialized = serde_json::to_value(&auth).expect("serialize bearer session response");
+        assert_eq!(serialized["refresh_expires_at"], 1_800_000_000_i64);
         let auth_dbg = format!("{auth:?}");
         assert!(!auth_dbg.contains("super-secret-access-token"));
         assert!(!auth_dbg.contains("super-secret-refresh-token"));

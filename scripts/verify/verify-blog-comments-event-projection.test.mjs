@@ -19,6 +19,9 @@ const files = [
   'crates/modules/rustok-blog/contracts/blog-fba-registry.json',
   'crates/modules/rustok-blog/src/services/comment_projection.rs',
   'crates/modules/rustok-blog/src/services/mod.rs',
+  'crates/modules/rustok-blog/src/entities/blog_post.rs',
+  'crates/modules/rustok-blog/src/services/comment.rs',
+  'crates/modules/rustok-blog/src/migrations/m20261208_000001_add_blog_comment_projection_revision.rs',
   'crates/modules/rustok-blog/src/entities/blog_comment_projection_delivery.rs',
   'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs',
   'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema/schema/tables/comment_projection_deliveries.rs',
@@ -104,7 +107,7 @@ test('rejects removal of the post row lock and optimistic revision fence', () =>
   const result = rejects((root) => mutate(
     root,
     'crates/modules/rustok-blog/src/services/comment_projection.rs',
-    (source) => source.replace('.lock_exclusive()', '.lock_shared()'),
+    (source) => source.replaceAll('.lock_exclusive()', '.lock_shared()'),
   ));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /lock_exclusive/);
@@ -177,4 +180,27 @@ test('rejects removal of the persisted-count reconciliation gate from the plan',
   ));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /missing one-time|missing reconciliation/);
+});
+
+test('rejects reconciliation that stops advancing the shared generation', () => {
+  const result = rejects((root) => mutate(
+    root,
+    'crates/modules/rustok-blog/src/services/comment_projection.rs',
+    (source) => source.replace(
+      'persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)',
+      'persist_count_without_generation(&txn, &current_post, authoritative_count)',
+    ),
+  ));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /reconciliation must share the durable generation/);
+});
+
+test('rejects a migration that fails to backfill the old receipt frontier', () => {
+  const result = rejects((root) => mutate(
+    root,
+    'crates/modules/rustok-blog/src/migrations/m20261208_000001_add_blog_comment_projection_revision.rs',
+    (source) => source.replace('SELECT MAX(delivery.projection_revision)', 'SELECT 0'),
+  ));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /missing SELECT MAX/);
 });

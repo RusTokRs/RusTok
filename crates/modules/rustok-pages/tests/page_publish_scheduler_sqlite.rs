@@ -88,6 +88,19 @@ async fn fixture() -> TestResult<Fixture> {
 }
 
 impl Fixture {
+    async fn move_schedule_into_past(&self, page_id: Uuid) -> TestResult<()> {
+        page_publish_job::Entity::update_many()
+            .col_expr(
+                page_publish_job::Column::PublishAt,
+                Expr::value((Utc::now() - ChronoDuration::minutes(1)).fixed_offset()),
+            )
+            .filter(page_publish_job::Column::TenantId.eq(self.tenant_id))
+            .filter(page_publish_job::Column::PageId.eq(page_id))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
     async fn create_draft_page(&self, heading: &str) -> TestResult<(Uuid, String, i32)> {
         let draft = self
             .service
@@ -226,6 +239,15 @@ async fn scheduled_publish_executes_the_captured_command_once() -> TestResult<()
 
 #[tokio::test]
 async fn a_schedule_postponed_after_discovery_is_not_claimed() -> TestResult<()> {
+    assert_due_candidate_is_rechecked("publish_at").await
+}
+
+#[tokio::test]
+async fn a_retry_deferred_after_discovery_is_not_claimed() -> TestResult<()> {
+    assert_due_candidate_is_rechecked("retry_not_before").await
+}
+
+async fn assert_due_candidate_is_rechecked(deadline_column: &str) -> TestResult<()> {
     let fixture = fixture().await?;
     let (first, first_revision, first_version) = fixture.create_draft_page("First due").await?;
     let (second, second_revision, second_version) = fixture.create_draft_page("Postponed").await?;
@@ -250,20 +272,20 @@ async fn a_schedule_postponed_after_discovery_is_not_claimed() -> TestResult<()>
             .await?;
     }
 
-    // Inject the reschedule after both candidates have been discovered but before
-    // the sweep can claim the second job.
+    // Change the second candidate's deadline after discovery but before its locked claim.
     fixture
         .db
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,
-            "CREATE TRIGGER postpone_next_after_first_claim
+            format!(
+                "CREATE TRIGGER postpone_next_after_first_claim
          AFTER UPDATE OF state ON page_publish_jobs
          WHEN NEW.state = 'executing'
          BEGIN
-           UPDATE page_publish_jobs SET publish_at = NEW.lease_until
+           UPDATE page_publish_jobs SET {deadline_column} = NEW.lease_until
            WHERE state = 'scheduled' AND id != NEW.id;
          END"
-            .to_string(),
+            ),
         ))
         .await?;
     let due = (now + ChronoDuration::hours(1)).into();
@@ -278,7 +300,8 @@ async fn a_schedule_postponed_after_discovery_is_not_claimed() -> TestResult<()>
     let postponed = fixture.job(second).await?;
     assert_eq!(postponed.state, "scheduled");
     assert_eq!(postponed.attempts, 0);
-    assert!(postponed.publish_at > due);
+    let resulting_deadline = postponed.retry_not_before.unwrap_or(postponed.publish_at);
+    assert!(resulting_deadline > due);
     Ok(())
 }
 
@@ -340,20 +363,18 @@ async fn failed_job_completion_rolls_back_the_page_publication() -> TestResult<(
     let fixture = fixture().await?;
     let (page_id, revision, version) = fixture.create_draft_page("Atomic publication").await?;
     let now = Utc::now();
+    let publish_at = (now + ChronoDuration::minutes(10)).to_rfc3339();
     fixture
         .service
         .schedule_publish(
             fixture.tenant_id,
             SecurityContext::system(),
             page_id,
-            fixture.schedule_input(
-                &(now + ChronoDuration::minutes(10)).to_rfc3339(),
-                page_id,
-                &revision,
-                version,
-            ),
+            fixture.schedule_input(&publish_at, page_id, &revision, version),
         )
         .await?;
+    fixture.move_schedule_into_past(page_id).await?;
+    let original_publish_at = fixture.job(page_id).await?.publish_at;
     fixture
         .db
         .execute_raw(Statement::from_string(
@@ -368,7 +389,8 @@ async fn failed_job_completion_rolls_back_the_page_publication() -> TestResult<(
         ))
         .await?;
 
-    let due = (now + ChronoDuration::hours(1)).into();
+    // Advance the sweep's clock without sleeping; the host's live clock is still before retry.
+    let due = (now + ChronoDuration::minutes(5)).fixed_offset();
     assert_eq!(
         fixture
             .service
@@ -385,6 +407,15 @@ async fn failed_job_completion_rolls_back_the_page_publication() -> TestResult<(
     let job = fixture.job(page_id).await?;
     assert_eq!(job.state, "scheduled");
     assert!(job.publish_operation_id.is_none());
+    assert_eq!(job.publish_at, original_publish_at);
+    let deadline = job.retry_not_before.ok_or_else(|| {
+        std::io::Error::other("transient failure did not persist a retry deadline")
+    })?;
+    assert_eq!(
+        deadline.timestamp() - due.timestamp(),
+        30,
+        "the first failure should defer retries for 30 seconds"
+    );
 
     fixture
         .db
@@ -393,16 +424,34 @@ async fn failed_job_completion_rolls_back_the_page_publication() -> TestResult<(
             "DROP TRIGGER reject_publish_completion".to_string(),
         ))
         .await?;
-    assert_eq!(
-        fixture
-            .service
-            .process_due_publish_jobs_as_of(due, 10)
-            .await?,
-        1
+    // Simulate another worker with its own service and no in-memory claim or pace state.
+    let other = PageService::new(
+        fixture.db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(fixture.db.clone()))),
     );
+    #[cfg(feature = "runtime")]
+    {
+        let adapter = PageScheduledPublishWorkAdapter::new(other.clone())
+            .with_sweep_interval(std::time::Duration::ZERO);
+        assert!(
+            adapter
+                .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
+                .await?
+                .is_none()
+        );
+    }
+    assert_eq!(
+        other
+            .process_due_publish_jobs_as_of(deadline - ChronoDuration::seconds(1), 10)
+            .await?,
+        0
+    );
+    assert_eq!(fixture.job(page_id).await?.attempts, 1);
+    assert_eq!(other.process_due_publish_jobs_as_of(deadline, 10).await?, 1);
     let job = fixture.job(page_id).await?;
     assert_eq!(job.state, "published");
     assert_eq!(job.attempts, 2);
+    assert!(job.retry_not_before.is_none());
     assert!(job.publish_operation_id.is_some());
     Ok(())
 }
@@ -584,6 +633,15 @@ async fn reschedule_rewrites_the_pending_job() -> TestResult<()> {
             ),
         )
         .await?;
+    page_publish_job::Entity::update_many()
+        .col_expr(
+            page_publish_job::Column::RetryNotBefore,
+            Expr::value((Utc::now() + ChronoDuration::hours(2)).fixed_offset()),
+        )
+        .col_expr(page_publish_job::Column::Attempts, Expr::value(1))
+        .filter(page_publish_job::Column::Id.eq(first.id))
+        .exec(&fixture.db)
+        .await?;
     let second = fixture
         .service
         .schedule_publish(
@@ -600,6 +658,8 @@ async fn reschedule_rewrites_the_pending_job() -> TestResult<()> {
         .await?;
     assert_eq!(first.id, second.id);
     assert_ne!(first.publish_at, second.publish_at);
+    assert_eq!(second.attempts, 0);
+    assert!(fixture.job(page_id).await?.retry_not_before.is_none());
     Ok(())
 }
 
@@ -697,6 +757,70 @@ async fn page_publish_schedule_reports_the_latest_job() -> TestResult<()> {
         .ok_or_else(|| std::io::Error::other("schedule is missing"))?;
     assert_eq!(view.state.as_str(), "scheduled");
     assert_eq!(view.page_id, page_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sweep_limits_recovery_without_using_the_publication_batch() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let now = Utc::now();
+    let mut ids = Vec::new();
+    for (name, minutes) in [
+        ("Oldest stranded", 10),
+        ("Next stranded", 20),
+        ("Normally due", 5),
+    ] {
+        let (page_id, revision, version) = fixture.create_draft_page(name).await?;
+        fixture
+            .service
+            .schedule_publish(
+                fixture.tenant_id,
+                SecurityContext::system(),
+                page_id,
+                fixture.schedule_input(
+                    &(now + ChronoDuration::minutes(minutes)).to_rfc3339(),
+                    page_id,
+                    &revision,
+                    version,
+                ),
+            )
+            .await?;
+        ids.push(page_id);
+    }
+    let [oldest, next, due] = ids
+        .try_into()
+        .map_err(|_| std::io::Error::other("expected three schedules"))?;
+    for page_id in [oldest, next] {
+        strand_job(&fixture, page_id, 1, Some(now.fixed_offset())).await?;
+    }
+
+    let cutoff = (now + ChronoDuration::hours(1)).fixed_offset();
+    let first = fixture
+        .service
+        .sweep_due_publish_jobs_as_of(cutoff, 1)
+        .await?;
+    assert_eq!(first.reaped.requeued, 1);
+    assert_eq!(first.published, 1);
+    assert_eq!(fixture.job(oldest).await?.state, "scheduled");
+    assert_eq!(fixture.job(next).await?.state, "executing");
+    assert_eq!(fixture.job(due).await?.state, "published");
+
+    let second = fixture
+        .service
+        .sweep_due_publish_jobs_as_of(cutoff, 1)
+        .await?;
+    assert_eq!(second.reaped.requeued, 1);
+    assert_eq!(second.published, 1);
+    assert_eq!(fixture.job(oldest).await?.state, "published");
+    assert_eq!(fixture.job(next).await?.state, "scheduled");
+
+    let third = fixture
+        .service
+        .sweep_due_publish_jobs_as_of(cutoff, 1)
+        .await?;
+    assert_eq!(third.reaped.requeued, 0);
+    assert_eq!(third.published, 1);
+    assert_eq!(fixture.job(next).await?.state, "published");
     Ok(())
 }
 
@@ -1197,19 +1321,23 @@ async fn scheduler_adapter_leaves_other_tenants_jobs_untouched() -> TestResult<(
     Ok(())
 }
 
-/// The default cadence is what keeps a per-second host poll from spending a transiently failing
-/// job's whole attempt budget in seconds. This pins the pace to the claim path.
+/// Concurrent polls must share one pace window, even while the job remains runnable.
 #[cfg(feature = "runtime")]
 #[tokio::test]
-async fn scheduler_adapter_paces_executions_at_the_default_interval() -> TestResult<()> {
+async fn scheduler_adapter_paces_concurrent_claims_at_the_default_interval() -> TestResult<()> {
     let fixture = fixture().await?;
     let adapter = PageScheduledPublishWorkAdapter::new(fixture.service.clone());
-    // The pace must outlast a few host polls, otherwise `MAX_PAGE_PUBLISH_JOB_ATTEMPTS` covers
-    // seconds of outage instead of minutes.
     const { assert!(PAGE_PUBLISH_SWEEP_INTERVAL_SECS >= 10) };
 
+    assert!(
+        adapter
+            .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
+            .await?
+            .is_none()
+    );
+
     let (page_id, revision, version) = fixture.create_draft_page("Adapter pace").await?;
-    let publish_at = (Utc::now() - ChronoDuration::minutes(1)).to_rfc3339();
+    let publish_at = (Utc::now() + ChronoDuration::minutes(1)).to_rfc3339();
     fixture
         .service
         .schedule_publish(
@@ -1220,18 +1348,32 @@ async fn scheduler_adapter_paces_executions_at_the_default_interval() -> TestRes
         )
         .await?;
 
-    let first = adapter
-        .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
-        .await?
-        .ok_or_else(|| std::io::Error::other("a due job must be claimed"))?;
-    adapter.execute(first).await?;
+    fixture.move_schedule_into_past(page_id).await?;
+
+    let other = adapter.clone();
+    let (first, second) = tokio::join!(
+        adapter.claim(PAGE_SCHEDULED_PUBLISH_WORKER),
+        other.claim(PAGE_SCHEDULED_PUBLISH_WORKER),
+    );
+    let (first, second) = (first?, second?);
+    assert_ne!(
+        first.is_some(),
+        second.is_some(),
+        "an empty poll must not arm the window, and only one concurrent poll can claim"
+    );
     assert!(
         adapter
             .claim(PAGE_SCHEDULED_PUBLISH_WORKER)
             .await?
             .is_none(),
-        "a claim immediately after an execution must wait out the pace window"
+        "the still-runnable job must not be claimed again inside the window"
     );
+
+    let item = first
+        .or(second)
+        .ok_or_else(|| std::io::Error::other("missing claim"))?;
+    adapter.execute(item).await?;
+    assert_eq!(fixture.job(page_id).await?.state, "published");
     Ok(())
 }
 

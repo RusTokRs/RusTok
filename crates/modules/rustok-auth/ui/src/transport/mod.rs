@@ -86,7 +86,7 @@ struct ForgotPasswordPayload {
 }
 
 #[cfg(feature = "ssr")]
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Deserialize)]
 struct RestAuthResponse {
     access_token: String,
     /// Server-side only: moved into the host's HttpOnly BFF cookie and
@@ -95,6 +95,7 @@ struct RestAuthResponse {
     #[allow(dead_code)]
     token_type: String,
     expires_in: u64,
+    refresh_expires_at: i64,
     user: RestUserInfo,
 }
 
@@ -202,12 +203,19 @@ fn now_unix_secs() -> i64 {
     }
 }
 
-fn access_session_deadline(now: i64, expires_in: u64) -> Result<i64, AuthError> {
+fn access_session_deadline(
+    now: i64,
+    expires_in: u64,
+    access_token: &str,
+) -> Result<i64, AuthError> {
     let ttl = i64::try_from(expires_in).map_err(|_| AuthError::Network)?;
-    if ttl == 0 {
-        return Err(AuthError::Network);
-    }
-    now.checked_add(ttl).ok_or(AuthError::Network)
+    let projected_deadline = now.checked_add(ttl).ok_or(AuthError::Network)?;
+    let token_deadline =
+        crate::core::access_expiry_from_token(access_token).ok_or(AuthError::Network)?;
+    let deadline = projected_deadline.min(token_deadline);
+    (deadline > now)
+        .then_some(deadline)
+        .ok_or(AuthError::Network)
 }
 
 #[cfg(feature = "ssr")]
@@ -215,10 +223,8 @@ fn rest_payload_to_native(
     payload: RestAuthResponse,
     tenant: String,
 ) -> Result<NativeAuthPayload, AuthError> {
-    if payload.access_token.is_empty() {
-        return Err(AuthError::Network);
-    }
-    let expires_at = access_session_deadline(now_unix_secs(), payload.expires_in)?;
+    let expires_at =
+        access_session_deadline(now_unix_secs(), payload.expires_in, &payload.access_token)?;
     Ok(NativeAuthPayload {
         user: AuthUser {
             id: payload.user.id,
@@ -394,16 +400,24 @@ pub(crate) async fn refresh_session_unlocked(
 }
 
 /// Server-side (SSR host) refresh-token exchange for building the
-/// request auth snapshot. Returns the rotated server-only credential so
-/// the host can re-issue its BFF envelope without exposing its seed.
+/// request auth snapshot. Returns the rotated server-only credential and its
+/// owner deadline so the host can re-issue its BFF envelope without exposing its seed.
 #[cfg(feature = "ssr")]
 pub async fn exchange_refresh_token_ssr(
     credential: crate::core::RefreshCredential,
     expected_tenant_id: Option<&str>,
-) -> Result<(AuthUser, AuthSession, crate::core::RefreshCredential), AuthError> {
-    let (payload, rotated) =
+) -> Result<
+    (
+        AuthUser,
+        AuthSession,
+        crate::core::RefreshCredential,
+        crate::core::RefreshCookieExpiry,
+    ),
+    AuthError,
+> {
+    let (payload, rotated, expiry) =
         native_server_adapter::exchange_refresh_token_ssr(credential, expected_tenant_id).await?;
-    Ok((payload.user, payload.session, rotated))
+    Ok((payload.user, payload.session, rotated, expiry))
 }
 
 /// Accept an admin-issued invite: creates the account with the
@@ -541,17 +555,37 @@ mod response_contract_tests {
     }
 
     #[test]
-    fn access_session_deadline_requires_positive_representable_ttl() {
-        assert_eq!(access_session_deadline(100, 900), Ok(1_000));
-        assert_eq!(access_session_deadline(100, 0), Err(AuthError::Network));
+    fn access_session_deadline_uses_the_earliest_positive_expiry() {
+        const ACCESS_TOKEN: &str = "header.eyJleHAiOjcwMH0.signature";
+        assert_eq!(access_session_deadline(100, 900, ACCESS_TOKEN), Ok(700));
+        assert_eq!(access_session_deadline(100, 100, ACCESS_TOKEN), Ok(200));
         assert_eq!(
-            access_session_deadline(100, u64::MAX),
+            access_session_deadline(700, 900, ACCESS_TOKEN),
             Err(AuthError::Network)
         );
         assert_eq!(
-            access_session_deadline(i64::MAX, 1),
+            access_session_deadline(100, 0, ACCESS_TOKEN),
             Err(AuthError::Network)
         );
+        assert_eq!(
+            access_session_deadline(100, u64::MAX, ACCESS_TOKEN),
+            Err(AuthError::Network)
+        );
+        assert_eq!(
+            access_session_deadline(i64::MAX, 1, ACCESS_TOKEN),
+            Err(AuthError::Network)
+        );
+        for malformed in [
+            "",
+            "not-a-token",
+            "header.e30.signature",
+            "header.eyJleHAiOi0xMDB9.signature",
+        ] {
+            assert_eq!(
+                access_session_deadline(100, 900, malformed),
+                Err(AuthError::Network)
+            );
+        }
     }
 
     #[test]

@@ -15,8 +15,14 @@ entry_type = "EventsModule"
 leptos_crate = "rustok-events-admin"
 route_segment = "events"
 nav_label = "Events"
+next_package = "@rustok/events-admin"
 
 [provides.admin_ui.i18n]
 default_locale = "en"
 supported_locales = ["en", "ru"]
 leptos_locales_path = "admin/locales"
+
+[[provides.admin_ui.child_pages]]
+subpath = "connector"
+title = "Iggy Connector"
+nav_label = "Iggy Connector"

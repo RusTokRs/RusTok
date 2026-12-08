@@ -9,6 +9,23 @@
  */
 
 import {
+  fetchProductRelations,
+  addProductRelation,
+  removeProductRelation,
+  reorderProductRelations,
+  type ProductRelationType,
+  type AddProductRelationInput
+} from '@rustok/product-relations-admin/api';
+import {
+  createBundle,
+  updateBundle,
+  addBundleItem,
+  removeBundleItem,
+  type CreateBundleInput,
+  type UpdateBundleInput,
+  type AddBundleItemInput
+} from '@rustok/product-bundles-admin/api';
+import {
   createProduct,
   initialVariantInput,
   productWriteOutcome,
@@ -40,27 +57,14 @@ import {
   previewVariantAxes,
   getCategoryEffectiveForm,
   fetchProductAttributeValues,
-  fetchProductRelations,
-  addProductRelation,
-  removeProductRelation,
-  reorderProductRelations,
   fetchActivePriceLists,
   upsertVariantPrice,
   previewVariantDiscount,
   applyVariantDiscount,
   listProducts,
-  createBundle,
-  updateBundle,
-  addBundleItem,
-  removeBundleItem,
   type UpdateProductInput,
-  type ProductRelationType,
-  type AddProductRelationInput,
   type UpsertVariantPriceInput,
   type VariantDiscountInput,
-  type CreateBundleInput,
-  type UpdateBundleInput,
-  type AddBundleItemInput,
   type VariantAxesPreview,
   type SetVariantAxesInput
 } from '..';

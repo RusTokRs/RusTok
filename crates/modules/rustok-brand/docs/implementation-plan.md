@@ -10,6 +10,11 @@ last_reviewed: 2026-11-04
 
 # `rustok-brand` implementation plan
 
+The Next.js `@rustok/brand-admin` owner package mounts `/dashboard/brands`
+and contributes its own menu entry. The Product editor consumes its public
+APIs and reusable controls only under the effective module policy. This
+ownership cutover does not certify browser parity.
+
 ## Scope
 
 Brand catalog, manufacturers, media presentation, and product associations.

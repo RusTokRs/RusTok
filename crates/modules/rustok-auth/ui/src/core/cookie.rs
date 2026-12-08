@@ -5,6 +5,7 @@
 pub enum RefreshCookieError {
     Malformed,
     Duplicate,
+    InvalidExpiry,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -60,6 +61,7 @@ impl RefreshCredential {
         &self.tenant
     }
 
+    #[cfg(any(feature = "ssr", test))]
     pub(super) fn cookie_value(&self) -> String {
         format!("{}.{}.{}", self.tenant, self.token, self.seed)
     }

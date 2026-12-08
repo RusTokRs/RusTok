@@ -45,9 +45,11 @@ A replacement with a distinct ID is not an edit of the prior item. Simultaneous
 edits to the same value, ambiguous arrays and
 incompatible reorderings stop in a read-only conflict state. The local copies
 and conflicting paths remain visible until the author copies or explicitly
-discards them. Records are retired only after a confirmed save. Each save uses a fresh immutable
-storage key, so compare-before-delete cannot race a peer replacing the bytes of
-a record that was already read.
+discards them. A confirmed server save may retire local records only when no newer
+edits remain. Otherwise the editor updates its base revision and retains the existing
+records until the newer draft is written to browser storage. Each browser save uses a
+fresh immutable storage key and retires consumed records only after that write succeeds,
+so it cannot delete a peer's newer record.
 
 Browser recovery is disabled when the host does not supply a scope. A single
 record is limited to 2 MiB to stay within common browser storage quotas; quota,
@@ -312,6 +314,10 @@ the isolated iframe canvas, forwards geometry/hover/focus/keyboard events, compl
 selected-layer drag/drop, commits bounded resize patches and participates in peer-write fencing.
 Both framework adapters use the same Page Builder resize policy for pointer and keyboard
 input: a 4px grid, 24px/20px minimum width/height and a 100,000px maximum on either axis.
+A canvas admits only one pointer resize at a time, even when different pointer types
+each report a primary pointer. The captured document, target, geometry and zoom must
+still match when a resize commits. Ending or cancelling the gesture clears its
+ownership before releasing browser pointer capture.
 The Leptos Rust runtime and JS adapter share a document nonce plus editor-root scope so their
 own confirmed writes advance one baseline; other tabs or editor roots fence stale editors.
 The Leptos workspace retains its browser-owned channel in local reactive storage

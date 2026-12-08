@@ -6,7 +6,7 @@ description = "Brand catalog, manufacturers, media presentation, and category sc
 ownership = "first_party"
 trust_level = "verified"
 ui_classification = "admin_only"
-recommended_admin_surfaces = ["leptos-admin"]
+recommended_admin_surfaces = ["leptos-admin", "next-admin"]
 
 [dependencies]
 product = { version_req = ">=0.1.0" }
@@ -15,6 +15,7 @@ product = { version_req = ">=0.1.0" }
 entry_type = "BrandModule"
 
 [provides.admin_ui]
+next_package = "@rustok/brand-admin"
 leptos_crate = "rustok-brand-admin"
 route_segment = "brands"
 nav_label = "Brands"

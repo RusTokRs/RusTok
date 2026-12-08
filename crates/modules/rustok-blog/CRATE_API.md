@@ -340,7 +340,7 @@ projection:
 
 - is tenant-scoped and idempotent through the Blog delivery ledger, where the
 event id is an exact-delivery receipt key only;
-- captures the per-post `projection_revision`, reads the authoritative approved
+- captures the post-owned `comment_projection_revision`, reads the authoritative approved
 public total through `CommentsThreadPort` outside a Blog transaction, then locks
 the tenant-scoped Blog post and retries the owner read if a newer projection
 revision committed while the read was in flight;
@@ -348,18 +348,23 @@ revision committed while the read was in flight;
 storage-range conversion; negative persisted counters and values above the Blog
 storage range fail closed rather than wrapping or saturating;
 - atomically commits the count update, delivery receipt and incremented
-`projection_revision`; it does **not** mutate Blog business `version` or
+`comment_projection_revision`; it does **not** mutate Blog business `version` or
 business `updated_at`;
 - publishes neutral `ReindexRequested { target_type: "blog" }` only when the
 absolute `comment_count` changes;
-- includes the latest committed `projection_revision` in the public snapshot
+- includes the post-owned `comment_projection_revision` (serialized as `projection_revision`) in the public snapshot
 identity. The bounded snapshot writer compares that revision before and after
 the live Comments read and skips the write if the projection changed.
 
-A one-time reconciliation of pre-existing persisted `comment_count` values from
-a bounded/batch authoritative Comments read remains a P0 prerequisite. The
-PostgreSQL concurrency, replay, retention and rollback harnesses are present but
-runtime execution evidence is still pending.
+Pre-existing persisted `comment_count` values are repaired by the bounded,
+tenant-scoped `blog reconcile-comment-counts` CLI command. The command uses the
+Comments owner port, a resumable post-ID cursor and the per-post projection
+revision fence shared with event projection. Each successful non-dry-run
+owner read advances the same post generation even when the count is unchanged;
+dry-run only compares a stable read. It does not create synthetic delivery
+receipts or mutate the post business revision. Its machine-readable result includes each changed
+post's previous and authoritative counts. Run it for every tenant. PostgreSQL
+concurrency, replay, retention and rollback execution evidence remains pending.
 
 - public comment creation performs the public post/channel boundary twice: before
   the external Comments create and again after it; if publication, channel

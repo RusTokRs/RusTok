@@ -24,7 +24,7 @@ fn provider_describes_blog_commands() {
 }
 
 #[tokio::test]
-async fn provider_dispatches_both_commands_and_preserves_typed_failures() {
+async fn provider_dispatches_commands_and_preserves_typed_failures() {
     let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
     let provider = command_provider(&runtime);
 

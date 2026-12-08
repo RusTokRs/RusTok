@@ -12,6 +12,8 @@ external callback destinations fall back to `/dashboard`.
 
 - Provide the React/Next admin host for teams working in the Next ecosystem.
 - Mount module-owned Next admin packages from `packages/*`.
+- The Auth package owns identity workspaces and account navigation. Route
+  admission and session infrastructure remain host responsibilities.
 - Keep module UX out of core navigation: each module registers its own Next admin entrypoint from `packages/*`/`@rustok/*-admin`, and the shell filters those entries by enabled module slug.
 - Stay aligned with the Leptos admin contract without becoming the primary auto-deploy admin stack.
 - Keep URL-owned typed route-selection parity with `apps/admin`.

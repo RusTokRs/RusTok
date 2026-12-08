@@ -4,6 +4,24 @@ pub use session::{
     EditorSessionAction, EditorSessionEffect, EditorSessionState, gate_error_message,
 };
 
+/// A canvas owns at most one pointer resize at a time. Different pointer types
+/// can each produce a primary pointer, so primary status alone is not exclusive.
+#[cfg(any(
+    all(
+        target_arch = "wasm32",
+        any(feature = "wasm-client", feature = "dioxus-web")
+    ),
+    test
+))]
+pub(crate) fn can_start_resize_pointer(
+    listeners_ready: bool,
+    has_active_gesture: bool,
+    button: i16,
+    is_primary: bool,
+) -> bool {
+    listeners_ready && !has_active_gesture && button == 0 && is_primary
+}
+
 /// One resize policy for the Leptos and Dioxus Page Builder authoring surfaces.
 #[cfg(any(target_arch = "wasm32", feature = "dioxus-web", test))]
 pub(crate) fn page_builder_resize_policy() -> fly_ui::ResizePolicy {

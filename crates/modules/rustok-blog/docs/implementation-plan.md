@@ -61,8 +61,10 @@ certification wording below where it implies executed or complete readiness.
   CommentsThreadPort and fences concurrent absolute-count writes with a
   per-post projection revision. Event ULIDs are exact-delivery identities only,
   never causal order. The degraded public-snapshot policy is fail-closed and
-  implemented in both storefronts. Remaining P0 acceptance: one-time
-  reconciliation of persisted counts and PostgreSQL replay/concurrency/
+  implemented in both storefronts. A bounded, tenant-scoped
+  `blog reconcile-comment-counts` command now repairs pre-cutover persisted
+  counts using a resumable post-ID cursor. Remaining P0 acceptance is to run
+  the command for every tenant and complete PostgreSQL replay/concurrency/
   retention/rollback evidence. The ADR is not complete until those gates pass.
 
 On 2026-11-27 the corrected guard and all 15 fixtures passed. The Blog Next.js
@@ -83,17 +85,21 @@ a ULID is never a causal frontier. Delayed body edits, approvals, spam
 transitions and deletes therefore converge to the same current owner state.
 
 The delivery row remains an exact event-identity receipt and records the
-resulting count delta for diagnostics. The independent Blog post projection
-revision advances in processing order under the post lock. Retention preserves
-the maximum projection revision per tenant/post, not the greatest ULID or one
-frontier per comment. Search reindex is published only when the authoritative
+resulting count delta for diagnostics. The durable Blog post generation lives
+in `blog_posts.comment_projection_revision` and advances under the post lock
+for every accepted event or non-dry-run reconciliation, even when the count is
+unchanged. Retention preserves the highest actual delivery receipt for now,
+but does not own the generation. Search reindex is published only when the authoritative
 count changes. The handler uses the host-selected transactional Events writer;
 it creates no second event type, Outbox or transport.
 
 The owner read runs outside a Blog transaction. Blog captures the current
 per-post projection revision, reads Comments with a bounded port deadline,
 then locks the Blog post and compares the revision again. If another delivery
-committed during the read, Blog retries with a fresh owner read. This prevents
+or reconciliation committed during the read, Blog retries with a fresh owner read.
+The forward migration seeds the post generation from the maximum existing
+receipt revision. Old projection writers must be stopped before migration;
+mixed-version projection writes and downgrade are not supported. This prevents
 holding a pooled Blog database connection across a port call and prevents an
 older concurrent read from overwriting a newer completed projection.
 
@@ -114,9 +120,12 @@ as zero.
 Required remaining cross-owner work:
 
 1. Reconcile existing `blog_post.comment_count` values from authoritative
-   Comments state. Historical delivery deltas are not a source of truth. Use a
-   bounded/batch owner read if reconciliation spans multiple posts; do not
-   introduce an N+1 request-path loop.
+   Comments state. Historical delivery deltas are not a source of truth. The
+   operator-only `blog reconcile-comment-counts` command now processes
+   tenant-scoped, bounded post-ID pages and can resume with `--after-post-id`.
+   Its per-post owner reads are outside request paths and fenced against newer
+   delivery revisions. Run every tenant to completion; do not add a second
+   event ledger or a request-path reconciliation loop.
 2. Verify permutations of create/approve/edit/spam/delete, same-millisecond
    and clock-skewed IDs, duplicates, concurrent deliveries, cross-post
    identity collisions, restart, retention, snapshot invalidation and
@@ -226,8 +235,12 @@ removal is approved.
    an N+1 request-path loop is not acceptable. Preserve Search/list response
    contracts or version them deliberately.
 4. **Reconcile existing counts.** Historical ledger deltas are not authoritative
-   after the cutover. Recompute existing counts from Comments owner state using a
-   bounded/batch read before declaring the projection fully reconciled.
+   after the cutover. Run `blog reconcile-comment-counts --tenant-id <uuid>`
+   for every tenant, continuing with the returned `--after-post-id` cursor
+   until the command returns no next cursor. Review the returned per-post
+   previous/authoritative count pairs and complete PostgreSQL
+   replay/concurrency/retention/rollback verification before declaring the
+   projection fully reconciled.
 5. **Keep Search refresh proportional to actual Search changes.** Continue using
    the canonical Search/Events contract. Publish a reindex request only when the
    indexed Blog document actually changes; use an existing Search coalescing or
@@ -270,7 +283,7 @@ written.
 
 | Priority | Boundary and current evidence | Required result before complete reference acceptance |
 | --- | --- | --- |
-| P0 | The comment projection now re-reads authoritative Comments state and no longer orders by ULID; persisted counts still need reconciliation | Reconcile existing counts from Comments owner state and execute PostgreSQL out-of-order, concurrent, duplicate, restart, retention and transactional rollback regressions. |
+| P0 | The comment projection re-reads authoritative Comments state and a bounded tenant/cursor CLI repair is implemented | Run reconciliation for every tenant and execute PostgreSQL out-of-order, concurrent, duplicate, restart, retention and transactional rollback regressions before closing acceptance. |
 | P1 | Blog-owned catalog/validation/preview services, REST/GraphQL/native adapters and host preview/property bindings are implemented in source; mounted editor behavior remains unexecuted | Execute catalog, property validation and preview through the real editor. Manifest/registry adapter tests alone cannot satisfy this gate. |
 | P1 | Both editors construct typed partial updates from the loaded locale/revision snapshot; core and native HTTP acknowledgement tests pass, including a write-only actor whose independent read is denied | Exercise fallback, stale-write, navigation and reload-failure behavior in both mounted clients. |
 | P1 | Post creation requires stable command identity. Both editors now persist the frozen command in tab storage | Verify response loss and recovery through both mounted clients, including storage failure, actor/tenant switch and a rejected detail reload after acknowledgement. |

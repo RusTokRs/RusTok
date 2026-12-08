@@ -20,3 +20,8 @@ pub use ui::{
     AcceptInvite, AuthAdmin, Login, OAuthAppsPage, Profile, Register, ResetPassword, Security,
     UserDetails, Users, VerifyEmail,
 };
+
+/// Resolves owner-authored labels for the host shell.
+pub fn translate_ui(locale: Option<&str>, key: &str, fallback: &str) -> String {
+    i18n::t(locale, key, fallback)
+}

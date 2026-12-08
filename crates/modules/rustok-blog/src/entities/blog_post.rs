@@ -22,6 +22,7 @@ pub struct Model {
     pub is_pinned: bool,
     pub pinned_at: Option<DateTimeWithTimeZone>,
     pub comment_count: i32,
+    pub comment_projection_revision: i64,
     pub version: i32,
 }
 

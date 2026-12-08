@@ -27,8 +27,8 @@
   policy, and native sidebar disclosures provide navigation without hydration.
 - The sidebar lists registered module pages and `nav_item` contributions
   only when the owner enables their module for the current tenant.
-  Host-mounted Email and MCP operator routes are not module UI registrations;
-  their menu visibility uses the same module slugs as their route guards.
+  Email, Events (including its Iggy connector), and RBAC use owner-declared
+  menu entries. MCP remains a host-mounted capability route.
 - Composes cross-module workflows only through public owner contracts; the search page uses product-owned catalog metadata through `SearchAdminComposition` without moving product or search logic into the host.
 - Provides route query sanitization/writer policy to `leptos-ui-routing` while `rustok-api` owns the typed admin query schema.
 - Stays in functional parity work with `apps/next-admin`, but remains the primary auto-deploy admin stack.

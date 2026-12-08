@@ -920,7 +920,6 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
         let conflict = peer_write_conflict;
         let base = recovery_base;
         let store = recovery_store.clone();
-        let consumed_records = recovery_bootstrap.consumed_records.clone();
         let status = recovery_status;
         let persisted = recovery_persisted;
         let current_session = session;
@@ -934,27 +933,18 @@ fn PageBuilderAdminWithControllerSession(inner: PageBuilderAdminWithControllerPr
                     project_data: submitted_project_data,
                 });
                 if let Some(store) = store.as_ref() {
-                    if matches!(&*status.peek(), DraftRecoveryStatus::Error(_)) {
-                        // The server save is confirmed, but a fatal/unreadable local record remains.
-                        // Do not consume or clear any recovery records without explicit user action.
-                        persisted.set(false);
-                    } else {
-                        let mut cleanup_error = store.clear_if_unchanged(&consumed_records).err();
-                        if !current_session.read().controller.editor().revision().dirty {
-                            if let Err(error) = store.clear_current() {
-                                cleanup_error.get_or_insert(error);
-                            }
-                            if let Some(error) = cleanup_error {
-                                status.set(DraftRecoveryStatus::SaveError(error));
-                                persisted.set(false);
-                            } else {
-                                status.set(DraftRecoveryStatus::Ready);
-                                persisted.set(true);
-                            }
-                        } else {
-                            if let Some(error) = cleanup_error {
-                                status.set(DraftRecoveryStatus::SaveError(error));
-                            }
+                    let dirty = current_session.read().controller.editor().revision().dirty;
+                    let recovery_status = (*status.peek()).clone();
+                    match recovery_status
+                        .clear_after_confirmed_save(dirty, || store.clear_current())
+                    {
+                        Ok(true) => {
+                            status.set(DraftRecoveryStatus::Ready);
+                            persisted.set(true);
+                        }
+                        Ok(false) => persisted.set(false),
+                        Err(error) => {
+                            status.set(DraftRecoveryStatus::SaveError(error));
                             persisted.set(false);
                         }
                     }

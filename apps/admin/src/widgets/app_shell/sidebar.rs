@@ -1,13 +1,16 @@
 use leptos::prelude::*;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_location, use_query_map};
-use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant};
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant};
 
-use crate::app::modules::{AdminSlot, components_for_slot, module_navigation_entries};
+use crate::app::modules::{
+    AdminSlot, ShellLinkSection, components_for_slot, module_navigation_entries,
+};
 use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::use_admin_locale;
 use crate::widgets::app_shell::core::{
-    NavChild, build_module_nav_groups, can_inspect_rbac, href_is_active, module_group_icon,
+    ModuleNavAudience, NavChild, build_module_nav_groups, href_is_active, module_group_icon,
+    visible_shell_links,
 };
 
 #[component]
@@ -15,19 +18,27 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
     let i18n = use_admin_locale();
     let current_user = use_current_user();
     let tenant = use_tenant();
+    let auth = use_auth();
     let enabled_modules = use_enabled_modules();
 
+    let nav_audience = Signal::derive(move || {
+        current_user.with(|user| match user {
+            Some(user) => ModuleNavAudience::new(&user.role, &user.permissions),
+            None => ModuleNavAudience::new("", &[]),
+        })
+    });
     let module_nav_groups = Signal::derive(move || {
-        let mut enabled = enabled_modules.get();
-        // RBAC has its own permission-gated navigation entry below.
-        enabled.remove("rbac");
-        build_module_nav_groups(
-            module_navigation_entries(),
-            &enabled,
-            i18n.current().as_str(),
-            i18n.translate("app.nav.overview").as_ref(),
-            i18n.translate("app.nav.settings").as_ref(),
-        )
+        let enabled = enabled_modules.get();
+        nav_audience.with(|audience| {
+            build_module_nav_groups(
+                module_navigation_entries(),
+                &enabled,
+                audience,
+                i18n.current().as_str(),
+                i18n.translate("app.nav.overview").as_ref(),
+                i18n.translate("app.nav.settings").as_ref(),
+            )
+        })
     });
 
     view! {
@@ -77,12 +88,7 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                 <NavLink sidebar_open=sidebar_open href="/dashboard" icon="grid" label=move || i18n.translate("app.nav.dashboard").to_string() />
 
                 {move || {
-                    let role = current_user
-                        .get()
-                        .map(|u| u.role.to_uppercase())
-                        .unwrap_or_default();
-                    let is_admin = role == "ADMIN" || role == "SUPER_ADMIN";
-                    if !is_admin {
+                    if !nav_audience.with(ModuleNavAudience::is_admin) {
                         return ().into_any();
                     }
 
@@ -93,84 +99,24 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                             </Show>
                             <NavContainer
                                 sidebar_open=sidebar_open
-                                label=move || i18n.translate("app.nav.group.access").to_string()
-                                icon="users"
-                                children=vec![
-                                    NavChild { href: "/users".to_string(), label: i18n.translate("app.nav.users").to_string() },
-                                ]
-                            />
-                            <NavContainer
-                                sidebar_open=sidebar_open
                                 label=move || i18n.translate("app.nav.group.platform").to_string()
                                 icon="box"
                                 children=vec![
                                     NavChild { href: "/modules".to_string(), label: i18n.translate("app.nav.modules").to_string() },
-                                    NavChild { href: "/apps".to_string(), label: i18n.translate("app.nav.apps").to_string() },
                                     NavChild { href: "/install".to_string(), label: i18n.translate("app.nav.installer").to_string() },
                                 ]
                             />
                             {move || {
                                 let enabled = enabled_modules.get();
-                                let links: Vec<_> = [
-                                    ("mcp", "/mcp", "app.nav.mcp"),
-                                    ("email", "/email", "app.nav.email"),
-                                ]
-                                .into_iter()
-                                .filter(|(slug, _, _)| enabled.contains(*slug))
-                                .map(|(_, href, key)| NavChild {
-                                    href: href.to_string(),
-                                    label: i18n.translate(key),
-                                })
-                                .collect();
-                                if links.is_empty() {
-                                    return ().into_any();
-                                }
-                                view! {
-                                    <NavContainer
-                                        sidebar_open=sidebar_open
-                                        label=move || i18n.translate("app.nav.group.operations").to_string()
-                                        icon="activity"
-                                        children=links
-                                    />
-                                }.into_any()
+                                let locale = i18n.current().as_str().to_owned();
+                                visible_shell_links(&enabled, true, current_user.with(Option::is_some))
+                                    .filter(|link| link.section == ShellLinkSection::Management)
+                                    .map(|link| {
+                                        let label = (link.translate)(Some(&locale), link.label_key, link.label);
+                                        view! { <NavLink sidebar_open=sidebar_open href=link.href icon=link.icon label=label /> }
+                                    })
+                                    .collect_view()
                             }}
-
-                            <Show when=move || !module_nav_groups.get().is_empty()>
-                                <div class="pt-3">
-                                    <Show when=move || sidebar_open.get()>
-                                        <NavGroupLabel label=move || i18n.translate("app.nav.modulePlugins").to_string() />
-                                    </Show>
-                                    {move || {
-                                        module_nav_groups
-                                            .get()
-                                            .into_iter()
-                                            .map(|group| {
-                                                let label = module_group_label(group.key);
-                                                view! {
-                                                    <Show when=move || sidebar_open.get()>
-                                                        <NavGroupLabel label=label.clone() />
-                                                    </Show>
-                                                    <div class="space-y-1">
-                                                        {group.items
-                                                            .into_iter()
-                                                            .map(|item| {
-                                                                view! {
-                                                                    <NavContainer
-                                                                        sidebar_open=sidebar_open
-                                                                        label=item.label
-                                                                        icon=module_group_icon(group.key)
-                                                                        children=item.children
-                                                                    />
-                                                                }
-                                                            })
-                                                            .collect_view()}
-                                                    </div>
-                                                }
-                                            })
-                                            .collect_view()
-                                    }}
-                                </div>
-                            </Show>
                             {move || {
                                 let enabled = enabled_modules.get();
                                 components_for_slot(AdminSlot::NavItem, Some(&enabled))
@@ -183,20 +129,101 @@ pub fn Sidebar(#[prop(into)] sidebar_open: Signal<bool>) -> impl IntoView {
                     .into_any()
                 }}
 
-                <Show when=move || {
-                    enabled_modules.get().contains("rbac")
-                        && current_user.get().is_some_and(|user| can_inspect_rbac(&user.permissions))
-                }>
-                    <NavLink sidebar_open=sidebar_open href="/modules/rbac" icon="users" label="RBAC" />
+                {move || {
+                    if !auth.client_scope().is_ready() {
+                        return ().into_any();
+                    }
+
+                    let links = current_user.with(|user| {
+                        user.as_ref().map(|user| {
+                            // Deployment capabilities are composed by the host;
+                            // each owner supplies its own link and admission rule.
+                            [rustok_mcp_admin::mcp_admin_nav(&user.permissions)]
+                                .into_iter()
+                                .flatten()
+                                .map(|(href, label)| NavChild {
+                                    href: href.to_string(),
+                                    label: label.to_string(),
+                                })
+                                .collect::<Vec<_>>()
+                        }).unwrap_or_default()
+                    });
+
+                    if links.is_empty() {
+                        return ().into_any();
+                    }
+                    view! {
+                        <div class="pt-3">
+                            <NavContainer
+                                sidebar_open=sidebar_open
+                                label=move || i18n.translate("app.nav.group.operations").to_string()
+                                icon="activity"
+                                children=links
+                            />
+                        </div>
+                    }.into_any()
+                }}
+
+                <Show when=move || !module_nav_groups.get().is_empty()>
+                    <div class="pt-3">
+                        <Show when=move || sidebar_open.get()>
+                            <NavGroupLabel label=move || i18n.translate("app.nav.modulePlugins").to_string() />
+                        </Show>
+                        {move || {
+                            module_nav_groups
+                                .get()
+                                .into_iter()
+                                .map(|group| {
+                                    let label = module_group_label(group.key);
+                                    view! {
+                                        <Show when=move || sidebar_open.get()>
+                                            <NavGroupLabel label=label.clone() />
+                                        </Show>
+                                        <div class="space-y-1">
+                                            {group.items
+                                                .into_iter()
+                                                .map(|item| {
+                                                    view! {
+                                                        <NavContainer
+                                                            sidebar_open=sidebar_open
+                                                            label=item.label
+                                                            icon=module_group_icon(group.key)
+                                                            children=item.children
+                                                        />
+                                                    }
+                                                })
+                                                .collect_view()}
+                                        </div>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </div>
                 </Show>
 
-                <div class="pt-3">
-                    <Show when=move || sidebar_open.get()>
-                        <NavGroupLabel label=move || i18n.translate("app.nav.group.account").to_string() />
-                    </Show>
-                    <NavLink sidebar_open=sidebar_open href="/profile" icon="user" label=move || i18n.translate("app.nav.profile").to_string() />
-                    <NavLink sidebar_open=sidebar_open href="/security" icon="lock" label=move || i18n.translate("app.nav.security").to_string() />
-                </div>
+                {move || {
+                    let enabled = enabled_modules.get();
+                    let authenticated = current_user.with(Option::is_some);
+                    let admin = nav_audience.with(ModuleNavAudience::is_admin);
+                    let locale = i18n.current().as_str().to_owned();
+                    let links: Vec<_> = visible_shell_links(&enabled, admin, authenticated)
+                        .filter(|link| link.section == ShellLinkSection::Account)
+                        .collect();
+                    if links.is_empty() {
+                        return ().into_any();
+                    }
+                    view! {
+                        <div class="pt-3">
+                            <Show when=move || sidebar_open.get()>
+                                <NavGroupLabel label=move || i18n.translate("app.nav.group.account").to_string() />
+                            </Show>
+                            {links.into_iter().map(|link| {
+                                let label = (link.translate)(Some(&locale), link.label_key, link.label);
+                                view! { <NavLink sidebar_open=sidebar_open href=link.href icon=link.icon label=label /> }
+                            }).collect_view()}
+                        </div>
+                    }.into_any()
+                }}
             </nav>
 
             <div class="border-t border-sidebar-border p-2">

@@ -1,5 +1,5 @@
 import { PageContainer } from '@/widgets/app-shell';
-import { BrandsClient } from '@/modules/brands-client';
+import { BrandsPage } from '@rustok/brand-admin';
 
 export const metadata = {
   title: 'RusTok Admin: Brands'
@@ -11,7 +11,7 @@ export default function Page() {
       pageTitle='Brands'
       pageDescription='Manage brand directory, manufacturers, and category-scoped brand catalogs.'
     >
-      <BrandsClient />
+      <BrandsPage />
     </PageContainer>
   );
 }

@@ -2,7 +2,7 @@ import { auth } from '@/auth';
 import { PageContainer } from '@/widgets/app-shell';
 import { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import UsersView from '@/features/users/components/users-view';
+import { UsersView } from '@rustok/auth-admin';
 
 export const metadata: Metadata = {
   title: 'Dashboard : Users',

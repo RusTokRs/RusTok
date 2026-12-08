@@ -62,9 +62,30 @@ struct LeptosUiContract {
     #[serde(default)]
     nav_order: Option<usize>,
     #[serde(default)]
+    nav_permissions_any: Option<Vec<String>>,
+    #[serde(default)]
+    shell_links: Vec<ShellLinkContract>,
+    #[serde(default)]
     child_pages: Vec<AdminNestedPageContract>,
     #[serde(default)]
     components: Vec<AdminUiComponentContract>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShellLinkContract {
+    section: ShellLinkSection,
+    href: String,
+    icon: String,
+    label: String,
+    label_key: String,
+    detail_label_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ShellLinkSection {
+    Management,
+    Account,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -99,8 +120,10 @@ struct AdminUiEntry {
     nav_label: String,
     nav_group: String,
     nav_order: usize,
+    nav_permissions_any: Option<Vec<String>>,
     has_settings: bool,
     child_pages: Vec<AdminChildPageEntry>,
+    shell_links: Vec<ShellLinkContract>,
     components: Vec<AdminUiComponentEntry>,
 }
 
@@ -230,6 +253,8 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             nav_label: admin_ui.nav_label.unwrap_or_else(|| name.clone()),
             nav_group,
             nav_order,
+            nav_permissions_any: admin_ui.nav_permissions_any,
+            shell_links: admin_ui.shell_links,
             has_settings,
             child_pages: admin_ui
                 .child_pages
@@ -275,6 +300,28 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             slug,
             crate_ident: leptos_crate.replace('-', "_"),
         });
+    }
+
+    let mut claimed =
+        std::collections::HashSet::from(["/dashboard", "/modules", "/install", "/mcp"]);
+    for entry in &entries {
+        for link in &entry.shell_links {
+            let valid_path = link.href.strip_prefix('/').is_some_and(|path| {
+                path.split('/').all(|segment| {
+                    !segment.is_empty()
+                        && segment
+                            .bytes()
+                            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+                })
+            });
+            if !valid_path || !claimed.insert(link.href.as_str()) {
+                return Err(format!(
+                    "invalid or duplicate admin shell link `{}` from module `{}`",
+                    link.href, entry.slug
+                )
+                .into());
+            }
+        }
     }
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
@@ -377,12 +424,16 @@ fn render_admin_registry_codegen(
     out.push_str("    &[\n");
     for entry in entries {
         out.push_str(&format!(
-            "        super::GeneratedModuleNavigationEntry {{ module_slug: {slug:?}, route_segment: {route_segment:?}, nav_label: {nav_label:?}, nav_group: {nav_group:?}, nav_order: {nav_order}, has_settings: {has_settings}, child_pages: {child_pages} }},\n",
+            "        super::GeneratedModuleNavigationEntry {{ module_slug: {slug:?}, route_segment: {route_segment:?}, nav_label: {nav_label:?}, nav_group: {nav_group:?}, nav_order: {nav_order}, nav_permissions_any: {nav_permissions_any}, has_settings: {has_settings}, child_pages: {child_pages} }},\n",
             slug = entry.slug,
             route_segment = entry.route_segment,
             nav_label = entry.nav_label,
             nav_group = entry.nav_group,
             nav_order = entry.nav_order,
+            nav_permissions_any = entry.nav_permissions_any.as_ref().map_or_else(
+                || "None".to_string(),
+                |keys| format!("Some(&{keys:?})"),
+            ),
             has_settings = entry.has_settings,
             child_pages = if entry.child_pages.is_empty() {
                 "&[]".to_string()
@@ -393,6 +444,26 @@ fn render_admin_registry_codegen(
     }
     out.push_str("    ]\n");
     out.push_str("}\n\n");
+
+    out.push_str("pub fn module_shell_links() -> &'static [super::ModuleShellLink] { &[\n");
+    for entry in entries {
+        for link in &entry.shell_links {
+            out.push_str(&format!(
+                "    super::ModuleShellLink {{ module_slug: {slug:?}, section: super::ShellLinkSection::{section:?}, href: {href:?}, icon: {icon:?}, label: {label:?}, label_key: {label_key:?}, detail_label_key: {detail}, translate: {module}::translate_ui }},\n",
+                slug = entry.slug,
+                section = link.section,
+                href = link.href,
+                icon = link.icon,
+                label = link.label,
+                label_key = link.label_key,
+                detail = link.detail_label_key.as_ref().map_or_else(
+                    || "None".to_string(), |key| format!("Some({key:?})"),
+                ),
+                module = entry.crate_ident,
+            ));
+        }
+    }
+    out.push_str("] }\n\n");
 
     let mut labels = String::new();
     for entry in entries {

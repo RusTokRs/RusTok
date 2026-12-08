@@ -39,7 +39,13 @@ function assertNotContains(text, pattern, description) {
 
 const nextPackagePath = "apps/next-admin/packages/rustok-mcp/src/index.tsx";
 const nextRoutePath = "apps/next-admin/src/app/dashboard/mcp/page.tsx";
-const nextClientWrapperPath = "apps/next-admin/src/modules/mcp-admin-client.tsx";
+const nextWorkspacePath = "apps/next-admin/packages/rustok-mcp/src/workspace.tsx";
+const nextAccessPath = "apps/next-admin/packages/rustok-mcp/src/access.tsx";
+const nextNavPath = "apps/next-admin/packages/rustok-mcp/src/register.ts";
+const nextHostRegistryPath = "apps/next-admin/src/modules/index.ts";
+const leptosAccessPath = "crates/modules/rustok-mcp/admin/src/access.rs";
+const leptosSidebarPath = "apps/admin/src/widgets/app_shell/sidebar.rs";
+const mcpQueryPath = "crates/modules/rustok-mcp/src/graphql/query.rs";
 const leptosHostCargoPath = "apps/admin/Cargo.toml";
 const leptosHostRouterPath = "apps/admin/src/app/router.rs";
 const leptosLibPath = "crates/modules/rustok-mcp/admin/src/lib.rs";
@@ -61,7 +67,10 @@ const centralRegistryPath = "docs/modules/registry.md";
 for (const [file, description] of [
   [nextPackagePath, "expected MCP Next owner package entry"],
   [nextRoutePath, "expected thin MCP host route"],
-  [nextClientWrapperPath, "expected thin MCP Next client wrapper"],
+  [nextWorkspacePath, "expected MCP Next owner workspace"],
+  [nextAccessPath, "expected MCP Next owner access binding"],
+  [nextNavPath, "expected MCP Next owner navigation registration"],
+  [leptosAccessPath, "expected MCP Leptos access and navigation contract"],
   [leptosHostCargoPath, "expected MCP Leptos host dependency"],
   [leptosHostRouterPath, "expected MCP Leptos host route"],
   [leptosLibPath, "expected MCP Leptos admin crate root"],
@@ -83,7 +92,7 @@ for (const [file, description] of [
 
 const nextPackage = readRepo(nextPackagePath);
 const nextRoute = readRepo(nextRoutePath);
-const nextClientWrapper = readRepo(nextClientWrapperPath);
+const nextWorkspace = readRepo(nextWorkspacePath);
 const leptosHostCargo = readRepo(leptosHostCargoPath);
 const leptosHostRouter = readRepo(leptosHostRouterPath);
 const leptosLib = readRepo(leptosLibPath);
@@ -125,18 +134,27 @@ for (const marker of [
   assertContains(nextPackage, marker, `${nextPackagePath}: expected Next MCP owner marker ${marker}`);
 }
 
-assertContains(nextRoute, "import { McpAdminClient } from '@/modules/mcp-admin-client';", `${nextRoutePath}: route must mount the MCP client wrapper`);
-assertContains(nextRoute, "<McpAdminClient token={token} tenantSlug={tenantSlug} />", `${nextRoutePath}: route must pass host auth context into MCP owner UI`);
+assertContains(nextRoute, "import { McpWorkspace } from '@rustok/mcp-admin/workspace';", `${nextRoutePath}: route must mount the owner workspace`);
 assertNotContains(nextRoute, "mcpModuleScaffoldDrafts", `${nextRoutePath}: host route must not own MCP draft GraphQL`);
-assertContains(nextClientWrapper, "import { McpAdminPage, type McpAdminPageProps } from '@rustok/mcp-admin';", `${nextClientWrapperPath}: wrapper must mount the MCP owner package`);
-assertContains(nextClientWrapper, "graphql={graphqlRequest}", `${nextClientWrapperPath}: wrapper must inject the shared host GraphQL executor`);
-assertNotContains(nextClientWrapper, "mcpModuleScaffoldDrafts", `${nextClientWrapperPath}: wrapper must not own MCP draft GraphQL`);
+assertContains(nextWorkspace, "decision?.status !== 'allowed'", `${nextWorkspacePath}: direct entry must fail closed`);
+assertContains(nextWorkspace, "graphql={graphqlRequest}", `${nextWorkspacePath}: workspace must inject the scoped host GraphQL executor`);
+assertContains(readRepo(nextAccessPath), "mcpAdminAvailable", `${nextAccessPath}: admin access comes from the owner`);
+assertContains(readRepo(mcpQueryPath), "Permission::MCP_MANAGE", `${mcpQueryPath}: use effective MCP management permission`);
+assertContains(readRepo(nextNavPath), "registerAdminCapabilityNav(", `${nextNavPath}: nav must not depend on a tenant slug`);
+assertContains(readRepo(nextHostRegistryPath), "@rustok/mcp-admin/register", `${nextHostRegistryPath}: host must compose owner nav`);
+for (const removed of ["apps/next-admin/src/app/dashboard/mcp/layout.tsx", "apps/next-admin/src/modules/mcp-admin-client.tsx"]) {
+  if (existsSync(repoPath(removed))) fail(`${removed}: remove stale host MCP wrappers`);
+}
 assertContains(leptosHostCargo, "rustok-mcp-admin", `${leptosHostCargoPath}: host must depend on the MCP owner package`);
 assertContains(leptosHostCargo, "rustok-mcp-admin/csr", `${leptosHostCargoPath}: CSR debug profile must include the MCP owner package`);
 assertContains(leptosHostCargo, "rustok-mcp-admin/hydrate", `${leptosHostCargoPath}: hydrate profile must include the MCP owner package`);
 assertContains(leptosHostCargo, "rustok-mcp-admin/ssr", `${leptosHostCargoPath}: SSR profile must include the MCP owner package`);
 assertContains(leptosHostRouter, 'path=path!("/mcp")', `${leptosHostRouterPath}: host route must configure /mcp`);
-assertContains(leptosHostRouter, "rustok_mcp_admin::McpAdmin", `${leptosHostRouterPath}: host route must mount the MCP owner component`);
+assertContains(leptosHostRouter, "rustok_mcp_admin::McpAdminRoute", `${leptosHostRouterPath}: host route must mount the MCP owner component`);
+assertNotContains(leptosHostRouter, 'slug="mcp"', `${leptosHostRouterPath}: MCP has no tenant module flag`);
+assertContains(readRepo(leptosSidebarPath), "rustok_mcp_admin::mcp_admin_nav", `${leptosSidebarPath}: sidebar must compose the owner link`);
+assertNotContains(readRepo(leptosSidebarPath), '"/mcp"', `${leptosSidebarPath}: sidebar cannot own MCP link metadata`);
+assertContains(readRepo(leptosAccessPath), "Permission::MCP_MANAGE", `${leptosAccessPath}: route and sidebar share management admission`);
 assertNotContains(leptosHostRouter, "mcpModuleScaffoldDrafts", `${leptosHostRouterPath}: Leptos host route must not own MCP transport logic`);
 
 assertContains(leptosLib, "pub use ui::McpAdmin;", `${leptosLibPath}: Leptos crate must re-export owner UI`);

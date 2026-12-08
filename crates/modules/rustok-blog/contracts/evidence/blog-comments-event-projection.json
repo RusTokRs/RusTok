@@ -21,13 +21,14 @@
     "migration_registry": "crates/modules/rustok-blog/src/migrations/mod.rs",
     "module_registration": "crates/modules/rustok-blog/src/module.rs",
     "consumer_registry": "crates/modules/rustok-blog/contracts/blog-fba-registry.json",
-    "cursor_revision_migration": "crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs",
+    "cursor_revision_migration": "crates/modules/rustok-blog/src/migrations/m20261208_000001_add_blog_comment_projection_revision.rs",
     "snapshot_cursor": {
       "field": "projection_revision",
       "scope": "tenant/post",
-      "allocation": "incremented under the tenant-scoped Blog post row lock in the same transaction as the absolute count and delivery receipt",
+      "allocation": "incremented under the tenant-scoped Blog post row lock for every accepted event or non-dry-run reconciliation, even when the count is unchanged; delivery receipts exist only for real events",
       "event_id_role": "exact-delivery idempotency only; event IDs are never causal order",
-      "out_of_order_cross_comment_safe": true
+      "out_of_order_cross_comment_safe": true,
+      "storage_field": "blog_posts.comment_projection_revision"
     }
   },
   "source_harness": {
@@ -42,7 +43,10 @@
       "out_of_order_events_converge_to_authoritative_owner_state",
       "stale_owner_read_retries_after_a_newer_projection_commits",
       "retained_event_identity_cannot_be_reused_for_another_post",
-      "invalid_owner_count_rolls_back_without_acknowledging_delivery"
+      "invalid_owner_count_rolls_back_without_acknowledging_delivery",
+      "comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent",
+      "stale_reconciliation_retries_after_newer_unchanged_reconciliation",
+      "stale_event_retries_after_reconciliation_commits"
     ]
   },
   "host_registration_harness": {
@@ -95,7 +99,8 @@
       "approval_counts_once_and_update_events_preserve_the_count",
       "delete_before_create_stays_non_negative_and_replays_in_order",
       "missing_post_delivery_is_terminal_without_cross_tenant_effects",
-      "outbox_failure_rolls_back_counter_and_delivery_before_retry"
+      "outbox_failure_rolls_back_counter_and_delivery_before_retry",
+      "stale_event_read_retries_after_unchanged_reconciliation_on_postgres"
     ]
   },
   "restart_harness": {
@@ -140,7 +145,7 @@
     },
     {
       "name": "optimistic_projection_revision",
-      "expected": "the handler reads the per-post projection revision before the owner call and retries when another worker commits a newer revision before its transaction"
+      "expected": "both writers capture the post-owned generation before the owner call and retry when another writer advances it, including unchanged reconciliation"
     },
     {
       "name": "atomic_counter_delivery_outbox",
@@ -184,7 +189,7 @@
     },
     {
       "name": "public_snapshot_cursor_invalidation",
-      "expected": "projection_revision is part of the public snapshot identity and advances for every successfully committed lifecycle invalidation"
+      "expected": "projection_revision in the snapshot identity is the post-owned generation and advances for committed events and non-dry-run reconciliation"
     },
     {
       "name": "public_snapshot_cache_race_guard",

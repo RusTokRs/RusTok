@@ -921,7 +921,10 @@ async fn verify_storefront_snapshot(mut request: Request, next: Next) -> Respons
     let mut response = next.run(request).await;
     response.headers_mut().append(
         header::VARY,
-        HeaderValue::from_static("Cookie, Authorization"),
+        // The same URL is admitted differently for navigation and speculative traffic.
+        HeaderValue::from_static(
+            "Cookie, Authorization, Accept, Sec-Fetch-Mode, Sec-Fetch-Dest, Purpose, Sec-Purpose",
+        ),
     );
     if private {
         mark_private(&mut response);

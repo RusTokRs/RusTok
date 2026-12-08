@@ -8,55 +8,41 @@ const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
   ? pathToFileURL(`${path.resolve(configuredRoot)}${path.sep}`)
   : new URL('../../', import.meta.url);
-const source = readFileSync(
-  new URL('apps/admin/src/features/email/transport/native_server_adapter.rs', root),
-  'utf8',
-);
+const source = (file) => readFileSync(new URL(file, root), 'utf8');
+const native = source('crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs');
+const server = source('apps/server/src/services/email_admin_settings.rs');
 const failures = [];
 
-const requireText = (value, label) => {
-  if (!source.includes(value)) failures.push(`${label}: missing ${value}`);
-};
-
-for (const [value, label] of [
-  ['fn require_email_admin_tenant_scope(', 'tenant scope helper'],
-  ['if auth_tenant_id == resolved_tenant_id', 'tenant equality'],
-  ['require_email_admin_tenant_scope(auth.tenant_id, tenant.id)?;', 'scoped endpoint call'],
-  ['has_effective_permission(&auth.permissions, &Permission::SETTINGS_READ)', 'permission admission'],
-  ['Email admin access is denied', 'static public denial'],
-  ['email.admin_tenant_scope_mismatch', 'stable diagnostic code'],
-  ['auth_tenant_id = %auth_tenant_id', 'authenticated tenant diagnostic'],
-  ['resolved_tenant_id = %resolved_tenant_id', 'resolved tenant diagnostic'],
-  ['boundary = "email_admin_native_transport"', 'transport boundary diagnostic'],
+for (const marker of [
+  'leptos_axum::extract::<AuthContext>()',
+  'leptos_axum::extract::<TenantContext>()',
+  'auth.tenant_id != tenant.id',
+  'tenant.slug != expected_tenant',
+  'auth.user_id.to_string() != expected_actor',
+  'has_effective_permission(&auth.permissions, &permission)',
+  'Permission::SETTINGS_READ',
+  'Permission::SETTINGS_MANAGE',
+  '.read(auth.tenant_id)',
+  '.write(auth.tenant_id, auth.user_id, settings, revision)'
 ]) {
-  requireText(value, label);
+  if (!native.includes(marker)) failures.push(`Email native adapter is missing ${marker}`);
 }
 
-const guardCall = source.indexOf(
-  'require_email_admin_tenant_scope(auth.tenant_id, tenant.id)?;',
-);
-const permissionCheck = source.indexOf(
-  'has_effective_permission(&auth.permissions, &Permission::SETTINGS_READ)',
-);
-if (guardCall < 0 || permissionCheck < 0 || guardCall >= permissionCheck) {
-  failures.push('tenant equality must precede SETTINGS_READ admission');
+for (const marker of ['Statement::', 'HostSettingsSnapshot', 'query_one_raw']) {
+  if (native.includes(marker)) failures.push(`Email UI adapter bypasses its owner via ${marker}`);
 }
 
-const authExtracts = source.match(/leptos_axum::extract::<AuthContext>\(\)/g) ?? [];
-const tenantExtracts = source.match(/leptos_axum::extract::<TenantContext>\(\)/g) ?? [];
-const guardCalls = source.match(
-  /require_email_admin_tenant_scope\(auth\.tenant_id, tenant\.id\)\?;/g,
-) ?? [];
-if (authExtracts.length !== 1 || tenantExtracts.length !== 1 || guardCalls.length !== 1) {
-  failures.push(
-    `expected one AuthContext, one TenantContext and one scoped guard call; found ${authExtracts.length}/${tenantExtracts.length}/${guardCalls.length}`,
-  );
+for (const marker of [
+  'SettingsService::get_snapshot(&self.0, tenant_id, category::EMAIL)',
+  'SettingsService::update_if_current(',
+  'project_email_admin_snapshot(snapshot)'
+]) {
+  if (!server.includes(marker)) failures.push(`Platform Settings adapter is missing ${marker}`);
 }
 
 if (failures.length > 0) {
-  console.error('Email Admin tenant-scope verification failed:');
+  console.error('Email admin scope verification failed:');
   for (const failure of failures) console.error(`✗ ${failure}`);
-  process.exit(Math.min(failures.length, 255));
+  process.exit(1);
 }
-
-console.log('✔ Email Admin binds SETTINGS_READ authority to the resolved tenant');
+console.log('✔ Email admin binds reads and writes to the resolved tenant and Platform Settings owner');

@@ -178,11 +178,13 @@ These are gaps in what the runtime actually does, not accepted design:
   intentionally fails the job with `PAGE_DOCUMENT_REVISION_CONFLICT` instead of publishing
   unreviewed content — reschedule after re-review. Deterministic failures are terminal;
   transient errors retry up to 5 attempts unless a newer pending schedule superseded
-  the retry. A due candidate is re-read under the page write lock before claim;
+  the retry. The per-job retry deadline is shared across replicas and does not change
+  the requested publication time. A due candidate is re-read under the page write lock before claim;
   the publish receipt and successful job completion commit together. A malformed
   stored command fails only that job. Claimed jobs hold a lease
   (`page_publish_jobs.lease_until`, `PAGE_PUBLISH_JOB_LEASE_SECS`): every sweep first
-  reaps expired `executing` rows — back to `scheduled` when attempts remain
+  reaps a bounded batch of expired `executing` rows before processing a separate
+  publication batch — back to `scheduled` when attempts remain
   (`PAGE_PUBLISH_JOB_LEASE_EXPIRED` records the recovery), terminal `failed` when
   attempts are exhausted, and terminal `canceled` when a newer schedule superseded the
   stranded claim — so a crashed worker cannot strand a publication forever
@@ -195,9 +197,9 @@ These are gaps in what the runtime actually does, not accepted design:
   through `rustok_runtime::ModuleWorkRegistrations`, and the server's module-work scheduler
   executes it. The adapter claims a tenant when its queue holds a due `scheduled` job **or**
   an `executing` job whose lease expired; both reaping and publishing are scoped to
-  that tenant. A stranded claim is reachable without waiting for unrelated work, and executions are paced by `PAGE_PUBLISH_SWEEP_INTERVAL_SECS` (30s) because the
-  host polls every second and an unpaced sweep would spend a transiently failing job's whole
-  attempt budget within seconds. Without the feature, a host must call `PagePublishScheduler`
+  that tenant. A stranded claim is reachable without waiting for unrelated work.
+  Executions are paced locally by `PAGE_PUBLISH_SWEEP_INTERVAL_SECS` (30s);
+  the persisted job deadline enforces the delay between retries across hosts. Without the feature, a host must call `PagePublishScheduler`
   (or `process_due_publish_jobs`) itself; nothing fires otherwise. Runtime coverage lives in
   `tests/page_publish_scheduler_sqlite.rs` (SQLite, including the adapter claim/execute path);
   the Postgres suites and the full cargo verification matrix remain CI's authority.

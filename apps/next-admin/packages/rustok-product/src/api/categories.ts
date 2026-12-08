@@ -7,7 +7,7 @@
  */
 
 import { graphqlRequest } from '@/shared/api/graphql';
-import { requireSchemaWriteConfirmation } from './write-confirmation';
+import { requireOwnerWriteConfirmation } from '@/shared/api/owner-write-confirmation';
 import type {
   GqlOpts,
   CatalogCategorySummary,
@@ -191,7 +191,7 @@ export async function createCatalogCategory(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return requireSchemaWriteConfirmation(data.createCatalogCategory);
+  return requireOwnerWriteConfirmation(data.createCatalogCategory, 'Product schema write');
 }
 
 export async function createCategoryAttributeGroup(
@@ -228,7 +228,7 @@ export async function createCategoryAttributeGroup(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale }
   );
 
-  return requireSchemaWriteConfirmation(data.createCatalogCategoryAttributeGroup);
+  return requireOwnerWriteConfirmation(data.createCatalogCategoryAttributeGroup, 'Product schema write');
 }
 
 export async function setCatalogCategorySchemaMode(
@@ -263,7 +263,7 @@ export async function setCatalogCategorySchemaMode(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
-  return requireSchemaWriteConfirmation(data.setCatalogCategorySchemaMode);
+  return requireOwnerWriteConfirmation(data.setCatalogCategorySchemaMode, 'Product schema write');
 }
 
 export async function bindCategoryAttribute(
@@ -307,7 +307,7 @@ export async function bindCategoryAttribute(
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
 
-  return requireSchemaWriteConfirmation(data.bindCatalogCategoryAttribute);
+  return requireOwnerWriteConfirmation(data.bindCatalogCategoryAttribute, 'Product schema write');
 }
 
 export async function getCategoryEffectiveForm(

@@ -1,4 +1,4 @@
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -25,7 +25,8 @@ use crate::dto::{
     CommentListItem, CommentResponse, CreateCommentInput, ListCommentsFilter, ModerateCommentInput,
     UpdateCommentInput, bounded_comment_page,
 };
-use crate::entities::{blog_comment_projection_delivery, blog_post, blog_post_channel_visibility};
+use crate::entities::{blog_post, blog_post_channel_visibility};
+use super::comment_projection::read_comment_projection_revision;
 use crate::error::{BlogError, BlogResult};
 use crate::services::{
     is_post_visible_for_channel,
@@ -419,14 +420,9 @@ impl CommentService {
         tenant_id: Uuid,
         post_id: Uuid,
     ) -> BlogResult<i64> {
-        blog_comment_projection_delivery::Entity::find()
-            .filter(blog_comment_projection_delivery::Column::TenantId.eq(tenant_id))
-            .filter(blog_comment_projection_delivery::Column::PostId.eq(post_id))
-            .order_by_desc(blog_comment_projection_delivery::Column::ProjectionRevision)
-            .one(&self.db)
-            .await
-            .map(|delivery| delivery.map(|row| row.projection_revision).unwrap_or(0))
-            .map_err(BlogError::from)
+        read_comment_projection_revision(&self.db, tenant_id, post_id)
+            .await?
+            .ok_or_else(|| BlogError::post_not_found(post_id))
     }
 
     pub(crate) async fn ensure_public_post_visible(

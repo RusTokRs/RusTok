@@ -111,7 +111,7 @@ owns the choice of a bundled broker or external connection. Bundled mode require
 an installed server artifact. External mode accepts addresses with ports,
 username, TLS settings, and the password secret reference. The same connector
 serves the accepted standalone Iggy profile.
-The dedicated operator pages are `/modules/iggy-connector` in Leptos and
+The dedicated operator pages are `/modules/events/connector` in Leptos and
 `/dashboard/iggy-connector` in Next.js. Both are available through the Events
 capability while the broker is disabled. The API checks host authority when
 loading or changing configuration.

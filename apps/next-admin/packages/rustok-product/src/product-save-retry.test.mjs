@@ -16,7 +16,7 @@ import { buildProductAttributeValueBatches } from './attribute-value-state.ts';
 import { variantDraftCore } from './variant-draft-test-support.mjs';
 import { PRODUCT_RECOVERY_UNAVAILABLE } from './write-journal.ts';
 import { ProductWriteAttempt, UNKNOWN_PRODUCT_WRITE } from './write-attempt.ts';
-import { requireOwnerResult } from './api/write-confirmation.ts';
+import { requireOwnerResult } from '../../../src/shared/api/owner-write-confirmation.ts';
 
 const editor = readFileSync(
   new URL('./pages/product-editor-page.tsx', import.meta.url),
@@ -92,6 +92,7 @@ function saveHandler(send) {
     initialAxes: [],
     tags: [],
     productBrands: [],
+    brands: [],
     status: 'ACTIVE',
     documentRevision: 7,
     dirtyLocalizedAttributeIdsByLocale: { en: new Set(['material']) },
@@ -253,10 +254,28 @@ test('the document editor retries the original brand bindings without display da
   assert.equal(state.pending, 'save');
   assert.deepEqual(calls[0].request.brands, brands);
   context.productBrands = [];
+  context.brands = undefined;
   await run();
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], calls[0]);
   assert.equal(state.settled.phase, 'settled');
+});
+
+test('a fresh save leaves persisted brand bindings untouched while Brand is unavailable', async () => {
+  const calls = [];
+  const { run, context } = saveHandler(async (payload) => {
+    calls.push(payload);
+    return { status: 'confirmed', value: { id: 'product', revision: 8 } };
+  });
+  context.isNew = false;
+  context.initialProduct = { id: 'product' };
+  context.writeAttempt.current = new ProductWriteAttempt(memoryJournal('product'));
+  context.brands = undefined;
+  context.productBrands = [{ brandId: 'old-brand', role: 'manufacturer', isPrimary: true, position: 0 }];
+
+  await run();
+  assert.equal(calls.length, 1);
+  assert.equal(Object.hasOwn(calls[0], 'brands'), false);
 });
 
 test('only bounded nonretryable request refusals release an attempt', async () => {

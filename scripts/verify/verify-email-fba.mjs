@@ -39,7 +39,8 @@ for (const assertion of ['disabled_provider_noop_preserved', 'template_error_not
 }
 if (!ports.includes('Serialize, Deserialize')) fail('FBA DTOs must be serializable');
 if (!plan.includes('## FFA/FBA status block') || !plan.includes(`- FBA status: \`${registry.status}\``) || !plan.includes(registryPath) || !plan.includes('EmailDeliveryPort') || !plan.includes('email-contract-test-static-matrix.json')) fail('local plan FBA evidence drift');
-if (!central.includes('| `email` |') || !central.includes(registryPath) || !central.includes(`| \`email\` | none | \`not_started\` | \`${registry.status}\``)) fail('central readiness board drift');
+const emailRow = central.split('\n').find((line) => line.startsWith('| `email` |'));
+if (!emailRow?.includes(registryPath) || !emailRow.includes(`| \`${registry.status}\` |`)) fail('central readiness board drift');
 if (registry.status === 'transport_verified' && evidence.status !== 'runtime_verified') fail('transport_verified email requires runtime_verified evidence');
 if (evidence.schema_version !== 1 || evidence.module !== 'email' || !['targeted_contract_tests_added_uncompiled', 'runtime_verified'].includes(evidence.status)) fail('evidence identity drift');
 if (evidence.generated_from !== registryPath || evidence.runner !== 'scripts/verify/verify-email-fba.mjs' || evidence.contract_version !== registry.contract_version) fail('evidence source/runner/version drift');

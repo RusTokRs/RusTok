@@ -87,13 +87,13 @@ export const PAGINATED_TABLES = [
 export const STATIC_TABLES = [
   "apps/next-admin/packages/rustok-product/src/components/categories/categories-table.tsx",
   "apps/next-admin/packages/rustok-product/src/components/attributes/attributes-table.tsx",
-  "apps/next-admin/packages/rustok-product/src/components/bundles/bundles-table.tsx",
+  "apps/next-admin/packages/product-bundles/src/components/bundles/bundles-table.tsx",
   "apps/next-admin/packages/rbac/src/components/permissions-table.tsx",
 ];
 
 /** Server-paginated surfaces that use the shared bar instead of hand-rolled buttons. */
 export const PAGINATION_BAR_CONSUMERS = [
-  "apps/next-admin/packages/rustok-product/src/components/bundles/bundles-table.tsx",
+  "apps/next-admin/packages/product-bundles/src/components/bundles/bundles-table.tsx",
   "apps/next-admin/packages/commerce/src/components/ShippingProfilesTemplate.tsx",
   "apps/next-admin/packages/commerce/src/components/OrderChangesTemplate.tsx",
 ];
@@ -110,8 +110,8 @@ export const RAW_TABLE_RATCHET = [
   "apps/next-admin/packages/commerce/src/components/OrderChangesTemplate.tsx",
   "apps/next-admin/packages/commerce/src/components/ShippingProfilesTemplate.tsx",
   "apps/next-admin/packages/rbac/src/components/roles-table.tsx",
-  "apps/next-admin/packages/rustok-product/src/components/products/product-bundle-card.tsx",
-  "apps/next-admin/packages/rustok-product/src/components/products/product-relations-card.tsx",
+  "apps/next-admin/packages/product-bundles/src/components/products/product-bundle-card.tsx",
+  "apps/next-admin/packages/product-relations/src/components/products/product-relations-card.tsx",
   "apps/next-admin/packages/rustok-product/src/components/products/product-variants-card.tsx",
   "apps/next-admin/packages/search/src/index.tsx",
   "apps/next-admin/packages/translation/src/index.tsx",

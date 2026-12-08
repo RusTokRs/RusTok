@@ -80,7 +80,10 @@ assert.equal(
   true,
 );
 assert.equal(contract.category_policy.target_topic_retains_target_category_id, true);
-assert.equal(contract.category_policy.category_topic_counts_change, false);
+assert.equal(contract.category_policy.category_topic_counts_change, true);
+assert.equal(contract.category_policy.source_category_topic_count_delta, -1);
+assert.equal(contract.category_policy.target_category_topic_count_delta, 0);
+assert.equal(contract.category_policy.source_topic_and_reply_counters_written_together, true);
 assert.equal(contract.category_policy.same_category_reply_count_change, 0);
 assert.equal(
   contract.category_policy.cross_category_source_reply_count_delta,
@@ -98,7 +101,7 @@ assert.equal(contract.semantic_event_compatibility.payload_changed, false);
 assert.equal(contract.semantic_event_compatibility.category_id_is_retained_target_category, true);
 assert.equal(contract.semantic_event_compatibility.source_category_id_added_to_payload, false);
 assert.equal(contract.semantic_event_compatibility.receipt_schema_changed, false);
-assert.equal(contract.semantic_event_compatibility.post_merge_reconciliation_owners_changed, false);
+assert.equal(contract.semantic_event_compatibility.post_merge_reconciliation_owners_changed, true);
 assert.equal(
   contract.redirect_edge_migration.migration,
   "m20260803_000019_allow_cross_category_topic_merge_redirect_edges",
@@ -185,6 +188,7 @@ includesAll(
     "categories.sort();",
     "categories.dedup();",
     "source.topic_count <= 0 || target.topic_count <= 0",
+    "source_active.topic_count = Set(source_topic_count)",
     "source.reply_count < moved_published_reply_count",
     ".checked_sub(moved_published_reply_count)",
     ".checked_add(moved_published_reply_count)",
@@ -221,6 +225,8 @@ const counterTransfer = owner.indexOf(
 const eventInsert = owner.indexOf("forum_domain_event::ActiveModel", replyMove);
 const receiptInsert = owner.indexOf("forum_topic_merge_operation::ActiveModel", eventInsert);
 const invalidation = owner.indexOf("publish_forum_topic_projection_in_tx(", receiptInsert);
+const followUp = owner.indexOf("reconcile_topic_merge_follow_up_relations_in_tx(", receiptInsert);
+assert.ok(receiptInsert < followUp && followUp < invalidation);
 assert.ok(receiptLookup < preliminaryRead);
 assert.ok(preliminaryRead < categoryLocks && categoryLocks < topicLocks);
 assert.ok(topicLocks < categoryValidation && categoryValidation < solutionPlan);
@@ -254,7 +260,7 @@ includesAll(
   [
     "cross_category_topic_merge_transfers_published_reply_counters_once",
     "cross_category_topic_merge_rolls_back_on_source_counter_drift",
-    "assert_category_counters(&db, tenant_id, source_category_id, 1, 0)",
+    "assert_category_counters(&db, tenant_id, source_category_id, 0, 0)",
     "assert_category_counters(&db, tenant_id, target_category_id, 1, 3)",
     "assert_eq!(payload_object.len(), 9);",
     '!payload_object.contains_key("source_category_id")',
@@ -283,7 +289,7 @@ includesAll(
     "# FORUM-21M checked cross-category topic merge",
     "`source_ready_maintainer_execution_pending`",
     paths.contract,
-    "category `topic_count` values do not change",
+    "source category `topic_count` decreases once; target count is unchanged",
     "m20260803_000019_allow_cross_category_topic_merge_redirect_edges",
     "forum.topic.merged / schema version 1",
     "No command above was run by the implementation agent",

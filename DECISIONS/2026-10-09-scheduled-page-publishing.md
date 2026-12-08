@@ -79,7 +79,9 @@ append-only, backfill `mode: none`):
 - `id uuid` primary key (client-generated, as for `page_body_drafts`).
 - `tenant_id uuid`, `page_id uuid`, composite foreign key
   `(tenant_id, page_id) -> pages (tenant_id, id)` on delete cascade.
-- `publish_at timestamptz` truncated to microseconds.
+- `publish_at timestamptz` holds the requested publication time, truncated to microseconds.
+- Nullable `retry_not_before timestamptz` holds the shared retry deadline without changing the
+  requested time. Existing jobs start with no additional wait.
 - `state text` check (`scheduled|executing|published|canceled|failed`).
 - `command jsonb` — the serialized reviewed publish input.
 - `attempts int`, `last_error_code text`, `last_error_message text`,
@@ -88,7 +90,7 @@ append-only, backfill `mode: none`):
 
 Concurrency: the due query is only a candidate list. Schedule, cancel, claim, failure
 and reaping serialize on the owning page row (SQLite reserves the writer before reading).
-The claim re-reads the current command and deadline under that lock. The reviewed
+The claim re-reads the current command and both deadlines under that lock. The reviewed
 publish transaction rechecks the exact claim and commits the published job state
 together with the page, artifact bindings and publish receipt. A worker from an older
 claim cannot publish or overwrite the result of a newer claim. A malformed stored
@@ -112,8 +114,9 @@ outbox, exactly like an interactive publish. No read projections are added.
 
 - Deterministic failures (revision/version conflict, validation, feature gating) mark the
   job `failed` immediately with `last_error_code`/`last_error_message`.
-- Unknown errors return the job to `scheduled` with the attempt counter incremented, up
-  to 5 attempts, then `failed`.
+- Retryable failures return the job to `scheduled` with its attempt counted, up to 5 attempts,
+  then `failed`. The same transaction sets a minimum 30-second delay before any host may
+  claim it again. An explicit reschedule clears this delay and resets the attempt count.
 - A claimed job holds a reaper lease (`page_publish_jobs.lease_until`, 10 minutes): a
   worker that crashes between claiming and reporting an outcome leaves the job `executing`
   only until the next sweep reaps the expired lease — back to `scheduled` when attempts
@@ -121,7 +124,8 @@ outbox, exactly like an interactive publish. No read projections are added.
   are exhausted, and terminal `canceled` when a newer schedule superseded the stranded
   claim (the newer schedule wins; requeuing would violate the one-pending-job index).
   NULL leases (rows claimed before the lease column existed) count as expired; replays
-  stay safe through the captured command's `idempotency_key`.
+  stay safe through the captured command's `idempotency_key`. The elapsed lease is already
+  the waiting period on this recovery path; reaping does not add a failure retry delay.
 - No automatic retry after `failed`; rescheduling is explicit and creates a fresh
   pending state (rewriting the pending row if one exists).
 - Cancel is allowed only from `scheduled`; `executing`, `published`, `failed`, and
@@ -177,8 +181,11 @@ behavior from cutover; immediate publishing is unchanged.
   scheduler executes it every poll. A host that compiles the module without that feature must
   run `PagePublishScheduler` (or `process_due_publish_jobs`) itself for schedules to fire;
   documented in the module README Known Limitations.
+- Each sweep takes an independently bounded batch of expired claims and of due scheduled
+  jobs; recovery does not consume the publication budget. Each batch orders candidates by
+  requested publication time and job ID; the next sweep can process any remaining backlog.
 - Discovery claims a tenant for a due `scheduled` job or for an `executing` job whose lease
   expired, so the reaper is reachable while no other work exists. Executions are paced by
-  `PAGE_PUBLISH_SWEEP_INTERVAL_SECS`: the host polls every second, and an unpaced sweep would
-  spend a transiently failing job's attempt budget in seconds and turn a brief outage into a
-  terminal `failed` publication.
+  `PAGE_PUBLISH_SWEEP_INTERVAL_SECS` to bound work per host independently of the durable
+  retry deadline. Within each adapter, the pace check, tenant discovery and successful claim
+  update are serialized across concurrent polls; empty or failed discovery does not open a window.

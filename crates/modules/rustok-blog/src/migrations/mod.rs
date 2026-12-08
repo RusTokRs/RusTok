@@ -7,6 +7,7 @@ pub mod m20261204_000003_guard_blog_post_route_delete_order;
 pub mod m20261204_000004_lock_blog_route_targets;
 pub mod m20261204_000005_guard_sqlite_parent_replacements;
 pub mod m20261205_000001_add_blog_tag_usage_created_at;
+pub mod m20261208_000001_add_blog_comment_projection_revision;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -22,6 +23,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261204_000004_lock_blog_route_targets::Migration),
         Box::new(m20261204_000005_guard_sqlite_parent_replacements::Migration),
         Box::new(m20261205_000001_add_blog_tag_usage_created_at::Migration),
+        Box::new(m20261208_000001_add_blog_comment_projection_revision::Migration),
     ]
 }
 
@@ -65,6 +67,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261205_000001_add_blog_tag_usage_created_at",
             vec!["m20261204_000005_guard_sqlite_parent_replacements"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261208_000001_add_blog_comment_projection_revision",
+            vec!["m20261205_000001_add_blog_tag_usage_created_at"],
         ),
     ]
 }

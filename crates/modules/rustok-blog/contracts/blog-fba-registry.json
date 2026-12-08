@@ -226,8 +226,8 @@
     },
     "snapshot_invalidation": {
       "owner": "rustok-blog",
-      "source": "blog_comment_projection_deliveries",
-      "cursor": "latest committed projection_revision for the tenant/post",
+      "source": "blog_posts",
+      "cursor": "latest committed comment_projection_revision for the tenant/post",
       "keying": "public snapshot identity includes projection_revision",
       "redis_enumeration": false
     },

@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use rustok_api::{Action, PortContext, Resource};
+use rustok_api::PortContext;
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
@@ -13,18 +13,14 @@ use crate::audience::SharedForumAudienceFactsPort;
 use crate::dto::{
     ListTopicsFilter, MAX_FORUM_READ_LIMIT, TopicListItem, TopicUnreadSummaryReadModel,
 };
-use crate::entities::{forum_reply, forum_topic, forum_topic_revision};
 use crate::error::{ForumError, ForumResult};
 use crate::services::engagement_mode::ForumSettingsProviders;
-use crate::services::rbac::enforce_scope;
 use crate::services::read_model::ForumReadModelService;
 use crate::services::read_tracking::{
-    ForumTopicReadState, ForumTopicReadStateService, MarkForumTopicReadInput,
+    ForumTopicReadState, ForumTopicReadStateService, ForumVisibilityScopedReadStateService,
 };
 use crate::services::topic_audience_list::ForumTopicAudienceListService;
-use crate::services::topic_audience_read::ForumTopicAudienceReadService;
 use crate::services::topic_facade::TopicService;
-use crate::state_machine::ReplyStatus;
 
 pub type ForumTopicUnreadSummary = TopicUnreadSummaryReadModel;
 
@@ -296,31 +292,25 @@ impl ForumStorefrontReadStateService {
         topic_id: Uuid,
         security: SecurityContext,
         context: PortContext,
-        fallback_locale: Option<&str>,
+        _fallback_locale: Option<&str>,
     ) -> ForumResult<ForumTopicReadState> {
         let service = match self.audience_facts.clone() {
-            Some(facts) => ForumTopicAudienceReadService::with_audience_facts(
-                self.db.clone(),
-                self.event_bus.clone(),
-                facts,
-            ),
-            None => ForumTopicAudienceReadService::new(self.db.clone(), self.event_bus.clone()),
+            Some(facts) => {
+                ForumVisibilityScopedReadStateService::with_audience_facts(
+                    self.db.clone(),
+                    facts,
+                )
+            }
+            None => ForumVisibilityScopedReadStateService::new(self.db.clone()),
         }
-        .with_taxonomy_port(self.taxonomy_port.clone())
-        .with_settings_providers(self.settings.clone());
-        let visible = service
-            .get_authenticated_storefront_visible_with_audience_context(
+        .with_taxonomy_port(self.taxonomy_port.clone());
+        service
+            .mark_topic_read_current_with_audience_context(
                 tenant_id,
-                security.clone(),
-                context,
                 topic_id,
-                fallback_locale,
+                security,
+                context,
             )
-            .await?;
-        if visible.is_none() {
-            return Err(ForumError::TopicNotFound(topic_id));
-        }
-        self.mark_topic_read_current(tenant_id, topic_id, security)
             .await
     }
 
@@ -332,74 +322,16 @@ impl ForumStorefrontReadStateService {
         tenant_id: Uuid,
         topic_id: Uuid,
         security: SecurityContext,
-        locale: &str,
-        fallback_locale: Option<&str>,
+        _locale: &str,
+        _fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
     ) -> ForumResult<ForumTopicReadState> {
-        let visible = TopicService::new(self.db.clone(), self.event_bus.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone())
-            .get_storefront_visible_with_locale_fallback(
-                tenant_id,
-                security.clone(),
-                topic_id,
-                locale,
-                fallback_locale,
-                channel_slug,
-            )
-            .await?;
-        if visible.is_none() {
-            return Err(ForumError::TopicNotFound(topic_id));
-        }
-        self.mark_topic_read_current(tenant_id, topic_id, security)
-            .await
-    }
-
-    async fn mark_topic_read_current(
-        &self,
-        tenant_id: Uuid,
-        topic_id: Uuid,
-        security: SecurityContext,
-    ) -> ForumResult<ForumTopicReadState> {
-        enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
-        if security.user_id.is_none() {
-            return Err(ForumError::forbidden(
-                "Authenticated user context is required to mark a storefront topic read",
-            ));
-        }
-
-        let topic = forum_topic::Entity::find_by_id(topic_id)
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
-            .await?
-            .ok_or(ForumError::TopicNotFound(topic_id))?;
-        let last_read_position = forum_reply::Entity::find()
-            .filter(forum_reply::Column::TenantId.eq(tenant_id))
-            .filter(forum_reply::Column::TopicId.eq(topic.id))
-            .filter(forum_reply::Column::Status.eq(ReplyStatus::Approved))
-            .order_by_desc(forum_reply::Column::Position)
-            .one(&self.db)
-            .await?
-            .map(|reply| reply.position)
-            .unwrap_or(0);
-        let last_read_revision = forum_topic_revision::Entity::find()
-            .filter(forum_topic_revision::Column::TenantId.eq(tenant_id))
-            .filter(forum_topic_revision::Column::TopicId.eq(topic.id))
-            .order_by_desc(forum_topic_revision::Column::Id)
-            .one(&self.db)
-            .await?
-            .map(|revision| revision.id)
-            .unwrap_or(0);
-
         ForumTopicReadStateService::new(self.db.clone())
-            .mark_topic_read(
+            .mark_topic_read_current_storefront_visible(
                 tenant_id,
                 topic_id,
                 security,
-                MarkForumTopicReadInput {
-                    last_read_position,
-                    last_read_revision,
-                },
+                channel_slug,
             )
             .await
     }

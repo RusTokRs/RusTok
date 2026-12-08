@@ -32,6 +32,7 @@ const consumerRuntimeOrderSmokePath = 'crates/modules/rustok-blog/contracts/evid
 const commentsEventProjectionPath = 'crates/modules/rustok-blog/contracts/evidence/blog-comments-event-projection.json';
 const projectionHandlerPath = 'crates/modules/rustok-blog/src/services/comment_projection.rs';
 const projectionRevisionMigrationPath = 'crates/modules/rustok-blog/src/migrations/m20261029_000001_create_blog_schema.rs';
+const projectionGenerationMigrationPath = 'crates/modules/rustok-blog/src/migrations/m20261208_000001_add_blog_comment_projection_revision.rs';
 const projectionPostgresHarnessPath = 'crates/modules/rustok-blog/tests/comment_projection_postgres_test.rs';
 const projectionRestartHarnessPath = 'crates/modules/rustok-blog/tests/comment_projection_restart_postgres_test.rs';
 const projectionHarnessCommand = 'cargo test -p rustok-blog --lib services::comment_projection::tests';
@@ -94,6 +95,9 @@ sameSet(commentsEventProjection.source_harness?.cases ?? [], [
   'stale_owner_read_retries_after_a_newer_projection_commits',
   'retained_event_identity_cannot_be_reused_for_another_post',
   'invalid_owner_count_rolls_back_without_acknowledging_delivery',
+  'comment_count_reconciliation_is_bounded_tenant_scoped_and_idempotent',
+  'stale_reconciliation_retries_after_newer_unchanged_reconciliation',
+  'stale_event_retries_after_reconciliation_commits',
 ], 'comments event projection unit cases');
 if (
   commentsEventProjection.postgres_harness?.status !== 'executable_no_run'
@@ -110,6 +114,7 @@ sameSet(
     'event_dispatcher_routes_registered_handler_and_commits_projection',
     'concurrent_created_events_converge_without_lost_updates',
     'stale_owner_read_retries_after_newer_projection_on_postgres',
+    'stale_event_read_retries_after_unchanged_reconciliation_on_postgres',
     'approval_counts_once_and_update_events_preserve_the_count',
     'delete_before_create_stays_non_negative_and_replays_in_order',
     'missing_post_delivery_is_terminal_without_cross_tenant_effects',
@@ -286,7 +291,7 @@ if (registry.verification_chain?.source_gates?.comments_event_projection?.unit_t
 if (registry.verification_chain?.source_gates?.comments_event_projection?.postgres_test !== projectionPostgresHarnessPath) fail('event projection source-gate PostgreSQL test drift');
 if (registry.verification_chain?.source_gates?.comments_event_projection?.restart_test !== projectionRestartHarnessPath) fail('event projection source-gate restart test drift');
 const snapshotInvalidation = projection.snapshot_invalidation ?? {};
-if (snapshotInvalidation.source !== 'blog_comment_projection_deliveries' || snapshotInvalidation.cursor !== 'latest committed projection_revision for the tenant/post' || snapshotInvalidation.keying !== 'public snapshot identity includes projection_revision' || snapshotInvalidation.redis_enumeration !== false) fail('snapshot_invalidation registry drift');
+if (snapshotInvalidation.source !== 'blog_posts' || snapshotInvalidation.cursor !== 'latest committed comment_projection_revision for the tenant/post' || snapshotInvalidation.keying !== 'public snapshot identity includes projection_revision' || snapshotInvalidation.redis_enumeration !== false) fail('snapshot_invalidation registry drift');
 const projectionSource = read(projectionHandlerPath);
 const projectionRevisionMigration = readMigration(projectionRevisionMigrationPath);
 const snapshotSource = read('crates/modules/rustok-blog/src/integrations/public_comments_snapshot.rs');
@@ -296,14 +301,17 @@ hasAll(projectionSource, [
   'let Some(change) = comment_projection_change(&envelope.event) else',
   'comment_projection_change(event).is_some()',
   'fn authoritative_comment_count(total: u64) -> Result<i32, Error>',
-  'MAX_PROJECTION_ATTEMPTS: usize = 5',
+  'MAX_COMMENT_PROJECTION_ATTEMPTS: usize = 5',
   '.list_public_comments_for_target(',
   'Duration::from_secs(2)',
   'current_revision != observed_revision',
   'txn.rollback().await?;',
   'post.comment_count < 0',
   'checked_sub(post.comment_count)',
-  'observed_revision.checked_add(1)',
+  'post.comment_projection_revision.checked_add(1)',
+  'persist_comment_projection_in_tx(&txn, &current_post, authoritative_count)',
+  'persist_comment_projection_in_tx(&txn, &post, authoritative_count)',
+  'blog_post::Column::CommentProjectionRevision',
   'projection_revision: Set(next_projection_revision)',
   'blog_comment_projection_delivery::Entity::insert(',
   'DomainEvent::ReindexRequested',
@@ -317,6 +325,12 @@ hasAll(projectionRevisionMigration, [
   '.default(0)',
   'idx_blog_comment_projection_deliveries_tenant_post_revision',
 ], 'blog comment projection revision migration');
+hasAll(read(projectionGenerationMigrationPath), [
+  'ADD COLUMN comment_projection_revision BIGINT NOT NULL DEFAULT 0 CHECK (comment_projection_revision >= 0)',
+  'SELECT MAX(delivery.projection_revision)',
+  'delivery.tenant_id = blog_posts.tenant_id',
+  'delivery.post_id = blog_posts.id',
+], 'blog comment projection durable generation migration');
 hasAll(snapshotSource, [
   'const SNAPSHOT_SCHEMA_VERSION: u16 = 3;',
   'projection_revision: i64',

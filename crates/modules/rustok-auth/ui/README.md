@@ -100,6 +100,11 @@ URL. The direct WASM Fetch path now rejects redirects before following them. The
 refresh/logout races. Admin SSR
 inspects every Cookie header and preserves the cookie on an unclassified exchange failure; it
 still renders an anonymous snapshot on failure, not proof of guest identity.
+Native login, registration and rotation (including document SSR) set the BFF
+cookie's absolute `Expires` from the Auth REST receipt's `refresh_expires_at`
+instead of applying a host TTL. A missing, invalid or elapsed deadline
+does not publish a new cookie. Deploy the Auth backend before separately
+deployed Leptos SSR hosts; older backends omit this required receipt field.
 
 `AuthContext` exposes its user, session, loading and error signals through read-only methods
 (`user()`, `session()`, `is_loading()`, and `error()`). The handles are private to prevent a
@@ -109,9 +114,13 @@ hosts supply verified state via `provide_server_auth_snapshot`. Reading or writi
 public fields requires a source migration. This does not make client state an authorization
 boundary or constrain unrelated scripts and tabs.
 
-Direct-cookie and native session responses require a nonempty access token
-and a positive lifetime representable as a local session deadline. Native
-sign-in and registration validate the response before persisting the BFF cookie.
+Direct-cookie and native session responses require a positive, representable
+lifetime and a usable access-token expiry. The local deadline is the earlier
+of the received TTL and the JWT `exp` claim; delayed responses cannot extend it.
+The parsed claim only bounds the UI projection and never authenticates a user.
+Native sign-in and registration validate the response before persisting the BFF
+cookie. On restore, a missing, expired or near-expiry access session goes
+through the existing cookie refresh path before attempting a current-user read.
 Both REST adapters require an explicit success acknowledgment for invitation
 acceptance and public recovery operations; GraphQL password-reset requests
 require the mutation's success flag. Malformed responses do not report success.

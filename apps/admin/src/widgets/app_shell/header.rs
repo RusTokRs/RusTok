@@ -9,15 +9,18 @@ use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_ui_transport::UiTransportPath;
 use serde::{Deserialize, Serialize};
 
+use crate::app::modules::module_shell_links;
+use crate::app::providers::enabled_modules::use_enabled_modules;
 use crate::features::auth::UserMenu;
 use crate::shared::api::queries::ADMIN_GLOBAL_SEARCH_QUERY;
 use crate::shared::api::request;
 use crate::shared::ui::{LanguageToggle, ThemeModeToggle};
 use crate::use_admin_locale;
+use crate::widgets::app_shell::core::href_is_active;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Breadcrumb {
-    label_key: &'static str,
+    label: String,
     href: Option<&'static str>,
 }
 
@@ -76,14 +79,18 @@ pub fn Header(
     let i18n = use_admin_locale();
     let location = use_location();
 
-    let breadcrumbs = Memo::new(move |_| resolve_breadcrumbs(&location.pathname.get()));
-    let title_key = Memo::new(move |_| resolve_title_key(&location.pathname.get()));
+    let enabled_modules = use_enabled_modules();
+    let breadcrumbs = Memo::new(move |_| {
+        resolve_breadcrumbs(&location.pathname.get(), i18n, &enabled_modules.get())
+    });
 
     Effect::new(move |_| {
         let title = format!(
             "{} - {}",
             i18n.translate("app.brand.title"),
-            resolve_label(i18n, title_key.get())
+            breadcrumbs
+                .with(|crumbs| crumbs.last().map(|crumb| crumb.label.clone()))
+                .unwrap_or_default()
         );
         set_document_title(&title);
     });
@@ -112,12 +119,12 @@ pub fn Header(
                         .into_iter()
                         .enumerate()
                         .map(|(index, crumb)| {
-                            let label_key = crumb.label_key;
+                            let label = crumb.label;
                             let is_last = index == last_index;
                             let content = if let Some(href) = crumb.href {
-                                view! { <A href=href attr:class="hover:text-foreground transition-colors">{move || resolve_label(i18n, label_key)}</A> }.into_any()
+                                view! { <A href=href attr:class="hover:text-foreground transition-colors">{label}</A> }.into_any()
                             } else {
-                                view! { <span class="text-foreground">{move || resolve_label(i18n, label_key)}</span> }.into_any()
+                                view! { <span class="text-foreground">{label}</span> }.into_any()
                             };
                             view! {
                                 <div class="flex items-center gap-2">
@@ -414,75 +421,45 @@ fn HeaderGlobalSearchResultRow(
     }
 }
 
-/// Resolve a navigation label key to its translation.
-/// Maps route keys to the canonical host message catalog.
-fn resolve_label(i18n: crate::AdminLocaleContext, key: &str) -> String {
-    match key {
-        "app.nav.dashboard" => i18n.translate("app.nav.dashboard"),
-        "app.nav.users" => i18n.translate("app.nav.users"),
-        "app.nav.profile" => i18n.translate("app.nav.profile"),
-        "app.nav.security" => i18n.translate("app.nav.security"),
-        "app.nav.modules" => i18n.translate("app.nav.modules"),
-        "app.nav.search" => i18n.translate("app.nav.search"),
-        "users.detail.title" => i18n.translate("users.detail.title"),
-        _ => key.to_string(),
-    }
-}
-
-fn resolve_breadcrumbs(pathname: &str) -> Vec<Breadcrumb> {
-    match pathname {
-        "/" | "/dashboard" => vec![Breadcrumb {
-            label_key: "app.nav.dashboard",
-            href: Some("/dashboard"),
-        }],
-        "/users" => vec![Breadcrumb {
-            label_key: "app.nav.users",
-            href: Some("/users"),
-        }],
-        "/profile" => vec![Breadcrumb {
-            label_key: "app.nav.profile",
-            href: Some("/profile"),
-        }],
-        "/security" => vec![Breadcrumb {
-            label_key: "app.nav.security",
-            href: Some("/security"),
-        }],
-        "/modules" => vec![Breadcrumb {
-            label_key: "app.nav.modules",
-            href: Some("/modules"),
-        }],
-        _ if pathname.starts_with("/modules/search") => vec![Breadcrumb {
-            label_key: "app.nav.search",
-            href: Some("/modules/search"),
-        }],
-        _ if pathname.starts_with("/users/") => vec![
-            Breadcrumb {
-                label_key: "app.nav.users",
-                href: Some("/users"),
-            },
-            Breadcrumb {
-                label_key: "users.detail.title",
+fn resolve_breadcrumbs(
+    pathname: &str,
+    i18n: crate::AdminLocaleContext,
+    enabled: &std::collections::HashSet<String>,
+) -> Vec<Breadcrumb> {
+    if let Some(link) = module_shell_links()
+        .iter()
+        .filter(|link| {
+            enabled.contains(link.module_slug) && href_is_active(pathname, None, link.href)
+        })
+        .max_by_key(|link| link.href.len())
+    {
+        let locale = i18n.current();
+        let mut breadcrumbs = vec![Breadcrumb {
+            label: (link.translate)(Some(locale.as_str()), link.label_key, link.label),
+            href: Some(link.href),
+        }];
+        if pathname != link.href
+            && let Some(key) = link.detail_label_key
+        {
+            breadcrumbs.push(Breadcrumb {
+                label: (link.translate)(Some(locale.as_str()), key, link.label),
                 href: None,
-            },
-        ],
-        _ => vec![Breadcrumb {
-            label_key: "app.nav.dashboard",
-            href: Some("/dashboard"),
-        }],
+            });
+        }
+        return breadcrumbs;
     }
-}
 
-fn resolve_title_key(pathname: &str) -> &'static str {
-    match pathname {
-        "/" | "/dashboard" => "app.nav.dashboard",
-        "/users" => "app.nav.users",
-        "/profile" => "app.nav.profile",
-        "/security" => "app.nav.security",
-        "/modules" => "app.nav.modules",
-        _ if pathname.starts_with("/modules/search") => "app.nav.search",
-        _ if pathname.starts_with("/users/") => "users.detail.title",
-        _ => "app.nav.dashboard",
-    }
+    let (href, label_key) = match pathname {
+        "/modules" => ("/modules", "app.nav.modules"),
+        _ if href_is_active(pathname, None, "/modules/search") => {
+            ("/modules/search", "app.nav.search")
+        }
+        _ => ("/dashboard", "app.nav.dashboard"),
+    };
+    vec![Breadcrumb {
+        label: i18n.translate(label_key),
+        href: Some(href),
+    }]
 }
 
 fn build_search_fallback_href(query: &str, item: Option<&AdminGlobalSearchItem>) -> String {

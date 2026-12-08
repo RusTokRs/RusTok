@@ -10,6 +10,11 @@ last_reviewed: 2026-10-17
 
 # `rustok-product-bundles` implementation plan
 
+The Next.js `@rustok/product-bundles-admin` owner package mounts `/dashboard/bundles`
+and contributes its own menu entry. The Product editor consumes its public
+APIs and reusable controls only under the effective module policy. This
+ownership cutover does not certify browser parity.
+
 ## Scope
 
 Product bundles, kits, configurable sets, item compositions, and package discounts.

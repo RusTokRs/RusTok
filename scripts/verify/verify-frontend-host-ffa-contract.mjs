@@ -78,10 +78,10 @@ const docs = [
   "apps/admin/src/features/dashboard/model.rs",
   "apps/admin/src/features/dashboard/transport/mod.rs",
   "apps/admin/src/features/dashboard/transport/native_server_adapter.rs",
-  "apps/admin/src/features/email/mod.rs",
-  "apps/admin/src/features/email/model.rs",
-  "apps/admin/src/features/email/transport/mod.rs",
-  "apps/admin/src/features/email/transport/native_server_adapter.rs",
+  "crates/modules/rustok-email/admin/src/lib.rs",
+  "crates/modules/rustok-email/admin/src/model.rs",
+  "crates/modules/rustok-email/admin/src/transport/mod.rs",
+  "crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs",
   "apps/admin/src/features/modules/mod.rs",
   "apps/admin/src/features/modules/transport/mod.rs",
   "apps/admin/src/features/modules/transport/client.rs",
@@ -101,7 +101,8 @@ const docs = [
   "apps/next-admin/packages/rustok-product/src/index.ts",
   "apps/next-admin/packages/workflow/src/index.ts",
   "apps/next-admin/src/shared/api/modules.ts",
-  "apps/next-admin/src/shared/api/oauth-apps.ts",
+  "apps/next-admin/packages/auth/src/oauth-apps/api.ts",
+  "apps/next-admin/packages/auth/src/register.ts",
   "apps/next-admin/src/shared/api/index.ts",
   "apps/next-admin/src/modules/index.ts",
   "apps/next-frontend/docs/README.md",
@@ -188,15 +189,15 @@ const adminDashboardNativeAdapter = readRepo(
   "apps/admin/src/features/dashboard/transport/native_server_adapter.rs",
 );
 const adminDashboardPage = readRepo("apps/admin/src/pages/dashboard.rs");
-const adminEmailMod = readRepo("apps/admin/src/features/email/mod.rs");
-const adminEmailModel = readRepo("apps/admin/src/features/email/model.rs");
+const adminEmailMod = readRepo("crates/modules/rustok-email/admin/src/lib.rs");
+const adminEmailModel = readRepo("crates/modules/rustok-email/admin/src/model.rs");
 const adminEmailTransport = readRepo(
-  "apps/admin/src/features/email/transport/mod.rs",
+  "crates/modules/rustok-email/admin/src/transport/mod.rs",
 );
 const adminEmailNativeAdapter = readRepo(
-  "apps/admin/src/features/email/transport/native_server_adapter.rs",
+  "crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs",
 );
-const adminEmailPage = readRepo("apps/admin/src/pages/email_settings.rs");
+const adminEmailPage = readRepo("crates/modules/rustok-email/admin/src/ui/leptos.rs");
 const adminInstallerPage = readRepo("apps/admin/src/pages/installer.rs");
 const adminModulesMod = readRepo("apps/admin/src/features/modules/mod.rs");
 const adminModulesTransport = readRepo(
@@ -329,25 +330,30 @@ assertMissing(
   "apps/next-admin/src/features/modules/api.ts",
   "apps/next-admin/src/features/modules/api.ts: module management GraphQL contract belongs in src/shared/api/modules.ts",
 );
+for (const feature of ["auth", "oauth-apps", "profile", "users"]) {
+  assertMissing(
+    `apps/next-admin/src/features/${feature}`,
+    `apps/next-admin: ${feature} UI must stay in the Auth owner package`,
+  );
+}
 assertMissing(
-  "apps/next-admin/src/features/oauth-apps/api.ts",
-  "apps/next-admin/src/features/oauth-apps/api.ts: OAuth app GraphQL contract belongs in src/shared/api/oauth-apps.ts",
+  "apps/next-admin/src/shared/api/oauth-apps.ts",
+  "apps/next-admin: OAuth app GraphQL contract belongs in the Auth package",
 );
 assertContains(
   nextAdminSharedApiIndex,
   "export * from './modules';",
   "apps/next-admin/src/shared/api/index.ts: module management API must be exported from shared API",
 );
-assertContains(
-  nextAdminSharedApiIndex,
-  "export * from './oauth-apps';",
-  "apps/next-admin/src/shared/api/index.ts: OAuth app API must be exported from shared API",
-);
 
 // Module registration goes through the module-owned npm package entrypoints
 // (`file:`-linked `@rustok/*-admin` packages), not through relative
 // `../../packages/*/src` paths into package internals.
 for (const packageImport of [
+  "@rustok/auth-admin/register",
+  "@rustok/brand-admin/register",
+  "@rustok/product-bundles-admin/register",
+  "@rustok/product-relations-admin/register",
   "@rustok/blog-admin",
   "@rustok/cache-admin",
   "@rustok/commerce-admin",
@@ -366,6 +372,21 @@ for (const packageImport of [
     packageImport,
     `apps/next-admin/src/modules/index.ts: missing package registry import ${packageImport}`,
   );
+}
+
+for (const [route, pkg, slug] of [
+  ["brands", "brand", "brand"],
+  ["bundles", "product-bundles", "product_bundles"],
+  ["product-relations", "product-relations", "product_relations"],
+]) {
+  const page = `apps/next-admin/src/app/dashboard/${route}/page.tsx`;
+  const layout = `apps/next-admin/src/app/dashboard/${route}/layout.tsx`;
+  assertContains(readRepo(page), `@rustok/${pkg}-admin`, `${page}: mount its owner package`);
+  assertContains(readRepo(layout), `slug='${slug}'`, `${layout}: use its owner enablement guard`);
+}
+for (const route of ["brands", "bundles"]) {
+  const retired = `apps/next-admin/src/app/dashboard/product/${route}/page.tsx`;
+  assertMissing(retired, `${retired}: duplicated Product-hosted Catalog page`);
 }
 
 assertNotContains(
@@ -514,6 +535,15 @@ assertContains(
   "apps/storefront/src/widgets/header/core.rs: missing storefront header link core helper",
 );
 const adminHeader = readRepo("apps/admin/src/widgets/app_shell/header.rs");
+for (const [path, source, marker] of [
+  ["apps/admin/src/widgets/app_shell/header.rs", adminHeader, "module_shell_links"],
+  ["apps/admin/src/widgets/app_shell/sidebar.rs", adminSidebar, "visible_shell_links"],
+]) {
+  assertContains(source, marker, `${path}: consume owner-registered shell links`);
+  for (const route of ["/users", "/apps", "/profile", "/security"]) {
+    assertNotContains(source, `"${route}"`, `${path}: Auth owns ${route} navigation metadata`);
+  }
+}
 assertContains(
   adminHeader,
   "UiTransportPath::NativeServer",
@@ -925,51 +955,53 @@ for (const marker of [
   );
 }
 
+assertMissing("apps/admin/src/features/email", "Email settings must stay out of host features");
+assertMissing("apps/admin/src/pages/email_settings.rs", "Email settings UI must stay in its owner package");
 assertContains(
   adminEmailMod,
-  "pub mod model;",
-  "apps/admin/src/features/email/mod.rs: email host feature must wire a model",
+  "mod model;",
+  "crates/modules/rustok-email/admin/src/lib.rs: email owner package must wire a model",
 );
 assertContains(
   adminEmailMod,
-  "pub mod transport;",
-  "apps/admin/src/features/email/mod.rs: email host feature must wire a transport facade",
+  "mod transport;",
+  "crates/modules/rustok-email/admin/src/lib.rs: email owner package must wire a transport facade",
 );
 for (const marker of ["leptos::", "leptos_", "#[component]", "#[server]"]) {
   assertNotContains(
     adminEmailModel,
     marker,
-    `apps/admin/src/features/email/model.rs: email model must stay framework/server-function free (${marker})`,
+    `crates/modules/rustok-email/admin/src/model.rs: email model must stay framework/server-function free (${marker})`,
   );
 }
 assertContains(
   adminEmailTransport,
   "UiTransportPath::NativeServer",
-  "apps/admin/src/features/email/transport/mod.rs: email transport must select the native read path",
+  "crates/modules/rustok-email/admin/src/transport/mod.rs: email transport must select the native read path",
 );
 assertContains(
   adminEmailTransport,
   "UiTransportPath::Graphql",
-  "apps/admin/src/features/email/transport/mod.rs: email transport must keep the GraphQL read path",
+  "crates/modules/rustok-email/admin/src/transport/mod.rs: email transport must keep the GraphQL read path",
 );
 assertNotContains(
   adminEmailTransport,
   "#[server",
-  "apps/admin/src/features/email/transport/mod.rs: server functions belong in native_server_adapter.rs",
+  "crates/modules/rustok-email/admin/src/transport/mod.rs: server functions belong in native_server_adapter.rs",
 );
 assertContains(
   adminEmailNativeAdapter,
   "#[server",
-  "apps/admin/src/features/email/transport/native_server_adapter.rs: native adapter must own server-function endpoints",
+  "crates/modules/rustok-email/admin/src/transport/native_server_adapter.rs: native adapter must own server-function endpoints",
 );
 for (const marker of [
-  "transport::fetch_email_settings",
-  "transport::update_email_settings",
+  "transport::read",
+  "transport::write",
 ]) {
   assertContains(
     adminEmailPage,
     marker,
-    `apps/admin/src/pages/email_settings.rs: email page must use ${marker}`,
+    `crates/modules/rustok-email/admin/src/ui/leptos.rs: email page must use ${marker}`,
   );
 }
 for (const marker of [
@@ -980,7 +1012,7 @@ for (const marker of [
   assertNotContains(
     adminEmailPage,
     marker,
-    `apps/admin/src/pages/email_settings.rs: email page must not own raw transport (${marker})`,
+    `crates/modules/rustok-email/admin/src/ui/leptos.rs: email page must not own raw transport (${marker})`,
   );
 }
 

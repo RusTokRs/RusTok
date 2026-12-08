@@ -66,7 +66,8 @@ private Comments tables.
 - A delivery replay or out-of-order event converges to the same absolute count;
   event IDs are exact identities, never a causal order.
 - The Blog post projection revision increases under the post lock for every
-  accepted lifecycle invalidation, including a body edit with unchanged count.
+  accepted lifecycle invalidation or non-dry-run reconciliation, including
+  unchanged counts. This fences ABA and stale reads following a newer no-op.
 - Search reindex is published only when the authoritative public count changes.
 
 ### Forbidden states
@@ -92,14 +93,18 @@ CHECK constraint. Checked successor allocation and the mutation share the
 existing tenant-scoped comment lock and transaction.
 
 For Blog projection, the owner read occurs before the Blog transaction. The
-consumer snapshots the highest per-post projection revision, reads the current
+consumer snapshots the post-owned `comment_projection_revision`, reads the current
 public count through CommentsThreadPort, then opens a short Blog transaction.
 It locks the tenant-scoped post and compares the current projection revision
 with the observed revision. A mismatch causes rollback and a bounded retry.
-On a match, Blog updates the absolute count, delivery receipt, per-post
-projection revision and reindex request atomically. Retention preserves the
-highest projection revision per tenant/post; event IDs do not define retention
-frontiers. Target deletion remains terminal.
+On a match, Blog updates the absolute count and advances the post-owned
+generation atomically with the delivery receipt (only for real events) and
+conditional reindex request. The snapshot cursor reads the same post-owned
+generation. Retention still preserves the highest actual receipt, but cannot
+reset the generation; event IDs do not define retention frontiers. Target
+deletion remains terminal. The forward migration backfills from the maximum
+receipt revision per tenant/post. Stop old projection writers before migration;
+mixed-version writes and downgrade are unsupported.
 
 ## Context dimensions
 
@@ -142,11 +147,15 @@ refuses to discard the authority on downgrade. The published wire shape remains
 unchanged; no canonical event digest regeneration is required for this Blog
 cutover.
 
-The existing Blog delivery ledger remains an exact-event receipt and
-per-post projection-generation witness. Historical delivery deltas and event
+The existing Blog delivery ledger remains an exact-event receipt with the
+generation assigned at delivery commit, not the current generation authority. Historical delivery deltas and event
 IDs are not source-of-truth evidence. Reconcile persisted Blog counts from
-authoritative Comments state through a bounded/batch owner read before declaring
-the projection fully reconciled. The degraded snapshot decision is fail-closed:
+authoritative Comments state with the bounded, cursor-based
+`blog reconcile-comment-counts` operator command before declaring the
+projection fully reconciled. The command does not invent event receipt
+identities or mutate the Comments owner revision. It advances the Blog-owned
+projection generation and repairs the absolute count, emitting a targeted
+Search refresh only when the count changes. The degraded snapshot decision is fail-closed:
 the existing cache writer/generation remains transition-only for post-cutover
 observation, and no cached items are returned during owner failure. Remove
 cache-specific machinery after reconciliation and external-consumer review,
@@ -180,5 +189,5 @@ not exposed by the current Comments DTO/port contract and is not consumed by
 Blog. Audit for any other owner-local consumer; if none exists, remove this
 unused state in a forward migration rather than retaining it for a superseded
 event design. The Blog consumer cutover and fail-closed degraded-read policy are implemented;
-the decision remains in progress until persisted-count reconciliation and
-PostgreSQL acceptance are complete.
+the decision remains in progress until the command has been run for every tenant
+and PostgreSQL acceptance is complete.

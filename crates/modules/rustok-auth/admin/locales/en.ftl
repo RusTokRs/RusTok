@@ -266,3 +266,7 @@ verifyEmail-confirmSubmitting = Confirming...
 verifyEmail-confirmSubmit = Confirm email
 verifyEmail-continue = Continue
 verifyEmail-loginLink = Back to sign in
+
+shell-profile = Profile
+shell-security = Security
+shell-apps = App Connections

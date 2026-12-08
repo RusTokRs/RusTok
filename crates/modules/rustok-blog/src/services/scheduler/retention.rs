@@ -60,12 +60,12 @@ fn compactable_deliveries(
 
 /// Tenant-rotating cleanup of the Comments projection delivery ledger.
 ///
-/// The delivery ledger is an exact-event receipt plus a per-post projection
-/// generation. The handler re-reads the authoritative public count from the
-/// Comments owner, so replay after the retention window is still idempotent:
-/// it converges to the same absolute count. Keep the highest projection
-/// revision per tenant/post; retaining one row per comment would grow with
-/// comment history and event IDs do not define a causal frontier.
+/// The delivery ledger contains exact-event receipts with their committed
+/// generation. The current generation lives on the Blog post. The handler
+/// re-reads the authoritative public count from Comments, so replay after
+/// the retention window converges to the same absolute count. Keep the highest
+/// actual receipt per tenant/post under the existing retention policy; event
+/// IDs do not define a causal frontier.
 pub struct BlogCommentProjectionRetentionWorkAdapter {
     database: DatabaseConnection,
     // Fairness hint only, like the scheduled-publish cursor: the stale-delivery

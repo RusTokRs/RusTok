@@ -240,7 +240,7 @@ async fn topic_merge_is_atomic_idempotent_and_append_only() -> TestResult<()> {
 
     assert_topic_state(&db, tenant_id, target_topic_id, "open", false, 3).await?;
     assert_topic_state(&db, tenant_id, source_topic_id, "archived", true, 0).await?;
-    assert_category_counters(&db, tenant_id, category_id, 2, 3).await?;
+    assert_category_counters(&db, tenant_id, category_id, 1, 3).await?;
     assert_reply_location(&db, tenant_id, target_reply_id, target_topic_id, 1, None).await?;
     assert_reply_location(
         &db,
@@ -289,7 +289,7 @@ async fn topic_merge_is_atomic_idempotent_and_append_only() -> TestResult<()> {
         projection_root_ids(&db, tenant_id).await?,
         projection_ids_after_merge
     );
-    assert_category_counters(&db, tenant_id, category_id, 2, 3).await?;
+    assert_category_counters(&db, tenant_id, category_id, 1, 3).await?;
 
     let conflict = service
         .merge_topic(

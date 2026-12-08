@@ -14,13 +14,15 @@
 - `PublishScheduledOptions` and `parse_publish_scheduled_options` provide typed options for scheduled publishing.
 - `CleanupTokensOptions` and `parse_cleanup_tokens_options` provide typed options for preview token cleanup.
 - `ReconcileCommentCountsOptions` and `parse_reconcile_comment_counts_options` provide a required tenant, optional post-ID cursor and bounded limit for count repair.
+- Reconciliation outcomes include each changed post ID, previous count and authoritative count for operator review.
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
 - `blog publish-scheduled`: Command publishing due scheduled blog posts (accepts `--limit`, `--tenant-id`, `--dry-run`).
 - `blog cleanup-tokens`: Command removing expired preview tokens (accepts `--limit`, `--tenant-id`, `--dry-run`).
-- `blog reconcile-comment-counts`: Bounded, cursor-based repair of persisted Blog public comment counts from the host-composed Comments owner port (requires `--tenant-id`; accepts `--after-post-id`, `--limit`, `--dry-run`).
+- `blog reconcile-comment-counts`: Bounded, cursor-based repair of persisted Blog public comment counts from the host-composed Comments owner port (requires `--tenant-id`; accepts `--after-post-id`, `--limit`, `--dry-run`; page size defaults to 100 and is capped at 100).
+  The result includes each changed post ID, previous count, authoritative count and the next cursor.
 
 ### Domain Invariants
 - Bounded batch operations enforced (`DEFAULT_LIMIT`, `MAX_LIMIT`).

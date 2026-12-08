@@ -1,5 +1,5 @@
 use async_graphql::{Context, FieldError, Object, Result};
-use rustok_api::{Permission, graphql::GraphQLError};
+use rustok_api::{Permission, graphql::GraphQLError, has_effective_permission};
 use uuid::Uuid;
 
 use super::{
@@ -12,6 +12,14 @@ pub struct McpQuery;
 
 #[Object]
 impl McpQuery {
+    /// A navigation hint for the management workspace, not authority to execute a command.
+    async fn mcp_admin_available(&self, ctx: &Context<'_>) -> bool {
+        require_auth_context(ctx).is_ok_and(|auth| {
+            has_effective_permission(&auth.permissions, &Permission::MCP_MANAGE)
+                && runtime(ctx).is_ok()
+        })
+    }
+
     async fn mcp_clients(
         &self,
         ctx: &Context<'_>,

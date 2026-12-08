@@ -86,8 +86,8 @@ const relationsGraphqlAdapterPath =
   "crates/modules/rustok-product-relations/admin/src/transport/graphql_adapter.rs";
 const bundlesGraphqlAdapterPath =
   "crates/modules/rustok-product-bundles/admin/src/transport/graphql_adapter.rs";
-const nextRelationsPath = "apps/next-admin/packages/rustok-product/src/api/relations.ts";
-const nextBundlesPath = "apps/next-admin/packages/rustok-product/src/api/bundles.ts";
+const nextRelationsPath = "apps/next-admin/packages/product-relations/src/api/relations.ts";
+const nextBundlesPath = "apps/next-admin/packages/product-bundles/src/api/bundles.ts";
 const boundaryDocPath = "crates/modules/rustok-product/docs/write-boundary.md";
 const registryPath = "docs/modules/registry.md";
 const auditPath = "crates/modules/rustok-product/docs/implementation-plan.md";

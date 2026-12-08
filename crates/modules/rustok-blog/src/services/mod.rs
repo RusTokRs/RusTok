@@ -19,7 +19,8 @@ pub use widget::BlogWidgetService;
 pub use category::{CategoryCommandService, CategoryService};
 pub use comment::CommentService;
 pub use comment_projection::{
-    BlogCommentCountReconciliationReport, BlogCommentProjectionHandler,
+    BlogCommentCountReconciliationChange, BlogCommentCountReconciliationReport,
+    BlogCommentProjectionHandler,
     MAX_COMMENT_COUNT_RECONCILIATION_BATCH,
 };
 pub use orchestration::*;

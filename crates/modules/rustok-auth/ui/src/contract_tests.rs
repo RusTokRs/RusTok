@@ -33,12 +33,18 @@ fn test_refresh_cookie_helpers_contract() {
     assert_eq!(inspect_refresh_cookie_headers([]), Ok(None));
     assert!(inspect_refresh_cookie_headers([raw_header.as_str(), raw_header.as_str()]).is_err());
 
-    let set_cookie_insecure = refresh_cookie_header(&credential, false);
-    assert!(set_cookie_insecure.contains("HttpOnly"));
-    assert!(set_cookie_insecure.contains("SameSite=Lax"));
-    assert!(!set_cookie_insecure.contains("Secure"));
-    let set_cookie_secure = refresh_cookie_header(&credential, true);
-    assert!(set_cookie_secure.contains("; Secure"));
+    #[cfg(feature = "ssr")]
+    {
+        let expiry = RefreshCookieExpiry::from_owner(253_402_300_799).unwrap();
+        let set_cookie_insecure = refresh_cookie_header(&credential, expiry, false).unwrap();
+        assert!(set_cookie_insecure.contains("HttpOnly"));
+        assert!(set_cookie_insecure.contains("SameSite=Lax"));
+        assert!(!set_cookie_insecure.contains("Secure"));
+        assert!(set_cookie_insecure.contains("Expires=Fri, 31 Dec 9999 23:59:59 GMT"));
+        assert!(!set_cookie_insecure.contains("Max-Age"));
+        let set_cookie_secure = refresh_cookie_header(&credential, expiry, true).unwrap();
+        assert!(set_cookie_secure.contains("; Secure"));
+    }
 
     let clear_cookie = clear_refresh_cookie_header(true);
     assert!(clear_cookie.contains("Max-Age=0"));

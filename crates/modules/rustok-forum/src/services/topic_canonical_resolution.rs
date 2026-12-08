@@ -42,13 +42,23 @@ impl ForumTopicCanonicalResolutionService {
         tenant_id: Uuid,
         requested_topic_id: Uuid,
     ) -> ForumResult<ForumTopicCanonicalResolution> {
+        Self::resolve_unchecked_in(&self.db, tenant_id, requested_topic_id).await
+    }
+
+    /// Resolves redirects on a caller-owned connection so visibility decisions
+    /// can share the same transaction and locks as a dependent write.
+    pub(crate) async fn resolve_unchecked_in<C: ConnectionTrait>(
+        db: &C,
+        tenant_id: Uuid,
+        requested_topic_id: Uuid,
+    ) -> ForumResult<ForumTopicCanonicalResolution> {
         let mut canonical_topic_id = requested_topic_id;
         let mut merge_operation_ids = Vec::new();
         let mut visited = HashSet::from([requested_topic_id]);
 
         loop {
             let step =
-                load_resolution_step(&self.db, tenant_id, canonical_topic_id, requested_topic_id)
+                load_resolution_step(db, tenant_id, canonical_topic_id, requested_topic_id)
                     .await?;
 
             match step.edges.as_slice() {
@@ -88,8 +98,8 @@ impl ForumTopicCanonicalResolutionService {
     }
 }
 
-async fn load_resolution_step(
-    db: &DatabaseConnection,
+async fn load_resolution_step<C: ConnectionTrait>(
+    db: &C,
     tenant_id: Uuid,
     topic_id: Uuid,
     requested_topic_id: Uuid,

@@ -8,6 +8,8 @@ use fly_ui::ViewportState;
 use fly_ui::{CanvasRect, ResizeHandle, ResizeResult, ResizeSession, UiIntent};
 
 use super::dioxus::canvas_instance_id;
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+use crate::core::can_start_resize_pointer;
 use crate::core::{page_builder_resize_policy, session::EditorSessionState};
 use crate::editor::{CanvasComponentGeometry, CanvasResourceLimit};
 
@@ -114,9 +116,7 @@ pub fn DioxusIsolatedCanvas(
     let resize_root_id = format!("{instance_id}-resize-overlay");
 
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    let mut resize_session = use_signal(|| None::<BrowserResizeSession>);
-    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    let mut captured_element = use_signal(|| None::<DomElement>);
+    let mut resize_session = use_signal(|| None::<ActiveDioxusResize>);
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
     let mut resize_context = use_signal(|| None::<DioxusResizeContext>);
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
@@ -140,14 +140,7 @@ pub fn DioxusIsolatedCanvas(
             on_ui_intent.call(UiIntent::CancelDrag);
         }
         #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-        cancel_resize_session(
-            resize_session,
-            resize_preview,
-            captured_element,
-            None,
-            true,
-            on_error,
-        );
+        cancel_resize_session(resize_session, resize_preview, None, true, on_error);
     }));
 
     let next_resize_context = (instance_is_current && selected_can_resize)
@@ -192,7 +185,6 @@ pub fn DioxusIsolatedCanvas(
                     pointer,
                     resize_session,
                     resize_preview,
-                    captured_element,
                     on_ui_intent,
                     on_intent,
                     &intent_instance,
@@ -223,14 +215,7 @@ pub fn DioxusIsolatedCanvas(
             geometry.set(BTreeMap::new());
             geometry_limit.set(None);
             pointer.set(None);
-            cancel_resize_session(
-                resize_session,
-                resize_preview,
-                captured_element,
-                None,
-                true,
-                on_error,
-            );
+            cancel_resize_session(resize_session, resize_preview, None, true, on_error);
             on_ui_intent.call(UiIntent::SetSelectedOverlay(None));
             on_ui_intent.call(UiIntent::SetHoveredOverlay(None));
             if session_has_active_drag(session) {
@@ -256,14 +241,7 @@ pub fn DioxusIsolatedCanvas(
             let current_context = resize_context.peek().clone();
             if current_context != next_context {
                 if resize_session.peek().is_some() {
-                    cancel_resize_session(
-                        resize_session,
-                        resize_preview,
-                        captured_element,
-                        None,
-                        true,
-                        on_error,
-                    );
+                    cancel_resize_session(resize_session, resize_preview, None, true, on_error);
                 }
                 resize_context.set(next_context);
             }
@@ -296,7 +274,12 @@ pub fn DioxusIsolatedCanvas(
                 &root_target,
                 "pointerdown",
                 move |event| {
-                    if event.button() != 0 || !event.is_primary() {
+                    if !can_start_resize_pointer(
+                        true,
+                        resize_session.peek().is_some(),
+                        event.button(),
+                        event.is_primary(),
+                    ) {
                         return;
                     }
                     let Some(target) = event
@@ -327,7 +310,7 @@ pub fn DioxusIsolatedCanvas(
                     }
                     let policy = page_builder_resize_policy();
                     let active = BrowserResizeSession::begin_scaled(
-                        context.component_id,
+                        context.component_id.clone(),
                         handle,
                         context.rect,
                         &event,
@@ -340,9 +323,12 @@ pub fn DioxusIsolatedCanvas(
                         }
                         return;
                     }
-                    captured_element.set(Some(handle_element));
                     resize_preview.set(active.update(&event));
-                    resize_session.set(Some(active));
+                    resize_session.set(Some(ActiveDioxusResize {
+                        gesture: active,
+                        context,
+                        capture_target: handle_element,
+                    }));
                     event.prevent_default();
                     event.stop_propagation();
                 },
@@ -355,33 +341,16 @@ pub fn DioxusIsolatedCanvas(
                     let Some(active) = resize_session.peek().clone() else {
                         return;
                     };
-                    if !active.accepts(&event) {
+                    if !active.gesture.accepts(&event) {
                         return;
                     }
-                    let Some(captured) = resize_context.peek().clone() else {
-                        cancel_resize_session(
-                            resize_session,
-                            resize_preview,
-                            captured_element,
-                            None,
-                            true,
-                            on_error,
-                        );
-                        return;
-                    };
-                    let current = live_resize_context(session, geometry, &captured.instance_id);
-                    if !resize_context_is_current(&captured, current.as_ref()) {
-                        cancel_resize_session(
-                            resize_session,
-                            resize_preview,
-                            captured_element,
-                            None,
-                            true,
-                            on_error,
-                        );
+                    let current =
+                        live_resize_context(session, geometry, &active.context.instance_id);
+                    if !resize_context_is_current(&active.context, current.as_ref()) {
+                        cancel_resize_session(resize_session, resize_preview, None, true, on_error);
                         return;
                     }
-                    resize_preview.set(active.update(&event));
+                    resize_preview.set(active.gesture.update(&event));
                 },
             );
 
@@ -395,38 +364,36 @@ pub fn DioxusIsolatedCanvas(
                         // dragend event. Parent pointer events are not a cross-iframe drop result.
                         return;
                     };
-                    if !active.accepts(&event) {
+                    if !active.gesture.accepts(&event) {
                         return;
                     }
-                    let Some(captured) = resize_context.peek().clone() else {
-                        cancel_resize_session(
-                            resize_session,
-                            resize_preview,
-                            captured_element,
-                            None,
-                            true,
-                            on_error,
-                        );
-                        return;
-                    };
-                    let current = live_resize_context(session, geometry, &captured.instance_id);
-                    if !resize_context_is_current(&captured, current.as_ref()) {
-                        cancel_resize_session(
-                            resize_session,
-                            resize_preview,
-                            captured_element,
-                            None,
-                            true,
-                            on_error,
-                        );
+                    let current =
+                        live_resize_context(session, geometry, &active.context.instance_id);
+                    if !resize_context_is_current(&active.context, current.as_ref()) {
+                        cancel_resize_session(resize_session, resize_preview, None, true, on_error);
                         return;
                     }
-                    let result = active.update(&event).or_else(|| *resize_preview.peek());
+                    let result = active
+                        .gesture
+                        .update(&event)
+                        .or_else(|| *resize_preview.peek());
+                    cancel_resize_session(
+                        resize_session,
+                        resize_preview,
+                        Some(event.pointer_id()),
+                        true,
+                        on_error,
+                    );
                     if let Some(result) =
                         result.filter(|result| result.width_changed || result.height_changed)
+                        && resize_context_is_current(
+                            &active.context,
+                            live_resize_context(session, geometry, &active.context.instance_id)
+                                .as_ref(),
+                        )
                     {
-                        let component_id = active.resize.component_id.clone();
-                        let patch = active.resize.component_patch(result);
+                        let component_id = active.gesture.resize.component_id.clone();
+                        let patch = active.gesture.resize.component_patch(result);
                         on_intent.call(BrowserIntentEnvelope::new(
                             pointer_up_instance_id.clone(),
                             BrowserIntentKind::PatchSelected,
@@ -436,15 +403,6 @@ pub fn DioxusIsolatedCanvas(
                             }),
                         ));
                     }
-                    if let Some(element) = captured_element.peek().clone()
-                        && let Err(error) = release_pointer_capture(&element, active.pointer_id)
-                        && let Some(handler) = on_error
-                    {
-                        handler.call(error.to_string());
-                    }
-                    captured_element.set(None);
-                    resize_session.set(None);
-                    resize_preview.set(None);
                 },
             );
 
@@ -452,21 +410,14 @@ pub fn DioxusIsolatedCanvas(
                 &window_target,
                 "pointercancel",
                 move |event| {
-                    let Some(active) = resize_session.peek().clone() else {
-                        // Palette/layer HTML5 drag completion is owned by the drag source's
-                        // dragend event. Parent pointer events are not a cross-iframe drop result.
-                        return;
-                    };
-                    if active.accepts(&event) {
-                        cancel_resize_session(
-                            resize_session,
-                            resize_preview,
-                            captured_element,
-                            Some(event.pointer_id()),
-                            true,
-                            on_error,
-                        );
-                    }
+                    // This only cancels resize; palette drag completion belongs to dragend.
+                    cancel_resize_session(
+                        resize_session,
+                        resize_preview,
+                        Some(event.pointer_id()),
+                        true,
+                        on_error,
+                    );
                 },
             );
 
@@ -474,32 +425,19 @@ pub fn DioxusIsolatedCanvas(
                 &window_target,
                 "lostpointercapture",
                 move |event| {
-                    let Some(active) = resize_session.peek().clone() else {
-                        return;
-                    };
-                    if active.accepts(&event) {
-                        cancel_resize_session(
-                            resize_session,
-                            resize_preview,
-                            captured_element,
-                            Some(event.pointer_id()),
-                            false,
-                            on_error,
-                        );
-                    }
+                    cancel_resize_session(
+                        resize_session,
+                        resize_preview,
+                        Some(event.pointer_id()),
+                        false,
+                        on_error,
+                    );
                 },
             );
 
             let window_blur =
                 EventListenerHandle::new::<Event>(&window_target, "blur", move |_| {
-                    cancel_resize_session(
-                        resize_session,
-                        resize_preview,
-                        captured_element,
-                        None,
-                        true,
-                        on_error,
-                    );
+                    cancel_resize_session(resize_session, resize_preview, None, true, on_error);
                     if session_has_active_drag(session) {
                         on_ui_intent.call(UiIntent::CancelDrag);
                     }
@@ -723,6 +661,14 @@ struct DioxusResizeContext {
     zoom: f64,
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
+#[derive(Clone)]
+struct ActiveDioxusResize {
+    gesture: BrowserResizeSession,
+    context: DioxusResizeContext,
+    capture_target: DomElement,
+}
+
 fn live_resize_context(
     session: Signal<EditorSessionState>,
     geometry: Signal<BTreeMap<String, CanvasComponentGeometry>>,
@@ -839,29 +785,30 @@ fn parse_resize_handle(value: &str) -> Option<ResizeHandle> {
 
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
 fn cancel_resize_session(
-    mut resize_session: Signal<Option<BrowserResizeSession>>,
+    mut resize_session: Signal<Option<ActiveDioxusResize>>,
     mut resize_preview: Signal<Option<ResizeResult>>,
-    mut captured_element: Signal<Option<DomElement>>,
     pointer_id: Option<i32>,
     release_capture: bool,
     on_error: Option<EventHandler<String>>,
 ) {
-    let Some(active) = resize_session.peek().clone() else {
-        return;
-    };
-    if pointer_id.is_some_and(|pointer_id| pointer_id != active.pointer_id) {
+    let owns_resize = resize_session
+        .peek()
+        .as_ref()
+        .is_some_and(|active| pointer_id.is_none_or(|id| id == active.gesture.pointer_id));
+    if !owns_resize {
         return;
     }
+    // Clear ownership before release; a capture-loss event cannot retire the same gesture twice.
+    let active = resize_session.write().take();
+    resize_preview.set(None);
     if release_capture
-        && let Some(element) = captured_element.peek().clone()
-        && let Err(error) = release_pointer_capture(&element, active.pointer_id)
+        && let Some(active) = active
+        && let Err(error) =
+            release_pointer_capture(&active.capture_target, active.gesture.pointer_id)
         && let Some(handler) = on_error
     {
         handler.call(error.to_string());
     }
-    captured_element.set(None);
-    resize_session.set(None);
-    resize_preview.set(None);
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
@@ -872,9 +819,8 @@ fn handle_canvas_message(
     mut geometry_limit: Signal<Option<CanvasResourceLimit>>,
     mut ready: Signal<bool>,
     mut pointer: Signal<Option<String>>,
-    resize_session: Signal<Option<BrowserResizeSession>>,
+    resize_session: Signal<Option<ActiveDioxusResize>>,
     resize_preview: Signal<Option<ResizeResult>>,
-    captured_element: Signal<Option<DomElement>>,
     on_ui_intent: EventHandler<UiIntent>,
     on_intent: EventHandler<BrowserIntentEnvelope>,
     intent_instance_id: &str,
@@ -991,14 +937,7 @@ fn handle_canvas_message(
             geometry.set(BTreeMap::new());
             geometry_limit.set(None);
             pointer.set(None);
-            cancel_resize_session(
-                resize_session,
-                resize_preview,
-                captured_element,
-                None,
-                true,
-                on_error,
-            );
+            cancel_resize_session(resize_session, resize_preview, None, true, on_error);
             on_ui_intent.call(UiIntent::SetSelectedOverlay(None));
             on_ui_intent.call(UiIntent::SetHoveredOverlay(None));
             if session.read().controller.ui().state.drag.is_some() {

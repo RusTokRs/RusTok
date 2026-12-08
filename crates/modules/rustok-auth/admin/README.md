@@ -9,6 +9,11 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 
 Leptos admin UI adapter package for the `rustok-auth` module.
 
+The Auth manifest supplies shell links and localized breadcrumb labels for
+Users, OAuth Connections, Profile and Security. The host mounts the pages
+at their existing routes and filters the links by module availability and
+shell audience. Route and transport authorization are unchanged.
+
 ## Responsibilities
 
 - Exposes authentication and user-management admin pages used by `apps/admin`.

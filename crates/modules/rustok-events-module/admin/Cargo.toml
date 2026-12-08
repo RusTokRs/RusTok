@@ -18,6 +18,7 @@ crate-type = ["rlib"]
 
 [features]
 default = []
+csr = ["leptos/csr", "rustok-auth-ui/csr"]
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate", "rustok-iggy-connector-admin/hydrate"]
 ssr = ["leptos/ssr", "rustok-auth-ui/ssr", "rustok-api/server", "dep:leptos_axum", "rustok-iggy-connector-admin/ssr"]
 

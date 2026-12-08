@@ -34,11 +34,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/shared/ui/shadcn/tabs';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/ui/shadcn/popover';
 import { Sparkles, X, Plus } from 'lucide-react';
 import { toast } from 'sonner';
-import type {
-  ProductTranslation,
-  ProductBrandItem,
-  BrandSummary
-} from '../../api/types';
+import type { ProductTranslation, ProductBrandItem } from '../../api/types';
+import type { BrandSummary } from '@rustok/brand-admin/api';
 import { SearchableSelect } from '../shared/searchable-select';
 
 /** Friendly labels for the well-known locale tabs; unknown tags fall back to upper case. */

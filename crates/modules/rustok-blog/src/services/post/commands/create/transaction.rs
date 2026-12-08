@@ -122,6 +122,7 @@ impl PostService {
             is_pinned: Set(false),
             pinned_at: Set(None),
             comment_count: Set(0),
+            comment_projection_revision: Set(0),
             version: Set(1),
         }
         .insert(txn)

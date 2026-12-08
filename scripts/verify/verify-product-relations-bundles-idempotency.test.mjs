@@ -47,8 +47,8 @@ const verifierInputs = [
   "crates/modules/rustok-commerce/src/graphql/product_catalog.rs",
   "crates/modules/rustok-product-relations/admin/src/transport/graphql_adapter.rs",
   "crates/modules/rustok-product-bundles/admin/src/transport/graphql_adapter.rs",
-  "apps/next-admin/packages/rustok-product/src/api/relations.ts",
-  "apps/next-admin/packages/rustok-product/src/api/bundles.ts",
+  "apps/next-admin/packages/product-relations/src/api/relations.ts",
+  "apps/next-admin/packages/product-bundles/src/api/bundles.ts",
   "crates/modules/rustok-product/docs/write-boundary.md",
   "docs/modules/registry.md",
   "crates/modules/rustok-product/docs/implementation-plan.md",
@@ -191,7 +191,7 @@ pub struct Model {}
 });
 
 test("a Next admin client that stops sending its key fails the contract", () => {
-  const relative = "apps/next-admin/packages/rustok-product/src/api/bundles.ts";
+  const relative = "apps/next-admin/packages/product-bundles/src/api/bundles.ts";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
@@ -482,7 +482,7 @@ test("caller-key scoping must length-frame untrusted caller bytes", () => {
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,
-      "    hash_scoped_key_component(&mut digest, caller_key.as_bytes());
+      "    hash_scoped_key_component(&mut digest, caller_key.as_bytes());",
       "    digest.update(caller_key.trim().as_bytes());",
     ),
   });
@@ -490,7 +490,7 @@ test("caller-key scoping must length-frame untrusted caller bytes", () => {
   assert.notEqual(result.status, 0);
   assert.match(
     result.output,
-    /shared caller-key scoping primitive: missing hash_scoped_key_component\(&mut digest, caller_key\.trim\(\)\.as_bytes\(\)\);/,
+    /shared caller-key scoping primitive: missing hash_scoped_key_component\(&mut digest, caller_key\.as_bytes\(\)\);/,
   );
 });
 
@@ -688,7 +688,7 @@ test("bundle GraphQL reads cannot lose their product-read authorization", () => 
 
 
 test("a Next bundle add must preserve omitted position for append allocation", () => {
-  const relative = "apps/next-admin/packages/rustok-product/src/api/bundles.ts";
+  const relative = "apps/next-admin/packages/product-bundles/src/api/bundles.ts";
   const fixtureRoot = writeFixture({
     [relative]: replaceRequired(
       relative,

@@ -16,7 +16,7 @@ entry_type = "ProductRelationsModule"
 
 [provides.admin_ui]
 leptos_crate = "rustok-product-relations-admin"
-next_package = "@rustok/product-admin"
+next_package = "@rustok/product-relations-admin"
 route_segment = "product-relations"
 nav_label = "Product Relations"
 nav_group = "Commerce"

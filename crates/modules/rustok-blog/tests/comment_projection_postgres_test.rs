@@ -414,6 +414,78 @@ async fn stale_owner_read_retries_after_newer_projection_on_postgres() -> TestRe
 
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL"]
+async fn stale_event_read_retries_after_unchanged_reconciliation_on_postgres() -> TestResult<()> {
+    let test_db = PostgresBlogProjectionTestDb::setup("reconciliation_fence").await?;
+    let tenant_id = Uuid::new_v4();
+    let post_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    insert_post(&test_db.db, tenant_id, post_id, actor_id, 2, 1).await?;
+
+    let transport = Arc::new(DelayedFirstReadTransport {
+        calls: AtomicUsize::new(0),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
+    let comments_port = remote_comments_thread_port(transport.clone());
+    let stale_db = test_db.isolated_connection().await?;
+    let current_db = test_db.isolated_connection().await?;
+    let stale_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(stale_db.clone())));
+    let current_bus =
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(current_db.clone())));
+    let stale_handler = BlogCommentProjectionHandler::new(
+        stale_db,
+        stale_bus,
+        Some(comments_port.clone()),
+    );
+    let current_handler =
+        BlogCommentProjectionHandler::new(current_db, current_bus, Some(comments_port));
+
+    let event = EventEnvelope::new(
+        tenant_id,
+        Some(actor_id),
+        DomainEvent::CommentUpdated {
+            comment_id: Uuid::new_v4(),
+            target_type: "blog_post".to_string(),
+            target_id: post_id,
+            author_id: actor_id,
+        },
+    );
+    let event_id = event.id;
+    let stale_task = tokio::spawn(async move { stale_handler.handle(&event).await });
+    tokio::time::timeout(Duration::from_secs(5), transport.entered.notified()).await?;
+
+    // Newer authoritative read returns the already persisted value. It still
+    // must invalidate the in-flight older read without emitting reindex.
+    let reconciliation = current_handler
+        .reconcile_comment_counts(tenant_id, None, 1, false)
+        .await?;
+    assert_eq!(reconciliation.updated, 0);
+    assert_eq!(count_all_deliveries(&test_db.db).await?, 0);
+    assert_eq!(count_outbox_events(&test_db.db).await?, 0);
+
+    transport.release.notify_one();
+    stale_task.await??;
+    assert_eq!(transport.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(load_post_state(&test_db.db, tenant_id, post_id).await?, (2, 1));
+    assert_eq!(count_delivery(&test_db.db, event_id).await?, 1);
+    assert_eq!(count_all_deliveries(&test_db.db).await?, 1);
+    assert_eq!(
+        latest_delivery_projection_revision(&test_db.db, tenant_id, post_id).await?,
+        2
+    );
+    assert_eq!(count_outbox_events(&test_db.db).await?, 0);
+    let row = test_db.db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT comment_projection_revision FROM blog_posts WHERE tenant_id = $1 AND id = $2",
+        [tenant_id.into(), post_id.into()],
+    )).await?.expect("post exists");
+    assert_eq!(row.try_get::<i64>("", "comment_projection_revision")?, 2);
+
+    test_db.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL"]
 async fn approval_counts_once_and_update_events_preserve_the_count() -> TestResult<()> {
     let test_db = PostgresBlogProjectionTestDb::setup("lifecycle_cursor").await?;
 

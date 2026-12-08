@@ -131,6 +131,7 @@ async fn register(
     let email_verification_required =
         runtime_ctx.settings().features.email_verification && !user.is_email_verified();
     Ok(json_response(AuthResponse {
+        refresh_expires_at: tokens.refresh_expires_at_unix_seconds(),
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
@@ -199,6 +200,7 @@ async fn login(
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
+        refresh_expires_at: tokens.refresh_expires_at_unix_seconds(),
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",
@@ -265,6 +267,7 @@ async fn refresh(
         .map_err(Error::from)?;
     let user_role = tokens.effective_role.clone();
     Ok(json_response(AuthResponse {
+        refresh_expires_at: tokens.refresh_expires_at_unix_seconds(),
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         token_type: "Bearer",

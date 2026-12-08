@@ -20,6 +20,92 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
+
+- **Failure:** selected-topic and bulk storefront read-state paths evaluated the
+  category/topic audience before opening the transaction that wrote the
+  read-state high-water marks. A concurrent policy revocation could therefore
+  commit between authorization and persistence. The old bulk path also used
+  separate candidate and write transactions, so a stale visible candidate set
+  could be persisted after access changed.
+- **Canonical correction:** acquire the category-tree advisory scope first,
+  lock the selected topic rows in stable ID order, re-evaluate the exact owner
+  audience and (for storefront operations) open-status and route-channel
+  predicate on that transaction, then acquire read-state scopes and upsert.
+  Category-scoped bulk marking must recheck category visibility in the same
+  transaction. Derive current reply/revision high-water marks from that same
+  transaction rather than from a preflight read.
+- **Detection:** `rg -n 'mark_topic_read_with_audience_context|mark_scope_read_with_audience_context|is_topic_owner_visible_in_tx' crates/modules/rustok-forum/src/services`.
+- **Evidence:** [read-state owner](../../crates/modules/rustok-forum/src/services/read_tracking.rs),
+  [storefront composition](../../crates/modules/rustok-forum/src/services/storefront_read_state.rs),
+  [PostgreSQL revocation race](../../crates/modules/rustok-forum/tests/read_state_audience_concurrency_postgres.rs).
+  Regression tests authored, not executed.
+
+### P-FORUM-MERGE-RECOVERY-LOCK-ORDER — Serialize standalone recovery with its composing merge
+
+- **Failure:** the merge held exclusive topic rows before taking each domain
+  reconciliation lock, while standalone legacy-receipt recovery held that
+  reconciliation lock before requesting shared topic rows. An overlapping
+  retained target could create a PostgreSQL wait cycle.
+- **Correction:** reuse the existing tenant merge lock at standalone entry
+  before domain locks or topic rows. The composed owner already holds it.
+  Audience recovery additionally takes the existing category-tree lock before
+  changing audience policy. Do not acquire the merge lock after topic locks.
+- **Evidence:** [merge owner](../../crates/modules/rustok-forum/src/services/topic_merge.rs),
+  [PostgreSQL regression](../../crates/modules/rustok-forum/tests/topic_merge_recovery_lock_postgres.rs).
+  Regression authored, not executed.
+
+### P-UNREAD-AUDIENCE-PARITY — Apply the exact topic audience before unread pagination
+
+- **Failure:** REST and GraphQL unread-topic queries used the raw read-model
+  candidate query while ordinary topic lists used the audience-aware owner
+  list. Category/topic audience restrictions could therefore be absent from
+  unread results, and filtering after the read-model page would also produce
+  sparse pages and incorrect cursors.
+- **Canonical correction:** select the exact authorized owner-visible topic
+  sequence first, attach canonical unread summaries only to those IDs, and
+  scan bounded authorized batches until a dense unread page plus one authorized
+  unread lookahead is found. The continuation cursor belongs to the last
+  returned unread topic, not the last scanned topic.
+- **Evidence:** [audience list owner](../../crates/modules/rustok-forum/src/services/topic_audience_list.rs),
+  [read-model materializer](../../crates/modules/rustok-forum/src/services/read_model_owner.rs),
+  [owner unread regression](../../crates/modules/rustok-forum/tests/topic_owner_audience_read_sqlite.rs).
+  Tests authored, not executed.
+
+### P-FORUM-BLIND-CLEAR-RECONCILIATION — Serialize clears without a target-existence probe
+
+- **Failure:** a topic vote clear could delete a row selected by merge/recovery
+  reconciliation, and a reply vote clear could publish a Search invalidation
+  against its previous parent while a move was committing. Concurrent initial
+  subscription policy saves could both observe the implicit revision zero and
+  surface a raw unique-key failure instead of the owner revision conflict.
+- **Correction:** use the existing PostgreSQL advisory topic vote scope for blind
+  topic clears; use the category-tree scope for reply clears and subscription
+  policy saves before reading or writing dependent state. Keep missing and
+  inaccessible vote targets indistinguishable and never create a SQLite lock
+  row with a foreign key to a missing target. Preserve transactional invalidation.
+- **Evidence:** [vote owner](../../crates/modules/rustok-forum/src/services/vote.rs),
+  [policy owner](../../crates/modules/rustok-forum/src/services/subscription/policy.rs),
+  [PostgreSQL regressions](../../crates/modules/rustok-forum/tests/vote_subscription_audience_concurrency_postgres.rs).
+  Regression tests authored, not executed.
+
+### P-FORUM-SUBSCRIPTION-CLEAR-ADMISSION — Decide blind clear under the owner writer scopes
+
+- **Failure:** a topic subscription clear checked for its row outside the
+  transaction. It could acknowledge a no-op while auto-subscription was
+  committing, or recreate a source subscription that merge reconciliation had
+  removed while the clear waited for the topic scope.
+- **Correction:** acquire the existing category-tree and topic-subscription
+  writer scopes before the exact actor-row read, then reset an existing row to
+  Normal or return the implicit state without insertion. SQLite's scope write
+  must acquire the writer lock without materializing a foreign-key lock row for
+  an absent topic. Preserve the blind transport acknowledgement.
+- **Evidence:** [topic owner](../../crates/modules/rustok-forum/src/services/subscription/topic.rs),
+  [scope lock](../../crates/modules/rustok-forum/src/services/topic_subscription_lock.rs),
+  [PostgreSQL regressions](../../crates/modules/rustok-forum/tests/vote_subscription_audience_concurrency_postgres.rs),
+  [SQLite regression](../../crates/modules/rustok-forum/tests/subscription_levels_sqlite.rs).
+  Regression tests authored, not executed.
+
 ## Confirmed cases in RusToK
 
 These entries identify historical defects and their owner-side fixes. They do
@@ -77,6 +163,7 @@ without evidence of a failure is recorded separately below.
 | `P-AUTH-REST-ERROR-BOUNDARY` | A native Auth relay copied arbitrary upstream error bodies into server-function errors and inferred status from their prose. Preserve the numeric upstream error status without reading the body, classify invalid acknowledgements as 502 and map login 401 separately from other unauthorized requests. Detect with `rg -n 'decode_auth_rest|map_server_auth_error' crates/modules/rustok-auth/ui/src/transport`. Category: transport diagnostics; dimensions: error classification and privacy. Regression sources authored, unrun. | [Native Auth relay](../../crates/modules/rustok-auth/ui/src/transport/native_server_adapter.rs) |
 | `P-AUTH-GRAPHQL-ERROR-METADATA` | The Leptos Auth adapter discarded stable GraphQL error codes and inferred authentication failure from message text. It could also lose a numeric HTTP status when its string included a reason phrase. Use metadata-preserving execution and map the owner's closed codes and numeric transport status, never localized prose. Unknown errors stay unclassified as bad-gateway failures, without retry. Detect with `rg -n 'execute_with_metadata|map_graphql_auth_error' crates/modules/rustok-auth/ui/src/transport/graphql_adapter.rs`. Category: transport diagnostics; dimensions: error classification and localization. Regression sources authored, unrun. | [Leptos Auth GraphQL](../../crates/modules/rustok-auth/ui/src/transport/graphql_adapter.rs) |
 | `P-AUTH-GRAPHQL-REDIRECT-BOUNDARY` | Sensitive Auth GraphQL operations inherited the generic client's redirect policy. Use the explicit no-redirect transport, with no ambient cookies or caching for browser Fetch and only an explicitly supplied bearer for authenticated reads. Reject before issuing a follow-up, not just after inspecting the final URL; do not silently fall back to the default client. Detect with `rg -n 'execute_without_redirects_metadata|RequestRedirect::Error' crates/ui/rustok-graphql/src crates/modules/rustok-auth/ui/src`. Category: transport security; dimensions: endpoint authority and credential handling. Regression source authored, unrun. | [Shared GraphQL client](../../crates/ui/rustok-graphql/src/lib.rs), [Auth GraphQL adapter](../../crates/modules/rustok-auth/ui/src/transport/graphql_adapter.rs) |
+| `P-AUTH-CLIENT-ACCESS-DEADLINE` | Leptos derived the local access deadline from receipt time and the response TTL alone, so transport delay could extend the projection beyond the JWT's own expiry. Cap the deadline at the earlier of receipt TTL and the parsed JWT expiry, reject malformed or expired receipts, and choose cookie refresh rather than a current-user read when restoring a near-expiry projection. Next Admin also retains the earlier absolute access deadline and the separately issued refresh deadline from receipt time. It refuses publication if either no longer has a usable lifetime, without restarting either TTL when it writes cookies. The parsed claim is never authentication authority. Detect with `rg -n 'access_session_deadline|restore_needs_refresh|accessExpiresAtMs|refreshExpiresAtMs' crates/modules/rustok-auth/ui/src apps/next-admin/src/shared/api`. Category: credential lifecycle; dimensions: temporal bounds and restoration. Regression sources authored, unrun. | [Leptos session transport](../../crates/modules/rustok-auth/ui/src/transport/mod.rs), [Restore path](../../crates/modules/rustok-auth/ui/src/ui/leptos/context.rs) |
 | `P-AUTH-PROFILE-PATCH-PRESENCE` | Leptos and Next admin profile forms collapsed a deliberately cleared name to null or omission, which the Auth owner correctly treated as no change. Preserve the supplied empty string at both form-to-transport boundaries, and hydrate the field from the confirmed owner value, including null. Detect with `rg -n 'prepare_profile_name|UPDATE_PROFILE_MUTATION' crates/modules/rustok-auth/admin/src apps/next-admin/src/features/profile`. Category: command mapping; dimensions: input semantics and client parity. Regression sources authored, unrun. | [Leptos preparation](../../crates/modules/rustok-auth/admin/src/core.rs), [Next profile form](../../apps/next-admin/src/features/profile/components/profile-view-page.tsx) |
 | `P-AUTH-GRAPHQL-WS-RATE-LIMIT-IDENTITY` | GraphQL WebSocket `connection_init` omitted the request header context consumed by the Auth GraphQL limiter, collapsing every WebSocket credential mutation into the shared `ip:unknown` bucket. Derive the key with the canonical trusted-proxy IP resolver and pass only the sanitized internal client-IP header into operation data; never copy raw handshake headers or credentials. Category: admission security; dimensions: transport parity and identity. Regression source authored, unrun. | [GraphQL WebSocket context](../../apps/server/src/controllers/graphql.rs), [Auth GraphQL limiter](../../crates/modules/rustok-auth/src/graphql/rate_limit.rs) |
 | `P-AUTH-CONFIG-POLICY-MUTABILITY` | Public `AuthConfig` policy fields and infallible builders let consumers mutate issuer/audience, token lifetimes or the password floor after validation, and even after a live JWT generation is admitted. Keep policy fields private, expose read-only getters, make public builders validate and return `Result`, and reject policy mutation once the key source is live. Category: configuration boundary; dimensions: policy integrity and runtime authority. Regression source authored, unrun. | [Auth configuration](../../crates/modules/rustok-auth/src/config.rs), [Host policy consumers](../../apps/server/src/host.rs) |
@@ -282,7 +369,8 @@ without evidence of a failure is recorded separately below.
 | `P-AUTH-SESSION-MUTATION-FENCE` | Direct refresh locked the session but read subject state without the shared mutation fence; bulk revocation did not serialize with login or recheck its authorizing session. Use user-before-session locking, revalidate the digest and current session, and reserve SQLite's writer before history-only reads. Source regressions unrun. | [Auth lifecycle](../../apps/server/src/services/auth_lifecycle.rs) |
 | `P-AUTH-REFRESH-RETRY-PROOF` | A committed refresh response could be lost while digest-only history prevented recovery. Do not return a successor to a historical bearer alone; bind the deterministic opaque successor to an independent CSPRNG operation key and exact tenant/session, verify its current digest and history under user/session locks, and preserve the committed deadline on retry. Reject prior candidate digests and distinguish conflict from authentication failure. Detect with `rg -n 'RefreshAlreadyRotated|detect_refresh_reuse_in_tx' apps/server/src/services`. Category: authentication; dimensions: idempotency, state, concurrency. Client integration and runtime evidence pending. | [Auth lifecycle](../../apps/server/src/services/auth_lifecycle.rs), [ADR](../../DECISIONS/2026-11-26-session-refresh-retry-proof.md) |
 | `P-AUTH-BFF-REFRESH-PROOF-LOSS` | A process-local refresh promise map could not recover after replica or response loss. Retain an independent CSPRNG seed alongside the refresh credential in one HttpOnly envelope, derive a purpose-separated generation-bound proof, and retry only ambiguous refresh outcomes with identical inputs. Refuse redirects and duplicate cookie names before forwarding; do not clear cookies on unrelated upstream rejection or automatically replay the domain operation. Detect with `rg -n 'refreshRustokSession|rustokRefreshRetryKey' apps/next-admin/src`. Category: authentication; dimensions: idempotency, concurrency, transport. Source regressions authored, mounted verification pending. Treat HTTP 408 as ambiguous alongside network/5xx results, not as a terminal 4xx denial. | [Next Admin BFF](../../apps/next-admin/src/shared/api/auth-server.ts), [Auth ADR](../../DECISIONS/2026-11-26-session-refresh-retry-proof.md) |
-| `P-AUTH-SSR-TENANT-AND-CACHE-ADMISSION` | SSR middleware could rotate cookies for assets or prefetch, while Storefront render Owners lacked the Auth provider. Share strict cookie admission and sensitive response propagation, require independently resolved tenant slug/UUID before Storefront exchange, scope rotation to document navigation and explicit native consumers, and suppress conditional revalidation on credential-bearing documents. Mount Auth provider in both render branches; a snapshot is not a backend principal. Source regressions authored, standalone runtime/mounted evidence pending. Category: authentication; dimensions: tenant isolation, routing, cache, ordering. | [Shared SSR adapter](../../crates/modules/rustok-auth/ui/src/ui/leptos/ssr.rs), [Storefront host](../../apps/storefront/src/lib.rs) |
+| `P-AUTH-BFF-OWNER-REFRESH-EXPIRY` | A fixed BFF cookie lifetime can outlive the persisted refresh credential and restart on delayed responses. Carry the Auth owner's absolute, revalidated refresh deadline in the bearer REST receipt and publish an absolute cookie Expires on every native session path. Missing or elapsed owner evidence cannot establish a new cookie. Category: authentication; dimensions: credential lifetime, response publication and transport parity. | [Auth REST contract](../../crates/modules/rustok-auth/src/rest.rs), [Leptos cookie adapter](../../crates/modules/rustok-auth/ui/src/core/mod.rs) |
+| `P-AUTH-SSR-TENANT-AND-CACHE-ADMISSION` | SSR middleware could rotate cookies for assets or prefetch, while Storefront render Owners lacked the Auth provider. Share strict cookie admission and sensitive response propagation, require independently resolved tenant slug/UUID before Storefront exchange, scope rotation to document navigation and explicit native consumers, reject speculative preview GETs and ambiguous or non-navigation Fetch Metadata, and vary public document caching on the admission headers while suppressing conditional revalidation on credential-bearing documents. Mount Auth provider in both render branches; a snapshot is not a backend principal. Source regressions authored, standalone runtime/mounted evidence pending. Category: authentication; dimensions: tenant isolation, routing, cache, ordering. | [Shared SSR adapter](../../crates/modules/rustok-auth/ui/src/ui/leptos/ssr.rs), [Storefront host](../../apps/storefront/src/lib.rs) |
 | `P-AUTH-TENANT-HEADER-IDENTITY` | The Auth clients sent the tenant slug only as `X-Tenant-ID`. A backend configured for slug resolution rejected a valid sign-in or refresh. Send `.header(TENANT_HEADER, tenant_slug)` for a slug and add `.header("X-Tenant-ID", tenant_id)` when SSR already resolved a UUID. Detect with `rg -n 'TENANT_HEADER\|X-Tenant-ID' crates/modules/rustok-auth/ui/src/transport`. Category: authentication transport; dimensions: tenant identity and request admission. | [Native adapter](../../crates/modules/rustok-auth/ui/src/transport/native_server_adapter.rs), [Browser cookie adapter](../../crates/modules/rustok-auth/ui/src/transport/cookie_adapter.rs) |
 | `P-AUTH-SSR-DOUBLE-ROTATION` | Global SSR middleware could consume a refresh cookie before an explicit Auth server function and then append a stale Set-Cookie over login/logout. Exclude owner auth endpoints from the middleware exchange; preserve explicit handler cookie updates, use the same proof-bound native exchange and mark cookie-bearing responses noncacheable. Access JWT expiry schedules renewal rather than implicit revocation. Category: authentication; dimensions: transition ownership, ordering, expiry. Source regressions authored, runtime pending. | [Admin SSR](../../apps/admin/src/app/auth_ssr.rs), [Auth UI](../../crates/modules/rustok-auth/ui/README.md) |
 | `P-AUTH-CONFIRMED-HOST-LOGOUT` | Auth.js signout events could not prevent framework session clearing when Rustok revocation failed. Admit explicit same-origin POST with frozen expected lineage at the host route, never forward generic signout, confirm owner revocation before framework and host cookie cleanup, and require explicit success in the browser. Separate committed credential mutations from logout failures; rejected login must not clear unrelated cookies. Source regressions authored; mounted and partial cleanup recovery remain open. Category: authentication; dimensions: operation ordering, failure semantics, transport admission. | [Host auth](../../apps/next-admin/src/auth.ts), [Logout contract](../../apps/next-admin/src/shared/api/auth-session.ts) |

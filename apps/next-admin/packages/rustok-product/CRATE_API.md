@@ -13,14 +13,13 @@
 
 ### Navigation
 
-- `productNavItems: NavItem[]`: Declares `/dashboard/product` routes (Products, Categories, Attributes, Bundles) under the `modulePlugins` group with `['p', 'l']` shortcut and `{ role: 'manager' }` access.
+- `productNavItems: NavItem[]`: Declares `/dashboard/product` routes (Products, Categories, Attributes) under the `modulePlugins` group with `['p', 'l']` shortcut and `{ role: 'manager' }` access.
 
 ### Pages & View Components
 
 - `ProductEditorPage`: Complete product authoring workspace including general info, translations, categories, variants, variant axes, media gallery, product relations, bundles, and SEO settings.
 - `CategoriesPage`: Hierarchical category management table with creation dialog.
 - `AttributesPage`: Dynamic attribute schemas table, options editor dialog, and schema authoring card.
-- `BundlesPage`: Product bundle definitions table and bundle creation dialog.
 - `ProductTable`: Virtualized data table with status badges, price presentation, and row actions.
 
 ### Core Utilities & Money Arithmetic

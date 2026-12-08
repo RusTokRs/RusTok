@@ -9,7 +9,7 @@
  */
 
 import { graphqlRequest, type GqlOpts } from '@/lib/graphql';
-import { requireOwnerResult } from './write-confirmation';
+import { requireOwnerResult } from '@/shared/api/owner-write-confirmation';
 import type {
   CreateVariantInput,
   ProductDetail,

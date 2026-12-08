@@ -60,6 +60,22 @@ impl DraftRecoveryStatus {
             || matches!(self, Self::SaveError(_))
     }
 
+    /// A server acknowledgement covers only its submitted snapshot. With
+    /// newer edits, the previous browser records remain the fallback until
+    /// the replacement draft is actually written to storage.
+    #[cfg(any(test, all(target_arch = "wasm32", feature = "dioxus-web")))]
+    pub(crate) fn clear_after_confirmed_save(
+        &self,
+        dirty: bool,
+        clear_current: impl FnOnce() -> Result<(), String>,
+    ) -> Result<bool, String> {
+        if dirty || self.blocks_persistence() {
+            return Ok(false);
+        }
+        clear_current()?;
+        Ok(true)
+    }
+
     pub(crate) fn conflict_paths(&self) -> Option<&[String]> {
         #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
         if let Self::Conflict { paths } = self {
@@ -122,8 +138,6 @@ pub(crate) struct DraftRecoveryBootstrap {
     pub merged_document: Option<Value>,
     pub status: DraftRecoveryStatus,
     pub conflict_json: Option<String>,
-    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    pub consumed_records: Vec<RecoveryRecordRef>,
     pub persisted: bool,
 }
 
@@ -516,8 +530,7 @@ impl DraftRecoveryStore {
             // This new immutable record contains the merged state and supersedes every exact
             // record consumed during bootstrap. Retire those snapshots after the replacement
             // is durable; concurrent peer writes use different keys and are left untouched.
-            let consumed_records = self.consumed_records.borrow().clone();
-            if let Err(error) = self.clear_if_unchanged(&consumed_records) {
+            if let Err(error) = self.retire_consumed_records() {
                 tracing::warn!(
                     error = %error,
                     "Local draft was saved but consumed recovery records could not be retired"
@@ -574,8 +587,7 @@ impl DraftRecoveryStore {
     pub(crate) fn clear_current(&self) -> Result<(), String> {
         #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
         {
-            let consumed_records = self.consumed_records.borrow().clone();
-            self.clear_if_unchanged(&consumed_records)?;
+            self.retire_consumed_records()?;
             let storage = self.storage()?;
             for key in self.writer_record_keys(&storage)? {
                 storage
@@ -592,10 +604,8 @@ impl DraftRecoveryStore {
     }
 
     #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-    pub(crate) fn clear_if_unchanged(
-        &self,
-        references: &[RecoveryRecordRef],
-    ) -> Result<(), String> {
+    fn retire_consumed_records(&self) -> Result<(), String> {
+        let references = self.consumed_records.borrow().clone();
         let storage = self.storage()?;
         // Each write has an immutable key. A peer can add a newer key, but cannot
         // replace the bytes at a key we observed, so this comparison cannot race a newer save.
@@ -666,8 +676,6 @@ pub(crate) fn initialize_draft_recovery(
                         "Cannot snapshot the server document for local recovery: {error}"
                     )),
                     conflict_json: None,
-                    #[cfg(all(target_arch = "wasm32", feature = "dioxus-web"))]
-                    consumed_records: Vec::new(),
                     persisted: false,
                 };
             }
@@ -685,7 +693,6 @@ pub(crate) fn initialize_draft_recovery(
                     "The host did not provide an opaque tenant/user recovery scope.".to_string(),
                 ),
                 conflict_json: None,
-                consumed_records: Vec::new(),
                 persisted: false,
             };
         };
@@ -698,7 +705,6 @@ pub(crate) fn initialize_draft_recovery(
                     merged_document: None,
                     status: DraftRecoveryStatus::Error(error),
                     conflict_json: None,
-                    consumed_records: Vec::new(),
                     persisted: false,
                 };
             }
@@ -712,7 +718,6 @@ pub(crate) fn initialize_draft_recovery(
                     merged_document: None,
                     status: DraftRecoveryStatus::Error(error),
                     conflict_json: None,
-                    consumed_records: Vec::new(),
                     persisted: false,
                 };
             }
@@ -725,14 +730,13 @@ pub(crate) fn initialize_draft_recovery(
                 .map(|reference| reference.key.clone()),
         );
         let consumed_records = loaded.references;
-        if let Err(error) = store.set_recovery_lineage(supersedes_keys, consumed_records.clone()) {
+        if let Err(error) = store.set_recovery_lineage(supersedes_keys, consumed_records) {
             return DraftRecoveryBootstrap {
                 store: Some(store),
                 base,
                 merged_document: None,
                 status: DraftRecoveryStatus::Error(error),
                 conflict_json: None,
-                consumed_records,
                 persisted: false,
             };
         }
@@ -744,7 +748,6 @@ pub(crate) fn initialize_draft_recovery(
                 merged_document: None,
                 status: DraftRecoveryStatus::Ready,
                 conflict_json: None,
-                consumed_records,
                 persisted: !controller.editor().revision().dirty,
             };
         }
@@ -789,7 +792,6 @@ pub(crate) fn initialize_draft_recovery(
                     paths: conflicts.into_iter().collect(),
                 },
                 conflict_json,
-                consumed_records,
                 persisted: true,
             };
         }
@@ -807,7 +809,7 @@ pub(crate) fn initialize_draft_recovery(
                 true,
             )
         } else {
-            match store.clear_if_unchanged(&consumed_records) {
+            match store.retire_consumed_records() {
                 Ok(()) => (DraftRecoveryStatus::Ready, true),
                 Err(error) => (DraftRecoveryStatus::Error(error), false),
             }
@@ -818,7 +820,6 @@ pub(crate) fn initialize_draft_recovery(
             merged_document: changed.then_some(merged),
             status,
             conflict_json: None,
-            consumed_records,
             persisted,
         }
     }
@@ -1217,6 +1218,41 @@ mod tests {
         ));
         assert!(bootstrap.status.conflict_paths().is_none());
         assert!(!bootstrap.status.blocks_persistence());
+    }
+
+    #[test]
+    fn confirmed_old_save_preserves_browser_records_for_newer_edits() {
+        let mut cleanup_calls = 0;
+        let ready = DraftRecoveryStatus::Ready;
+        assert_eq!(
+            ready.clear_after_confirmed_save(true, || {
+                cleanup_calls += 1;
+                Ok(())
+            }),
+            Ok(false)
+        );
+        let unreadable = DraftRecoveryStatus::Error("Unreadable recovery record".to_string());
+        assert_eq!(
+            unreadable.clear_after_confirmed_save(false, || {
+                cleanup_calls += 1;
+                Ok(())
+            }),
+            Ok(false)
+        );
+        assert_eq!(cleanup_calls, 0);
+
+        assert_eq!(
+            ready.clear_after_confirmed_save(false, || {
+                cleanup_calls += 1;
+                Ok(())
+            }),
+            Ok(true)
+        );
+        assert_eq!(cleanup_calls, 1);
+        assert_eq!(
+            ready.clear_after_confirmed_save(false, || Err("Storage failed".to_string())),
+            Err("Storage failed".to_string())
+        );
     }
 
     #[test]

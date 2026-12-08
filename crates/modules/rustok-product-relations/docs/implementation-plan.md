@@ -10,6 +10,11 @@ last_reviewed: 2026-10-17
 
 # `rustok-product-relations` implementation plan
 
+The Next.js `@rustok/product-relations-admin` owner package mounts `/dashboard/product-relations`
+and contributes its own menu entry. The Product editor consumes its public
+APIs and reusable controls only under the effective module policy. This
+ownership cutover does not certify browser parity.
+
 ## Scope
 
 Product relations, merchandising associations (cross-sells, up-sells, related, accessories, alternatives), and deterministic reordering.

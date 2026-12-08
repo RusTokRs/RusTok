@@ -7,7 +7,7 @@ use super::RESET_REQUEST_MESSAGE;
 use super::{NativeAuthPayload, NativeCurrentUserPayload};
 #[cfg(feature = "ssr")]
 use crate::{
-    core::RefreshCredential,
+    core::{RefreshCookieExpiry, RefreshCredential},
     model::{AuthError, AuthUser},
 };
 
@@ -68,11 +68,12 @@ fn set_response_cookie(cookie: String) -> Result<(), ServerFnError> {
 fn persist_refresh_cookie(
     headers: &axum::http::HeaderMap,
     credential: &RefreshCredential,
+    expiry: RefreshCookieExpiry,
 ) -> Result<(), ServerFnError> {
-    set_response_cookie(crate::core::refresh_cookie_header(
-        credential,
-        cookie_request_is_secure(headers),
-    ))
+    let cookie =
+        crate::core::refresh_cookie_header(credential, expiry, cookie_request_is_secure(headers))
+            .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
+    set_response_cookie(cookie)
 }
 
 #[cfg(feature = "ssr")]
@@ -104,7 +105,7 @@ fn refresh_cookie_from(
 pub(super) async fn exchange_refresh_token_ssr(
     credential: RefreshCredential,
     expected_tenant_id: Option<&str>,
-) -> Result<(NativeAuthPayload, RefreshCredential), AuthError> {
+) -> Result<(NativeAuthPayload, RefreshCredential, RefreshCookieExpiry), AuthError> {
     exchange_refresh_token_at(&get_api_url(), credential, None, expected_tenant_id).await
 }
 
@@ -114,7 +115,7 @@ async fn exchange_refresh_token_at(
     credential: RefreshCredential,
     expected_session_id: Option<&str>,
     expected_tenant_id: Option<&str>,
-) -> Result<(NativeAuthPayload, RefreshCredential), AuthError> {
+) -> Result<(NativeAuthPayload, RefreshCredential, RefreshCookieExpiry), AuthError> {
     use reqwest::header::HeaderValue;
     if expected_tenant_id.is_some_and(|id| !crate::core::canonical_session_id(id)) {
         return Err(AuthError::Http(409));
@@ -160,6 +161,11 @@ async fn exchange_refresh_token_at(
             Err(_) if attempt == 0 => continue,
             Err(_) => return Err(AuthError::Network),
         };
+        let expiry = match RefreshCookieExpiry::from_owner(payload.refresh_expires_at) {
+            Ok(expiry) => expiry,
+            Err(_) if attempt == 0 => continue,
+            Err(_) => return Err(AuthError::Network),
+        };
         let rotated = match credential.rotated(&payload.refresh_token) {
             Ok(rotated) => rotated,
             _ if attempt == 0 => continue,
@@ -182,7 +188,7 @@ async fn exchange_refresh_token_at(
         }) {
             return Err(AuthError::Http(409));
         }
-        return Ok((payload, rotated));
+        return Ok((payload, rotated, expiry));
     }
     Err(AuthError::Network)
 }
@@ -211,8 +217,10 @@ pub(super) async fn sign_in_native(
 
         let credential = RefreshCredential::new(&tenant, &response.refresh_token, seed)
             .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
+        let expiry = RefreshCookieExpiry::from_owner(response.refresh_expires_at)
+            .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
         let payload = rest_payload_to_native(response, tenant).map_err(ServerFnError::new)?;
-        persist_refresh_cookie(&headers, &credential)?;
+        persist_refresh_cookie(&headers, &credential, expiry)?;
         Ok(payload)
     }
     #[cfg(not(feature = "ssr"))]
@@ -250,8 +258,10 @@ pub(super) async fn sign_up_native(
 
         let credential = RefreshCredential::new(&tenant, &response.refresh_token, seed)
             .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
+        let expiry = RefreshCookieExpiry::from_owner(response.refresh_expires_at)
+            .map_err(|_| ServerFnError::new("Invalid authentication response"))?;
         let payload = rest_payload_to_native(response, tenant).map_err(ServerFnError::new)?;
-        persist_refresh_cookie(&headers, &credential)?;
+        persist_refresh_cookie(&headers, &credential, expiry)?;
         Ok(payload)
     }
     #[cfg(not(feature = "ssr"))]
@@ -322,7 +332,7 @@ pub(super) async fn refresh_token_native(
             return Err(ServerFnError::new("Authentication tenant mismatch"));
         }
 
-        let (payload, rotated) = exchange_refresh_token_at(
+        let (payload, rotated, expiry) = exchange_refresh_token_at(
             &get_api_url(),
             credential,
             expected_session_id.as_deref(),
@@ -330,7 +340,7 @@ pub(super) async fn refresh_token_native(
         )
         .await
         .map_err(|error| ServerFnError::new(error.to_string()))?;
-        persist_refresh_cookie(&headers, &rotated)?;
+        persist_refresh_cookie(&headers, &rotated, expiry)?;
         Ok(Some(payload))
     }
     #[cfg(not(feature = "ssr"))]
@@ -676,9 +686,9 @@ async fn decode_auth_rest<T: serde::de::DeserializeOwned>(
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
     use super::{
-        AuthError, RefreshCredential, RestStatusResponse, api_session_cookie,
-        auth_rest_cookie_logout_at, confirm_cookie_logout, exchange_refresh_token_at,
-        refresh_cookie_from,
+        AuthError, RefreshCookieExpiry, RefreshCredential, RestAuthResponse, RestStatusResponse,
+        api_session_cookie, auth_rest_cookie_logout_at, confirm_cookie_logout,
+        exchange_refresh_token_at, refresh_cookie_from,
     };
     use axum::http::{HeaderMap, HeaderValue, header::COOKIE};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -758,9 +768,10 @@ mod tests {
         let successor = "c3".repeat(32);
         let credential = RefreshCredential::parse(&format!("shop.{bearer}.{seed}")).unwrap();
         let proof = credential.retry_key().unwrap();
+        let access_token = "header.eyJleHAiOjI1MzQwMjMwMDc5OX0.signature";
         let body = serde_json::json!({
-            "access_token": "access", "refresh_token": successor,
-            "token_type": "Bearer", "expires_in": 900,
+            "access_token": access_token, "refresh_token": successor,
+            "token_type": "Bearer", "expires_in": 900, "refresh_expires_at": 253_402_300_799_i64,
             "user": {"id":"user", "email":"user@example.test", "name":null, "role":"member", "status":"active"}
         }).to_string();
         for ambiguous in ["408 Request Timeout", "503 Service Unavailable"] {
@@ -769,12 +780,16 @@ mod tests {
                 http_reply("200 OK", &body, "content-type: application/json\r\n"),
             ])
             .await;
-            let (payload, rotated) =
+            let (payload, rotated, expiry) =
                 exchange_refresh_token_at(&url, credential.clone(), None, None)
                     .await
                     .unwrap();
-            assert_eq!(payload.session.token, "access");
+            assert_eq!(payload.session.token, access_token);
             assert_eq!(rotated.token(), successor);
+            assert_eq!(
+                expiry,
+                RefreshCookieExpiry::from_owner(253_402_300_799).unwrap()
+            );
             assert_ne!(rotated.retry_key().unwrap(), proof);
             let requests = requests.await.unwrap();
             assert_eq!(requests.len(), 2);
@@ -787,6 +802,16 @@ mod tests {
                 assert!(!request.contains(&seed));
             }
         }
+    }
+
+    #[test]
+    fn native_session_receipt_requires_refresh_expiry() {
+        let body = serde_json::json!({
+            "access_token": "header.payload.signature", "refresh_token": "a1".repeat(32),
+            "token_type": "Bearer", "expires_in": 900,
+            "user": {"id":"user", "email":"user@example.test", "name":null, "role":"member", "status":"active"}
+        });
+        assert!(serde_json::from_value::<RestAuthResponse>(body).is_err());
     }
 
     #[tokio::test]

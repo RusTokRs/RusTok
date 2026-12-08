@@ -13,3 +13,31 @@ fn crate_api_defines_public_contract_sections() {
         );
     }
 }
+
+#[test]
+fn optional_shell_links_round_trip_without_changing_empty_manifests() {
+    use crate::types::{AdminShellLinkSection, ModuleUiProvides};
+
+    let empty = toml::to_string(&ModuleUiProvides::default()).expect("serialize UI contract");
+    assert!(!empty.contains("shell_links"));
+
+    let config: ModuleUiProvides = toml::from_str(
+        r#"
+        [[shell_links]]
+        section = "management"
+        href = "/users"
+        icon = "users"
+        label = "Users"
+        label_key = "users.title"
+        detail_label_key = "users.detail.title"
+    "#,
+    )
+    .expect("parse owner shell link");
+    assert_eq!(
+        config.shell_links[0].section,
+        AdminShellLinkSection::Management
+    );
+    let serialized = toml::to_string(&config).expect("serialize owner shell link");
+    let round_trip: ModuleUiProvides = toml::from_str(&serialized).expect("read owner shell link");
+    assert_eq!(config, round_trip);
+}

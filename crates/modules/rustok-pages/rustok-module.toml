@@ -39,6 +39,7 @@ axum_router = "http::axum_router"
 leptos_crate = "rustok-pages-admin"
 route_segment = "pages"
 nav_label = "Pages"
+next_package = "@rustok/pages-admin"
 
 [provides.admin_ui.i18n]
 default_locale = "en"

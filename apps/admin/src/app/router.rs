@@ -6,12 +6,10 @@ use rustok_auth_ui::ui::leptos::components::ProtectedRoute;
 use rustok_auth_ui::ui::leptos::context::AuthProvider;
 
 use crate::AdminLocaleProvider;
-use crate::app::providers::enabled_modules::ModuleGuard;
 use crate::pages::{
-    dashboard::Dashboard, design_system::DesignSystemPage, email_settings::EmailSettingsPage,
-    installer::InstallerPage, module_admin::ModuleAdminPage, modules::Modules, not_found::NotFound,
+    dashboard::Dashboard, design_system::DesignSystemPage, installer::InstallerPage,
+    module_admin::ModuleAdminPage, modules::Modules, not_found::NotFound,
 };
-use crate::shared::context::module_request::ModuleRequestProvider;
 use crate::shared::ui::LanguageToggle;
 use crate::widgets::app_shell::AppLayout;
 use rustok_auth_admin::{
@@ -47,13 +45,7 @@ pub fn App() -> impl IntoView {
                                 <Route path=path!("/dashboard") view=Dashboard />
                                 <Route path=path!("/profile") view=|| view! { <Profile language_toggle=|| view! { <LanguageToggle /> } /> } />
                                 <Route path=path!("/security") view=Security />
-                                <Route path=path!("/modules/iggy-connector") view=|| view! {
-                                    <ModuleGuard slug="events">
-                                        <ModuleRequestProvider route_segment=Some("iggy-connector".to_string()) subpath=None>
-                                            <rustok_iggy_connector_admin::IggyConnectorAdmin />
-                                        </ModuleRequestProvider>
-                                    </ModuleGuard>
-                                } />
+                                <Route path=path!("/modules/iggy-connector") view=|| view! { <Redirect path="/modules/events/connector" /> } />
                                 <Route path=path!("/modules/:module_slug") view=ModuleAdminPage />
                                 <Route
                                     path=path!("/modules/:module_slug/*module_path")
@@ -65,14 +57,7 @@ pub fn App() -> impl IntoView {
                                 <Route path=path!("/apps") view=OAuthAppsPage />
                                 <Route path=path!("/ai") view=|| view! { <Redirect path="/modules/ai" /> } />
                                 <Route path=path!("/ai/diagnostics") view=|| view! { <Redirect path="/modules/ai/diagnostics" /> } />
-                                <Route
-                                    path=path!("/mcp")
-                                    view=|| view! {
-                                        <ModuleGuard slug="mcp">
-                                            <rustok_mcp_admin::McpAdmin />
-                                        </ModuleGuard>
-                                    }
-                                />
+                                <Route path=path!("/mcp") view=rustok_mcp_admin::McpAdminRoute />
                                 <Route
                                     path=path!("/workflows")
                                     view=|| view! { <Redirect path="/modules/workflow" /> }
@@ -81,14 +66,7 @@ pub fn App() -> impl IntoView {
                                     path=path!("/workflows/:id")
                                     view=|| view! { <Redirect path="/modules/workflow" /> }
                                 />
-                                <Route
-                                    path=path!("/email")
-                                    view=|| view! {
-                                        <ModuleGuard slug="email">
-                                            <EmailSettingsPage />
-                                        </ModuleGuard>
-                                    }
-                                />
+                                <Route path=path!("/email") view=|| view! { <Redirect path="/modules/email" /> } />
                                 <Route path=path!("/cache") view=|| view! { <Redirect path="/modules/cache" /> } />
                                 <Route path=path!("/design-system") view=DesignSystemPage />
                                 <Route path=path!("/events") view=|| view! { <Redirect path="/modules/events" /> } />

@@ -63,19 +63,22 @@
   immutable merge receipt.
 - Both merge commands support same-category and checked cross-category ownership.
   A cross-category merge keeps both topic identities in their original categories,
-  archives the source as a canonical tombstone, and transfers only the exact
-  published-reply aggregate from source category to target category with checked,
-  fail-closed arithmetic.
-- A same-category merge additionally runs the five topic-scoped follow-up
+  archives the source as a canonical tombstone, releases its category's one
+  active-topic contribution, and transfers the exact published-reply aggregate
+  with checked arithmetic. The source topic and reply counts change together
+  so the counter guard cannot consume the pre-transfer snapshot between
+  updates. An emptied source category is valid.
+- Same-category and cross-category merges run all five topic-scoped follow-up
   reconciliations (subscriptions, read states, votes, tags, audience membership)
-  inside the same transaction through each domain owner's idempotent core. The
-  relations follow the retained target atomically with the merge receipt, keyed
-  by deterministic operation ids derived from the merge operation, so an exact
-  merge retry replays them as no-ops. Cross-category merges intentionally skip
-  this stage: the relations are category-local and the owners reject category
-  mismatches, so they stay stranded on the tombstone until a later operator
-  repair (reconciliation entries fail closed instead of rewriting membership
-  semantics silently).
+  inside the same transaction through each domain owner's idempotent core.
+  Relations follow the retained target atomically with the merge receipt, keyed
+  by deterministic operation ids derived from the merge operation. Search receives
+  one invalidation per affected topic/category after all follow-ups. Standalone
+  tag/audience recovery publishes its own invalidations on new receipts only.
+  Standalone recovery acquires the existing tenant merge lock before any
+  domain-specific reconciliation lock or topic row. Audience recovery also
+  acquires the category-tree lock before changing policy; this preserves the
+  same lock order as live merges and avoids recovery/merge deadlocks.
 - `m20260803_000019_allow_cross_category_topic_merge_redirect_edges` permits the
   archived source tombstone to differ from the receipt target category while
   retaining all target-category, active-target and unique-source-edge guards.
@@ -123,11 +126,19 @@
   An identical admitted vote is an atomic no-op: it preserves the vote row's
   timestamps and does not issue a Search projection invalidation. Inserts,
   changed votes, and effective clears retain transactional invalidation.
+  PostgreSQL topic vote clears take the existing advisory vote scope without
+  probing the topic, serializing with merge/recovery reconciliation. Reply vote
+  clears take the category-tree scope before deleting so a concurrent move,
+  split or merge cannot change the invalidation's parent target.
   Both summary fields come from one grouped SQL statement: a concurrent vote
   cannot split the score and the viewer's own vote across database snapshots.
 - Category and topic subscriptions live in forum-owned services and transport
   adapters; the read-path exposes viewer-specific `is_subscribed`, and GraphQL/REST
   can subscribe or unsubscribe without introducing a new permission family.
+  PostgreSQL subscription policy saves take the category-tree writer scope before
+  reading the implicit or persisted revision, including the first save at
+  revision zero. Competing first saves with the same expected revision report a
+  typed revision conflict; automatic subscription writers share this scope.
 - Per-user forum stats live in forum-owned services and transport adapters; the
   module tracks `topic_count`, `reply_count`, and `solution_count` through topic/reply
   lifecycle and accepted-solution transitions, and exposes a dedicated read-path for
@@ -390,7 +401,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   while REST `DELETE /api/forum/topics/{topic_id}/subscription` returns
   `204 No Content` (both changed from full topic responses). They remove only
   the caller's own row, including when the topic is hidden or absent, without
-  revealing content or a post-write 404. GraphQL category set/clear and topic
+  revealing content or a post-write 404. A topic clear resets an existing row
+  to Normal; it decides absence under the category-tree and topic subscription
+  writer scopes, so a concurrent auto-subscribe is not missed and a merged-away
+  source row is not recreated. SQLite takes its writer lock without inserting
+  a scope row for a missing topic. GraphQL category set/clear and topic
   set, and REST category set/clear, pre-read their owner-authorized response
   before writing and overlay the resulting `isSubscribed` / `is_subscribed` flag.
 - Widget previews (`forum.topic_list`, `forum.topic_detail`, `forum.reply_stream`)

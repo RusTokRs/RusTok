@@ -13,8 +13,8 @@ Leptos authentication context, protected route wrappers, BFF cookie management, 
 ### Cookie and Session Helpers
 - `RefreshCredential::parse(value) -> Result<RefreshCredential, RefreshCookieError>`: Strict, redacted BFF envelope `tenant.token.seed`; both secret components are canonical nonzero 256-bit hex. Bare cookies are rejected.
 - `inspect_refresh_cookie_headers(headers) -> Result<Option<RefreshCredential>, RefreshCookieError>`: Inspects all Cookie headers; `Ok(None)` means absent, while malformed and duplicate credentials are errors.
-- `refresh_cookie_header(&RefreshCredential, secure: bool) -> String`: Constructs the HttpOnly envelope Set-Cookie header.
-- SSR-only `transport::exchange_refresh_token_ssr(RefreshCredential, Option<&str>)`: Returns user, access session and rotated BFF credential; proof and seed never enter the serialized user/session payload.
+- SSR-only `refresh_cookie_header(&RefreshCredential, RefreshCookieExpiry, secure: bool)`: Returns the HttpOnly envelope with an absolute `Expires` or rejects a deadline that elapsed before publication.
+- SSR-only `transport::exchange_refresh_token_ssr(RefreshCredential, Option<&str>)`: Returns user, access session, rotated BFF credential and its owner-confirmed deadline; proof, seed and deadline never enter the serialized browser session payload.
 - `clear_refresh_cookie_header(secure: bool) -> String`: Constructs expired `Set-Cookie` header to invalidate session.
 - `session_id_from_access_token(token: &str) -> Option<String>`: Unverified payload parser extracting a session identifier; it is not authentication or a CSRF secret.
 
@@ -107,5 +107,10 @@ Client operations return typed `AuthError`; a failed transition is not a verifie
   (Storefront); the latter requires an independently resolved tenant. It relays
   a successful exchange as a sensitive header, refuses ambient credentials
   when Authorization is present, and preserves credentials on rejection.
-  `is_document_navigation`, `mark_private` and `apply_snapshot_cookie` share
-  navigation admission, cache policy and explicit handler cookie precedence.
+  `is_document_navigation` requires a non-speculative GET and rejects duplicate
+  Fetch Metadata mode/destination fields or an explicit non-navigation mode.
+  If destination is absent, it falls back to the HTML Accept types. The Admin
+  preview GET also rejects speculative requests via `is_non_speculative_get`.
+  Storefront document cache variants include the admission headers.
+  `mark_private` and `apply_snapshot_cookie` share cache policy and explicit
+  handler cookie precedence.

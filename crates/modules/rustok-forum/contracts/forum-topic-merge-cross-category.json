@@ -20,7 +20,10 @@
     "source_topic_retains_source_category_id_as_archived_tombstone": true,
     "target_topic_retains_target_category_id": true,
     "target_topic_policy_remains_authoritative": true,
-    "category_topic_counts_change": false,
+    "category_topic_counts_change": true,
+    "source_category_topic_count_delta": -1,
+    "target_category_topic_count_delta": 0,
+    "source_topic_and_reply_counters_written_together": true,
     "same_category_reply_count_change": 0,
     "cross_category_source_reply_count_delta": "-moved_published_reply_count",
     "cross_category_target_reply_count_delta": "+moved_published_reply_count",
@@ -53,7 +56,7 @@
     "source_category_id_added_to_payload": false,
     "receipt_schema_changed": false,
     "shared_rustok_events_contract_changed": false,
-    "post_merge_reconciliation_owners_changed": false
+    "post_merge_reconciliation_owners_changed": true
   },
   "redirect_edge_migration": {
     "migration": "m20260803_000019_allow_cross_category_topic_merge_redirect_edges",

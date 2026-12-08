@@ -64,8 +64,8 @@ import type { VariantAxisDraftInput } from '../api/types';
 import { axesRefusalKey } from '../axis-reconfiguration';
 import { ProductVariantAxesCard } from '../components/products/product-variant-axes-card';
 import { ProductMediaCard } from '../components/products/product-media-card';
-import { ProductRelationsCard } from '../components/products/product-relations-card';
-import { ProductBundleCard } from '../components/products/product-bundle-card';
+import { ProductRelationsCard } from '@rustok/product-relations-admin/editor';
+import { ProductBundleCard } from '@rustok/product-bundles-admin/editor';
 import { ProductSeoCard } from '../components/products/product-seo-card';
 import { Alert, AlertDescription } from '@/shared/ui/shadcn/alert';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
@@ -79,22 +79,17 @@ import type {
   ProductImage,
   CatalogCategorySummary,
   ProductBrandItem,
-  BrandSummary,
   ActivePriceList,
   PricingAdjustmentPreview,
   UpsertVariantPriceInput,
   VariantDiscountInput,
   ProductEffectiveForm,
   ProductAttributeValuePatch,
-  ProductAttributeValueItem,
-  ProductRelation,
-  ProductRelationType,
-  AddProductRelationInput,
-  ProductBundle,
-  CreateBundleInput,
-  UpdateBundleInput,
-  AddBundleItemInput
+  ProductAttributeValueItem
 } from '../api/types';
+import type { BrandSummary } from '@rustok/brand-admin/api';
+import type { ProductRelation, ProductRelationType, AddProductRelationInput } from '@rustok/product-relations-admin/api';
+import type { ProductBundle, CreateBundleInput, UpdateBundleInput, AddBundleItemInput } from '@rustok/product-bundles-admin/api';
 
 export interface ProductEditorPageProps {
   writeScope: ProductWriteScope;
@@ -219,12 +214,12 @@ export function ProductEditorPage({
   variantRecoveryOnly = false,
   initialProduct,
   categories,
-  brands = [],
+  brands,
   initialEffectiveForm = null,
   initialAttributeValues = [],
   initialAttributeValuesLoaded = false,
-  initialRelations = EMPTY_RELATIONS,
-  initialBundles = EMPTY_BUNDLES,
+  initialRelations,
+  initialBundles,
   isNew = false,
   onSaveProduct,
   onChangeStatus,
@@ -539,9 +534,7 @@ export function ProductEditorPage({
   );
 
   React.useEffect(() => {
-    if (initialRelations) {
-      setRelations(initialRelations);
-    }
+    setRelations(initialRelations ?? EMPTY_RELATIONS);
   }, [initialRelations]);
 
   // Bundles State
@@ -550,9 +543,7 @@ export function ProductEditorPage({
   );
 
   React.useEffect(() => {
-    if (initialBundles) {
-      setBundles(initialBundles);
-    }
+    setBundles(initialBundles ?? EMPTY_BUNDLES);
   }, [initialBundles]);
 
   // A form belongs to an exact category/locale selection. Cleanup fences late
@@ -1177,7 +1168,7 @@ export function ProductEditorPage({
           shippingProfileSlug: shippingProfileSlug.trim() || undefined,
           primaryCategoryId: selectedCategoryId || null,
           tags,
-          ...(!isNew && {
+          ...(!isNew && brands !== undefined && {
             brands: productBrands.map(
               ({ brandId, isPrimary, role, position }) => ({
                 brandId,
@@ -1645,7 +1636,7 @@ export function ProductEditorPage({
                   onTagsChange={setTags}
                   brands={brands}
                   productBrands={productBrands}
-                  onProductBrandsChange={setProductBrands}
+                  onProductBrandsChange={brands === undefined ? undefined : setProductBrands}
                   canManageBrands={!isNew && !recoveryOnly}
                   disabled={isSaving || pendingOperation !== null}
                 />
@@ -1842,7 +1833,7 @@ export function ProductEditorPage({
                 )}
 
                 {/* Product Relations (Cross-sell, Up-sell, Accessories, Alternatives) */}
-                {!isNew && initialProduct?.id && (
+                {!isNew && initialProduct?.id && initialRelations !== undefined && (
                   <ProductRelationsCard
                     productId={initialProduct.id}
                     relations={relations}
@@ -1882,7 +1873,7 @@ export function ProductEditorPage({
                 )}
 
                 {/* Product Bundle & Kit Composition */}
-                {!isNew && initialProduct?.id && (
+                {!isNew && initialProduct?.id && initialBundles !== undefined && (
                   <ProductBundleCard
                     productId={initialProduct.id}
                     productTitle={translations[activeLocale]?.title || ''}

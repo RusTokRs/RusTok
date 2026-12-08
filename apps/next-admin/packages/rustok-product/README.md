@@ -10,7 +10,7 @@ This package provides the administration workspace for comprehensive product cat
 - **Variants & Pricing**: Manage multi-axis product variants, SKU, barcode, inventory policy, exact major-unit decimal pricing (via `ExactDecimal` matching Rust's 96-bit decimal bounds), and explicit zero compare-at promotions.
 - **Category Taxonomy**: Hierarchy of catalog categories with slugs, paths, codes, and multi-locale names.
 - **Attribute Schemas**: Dynamic attribute authoring (text, integer, decimal, boolean, date, datetime, options, JSON) with filterable and sortable flags.
-- **Product Bundles**: Create and manage bundle collections with individual item quantities and overrides.
+- **Owner integrations**: Embed the Brand directory and owner-provided Bundles and Relations controls only when each module is effectively enabled.
 - **Idempotent Writes & Journaling**: Built-in write journaling (`write-journal.ts`, `write-attempt.ts`) ensuring crash-resilient write attempts, lock serialization, and recovery against network timeouts.
 
 ## Product editor write recovery (2026-11-26; source only)
@@ -34,10 +34,10 @@ is certified.
 
 ## Architecture
 
-- **Host Integration**: Registers Catalog links via `@/modules/registry`. Products,
-  categories, and attributes use Product availability. Brands opens the guarded
-  `/dashboard/brands` route and also requires `brand`; Bundles also requires
-  `product_bundles`.
+- **Host Integration**: Catalog registers Products, Categories and Attributes.
+  Brand, Bundles and Relations each register their own guarded admin routes.
+  Product edits continue to own product-to-brand bindings; when Brand is
+  unavailable the editor omits that field from new saves.
 - **Backend Boundary**: Communicates with the async-graphql catalog schema via `graphqlRequest` with tenant and session token propagation.
 - **Shared FFA Primitives**: Renders data using `@/widgets/data-table`, `@/shared/ui/shadcn/*`, and Project Fluent translations.
 

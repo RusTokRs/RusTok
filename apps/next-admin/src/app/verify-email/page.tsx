@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { auth } from '@/auth';
-import VerifyEmailView from '@/features/auth/components/verify-email-view';
+import { VerifyEmailView } from '@rustok/auth-admin';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { referrer: 'no-referrer' };

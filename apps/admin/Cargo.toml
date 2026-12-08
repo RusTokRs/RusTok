@@ -33,6 +33,8 @@ csr = [
   "dep:console_error_panic_hook",
   "dep:console_log",
   "rustok-mcp-admin/csr",
+  "rustok-email-admin/csr",
+  "rustok-events-admin/csr",
   "rustok-pages-admin/csr",
   "rustok-forms-admin/csr",
   "rustok-translation-admin/csr",
@@ -72,7 +74,6 @@ hydrate = [
   "rustok-notifications-admin/hydrate",
   "rustok-outbox-admin/hydrate",
   "rustok-events-admin/hydrate",
-  "rustok-iggy-connector-admin/hydrate",
   "rustok-messenger-admin/hydrate",
   "rustok-page-builder-admin/hydrate",
   "rustok-pages-admin/hydrate",
@@ -87,6 +88,7 @@ hydrate = [
   "rustok-product-relations-admin/hydrate",
   "rustok-brand-admin/hydrate",
   "rustok-cache-admin/hydrate",
+  "rustok-email-admin/hydrate",
   "rustok-product-bundles-admin/hydrate",
   "rustok-rbac-admin/hydrate",
   "rustok-search-admin/hydrate",
@@ -141,7 +143,6 @@ ssr = [
   "rustok-notifications-admin/ssr",
   "rustok-outbox-admin/ssr",
   "rustok-events-admin/ssr",
-  "rustok-iggy-connector-admin/ssr",
   "rustok-messenger-admin/ssr",
   "rustok-page-builder-admin/ssr",
   "rustok-page-builder-admin/browser-js",
@@ -157,6 +158,7 @@ ssr = [
   "rustok-product-relations-admin/ssr",
   "rustok-brand-admin/ssr",
   "rustok-cache-admin/ssr",
+  "rustok-email-admin/ssr",
   "rustok-product-bundles-admin/ssr",
   "rustok-rbac-admin/ssr",
   "rustok-search-admin/ssr",
@@ -246,8 +248,8 @@ rustok-mcp-admin = { path = "../../crates/modules/rustok-mcp/admin", default-fea
 rustok-notifications-admin = { path = "../../crates/modules/rustok-notifications/admin", default-features = false }
 rustok-order-admin = { path = "../../crates/modules/rustok-order/admin", default-features = false }
 rustok-outbox-admin = { path = "../../crates/modules/rustok-outbox/admin", default-features = false }
+rustok-email-admin = { path = "../../crates/modules/rustok-email/admin", default-features = false }
 rustok-events-admin = { path = "../../crates/modules/rustok-events-module/admin", default-features = false }
-rustok-iggy-connector-admin = { path = "../../crates/modules/rustok-iggy-connector/admin", default-features = false }
 rustok-messenger-admin = { path = "../../crates/modules/rustok-messenger/admin", default-features = false }
 rustok-page-builder-admin = { path = "../../crates/modules/rustok-page-builder/admin", default-features = false }
 rustok-pages-admin = { path = "../../crates/modules/rustok-pages/admin", default-features = false }
@@ -365,7 +367,6 @@ ignored = [
   "rustok-events-admin",
   "rustok-fulfillment-admin",
   "rustok-groups-admin",
-  "rustok-iggy-connector-admin",
   "rustok-index-admin",
   "rustok-inventory-admin",
   "rustok-marketplace-listing-admin",

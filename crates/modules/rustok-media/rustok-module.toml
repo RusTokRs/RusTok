@@ -26,6 +26,7 @@ factory = "rustok_media_cli::command_provider"
 leptos_crate = "rustok-media-admin"
 route_segment = "media"
 nav_label = "Media"
+next_package = "@rustok/media-admin"
 
 [provides.admin_ui.i18n]
 default_locale = "en"

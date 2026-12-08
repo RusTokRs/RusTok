@@ -10,6 +10,8 @@ pub struct Model {
     pub tenant_id: Uuid,
     pub page_id: Uuid,
     pub publish_at: DateTimeWithTimeZone,
+    /// Shared retry deadline after a transient failure. The original schedule stays in publish_at.
+    pub retry_not_before: Option<DateTimeWithTimeZone>,
     pub state: String,
     pub command: Json,
     pub attempts: i32,

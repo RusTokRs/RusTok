@@ -46,15 +46,19 @@ pub async fn verified_snapshot_from_headers(
         SnapshotTenant::CookieScoped => None,
         SnapshotTenant::RequestScoped { id, .. } => Some(id),
     };
-    let Ok((user, session, rotated)) =
+    let Ok((user, session, rotated, expiry)) =
         crate::transport::exchange_refresh_token_ssr(credential, tenant_id).await
     else {
         return (ServerAuthSnapshot::default(), None);
     };
-    let Ok(mut cookie) = HeaderValue::from_str(&crate::core::refresh_cookie_header(
+    let Ok(header) = crate::core::refresh_cookie_header(
         &rotated,
+        expiry,
         crate::transport::cookie_request_is_secure(headers),
-    )) else {
+    ) else {
+        return (ServerAuthSnapshot::default(), None);
+    };
+    let Ok(mut cookie) = HeaderValue::from_str(&header) else {
         return (ServerAuthSnapshot::default(), None);
     };
     cookie.set_sensitive(true);
@@ -102,22 +106,34 @@ pub async fn same_origin_form_session() -> Result<crate::model::AuthSession, Ser
     snapshot.session.ok_or_else(denied)
 }
 
-/// Do not consume credentials for HEAD, prefetch or subresources.
-pub fn is_document_navigation(method: &Method, headers: &HeaderMap) -> bool {
-    if method != Method::GET
-        || ["purpose", "sec-purpose"].iter().any(|name| {
+/// Allow a credential-bearing GET only when it is not speculative.
+pub fn is_non_speculative_get(method: &Method, headers: &HeaderMap) -> bool {
+    method == Method::GET
+        && !["purpose", "sec-purpose"].iter().any(|name| {
             headers.get_all(*name).iter().any(|value| {
                 value.to_str().ok().is_none_or(|value| {
-                    value.to_ascii_lowercase().contains("prefetch")
-                        || value.to_ascii_lowercase().contains("prerender")
+                    let value = value.to_ascii_lowercase();
+                    value.contains("prefetch") || value.contains("prerender")
                 })
             })
         })
+}
+
+/// Do not consume credentials for HEAD, prefetch or subresources.
+pub fn is_document_navigation(method: &Method, headers: &HeaderMap) -> bool {
+    if !is_non_speculative_get(method, headers) {
+        return false;
+    }
+    let mut modes = headers.get_all("sec-fetch-mode").iter();
+    if let Some(mode) = modes.next()
+        && (mode.to_str().ok() != Some("navigate") || modes.next().is_some())
     {
         return false;
     }
-    if let Some(dest) = headers.get("sec-fetch-dest") {
-        return matches!(dest.to_str().ok(), Some("document" | "iframe" | "frame"));
+    let mut destinations = headers.get_all("sec-fetch-dest").iter();
+    if let Some(dest) = destinations.next() {
+        return matches!(dest.to_str().ok(), Some("document" | "iframe" | "frame"))
+            && destinations.next().is_none();
     }
     headers.get_all(header::ACCEPT).iter().any(|value| {
         value.to_str().ok().is_some_and(|value| {
@@ -240,6 +256,34 @@ mod tests {
         assert!(!is_document_navigation(&Method::GET, &headers));
         headers.insert("sec-fetch-dest", HeaderValue::from_static("document"));
         assert!(is_document_navigation(&Method::GET, &headers));
+    }
+
+    #[test]
+    fn document_rotation_rejects_non_navigation_and_ambiguous_fetch_metadata() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
+        headers.insert("sec-fetch-mode", HeaderValue::from_static("cors"));
+        assert!(!is_document_navigation(&Method::GET, &headers));
+        headers.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        assert!(!is_document_navigation(&Method::GET, &headers));
+
+        headers.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        for destination in ["document", "iframe", "frame"] {
+            headers.insert("sec-fetch-dest", HeaderValue::from_static(destination));
+            assert!(is_document_navigation(&Method::GET, &headers));
+        }
+        headers.append("sec-fetch-dest", HeaderValue::from_static("empty"));
+        assert!(!is_document_navigation(&Method::GET, &headers));
+        headers.insert(
+            "sec-fetch-dest",
+            HeaderValue::from_static("document, empty"),
+        );
+        assert!(!is_document_navigation(&Method::GET, &headers));
+        headers.remove("sec-fetch-dest");
+        assert!(is_document_navigation(&Method::GET, &headers));
+
+        headers.append("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        assert!(!is_document_navigation(&Method::GET, &headers));
     }
 
     #[test]

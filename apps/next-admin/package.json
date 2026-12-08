@@ -23,6 +23,8 @@
     "test:media": "node --experimental-strip-types --test packages/media/src/media-admin.test.mjs",
     "test:pages": "node --experimental-strip-types --test packages/pages/src/pages-admin.test.mjs",
     "test:product": "node --test packages/rustok-product/src/*.test.mjs",
+    "test:mcp-admin": "node --test packages/rustok-mcp/src/workspace.test.mjs src/shared/config/nav-policy.test.mjs",
+    "test:catalog-modules": "node --test packages/brand/src/brand-logo.test.mjs src/shared/config/nav-policy.test.mjs",
     "test:rbac": "node --experimental-strip-types --test packages/rbac/src/rbac-admin.test.mjs",
     "test:search": "node --experimental-strip-types --test packages/search/src/search-admin.test.mjs",
     "test:workflow": "node --experimental-strip-types --test packages/workflow/src/workflow-admin.test.mjs",

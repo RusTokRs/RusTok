@@ -7,7 +7,8 @@
  */
 
 import { PageContainer } from '@/widgets/app-shell';
-import { ProductRelations } from '@rustok/product-admin';
+import { ProductRelations, ProductSelector } from '@rustok/product-relations-admin';
+import Link from 'next/link';
 
 export const metadata = {
   title: 'RusTok Admin: Product Relations'
@@ -16,40 +17,25 @@ export const metadata = {
 type PageProps = {
   searchParams: Promise<{
     productId?: string;
+    q?: string;
   }>;
 };
 
 export default async function ProductRelationsRoute({
   searchParams
 }: PageProps) {
-  const { productId } = await searchParams;
+  const { productId, q } = await searchParams;
   return (
     <PageContainer
       pageTitle='Product Relations'
       pageDescription='Merchandising associations, cross-sells, up-sells, accessories, and alternatives.'
     >
-      <div className='space-y-6'>
-        {productId ? (
+      {typeof productId === 'string' && productId ? (
+        <div className='space-y-4'>
+          <Link className='underline' href='/dashboard/product-relations'>Choose another product</Link>
           <ProductRelations productId={productId} />
-        ) : (
-          <div className='border-border text-muted-foreground rounded-lg border p-8 text-center'>
-            <h3 className='text-foreground text-lg font-medium'>
-              Select a Product
-            </h3>
-            <p className='mt-2 text-sm'>
-              Product relations are managed within each product aggregate. Open
-              any product in the{' '}
-              <a href='/dashboard/product' className='text-primary underline'>
-                Product Catalog
-              </a>{' '}
-              to configure its cross-sells, up-sells, and merchandising links,
-              or specify{' '}
-              <code className='text-xs'>?productId=&lt;UUID&gt;</code> in the
-              URL.
-            </p>
-          </div>
-        )}
-      </div>
+        </div>
+      ) : <ProductSelector query={typeof q === 'string' ? q : ''} />}
     </PageContainer>
   );
 }

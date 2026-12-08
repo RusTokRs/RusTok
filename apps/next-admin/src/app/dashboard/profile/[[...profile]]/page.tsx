@@ -1,4 +1,4 @@
-import ProfileViewPage from '@/features/profile/components/profile-view-page';
+import { ProfileViewPage } from '@rustok/auth-admin';
 
 export const metadata = {
   title: 'Dashboard : Profile'

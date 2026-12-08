@@ -116,6 +116,28 @@ async fn subscription_levels_policy_auto_subscribe_and_events_are_consistent() {
         .await
         .expect("topic should be created");
 
+    // A clear on a missing target and a clear with no explicit subscription
+    // must both succeed without inserting a subscription or a broken FK lock.
+    subscriptions
+        .clear_topic_subscription(tenant_id, Uuid::new_v4(), participant.clone())
+        .await
+        .expect("missing topic clear must be a blind no-op");
+    subscriptions
+        .clear_topic_subscription(tenant_id, topic.id, participant.clone())
+        .await
+        .expect("implicit subscription clear must be a no-op");
+    let implicit = subscriptions
+        .get_topic_subscription(
+            tenant_id,
+            topic.id,
+            participant.clone(),
+            write_context(tenant_id, &participant),
+        )
+        .await
+        .expect("implicit settings should load");
+    assert!(!implicit.explicit);
+    assert_eq!(implicit.revision, 0);
+
     let author_settings = subscriptions
         .get_topic_subscription(
             tenant_id,

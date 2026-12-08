@@ -266,3 +266,7 @@ verifyEmail-confirmSubmitting = Подтверждение...
 verifyEmail-confirmSubmit = Подтвердить email
 verifyEmail-continue = Продолжить
 verifyEmail-loginLink = Назад ко входу
+
+shell-profile = Профиль
+shell-security = Безопасность
+shell-apps = Подключения приложений

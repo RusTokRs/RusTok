@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -8,10 +10,15 @@ use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
 
 use crate::audience::SharedForumAudienceFactsPort;
-use crate::dto::{ListTopicsFilter, MAX_FORUM_READ_LIMIT, TopicListItem};
+use crate::dto::{
+    bounded_forum_read_limit, ListTopicsFilter, MAX_FORUM_READ_LIMIT, TopicListItem,
+    TopicReadModel, TopicUnreadCursorPage, TopicUnreadCursorQuery, TopicUnreadReadModel,
+    TopicUnreadSummaryReadModel,
+};
 use crate::error::{ForumError, ForumResult};
 
 use super::engagement_mode::ForumSettingsProviders;
+use crate::ForumReadModelService;
 use super::rbac::enforce_scope;
 use super::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
@@ -48,6 +55,8 @@ enum TopicListAudience<'a> {
 /// same allowed sequence. This prevents hidden topics from producing sparse pages or
 /// leaking through a pre-audience count.
 pub struct ForumTopicAudienceListService {
+    db: DatabaseConnection,
+    settings: ForumSettingsProviders,
     topic_service: TopicService,
     visibility: ForumTopicAudienceVisibilityService,
 }
@@ -78,6 +87,7 @@ impl ForumTopicAudienceListService {
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
+        self.settings = settings.clone();
         self.topic_service = self.topic_service.with_settings_providers(settings.clone());
         self.visibility = self.visibility.with_settings_providers(settings);
         self
@@ -89,6 +99,8 @@ impl ForumTopicAudienceListService {
         facts_port: Option<SharedForumAudienceFactsPort>,
     ) -> Self {
         Self {
+            db: db.clone(),
+            settings: ForumSettingsProviders::default(),
             topic_service: TopicService::new(db.clone(), event_bus),
             visibility: ForumTopicAudienceVisibilityService::new(db, facts_port),
         }
@@ -172,6 +184,167 @@ impl ForumTopicAudienceListService {
             TopicListAudience::Owner,
         )
         .await
+    }
+
+    /// Owner-visible unread projection. The audience list selects the exact
+    /// authorized topic sequence first; unread summaries are attached afterward.
+    /// When unread_only is enabled, bounded visible batches are scanned until a
+    /// full unread page plus one authorized unread lookahead is found.
+    pub async fn list_authenticated_owner_visible_with_unread_audience_context(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        context: PortContext,
+        query: TopicUnreadCursorQuery,
+        fallback_locale: Option<&str>,
+    ) -> ForumResult<TopicUnreadCursorPage> {
+        enforce_scope(&security, Resource::ForumTopics, Action::List)?;
+        if security.user_id.is_none() {
+            return Err(ForumError::forbidden(
+                "Authenticated user context is required for the topic unread projection",
+            ));
+        }
+        let locale = context.locale.trim().to_string();
+        if locale.is_empty() {
+            return Err(ForumError::Validation(
+                "Forum topic unread list context locale is unavailable".to_string(),
+            ));
+        }
+        let fallback_locale = fallback_locale
+            .map(str::to_string)
+            .or_else(|| query.fallback_locale.clone());
+        let requested = bounded_forum_read_limit(query.limit);
+        let mut filter = ListTopicsFilter {
+            search: None,
+            order: crate::ForumTopicListOrder::Latest,
+            solved_only: false,
+            category_id: query.category_id,
+            status: query.status,
+            locale: Some(locale.clone()),
+            after: query.cursor.clone(),
+            per_page: requested,
+        };
+        let read_model = ForumReadModelService::new(self.db.clone())
+            .with_settings_providers(self.settings.clone());
+
+        if !query.unread_only {
+            let page = self
+                .list_authenticated_owner_visible_with_audience_context(
+                    tenant_id,
+                    security.clone(),
+                    context,
+                    filter,
+                    fallback_locale.as_deref(),
+                )
+                .await?;
+            let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
+            let summaries = read_model
+                .summarize_topic_ids(tenant_id, security.clone(), topic_ids.clone())
+                .await?;
+            let topics = read_model
+                .materialize_topic_ids_for_audience(
+                    tenant_id,
+                    security,
+                    &topic_ids,
+                    &locale,
+                    fallback_locale.as_deref(),
+                )
+                .await?;
+            return Ok(TopicUnreadCursorPage {
+                items: combine_unread_topic_models(topics, summaries)?,
+                has_more: page.next_cursor.is_some(),
+                next_cursor: page.next_cursor,
+            });
+        }
+
+        filter.per_page = MAX_FORUM_READ_LIMIT;
+        let mut candidate_after = filter.after.clone();
+        let mut selected: Vec<(Uuid, TopicUnreadSummaryReadModel, String)> =
+            Vec::with_capacity(requested as usize);
+        let mut next_cursor = None;
+        let mut has_more = false;
+
+        'scan: loop {
+            let mut candidate_filter = filter.clone();
+            candidate_filter.after = candidate_after.clone();
+            let page = self
+                .list_authenticated_owner_visible_with_audience_context(
+                    tenant_id,
+                    security.clone(),
+                    context.clone(),
+                    candidate_filter,
+                    fallback_locale.as_deref(),
+                )
+                .await?;
+            if page.items.is_empty() {
+                break;
+            }
+
+            let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
+            let summaries = read_model
+                .summarize_topic_ids(tenant_id, security.clone(), topic_ids)
+                .await?;
+            let mut summaries_by_id = summaries
+                .into_iter()
+                .map(|summary| (summary.topic_id, summary))
+                .collect::<HashMap<_, _>>();
+
+            for topic in page.items {
+                let summary = summaries_by_id.remove(&topic.id).ok_or_else(|| {
+                    ForumError::Validation(
+                        "Forum topic unread summary is missing for an authorized topic".to_string(),
+                    )
+                })?;
+                if !summary.is_unread {
+                    continue;
+                }
+                if selected.len() == requested as usize {
+                    next_cursor = selected.last().map(|(_, _, cursor)| cursor.clone());
+                    if next_cursor.is_none() {
+                        return Err(ForumError::Validation(
+                            "Forum unread topic page is missing its keyset position".to_string(),
+                        ));
+                    }
+                    has_more = true;
+                    break 'scan;
+                }
+                let cursor = topic
+                    .sort_key
+                    .map(|key| key.encode())
+                    .ok_or_else(|| {
+                        ForumError::Validation(
+                            "Forum unread topic page is missing its keyset position".to_string(),
+                        )
+                    })?;
+                selected.push((topic.id, summary, cursor));
+            }
+
+            match page.next_cursor {
+                Some(cursor) => candidate_after = Some(cursor),
+                None => break,
+            }
+        }
+
+        let topic_ids = selected.iter().map(|(topic_id, _, _)| *topic_id).collect::<Vec<_>>();
+        let summaries = selected
+            .iter()
+            .map(|(_, summary, _)| *summary)
+            .collect::<Vec<_>>();
+        let topics = read_model
+            .materialize_topic_ids_for_audience(
+                tenant_id,
+                security,
+                &topic_ids,
+                &locale,
+                fallback_locale.as_deref(),
+            )
+            .await?;
+
+        Ok(TopicUnreadCursorPage {
+            items: combine_unread_topic_models(topics, summaries)?,
+            next_cursor,
+            has_more,
+        })
     }
 
     async fn list_visible(
@@ -279,3 +452,35 @@ impl ForumTopicAudienceListService {
         Ok(ForumTopicAudiencePage { items, next_cursor })
     }
 }
+
+fn combine_unread_topic_models(
+    topics: Vec<TopicReadModel>,
+    summaries: Vec<TopicUnreadSummaryReadModel>,
+) -> ForumResult<Vec<TopicUnreadReadModel>> {
+    if topics.len() != summaries.len() {
+        return Err(ForumError::Validation(
+            "Forum topic and unread summary pages have different lengths".to_string(),
+        ));
+    }
+    topics
+        .into_iter()
+        .zip(summaries)
+        .map(|(topic, summary)| {
+            if topic.id != summary.topic_id {
+                return Err(ForumError::Validation(
+                    "Forum topic and unread summary ordering does not match".to_string(),
+                ));
+            }
+            Ok(TopicUnreadReadModel {
+                topic,
+                read_state_explicit: summary.read_state_explicit,
+                last_read_position: summary.last_read_position,
+                last_read_revision: summary.last_read_revision,
+                unread_count: summary.unread_count,
+                has_unread_topic_revision: summary.has_unread_topic_revision,
+                is_unread: summary.is_unread,
+            })
+        })
+        .collect()
+}
+

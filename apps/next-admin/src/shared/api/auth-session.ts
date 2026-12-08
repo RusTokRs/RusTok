@@ -201,22 +201,29 @@ export function matchesExpectedRustokSession(expected: string | null, actual: un
   return expected === null || (isCanonicalSessionId(expected) && expected === actual);
 }
 
+function readRustokAccessClaims(accessToken: string): Record<string, unknown> | null {
+  try {
+    const parts = accessToken.split('.');
+    if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
+    const claims: unknown = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return claims !== null && typeof claims === 'object' && !Array.isArray(claims)
+      ? claims as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Compare trusted response projections, not authenticate a JWT. The backend
  * remains the only authority for its signature, expiry and live session.
  */
 export function rustokDirectSessionClaims(accessToken: string): {
   sessionId: string; userId: string; tenantId: string;
 } | null {
-  try {
-    const parts = accessToken.split('.');
-    if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
-    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-    if (claims?.grant_type !== 'direct' || !isCanonicalSessionId(claims.session_id)
-      || !isCanonicalSessionId(claims.sub) || !isCanonicalSessionId(claims.tenant_id)) return null;
-    return { sessionId: claims.session_id, userId: claims.sub, tenantId: claims.tenant_id };
-  } catch {
-    return null;
-  }
+  const claims = readRustokAccessClaims(accessToken);
+  if (claims?.grant_type !== 'direct' || !isCanonicalSessionId(claims.session_id)
+    || !isCanonicalSessionId(claims.sub) || !isCanonicalSessionId(claims.tenant_id)) return null;
+  return { sessionId: claims.session_id, userId: claims.sub, tenantId: claims.tenant_id };
 }
 
 export function matchesRustokDirectSession(
@@ -227,31 +234,24 @@ export function matchesRustokDirectSession(
     && claims.tenantId === tenantId;
 }
 
-/**
- * The backend verifies the JWT. Its decoded expiry is used only to schedule
- * refresh before the access cookie expires.
- */
+/** The backend verifies the JWT. This only bounds the local access projection. */
+export function rustokAccessTokenExpiryMs(accessToken: string): number | null {
+  const expiry = readRustokAccessClaims(accessToken)?.exp;
+  if (typeof expiry !== 'number' || !Number.isSafeInteger(expiry) || expiry <= 0) {
+    return null;
+  }
+  const expiryMs = expiry * 1000;
+  return Number.isSafeInteger(expiryMs) && Number.isFinite(new Date(expiryMs).getTime())
+    ? expiryMs
+    : null;
+}
+
 export function isRustokAccessTokenExpiring(
   accessToken: string,
   nowMs = Date.now()
 ): boolean {
-  try {
-    const parts = accessToken.split('.');
-    if (parts.length !== 3 || !parts[1]) return true;
-
-    const claims = JSON.parse(
-      Buffer.from(parts[1], 'base64url').toString('utf8')
-    ) as { exp?: unknown };
-
-    return (
-      typeof claims.exp !== 'number' ||
-      !Number.isSafeInteger(claims.exp) ||
-      claims.exp <= 0 ||
-      claims.exp * 1000 <= nowMs + RUSTOK_ACCESS_REFRESH_SKEW_MS
-    );
-  } catch {
-    return true;
-  }
+  const expiry = rustokAccessTokenExpiryMs(accessToken);
+  return expiry === null || expiry <= nowMs + RUSTOK_ACCESS_REFRESH_SKEW_MS;
 }
 
 /** Only a local dashboard route can be resumed after credentials sign-in. */

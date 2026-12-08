@@ -15,6 +15,7 @@ entry_type = "RbacModule"
 leptos_crate = "rustok-rbac-admin"
 route_segment = "rbac"
 nav_label = "RBAC"
+nav_permissions_any = ["settings:read", "users:read"]
 
 [provides.admin_ui.i18n]
 default_locale = "en"

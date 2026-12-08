@@ -53,10 +53,6 @@ import { normalizeProductAdminPagination } from './product-list-pagination';
 export * from './api/types';
 export * from './attribute-value-state';
 export * from './api/categories';
-export * from './api/brands';
-export { BrandsPage } from './pages/brands-page';
-export { BrandsTable } from './components/brands/brands-table';
-export { BrandCreateDialog } from './components/brands/brand-create-dialog';
 export * from './api/attributes';
 export * from './api/attribute-lifecycle';
 export * from './attribute-lifecycle';
@@ -83,9 +79,7 @@ export type {
   ProductWriteAcknowledgement,
   ProductWriteScope
 } from './write-attempt';
-export * from './api/relations';
 export * from './api/pricing';
-export * from './api/bundles';
 export * from './components/categories/categories-table';
 export * from './components/categories/category-create-dialog';
 export * from './components/attributes/attributes-table';
@@ -100,18 +94,11 @@ export * from './components/products/product-category-card';
 export * from './components/products/product-variants-card';
 export * from './components/products/product-variant-axes-card';
 export * from './components/products/product-media-card';
-export * from './components/products/product-relations-card';
-export * from './components/products/product-relation-add-dialog';
-export * from './components/products/product-bundle-card';
-export * from './components/products/product-bundle-item-dialog';
 export * from './components/products/product-seo-card';
 export * from './components/products/product-table';
-export * from './components/bundles/bundles-table';
-export * from './components/bundles/bundle-create-dialog';
 export * from './pages/categories-page';
 export * from './pages/attributes-page';
 export * from './pages/product-editor-page';
-export * from './pages/bundles-page';
 
 export const PRODUCTS_QUERY = `
 query ProductAdminProducts($tenantId: UUID!, $locale: String, $filter: AdminProductCatalogFilter) {
@@ -467,7 +454,6 @@ export async function listAdminCatalogFacets(
   return data.adminProductCatalogFacets ?? [];
 }
 
-export { ProductRelations } from './pages/product-relations';
 export { ProductCatalog } from './pages/product-catalog';
 export { ProductEditorWorkspace } from './pages/product-editor-workspace';
 export type { ProductSession } from './transport/editor-commands';

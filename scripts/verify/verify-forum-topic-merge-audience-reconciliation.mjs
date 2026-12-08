@@ -288,17 +288,17 @@ const eventInsert = service.indexOf("forum_domain_event::ActiveModel");
 const receiptInsert = service.indexOf(
   "forum_topic_merge_audience_reconciliation::ActiveModel",
 );
-// The first textual hit is the `use` import; the invalidation that must follow the receipt is the call.
-const projectionInsert = service.indexOf(
-  "publish_forum_topic_projection_in_tx(",
-  receiptInsert,
-);
+// Standalone publication follows the composed call; the core returns a fresh receipt.
+const projectionInsert = service.indexOf("publish_forum_topic_projection_in_tx(");
+const composedCall = service.indexOf(".reconcile_in_tx(");
+const newReceiptReturn = service.indexOf("Ok(Some((operation, true)))", receiptInsert);
 const sourceProof = service.lastIndexOf(
   "ensure_source_audience_empty_in_tx(txn",
   eventInsert,
 );
 assert.ok(sourceProof >= 0 && sourceProof < eventInsert);
-assert.ok(eventInsert < receiptInsert && receiptInsert < projectionInsert);
+assert.ok(eventInsert < receiptInsert && receiptInsert < newReceiptReturn);
+assert.ok(composedCall < projectionInsert && service.includes("if created {"));
 assert.ok(service.indexOf("TopicMergeAudiencePolicyConflict") < eventInsert);
 for (const unsafe of [
   "roles_any.extend",

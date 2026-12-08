@@ -116,6 +116,7 @@ pub(crate) async fn execute(
         "scanned": report.scanned,
         "would_change": report.would_change,
         "updated": report.updated,
+        "changes": report.changes,
         "next_after_post_id": report.next_after_post_id.map(|id| id.to_string()),
     })))
 }

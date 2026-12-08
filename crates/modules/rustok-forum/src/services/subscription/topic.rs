@@ -61,34 +61,25 @@ impl SubscriptionService {
     ) -> ForumResult<()> {
         enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
         let user_id = require_authenticated_user(&security)?;
-        // No existence or audience probe here: clearing only removes the caller's own row, and
-        // a missing or hidden topic must not produce a different outcome. Blind REST/GraphQL
-        // clears acknowledge success without trying to return the inaccessible topic.
-        let existing = self
-            .find_topic_subscription(tenant_id, topic_id, user_id)
-            .await?;
-        if existing.is_some() {
-            self.write_topic_subscription(
-                tenant_id,
-                topic_id,
-                user_id,
-                None,
-                UpdateForumSubscriptionInput {
-                    level: ForumSubscriptionLevel::Normal,
-                    notify_mentions: None,
-                    notify_replies: None,
-                    notify_new_topics: None,
-                    digest_mode: None,
-                    // Blind clear: do not pin the revision observed
-                    // outside the transaction. The writer re-reads the
-                    // row under the subscription scope lock and CASes
-                    // against that revision, so a concurrent update does
-                    // not make an unsubscribe fail.
-                    expected_revision: None,
-                },
-            )
-            .await?;
-        }
+        // A blind clear resets only the caller's existing row to Normal.
+        // Decide whether that row exists inside the writer transaction: an
+        // auto-subscribe may have inserted it, or a merge may have moved it,
+        // while this operation was waiting for the owner scopes.
+        self.write_topic_subscription(
+            tenant_id,
+            topic_id,
+            user_id,
+            None,
+            UpdateForumSubscriptionInput {
+                level: ForumSubscriptionLevel::Normal,
+                notify_mentions: None,
+                notify_replies: None,
+                notify_new_topics: None,
+                digest_mode: None,
+                expected_revision: None,
+            },
+        )
+        .await?;
         Ok(())
     }
 
@@ -187,8 +178,12 @@ impl SubscriptionService {
     ) -> ForumResult<ForumSubscriptionResponse> {
         let preferences = resolve_preferences(&input)?;
         let txn = self.db.begin().await?;
+        // Auto-subscription, structural writes and policy changes share the
+        // category-tree scope. Take it before the subscription scope even
+        // for blind clears; a clear does not need to authorize the topic.
+        lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let clear_only = audience.is_none();
         if let Some((security, context)) = audience {
-            lock_category_tree_in_tx(&txn, tenant_id).await?;
             if !topic_write_audience_allows_in_tx(
                 &self.db,
                 &txn,
@@ -248,6 +243,15 @@ impl SubscriptionService {
                             "Forum topic subscription disappeared during update".to_string(),
                         )
                     })?
+            }
+            None if clear_only => {
+                txn.commit().await?;
+                return Ok(implicit_response(
+                    tenant_id,
+                    ForumSubscriptionTargetType::Topic,
+                    topic_id,
+                    user_id,
+                ));
             }
             None => {
                 validate_new_revision(input.expected_revision)?;

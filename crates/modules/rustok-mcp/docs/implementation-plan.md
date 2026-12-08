@@ -52,6 +52,8 @@ the AI host retains that typed receipt separately from redacted tool output.
    token rotation/revocation, audit, and staged Alloy draft review/apply in both
    `/dashboard/mcp` and `/mcp`. Done when native and GraphQL paths have the
    same authorization, transaction-claim, recovery, and visible audit result.
+   Verify the direct route and sidebar with and without effective `mcp:manage`;
+   neither client expects a tenant module named `mcp`.
 2. **Expose standard MCP Streamable HTTP.** Define the remote
    session bootstrap, consent, authorization, token storage, HTTPS/TLS,
    redirect validation, SSRF-safe discovery, audit/telemetry, and failure
