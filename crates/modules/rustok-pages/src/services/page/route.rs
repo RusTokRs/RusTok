@@ -16,6 +16,7 @@ use crate::entities::{page, page_route_alias, page_route_publication, page_trans
 use crate::error::{PagesError, PagesResult};
 
 use super::helpers::{normalize_locale, normalize_slug, status_to_storage, storage_to_status};
+use super::persistence::begin_page_read_snapshot;
 
 pub const PAGE_ROUTE_NOT_FOUND: &str = "PAGE_ROUTE_NOT_FOUND";
 pub const PAGE_ROUTE_RESOLUTION_CONFLICT: &str = "PAGE_ROUTE_RESOLUTION_CONFLICT";
@@ -75,9 +76,22 @@ impl PageRouteService {
         locale: &str,
     ) -> PagesResult<PageRouteDescriptor> {
         let locale = normalize_locale(locale)?;
+        let txn = begin_page_read_snapshot(&self.db).await?;
+        let descriptor =
+            Self::canonical_descriptor_in_snapshot(&txn, tenant_id, page_id, &locale).await?;
+        txn.commit().await?;
+        Ok(descriptor)
+    }
+
+    async fn canonical_descriptor_in_snapshot(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        page_id: Uuid,
+        locale: &str,
+    ) -> PagesResult<PageRouteDescriptor> {
         let page = page::Entity::find_by_id(page_id)
             .filter(page::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(txn)
             .await?
             .ok_or_else(page_route_not_found)?;
         if storage_to_status(&page.status)? != ContentStatus::Published {
@@ -87,8 +101,8 @@ impl PageRouteService {
         let translations = page_translation::Entity::find()
             .filter(page_translation::Column::TenantId.eq(tenant_id))
             .filter(page_translation::Column::PageId.eq(page_id))
-            .filter(page_translation::Column::Locale.eq(&locale))
-            .all(&self.db)
+            .filter(page_translation::Column::Locale.eq(locale))
+            .all(txn)
             .await?;
         let translation = match translations.as_slice() {
             [translation] => translation,
@@ -99,8 +113,8 @@ impl PageRouteService {
 
         Ok(PageRouteDescriptor {
             page_id,
-            path: page_route_path(&locale, &slug),
-            locale,
+            path: page_route_path(locale, &slug),
+            locale: locale.to_string(),
             slug,
         })
     }
@@ -113,20 +127,32 @@ impl PageRouteService {
     ) -> PagesResult<PageRouteResolution> {
         let locale = normalize_locale(locale)?;
         let slug = normalize_slug(slug)?;
-        let current = load_current_published_routes(&self.db, tenant_id, &locale, &slug).await?;
+        let txn = begin_page_read_snapshot(&self.db).await?;
+        let resolution = Self::resolve_in_snapshot(&txn, tenant_id, locale, slug).await?;
+        txn.commit().await?;
+        Ok(resolution)
+    }
+
+    async fn resolve_in_snapshot(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        locale: String,
+        slug: String,
+    ) -> PagesResult<PageRouteResolution> {
+        let current = load_current_published_routes(txn, tenant_id, &locale, &slug).await?;
         let aliases = page_route_alias::Entity::find()
             .filter(page_route_alias::Column::TenantId.eq(tenant_id))
             .filter(page_route_alias::Column::Locale.eq(&locale))
             .filter(page_route_alias::Column::Slug.eq(&slug))
             .order_by_asc(page_route_alias::Column::CreatedAt)
-            .all(&self.db)
+            .all(txn)
             .await?;
 
         match (current.as_slice(), aliases.as_slice()) {
             ([route], []) => {
-                let canonical = self
-                    .canonical_descriptor(tenant_id, route.page_id, &locale)
-                    .await?;
+                let canonical =
+                    Self::canonical_descriptor_in_snapshot(txn, tenant_id, route.page_id, &locale)
+                        .await?;
                 if canonical.slug != route.slug {
                     return Err(page_route_resolution_conflict());
                 }
@@ -162,11 +188,11 @@ impl PageRouteService {
                         .ok_or_else(page_route_resolution_conflict)?;
                     let target_exists = page::Entity::find_by_id(target_page_id)
                         .filter(page::Column::TenantId.eq(tenant_id))
-                        .one(&self.db)
+                        .one(txn)
                         .await?
                         .is_some();
                     if !target_exists
-                        && page_has_gone_tombstone(&self.db, tenant_id, target_page_id).await?
+                        && page_has_gone_tombstone(txn, tenant_id, target_page_id).await?
                     {
                         return Ok(PageRouteResolution {
                             requested_locale: locale,
@@ -177,9 +203,14 @@ impl PageRouteService {
                             alias_id: Some(alias.id),
                         });
                     }
-                    let canonical = self
-                        .canonical_descriptor(tenant_id, target_page_id, target_locale)
-                        .await?;
+                    let target_locale = normalize_locale(target_locale)?;
+                    let canonical = Self::canonical_descriptor_in_snapshot(
+                        txn,
+                        tenant_id,
+                        target_page_id,
+                        &target_locale,
+                    )
+                    .await?;
                     Ok(PageRouteResolution {
                         requested_locale: locale,
                         requested_slug: slug,
@@ -507,7 +538,7 @@ async fn record_gone_alias_in_tx(
 }
 
 async fn page_has_gone_tombstone(
-    db: &DatabaseConnection,
+    txn: &DatabaseTransaction,
     tenant_id: Uuid,
     page_id: Uuid,
 ) -> PagesResult<bool> {
@@ -517,13 +548,13 @@ async fn page_has_gone_tombstone(
         .filter(page_route_alias::Column::Disposition.eq(ROUTE_DISPOSITION_GONE))
         .filter(page_route_alias::Column::TargetPageId.is_null())
         .filter(page_route_alias::Column::TargetLocale.is_null())
-        .one(db)
+        .one(txn)
         .await?
         .is_some())
 }
 
 async fn load_current_published_routes(
-    db: &DatabaseConnection,
+    txn: &DatabaseTransaction,
     tenant_id: Uuid,
     locale: &str,
     slug: &str,
@@ -532,7 +563,7 @@ async fn load_current_published_routes(
         .filter(page_translation::Column::TenantId.eq(tenant_id))
         .filter(page_translation::Column::Locale.eq(locale))
         .filter(page_translation::Column::Slug.eq(slug))
-        .all(db)
+        .all(txn)
         .await?;
     if translations.is_empty() {
         return Ok(Vec::new());
@@ -549,7 +580,7 @@ async fn load_current_published_routes(
         .filter(page::Column::Status.eq(status_to_storage(&ContentStatus::Published)))
         .filter(page::Column::Id.is_in(page_ids))
         .into_tuple::<Uuid>()
-        .all(db)
+        .all(txn)
         .await?
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
@@ -601,4 +632,106 @@ fn page_route_resolution_conflict() -> PagesError {
         .with_user_message("The requested page route cannot be resolved safely")
         .with_error_code(PAGE_ROUTE_RESOLUTION_CONFLICT),
     ))
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::{CreatePageInput, PageService, PatchPageMetadataInput};
+    use rustok_core::SecurityContext;
+    use rustok_test_utils::mock_transactional_event_bus;
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database};
+    use sea_orm_migration::SchemaManager;
+
+    #[tokio::test]
+    async fn concurrent_rename_keeps_the_old_read_consistent_and_redirects_the_next_read()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let path =
+            std::env::temp_dir().join(format!("pages_route_snapshot_{}.sqlite", Uuid::new_v4()));
+        let mut options = ConnectOptions::new(format!("sqlite:file:{}?mode=rwc", path.display()));
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false);
+        let reader = Database::connect(options.clone()).await?;
+        // WAL permits the independent writer to commit while this read snapshot stays open.
+        reader
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await?;
+        let writer = Database::connect(options).await?;
+        let manager = SchemaManager::new(&writer);
+        for migration in crate::migrations::migrations() {
+            migration.up(&manager).await?;
+        }
+
+        let tenant_id = Uuid::new_v4();
+        let pages = PageService::new(writer, mock_transactional_event_bus());
+        let translation = |slug: &str| PageTranslationInput {
+            locale: "en".into(),
+            title: "About".into(),
+            slug: Some(slug.to_string()),
+            meta_title: None,
+            meta_description: None,
+        };
+        let draft = pages
+            .create(
+                tenant_id,
+                SecurityContext::system(),
+                CreatePageInput {
+                    translations: vec![translation("about")],
+                    template: None,
+                    body: None,
+                    channel_slugs: None,
+                    publish: false,
+                },
+            )
+            .await?;
+        let published = pages
+            .publish_non_builder_if_current(
+                tenant_id,
+                SecurityContext::system(),
+                draft.id,
+                Some(draft.version),
+            )
+            .await?;
+
+        let snapshot = begin_page_read_snapshot(&reader).await?;
+        let before = load_current_published_routes(&snapshot, tenant_id, "en", "about").await?;
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].page_id, published.id);
+
+        pages
+            .patch_metadata(
+                tenant_id,
+                SecurityContext::system(),
+                published.id,
+                PatchPageMetadataInput {
+                    expected_version: published.version,
+                    translations: Some(vec![translation("company")]),
+                    template: None,
+                    channel_slugs: None,
+                },
+            )
+            .await?;
+
+        let old = PageRouteService::resolve_in_snapshot(
+            &snapshot,
+            tenant_id,
+            "en".into(),
+            "about".into(),
+        )
+        .await?;
+        assert_eq!(old.disposition, PageRouteDisposition::Canonical);
+        assert_eq!(old.canonical.expect("old canonical").slug, "about");
+        snapshot.commit().await?;
+
+        let routes = PageRouteService::new(reader);
+        let fresh = routes.resolve(tenant_id, "en", "about").await?;
+        assert_eq!(fresh.disposition, PageRouteDisposition::Redirect);
+        assert_eq!(fresh.canonical.expect("new canonical").slug, "company");
+        drop(routes);
+        drop(pages);
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
 }

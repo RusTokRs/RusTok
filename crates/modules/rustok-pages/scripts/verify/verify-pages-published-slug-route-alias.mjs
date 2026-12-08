@@ -246,11 +246,13 @@ const canonical = between(
 );
 ordered(canonical, [
   "normalize_locale(locale)?",
+  "begin_page_read_snapshot(&self.db)",
+  "Self::canonical_descriptor_in_snapshot(&txn",
   "page::Entity::find_by_id(page_id)",
   "storage_to_status(&page.status)? != ContentStatus::Published",
   "page_translation::Entity::find()",
   "PageRouteDescriptor {",
-  "page_route_path(&locale, &slug)",
+  "page_route_path(locale, &slug)",
 ], "published canonical descriptor ordering");
 
 const resolver = between(
@@ -260,7 +262,9 @@ const resolver = between(
   "route resolver",
 );
 ordered(resolver, [
-  "load_current_published_routes",
+  "begin_page_read_snapshot(&self.db)",
+  "Self::resolve_in_snapshot(&txn",
+  "load_current_published_routes(txn",
   "page_route_alias::Entity::find()",
   "match (current.as_slice(), aliases.as_slice())",
   "([route], [])",
@@ -269,7 +273,7 @@ ordered(resolver, [
   "ROUTE_DISPOSITION_GONE",
   "PageRouteDisposition::Gone",
   "ROUTE_DISPOSITION_REDIRECT",
-  ".canonical_descriptor(tenant_id, target_page_id, target_locale)",
+  "Self::canonical_descriptor_in_snapshot(",
   "PageRouteDisposition::Redirect",
   "([], []) => Err(page_route_not_found())",
   "_ => Err(page_route_resolution_conflict())",

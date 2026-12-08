@@ -2,9 +2,8 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, SecondsFormat};
 use sea_orm::{
-    AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
-    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
-    TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait,
     prelude::DateTimeWithTimeZone,
     sea_query::{Expr, Query},
 };
@@ -28,6 +27,7 @@ use super::helpers::{
     page_body_response, page_translation_response, resolve_translation_record, status_to_storage,
     storage_to_status,
 };
+use super::persistence::begin_page_read_snapshot;
 use super::{PageResponseParts, PageService, WorkingBody};
 
 const MAX_PAGE_LIST_SIZE: u64 = 100;
@@ -258,16 +258,7 @@ impl PageService {
             return Err(PagesError::forbidden("Permission denied"));
         }
         let locale = normalize_locale(locale)?;
-        let tx = if self.db.get_database_backend() == DbBackend::Postgres {
-            self.db
-                .begin_with_config(
-                    Some(IsolationLevel::RepeatableRead),
-                    Some(AccessMode::ReadOnly),
-                )
-                .await?
-        } else {
-            self.db.begin().await?
-        };
+        let tx = begin_page_read_snapshot(&self.db).await?;
         let page = self
             .get_with_locale_fallback_in_tx(&tx, tenant_id, security, page_id, &locale, None)
             .await?;

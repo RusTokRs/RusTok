@@ -58,6 +58,8 @@ channel visibility, deterministic published landing artifacts and page routes.
   does not prevent resolution to an eligible fallback language. Canonical and redirect paths
   encode the slug as a URL query value; stored slugs and the separate slug response field remain
   unencoded. SEO uses the same formatter and decodes the Next.js path-segment form once.
+  Route resolution reads current slugs, aliases, redirect targets and tombstones from one
+  database snapshot, so a concurrent rename cannot appear as a conflicting route claim.
 - Page lists apply the same page-size bounds (1–100) for authors and visitors; totals
   count all matching pages, not just the current batch. A public list filters within
   published pages: a requested non-published status or saved-draft filter has no matches.

@@ -1,8 +1,9 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait, prelude::DateTimeWithTimeZone,
+    AccessMode, ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait,
+    DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait, IsolationLevel, QueryFilter,
+    QueryOrder, QuerySelect, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    prelude::DateTimeWithTimeZone,
 };
 use uuid::Uuid;
 
@@ -22,6 +23,23 @@ use super::{PageService, PreparedPageBody, WorkingBody};
 
 /// Newest body revisions kept per (page, locale) in the append-only journal.
 pub const MAX_PAGE_BODY_REVISIONS_PER_BODY: usize = 50;
+
+/// Read a Pages aggregate or route projection without mixing concurrent committed versions.
+pub(super) async fn begin_page_read_snapshot(
+    db: &DatabaseConnection,
+) -> PagesResult<DatabaseTransaction> {
+    Ok(match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
+        }
+        // SQLite holds the snapshot from the transaction's first read.
+        _ => db.begin().await?,
+    })
+}
 
 impl PageService {
     /// Start a write transaction that serializes SQLite writers before their first read.
