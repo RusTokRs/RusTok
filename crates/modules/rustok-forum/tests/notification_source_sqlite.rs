@@ -41,7 +41,8 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     let (db, event_bus) = setup().await;
     let tenant_id = Uuid::new_v4();
     let author_id = Uuid::new_v4();
-    let first_recipient = Uuid::new_v4();
+    // Stable ordering makes the suppressed category row the first scanned row.
+    let first_recipient = Uuid::from_u128(0x00000000000040008000000000000002);
     let second_recipient = Uuid::new_v4();
     let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
 
@@ -245,7 +246,7 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
     .expect("reply source event reference should build");
 
     let topic_watcher = Uuid::new_v4();
-    let suppressed_watcher = Uuid::new_v4();
+    let suppressed_watcher = Uuid::from_u128(0x00000000000040008000000000000001);
     let topic_watcher_security = SecurityContext::new(UserRole::Customer, Some(topic_watcher));
     let suppressed_security = SecurityContext::new(UserRole::Customer, Some(suppressed_watcher));
     subscriptions
@@ -336,16 +337,26 @@ async fn forum_topic_and_user_mention_sources_support_notifications_profiles() {
         .cloned()
         .expect("the topic stage should hand off to the category stage");
     let mut complete = false;
-    for _ in 0..8 {
+    for page_index in 0..8 {
         let page = provider
             .resolve_audience(ResolveNotificationAudienceRequest {
                 event: reply_source_event.clone(),
                 descriptor: reply_descriptor.clone(),
                 cursor: Some(cursor.clone()),
-                limit: 10,
+                limit: 1,
             })
             .await
             .expect("reply audience page should resolve");
+        if page_index == 0 {
+            assert!(
+                page.recipients().is_empty(),
+                "the first category row is suppressed"
+            );
+            assert!(
+                page.next_cursor().is_some(),
+                "suppressed rows must not end the scan"
+            );
+        }
         reply_recipients.extend(
             page.recipients()
                 .iter()

@@ -34,6 +34,20 @@ integration, migration/backfill, tests, public contracts, documentation and
 required runtime evidence are complete. Source-ready slices remain
 `in_progress`.
 
+## Reply notification audience pagination — 2026-12-08
+
+**Status: in_progress (source-ready, verification pending).** The category subscription
+scan previously derived its continuation from the last unsuppressed candidate,
+so a bounded page containing only topic-level overrides could terminate fanout
+before later category watchers. Both reply subscription stages now return the raw
+scan continuation independently of the eligible recipient list. The Notifications
+fanout consumer already persists a nonempty continuation even for an empty page.
+No schema, event or client contract changes are needed. The deterministic SQLite
+provider regression uses a one-row category page with an explicit topic opt-out
+followed by an eligible watcher. Run `cargo test -p rustok-forum --test notification_source_sqlite`,
+`cargo check -p rustok-forum`, and the repository remediation gate; these checks
+were not executed in this connector-only session.
+
 ## Forum correctness remediation — 2026-11-26
 
 Branch `arena/336e29d4-rustok`, base `710fb31ee330cadfa80aad304e99e951b1a7f27b`.

@@ -548,6 +548,10 @@ wrappers. Each one has an owner decision or a follow-up task in
   files the same mutations from topic and reply report actions. Not yet implemented: automatic flags
   (a `rustok-moderation` policy, not a forum setting), free-text descriptions, report rate limits, and REST transport.
   See [`DECISIONS/2026-10-09-forum-user-reports-via-moderation.md`](../../../DECISIONS/2026-10-09-forum-user-reports-via-moderation.md).
+- Reply notification audience pagination advances over raw subscription rows even when
+  topic-level preferences suppress every candidate in a category page. The continuation
+  remains available until the raw category scan is exhausted; the SQLite regression is
+  authored but has not been executed.
 - Reply notifications are delivered. `forum.topic.replied` is claimed by the host outbox
   intake decoder, described against the approved reply, and fanned out to topic-level
   watchers first and to the owning category's watchers second: an explicit topic-level row
