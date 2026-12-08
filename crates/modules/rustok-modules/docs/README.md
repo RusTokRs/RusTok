@@ -312,6 +312,21 @@ errors, cancelled futures, lost processes or failed settlement do not
 automatically retire an unresolved receipt. Neither retry, time expiry,
 identity replacement nor receipt deletion can erase it.
 
+Migration 000239 adds permanent worker-instance registrations pinned to the
+legacy admission revision (zero). The owner composition allocates one UUID
+on first published-key mutation; clones and adapters share that identity.
+Independent compositions register distinct UUIDs. Registration commits
+before effect admission; the database checks the current cutover revision,
+phase and registered worker tuple under the same fence as drain start.
+No writer refreshes its epoch from SQL. A duplicate or ambiguous worker
+registration is not authority to adopt another row; a failed registration
+never dispatches. Once admitted, the original composition can settle its
+exact worker-bound receipt during drain without acquiring a new admission.
+Pre-000239 receipts retain NULL worker attribution; unresolved historical
+receipts continue to block drain and cannot be relabeled. Registration is
+lazy and identifies owner compositions, not a complete process/fleet census
+or credential; worker shutdown and external quiescence remain separate gates.
+
 Database-drained confirmation and status now also account for the unresolved
 effect set. A previously admitted effect may return during drain, but a
 new physical PUT/DELETE is denied even when the caller holds an existing

@@ -230,8 +230,13 @@ a substitute. This does not apply to the separate lifecycle-hook admission path.
   legacy published-key PUT/DELETE. The phase fence admits a fresh UUID before
   dispatch; terminal responses settle the exact receipt, unknown outcomes
   remain unresolved and block database-drained confirmation. The production
-  node agent now uses a read-only CAS adapter. These changes are not external
-  quiescence: old binaries, direct storage clients and unbound constructors
+  node agent now uses a read-only CAS adapter. Migration 000239 permanently
+  binds new effects to a lazily registered owner-composition UUID and its
+  pinned legacy epoch. Drain rejects fresh registrations and stale effects;
+  only the original composition can settle its exact admitted permit. Older
+  receipts remain unattributed and unresolved ones still block drain.
+  This is not a fleet census or external quiescence: old binaries with direct
+  storage access, direct storage clients and unbound constructors
   are not fenced by this journal. Fleet drain, frozen complete inventory,
   final re-verification, coordinated activation, legacy cleanup and reserved
   orphan reconciliation remain pending. The migration starts in legacy and

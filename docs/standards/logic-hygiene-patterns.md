@@ -4491,3 +4491,19 @@ Detect: `rg -n 'admit_legacy_effect|record_legacy_effect_returned|module_artifac
 Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
 [migration 000238](../../crates/modules/rustok-modules/src/migrations/m20261208_000238_legacy_cas_effect_journal.rs).
 Regression sources authored, not executed.
+
+### P-LEGACY-CAS-WORKER-EPOCH — permanent dispatch identity
+
+Category: maintenance cutover. Dimensions: identity, concurrency, evidence.
+An effect UUID plus a phase read cannot identify the writer that owns the
+external attempt. Bind the permit to an immutable registered worker UUID
+and a pinned admission revision; check membership and the current epoch
+under the phase fence before inserting a new effect. Never refresh a stale
+writer from the current revision, infer a worker from historical receipts,
+or adopt a duplicate registration. A terminal return may settle only the
+original permit during drain. Lazy owner-composition registration is not a
+fleet census or provider credential fence.
+Detect: `rg -n 'worker_instance_id|legacy_worker_identity|admit_legacy_effect' crates/modules/rustok-modules/src`.
+Owner implementation: [storage cutover authority](../../crates/modules/rustok-modules/src/storage_cutover.rs),
+[migration 000239](../../crates/modules/rustok-modules/src/migrations/m20261208_000239_legacy_cas_worker_identity.rs).
+SQLite and PostgreSQL regression sources authored, not executed.

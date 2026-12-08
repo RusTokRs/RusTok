@@ -68,6 +68,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   procedure. No browser/tenant command is exposed.
 - `ModuleControlPlane::artifact_blob_store` and its ordinary reconciler
   register each published legacy PUT/DELETE under the cutover phase fence.
+  Each owner composition lazily registers a permanent worker UUID pinned to
+  legacy revision zero, shared across clones and adapters. SQL rejects new
+  effects without a matching registered current epoch. The originating
+  composition can settle its exact admitted permit during drain; a different
+  composition cannot. Historical unattributed receipts remain evidence.
   Terminal responses settle exact attempt evidence; unresolved attempts
   block drain confirmation. Staging remains a separate namespace.
   `StorageArtifactBlobStore::for_assignment_reads` is the read-only agent

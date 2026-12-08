@@ -188,10 +188,25 @@ for isolated storage/test composition and do not provide the owner fence.
 No legacy storage permission can be inferred from those constructors.
 The journal covers published digest keys, not separate staging or generation
 keys. Older binaries and direct provider clients can bypass this software
-boundary; coordinated rollout, worker identity/credential fencing, provider
+boundary; coordinated rollout, worker shutdown/credential fencing, provider
 quiescence and explicit reconciliation of unresolved effects are still
 required before a future frozen state. Do not equate an empty receipt set
 with a fleet shutdown acknowledgement.
+
+Migration 000239 adds permanent worker-instance registrations pinned to the
+legacy admission revision (zero). The owner composition allocates one UUID
+on first published-key mutation; clones and adapters share that identity.
+Independent compositions register distinct UUIDs. Registration commits
+before effect admission; the database checks the current cutover revision,
+phase and registered worker tuple under the same fence as drain start.
+No writer refreshes its epoch from SQL. A duplicate or ambiguous worker
+registration is not authority to adopt another row; a failed registration
+never dispatches. Once admitted, the original composition can settle its
+exact worker-bound receipt during drain without acquiring a new admission.
+Pre-000239 receipts retain NULL worker attribution; unresolved historical
+receipts continue to block drain and cannot be relabeled. Registration is
+lazy and identifies owner compositions, not a complete process/fleet census
+or credential; worker shutdown and external quiescence remain separate gates.
 
 ## Context and projections
 

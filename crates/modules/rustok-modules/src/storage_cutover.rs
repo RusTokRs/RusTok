@@ -2,6 +2,8 @@
 //! Neither this state nor a zero outstanding count proves external quiescence.
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
+use std::sync::{Arc, OnceLock};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::backend::{SupportedBackend, begin_fenced_transaction, set_platform_scope};
@@ -38,6 +40,22 @@ impl ArtifactStorageCutoverStatus {
     }
 }
 
+/// One registration per owner composition, shared by every clone and adapter.
+/// Never load or adopt a newer epoch into an already constructed legacy writer.
+#[derive(Clone, Default)]
+pub(crate) struct LegacyWorkerRegistration {
+    instance_id: Arc<OnceLock<Uuid>>,
+    identity: Arc<OnceCell<LegacyWorkerIdentity>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LegacyWorkerIdentity {
+    id: Uuid,
+    admission_revision: i64,
+}
+
+const LEGACY_WORKER_REVISION: i64 = 0;
+
 /// Trusted platform-maintenance composition, not a tenant/browser command.
 /// Starting a drain is irreversible. Do not invoke on a serving fleet
 /// without the coordinated maintenance procedure.
@@ -45,6 +63,7 @@ impl ArtifactStorageCutoverStatus {
 pub struct ArtifactStorageCutoverService {
     db: DatabaseConnection,
     infrastructure: ControlPlaneInfrastructure,
+    worker: LegacyWorkerRegistration,
 }
 
 fn store_error(error: impl std::fmt::Display) -> ModuleInstallationError {
@@ -74,6 +93,7 @@ async fn ensure_complete_visibility(
                  OR row_security_active('module_artifact_blob_gc_candidates'::regclass)
                  OR row_security_active('module_artifact_node_reconciliation_assignments'::regclass)
                  OR row_security_active('module_artifact_legacy_cas_effects'::regclass)
+                 OR row_security_active('module_artifact_legacy_cas_workers'::regclass)
                  AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
@@ -139,8 +159,12 @@ async fn read_status(
 }
 
 impl ArtifactStorageCutoverService {
-    pub(crate) fn new(db: DatabaseConnection, infrastructure: ControlPlaneInfrastructure) -> Self {
-        Self { db, infrastructure }
+    pub(crate) fn new(
+        db: DatabaseConnection,
+        infrastructure: ControlPlaneInfrastructure,
+        worker: LegacyWorkerRegistration,
+    ) -> Self {
+        Self { db, infrastructure, worker }
     }
 
     async fn transaction(&self) -> Result<(DatabaseTransaction, SupportedBackend), ModuleInstallationError> {
@@ -270,9 +294,38 @@ pub(crate) struct LegacyCasEffect {
     digest: String,
     key: String,
     started_at: DateTime<Utc>,
+    worker: LegacyWorkerIdentity,
 }
 
 impl ArtifactStorageCutoverService {
+    async fn legacy_worker_identity(&self) -> Result<LegacyWorkerIdentity, ModuleInstallationError> {
+        let identity = self.worker.identity.get_or_try_init(|| async {
+            // Keep the candidate UUID even after a failed or ambiguous commit.
+            // A duplicate registration is not permission to adopt that row.
+            let id = *self.worker.instance_id.get_or_init(|| self.infrastructure.new_id());
+            if id.is_nil() {
+                return Err(conflict("nil legacy CAS worker identity"));
+            }
+            let (transaction, backend) = self.transaction().await?;
+            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_legacy_cas_workers
+                     (worker_instance_id,admission_revision,registered_at) VALUES ({},{},{})",
+                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                ),
+                vec![backend.uuid_value(id), LEGACY_WORKER_REVISION.into(),
+                     backend.datetime_value(self.infrastructure.now())],
+            )).await.map_err(store_error)?;
+            if inserted.rows_affected() != 1 {
+                return Err(store_error("legacy CAS worker was not registered"));
+            }
+            transaction.commit().await.map_err(store_error)?;
+            Ok(LegacyWorkerIdentity { id, admission_revision: LEGACY_WORKER_REVISION })
+        }).await?;
+        Ok(*identity)
+    }
+
     pub(crate) async fn admit_legacy_effect(
         &self,
         kind: LegacyCasEffectKind,
@@ -287,6 +340,7 @@ impl ArtifactStorageCutoverService {
         if key != expected {
             return Err(conflict("invalid legacy CAS effect physical key"));
         }
+        let worker = self.legacy_worker_identity().await?;
         let id = self.infrastructure.new_id();
         if id.is_nil() { return Err(conflict("nil legacy CAS effect identity")); }
         let started_at = self.infrastructure.now();
@@ -295,19 +349,21 @@ impl ArtifactStorageCutoverService {
             backend.db_backend(),
             format!(
                 "INSERT INTO module_artifact_legacy_cas_effects
-                 (effect_id,kind,digest,storage_key,admission_revision,started_at,returned_at,outcome)
-                 VALUES ({},{},{},{},0,{},NULL,NULL)",
+                 (effect_id,kind,digest,storage_key,admission_revision,started_at,worker_instance_id,returned_at,outcome)
+                 VALUES ({},{},{},{},{},{},{},NULL,NULL)",
                 backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                backend.placeholder(4), backend.placeholder(5),
+                backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
+                backend.placeholder(7),
             ),
             vec![backend.uuid_value(id), kind.as_str().into(), digest.into(),
-                 key.into(), backend.datetime_value(started_at)],
+                 key.into(), worker.admission_revision.into(), backend.datetime_value(started_at),
+                 backend.uuid_value(worker.id)],
         )).await.map_err(store_error)?;
         if inserted.rows_affected()!=1 {
             return Err(store_error("legacy CAS effect was not admitted"));
         }
         transaction.commit().await.map_err(store_error)?;
-        Ok(LegacyCasEffect { id, kind, digest: digest.to_owned(), key: key.to_owned(), started_at })
+        Ok(LegacyCasEffect { id, kind, digest: digest.to_owned(), key: key.to_owned(), started_at, worker })
     }
 
     /// The caller observed a terminal provider response. This is not a
@@ -317,20 +373,24 @@ impl ArtifactStorageCutoverService {
         effect: LegacyCasEffect,
         outcome: LegacyCasEffectOutcome,
     ) -> Result<(), ModuleInstallationError> {
+        if self.worker.identity.get() != Some(&effect.worker) {
+            return Err(conflict("legacy CAS effect belongs to a different worker instance"));
+        }
         let (transaction, backend) = self.transaction().await?;
         let updated = transaction.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
                 "UPDATE module_artifact_legacy_cas_effects SET returned_at={},outcome={}
                  WHERE effect_id={} AND kind={} AND digest={} AND storage_key={}
-                   AND admission_revision=0 AND started_at={} AND returned_at IS NULL",
+                   AND admission_revision={} AND started_at={} AND worker_instance_id={} AND returned_at IS NULL",
                 backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
                 backend.placeholder(4), backend.placeholder(5), backend.placeholder(6),
-                backend.placeholder(7),
+                backend.placeholder(7), backend.placeholder(8), backend.placeholder(9),
             ),
             vec![backend.datetime_value(self.infrastructure.now()), outcome.as_str().into(),
                  backend.uuid_value(effect.id), effect.kind.as_str().into(), effect.digest.into(),
-                 effect.key.into(), backend.datetime_value(effect.started_at)],
+                 effect.key.into(), effect.worker.admission_revision.into(),
+                 backend.datetime_value(effect.started_at), backend.uuid_value(effect.worker.id)],
         )).await.map_err(store_error)?;
         if updated.rows_affected()!=1 {
             return Err(store_error("legacy CAS effect settlement identity changed"));

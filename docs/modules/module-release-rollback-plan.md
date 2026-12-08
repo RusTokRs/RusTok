@@ -1925,8 +1925,11 @@ backend preflight.
   attempt before dispatch; settle only the exact attempt on a returned
   terminal response, never on a timeout or a later retry. Unresolved effects
   block database-drained confirmation. Node-agent composition is read-only.
+  Migration 000239 binds every new owner-composed published-key effect to a
+  permanent worker-instance UUID and pinned admission epoch. Shared clones
+  cannot renew an old epoch, and historical unattributed evidence is retained.
   This is not a provider quiescence or fleet-shutdown certificate: rollout,
-  worker/credential fences, reconciliation of unresolved effects, inventory
+  complete worker shutdown/credential fences, reconciliation of unresolved effects, inventory
   and activation remain open. Staging/generation keys and unbound clients
   are outside this published-key journal.
 - [x] Replace first-install per-role activation with one base-bundle install

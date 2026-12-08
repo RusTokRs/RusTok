@@ -150,17 +150,38 @@ mod tests {
         crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration
             .up(&manager).await.unwrap();
         Migration.up(&manager).await.unwrap();
+        crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration
+            .up(&manager).await.unwrap();
         setup.commit().await.unwrap();
 
         let effect_id = Uuid::new_v4();
+        let worker_id = Uuid::new_v4();
         let digest = format!("sha256:{}", "a".repeat(64));
         let key = format!("module-artifact/objects/platform/sha256/aa/aa/{}", &digest[7..]);
+        // Reject unbound, unknown and mismatched-epoch inserts even while legacy is open.
+        for sql in [
+            format!("INSERT INTO module_artifact_legacy_cas_workers (worker_instance_id,admission_revision,registered_at)
+                VALUES ('{}',1,clock_timestamp())", Uuid::new_v4()),
+            format!("INSERT INTO module_artifact_legacy_cas_effects
+                (effect_id,kind,digest,storage_key,admission_revision,started_at)
+                VALUES ('{}','put','{digest}','{key}',0,clock_timestamp())", Uuid::new_v4()),
+            format!("INSERT INTO module_artifact_legacy_cas_effects
+                (effect_id,kind,digest,storage_key,admission_revision,started_at,worker_instance_id)
+                VALUES ('{}','put','{digest}','{key}',0,clock_timestamp(),'{worker_id}')", Uuid::new_v4()),
+        ] {
+            let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+            assert!(tx.execute_unprepared(&sql).await.is_err(), "must reject {sql}");
+            tx.rollback().await.unwrap();
+        }
         let admission = crate::backend::begin_fenced_transaction(&db).await.unwrap();
         admission.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
         admission.execute_unprepared(&format!(
-            "INSERT INTO module_artifact_legacy_cas_effects
-             (effect_id,kind,digest,storage_key,admission_revision,started_at)
-             VALUES ('{effect_id}','put','{digest}','{key}',0,clock_timestamp())",
+            "INSERT INTO module_artifact_legacy_cas_workers (worker_instance_id,admission_revision,registered_at)
+             VALUES ('{worker_id}',0,clock_timestamp());
+             INSERT INTO module_artifact_legacy_cas_effects
+             (effect_id,kind,digest,storage_key,admission_revision,started_at,worker_instance_id)
+             VALUES ('{effect_id}','put','{digest}','{key}',0,clock_timestamp(),'{worker_id}')",
         )).await.unwrap();
 
         let worker_db = db.clone();
@@ -184,8 +205,14 @@ mod tests {
 
         for sql in [
             format!("INSERT INTO module_artifact_legacy_cas_effects
-                (effect_id,kind,digest,storage_key,admission_revision,started_at)
-                VALUES ('{}','delete','{digest}','{key}',0,clock_timestamp())", Uuid::new_v4()),
+                (effect_id,kind,digest,storage_key,admission_revision,started_at,worker_instance_id)
+                VALUES ('{}','delete','{digest}','{key}',0,clock_timestamp(),'{worker_id}')", Uuid::new_v4()),
+            format!("INSERT INTO module_artifact_legacy_cas_workers (worker_instance_id,admission_revision,registered_at)
+                VALUES ('{}',0,clock_timestamp())", Uuid::new_v4()),
+            "UPDATE module_artifact_legacy_cas_workers SET admission_revision=1".into(),
+            "DELETE FROM module_artifact_legacy_cas_workers".into(),
+            "TRUNCATE module_artifact_legacy_cas_workers".into(),
+            "UPDATE module_artifact_legacy_cas_effects SET worker_instance_id=NULL,returned_at=clock_timestamp(),outcome='success'".into(),
             "UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=clock_timestamp()".into(),
             "DELETE FROM module_artifact_legacy_cas_effects".into(),
             "TRUNCATE module_artifact_legacy_cas_effects".into(),

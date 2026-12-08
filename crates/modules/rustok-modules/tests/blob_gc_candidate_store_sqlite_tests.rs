@@ -944,12 +944,15 @@ async fn owner_legacy_effects_register_exact_keys_and_stop_dispatch_after_drain(
     let key = format!("module-artifact/objects/platform/sha256/{}/{}/{}",
         &digest[7..9], &digest[9..11], &digest[7..]);
     blobs.put_verified(&digest, payload).await.unwrap();
-    blobs.put_verified(&digest, payload).await.unwrap();
+    owner.clone().artifact_blob_store(storage.clone()).put_verified(&digest, payload).await.unwrap();
     let rows = db.query_all_raw(Statement::from_string(db.get_database_backend(),
-        "SELECT kind,digest,storage_key,admission_revision,returned_at,outcome
+        "SELECT kind,digest,storage_key,admission_revision,returned_at,outcome,worker_instance_id
          FROM module_artifact_legacy_cas_effects ORDER BY outcome")).await.unwrap();
     assert_eq!(rows.len(), 2);
+    let worker_id = rows[0].try_get::<String>("", "worker_instance_id").unwrap();
+    assert!(!Uuid::parse_str(&worker_id).unwrap().is_nil());
     for row in &rows {
+        assert_eq!(row.try_get::<String>("", "worker_instance_id").unwrap(), worker_id);
         assert_eq!(row.try_get::<String>("", "kind").unwrap(), "put");
         assert_eq!(row.try_get::<String>("", "digest").unwrap(), digest);
         assert_eq!(row.try_get::<String>("", "storage_key").unwrap(), key);
@@ -972,11 +975,22 @@ async fn owner_legacy_effects_register_exact_keys_and_stop_dispatch_after_drain(
     assert!(reader.discard(&staged).await.is_err());
     assert!(reader.delete(&digest).await.is_err());
 
+    let second_owner = ModuleControlPlane::new(db.clone());
+    second_owner.artifact_blob_store(storage.clone()).put_verified(&digest, payload).await.unwrap();
+    let workers = db.query_all_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT worker_instance_id FROM module_artifact_legacy_cas_workers")).await.unwrap();
+    assert_eq!(workers.len(), 2, "independent owner compositions have distinct worker identities");
+    assert!(workers.iter().any(|row| row.try_get::<String>("", "worker_instance_id").unwrap() != worker_id));
     let drain_id = Uuid::new_v4();
     cutover.begin_drain(drain_id).await.unwrap();
     let other_payload = b"not admitted after drain";
     let other_digest = format!("sha256:{}", hex::encode(<sha2::Sha256 as sha2::Digest>::digest(other_payload)));
     assert!(blobs.put_verified(&other_digest, other_payload).await.is_err());
+    assert!(second_owner.artifact_blob_store(storage.clone()).put_verified(&other_digest, other_payload).await.is_err());
+    assert!(ModuleControlPlane::new(db.clone()).artifact_blob_store(storage.clone()).put_verified(&other_digest, other_payload).await.is_err());
+    let workers_after = db.query_all_raw(Statement::from_string(db.get_database_backend(),
+        "SELECT worker_instance_id FROM module_artifact_legacy_cas_workers")).await.unwrap();
+    assert_eq!(workers_after.len(), 2, "drain prevents registration of new workers");
     assert!(blobs.publish(&staged).await.is_err());
     assert!(blobs.delete(&digest).await.is_err());
     assert!(blobs.get_verified(&other_digest).await.is_err());
@@ -985,7 +999,7 @@ async fn owner_legacy_effects_register_exact_keys_and_stop_dispatch_after_drain(
     blobs.discard(&staged).await.unwrap();
     let all = db.query_all_raw(Statement::from_string(db.get_database_backend(),
         "SELECT kind,outcome FROM module_artifact_legacy_cas_effects")).await.unwrap();
-    assert_eq!(all.len(), 4, "blocked operations never register or dispatch a new effect");
+    assert_eq!(all.len(), 5, "blocked operations never register or dispatch a new effect");
     assert_eq!(all.iter().filter(|row| row.try_get::<String>("", "kind").unwrap()=="delete").count(), 1);
     assert_eq!(cutover.confirm_database_drained(drain_id).await.unwrap().unresolved_legacy_effects, 0);
 }
@@ -998,14 +1012,34 @@ async fn unresolved_legacy_effect_blocks_drain_and_cannot_be_reset_or_replaced()
     let digest = format!("sha256:{}", "a".repeat(64));
     let key = format!("module-artifact/objects/platform/sha256/aa/aa/{}", &digest[7..]);
     let effect = Uuid::new_v4();
+    let worker = Uuid::new_v4();
     let started = "2026-10-25T12:00:00.000+00:00";
+    db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+        "INSERT INTO module_artifact_legacy_cas_workers (worker_instance_id,admission_revision,registered_at) VALUES (?1,0,?2)",
+        vec![worker.to_string().into(), started.into()],
+    )).await.unwrap();
+    for sql in [
+        "UPDATE module_artifact_legacy_cas_workers SET admission_revision=1",
+        "DELETE FROM module_artifact_legacy_cas_workers",
+        "INSERT OR REPLACE INTO module_artifact_legacy_cas_workers SELECT * FROM module_artifact_legacy_cas_workers",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
+    }
+    for invalid_worker in [None, Some(Uuid::new_v4().to_string())] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+            "INSERT INTO module_artifact_legacy_cas_effects
+             (effect_id,kind,digest,storage_key,admission_revision,started_at,worker_instance_id)
+             VALUES (?1,'put',?2,?3,0,?4,?5)",
+            vec![effect.to_string().into(), digest.clone().into(), key.clone().into(), started.into(), invalid_worker.into()],
+        )).await.is_err());
+    }
     // Simulate process death after committed dispatch permission, before
     // observing a terminal provider response. No lease can retire it.
     db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
         "INSERT INTO module_artifact_legacy_cas_effects
-         (effect_id,kind,digest,storage_key,admission_revision,started_at,returned_at,outcome)
-         VALUES (?1,'put',?2,?3,0,?4,NULL,NULL)",
-        vec![effect.to_string().into(), digest.clone().into(), key.clone().into(), started.into()],
+         (effect_id,kind,digest,storage_key,admission_revision,started_at,worker_instance_id,returned_at,outcome)
+         VALUES (?1,'put',?2,?3,0,?4,?5,NULL,NULL)",
+        vec![effect.to_string().into(), digest.clone().into(), key.clone().into(), started.into(), worker.to_string().into()],
     )).await.unwrap();
     let drain_id = Uuid::new_v4();
     let status = cutover.begin_drain(drain_id).await.unwrap();
@@ -1020,10 +1054,12 @@ async fn unresolved_legacy_effect_blocks_drain_and_cannot_be_reset_or_replaced()
         "UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=drain_started_at",
         "DELETE FROM module_artifact_legacy_cas_effects",
         "UPDATE module_artifact_legacy_cas_effects SET kind='delete'",
+        "UPDATE module_artifact_legacy_cas_effects SET worker_instance_id=NULL,returned_at=started_at,outcome='success'",
         "UPDATE module_artifact_legacy_cas_effects SET outcome='success'",
         "UPDATE module_artifact_legacy_cas_effects SET returned_at=started_at,outcome='not_found'",
         "INSERT OR REPLACE INTO module_artifact_legacy_cas_effects
-         SELECT effect_id,kind,digest,storage_key,admission_revision,started_at,NULL,NULL
+         (effect_id,kind,digest,storage_key,admission_revision,started_at,returned_at,outcome,worker_instance_id)
+         SELECT effect_id,kind,digest,storage_key,admission_revision,started_at,NULL,NULL,worker_instance_id
          FROM module_artifact_legacy_cas_effects",
     ] {
         assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
@@ -1050,8 +1086,8 @@ async fn duplicate_legacy_effect_identity_fails_before_storage_dispatch() {
     impl ControlPlaneIdGenerator for Id { fn new_id(&self) -> Uuid { self.0 } }
 
     let db = setup_test_db().await;
-    let owner = ModuleControlPlane::with_infrastructure(db.clone(),
-        ControlPlaneInfrastructure::new(Arc::new(Clock), Arc::new(Id(Uuid::new_v4()))));
+    let infrastructure = ControlPlaneInfrastructure::new(Arc::new(Clock), Arc::new(Id(Uuid::new_v4())));
+    let owner = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure.clone());
     let storage = StorageRuntime::in_memory();
     let blobs = owner.artifact_blob_store(storage);
     let first = b"first effect";
@@ -1061,6 +1097,8 @@ async fn duplicate_legacy_effect_identity_fails_before_storage_dispatch() {
     blobs.put_verified(&first_digest, first).await.unwrap();
     assert!(blobs.put_verified(&second_digest, second).await.is_err());
     assert!(blobs.get_verified(&second_digest).await.is_err());
+    let duplicate_worker = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure);
+    assert!(duplicate_worker.artifact_blob_store(StorageRuntime::in_memory()).put_verified(&second_digest, second).await.is_err());
     assert!(blobs.delete(&first_digest).await.is_err());
     assert_eq!(blobs.get_verified(&first_digest).await.unwrap(), first);
     assert_eq!(owner.artifact_storage_cutover().status().await.unwrap().unresolved_legacy_effects, 0);

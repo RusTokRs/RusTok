@@ -142,7 +142,12 @@ settle the exact receipt, unknown effects remain unresolved, and the drain
 cannot confirm while any such receipt remains. The node agent now has a
 read-only CAS adapter. Staging/generation keys are separate, and unbound
 constructors or old/direct provider clients do not share the journal.
-The remaining cutover must establish worker identities, shutdown evidence
+Migration 000239 binds new published-key effects to a permanent worker UUID
+and pinned legacy revision; owner clones share the lazy registration, and
+new registrations/effects fail closed once the epoch advances. Historical
+unattributed effects remain intact. This is not full process registration or
+shutdown evidence; staging/generation and external clients remain outside.
+The remaining cutover must establish complete worker shutdown evidence
 and provider/credential fencing, reconcile unresolved effects and outstanding
 claims without timeout takeover, freeze and
 re-verify complete retained/referenced bytes and copy evidence, switch

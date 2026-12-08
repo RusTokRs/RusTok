@@ -59,6 +59,7 @@ use rustok_storage::StorageRuntime;
 pub struct ModuleControlPlane {
     db: DatabaseConnection,
     infrastructure: ControlPlaneInfrastructure,
+    legacy_worker: crate::storage_cutover::LegacyWorkerRegistration,
 }
 
 /// Owner query service for effective module availability in one host
@@ -146,14 +147,18 @@ impl<'a> EffectivePolicyService<'a> {
 impl ModuleControlPlane {
     pub fn new(db: DatabaseConnection) -> Self {
         let infrastructure = ControlPlaneInfrastructure::for_database(db.clone());
-        Self { db, infrastructure }
+        Self::with_infrastructure(db, infrastructure)
     }
 
     pub fn with_infrastructure(
         db: DatabaseConnection,
         infrastructure: ControlPlaneInfrastructure,
     ) -> Self {
-        Self { db, infrastructure }
+        Self {
+            db,
+            infrastructure,
+            legacy_worker: Default::default(),
+        }
     }
 
     pub fn infrastructure(&self) -> ControlPlaneInfrastructure {
@@ -504,7 +509,11 @@ impl ModuleControlPlane {
     /// Trusted platform maintenance only. Starting this irreversible drain
     /// blocks new durable CAS admissions; it does not stop external effects.
     pub fn artifact_storage_cutover(&self) -> crate::ArtifactStorageCutoverService {
-        crate::ArtifactStorageCutoverService::new(self.db.clone(), self.infrastructure.clone())
+        crate::ArtifactStorageCutoverService::new(
+            self.db.clone(),
+            self.infrastructure.clone(),
+            self.legacy_worker.clone(),
+        )
     }
 
     /// Returns the platform-storage-backed admitted artifact CAS using this
