@@ -224,6 +224,12 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
     let search_audience_registry = graphql_runtime_inputs
         .shared_get::<rustok_search::SearchAudienceRegistry>()
         .expect("search audience registry must be composed before GraphQL schema construction");
+    #[cfg(feature = "mod-taxonomy")]
+    let attached_values = FlexAttachedValuesGraphqlAdapter::new_with_category_admission(
+        db.clone(),
+        graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+    );
+    #[cfg(not(feature = "mod-taxonomy"))]
     let attached_values = FlexAttachedValuesGraphqlAdapter::new(db.clone());
     #[cfg(feature = "mod-product")]
     let attached_values = attached_values.with_product_ports(

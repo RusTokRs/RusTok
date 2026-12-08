@@ -286,52 +286,7 @@ impl FlexAttachedValuesService {
             }
             #[cfg(feature = "mod-taxonomy")]
             TAXONOMY_CATEGORY_ENTITY_TYPE => {
-                let txn = db.begin().await?;
-                let schema = lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type)
-                    .await
-                    .map_err(map_flex_host_error)?;
-                let owner =
-                    rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
-                        .await
-                        .map_err(map_taxonomy_owner_error)?;
-                let entity = attached_ref(tenant_id, entity_type, entity_id);
-                let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
-                    .await
-                    .map_err(map_flex_host_error)?;
-                let prepared = prepare_generic_attached_values_update(
-                    &txn,
-                    entity.clone(),
-                    schema.schema,
-                    locale,
-                    payload,
-                )
-                .await
-                .map_err(map_flex_host_error)?;
-                let before_localized = match prepared.locale.as_deref() {
-                    Some(locale) if prepared.localized_values.is_some() => {
-                        load_exact_locale_values(&txn, tenant_id, entity_type, entity_id, locale)
-                            .await
-                            .map_err(map_flex_host_error)?
-                    }
-                    _ => None,
-                };
-                let changed =
-                    prepared_write_changed(&before_shared, before_localized.as_ref(), &prepared);
-                if changed {
-                    persist_prepared_generic_attached_values(&txn, entity, &prepared)
-                        .await
-                        .map_err(map_flex_host_error)?;
-                    rustok_taxonomy::advance_category_owner_revision_in_tx(
-                        &txn,
-                        tenant_id,
-                        entity_id,
-                        owner.revision,
-                    )
-                    .await
-                    .map_err(map_taxonomy_owner_error)?;
-                }
-                txn.commit().await?;
-                Ok(())
+                update_category_values_in_tx(db.begin().await?, tenant_id, entity_id, locale, payload).await
             }
             other => Err(Error::BadRequest(format!(
                 "generic Flex owner adapter is not registered for {other}"
@@ -502,42 +457,7 @@ impl FlexAttachedValuesService {
             }
             #[cfg(feature = "mod-taxonomy")]
             TAXONOMY_CATEGORY_ENTITY_TYPE => {
-                let txn = db.begin().await?;
-                let owner =
-                    rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
-                        .await
-                        .map_err(map_taxonomy_owner_error)?;
-                let entity = attached_ref(tenant_id, entity_type, entity_id);
-                let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
-                    .await
-                    .map_err(map_flex_host_error)?;
-                let before_localized =
-                    load_localized_values_by_locale(&txn, tenant_id, entity_type, entity_id)
-                        .await
-                        .map_err(map_flex_host_error)?;
-                let changed = !normalized_object(Some(&before_shared))
-                    .as_object()
-                    .is_some_and(|map| map.is_empty())
-                    || !before_localized.is_empty();
-
-                // Always clean capability rows, including any legacy-invalid locale rows
-                // hidden by normalized read helpers. Only owner-visible semantic state bumps
-                // the Category revision.
-                delete_generic_attached_values(&txn, entity)
-                    .await
-                    .map_err(map_flex_host_error)?;
-                if changed {
-                    rustok_taxonomy::advance_category_owner_revision_in_tx(
-                        &txn,
-                        tenant_id,
-                        entity_id,
-                        owner.revision,
-                    )
-                    .await
-                    .map_err(map_taxonomy_owner_error)?;
-                }
-                txn.commit().await?;
-                Ok(())
+                delete_category_values_in_tx(db.begin().await?, tenant_id, entity_id).await
             }
             other => Err(Error::BadRequest(format!(
                 "generic Flex owner adapter is not registered for {other}"
@@ -573,9 +493,118 @@ impl FlexAttachedValuesService {
     }
 }
 
+#[cfg(feature = "mod-taxonomy")]
+async fn update_category_values_in_tx(
+    txn: sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    locale: &str,
+    payload: Option<Value>,
+) -> ServerResult<()> {
+    let entity_type = TAXONOMY_CATEGORY_ENTITY_TYPE;
+    let schema = lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type)
+        .await
+        .map_err(map_flex_host_error)?;
+    let owner =
+        rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
+            .await
+            .map_err(map_taxonomy_owner_error)?;
+    let entity = attached_ref(tenant_id, entity_type, entity_id);
+    let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
+        .await
+        .map_err(map_flex_host_error)?;
+    let prepared = prepare_generic_attached_values_update(
+        &txn,
+        entity.clone(),
+        schema.schema,
+        locale,
+        payload,
+    )
+    .await
+    .map_err(map_flex_host_error)?;
+    let before_localized = match prepared.locale.as_deref() {
+        Some(locale) if prepared.localized_values.is_some() => {
+            load_exact_locale_values(&txn, tenant_id, entity_type, entity_id, locale)
+                .await
+                .map_err(map_flex_host_error)?
+        }
+        _ => None,
+    };
+    let changed =
+        prepared_write_changed(&before_shared, before_localized.as_ref(), &prepared);
+    if changed {
+        persist_prepared_generic_attached_values(&txn, entity, &prepared)
+            .await
+            .map_err(map_flex_host_error)?;
+        rustok_taxonomy::advance_category_owner_revision_in_tx(
+            &txn,
+            tenant_id,
+            entity_id,
+            owner.revision,
+        )
+        .await
+        .map_err(map_taxonomy_owner_error)?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
+#[cfg(feature = "mod-taxonomy")]
+async fn delete_category_values_in_tx(
+    txn: sea_orm::DatabaseTransaction,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+) -> ServerResult<()> {
+    let entity_type = TAXONOMY_CATEGORY_ENTITY_TYPE;
+    let owner =
+        rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
+            .await
+            .map_err(map_taxonomy_owner_error)?;
+    let entity = attached_ref(tenant_id, entity_type, entity_id);
+    let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
+        .await
+        .map_err(map_flex_host_error)?;
+    let before_localized =
+        load_localized_values_by_locale(&txn, tenant_id, entity_type, entity_id)
+            .await
+            .map_err(map_flex_host_error)?;
+    let changed = !normalized_object(Some(&before_shared))
+        .as_object()
+        .is_some_and(|map| map.is_empty())
+        || !before_localized.is_empty();
+
+    // Always clean capability rows, including any legacy-invalid locale rows
+    // hidden by normalized read helpers. Only owner-visible semantic state bumps
+    // the Category revision.
+    delete_generic_attached_values(&txn, entity)
+        .await
+        .map_err(map_flex_host_error)?;
+    if changed {
+        rustok_taxonomy::advance_category_owner_revision_in_tx(
+            &txn,
+            tenant_id,
+            entity_id,
+            owner.revision,
+        )
+        .await
+        .map_err(map_taxonomy_owner_error)?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
+#[cfg(feature = "mod-taxonomy")]
+#[derive(Clone)]
+enum CategoryWriteAdmission {
+    Detached,
+    Serving(Option<rustok_core::ModuleRegistry>),
+}
+
 #[derive(Clone)]
 pub struct FlexAttachedValuesGraphqlAdapter {
     db: DatabaseConnection,
+    #[cfg(feature = "mod-taxonomy")]
+    category_write_admission: CategoryWriteAdmission,
     #[cfg(feature = "mod-product")]
     product_read: Option<Arc<dyn ProductAttachedValuesReadPort>>,
     #[cfg(feature = "mod-product")]
@@ -586,14 +615,61 @@ pub struct FlexAttachedValuesGraphqlAdapter {
 }
 
 impl FlexAttachedValuesGraphqlAdapter {
+    /// Explicit detached adapter for isolated persistence and port fixtures.
+    /// Serving Category mutations must bind the host's lifecycle authority.
     pub fn new(db: DatabaseConnection) -> Self {
         Self {
             db,
+            #[cfg(feature = "mod-taxonomy")]
+            category_write_admission: CategoryWriteAdmission::Detached,
             #[cfg(feature = "mod-product")]
             product_read: None,
             #[cfg(feature = "mod-product")]
             product_write: None,
         }
+    }
+
+    #[cfg(feature = "mod-taxonomy")]
+    pub(crate) fn new_with_category_admission(
+        db: DatabaseConnection,
+        registry: Option<rustok_core::ModuleRegistry>,
+    ) -> Self {
+        Self {
+            category_write_admission: CategoryWriteAdmission::Serving(registry),
+            ..Self::new(db)
+        }
+    }
+
+    #[cfg(feature = "mod-taxonomy")]
+    async fn begin_category_write(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<sea_orm::DatabaseTransaction, FlexError> {
+        let registry = match &self.category_write_admission {
+            CategoryWriteAdmission::Detached => {
+                return self
+                    .db
+                    .begin()
+                    .await
+                    .map_err(|error| FlexError::Database(error.to_string()));
+            }
+            CategoryWriteAdmission::Serving(Some(registry)) => registry,
+            CategoryWriteAdmission::Serving(None) => {
+                return Err(FlexError::Database(
+                    "Flex Category write authority is unavailable".into(),
+                ));
+            }
+        };
+        let owner = flex::entity_type::attached_donor_module_slug(TAXONOMY_CATEGORY_ENTITY_TYPE)
+            .ok_or_else(|| FlexError::UnknownEntityType(TAXONOMY_CATEGORY_ENTITY_TYPE.into()))?;
+        super::effective_module_policy::begin_governed_flex_write(
+            &self.db,
+            registry,
+            tenant_id,
+            Some(owner),
+            false,
+        )
+        .await
     }
 
     #[cfg(feature = "mod-product")]
@@ -665,16 +741,23 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         }
         let tenant_id = attached_values_tenant(&context)?;
         let locale = &context.locale;
-        FlexAttachedValuesService::update_registered_generic_values(
-            &self.db,
-            tenant_id,
-            entity_type,
-            entity_id,
-            locale,
-            payload,
-        )
-        .await
-        .map_err(|error| map_host_error_to_flex(error, entity_id))?;
+        let result = match entity_type {
+            #[cfg(feature = "mod-taxonomy")]
+            TAXONOMY_CATEGORY_ENTITY_TYPE => {
+                let txn = self.begin_category_write(tenant_id).await?;
+                update_category_values_in_tx(txn, tenant_id, entity_id, locale, payload).await
+            }
+            _ => FlexAttachedValuesService::update_registered_generic_values(
+                &self.db,
+                tenant_id,
+                entity_type,
+                entity_id,
+                locale,
+                payload,
+            )
+            .await,
+        };
+        result.map_err(|error| map_host_error_to_flex(error, entity_id))?;
         FlexAttachedValuesService::resolve_registered_generic_values(
             &self.db,
             tenant_id,
@@ -706,14 +789,22 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .await
                 .map_err(Into::into);
         }
-        FlexAttachedValuesService::delete_registered_generic_values(
-            &self.db,
-            attached_values_tenant(&context)?,
-            entity_type,
-            entity_id,
-        )
-        .await
-        .map_err(|error| map_host_error_to_flex(error, entity_id).into())
+        let tenant_id = attached_values_tenant(&context)?;
+        let result = match entity_type {
+            #[cfg(feature = "mod-taxonomy")]
+            TAXONOMY_CATEGORY_ENTITY_TYPE => {
+                let txn = self.begin_category_write(tenant_id).await?;
+                delete_category_values_in_tx(txn, tenant_id, entity_id).await
+            }
+            _ => FlexAttachedValuesService::delete_registered_generic_values(
+                &self.db,
+                tenant_id,
+                entity_type,
+                entity_id,
+            )
+            .await,
+        };
+        result.map_err(|error| map_host_error_to_flex(error, entity_id).into())
     }
 }
 
@@ -793,6 +884,139 @@ fn map_product_attached_error(error: rustok_api::PortError, product_id: Uuid) ->
         rustok_api::PortErrorKind::NotFound => FlexError::NotFound(product_id),
         rustok_api::PortErrorKind::Validation => FlexError::UnknownEntityType(error.message),
         _ => FlexError::Database(error.message),
+    }
+}
+
+#[cfg(all(test, feature = "mod-taxonomy"))]
+mod category_write_admission_tests {
+    use flex::graphql::{AttachedValuesCommandError, AttachedValuesGraphqlPort};
+
+    use super::*;
+
+    fn context(tenant_id: Uuid) -> rustok_api::PortContext {
+        rustok_api::PortContext::new(
+            tenant_id.to_string(),
+            rustok_api::PortActor::system(),
+            "en",
+            "category-write-admission-test",
+        )
+    }
+
+    async fn assert_denied(
+        adapter: &FlexAttachedValuesGraphqlAdapter,
+        tenant_id: Uuid,
+        expected: &str,
+    ) {
+        let entity_id = Uuid::new_v4();
+        for error in [
+            adapter
+                .update_values(
+                    context(tenant_id),
+                    TAXONOMY_CATEGORY_ENTITY_TYPE,
+                    entity_id,
+                    None,
+                )
+                .await
+                .unwrap_err(),
+            adapter
+                .delete_values(context(tenant_id), TAXONOMY_CATEGORY_ENTITY_TYPE, entity_id)
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(matches!(
+                error,
+                AttachedValuesCommandError::Flex(FlexError::Database(message)) if message == expected
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn serving_category_writes_fail_before_storage_without_authority() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let adapter = FlexAttachedValuesGraphqlAdapter::new_with_category_admission(db, None);
+        assert_denied(
+            &adapter,
+            Uuid::new_v4(),
+            "Flex Category write authority is unavailable",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn serving_category_writes_recheck_both_module_decisions() {
+        use crate::models::{_entities::tenant_modules, tenants};
+        use rustok_migrations::SqliteTestMigrator as Migrator;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use sea_orm::Set;
+
+        let db = setup_test_db_with_migrations::<Migrator>().await;
+        let tenant = tenants::ActiveModel::new("Category Flex", "category-flex")
+            .insert(&db)
+            .await
+            .unwrap();
+        let mut manifest: crate::modules::ModulesManifest =
+            toml::from_str(include_str!("../../../../modules.toml")).unwrap();
+        manifest
+            .modules
+            .retain(|slug, _| matches!(slug.as_str(), "flex" | "taxonomy" | "events"));
+        manifest.settings.default_enabled = vec!["flex".into(), "taxonomy".into()];
+        let snapshot =
+            crate::services::platform_composition::PlatformCompositionService::manifest_snapshot_json(
+                &manifest,
+            )
+            .unwrap();
+        rustok_modules::ModuleControlPlane::new(db.clone())
+            .composition()
+            .ensure_active_snapshot(&snapshot, "category-flex-test")
+            .await
+            .unwrap();
+        let registry = rustok_core::ModuleRegistry::new()
+            .register(flex::FlexModule)
+            .register(rustok_events_module::EventsModule)
+            .register(rustok_taxonomy::TaxonomyModule);
+        let adapter =
+            FlexAttachedValuesGraphqlAdapter::new_with_category_admission(db.clone(), Some(registry));
+
+        // Establish that the fixture admits inherited/default enablement before testing denial.
+        adapter
+            .begin_category_write(tenant.id)
+            .await
+            .expect("both modules enabled")
+            .rollback()
+            .await
+            .unwrap();
+
+        for slug in ["flex", "taxonomy"] {
+            let row = tenant_modules::ActiveModel {
+                id: Set(Uuid::new_v4()),
+                tenant_id: Set(tenant.id),
+                module_slug: Set(slug.to_string()),
+                enabled: Set(Some(false)),
+                settings: Set(serde_json::json!({})),
+                created_at: Set(chrono::Utc::now().into()),
+                updated_at: Set(chrono::Utc::now().into()),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            assert_denied(
+                &adapter,
+                tenant.id,
+                "Flex write denied by current module policy",
+            )
+            .await;
+            tenant_modules::Entity::delete_by_id(row.id)
+                .exec(&db)
+                .await
+                .unwrap();
+            adapter
+                .begin_category_write(tenant.id)
+                .await
+                .expect("restored inherited enablement")
+                .rollback()
+                .await
+                .unwrap();
+        }
     }
 }
 

@@ -18,6 +18,8 @@ ordering, safety metadata and shared generation-table prerequisites remain intac
 
 ## Purpose
 
+Serving administrative Category attached-value writes evaluate Flex and Taxonomy's current static module policy in their actual owner transaction. Tenant parent and Modules composition/lifecycle locks precede the existing schema-generation/Category locks. Detached fixture adapters and Category owner hard-delete cleanup retain their explicit persistence contracts. This admission is not yet implemented for the other attached-value donors or Translation commands.
+
 `flex` owns custom-field schemas, policies and standalone entries. Attached mode extends donors through their owner contracts. Standalone schema/entry behavior is separate from process placement. The [FBA target](../../../../docs/backend/module-backend-architecture.md#storage-and-transactions) keeps donor values with their aggregate owners.
 
 ## Scope
