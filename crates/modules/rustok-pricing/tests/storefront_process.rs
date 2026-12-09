@@ -277,6 +277,19 @@ async fn seed(database: &DatabaseConnection) -> Result<(Uuid, Uuid, Uuid)> {
          CREATE TABLE product_attached_localized_values (id uuid, tenant_id uuid, product_id uuid, field_key text, locale text, value jsonb, created_at timestamptz, updated_at timestamptz);
          CREATE TABLE product_index_refresh_causes (root_event_id uuid, tenant_id uuid, product_id uuid, variant_id uuid, actor_id uuid);"
     ).await?;
+    let migrations = rustok_product::migrations::migrations();
+    let manager = SchemaManager::new(database);
+    for name in [
+        "m20260711_000004_normalize_product_channel_visibility",
+        "m20261202_000050_enforce_product_channel_visibility",
+    ] {
+        migrations
+            .iter()
+            .find(|migration| migration.name() == name)
+            .with_context(|| format!("missing Product migration {name}"))?
+            .up(&manager)
+            .await?;
+    }
     let tenant = Uuid::new_v4();
     let card = Uuid::new_v4();
     let unpriced = Uuid::new_v4();
