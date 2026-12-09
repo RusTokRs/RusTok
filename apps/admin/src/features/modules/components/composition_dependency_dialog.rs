@@ -45,7 +45,7 @@ impl PendingCompositionChange {
     pub fn revision_to_confirm(&self) -> Option<i64> {
         let plan = self.result.as_ref()?.as_ref().ok()?;
         (plan.blocking_dependents.is_empty() && plan.blocked_reason.is_none())
-        .then_some(plan.revision)
+            .then_some(plan.revision)
     }
 }
 
@@ -92,6 +92,7 @@ pub(super) fn CompositionDependencyDialog(
                                 <DependencyList label=i18n.translate("modules.dependency.missing") slugs=plan.missing_dependencies />
                                 <DependencyList label=i18n.translate("modules.dependency.dependents") slugs=plan.blocking_dependents />
                                 <DependencyList label=i18n.translate("modules.dependency.retained") slugs=plan.retained_dependencies />
+                                <DependencyList label=i18n.translate("modules.dependency.removed_connectors") slugs=plan.removed_connectors />
                                 {plan.blocked_reason.map(|reason| view! { <p role="alert" class="text-destructive">{reason}</p> })}
                                 <p class="text-muted-foreground">{i18n.translate("modules.dependency.no_cascade")}</p>
                             </div>
@@ -142,6 +143,7 @@ mod tests {
                 missing_dependencies: vec!["media".to_owned(), "taxonomy".to_owned()],
                 blocking_dependents: Vec::new(),
                 retained_dependencies: Vec::new(),
+                removed_connectors: Vec::new(),
                 blocked_reason: None,
             })),
         };
@@ -165,6 +167,7 @@ mod tests {
             missing_dependencies: Vec::new(),
             blocking_dependents: vec!["forum".to_owned()],
             retained_dependencies: vec!["events".to_owned()],
+            removed_connectors: Vec::new(),
             blocked_reason: None,
         }));
         assert_eq!(pending.revision_to_confirm(), None);
@@ -173,6 +176,7 @@ mod tests {
             missing_dependencies: Vec::new(),
             blocking_dependents: Vec::new(),
             retained_dependencies: vec!["events".to_owned()],
+            removed_connectors: Vec::new(),
             blocked_reason: None,
         }));
         assert_eq!(pending.revision_to_confirm(), Some(23));

@@ -112,6 +112,9 @@ pub struct ManifestModuleSpec {
     pub path: Option<String>,
     #[serde(default)]
     pub required: bool,
+    /// Reviewed stateless native connector, included only with both owners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_connector: Option<bool>,
     #[serde(default)]
     pub depends_on: Vec<String>,
     #[serde(default)]
@@ -459,6 +462,12 @@ pub enum ManifestError {
     Write { path: String, error: String },
     #[error("Unknown module '{0}'")]
     UnknownModule(String),
+    #[error("module '{0}' is an automatic connector; change its owners instead")]
+    AutomaticConnectorManaged(String),
+    #[error(
+        "automatic connector '{0}' must be an optional native path module with exactly the two declared package owners"
+    )]
+    InvalidAutomaticConnector(String),
     #[error("Module '{0}' is already installed in modules.toml")]
     ModuleAlreadyInstalled(String),
     #[error("Module '{0}' is not installed in modules.toml")]

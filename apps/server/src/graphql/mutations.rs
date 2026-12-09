@@ -276,6 +276,8 @@ fn map_manifest_error(err: ManifestError) -> FieldError {
     match err {
         ManifestError::UnknownModule(_)
         | ManifestError::ModuleAlreadyInstalled(_)
+        | ManifestError::AutomaticConnectorManaged(_)
+        | ManifestError::InvalidAutomaticConnector(_)
         | ManifestError::ModuleNotInstalled(_)
         | ManifestError::RequiredModule(_)
         | ManifestError::HasDependents { .. }

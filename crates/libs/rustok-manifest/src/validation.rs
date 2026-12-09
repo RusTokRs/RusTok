@@ -76,6 +76,29 @@ pub fn validate_modules_manifest(manifest: &ModulesManifest) -> Result<()> {
         }
     }
 
+    for (slug, spec) in &manifest.modules {
+        if spec.automatic_connector != Some(true) {
+            continue;
+        }
+        if spec.required || spec.source != "path" || spec.runtime != "module" {
+            return Err(ManifestError::Validation(format!(
+                "Automatic connector '{slug}' must be an optional native path module"
+            )));
+        }
+        let owners = spec.depends_on.as_deref().unwrap_or_default();
+        crate::connectors::validate_owners(slug, owners)?;
+        if owners.iter().any(|owner| {
+            manifest
+                .modules
+                .get(owner)
+                .is_some_and(|entry| entry.automatic_connector == Some(true))
+        }) {
+            return Err(ManifestError::Validation(format!(
+                "Automatic connector '{slug}' cannot use another automatic connector as an owner"
+            )));
+        }
+    }
+
     // 3. Validate dependency graph (depends_on)
     validate_dependency_graph(manifest)?;
 

@@ -1,5 +1,6 @@
 use super::types::*;
 use semver::Version;
+use std::collections::BTreeSet;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -919,6 +920,7 @@ fn apply_module_package_manifest_inner(
     spec: &ManifestModuleSpec,
     required: bool,
 ) -> Result<ManifestModuleSpec, ManifestError> {
+    let required = required || spec.automatic_connector == Some(true);
     let Some(path) = module_package_manifest_path(spec) else {
         return if required {
             Err(ManifestError::MissingModulePackageManifest {
@@ -955,6 +957,36 @@ fn apply_module_package_manifest_inner(
             error: error.to_string(),
         })?;
     validate_module_package_metadata(slug, &package_manifest)?;
+    if spec.automatic_connector == Some(true) {
+        let metadata = &package_manifest.module;
+        let owners = spec
+            .depends_on
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        let declared = package_manifest
+            .dependencies
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        if spec.required
+            || spec.depends_on.len() != 2
+            || owners.len() != 2
+            || owners.contains(slug)
+            || owners != declared
+            || metadata.ownership != "first_party"
+            || metadata
+                .runtime
+                .as_deref()
+                .is_some_and(|runtime| runtime != "module")
+            || !matches!(
+                metadata.ui_classification.as_deref(),
+                Some("no_ui" | "capability_only")
+            )
+        {
+            return Err(ManifestError::InvalidAutomaticConnector(slug.to_owned()));
+        }
+    }
     if let Some(module_root) = module_root_path(spec) {
         validate_module_ui_wiring(slug, &module_root, &package_manifest)?;
     }
@@ -1003,7 +1035,12 @@ pub fn first_party_module(
 /// Package manifests supply dependency, version and UI contracts; discovery does
 /// not imply native build/activation support for every listed module.
 pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
-    HashMap::from([
+    static SHIPPED: std::sync::OnceLock<ModulesManifest> = std::sync::OnceLock::new();
+    let shipped = SHIPPED.get_or_init(|| {
+        toml::from_str(include_str!("../../../../../modules.toml"))
+            .expect("the shipped module catalog must parse")
+    });
+    let mut catalog = HashMap::from([
         (
             "media",
             first_party_module(
@@ -1050,14 +1087,7 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
         ),
         (
             "flex",
-            first_party_module(
-                "flex",
-                "crates/modules/flex",
-                false,
-                &[],
-                &[],
-                &[],
-            ),
+            first_party_module("flex", "crates/modules/flex", false, &[], &[], &[]),
         ),
         (
             "docs",
@@ -1622,14 +1652,7 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
         ),
         (
             "alloy",
-            first_party_module(
-                "alloy",
-                "crates/modules/alloy",
-                false,
-                &[],
-                &[],
-                &[],
-            ),
+            first_party_module("alloy", "crates/modules/alloy", false, &[], &[], &[]),
         ),
         (
             "messenger",
@@ -1747,7 +1770,13 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
                 )
             },
         ),
-    ])
+    ]);
+    for (slug, connector) in &shipped.modules {
+        if connector.automatic_connector == Some(true) {
+            catalog.insert(slug.as_str(), connector.clone());
+        }
+    }
+    catalog
 }
 
 pub fn builtin_default_enabled() -> HashSet<&'static str> {

@@ -289,6 +289,22 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 - The standalone daemon does not own current Modules policy. It rejects authenticated attached mutations before receipt admission; schema replication does not confer write authority. Remote writes remain blocked until an authoritative policy fence can be held through remote owner commit. Remote attached reads remain available.
 - Added regression sources for both module decisions, rejection with no authority, no Product revision/event on denied writes, and standalone gRPC denial before and after restart. Concurrent PostgreSQL behavior and the full MP-05 acceptance gate remain open.
 
+## Automatic native connector membership
+
+- The shared Manifest rule derives additions/pruning from the reviewed target
+  owner set. Initial installer composition preview
+  (`POST /api/install/composition/preview`, setup-token protected), additive
+  presets and native module install/uninstall planning use that rule. The
+  separate module dependency preview identifies connectors to remove; ordinary
+  dependents still block. Both server and release build planning select marked
+  connector features from the target.
+- Connector fixtures exercise AI + Media, either owner absent, and ordinary
+  dependents blocking removal. No live AI ↔ Media module is marked automatic
+  until the typed Media adapter replaces the AI runtime's direct coupling,
+  accepted work can drain, and the existing owner admits the target artifacts.
+  Installer apply still requires an admitted immutable distribution; MP-05 and
+  the deployment controller remain open.
+
 ## 7. Existing blockers to carry forward
 
 At the reviewed baseline, module selection, seed profiles, shared installer, manifest validation and module lifecycle exist, but no complete functional preset workflow is verified. Current AI and Iggy are deployment-scoped extensions with Core runtime kind; no ordinary tenant toggle is safe for those globally active handles today. Current default enablement includes commerce and other modules independent of this proposed catalog. Native build candidate coverage is incomplete, and the installer owner plan reports unavailable desired/observed rollout adapters. Next.js is externally deployed. Core-only compilation, actual physical optional exclusion, full UI parity and durable lifecycle transitions have not been verified by this planning change.

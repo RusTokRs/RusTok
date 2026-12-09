@@ -1557,6 +1557,10 @@ export function ModulesList({
                   [
                     t('dependency.retained'),
                     visibleCompositionPreview.plan.retainedDependencies
+                  ],
+                  [
+                    t('dependency.removed_connectors'),
+                    visibleCompositionPreview.plan.removedConnectors
                   ]
                 ] as const
               ).map(

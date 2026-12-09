@@ -1087,6 +1087,7 @@ export interface ModuleDependencyPreview {
   missingDependencies: string[];
   blockingDependents: string[];
   retainedDependencies: string[];
+  removedConnectors: string[];
   blockedReason: string | null;
 }
 
@@ -1097,6 +1098,7 @@ query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, 
     missingDependencies
     blockingDependents
     retainedDependencies
+    removedConnectors
     blockedReason
   }
 }

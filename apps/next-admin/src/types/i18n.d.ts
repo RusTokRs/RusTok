@@ -1020,6 +1020,8 @@ export type AppMessageKey =
   | 'modules.dependency.preview'
   | 'modules-dependency-queued'
   | 'modules.dependency.queued'
+  | 'modules-dependency-removed_connectors'
+  | 'modules.dependency.removed_connectors'
   | 'modules-dependency-retained'
   | 'modules.dependency.retained'
   | 'modules-dependency-uninstall'
@@ -4016,6 +4018,8 @@ export interface AppMessageArgs {
   'modules.dependency.preview'?: Record<string, never>;
   'modules-dependency-queued'?: Record<string, never>;
   'modules.dependency.queued'?: Record<string, never>;
+  'modules-dependency-removed_connectors'?: Record<string, never>;
+  'modules.dependency.removed_connectors'?: Record<string, never>;
   'modules-dependency-retained'?: Record<string, never>;
   'modules.dependency.retained'?: Record<string, never>;
   'modules-dependency-uninstall'?: Record<string, never>;
@@ -7013,6 +7017,8 @@ export interface AppMessages {
   'modules.dependency.preview': Record<string, never>;
   'modules-dependency-queued': Record<string, never>;
   'modules.dependency.queued': Record<string, never>;
+  'modules-dependency-removed_connectors': Record<string, never>;
+  'modules.dependency.removed_connectors': Record<string, never>;
   'modules-dependency-retained': Record<string, never>;
   'modules.dependency.retained': Record<string, never>;
   'modules-dependency-uninstall': Record<string, never>;

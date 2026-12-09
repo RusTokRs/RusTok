@@ -44,6 +44,20 @@ impl ServerFeatureGraph {
     }
 }
 
+/// Add the explicit native feature for every connector in the reviewed target.
+/// Candidate validation separately rejects unknown features and graph drift.
+pub fn append_connector_features<'a>(
+    roots: &mut Vec<String>,
+    connectors: impl IntoIterator<Item = &'a str>,
+) {
+    for slug in connectors.into_iter().collect::<BTreeSet<_>>() {
+        let feature = format!("mod-{slug}");
+        if !roots.contains(&feature) {
+            roots.push(feature);
+        }
+    }
+}
+
 /// Compare expanded local module features against reviewed membership.
 pub fn unexpected_module_features(
     effective: &BTreeSet<String>,

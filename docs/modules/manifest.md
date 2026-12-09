@@ -24,6 +24,7 @@ The root manifest captures:
 - List of platform modules included in the build;
 - Source of each module: `path`, `git`, `crates-io`/`registry`;
 - Coarse-grained dependencies through `depends_on`;
+- Optional, reviewed native connector membership through `automatic_connector = true`; the two owners are still its ordinary `depends_on` entries.
 - `runtime = "module" | "extension"`: `module` is the default and is
   materialized into `ModuleRegistry`; `extension` is a catalogued capability
   contribution that is composed through the generic runtime/transport extension

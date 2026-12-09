@@ -663,6 +663,7 @@ pub struct ModuleDependencyPreview {
     pub missing_dependencies: Vec<String>,
     pub blocking_dependents: Vec<String>,
     pub retained_dependencies: Vec<String>,
+    pub removed_connectors: Vec<String>,
     pub blocked_reason: Option<String>,
 }
 

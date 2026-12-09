@@ -14,7 +14,7 @@ pub const INSTALLED_MODULES_QUERY: &str = "query InstalledModules { installedMod
 pub const MODULE_COMPOSITION_SNAPSHOT_QUERY: &str =
     "query ModuleCompositionSnapshot { moduleCompositionSnapshot { revision } }";
 
-pub const MODULE_DEPENDENCY_PREVIEW_QUERY: &str = "query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, $version: String) { moduleDependencyPreview(slug: $slug, action: $action, version: $version) { revision missingDependencies blockingDependents retainedDependencies blockedReason } }";
+pub const MODULE_DEPENDENCY_PREVIEW_QUERY: &str = "query ModuleDependencyPreview($slug: String!, $action: ModuleDependencyAction!, $version: String) { moduleDependencyPreview(slug: $slug, action: $action, version: $version) { revision missingDependencies blockingDependents retainedDependencies removedConnectors blockedReason } }";
 
 pub const TENANT_MODULES_QUERY: &str =
     "query TenantModules { tenantModules(limit: 100) { moduleSlug enabled settings revision } }";
@@ -130,6 +130,7 @@ pub struct ModuleDependencyPreview {
     pub missing_dependencies: Vec<String>,
     pub blocking_dependents: Vec<String>,
     pub retained_dependencies: Vec<String>,
+    pub removed_connectors: Vec<String>,
     pub blocked_reason: Option<String>,
 }
 
