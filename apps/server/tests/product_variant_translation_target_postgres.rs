@@ -17,7 +17,7 @@ use rustok_server::{
     auth::AuthConfig, common::settings::RustokSettings,
     services::module_event_dispatcher::build_shared_runtime_extensions_with_host_providers,
 };
-use rustok_test_utils::translation::assert_change_cursor_replay;
+use rustok_test_utils::translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds};
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -140,7 +140,16 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let first_provider = registered_provider(first_connection.clone(), auth_config.clone());
     let second_provider = registered_provider(second_connection.clone(), auth_config.clone());
 
-    let first_patch = patch(&initial, "Variante d'automne", "first");
+    let first_patch = patch(&initial, "  Variante d'automne  ", "first");
+    assert_trimmed_patch_text_bounds(
+        first_provider.as_ref(),
+        apply_context(tenant_id, "title-bounds", "variant-title-bounds"),
+        first_patch.clone(),
+        "title",
+        255,
+        false,
+    )
+    .await?;
     let first_receipt = first_provider
         .apply_patch(
             apply_context(tenant_id, "first-apply", "variant-first-apply"),
@@ -166,6 +175,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let second_snapshot = second_provider
         .read_resource(read_context(tenant_id, "replica-two"), read_request.clone())
         .await?;
+    assert_eq!(
+        field(&first_snapshot).exact_target_value.as_deref(),
+        Some("Variante d'automne")
+    );
     assert_eq!(
         first_snapshot.summary.resource_revision,
         second_snapshot.summary.resource_revision
@@ -371,14 +384,61 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         next_window.changes[2].lifecycle,
         TranslationResourceLifecycle::Active
     );
-    let pre_delete_cursor = next_window.next_cursor.expect("pre-delete cursor");
+    let before_clear_cursor = next_window.next_cursor.expect("pre-clear cursor");
+    let before_clear = provider
+        .read_resource(read_context(tenant_id, "pre-clear"), read_request.clone())
+        .await?;
+    assert_eq!(
+        before_clear.summary.resource_revision,
+        late_receipt.resource_revision
+    );
+    let clear_receipt = provider
+        .apply_patch(
+            apply_context(tenant_id, "clear-title", "variant-clear-title"),
+            patch(&before_clear, "  \t ", "clear"),
+        )
+        .await?;
+    let cleared = provider
+        .read_resource(read_context(tenant_id, "cleared-copy"), read_request.clone())
+        .await?;
+    assert_eq!(
+        cleared.summary.resource_revision,
+        clear_receipt.resource_revision
+    );
+    assert!(field(&cleared).exact_target_value.is_none());
 
-    let revision_before_delete = provider
-        .read_resource(read_context(tenant_id, "pre-delete"), read_request.clone())
-        .await?
-        .summary
-        .resource_revision;
-    assert_eq!(revision_before_delete, late_receipt.resource_revision);
+    let cleared_progress = provider
+        .read_progress(
+            read_context(tenant_id, "cleared-progress"),
+            TranslationTargetProgressRequest {
+                source_locale: TenantLocale::new("en")?,
+                target_locale: TenantLocale::new("fr")?,
+            },
+        )
+        .await?;
+    assert_eq!(cleared_progress.resources, 1);
+    assert_eq!(cleared_progress.exact_optional_units, 0);
+
+    let clear_page = provider
+        .read_changes(
+            read_context(tenant_id, "cleared-change"),
+            TranslationTargetChangesRequest {
+                after: Some(before_clear_cursor),
+                limit: 10,
+            },
+        )
+        .await?;
+    assert_eq!(clear_page.changes.len(), 1);
+    assert_eq!(
+        clear_page.changes[0].resource_revision,
+        clear_receipt.resource_revision
+    );
+    let pre_delete_cursor = clear_page.next_cursor.expect("pre-delete cursor");
+    assert_eq!(
+        cleared_progress.owner_change_cursor.as_ref(),
+        Some(&pre_delete_cursor)
+    );
+    let revision_before_delete = cleared.summary.resource_revision;
 
     owner
         .delete_product(tenant_id, actor_id, product_id)

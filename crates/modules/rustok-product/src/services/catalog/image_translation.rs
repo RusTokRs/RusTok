@@ -488,10 +488,12 @@ fn validate_image_locale_pair(
     Ok(())
 }
 
+pub(crate) const IMAGE_TRANSLATION_ALT_TEXT_MAX: u32 = 255;
+
 fn validate_image_translation_alt_text(
     alt_text: Option<&str>,
 ) -> ProductImageTranslationExactLocaleResult<()> {
-    if alt_text.is_some_and(|alt_text| alt_text.chars().count() > 255) {
+    if alt_text.is_some_and(|alt_text| alt_text.chars().count() > IMAGE_TRANSLATION_ALT_TEXT_MAX as usize) {
         return Err(CommerceError::Validation(
             "Product image translation alt text must be at most 255 characters".to_string(),
         )

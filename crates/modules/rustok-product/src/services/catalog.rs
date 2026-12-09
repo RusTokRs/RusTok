@@ -29,6 +29,7 @@ pub use facets::{
     MAX_CATALOG_FACET_VALUES, MAX_CATALOG_FACETS, StorefrontCatalogFacet,
     StorefrontCatalogFacetValue,
 };
+pub(crate) use image_translation::IMAGE_TRANSLATION_ALT_TEXT_MAX;
 pub use image_translation::{
     ProductImageTranslationExactLocaleApply, ProductImageTranslationExactLocaleApplyReceipt,
     ProductImageTranslationExactLocaleError, ProductImageTranslationExactLocaleRecord,
@@ -57,6 +58,7 @@ pub use types::{
     StorefrontProductListPrice, StorefrontProductListQuery, StorefrontProductSortBy,
     StorefrontProductSortDirection, group_product_attribute_filters,
 };
+pub(crate) use variant_translation::VARIANT_TRANSLATION_TITLE_MAX;
 pub use variant_translation::{
     ProductVariantTranslationExactLocaleApply, ProductVariantTranslationExactLocaleApplyReceipt,
     ProductVariantTranslationExactLocaleError, ProductVariantTranslationExactLocaleRecord,

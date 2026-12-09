@@ -38,6 +38,9 @@ Preflight checks the saved, trimmed handle for collisions in the same tenant
 and locale; the database unique index remains authoritative during a write.
 The description is scalar text. Typed Richtext requires a separate owner
 storage and API migration; translation does not convert it to HTML.
+Variant titles and Image alt text are optional and limited to 255 Unicode
+characters after trimming. A whitespace-only patch clears the exact value;
+coverage counts it as absent while the change feed records the update.
 
 ## Scope
 
