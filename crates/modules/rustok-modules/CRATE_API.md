@@ -399,3 +399,10 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   serving base, revalidates the durable build, and reopens the exact overlay.
   Freshness is point-in-time; this read does not claim work or authorize a
   worker to sign or activate a release.
+- `ModuleControlPlane::native_candidate_leases` issues a 15-minute work lease
+  with the checked input for a specific admitted build. The host supplies the
+  authenticated worker identity, and issuance rechecks authority, serving
+  base, and input after CAS verification. The worker's exact active retry
+  returns the same lease without extending it; after expiry only a fresh
+  request can claim. Claim history is append-only. This is not a completion
+  receipt or authority to sign, publish, or activate.

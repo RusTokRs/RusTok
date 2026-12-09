@@ -259,6 +259,18 @@ impl ModuleControlPlane {
         crate::NativeCandidateSourceReader::new(self.db.clone(), authorizer, source_cas)
     }
 
+    /// Issues work from native intake only, independent of promoted builds.
+    pub fn native_candidate_leases<A>(
+        &self,
+        authorizer: A,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeCandidateLeaseService<A>
+    where
+        A: crate::NativeCandidateLeaseAuthorizer,
+    {
+        crate::NativeCandidateLeaseService::new(self.db.clone(), authorizer, source_cas)
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(
