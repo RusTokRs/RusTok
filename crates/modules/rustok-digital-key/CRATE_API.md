@@ -19,6 +19,7 @@ All paths use the `/api/digital-keys` prefix and the resolved active tenant.
 | Method and path | Principal | Permission |
 | --- | --- | --- |
 | `POST /api/digital-keys/invoices` | OAuth service app | `digital_keys:create` |
+| `POST /api/digital-keys/invoices/lookup` | Receipt's OAuth service app | `digital_keys:resolve` |
 | `GET /api/digital-keys/invoices` | Direct user | `digital_keys:read` |
 | `GET /api/digital-keys/invoices/{id}` | Direct user | `digital_keys:read` |
 | `POST /api/digital-keys/invoices/{id}/approve` | Direct user | `digital_keys:execute` |
@@ -28,6 +29,7 @@ All paths use the `/api/digital-keys` prefix and the resolved active tenant.
 | `GET /api/digital-keys/stock` | Direct user | `digital_keys:read` |
 | `POST /api/digital-keys/accounting/{operation}/{id}` | Direct operator | `digital_keys:execute` and `accounting:update` |
 | `POST /api/digital-keys/availability` | Bound OAuth service app | `digital_keys:read` |
+| `POST /api/digital-keys/pool-report` | Bound OAuth service app | `digital_keys:read` |
 | `POST /api/digital-keys/invoices/{id}/delivery` | Receipt's OAuth service app | `digital_keys:resolve` |
 | `POST /api/digital-keys/invoices/{id}/delivered` | Receipt's OAuth service app | `digital_keys:resolve` |
 
@@ -54,17 +56,30 @@ in the implementation plan.
   Each line has `line_id`, `pool`, and whole-unit `quantity`. An invoice can
   request up to 500 units. Intake returns `{"id":"<receipt UUID>"}`.
 - Import sends the exact file bytes with batch UUID, format, supplier or
-  source document, destination location, pool, ISO currency and decimal unit cost.
+  source document, destination location, pool, a three-letter uppercase
+  currency code and decimal unit cost. Minor-unit precision follows the
+  platform money contract, including its default for unlisted codes.
 - List invoices with `offset` and inspect a receipt UUID for line and batch
   allocations. Stock requires `pool`, accepts `offset` and an optional UTC
   millisecond interval `[from_ms, until_ms)`. Lists return up to 100 rows.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
-- Availability accepts a JSON array under `pools` and returns a map of pool
-  names to current available quantities, including zero.
+- Availability accepts `{}` to list all pools bound to the calling OAuth
+  app, or a nonempty `pools` array to query a subset of that binding. It
+  returns a map of pool names to current available quantities, including zero.
+- The pool report accepts optional UTC millisecond bounds `from_ms` and
+  `until_ms` for the half-open interval. It returns one row per authorized
+  pool with `pool`, `received`, `sold`, `available` and nullable
+  `updated_at_ms`. Receipts and current availability describe the pool.
+  Sales count issues for the authenticated app and its bound store only.
+  The latest activity in the interval considers receipts and those sales.
 - Delivery fetch is limited to the submitting app's receipt. Magento calls
   `delivered` after mail handoff. Acknowledgement is idempotent and disables
   service disclosure for that receipt.
+- Lookup accepts `{"invoice_id":"<external invoice ID>"}` and returns the
+  existing receipt UUID and its `issued` flag for the calling tenant and app. It requires the
+  receipt's store and pools to remain authorized. Digiseller uses it to
+  replay delivery independently of changes to the current product pool.
 - Accounting posting accepts `receive` with a batch UUID or `issue` with an
   approved invoice UUID. Values come from the owner stock and cost facts.
   The result contains the Accounting journal UUID. The same document and

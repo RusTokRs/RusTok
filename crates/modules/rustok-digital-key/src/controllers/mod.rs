@@ -24,7 +24,10 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    dto::{DisclosedKey, ImportQuery, Invoice, InvoiceView, Receipt, StockQuery, StockRow, label},
+    dto::{
+        DisclosedKey, ImportQuery, Invoice, InvoiceView, PoolReportQuery, PoolReportRow, Receipt,
+        ReceiptStatus, StockQuery, StockRow, label,
+    },
     error::DigitalKeyError,
     integrations::StockPostingPortFactory,
     ports::{StockOperation, StockPostingPort},
@@ -91,6 +94,7 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, DigitalKeyErr
 fn router(state: HttpState) -> Router {
     Router::new()
         .route("/api/digital-keys/invoices", post(submit).get(invoices))
+        .route("/api/digital-keys/invoices/lookup", post(lookup_invoice))
         .route("/api/digital-keys/invoices/{id}", get(invoice))
         .route("/api/digital-keys/invoices/{id}/reject", post(reject))
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
@@ -101,6 +105,7 @@ fn router(state: HttpState) -> Router {
             post(post_stock),
         )
         .route("/api/digital-keys/availability", post(availability))
+        .route("/api/digital-keys/pool-report", post(pool_report))
         .route("/api/digital-keys/invoices/{id}/delivery", post(delivery))
         .route("/api/digital-keys/invoices/{id}/delivered", post(delivered))
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -430,6 +435,83 @@ async fn availability(
             .await
             .map_err(error)?,
     ))
+}
+
+async fn pool_report(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    input: Result<Json<PoolReportQuery>, JsonRejection>,
+) -> HttpResult<Json<Vec<PoolReportRow>>> {
+    let app = state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Bridge(Permission::DIGITAL_KEYS_READ),
+            &headers,
+        )
+        .await?;
+    let Json(query) =
+        input.map_err(|_| error(DigitalKeyError::Invalid("invalid report period")))?;
+    let binding = state.stores.get(&app).ok_or_else(deny)?;
+    Ok(Json(
+        state
+            .vault
+            .pool_report(tenant.id, app, &binding.store_id, &binding.pools, query)
+            .await
+            .map_err(error)?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InvoiceLookup {
+    invoice_id: String,
+}
+
+async fn lookup_invoice(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    input: Result<Json<InvoiceLookup>, JsonRejection>,
+) -> HttpResult<Json<ReceiptStatus>> {
+    let app = state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Bridge(Permission::DIGITAL_KEYS_RESOLVE),
+            &headers,
+        )
+        .await?;
+    let Json(input) =
+        input.map_err(|_| error(DigitalKeyError::Invalid("invalid invoice lookup")))?;
+    if !label(&input.invoice_id) {
+        return Err(error(DigitalKeyError::Invalid("invalid invoice lookup")));
+    }
+    let binding = state.stores.get(&app).ok_or_else(deny)?;
+    let receipt = state
+        .vault
+        .receipt_for_external_invoice(tenant.id, app, &input.invoice_id)
+        .await
+        .map_err(error)?;
+    state
+        .vault
+        .validate_delivery_scope(
+            tenant.id,
+            app,
+            receipt.id,
+            &binding.store_id,
+            &binding.pools,
+        )
+        .await
+        .map_err(error)?;
+    Ok(Json(receipt))
 }
 
 async fn delivery(

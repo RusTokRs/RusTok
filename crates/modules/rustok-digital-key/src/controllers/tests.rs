@@ -68,9 +68,14 @@ impl TestBridge {
                 tenant_id: self.tenant,
                 permissions: vec![
                     Permission::DIGITAL_KEYS_CREATE,
+                    Permission::DIGITAL_KEYS_READ,
                     Permission::DIGITAL_KEYS_RESOLVE,
                 ],
-                scopes: vec!["digital_keys:create".into(), "digital_keys:resolve".into()],
+                scopes: vec![
+                    "digital_keys:create".into(),
+                    "digital_keys:read".into(),
+                    "digital_keys:resolve".into(),
+                ],
                 client_id: Some(client),
                 grant_type: "client_credentials".into(),
             }))
@@ -124,14 +129,14 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .unwrap();
     let client = Uuid::new_v4();
     let other_client = Uuid::new_v4();
-    let stores = [client, other_client]
+    let stores = [(client, "EMPTY"), (other_client, "OTHER")]
         .into_iter()
-        .map(|client| {
+        .map(|(client, empty_pool)| {
             (
                 client,
                 StoreBinding {
                     store_id: "1".into(),
-                    pools: BTreeSet::from(["POOL".into()]),
+                    pools: BTreeSet::from(["POOL".into(), empty_pool.into()]),
                     issue_on_delivery: true,
                 },
             )
@@ -148,12 +153,53 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         client,
         other_client,
     };
+    let availability = "/api/digital-keys/availability";
+    for (app, request, expected) in [
+        (client, "{}", serde_json::json!({"POOL": 1, "EMPTY": 0})),
+        (
+            other_client,
+            "{}",
+            serde_json::json!({"POOL": 1, "OTHER": 0}),
+        ),
+        (
+            client,
+            r#"{"pools":["POOL"]}"#,
+            serde_json::json!({"POOL": 1}),
+        ),
+    ] {
+        let response = bridge.request(app, availability, request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(body, expected);
+    }
+    for request in [r#"{"pools":["OTHER"]}"#, r#"{"pools":[]}"#] {
+        assert_eq!(
+            bridge.request(client, availability, request).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
     let submit = bridge.request(bridge.client, "/api/digital-keys/invoices",
         r#"{"store_id":"1","invoice_id":"100","invoice_number":"100","order_id":"O1","lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#).await;
     assert_eq!(submit.status(), StatusCode::OK);
     let response: serde_json::Value =
         serde_json::from_slice(&to_bytes(submit.into_body(), 1024).await.unwrap()).unwrap();
     let receipt = response["id"].as_str().unwrap();
+    let lookup = "/api/digital-keys/invoices/lookup";
+    let external_id = r#"{"invoice_id":"100"}"#;
+    let resolved = bridge.request(bridge.client, lookup, external_id).await;
+    assert_eq!(resolved.status(), StatusCode::OK);
+    let resolved: serde_json::Value =
+        serde_json::from_slice(&to_bytes(resolved.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(resolved["id"], receipt);
+    assert_eq!(resolved["issued"], false);
+    assert_eq!(
+        bridge
+            .request(bridge.other_client, lookup, external_id)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     let path = format!("/api/digital-keys/invoices/{receipt}/delivery");
     let wrong = bridge.request(bridge.other_client, &path, "{}").await;
     assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
@@ -163,6 +209,11 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let payload: serde_json::Value =
         serde_json::from_slice(&to_bytes(owner.into_body(), 1024).await.unwrap()).unwrap();
     assert_eq!(payload[0]["product_key"], "DEMO-KEY-001");
+    let resolved = bridge.request(bridge.client, lookup, external_id).await;
+    assert_eq!(resolved.status(), StatusCode::OK);
+    let resolved: serde_json::Value =
+        serde_json::from_slice(&to_bytes(resolved.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(resolved["issued"], true);
     let ack_path = format!("/api/digital-keys/invoices/{receipt}/delivered");
     assert_eq!(
         bridge
@@ -175,4 +226,50 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         bridge.request(bridge.client, &path, "{}").await.status(),
         StatusCode::CONFLICT
     );
+    let response = bridge.request(client, availability, "{}").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({"POOL": 0, "EMPTY": 0}));
+
+    let report = "/api/digital-keys/pool-report";
+    for (app, request, empty_pool, expected_received, expected_sold) in [
+        (client, "{}", "EMPTY", 1, 1),
+        (other_client, "{}", "OTHER", 1, 0),
+        (client, r#"{"until_ms":0}"#, "EMPTY", 0, 0),
+    ] {
+        let response = bridge.request(app, report, request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        let rows = body.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 5));
+        assert!(rows.iter().any(|row| row["pool"] == empty_pool));
+        let pool = rows.iter().find(|row| row["pool"] == "POOL").unwrap();
+        assert_eq!(pool["received"], expected_received);
+        assert_eq!(pool["sold"], expected_sold);
+        assert_eq!(pool["available"], 0);
+        assert_eq!(pool["updated_at_ms"].is_null(), expected_received == 0);
+    }
+    assert_eq!(
+        bridge.request(Uuid::new_v4(), report, "{}").await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        bridge
+            .request(client, report, r#"{"from_ms":1,"until_ms":1}"#)
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        bridge
+            .request(client, report, r#"{"pools":["OTHER"]}"#)
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
 }
+
+mod matrix;

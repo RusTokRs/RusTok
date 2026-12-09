@@ -23,6 +23,12 @@ to its own invoice. It renders and sends email with those keys in memory and
 acknowledges successful handoff. Magento retains the receipt and delivery
 outcome. Admission is bound to the tenant OAuth app, store ID and allowed pools.
 
+Digiseller uses a separately deployed Supplier API adapter and its own
+OAuth app. The adapter verifies the seller's paid invoice before asking
+Digital Keys for an assignment. A receipt lookup by external invoice ID
+uses the same app, store and pool boundaries as disclosure. Digiseller's
+response is retriable and provides no delivery acknowledgement to RusToK.
+
 ## Sources of truth and ownership
 
 Digital Keys owns encrypted keys, acquisition batches, stock and issue facts.
@@ -66,7 +72,9 @@ integer minor units in the acquisition currency.
 
 ## Events and projections
 
-Stock and cost reports query owner data. Accounting receives an explicitly authorized request to post the immutable
+Stock and cost reports query owner data. Magento's analytics module reads
+aggregate receipts and availability for its bound pools and aggregate
+issues for its own app and store. Accounting receives an explicitly authorized request to post the immutable
 stock document. Its tenant posting rule resolves the debit and credit
 accounts. It applies the stock document identity as the stable retry key.
 Automated durable posting remains a separate integration. Key material
@@ -81,7 +89,7 @@ mailer. An acknowledgement retry does not fetch keys again or resend mail.
 
 ## Migration and cutover
 
-Disable both former Magento modules. Reconcile available stock, old order-item
+Upgrade the existing Magento keys and analytics modules together. Reconcile available stock, old order-item
 copies and public-media imports separately. Issued units must never enter
 available stock. Retire old key storage only after authorized reconciliation.
 Magento mail deployment must avoid durable local message copies and body logging.

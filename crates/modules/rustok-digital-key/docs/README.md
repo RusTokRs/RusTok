@@ -62,6 +62,31 @@ Magento sells and sends emails using only the per-invoice delivery response.
    the rebuilt Magento installation is trusted to assert payment and the
    buyer for its enrolled pools.
 
+## Magento 2 configuration
+
+Install the updated `Dart_Productkeys` in the existing Magento module
+directory. It uses the original store configuration and template IDs. In
+Magento, select the store view under **Stores → Configuration → Dart →
+Product Keys** and enter its tenant HTTPS address, OAuth client ID and
+secret, and UTC cutover time in **RusToK Connection**. The original product attribute `productkey_pool` selects the RusToK pool.
+An empty attribute falls back to the invoiced SKU. The OAuth app's RusToK
+binding authorizes those pool codes. Magento discovers the app's pool
+balances with `POST /api/digital-keys/availability` and body `{}`.
+
+The Magento `Dart_ProductkeysAnalytics` grid uses
+`POST /api/digital-keys/pool-report` with that store's read scope. It
+reports receipts during the chosen period, issues for the store and the
+live balance of each authorized pool. Use the store filter to switch the
+OAuth binding. Shared pool balances describe the whole pool.
+
+## Digiseller configuration
+
+The [standalone Digiseller adapter](../../../../apps/digiseller/README.md)
+verifies signed supplier callbacks and the invoice state in Digiseller.
+Give it a dedicated Service app and bind its store ID and pools separately
+from Magento. The adapter uses invoice lookup and audited disclosure to
+return the same assignments on retry.
+
 ## Receiving stock
 
 Use a direct operator access token through the Authorization header. Send
@@ -104,7 +129,7 @@ are in the currency's minor units. Keep totals separate by currency.
 3. Magento fetches only its own approved invoice keys, renders the buyer
    email in memory and acknowledges the handoff. Until acknowledgement it
    can fetch the same assigned keys again after a confirmed pre-send failure.
-   The Magento bridge quarantines uncertain mail sends. An operator can call
+   Magento's `Dart_Productkeys` module quarantines uncertain mail sends. An operator can call
    the separate `disclose` route for audited recovery with direct authority.
 4. Use the invoice detail for aggregated acquisition batches, issue times,
    delivery acknowledgement and unit costs.

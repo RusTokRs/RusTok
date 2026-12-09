@@ -535,6 +535,7 @@ preserving the current edges as precedent.
 | `apps/server`        | Composition root, HTTP/GraphQL entry point, runtime wiring |
 | `apps/admin`         | Leptos admin host                                          |
 | `apps/storefront`    | Leptos storefront host                                     |
+| `apps/digiseller`    | Standalone Supplier API adapter and Digital Keys OAuth client |
 | `apps/next-admin`    | Next.js admin host                                         |
 | `apps/next-frontend` | Next.js storefront host                                    |
 

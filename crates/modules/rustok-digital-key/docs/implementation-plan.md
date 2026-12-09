@@ -36,9 +36,19 @@ documents through tenant posting rules.
   verify which previously available keys must be replaced after the incident.
 - Verify local mail infrastructure discards key-bearing request and message
   bodies. Test quarantine and acknowledgement recovery after interrupted delivery.
-- Before a RusToK Commerce cutover, wire native paid Order and Digital Keys
-  through owner contracts and verify the digital product admission policy.
-  Accounting's general ledger remains a separate owner.
+- Add native RusToK Commerce fulfillment using the same Digital Keys pools
+  and stock history as external sales. Keep Product's digital admission
+  guard until the following are wired and verified together.
+  - Bind a native catalog variant to a Digital Keys pool and retain the
+    selected pool for the order line. Checkout must account for shared
+    stock, including concurrent Magento sales.
+  - Issue from the vault using the committed paid Order and stable line
+    IDs. Verify repeat processing, mixed carts, insufficient stock,
+    payment failure and cancellation before issue.
+  - Deliver to the buyer using the RusToK notification and email
+    infrastructure. Verify retry after mail failure without allocating
+    new keys. Durable order data, events and notification queues carry
+    references and status only.
 - Build equivalent Leptos and Next.js surfaces if adding an in-app operator UI.
 
 ## Verification
@@ -48,6 +58,16 @@ documents through tenant posting rules.
 - `cargo check -p rustok-digital-key`
 - `cargo test -p rustok-digital-key --lib`
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<test database> cargo test -p rustok-digital-key --lib postgres_competing -- --ignored`
+- `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> cargo test -p rustok-digital-key --lib postgres_imports_and_delivery_matrix -- --ignored`
+  verifies HTTP imports for XLSX, CSV and XML, the negative import cases,
+  payment intake, manual and automatic issue, repeat requests, tenant and
+  app isolation, acknowledgement, analytics and issue cost.
+- `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> MAGENTO_PRODUCTKEYS_PATH=<path to Dart/Productkeys> cargo test -p rustok-digital-key --lib postgres_magento_client_over_https -- --ignored`
+  runs the Magento PHP client over loopback HTTPS against the Digital Keys
+  routes and PostgreSQL. Requires OpenSSL, Python 3 and PHP with cURL.
+  `PHP_BIN` and `PHP_ARGS` can select an alternate PHP executable and options.
+  The probe supplies fixture OAuth claims. Magento checkout, cron and SMTP
+  still require a configured staging store.
 - `cargo test -p rustok-distribution --lib --features mod-digital_key,mod-accounting digital_key_accounting`
   exercises configured receipt and issue postings and repeat requests.
 - `cargo check -p rustok-server --lib --no-default-features --features mod-flex,mod-accounting,mod-digital_key`

@@ -53,8 +53,7 @@ for (const snippet of [
 for (const snippet of [
   "fn prepare_write(",
   "fn split_definitions(",
-  "fn split_existing_metadata(",
-  "fn split_patch(",
+  "fn split_by_locale(",
   "fn merge_patch(",
   "fn validate_schema(",
   "struct PreparedAttachedValuesWrite",
@@ -77,8 +76,8 @@ expectContains(
 );
 expectContains(
   "crates/libs/rustok-core/src/field_schema/attached_values.rs",
-  "or_else(|| localized_by_locale.values().next().cloned())",
-  "attached payload resolution to fall back only to existing localized rows",
+  "or_else(|| localized_by_locale.values().find(|values| eligible(values)))",
+  "attached display fallback to select a stored row with an active localized field",
 );
 expectNotContains(
   "crates/libs/rustok-core/src/field_schema/attached_values.rs",

@@ -93,6 +93,12 @@ pub(crate) struct Receipt {
 }
 
 #[derive(Serialize)]
+pub(crate) struct ReceiptStatus {
+    pub id: Uuid,
+    pub issued: bool,
+}
+
+#[derive(Serialize)]
 pub(crate) struct InvoiceView {
     pub id: Uuid,
     pub invoice_id: String,
@@ -150,4 +156,20 @@ pub(crate) struct StockQuery {
     pub from_ms: Option<i64>,
     pub until_ms: Option<i64>,
     pub offset: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PoolReportQuery {
+    pub from_ms: Option<i64>,
+    pub until_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PoolReportRow {
+    pub pool: String,
+    pub received: i64,
+    pub sold: i64,
+    pub available: i64,
+    pub updated_at_ms: Option<i64>,
 }

@@ -342,11 +342,7 @@ async fn trial_balance_does_not_add_different_currencies() {
         .post_transaction(context(tenant, "post"), journal())
         .await
         .unwrap();
-    let mut query = TrialBalanceQuery {
-        currency_code: None,
-        party_id: None,
-        warehouse_id: None,
-    };
+    let mut query = TrialBalanceQuery::default();
     assert_eq!(
         service
             .read_trial_balance(context(tenant, "read"), query.clone())
@@ -370,6 +366,91 @@ async fn trial_balance_does_not_add_different_currencies() {
             .unwrap(),
         60,
     );
+}
+
+async fn verify_period_balance(service: &AccountingJournalService, tenant: Uuid) {
+    provision_chart(service, tenant).await;
+    let item = Uuid::new_v4();
+    let contract = Uuid::new_v4();
+    let from = chrono::DateTime::from_timestamp(1_767_225_600, 0).unwrap();
+    let until = from + chrono::Duration::days(1);
+    for (number, date, amount, item_id, contract_id) in [
+        (
+            "opening",
+            from - chrono::Duration::milliseconds(1),
+            100,
+            item,
+            contract,
+        ),
+        ("first", from, 25, item, contract),
+        (
+            "last",
+            until - chrono::Duration::milliseconds(1),
+            45,
+            item,
+            contract,
+        ),
+        ("next", until, 90, item, contract),
+        ("another-item", from, 99, Uuid::new_v4(), contract),
+        ("another-contract", from, 99, item, Uuid::new_v4()),
+    ] {
+        let mut input = journal();
+        input.transaction_number = Some(number.into());
+        input.posted_at = Some(date);
+        input.lines.truncate(2);
+        for line in &mut input.lines {
+            line.amount_minor = amount;
+            line.item_id = Some(item_id);
+            line.contract_id = Some(contract_id);
+        }
+        service
+            .post_transaction(context(tenant, number), input)
+            .await
+            .unwrap();
+    }
+
+    let query = TrialBalanceQuery {
+        currency_code: Some("USD".into()),
+        from: Some(from),
+        until: Some(until),
+        item_id: Some(item),
+        contract_id: Some(contract),
+        ..Default::default()
+    };
+    let report = service
+        .read_trial_balance(context(tenant, "read-period"), query.clone())
+        .await
+        .unwrap();
+    assert_eq!(report.total_debit_minor, 70);
+    assert_eq!(report.total_credit_minor, 70);
+    assert_eq!(report.lines.len(), 2);
+    for line in report.lines {
+        assert_eq!(line.opening_balance_minor, 100);
+        assert_eq!(line.closing_balance_minor, 170);
+    }
+    let history = service
+        .read_trial_balance(
+            context(tenant, "read-until"),
+            TrialBalanceQuery {
+                from: None,
+                ..query
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(history.total_debit_minor, 170);
+    assert!(
+        history
+            .lines
+            .iter()
+            .all(|line| line.opening_balance_minor == 0)
+    );
+}
+
+#[tokio::test]
+async fn trial_balance_reports_opening_and_turnover_for_an_exact_period() {
+    let (_, tenant, _, service) = setup().await;
+    verify_period_balance(&service, tenant).await;
 }
 
 #[tokio::test]
@@ -458,8 +539,7 @@ async fn postgres_replays_concurrent_posts_and_retains_storno() {
             context(tenant, "balance"),
             TrialBalanceQuery {
                 currency_code: Some("USD".into()),
-                party_id: None,
-                warehouse_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -472,6 +552,7 @@ async fn postgres_replays_concurrent_posts_and_retains_storno() {
             .iter()
             .all(|line| line.closing_balance_minor == 0)
     );
+    verify_period_balance(&service, other).await;
     assert!(
         db.execute_unprepared("TRUNCATE accounting_journal_postings")
             .await
