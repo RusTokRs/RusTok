@@ -16,9 +16,8 @@ use crate::services::event_transport_factory::{
 use crate::services::outbox_retention_worker::{
     outbox_retention_supervisor_metrics_snapshot, owner_receipt_retention_failure_total,
 };
-use chrono::Utc;
 use rustok_api::HostAuthorityContext;
-use rustok_events_module::outbox_relay_worker::RelayMetricsSnapshot;
+use rustok_events_module::OutboxMetricsScrape;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -347,12 +346,6 @@ rustok_runtime_guardrail_event_backpressure_critical_total {critical_count}\n",
     payload
 }
 
-#[derive(Default)]
-struct OutboxMetricsScrape {
-    backlog_size: Option<u64>,
-    payload: String,
-}
-
 fn render_registry_with_outbox_depth(handle: &MetricsHandle, backlog_size: Option<u64>) -> String {
     // The global gauge is an alias of this scrape's durable backlog, not a
     // value from the previous scrape. Hold the lock only while publishing
@@ -370,113 +363,14 @@ fn render_registry_with_outbox_depth(handle: &MetricsHandle, backlog_size: Optio
 }
 
 async fn collect_outbox_metrics(ctx: &ServerRuntimeContext) -> OutboxMetricsScrape {
-    let Some(runtime) = ctx.shared_get::<Arc<EventRuntime>>() else {
-        return OutboxMetricsScrape::default();
-    };
-    let Some(observer) = runtime.outbox_queue_observer(ctx.db()) else {
-        return OutboxMetricsScrape::default();
-    };
-
-    let (backlog_size, dlq_total, retries_total, pending_lag_seconds) =
-        match observer.snapshot().await {
-            Ok(snapshot) => (
-                u64::try_from(snapshot.pending_count).ok(),
-                u64::try_from(snapshot.failed_count).ok(),
-                Some(snapshot.retries_total),
-                Some(pending_event_lag_seconds(
-                    snapshot.oldest_pending_at,
-                    Utc::now(),
-                )),
-            ),
-            Err(_) => {
-                warn!("failed to collect outbox queue metrics");
-                (None, None, None, None)
-            }
-        };
-    let mut payload =
-        format_outbox_metrics_optional(backlog_size, dlq_total, retries_total, pending_lag_seconds);
-    let relay_metrics = runtime
-        .relay_config
-        .as_ref()
-        .map(|relay_config| relay_config.metrics())
-        .unwrap_or_default();
-    payload.push_str(&format_outbox_relay_runtime_metrics(relay_metrics));
-    OutboxMetricsScrape {
-        backlog_size,
-        payload,
+    match ctx.shared_get::<Arc<EventRuntime>>() {
+        Some(runtime) => runtime.scrape_outbox_metrics(ctx.db()).await,
+        None => OutboxMetricsScrape::default(),
     }
-}
-
-fn pending_event_lag_seconds(
-    oldest_pending_created_at: Option<chrono::DateTime<Utc>>,
-    now: chrono::DateTime<Utc>,
-) -> i64 {
-    oldest_pending_created_at.map_or(0, |created_at| (now - created_at).num_seconds().max(0))
-}
-
-fn format_metric_u64(value: Option<u64>) -> String {
-    value.map_or_else(|| "NaN".to_string(), |value| value.to_string())
 }
 
 fn format_metric_i64(value: Option<i64>) -> String {
     value.map_or_else(|| "NaN".to_string(), |value| value.to_string())
-}
-
-fn format_outbox_metrics_optional(
-    backlog_size: Option<u64>,
-    dlq_total: Option<u64>,
-    retries_total: Option<i64>,
-    pending_lag_seconds: Option<i64>,
-) -> String {
-    let status = if backlog_size.is_some()
-        && dlq_total.is_some()
-        && retries_total.is_some()
-        && pending_lag_seconds.is_some()
-    {
-        1
-    } else {
-        0
-    };
-    format!(
-        "rustok_outbox_metrics_collection_status {status}\nrustok_outbox_backlog_size {backlog_size}\nrustok_outbox_dlq_total {dlq_total}\nrustok_outbox_retries_total {retries_total}\nrustok_outbox_pending_lag_seconds {pending_lag_seconds}\n",
-        backlog_size = format_metric_u64(backlog_size),
-        dlq_total = format_metric_u64(dlq_total),
-        retries_total = format_metric_i64(retries_total),
-        pending_lag_seconds = format_metric_i64(pending_lag_seconds),
-    )
-}
-
-#[cfg(test)]
-fn format_outbox_metrics(
-    backlog_size: u64,
-    dlq_total: u64,
-    retries_total: i64,
-    pending_lag_seconds: i64,
-) -> String {
-    format_outbox_metrics_optional(
-        Some(backlog_size),
-        Some(dlq_total),
-        Some(retries_total),
-        Some(pending_lag_seconds),
-    )
-}
-
-fn format_outbox_relay_runtime_metrics(snapshot: RelayMetricsSnapshot) -> String {
-    format!(
-        "rustok_outbox_relay_processed_total {processed_total}\n\
-rustok_outbox_relay_success_total {success_total}\n\
-rustok_outbox_relay_failure_total {failure_total}\n\
-rustok_outbox_relay_retry_total {retry_total}\n\
-rustok_outbox_relay_dlq_total {dlq_total}\n\
-rustok_outbox_relay_latency_ms_total {latency_ms_total}\n\
-rustok_outbox_relay_latency_samples {processed_total}\n",
-        processed_total = snapshot.processed_total,
-        success_total = snapshot.success_total,
-        failure_total = snapshot.failure_total,
-        retry_total = snapshot.retry_total,
-        dlq_total = snapshot.dlq_total,
-        latency_ms_total = snapshot.latency_ms_total,
-    )
 }
 
 fn render_runtime_worker_metrics(ctx: &ServerRuntimeContext) -> String {
@@ -841,10 +735,10 @@ fn format_rbac_metrics(
 #[cfg(test)]
 mod tests {
     use super::{
-        format_email_backend_state, format_email_delivery_metrics, format_outbox_metrics,
-        format_outbox_relay_runtime_metrics, format_rbac_metrics, format_retention_failure_metrics,
-        format_runtime_guardrail_metrics, format_runtime_worker_restart_metrics,
-        format_runtime_worker_state, format_tenant_activity_metrics, format_tenant_cache_metrics,
+        format_email_backend_state, format_email_delivery_metrics, format_rbac_metrics,
+        format_retention_failure_metrics, format_runtime_guardrail_metrics,
+        format_runtime_worker_restart_metrics, format_runtime_worker_state,
+        format_tenant_activity_metrics, format_tenant_cache_metrics,
         format_tenant_locale_cache_metrics, render_auth_lifecycle_metrics,
     };
     use crate::common::settings::EmailProvider;
@@ -865,7 +759,6 @@ mod tests {
         response::IntoResponse,
     };
     use rustok_cache::CacheService;
-    use rustok_events_module::outbox_relay_worker::RelayMetricsSnapshot;
 
     #[tokio::test]
     async fn scrape_refreshes_the_search_rate_limiter_when_it_is_the_only_one_installed() {
@@ -927,16 +820,6 @@ mod tests {
         assert!(
             has_exact_line,
             "metric line `{metric_name}` not found in payload: {payload}"
-        );
-    }
-
-    fn assert_no_metric_line(payload: &str, metric_name: &str) {
-        let has_exact_line = payload.lines().any(|line| {
-            line.starts_with(metric_name) && line.as_bytes().get(metric_name.len()) == Some(&b' ')
-        });
-        assert!(
-            !has_exact_line,
-            "non-canonical metric line `{metric_name}` must not be published: {payload}"
         );
     }
 
@@ -1147,45 +1030,6 @@ mod tests {
     }
 
     #[test]
-    fn outbox_metrics_publish_only_canonical_names() {
-        let payload = format_outbox_metrics(11, 2, 7, 42);
-
-        assert_metric_line(&payload, "rustok_outbox_backlog_size");
-        assert_metric_line(&payload, "rustok_outbox_dlq_total");
-        assert_metric_line(&payload, "rustok_outbox_retries_total");
-        assert_metric_line(&payload, "rustok_outbox_pending_lag_seconds");
-        assert_no_metric_line(&payload, "outbox_backlog_size");
-        assert_no_metric_line(&payload, "outbox_dlq_total");
-        assert_no_metric_line(&payload, "outbox_retries_total");
-        assert!(payload.contains("rustok_outbox_backlog_size 11"));
-        assert!(payload.contains("rustok_outbox_dlq_total 2"));
-        assert!(payload.contains("rustok_outbox_retries_total 7"));
-        assert!(payload.contains("rustok_outbox_pending_lag_seconds 42"));
-    }
-
-    #[test]
-    fn outbox_relay_runtime_metrics_include_throughput_and_latency_counters() {
-        let payload = format_outbox_relay_runtime_metrics(RelayMetricsSnapshot {
-            success_total: 8,
-            failure_total: 2,
-            retry_total: 3,
-            dlq_total: 1,
-            latency_ms_total: 250,
-            processed_total: 10,
-        });
-
-        assert_metric_line(&payload, "rustok_outbox_relay_processed_total");
-        assert_metric_line(&payload, "rustok_outbox_relay_success_total");
-        assert_metric_line(&payload, "rustok_outbox_relay_failure_total");
-        assert_metric_line(&payload, "rustok_outbox_relay_retry_total");
-        assert_metric_line(&payload, "rustok_outbox_relay_dlq_total");
-        assert_metric_line(&payload, "rustok_outbox_relay_latency_ms_total");
-        assert_metric_line(&payload, "rustok_outbox_relay_latency_samples");
-        assert!(payload.contains("rustok_outbox_relay_processed_total 10"));
-        assert!(payload.contains("rustok_outbox_relay_latency_ms_total 250"));
-    }
-
-    #[test]
     fn runtime_worker_metrics_encode_disabled_running_stopped_and_missing_states() {
         let disabled = format_runtime_worker_state("remote_executor_reaper", false, None, false);
         assert!(
@@ -1323,38 +1167,6 @@ mod tests {
         assert!(payload.contains("rustok_tenant_locale_cache_hits_total 8"));
         assert!(payload.contains("rustok_tenant_locale_cache_misses_total 2"));
         assert!(payload.contains("rustok_tenant_locale_db_queries_total 2"));
-    }
-
-    #[test]
-    fn metric_formatters_render_unknown_values_as_nan() {
-        assert_eq!(super::format_metric_u64(None), "NaN");
-        assert_eq!(super::format_metric_i64(None), "NaN");
-    }
-
-    #[test]
-    fn empty_outbox_is_healthy_and_has_zero_pending_lag() {
-        let now = chrono::Utc::now();
-        assert_eq!(super::pending_event_lag_seconds(None, now), 0);
-        assert_eq!(
-            super::pending_event_lag_seconds(Some(now - chrono::Duration::seconds(12)), now),
-            12
-        );
-        assert_eq!(
-            super::pending_event_lag_seconds(Some(now + chrono::Duration::seconds(30)), now),
-            0
-        );
-        let payload = super::format_outbox_metrics_optional(Some(0), Some(0), Some(0), Some(0));
-        assert!(payload.contains("rustok_outbox_metrics_collection_status 1"));
-        assert!(payload.contains("rustok_outbox_pending_lag_seconds 0"));
-    }
-
-    #[test]
-    fn unavailable_outbox_metrics_are_explicit() {
-        let payload = super::format_outbox_metrics_optional(Some(3), None, Some(2), None);
-        assert!(payload.contains("rustok_outbox_metrics_collection_status 0"));
-        assert!(payload.contains("rustok_outbox_backlog_size 3"));
-        assert!(payload.contains("rustok_outbox_dlq_total NaN"));
-        assert!(payload.contains("rustok_outbox_pending_lag_seconds NaN"));
     }
 
     async fn sqlite_search_metrics_fixture() -> ServerRuntimeContext {

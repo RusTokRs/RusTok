@@ -156,6 +156,10 @@ full snapshot, the admin status reads only pending and failed counts, and
 readiness reads only the oldest pending timestamp. The tenant operator view
 uses `tenant_counters(tenant_id)`; the server exposes it to the native admin
 through the read-only `rustok-api` diagnostics port after tenant authorization.
+With `outbox-worker`, `EventRuntime::scrape_outbox_metrics` projects the
+existing queue and relay Prometheus series without exposing the relay to the
+host's metrics endpoint. An inactive transport contributes no series; an
+unavailable admitted queue reports an unknown (`NaN`) backlog, not zero.
 
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.

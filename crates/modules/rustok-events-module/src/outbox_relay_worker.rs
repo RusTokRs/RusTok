@@ -255,7 +255,7 @@ mod outbox_relay_shutdown_tests {
         let event = EventEnvelope::new(
             tenant_id,
             None,
-            rustok_events::DomainEvent::TenantUpdated { tenant_id },
+            rustok_core::events::DomainEvent::TenantUpdated { tenant_id },
         );
         entity::Entity::insert(entity::ActiveModel {
             id: Set(event.id),

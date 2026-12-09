@@ -72,6 +72,11 @@ mod outbox_intake;
 #[cfg(feature = "outbox-publisher")]
 pub use outbox_intake::OutboxIntakeSource;
 
+#[cfg(feature = "outbox-worker")]
+mod outbox_metrics;
+#[cfg(feature = "outbox-worker")]
+pub use outbox_metrics::OutboxMetricsScrape;
+
 #[cfg(feature = "outbox-publisher")]
 mod observation;
 #[cfg(feature = "outbox-publisher")]

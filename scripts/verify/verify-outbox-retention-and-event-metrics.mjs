@@ -286,7 +286,12 @@ requireText(localDelivery, ".listeners.publish_contract_envelope(envelope).await
 requireText(localDelivery, "EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed)", "local failure must remain observable");
 requireText(factory, "single_node_contract_wrapped_root_requires_acknowledged_handlers", "wrapped root regression must remain present");
 requireText(relayWorker, "pub async fn verify_startup_route(&self)", "Events must expose relay startup admission");
-requireText(serverMetrics, ".map(|relay_config| relay_config.metrics())", "host must consume Events relay metrics");
+const eventsMetrics = readRepo("crates/modules/rustok-events-module/src/outbox_metrics.rs");
+requireText(serverMetrics, "runtime.scrape_outbox_metrics(ctx.db()).await", "host must use the Events metrics projection");
+requireText(eventsMetrics, ".map(|config| config.metrics())", "Events must include the admitted relay's metrics");
+if (/rustok_outbox::|RelayMetricsSnapshot|\.relay_config/.test(serverMetrics)) {
+  failures.push("server metrics must not inspect the Outbox relay");
+}
 if (/struct LocalEventDeliveryTransport\s*\{/.test(factory) || /self\.local\.publish_contract\(/.test(localDelivery)) {
   failures.push("local SQL delivery must not bypass the Events acknowledged target");
 }
