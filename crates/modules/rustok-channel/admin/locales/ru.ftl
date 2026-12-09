@@ -175,3 +175,6 @@ channel-policies-renamed = Название набора правил сохра
 channel-legacyName-title = Прежнее название (язык неизвестен)
 channel-legacyName-hint = Перед сохранением выберите язык админки. Копирование только заполняет поле.
 channel-legacyName-copy = Подставить в поле
+
+channel-nameLanguage = Язык названия
+channel-error-createNameContextChanged = Язык названия или сайт изменился. Очистите поле и введите название заново для текущего сайта и языка.

@@ -26,21 +26,44 @@ pub async fn round_trip(
     ))
     .await?;
     let owner = ChannelService::new(db.clone());
-    let channel = owner
-        .create_channel(CreateChannelInput {
-            tenant_id: tenant,
-            slug: "translated-channel".into(),
-            name: "Online shop".into(),
-            settings: None,
-        })
+    let english = owner
+        .clone()
+        .with_effective_locale(TenantLocale::new("en")?.into());
+    let channel_input = CreateChannelInput {
+        tenant_id: tenant,
+        slug: "translated-channel".into(),
+        name: "Online shop".into(),
+        settings: None,
+    };
+    let policy_input = CreateChannelResolutionPolicySetInput {
+        tenant_id: tenant,
+        slug: "translated-policy".into(),
+        name: "Default policy".into(),
+        is_active: false,
+    };
+    assert!(matches!(
+        english.create_channel_with_name_locale(channel_input.clone(), Some("fr")).await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+    assert!(matches!(
+        english.create_resolution_policy_set_with_name_locale(
+            CreateChannelResolutionPolicySetInput { is_active: true, ..policy_input.clone() },
+            Some("fr-CA"),
+        ).await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+    // No parent, default, active policy, or journal row is created on mismatch.
+    // Reusing the same slugs after rejection verifies that the owner inserted nothing.
+    let catalog = owner
+        .read_admin_catalog(tenant, ChannelBootstrapRequest::default())
         .await?;
-    let policy = owner
-        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-            tenant_id: tenant,
-            slug: "translated-policy".into(),
-            name: "Default policy".into(),
-            is_active: false,
-        })
+    assert!(catalog.channels.is_empty());
+    assert!(catalog.policy_sets.is_empty());
+    let channel = english
+        .create_channel_with_name_locale(channel_input, Some("en"))
+        .await?;
+    let policy = english
+        .create_resolution_policy_set_with_name_locale(policy_input, Some("en"))
         .await?;
     let mut extensions = ModuleRuntimeExtensions::default();
     register_channel_translation_target_provider(&mut extensions, owner.clone())?;

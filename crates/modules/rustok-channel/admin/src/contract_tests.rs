@@ -202,6 +202,7 @@ fn payload_dto_serde_roundtrips() {
         slug: "b2b".to_string(),
         name: "B2B Channel".to_string(),
         settings: Some(json!({"currency": "EUR"})),
+        expected_name_locale: Some("fr".into()),
     };
     let s = serde_json::to_string(&create_channel).unwrap();
     let d: CreateChannelPayload = serde_json::from_str(&s).unwrap();
@@ -238,6 +239,7 @@ fn payload_dto_serde_roundtrips() {
         slug: "mobile-policy".to_string(),
         name: "Mobile Policy".to_string(),
         is_active: true,
+        expected_name_locale: Some("fr".into()),
     };
     let s = serde_json::to_string(&policy_set_payload).unwrap();
     let d: CreateResolutionPolicySetPayload = serde_json::from_str(&s).unwrap();

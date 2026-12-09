@@ -130,6 +130,12 @@ form (or its explicit absence). Under the owner write lock, either a changed
 effective locale or a changed exact row rejects a stale edit. The locale is a
 precondition, never a request override. Older programmatic patches without this
 optional precondition keep their existing behavior.
+New Channel and policy set forms also display and assert the name language
+before the first write. When the request language changes before submission,
+the owner creates neither the resource nor its name. In the Channel form a
+non-empty draft remains bound to its original site and locale until cleared.
+Programmatic creates without the optional language assertion remain compatible.
+
 
 The Translation provider exposes `name` for two typed identities (channel and
 resolution policy set). Exact source and target names live in the same owner

@@ -198,6 +198,9 @@ pub struct CreateChannelPayload {
     pub slug: String,
     pub name: String,
     pub settings: Option<Value>,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -244,6 +247,9 @@ pub struct CreateResolutionPolicySetPayload {
     pub slug: String,
     pub name: String,
     pub is_active: bool,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

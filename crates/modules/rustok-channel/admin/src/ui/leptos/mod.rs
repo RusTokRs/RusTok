@@ -151,6 +151,33 @@ pub fn ChannelAdmin() -> impl IntoView {
             ((tenant_value, refresh, input), request.await)
         },
     );
+    // Bind the non-empty draft to the catalog language and tenant observed when
+    // typing began. A later resource refresh must not relabel an existing draft.
+    let create_scope = Memo::new(move |_| {
+        let expected = (tenant.get(), refresh_nonce.get(), selection());
+        let (loaded, data) = bootstrap.get()?;
+        let data = data.ok()?;
+        (loaded == expected && !data.exact_names.locale.is_empty()).then_some(
+            crate::core::CreateNameScope {
+                tenant: loaded.0,
+                locale: data.exact_names.locale,
+            },
+        )
+    });
+    let draft_scope = RwSignal::new(crate::core::CreateNameDraft::default());
+    let bind_create_name = Callback::new(move |name: String| {
+        draft_scope.update(|draft| draft.observe(&name, create_scope.get_untracked()));
+    });
+    let name_language_label = t(
+        ui_locale.as_deref(),
+        "channel.nameLanguage",
+        "Name language",
+    );
+    let draft_scope_error = t(
+        ui_locale.as_deref(),
+        "channel.error.createNameContextChanged",
+        "The name language or site changed. Clear the name and enter it again for the current site and language.",
+    );
     let create_channel_query_writer = query_writer.clone();
 
     Effect::new(move |_| {
@@ -194,6 +221,19 @@ pub fn ChannelAdmin() -> impl IntoView {
 
     let on_create = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if create_busy.get_untracked() {
+            return;
+        }
+        let draft = draft_scope.get_untracked();
+        let Some(scope) = draft
+            .bound()
+            .filter(|draft| create_scope.get_untracked().as_ref() == Some(*draft))
+        else {
+            set_error.set(Some(draft_scope_error.clone()));
+            return;
+        };
+        let expected_name_locale = scope.locale.clone();
+        let draft_tenant = scope.tenant.clone();
         create_busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -202,7 +242,7 @@ pub fn ChannelAdmin() -> impl IntoView {
 
         spawn_local({
             let token_value = token.get_untracked();
-            let tenant_value = tenant.get_untracked();
+            let tenant_value = draft_tenant;
             let slug = create_slug.get_untracked();
             let name = create_name.get_untracked();
             async move {
@@ -214,6 +254,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                         slug,
                         name,
                         settings: Some(serde_json::json!({})),
+                        expected_name_locale: Some(expected_name_locale),
                     },
                 )
                 .await;
@@ -228,6 +269,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                         )));
                         create_slug.set(String::new());
                         create_name.set(String::new());
+                        draft_scope.set(crate::core::CreateNameDraft::Empty);
                         create_channel_query_writer
                             .replace_value(AdminQueryKey::ChannelId.as_str(), channel.id.clone());
                         set_refresh_nonce.update(|value| *value += 1);
@@ -292,15 +334,23 @@ pub fn ChannelAdmin() -> impl IntoView {
                                 aria_label=name_label.clone()
                                 value=create_name.read_only()
                                 set_value=create_name.write_only()
+                                on_change=bind_create_name
+                                disabled=move || create_scope.get().is_none() || create_busy.get()
+                                required=true
                             />
                             <Button
                                 r#type="submit"
                                 loading=move || create_busy.get()
-                                disabled=move || create_busy.get()
+                                disabled=move || create_busy.get() || create_scope.get().is_none()
                             >
                                 {move || if create_busy.get() { creating_label.clone() } else { create_label.clone() }}
                             </Button>
                         </form>
+                        <p class="mt-2 text-sm text-muted-foreground" aria-live="polite">
+                            {move || draft_scope.get().bound().cloned().or_else(|| create_scope.get()).map(|scope| {
+                                format!("{name_language_label}: {}", scope.locale)
+                            })}
+                        </p>
                         <Show when=move || feedback.get().is_some()>
                             <Alert variant=AlertVariant::Success class="mt-4">
                                 {move || feedback.get().unwrap_or_default()}

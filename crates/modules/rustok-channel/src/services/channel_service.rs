@@ -260,6 +260,15 @@ impl ChannelService {
         &self,
         input: CreateChannelInput,
     ) -> ChannelResult<ChannelResponse> {
+        self.create_channel_with_name_locale(input, None).await
+    }
+
+    /// The client may assert the language it saw, but cannot select the write language.
+    pub async fn create_channel_with_name_locale(
+        &self,
+        input: CreateChannelInput,
+        expected_name_locale: Option<&str>,
+    ) -> ChannelResult<ChannelResponse> {
         if input.tenant_id.is_nil() {
             return Err(ChannelError::Validation(
                 "channel tenant_id must not be nil".to_string(),
@@ -268,6 +277,9 @@ impl ChannelService {
         let slug = normalize_channel_slug(&input.slug)?;
         let name = normalize_channel_name(&input.name)?;
 
+        if let Some(locale) = &self.locale {
+            check_expected_name_locale(locale, expected_name_locale)?;
+        }
         // The default flag and the slug are both unique per tenant, so the insert
         // is the conflict test: a pre-flight `SELECT` would still race, and the
         // database is the only authority that can decide the winner.
@@ -295,6 +307,7 @@ impl ChannelService {
             match model.insert(&txn).await {
                 Ok(model) => {
                     let locale = self.write_locale(&txn, model.tenant_id).await?;
+                    check_expected_name_locale(&locale, expected_name_locale)?;
                     set_channel_name(&txn, model.tenant_id, model.id, &locale, name.clone())
                         .await?;
                     self.publish_index_refresh(&txn, model.tenant_id, model.id, false)
@@ -1413,6 +1426,16 @@ impl ChannelService {
         &self,
         input: CreateChannelResolutionPolicySetInput,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        self.create_resolution_policy_set_with_name_locale(input, None)
+            .await
+    }
+
+    /// The client may assert the language it saw, but cannot select the write language.
+    pub async fn create_resolution_policy_set_with_name_locale(
+        &self,
+        input: CreateChannelResolutionPolicySetInput,
+        expected_name_locale: Option<&str>,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         if input.tenant_id.is_nil() {
             return Err(ChannelError::Validation(
                 "policy set tenant_id must not be nil".to_string(),
@@ -1434,6 +1457,9 @@ impl ChannelService {
         // Creating an already-active set and activating it must be one atomic
         // step: with two transactions a concurrent activation could leave the
         // tenant with no active set (or with the wrong one) in between.
+        if let Some(locale) = &self.locale {
+            check_expected_name_locale(locale, expected_name_locale)?;
+        }
         let now = chrono::Utc::now().into();
         let txn = self.db.begin().await?;
         let inserted = ChannelResolutionPolicySetActiveModel {
@@ -1461,6 +1487,7 @@ impl ChannelService {
         };
 
         let locale = self.write_locale(&txn, inserted.tenant_id).await?;
+        check_expected_name_locale(&locale, expected_name_locale)?;
         set_policy_name(&txn, inserted.tenant_id, inserted.id, &locale, name).await?;
 
         if input.is_active
@@ -2474,6 +2501,17 @@ async fn policy_names(
     localized_names(db, tenant_id, requested, fallback, translations).await
 }
 
+fn check_expected_name_locale(actual: &RuntimeLocale, expected: Option<&str>) -> ChannelResult<()> {
+    if let Some(expected) = expected {
+        let expected = RuntimeLocale::new(expected)
+            .map_err(|error| ChannelError::Validation(error.to_string()))?;
+        if &expected != actual {
+            return Err(ChannelError::stale_name_edit());
+        }
+    }
+    Ok(())
+}
+
 async fn current_name_for_edit(
     txn: &DatabaseTransaction,
     tenant: Uuid,
@@ -2482,13 +2520,7 @@ async fn current_name_for_edit(
     locale: &RuntimeLocale,
     edit: Option<&ChannelNameEdit>,
 ) -> ChannelResult<Option<String>> {
-    if let Some(edit) = edit {
-        let observed_locale = RuntimeLocale::new(&edit.locale)
-            .map_err(|error| ChannelError::Validation(error.to_string()))?;
-        if &observed_locale != locale {
-            return Err(ChannelError::stale_name_edit());
-        }
-    }
+    check_expected_name_locale(locale, edit.map(|edit| edit.locale.as_str()))?;
     let row = translation_journal::exact_names(txn, tenant, kind, &[id], locale.as_str())
         .await?
         .pop();

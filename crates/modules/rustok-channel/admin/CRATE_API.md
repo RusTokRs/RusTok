@@ -10,6 +10,9 @@
 
 ### Models
 - `ChannelAdminBootstrap`: Complete bootstrap payload for channel administration, including exact name revisions for conditional renames.
+- `CreateChannelPayload` and `CreateResolutionPolicySetPayload`: the optional
+  expected name locale only checks the observed form language against the host
+  locale; it is not a locale override.
 - `ResolvedChannelContext`: Runtime resolution context for current request.
 - `ChannelDetail`: Channel representation with target, module, and OAuth associations.
 - `ChannelRecord`: Core channel entity record.

@@ -10,6 +10,37 @@ use crate::model::{
     UpdateResolutionRulePayload,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CreateNameScope {
+    pub(crate) tenant: Option<String>,
+    pub(crate) locale: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum CreateNameDraft {
+    #[default]
+    Empty,
+    Unbound,
+    Bound(CreateNameScope),
+}
+
+impl CreateNameDraft {
+    pub(crate) fn observe(&mut self, text: &str, scope: Option<CreateNameScope>) {
+        if text.trim().is_empty() {
+            *self = Self::Empty;
+        } else if matches!(self, Self::Empty) {
+            *self = scope.map_or(Self::Unbound, Self::Bound);
+        }
+    }
+
+    pub(crate) fn bound(&self) -> Option<&CreateNameScope> {
+        match self {
+            Self::Bound(scope) => Some(scope),
+            Self::Empty | Self::Unbound => None,
+        }
+    }
+}
+
 pub(crate) fn policy_set_rename_payload(
     name: &str,
     name_edit: crate::model::ChannelNameEdit,
@@ -635,6 +666,30 @@ mod tests {
         let inactive = channel_status_badge(false);
         assert_eq!(inactive.label_key, "channel.card.statusInactive");
         assert_eq!(inactive.label_fallback, "Inactive");
+    }
+
+    #[test]
+    fn new_name_draft_does_not_change_language_or_tenant_until_cleared() {
+        let french = CreateNameScope {
+            tenant: Some("first".into()),
+            locale: "fr".into(),
+        };
+        let english = CreateNameScope {
+            tenant: Some("second".into()),
+            locale: "en".into(),
+        };
+        let mut draft = CreateNameDraft::default();
+        draft.observe("Boutique", Some(french.clone()));
+        draft.observe("Boutique corrigée", Some(english.clone()));
+        assert_eq!(draft.bound(), Some(&french));
+        draft.observe(" ", Some(english.clone()));
+        draft.observe("Shop", Some(english.clone()));
+        assert_eq!(draft.bound(), Some(&english));
+
+        let mut unknown = CreateNameDraft::default();
+        unknown.observe("Shop", None);
+        unknown.observe("Shop again", Some(english));
+        assert!(unknown.bound().is_none());
     }
 
     fn test_name_edit() -> crate::model::ChannelNameEdit {

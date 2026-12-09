@@ -22,6 +22,9 @@ pub struct CreateChannelRequest {
     pub slug: String,
     pub name: String,
     pub settings: Option<Value>,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 pub fn create_channel_input(tenant_id: Uuid, input: CreateChannelRequest) -> CreateChannelInput {
@@ -39,6 +42,7 @@ impl From<CreateChannelInput> for CreateChannelRequest {
             slug: input.slug,
             name: input.name,
             settings: input.settings,
+            expected_name_locale: None,
         }
     }
 }
@@ -223,6 +227,9 @@ pub struct CreateResolutionPolicySetRequest {
     pub slug: String,
     pub name: String,
     pub is_active: bool,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

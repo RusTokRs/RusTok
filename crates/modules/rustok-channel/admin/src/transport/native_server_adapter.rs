@@ -689,12 +689,15 @@ pub(super) async fn channel_create_native(
         let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
             .with_effective_locale(channel_write_locale().await?);
         let channel = service
-            .create_channel(CreateChannelInput {
-                tenant_id: tenant.id,
-                slug: payload.slug,
-                name: payload.name,
-                settings: payload.settings,
-            })
+            .create_channel_with_name_locale(
+                CreateChannelInput {
+                    tenant_id: tenant.id,
+                    slug: payload.slug,
+                    name: payload.name,
+                    settings: payload.settings,
+                },
+                payload.expected_name_locale.as_deref(),
+            )
             .await
             .map_err(ServerFnError::new)?;
 
@@ -1245,12 +1248,15 @@ pub(super) async fn channel_create_resolution_policy_set_native(
         let service =
             ChannelService::new(db.clone()).with_effective_locale(channel_write_locale().await?);
         let policy_set = service
-            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
-                tenant_id: tenant.id,
-                slug: payload.slug,
-                name: payload.name,
-                is_active: payload.is_active,
-            })
+            .create_resolution_policy_set_with_name_locale(
+                CreateChannelResolutionPolicySetInput {
+                    tenant_id: tenant.id,
+                    slug: payload.slug,
+                    name: payload.name,
+                    is_active: payload.is_active,
+                },
+                payload.expected_name_locale.as_deref(),
+            )
             .await
             .map_err(ServerFnError::new)?;
 

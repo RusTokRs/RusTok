@@ -139,8 +139,12 @@ async fn create_channel(
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let expected_locale = input.expected_name_locale.take();
     let channel = service
-        .create_channel(create_channel_input(tenant.id, input))
+        .create_channel_with_name_locale(
+            create_channel_input(tenant.id, input),
+            expected_locale.as_deref(),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -520,8 +524,12 @@ async fn create_resolution_policy_set(
 
     let service = ChannelService::new(ctx.db_clone())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let expected_locale = input.expected_name_locale.take();
     let policy_set = service
-        .create_resolution_policy_set(create_resolution_policy_set_input(tenant.id, input))
+        .create_resolution_policy_set_with_name_locale(
+            create_resolution_policy_set_input(tenant.id, input),
+            expected_locale.as_deref(),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
