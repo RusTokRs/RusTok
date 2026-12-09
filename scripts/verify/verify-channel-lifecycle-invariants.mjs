@@ -167,7 +167,8 @@ requireText(service, "ChannelError::Conflict(format!(", "owner returns a typed c
 const defaultPromotionPattern =
   /map_unique_violation\(\s*error,\s*"promote the tenant default channel",?\s*\)/;
 const defaultPromotion = functionBody(service, "async fn replace_default_channel(");
-const oldestPromotion = functionBody(service, "async fn promote_oldest_active_channel(");
+const lockedPromotion = functionBody(service, "async fn promote_locked_channel(");
+const oldestSuccessor = functionBody(service, "async fn lock_oldest_active_successor(");
 const activation = functionBody(service, "pub async fn set_channel_active(");
 const creation = functionBody(service, "pub async fn create_channel_with_name_locale(");
 const missingDefault = functionBody(service, "async fn claim_missing_default_after_write(");
@@ -191,36 +192,51 @@ requireOrder(
 );
 
 for (const [name, body] of [
-  ["replace_default_channel", defaultPromotion],
-  ["promote_oldest_active_channel", oldestPromotion],
+  ["promote_locked_channel", lockedPromotion],
   ["claim_missing_default_after_write", missingDefault],
 ]) {
   requirePattern(body, defaultPromotionPattern, `default promotion must map conflicts in ${name}`);
 }
-for (const name of ["set_channel_active", "delete_channel"]) {
+requireText(oldestSuccessor, ".order_by_asc(channel::Column::CreatedAt)", "oldest active channel is selected");
+requireText(oldestSuccessor, ".filter(channel::Column::Id.ne(previous_id))", "outgoing default cannot be promoted");
+requireText(oldestSuccessor, "Self::lock_channel_selection(txn, selection)", "the successor row is locked before demotion");
+for (const [name, firstWrite] of [
+  ["set_channel_active", "active.update(&txn)"],
+  ["delete_channel", "channel::Entity::delete_many()"],
+]) {
   const body = functionBody(service, `pub async fn ${name}(`);
-  requireText(
-    body,
-    "self.promote_oldest_active_channel(&txn, tenant_id,",
-    `${name} must promote the oldest active channel in the same transaction`,
-  );
+  requireOrder(body, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write", `${name} locks the tenant before channel rows`);
+  requireOrder(body, "Self::lock_oldest_active_successor(&txn,", firstWrite, `${name} locks the successor before writes`);
+  requireOrder(body, firstWrite, "self.promote_locked_channel(&txn, successor,", `${name} must promote the successor after the old default is retired`);
 }
+const bootstrap = functionBody(service, "pub async fn ensure_initial_default_channel(");
+for (const [name, body, lock, firstAction] of [
+  ["bootstrap", bootstrap, "self.begin_lifecycle_tx(tenant_id)", ".execute_raw("],
+  ["creation", creation, "self.begin_lifecycle_tx(input.tenant_id)", "model.insert(&txn)"],
+  ["manual promotion", defaultPromotion, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write"],
+]) {
+  requireOrder(body, lock, firstAction, `${name} follows the tenant lifecycle lock order`);
+}
+const lifecycleTransaction = functionBody(service, "async fn begin_lifecycle_tx(");
+requireText(lifecycleTransaction, "pg_advisory_xact_lock", "PostgreSQL lifecycle updates are serialized until commit");
+requireText(lifecycleTransaction, "rustok:channel:lifecycle:", "lifecycle lock is namespaced and tenant-scoped");
 const policySites =
   service.match(
     /map_unique_violation\(\s*error,\s*"activate the tenant resolution policy set",?\s*\)/g,
   )?.length ?? 0;
 if (policySites < 1) problems.push("policy-set activation must map conflicts");
 
-const defaultClearBeforeSet =
-  "replace_default_channel clears the previous default before setting the new one";
-for (const clearWrite of ["clear.exec_with_returning(&txn).await?", "clear.exec(&txn).await?"]) {
-  requireOrder(defaultPromotion, clearWrite, "active.is_default = Set(true);", defaultClearBeforeSet);
-}
 requireOrder(
-  defaultPromotion.replace(/\s+/g, " "),
-  "active.is_default = Set(true);",
-  ".update(&txn)",
-  "replace_default_channel persists the new default in the same transaction",
+  defaultPromotion,
+  "Self::lock_channel_selection(&txn, previous)",
+  "demoted.update(&txn)",
+  "manual default replacement locks the old row before writing",
+);
+requireOrder(
+  defaultPromotion,
+  "demoted.update(&txn)",
+  "self.promote_locked_channel(&txn, target, now)",
+  "manual default replacement demotes the old default before promoting the new one",
 );
 
 const policyPromotion = functionBody(service, "async fn replace_active_policy_set_in_tx(");

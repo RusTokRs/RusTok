@@ -261,6 +261,33 @@ impl ChannelService {
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
     }
 
+    /// Serialize only changes that can elect or remove the default for this
+    /// tenant. Take the advisory lock before any row locks or writes so two
+    /// lifecycle commands cannot lock the old and new default in opposite order.
+    async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
+        let txn = self.db.begin().await?;
+        if txn.get_database_backend() == DbBackend::Postgres {
+            txn.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pg_advisory_xact_lock(hashtextextended('rustok:channel:lifecycle:' || $1::uuid::text, 0))",
+                [tenant_id.into()],
+            ))
+            .await?;
+        }
+        Ok(txn)
+    }
+
+    fn lock_channel_selection(
+        txn: &DatabaseTransaction,
+        selection: sea_orm::Select<channel::Entity>,
+    ) -> sea_orm::Select<channel::Entity> {
+        if txn.get_database_backend() == DbBackend::Postgres {
+            selection.lock_exclusive()
+        } else {
+            selection
+        }
+    }
+
     pub(crate) async fn load_channel_for_write(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -268,12 +295,7 @@ impl ChannelService {
     ) -> ChannelResult<channel::Model> {
         let query =
             channel::Entity::find_by_id(channel_id).filter(channel::Column::TenantId.eq(tenant_id));
-        let query = if txn.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query
+        Self::lock_channel_selection(txn, query)
             .one(txn)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))
@@ -300,7 +322,7 @@ impl ChannelService {
             return Ok(());
         }
         let channel_id = generate_id();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let inserted = txn
             .execute_raw(Statement::from_sql_and_values(
                 txn.get_database_backend(),
@@ -377,7 +399,7 @@ impl ChannelService {
 
         // Choose the default after the insert, not against a snapshot taken
         // before a concurrent deactivation or deletion can finish.
-        let txn = self.db.begin().await?;
+        let txn = self.begin_lifecycle_tx(input.tenant_id).await?;
         let model = model.insert(&txn).await.map_err(|error| {
             if is_unique_violation(&error) && is_channel_slug_conflict(&error) {
                 ChannelError::SlugAlreadyExists(slug)
@@ -494,7 +516,7 @@ impl ChannelService {
         channel_id: Uuid,
         is_active: bool,
     ) -> ChannelResult<ChannelResponse> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         if channel.is_active == is_active {
             let response = self.project_channel(&txn, channel).await?;
@@ -502,6 +524,11 @@ impl ChannelService {
             return Ok(response);
         }
 
+        let successor = if !is_active && channel.is_default {
+            Self::lock_oldest_active_successor(&txn, tenant_id, channel_id).await?
+        } else {
+            None
+        };
         let now = chrono::Utc::now().into();
         let mut active: channel::ActiveModel = channel.clone().into();
         active.is_active = Set(is_active);
@@ -517,9 +544,8 @@ impl ChannelService {
         };
         self.publish_index_refresh(&txn, tenant_id, channel_id, false)
             .await?;
-        if !is_active && channel.is_default {
-            self.promote_oldest_active_channel(&txn, tenant_id, now)
-                .await?;
+        if let Some(successor) = successor {
+            self.promote_locked_channel(&txn, successor, now).await?;
         }
 
         let response = self.project_channel(&txn, updated).await?;
@@ -540,10 +566,14 @@ impl ChannelService {
         tenant_id: Uuid,
         channel_id: Uuid,
     ) -> ChannelResult<ChannelResponse> {
-        let txn = self.db.begin().await?;
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
-        let was_default = channel.is_default;
+        let successor = if channel.is_default {
+            Self::lock_oldest_active_successor(&txn, tenant_id, id).await?
+        } else {
+            None
+        };
         let response = self.project_channel(&txn, channel).await?;
         let deleted = channel::Entity::delete_many()
             .filter(channel::Column::Id.eq(id))
@@ -557,8 +587,8 @@ impl ChannelService {
         translation_journal::record(&txn, tenant_id, NameKind::Channel, id, None).await?;
         self.publish_index_refresh(&txn, tenant_id, id, true)
             .await?;
-        if was_default {
-            self.promote_oldest_active_channel(&txn, tenant_id, chrono::Utc::now().into())
+        if let Some(successor) = successor {
+            self.promote_locked_channel(&txn, successor, chrono::Utc::now().into())
                 .await?;
         }
 
@@ -2195,33 +2225,40 @@ impl ChannelService {
             .map_err(|error| map_unique_violation(error, "promote the tenant default channel"))
     }
 
-    async fn promote_oldest_active_channel(
-        &self,
+    /// Acquire the successor row before writes to avoid waiting on a row
+    /// held by a settings edit that is itself waiting on cache invalidation.
+    async fn lock_oldest_active_successor(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
-        now: chrono::DateTime<chrono::FixedOffset>,
-    ) -> ChannelResult<()> {
+        previous_id: Uuid,
+    ) -> ChannelResult<Option<channel::Model>> {
         let selection = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
+            .filter(channel::Column::Id.ne(previous_id))
             .filter(channel::Column::IsActive.eq(true))
             .order_by_asc(channel::Column::CreatedAt)
             .order_by_asc(channel::Column::Id);
-        let selection = if txn.get_database_backend() == DbBackend::Postgres {
-            selection.lock_exclusive()
-        } else {
-            selection
-        };
-        if let Some(promoted) = selection.one(txn).await? {
-            let promoted_id = promoted.id;
-            let mut active: channel::ActiveModel = promoted.into();
-            active.is_default = Set(true);
-            active.updated_at = Set(now);
-            active.update(txn).await.map_err(|error| {
-                map_unique_violation(error, "promote the tenant default channel")
-            })?;
-            self.publish_index_refresh(txn, tenant_id, promoted_id, false)
-                .await?;
-        }
+        Ok(Self::lock_channel_selection(txn, selection)
+            .one(txn)
+            .await?)
+    }
+
+    async fn promote_locked_channel(
+        &self,
+        txn: &DatabaseTransaction,
+        channel: channel::Model,
+        now: chrono::DateTime<chrono::FixedOffset>,
+    ) -> ChannelResult<()> {
+        let (tenant_id, id) = (channel.tenant_id, channel.id);
+        let mut active: channel::ActiveModel = channel.into();
+        active.is_default = Set(true);
+        active.updated_at = Set(now);
+        active
+            .update(txn)
+            .await
+            .map_err(|error| map_unique_violation(error, "promote the tenant default channel"))?;
+        self.publish_index_refresh(txn, tenant_id, id, false)
+            .await?;
         Ok(())
     }
 
@@ -2237,7 +2274,7 @@ impl ChannelService {
         channel_id: Uuid,
     ) -> ChannelResult<()> {
         let now = chrono::Utc::now().fixed_offset();
-        let txn = self.db.begin().await?;
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
 
         let target = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         if !target.is_active {
@@ -2248,31 +2285,24 @@ impl ChannelService {
             return Ok(());
         }
 
-        let clear = channel::Entity::update_many()
-            .col_expr(channel::Column::IsDefault, Expr::value(false))
-            .col_expr(channel::Column::UpdatedAt, Expr::value(now))
+        let previous = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::Id.ne(channel_id))
             .filter(channel::Column::IsDefault.eq(true));
-        if self.index_events.is_some() && txn.get_database_backend() == DbBackend::Postgres {
-            for demoted in clear.exec_with_returning(&txn).await? {
-                self.publish_index_refresh(&txn, tenant_id, demoted.id, false)
-                    .await?;
-            }
-        } else {
-            clear.exec(&txn).await?;
+        if let Some(previous) = Self::lock_channel_selection(&txn, previous)
+            .one(&txn)
+            .await?
+        {
+            let previous_id = previous.id;
+            let mut demoted: channel::ActiveModel = previous.into();
+            demoted.is_default = Set(false);
+            demoted.updated_at = Set(now);
+            demoted.update(&txn).await?;
+            self.publish_index_refresh(&txn, tenant_id, previous_id, false)
+                .await?;
         }
 
-        let mut active: channel::ActiveModel = target.into();
-        active.is_default = Set(true);
-        active.updated_at = Set(now);
-        active
-            .update(&txn)
-            .await
-            .map_err(|error| map_unique_violation(error, "promote the tenant default channel"))?;
-        self.publish_index_refresh(&txn, tenant_id, channel_id, false)
-            .await?;
-
+        self.promote_locked_channel(&txn, target, now).await?;
         txn.commit().await?;
         Ok(())
     }

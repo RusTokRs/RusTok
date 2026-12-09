@@ -55,6 +55,8 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_initial_channel_provisioning(&db).await?;
         verify_concurrent_reactivation(&db).await?;
         verify_creation_waiting_on_default_deactivation(&db).await?;
+        verify_manual_default_order(&db, false).await?;
+        verify_manual_default_order(&db, true).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -190,29 +192,7 @@ async fn verify_creation_waiting_on_default_deactivation(db: &DatabaseConnection
         .await?;
 
     let commit_when_insert_waits = async move {
-        // Observe the actual lock wait rather than relying on a sleep to make
-        // the insert overlap the deactivation; the disposable DB is isolated.
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let waiting: bool = db
-                    .query_one_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-                         WHERE datname = current_database() \
-                           AND CAST($1 AS INTEGER) = ANY(pg_blocking_pids(pid))) AS waiting",
-                        [pid.into()],
-                    ))
-                    .await?
-                    .ok_or("missing PostgreSQL lock observation")?
-                    .try_get("", "waiting")?;
-                if waiting {
-                    return Ok::<(), Box<dyn Error>>(());
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .map_err(|_| "channel insert did not wait for the pending deactivation")??;
+        wait_for_blocked_backend(db, pid, None).await?;
         deactivation.commit().await?;
         Ok::<(), Box<dyn Error>>(())
     };
@@ -235,6 +215,95 @@ async fn verify_creation_waiting_on_default_deactivation(db: &DatabaseConnection
         .ok_or("default was lost")?;
     assert_eq!(default.channel.id, created.id);
     Ok(())
+}
+
+async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> TestResult {
+    let tenant = Uuid::new_v4();
+    let slug = if delete {
+        "default-delete"
+    } else {
+        "default-deactivate"
+    };
+    seed_tenant(db, tenant, slug).await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let previous_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing initial default")?
+        .channel
+        .id;
+    let target_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "replacement".into(),
+            name: "Replacement".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+
+    // Pause explicit promotion after it enters the lifecycle critical section
+    // but before it locks its target. The outgoing command must queue without
+    // taking the old default's row lock.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channels WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [tenant.into(), target_id.into()],
+    )).await?.ok_or("missing target row")?.try_get("", "pid")?;
+    let setter = service.clone();
+    let promote = tokio::spawn(async move {
+        setter
+            .set_default_channel_for_tenant(tenant, target_id)
+            .await
+    });
+    let setter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let mutator = service.clone();
+    let retire = tokio::spawn(async move {
+        if delete {
+            mutator.delete_channel(tenant, previous_id).await
+        } else {
+            mutator.set_channel_active(tenant, previous_id, false).await
+        }
+    });
+    wait_for_blocked_backend(db, setter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    promote.await??;
+    retire.await??;
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("default was lost")?;
+    assert_eq!(default.channel.id, target_id);
+    assert!(default.channel.is_active);
+    Ok(())
+}
+
+async fn wait_for_blocked_backend(
+    db: &DatabaseConnection,
+    blocker_pid: i32,
+    wait_event: Option<&str>,
+) -> TestResult<i32> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiting = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT pid FROM pg_stat_activity WHERE datname = current_database() \
+                 AND CAST($1 AS INTEGER) = ANY(pg_blocking_pids(pid)) \
+                 AND ($2::text IS NULL OR wait_event = $2) LIMIT 1",
+                    [blocker_pid.into(), wait_event.map(str::to_string).into()],
+                ))
+                .await?;
+            if let Some(waiting) = waiting {
+                return Ok(waiting.try_get("", "pid")?);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| "expected PostgreSQL lock wait did not occur")?
 }
 
 async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) -> TestResult {
