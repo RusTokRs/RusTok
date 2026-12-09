@@ -28,10 +28,15 @@ pub(super) fn prepare_statement(backend: DbBackend, sql: &str, values: Vec<Value
 pub(super) async fn availability_snapshot(
     ctx: &async_graphql::Context<'_>,
     tenant_id: Uuid,
-) -> Option<crate::PermissionAvailability> {
+) -> Result<Option<crate::PermissionAvailability>> {
     match ctx.data_opt::<super::RbacModuleAvailabilityHandle>() {
-        Some(handle) => handle.0.permission_availability(&tenant_id).await,
-        None => None,
+        Some(handle) => handle
+            .0
+            .permission_availability(&tenant_id)
+            .await
+            .map(Some)
+            .map_err(|error| <FieldError as GraphQLError>::internal_error(&error.to_string())),
+        None => Ok(None),
     }
 }
 

@@ -23,6 +23,10 @@ documentation for this module must live inside the crate, not spread across
 GraphQL and native admin delegate to `load_tenant_roles_overview_on`. One
 statement reads roles, tenant-matching grants and localized display names;
 roles with no grants remain visible and empty tenants return an empty list.
+Both transports resolve permission ownership and the routed tenant's module
+policy through the same uncached host adapter. A policy lookup failure is a read error,
+not evidence that any module is enabled or disabled. A standalone GraphQL host
+without module composition can still omit that adapter.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
 slug-ordered results. Static role grants are decoded through the same typed

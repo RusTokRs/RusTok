@@ -27,20 +27,18 @@ fn rbac_admin_context_error<E: std::fmt::Debug>(
 pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeMap;
 
         use rustok_api::{
             AuthContext, AuthPrincipalContext, HostRuntimeContext, RequestContext, TenantContext,
         };
-        use rustok_core::{ModuleRegistry, infer_user_role_from_permissions};
-        use rustok_modules::{ModuleControlPlane, SharedModuleEffectivePolicyReader};
+        use rustok_core::infer_user_role_from_permissions;
         use rustok_rbac::{
-            PermissionAvailability, RbacControlPlanePrincipal, has_control_plane_read_permission,
-            load_tenant_permission_catalog_on, load_tenant_roles_overview_on,
-            require_direct_control_plane_user,
+            RbacControlPlanePrincipal, graphql::RbacModuleAvailabilityHandle,
+            has_control_plane_read_permission, load_tenant_permission_catalog_on,
+            load_tenant_roles_overview_on, require_direct_control_plane_user,
         };
 
-        let registry = expect_context::<ModuleRegistry>();
         let auth = leptos_axum::extract::<AuthContext>()
             .await
             .map_err(|error| {
@@ -95,39 +93,20 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
         }
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let catalog = ModuleControlPlane::new(runtime_ctx.db().clone())
-            .catalog(&registry)
+        let provider = runtime_ctx
+            .shared_get::<RbacModuleAvailabilityHandle>()
+            .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
+        let availability = provider
+            .0
+            .permission_availability(&tenant.id)
+            .await
             .map_err(|error| {
                 rbac_admin_context_error(
                     error,
-                    "module_catalog",
-                    "RBAC module catalog is temporarily unavailable",
+                    "module_policy",
+                    "RBAC module policy is temporarily unavailable",
                 )
             })?;
-        let mut ownership = BTreeMap::new();
-        for definition in catalog.definitions() {
-            for permission in &definition.permissions {
-                ownership
-                    .entry(permission.key.clone())
-                    .or_insert_with(|| definition.slug.clone());
-            }
-        }
-
-        let policy_reader = runtime_ctx
-            .shared_get::<SharedModuleEffectivePolicyReader>()
-            .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
-        let policy = policy_reader.0.resolve(tenant.id).await.map_err(|error| {
-            rbac_admin_context_error(
-                error,
-                "module_policy",
-                "RBAC module policy is temporarily unavailable",
-            )
-        })?;
-        let enabled_modules = policy
-            .enabled_module_slugs()
-            .into_iter()
-            .collect::<BTreeSet<String>>();
-        let availability = PermissionAvailability::new(ownership, enabled_modules);
         let catalog =
             load_tenant_permission_catalog_on(runtime_ctx.db(), tenant.id, Some(&availability))
                 .await

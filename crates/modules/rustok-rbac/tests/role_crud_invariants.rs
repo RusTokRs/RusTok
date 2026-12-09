@@ -1,8 +1,9 @@
 use async_graphql::{EmptySubscription, Schema};
 use rustok_api::{AuthContext, AuthPrincipalContext, AuthPrincipalKind, Permission, TenantContext};
 use rustok_rbac::graphql::{
-    RbacGraphqlRoleWriteError, RbacLockedMutationAuthority, RbacMutation, RbacMutationAuthority,
-    RbacMutationAuthorityHandle, RbacQuery,
+    RbacGraphqlRoleWriteError, RbacLockedMutationAuthority, RbacModuleAvailabilityError,
+    RbacModuleAvailabilityHandle, RbacModuleAvailabilityProvider, RbacMutation,
+    RbacMutationAuthority, RbacMutationAuthorityHandle, RbacQuery,
 };
 
 /// The owner SQL fixtures intentionally omit Auth's session/user schema.
@@ -768,6 +769,52 @@ async fn test_assign_user_role_requires_and_forwards_role_identity() {
 
 }
 
+struct UnavailableTenantPolicy {
+    expected_tenant_id: Uuid,
+}
+
+#[async_trait::async_trait]
+impl RbacModuleAvailabilityProvider for UnavailableTenantPolicy {
+    async fn permission_availability(
+        &self,
+        tenant_id: &Uuid,
+    ) -> Result<rustok_rbac::PermissionAvailability, RbacModuleAvailabilityError> {
+        assert_eq!(*tenant_id, self.expected_tenant_id);
+        Err(RbacModuleAvailabilityError)
+    }
+}
+
+#[tokio::test]
+async fn role_and_permission_queries_do_not_present_policy_failure_as_module_state() {
+    let tenant_id = Uuid::new_v4();
+    let schema = test_schema(
+        setup_test_db().await,
+        tenant_id,
+        Uuid::new_v4(),
+        vec![Permission::SETTINGS_READ],
+    );
+    let provider = RbacModuleAvailabilityHandle(std::sync::Arc::new(UnavailableTenantPolicy {
+        expected_tenant_id: tenant_id,
+    }));
+
+    for query in [
+        "{ roles { slug } }",
+        "{ platformPermissions { moduleStatus } }",
+    ] {
+        let response = schema
+            .execute(async_graphql::Request::new(query).data(provider.clone()))
+            .await;
+        assert_eq!(response.errors.len(), 1);
+        assert_eq!(
+            response.errors[0].message,
+            RbacModuleAvailabilityError.to_string()
+        );
+        assert_eq!(response.data, async_graphql::Value::Null);
+        // An explicitly uncomposed schema still supports its core catalog.
+        assert!(schema.execute(query).await.errors.is_empty());
+    }
+}
+
 struct DisabledBlogAvailability;
 
 #[async_trait::async_trait]
@@ -775,8 +822,8 @@ impl rustok_rbac::graphql::RbacModuleAvailabilityProvider for DisabledBlogAvaila
     async fn permission_availability(
         &self,
         _tenant_id: &Uuid,
-    ) -> Option<rustok_rbac::PermissionAvailability> {
-        Some(rustok_rbac::PermissionAvailability::new(
+    ) -> Result<rustok_rbac::PermissionAvailability, RbacModuleAvailabilityError> {
+        Ok(rustok_rbac::PermissionAvailability::new(
             std::collections::BTreeMap::from([
                 ("posts:read".to_string(), "blog".to_string()),
                 ("posts:create".to_string(), "blog".to_string()),
@@ -818,12 +865,13 @@ async fn test_disabled_module_permissions_are_annotated_and_not_grantable() {
             &DisabledBlogAvailability,
             &tenant_id,
         )
-        .await;
+        .await
+        .expect("fixture availability");
     let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription)
         .data(db)
         .data(test_authority(
             auth.permissions.clone(),
-            locked_availability,
+            Some(locked_availability),
             false,
         ))
         .data(auth)
@@ -1389,7 +1437,6 @@ async fn generation_callback_defaults_to_legacy_membership_hook() {
 
 #[tokio::test]
 async fn update_role_preserves_dormant_grants_clears_description_and_syncs_system_display_name() {
-    use rustok_rbac::graphql::{RbacModuleAvailabilityHandle, RbacModuleAvailabilityProvider};
     use sea_orm::Statement;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -1399,11 +1446,11 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
         async fn permission_availability(
             &self,
             _tenant_id: &Uuid,
-        ) -> Option<rustok_rbac::PermissionAvailability> {
+        ) -> Result<rustok_rbac::PermissionAvailability, RbacModuleAvailabilityError> {
             let mut ownership = BTreeMap::new();
             ownership.insert("blog_posts:create".to_string(), "blog".to_string());
             ownership.insert("blog_categories:create".to_string(), "blog".to_string());
-            Some(rustok_rbac::PermissionAvailability::new(
+            Ok(rustok_rbac::PermissionAvailability::new(
                 ownership,
                 BTreeSet::new(),
             ))
@@ -1491,14 +1538,15 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
     let availability = RbacModuleAvailabilityHandle(std::sync::Arc::new(BlogDisabledAvailability));
     let locked_availability = BlogDisabledAvailability
         .permission_availability(&tenant_id)
-        .await;
+        .await
+        .expect("fixture availability");
     let locked_authority = test_authority(
         vec![
             Permission::SETTINGS_READ,
             Permission::SETTINGS_MANAGE,
             Permission::PRODUCTS_READ,
         ],
-        locked_availability,
+        Some(locked_availability),
         false,
     );
 
@@ -1675,7 +1723,6 @@ async fn update_role_preserves_dormant_grants_clears_description_and_syncs_syste
 
 #[tokio::test]
 async fn undeclared_manage_of_disabled_resource_is_not_grantable() {
-    use rustok_rbac::graphql::{RbacModuleAvailabilityHandle, RbacModuleAvailabilityProvider};
     use std::collections::{BTreeMap, BTreeSet};
 
     struct DisabledMessenger;
@@ -1684,8 +1731,8 @@ async fn undeclared_manage_of_disabled_resource_is_not_grantable() {
         async fn permission_availability(
             &self,
             _: &Uuid,
-        ) -> Option<rustok_rbac::PermissionAvailability> {
-            Some(messenger_disabled())
+        ) -> Result<rustok_rbac::PermissionAvailability, RbacModuleAvailabilityError> {
+            Ok(messenger_disabled())
         }
     }
     fn messenger_disabled() -> rustok_rbac::PermissionAvailability {

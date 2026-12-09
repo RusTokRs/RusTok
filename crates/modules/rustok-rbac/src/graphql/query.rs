@@ -55,7 +55,7 @@ impl RbacQuery {
 
         let db = ctx.data::<DatabaseConnection>()?;
         let locale = ctx.data_opt::<Locale>().copied().unwrap_or_default();
-        let availability = availability_snapshot(ctx, tenant.id).await;
+        let availability = availability_snapshot(ctx, tenant.id).await?;
         let roles = crate::load_tenant_roles_overview_on(
             db,
             tenant.id,
@@ -99,7 +99,7 @@ impl RbacQuery {
             ));
         }
 
-        let availability = availability_snapshot(ctx, tenant.id).await;
+        let availability = availability_snapshot(ctx, tenant.id).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let catalog = load_tenant_permission_catalog_on(db, tenant.id, availability.as_ref())
             .await
