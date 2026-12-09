@@ -177,6 +177,7 @@
     "crates/modules/rustok-iggy/src/dlq_publisher.rs",
     "crates/modules/rustok-iggy/src/transport.rs",
     "apps/server/src/services/event_dlq_duplicate_alert_observer.rs",
+    "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs",
     "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-moving-window-external-observer-runtime-source.json",
     "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-moving-window-external-observer-execution-contract.json",
     "scripts/evidence/capture-iggy-dlq-duplicate-moving-window-external-observer.mjs",

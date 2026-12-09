@@ -34,6 +34,8 @@ pub use profile_control::{
 pub use module::EventsModule;
 
 #[cfg(feature = "iggy-worker")]
+pub mod event_dlq_duplicate_alert_observer;
+#[cfg(feature = "iggy-worker")]
 pub mod iggy_module_delivery_worker;
 #[cfg(feature = "iggy-worker")]
 pub use iggy_module_delivery_worker::journal_module_delivery;

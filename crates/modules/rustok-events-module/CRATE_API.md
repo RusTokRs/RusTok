@@ -78,6 +78,11 @@ standalone Iggy. Receipt retention remains independent of event-row retention.
 The shared storage crate is still linked for receipt persistence and its clock
 fences; this does not install or prune `sys_events` on an Iggy-only database.
 
+The `iggy-worker` feature exposes `event_dlq_duplicate_alert_observer::start`.
+The host passes the admitted runtime, a lazy connector resolver and shutdown
+watch, retains the returned handle and joins its task. Outbox and standalone
+Iggy never resolve the connector for this historical physical DLQ observer.
+
 ### Delivery runtime composition
 
 `EventRuntime` is the Events-owned runtime value, available with either

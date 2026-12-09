@@ -26,6 +26,9 @@ evolves in its owning crates.
   consumer composition, and owns task/connector lifecycle. Events has no
   migrations of its own. Iggy publisher and module delivery supervisors,
   Outbox relay, Outbox and owner receipt retention workers now live in Events.
+  The physical DLQ observer also lives in Events under `iggy-worker`; the host
+  retains registration, stop and join ownership and the health projection.
+  The historical `outbox_iggy` route alone admits physical scans.
   `outbox-worker` and `iggy-worker` expose the independent worker implementations;
   both reuse `receipt-retention`, which uses existing owner receipt storage
   and clock fences without linking the full SQL relay for Iggy. The shared

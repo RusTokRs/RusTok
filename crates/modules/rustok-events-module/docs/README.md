@@ -16,7 +16,10 @@ or host runtime readiness. The optional `outbox-publisher` and
 feature provides the resolver for CLI and independent writers; the server
 still builds both transports and assembles their workers. Events is the single
 required delivery capability, with Outbox and Iggy as alternative backends.
-Domain modules do not select a backend. Full single-backend host/installer
+Domain modules do not select a backend. Events also owns the optional physical DLQ
+observer, enabled only for the historical `outbox_iggy` route; standalone
+Iggy is intentionally inactive and Outbox is not applicable. The host supplies
+the admitted connector lazily, registers the handle and joins it on shutdown. Full single-backend host/installer
 composition remains open. Future brokers must integrate behind Events;
 RabbitMQ is not currently implemented.
 
