@@ -11,7 +11,8 @@ use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
     TranslationDataClassification, TranslationFieldDescriptor, TranslationFieldSnapshot,
-    TranslationPatchRequest, TranslationPatchValidation, TranslationResourceIdentity,
+    TranslationPatchIssue, TranslationPatchIssueSeverity, TranslationPatchRequest,
+    TranslationPatchValidation, TranslationResourceIdentity,
     TranslationResourceLifecycle, TranslationResourcePage, TranslationResourceSnapshot,
     TranslationResourceSummary, TranslationStrategy, TranslationTargetCapability,
     TranslationTargetChange, TranslationTargetChangePage, TranslationTargetChangesRequest,
@@ -19,12 +20,13 @@ use rustok_translation_targets::{
     TranslationTargetProviderDescriptor, TranslationValueProfile,
     provider_support::{
         contract_validation_error, field_hash, merged_patch_values,
-        normalize_optional_target_value, read_request_from_patch, required_target_value,
+        normalize_optional_target_value, read_request_from_patch,
         validate_patch_against_snapshot, validation_to_port_error,
     },
     validate_translation_apply_context, validate_translation_read_context,
 };
 use uuid::Uuid;
+use validator::Validate;
 
 use crate::{
     CatalogService, CommerceError, ProductTranslationExactLocaleApply,
@@ -400,7 +402,32 @@ impl TranslationTargetProvider for ProductTranslationTargetProvider {
         let snapshot = self
             .load_snapshot(tenant_id, &read_request_from_patch(&request))
             .await?;
-        Ok(validate_patch_against_snapshot(&request, &snapshot))
+        let target = match prepare_product_patch(&request, &snapshot) {
+            Ok(target) => target,
+            Err(validation) => return Ok(validation),
+        };
+        let product_id = parse_identity(&request.identity)?;
+        if self
+            .service
+            .product_translation_handle_is_taken(tenant_id, product_id, &target)
+            .await
+            .map_err(product_translation_error_to_port_error)?
+        {
+            return Ok(TranslationPatchValidation {
+                accepted: false,
+                issues: vec![TranslationPatchIssue {
+                    field: Some(field_key_or_invariant("handle")?),
+                    severity: TranslationPatchIssueSeverity::Error,
+                    code: "target_handle_conflict".to_string(),
+                    message: "another Product already uses this handle in the target locale"
+                        .to_string(),
+                }],
+            });
+        }
+        Ok(TranslationPatchValidation {
+            accepted: true,
+            issues: Vec::new(),
+        })
     }
 
     async fn apply_patch(
@@ -438,11 +465,8 @@ impl TranslationTargetProvider for ProductTranslationTargetProvider {
             let snapshot = self
                 .load_snapshot(tenant_id, &read_request_from_patch(&request))
                 .await?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
-            if !validation.accepted {
-                return Err(validation_to_port_error(&validation));
-            }
-            let target = merged_target(&request, &snapshot)?;
+            let target = prepare_product_patch(&request, &snapshot)
+                .map_err(|validation| validation_to_port_error(&validation))?;
             let applied = with_product_operation_receipt(
                 lease,
                 self.service.apply_product_translation_exact_locale(
@@ -709,33 +733,79 @@ fn translation_fields(
     .collect()
 }
 
-fn merged_target(
+fn prepare_product_patch(
     request: &TranslationPatchRequest,
     snapshot: &TranslationResourceSnapshot,
-) -> Result<ProductTranslationInput, PortError> {
+) -> Result<ProductTranslationInput, TranslationPatchValidation> {
+    let mut validation = validate_patch_against_snapshot(request, snapshot);
+    if !validation.accepted {
+        return Err(validation);
+    }
+
     let mut values = merged_patch_values(request, snapshot);
-    let title = required_target_value(values.remove("title").flatten(), "title")?;
-    let handle = required_target_value(values.remove("handle").flatten(), "handle")?;
-    let description = values
-        .remove("description")
-        .flatten()
-        .and_then(normalize_optional_target_value);
-    let meta_title = values
-        .remove("meta_title")
-        .flatten()
-        .and_then(normalize_optional_target_value);
-    let meta_description = values
-        .remove("meta_description")
-        .flatten()
-        .and_then(normalize_optional_target_value);
-    Ok(ProductTranslationInput {
+    for field in &snapshot.fields {
+        let key = &field.descriptor.key;
+        let value = values.get(key.as_str()).and_then(|value| value.as_deref());
+        if field.descriptor.required && value.is_none_or(|value| value.trim().is_empty()) {
+            validation.issues.push(TranslationPatchIssue {
+                field: Some(key.clone()),
+                severity: TranslationPatchIssueSeverity::Error,
+                code: "required_target_value_missing".to_string(),
+                message: "the exact target locale requires a non-empty value".to_string(),
+            });
+        }
+    }
+    if !validation.issues.is_empty() {
+        validation.accepted = false;
+        return Err(validation);
+    }
+
+    let target = ProductTranslationInput {
         locale: request.target_locale.as_str().to_string(),
-        title,
-        handle: Some(handle),
-        description,
-        meta_title,
-        meta_description,
-    })
+        title: values.remove("title").flatten().unwrap_or_default(),
+        handle: values.remove("handle").flatten(),
+        description: values
+            .remove("description")
+            .flatten()
+            .and_then(normalize_optional_target_value),
+        meta_title: values
+            .remove("meta_title")
+            .flatten()
+            .and_then(normalize_optional_target_value),
+        meta_description: values
+            .remove("meta_description")
+            .flatten()
+            .and_then(normalize_optional_target_value),
+    };
+    // This is the same owner DTO that the exact-locale writer validates.
+    // Product description is scalar text; no HTML/structured richtext conversion occurs.
+    if let Err(errors) = target.validate() {
+        let fields = errors.errors();
+        let mut issues = Vec::new();
+        for field in &snapshot.fields {
+            if fields.contains_key(field.descriptor.key.as_str()) {
+                issues.push(TranslationPatchIssue {
+                    field: Some(field.descriptor.key.clone()),
+                    severity: TranslationPatchIssueSeverity::Error,
+                    code: "target_field_invalid".to_string(),
+                    message: "target value does not meet Product text rules".to_string(),
+                });
+            }
+        }
+        if issues.len() != fields.len() || issues.is_empty() {
+            issues.push(TranslationPatchIssue {
+                field: None,
+                severity: TranslationPatchIssueSeverity::Error,
+                code: "target_input_invalid".to_string(),
+                message: "the exact target locale does not meet Product input rules".to_string(),
+            });
+        }
+        return Err(TranslationPatchValidation {
+            accepted: false,
+            issues,
+        });
+    }
+    Ok(target)
 }
 
 fn decode_owner_receipt(

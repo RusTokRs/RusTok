@@ -235,6 +235,27 @@ impl CatalogService {
     /// are never deleted or rewritten. The ProductUpdated outbox event and any
     /// active Product owner-operation receipt are completed in the same write
     /// transaction before commit.
+    /// A read-only check for the same key as the tenant/locale/handle unique index.
+    /// The writer still relies on the index because another Product can change after this read.
+    pub(crate) async fn product_translation_handle_is_taken(
+        &self,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        target: &ProductTranslationInput,
+    ) -> ProductTranslationExactLocaleResult<bool> {
+        use crate::entities::product_translation::{Column, Entity};
+
+        let handle = product_translation_handle(target.handle.as_deref(), &target.title);
+        let matches = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Locale.eq(target.locale.as_str()))
+            .filter(Column::Handle.eq(handle))
+            .filter(Column::ProductId.ne(product_id))
+            .count(&self.db)
+            .await?;
+        Ok(matches != 0)
+    }
+
     pub async fn apply_product_translation_exact_locale(
         &self,
         tenant_id: Uuid,
