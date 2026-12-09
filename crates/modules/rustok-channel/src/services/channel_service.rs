@@ -279,6 +279,63 @@ impl ChannelService {
             .ok_or(ChannelError::NotFound(channel_id))
     }
 
+    /// Provisions the initial channel of an empty site. Existing channels (including
+    /// sites deliberately left without a default) are not modified.
+    pub async fn ensure_initial_default_channel(&self, tenant_id: Uuid) -> ChannelResult<()> {
+        if tenant_id.is_nil() {
+            return Err(ChannelError::Validation(
+                "channel tenant_id must not be nil".to_string(),
+            ));
+        }
+        // Avoid a write and statement-level resolution invalidation on a normal retry.
+        // The INSERT checks again and the default index arbitrates concurrent creates.
+        let channel_id_query = || {
+            channel::Entity::find()
+                .filter(channel::Column::TenantId.eq(tenant_id))
+                .select_only()
+                .column(channel::Column::Id)
+                .into_tuple::<Uuid>()
+        };
+        if channel_id_query().one(&self.db).await?.is_some() {
+            return Ok(());
+        }
+        let channel_id = generate_id();
+        let txn = self.db.begin().await?;
+        let inserted = txn
+            .execute_raw(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                "INSERT INTO channels (id, tenant_id, slug, is_active, is_default) \
+                 SELECT $1, $2, $3, TRUE, TRUE \
+                 WHERE NOT EXISTS (SELECT 1 FROM channels WHERE tenant_id = $2) \
+                 ON CONFLICT DO NOTHING",
+                [channel_id.into(), tenant_id.into(), "default".into()],
+            ))
+            .await?;
+        if inserted.rows_affected() != 0 {
+            // The authored label is English regardless of the operator's UI language.
+            // Use the ordinary owner translation write rather than storing an English
+            // string as an exact translation of some other locale.
+            let locale = RuntimeLocale::new("en")
+                .map_err(|error| ChannelError::Validation(error.to_string()))?;
+            set_channel_name(
+                &txn,
+                tenant_id,
+                channel_id,
+                &locale,
+                "Default Channel".into(),
+            )
+            .await?;
+            self.publish_index_refresh(&txn, tenant_id, channel_id, false)
+                .await?;
+        } else if channel_id_query().one(&txn).await?.is_none() {
+            return Err(ChannelError::Conflict(
+                "initial channel insert conflicted without an existing tenant channel".into(),
+            ));
+        }
+        txn.commit().await?;
+        Ok(())
+    }
+
     #[instrument(skip(self, input), fields(tenant_id = %input.tenant_id, slug = %input.slug))]
     pub async fn create_channel(
         &self,

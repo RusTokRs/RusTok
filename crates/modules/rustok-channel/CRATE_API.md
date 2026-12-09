@@ -13,6 +13,10 @@
     `ensure_channel_for_tenant`. Deactivating or deleting the tenant default promotes the
     oldest remaining active channel inside the same transaction, so a tenant never keeps a
     default pointer at an inactive channel.
+  - `ensure_initial_default_channel(tenant_id)` provisions the active `default`
+    channel and its English source name, `Default Channel`, in one transaction
+    for an empty tenant during installation. It never replaces existing channels
+    or promotes an existing channel merely because the tenant has no default.
   - `ChannelStatus` (`active`/`inactive`) is the typed projection of `channels.is_active`.
     There is no separate stored status column: `dto::ChannelResponse::status` and the index
     projection in `index_projection::SALES_CHANNEL_ROWS_CTE` are both derived, so the Sales

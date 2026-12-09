@@ -50,6 +50,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         let url = postgres_database_url(&admin_url, &name);
         let db = connect_postgres(&url).await?;
         install_owner_schema(&db).await?;
+        verify_initial_channel_provisioning(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -96,6 +97,24 @@ async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
     for migration in rustok_channel::migrations::migrations() {
         migration.up(&manager).await?;
     }
+    Ok(())
+}
+
+async fn verify_initial_channel_provisioning(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "initial-channel").await?;
+    let service = ChannelService::new(db.clone());
+    let (left, right) = tokio::join!(
+        service.ensure_initial_default_channel(tenant),
+        service.ensure_initial_default_channel(tenant),
+    );
+    left?;
+    right?;
+    let (channels, count) = service.list_channels(tenant, 1, 10).await?;
+    assert_eq!(count, 1);
+    assert_eq!(channels[0].slug, "default");
+    assert_eq!(channels[0].name, "Default Channel");
+    assert!(channels[0].is_active && channels[0].is_default);
     Ok(())
 }
 

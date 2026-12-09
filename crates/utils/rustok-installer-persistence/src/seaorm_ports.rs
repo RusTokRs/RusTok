@@ -431,6 +431,14 @@ impl SeedTenantPort for SeaOrmInstallerBootstrapPorts<'_> {
             })
             .await
             .map_err(seed_error)?;
+        // A composed Channel owner is baseline setup, not optional demo content.
+        // Run even when ensure_tenant reused a site after a partial installation.
+        if self.registry.contains("channel") {
+            rustok_channel::ChannelService::new(self.db.clone())
+                .ensure_initial_default_channel(tenant.id)
+                .await
+                .map_err(seed_error)?;
+        }
         Ok(SeedTenant {
             id: tenant.id,
             slug: tenant.slug,

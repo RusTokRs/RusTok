@@ -16650,6 +16650,7 @@ dependencies = [
  "hex",
  "rustok-api",
  "rustok-auth",
+ "rustok-channel",
  "rustok-core",
  "rustok-events-module",
  "rustok-installer",
