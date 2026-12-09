@@ -1,4 +1,4 @@
-﻿name: UI I18n Verify
+name: UI I18n Verify
 
 on:
   push:
@@ -172,7 +172,7 @@ jobs:
           echo "::error title=rustfmt diff::${escaped}"
           cat "$fmt_log"
           exit 1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Repository i18n contracts
