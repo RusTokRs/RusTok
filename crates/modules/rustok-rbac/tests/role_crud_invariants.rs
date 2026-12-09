@@ -1865,6 +1865,148 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
 }
 
 #[tokio::test]
+async fn stale_role_editor_cannot_replace_newer_locale_copy() {
+    use rustok_api::{RequestContext, RuntimeLocale};
+    use rustok_rbac::{
+        RbacPresentationResourceKind, RbacPresentationStore, SeaOrmRbacPresentationStore,
+    };
+    use sea_orm::{DbBackend, Statement};
+
+    let db = setup_test_db().await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let role_id = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(),
+        tenant_id,
+        user_id,
+        vec![Permission::SETTINGS_MANAGE, Permission::USERS_READ],
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO roles (id, tenant_id, name, slug, is_system) VALUES (?, ?, 'Manager', 'manager', 1)",
+        vec![role_id.into(), tenant_id.into()],
+    )).await.unwrap();
+    let store = SeaOrmRbacPresentationStore::new(db.clone());
+    let kind = RbacPresentationResourceKind::Role;
+    let english = RuntimeLocale::new("en").unwrap();
+    let original_copy = store
+        .create_source(
+            tenant_id,
+            kind,
+            "manager",
+            english.clone(),
+            "Team Lead".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+    store
+        .create_source(
+            tenant_id,
+            kind,
+            "manager",
+            RuntimeLocale::new("pt-BR").unwrap(),
+            "Gerente de equipe".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let request = |document: String, locale: &str| {
+        async_graphql::Request::new(document).data(RequestContext {
+            tenant_id,
+            user_id: Some(user_id),
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: locale.to_owned(),
+            correlation_id: "rbac-localized-metadata".to_string(),
+        })
+    };
+    let read = |locale: &str| {
+        let request = request(
+            "{ roles { displayName description metadataSnapshot grantSnapshot permissions } }"
+                .to_string(),
+            locale,
+        );
+        let schema = &schema;
+        async move {
+            let response = schema.execute(request).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            response.data.into_json().unwrap()["roles"][0].clone()
+        }
+    };
+    let opened_english = read("en").await;
+    let opened_spanish = read("es-MX").await;
+    let opened_portuguese = read("pt-BR").await;
+
+    store
+        .compare_and_set_source(
+            tenant_id,
+            kind,
+            "manager",
+            &english,
+            original_copy.copy_revision,
+            "Operations Lead".to_string(),
+            Some("New translation".to_string()),
+        )
+        .await
+        .unwrap();
+    let updated_spanish = read("es-MX").await;
+    assert_ne!(
+        opened_spanish["metadataSnapshot"],
+        updated_spanish["metadataSnapshot"]
+    );
+    assert_eq!(
+        opened_portuguese["metadataSnapshot"],
+        read("pt-BR").await["metadataSnapshot"]
+    );
+
+    store
+        .create_source(
+            tenant_id,
+            kind,
+            "manager",
+            RuntimeLocale::new("es-MX").unwrap(),
+            "Responsable de operaciones".to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+
+    for (locale, snapshot) in [
+        ("en", &opened_english),
+        ("es-MX", &opened_spanish),
+        ("pt-BR", &opened_english), // A valid snapshot in another locale is not this edit.
+    ] {
+        let metadata = snapshot["metadataSnapshot"].as_str().unwrap();
+        let grants = snapshot["grantSnapshot"].as_str().unwrap();
+        let update = format!(
+            r#"mutation {{
+            updateRole(input: {{slug: "manager", roleId: "{role_id}", name: "Old draft",
+                expectedMetadataSnapshot: "{metadata}", permissions: ["users:read"],
+                expectedGrantSnapshot: "{grants}"}}) {{ success }}
+        }}"#
+        );
+        let response = schema.execute(request(update, locale)).await;
+        assert_eq!(response.errors.len(), 1);
+        assert!(response.errors[0].message.contains("Role metadata changed"));
+    }
+    let final_english = read("en").await;
+    assert_eq!(final_english["displayName"], "Operations Lead");
+    assert_eq!(
+        final_english["grantSnapshot"],
+        opened_english["grantSnapshot"]
+    );
+    assert_eq!(final_english["permissions"], serde_json::json!([]));
+    assert_eq!(
+        read("es-MX").await["displayName"],
+        "Responsable de operaciones"
+    );
+}
+
+#[tokio::test]
 async fn role_update_receipts_share_the_directory_locale_and_preserve_unedited_copy() {
     use rustok_api::{RequestContext, StoredLocale};
     use sea_orm::{DbBackend, Statement};

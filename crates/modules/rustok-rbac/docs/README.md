@@ -84,9 +84,12 @@ The owner compares the witness while holding the same tenant role lock used
 for the update. A stale witness rejects the entire mutation before changing
 metadata or permissions. Editing both fields still uses a single metadata
 snapshot: reload and reconcile even if the other editor changed a different
-metadata field. Grant-only changes remain independently guarded. The witness
-compares persisted values, not the history of edits or separate localization
-copy revisions; localization has its own compare-and-set contract.
+metadata field. For built-in roles the witness also binds the routed locale
+and the exact copy revision, or the English source revision when the locale
+copy is absent. A newly added translation also invalidates the open draft.
+The transaction carries that same observed revision into the copy write;
+it never silently adopts a newer revision. Grant-only changes remain
+independently guarded.
 
 ## Role deletion identity
 

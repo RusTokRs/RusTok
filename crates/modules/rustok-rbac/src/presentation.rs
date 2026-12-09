@@ -151,6 +151,15 @@ pub(crate) struct RoleCopyPatch<'a> {
     pub fallback_description: Option<&'a str>,
 }
 
+#[cfg(feature = "graphql")]
+#[derive(Debug, Error)]
+pub(crate) enum RoleCopyWriteError {
+    #[error("RBAC localized role copy changed")]
+    Conflict,
+    #[error(transparent)]
+    Database(#[from] DbErr),
+}
+
 #[derive(Clone)]
 pub struct SeaOrmRbacPresentationStore {
     db: DatabaseConnection,
@@ -353,29 +362,23 @@ impl SeaOrmRbacPresentationStore {
         builtin: &rustok_core::UserRole,
         locale: &StoredLocale,
         patch: RoleCopyPatch<'_>,
-    ) -> Result<(), DbErr> {
+        observation: &crate::control_plane::RoleCopyObservation,
+    ) -> Result<(), RoleCopyWriteError> {
         let kind = RbacPresentationResourceKind::Role;
         let current =
             Self::load_model_on(connection, tenant_id, kind, resource_key, locale).await?;
+        if current.as_ref().map(|copy| copy.copy_revision) != observation.exact_revision {
+            return Err(RoleCopyWriteError::Conflict);
+        }
         let name = match (patch.name, &current) {
             (Some(name), _) => name.to_owned(),
             (None, Some(copy)) => copy.name.clone(),
-            (None, None) => {
-                let source_locale = crate::control_plane::role_presentation_locale(None)?;
-                let source = if *locale == source_locale {
-                    None
-                } else {
-                    Self::load_model_on(connection, tenant_id, kind, resource_key, &source_locale)
-                        .await?
-                        .map(|copy| copy.name)
-                };
-                crate::control_plane::builtin_role_display_name(
-                    builtin,
-                    patch.fallback_name,
-                    None,
-                    source,
-                )
-            }
+            (None, None) => crate::control_plane::builtin_role_display_name(
+                builtin,
+                patch.fallback_name,
+                None,
+                observation.source_name.clone(),
+            ),
         };
         let description = patch.description.unwrap_or_else(|| {
             current.as_ref().map_or(patch.fallback_description, |copy| {
@@ -394,23 +397,33 @@ impl SeaOrmRbacPresentationStore {
                     name,
                     description.map(str::to_owned),
                 )
-                .await?;
+                .await
+                .map_err(|error| {
+                    if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
+                        RoleCopyWriteError::Conflict
+                    } else {
+                        RoleCopyWriteError::Database(error)
+                    }
+                })?;
             }
             Some(copy) => {
-                if copy.copy_revision < 1 {
-                    return Err(DbErr::Custom(
-                        "invalid RBAC presentation copy revision".into(),
-                    ));
-                }
                 if copy.name == name && copy.description.as_deref() == description {
                     return Ok(());
                 }
                 let revision = next_copy_revision(copy.copy_revision)?;
                 if Self::update_copy_on(connection, copy, revision, &name, description).await? != 1
                 {
-                    return Err(DbErr::Custom(
-                        "RBAC presentation copy changed during role update".into(),
-                    ));
+                    if Self::load_model_on(connection, tenant_id, kind, resource_key, locale)
+                        .await?
+                        .as_ref()
+                        .map(|latest| latest.copy_revision)
+                        != observation.exact_revision
+                    {
+                        return Err(RoleCopyWriteError::Conflict);
+                    }
+                    return Err(
+                        DbErr::Custom("RBAC presentation update was not persisted".into()).into(),
+                    );
                 }
                 Self::verify_copy_on(
                     connection,

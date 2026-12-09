@@ -108,14 +108,58 @@ fn builtin_seed_display_name(role: &UserRole) -> &'static str {
     }
 }
 
-pub(crate) const ROLE_DISPLAY_NAME_COLUMNS: &str =
-    "exact_copy.name AS exact_name, source_copy.name AS source_name";
-pub(crate) const ROLE_DISPLAY_NAME_JOINS: &str = "LEFT JOIN rbac_localized_presentations exact_copy \
+pub(crate) const ROLE_PRESENTATION_COLUMNS: &str = "exact_copy.name AS exact_name, source_copy.name AS source_name, \
+     exact_copy.copy_revision AS exact_revision, source_copy.copy_revision AS source_revision";
+pub(crate) const ROLE_PRESENTATION_JOINS: &str = "LEFT JOIN rbac_localized_presentations exact_copy \
        ON exact_copy.tenant_id = r.tenant_id AND exact_copy.resource_kind = 'role' \
        AND exact_copy.resource_key = r.slug AND exact_copy.locale = ? \
      LEFT JOIN rbac_localized_presentations source_copy \
        ON source_copy.tenant_id = r.tenant_id AND source_copy.resource_kind = 'role' \
        AND source_copy.resource_key = r.slug AND source_copy.locale = 'en'";
+
+pub(crate) struct RoleCopyObservation {
+    pub exact_revision: Option<i64>,
+    source_revision: Option<i64>,
+    #[cfg(feature = "graphql")]
+    pub source_name: Option<String>,
+}
+
+impl RoleCopyObservation {
+    pub(crate) fn from_row(row: &QueryResult) -> Result<Self, sea_orm::DbErr> {
+        let exact_revision: Option<i64> = row.try_get("", "exact_revision")?;
+        let source_revision: Option<i64> = row.try_get("", "source_revision")?;
+        if exact_revision.is_some_and(|revision| revision < 1)
+            || source_revision.is_some_and(|revision| revision < 1)
+        {
+            return Err(sea_orm::DbErr::Custom(
+                "invalid RBAC presentation copy revision".into(),
+            ));
+        }
+        Ok(Self {
+            exact_revision,
+            source_revision,
+            #[cfg(feature = "graphql")]
+            source_name: row.try_get("", "source_name")?,
+        })
+    }
+
+    /// The original localized metadata a role editor is confirming. The
+    /// English fallback matters only while the requested locale has no copy.
+    pub(crate) fn bind_metadata_snapshot(&self, base: &str, locale: &StoredLocale) -> String {
+        hex::encode(rustok_api::digest::sha256_digest(&[
+            b"rustok/rbac/role-localized-metadata/v1",
+            base.as_bytes(),
+            &(locale.as_str().len() as u64).to_be_bytes(),
+            locale.as_str().as_bytes(),
+            &self.exact_revision.unwrap_or_default().to_be_bytes(),
+            &if self.exact_revision.is_none() {
+                self.source_revision.unwrap_or_default().to_be_bytes()
+            } else {
+                0_i64.to_be_bytes()
+            },
+        ]))
+    }
+}
 
 pub(crate) fn builtin_role_display_name(
     builtin: &UserRole,
@@ -255,8 +299,9 @@ pub(crate) fn role_grant_snapshot(id: Uuid, revision: i64) -> Result<String, sea
     Ok(format!("{id}:{revision}"))
 }
 
-/// Compare-and-set witness for the persisted role definition, independently of
-/// grants and localized presentation copies. Lengths and presence are explicit
+/// Base compare-and-set witness for the persisted role definition, independent
+/// of grants. Built-in role edits also bind the relevant locale copy revisions.
+/// Lengths and presence are explicit
 /// so distinct field values cannot share the same digest input.
 pub(crate) fn role_metadata_snapshot(id: Uuid, name: &str, description: Option<&str>) -> String {
     let description_value = description.unwrap_or_default();
@@ -293,11 +338,11 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
             backend,
             &format!(
                 "SELECT r.id, r.slug, r.name, r.description, r.is_system, r.grant_revision, \
-                        p.id AS permission_id, p.resource, p.action, {ROLE_DISPLAY_NAME_COLUMNS} \
+                        p.id AS permission_id, p.resource, p.action, {ROLE_PRESENTATION_COLUMNS} \
                  FROM roles r \
                  LEFT JOIN (role_permissions rp JOIN permissions p ON p.id = rp.permission_id) \
                    ON rp.role_id = r.id AND p.tenant_id = r.tenant_id \
-                 {ROLE_DISPLAY_NAME_JOINS} WHERE r.tenant_id = ?"
+                 {ROLE_PRESENTATION_JOINS} WHERE r.tenant_id = ?"
             ),
             vec![requested_locale.as_str().into(), tenant_id.into()],
         ))
@@ -313,8 +358,14 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
                 let persisted_name: String = row.try_get("", "name")?;
                 let is_system: bool = row.try_get("", "is_system")?;
                 let description: Option<String> = row.try_get("", "description")?;
-                let metadata_snapshot =
+                let base_snapshot =
                     role_metadata_snapshot(id, &persisted_name, description.as_deref());
+                let metadata_snapshot = if is_system && slug.parse::<UserRole>().is_ok() {
+                    RoleCopyObservation::from_row(&row)?
+                        .bind_metadata_snapshot(&base_snapshot, &requested_locale)
+                } else {
+                    base_snapshot
+                };
                 let display_name =
                     project_role_display_name(&row, &slug, &persisted_name, is_system)?;
                 entry.insert(TenantRoleOverviewRecord {
