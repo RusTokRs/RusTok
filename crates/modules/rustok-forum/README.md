@@ -60,6 +60,11 @@
   `ForumTopicMergeService` owner, derives tenant authority from the routed
   request, requires `forum_topics:manage`, and returns the immutable merge
   receipt instead of hydrating a topic response.
+- Historical merge aliases resolve through the terminal retained topic using the
+  recorded target locale as a preference, then the platform fallback and first
+  available locale. A later merge into a topic without that preferred translation
+  does not break the original URL. The immutable alias is not rewritten; the
+  existing storefront audience authorization still governs the terminal target.
 - `mergeForumTopicResolvingSolution` composes the same owner transaction for two
   valid competing accepted solutions. The manager selects one exact accepted
   reply ID; the winning marker metadata is preserved, the losing author receives

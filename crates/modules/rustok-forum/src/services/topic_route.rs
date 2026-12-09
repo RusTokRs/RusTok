@@ -95,7 +95,7 @@ struct StoredTopicRouteAlias {
 
 /// Forum-owned topic route identity and immutable alias resolver.
 ///
-/// The short identity is the first 48 bits of the topic UUID rendered as twelve
+/// The short identity is the first 64 bits of the topic UUID rendered as sixteen
 /// lowercase hexadecimal characters. A route is canonical only when exactly one
 /// topic in the tenant/locale owns that short identity. Collisions fail closed.
 ///
@@ -287,8 +287,15 @@ impl ForumTopicRouteService {
                         Err(error) => return Err(error),
                     }
                 } else {
-                    self.canonical_descriptor(tenant_id, target_topic_id, target_locale)
-                        .await?
+                    // An immutable alias pins the preferred locale of the
+                    // immediate merge target, not a translation of every future
+                    // retained topic in the merge chain.
+                    self.canonical_descriptor_with_locale_fallback(
+                        tenant_id,
+                        target_topic_id,
+                        target_locale,
+                    )
+                    .await?
                 };
                 Ok(ForumTopicRouteResolution {
                     requested_locale: locale,

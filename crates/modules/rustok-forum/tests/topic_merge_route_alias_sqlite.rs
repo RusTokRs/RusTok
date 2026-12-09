@@ -221,3 +221,106 @@ async fn merge_persists_one_redirect_alias_and_replay_does_not_duplicate_it() ->
 
     Ok(())
 }
+
+#[tokio::test]
+async fn historical_merge_alias_resolves_terminal_topic_with_different_locale() -> TestResult<()> {
+    let (db, event_bus) = setup().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    insert_user(&db, tenant_id, actor_id).await?;
+    let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
+    let category_id = create_category(&db, tenant_id, admin.clone()).await?;
+    let source = create_topic(
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "ru",
+        "Original topic",
+        "original-route",
+    )
+    .await?;
+    let intermediate = create_topic(
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "en",
+        "Intermediate topic",
+        "intermediate-route",
+    )
+    .await?;
+    let terminal = create_topic(
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "de",
+        "Terminal topic",
+        "terminal-route",
+    )
+    .await?;
+    let merges = ForumTopicMergeService::new(db.clone(), event_bus.clone());
+    merges
+        .merge_topic(
+            tenant_id,
+            intermediate,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: source,
+                reason: "Merge original duplicate".to_string(),
+            },
+        )
+        .await?;
+    let routes = ForumTopicRouteService::new(db.clone());
+    let short_id = ForumTopicRouteService::short_identity(source);
+    let first = routes
+        .resolve(tenant_id, "ru", &short_id, "original-route")
+        .await?;
+    assert_eq!(first.disposition, ForumTopicRouteDisposition::Redirect);
+    let alias_id = first.alias_id.expect("historical alias");
+    let canonical = first.canonical.expect("first target");
+    assert_eq!(canonical.topic_id, intermediate);
+    assert_eq!(canonical.locale, "en");
+
+    merges
+        .merge_topic(
+            tenant_id,
+            terminal,
+            admin,
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: intermediate,
+                reason: "Merge intermediate duplicate".to_string(),
+            },
+        )
+        .await?;
+    let resolved = routes
+        .resolve(tenant_id, "ru", &short_id, "original-route")
+        .await?;
+    assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Redirect);
+    assert_eq!(resolved.alias_id, Some(alias_id));
+    assert_eq!(resolved.requested_topic_id, Some(source));
+    let canonical = resolved.canonical.expect("terminal target");
+    assert_eq!(canonical.topic_id, terminal);
+    assert_eq!(canonical.locale, "de");
+    assert_eq!(canonical.slug, "terminal-route");
+    assert_eq!(
+        canonical.path,
+        format!(
+            "/de/forum/t/{}/terminal-route",
+            ForumTopicRouteService::short_identity(terminal)
+        )
+    );
+
+    let direct = routes
+        .resolve(tenant_id, "de", &canonical.short_id, &canonical.slug)
+        .await?;
+    assert_eq!(direct.disposition, ForumTopicRouteDisposition::Canonical);
+    assert_eq!(direct.canonical, Some(canonical));
+    Ok(())
+}
