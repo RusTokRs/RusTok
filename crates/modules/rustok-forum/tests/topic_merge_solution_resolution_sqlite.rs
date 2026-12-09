@@ -168,13 +168,20 @@ struct Fixture {
 }
 
 async fn fixture(key: &str) -> TestResult<Fixture> {
+    fixture_with_shared_author(key, false).await
+}
+
+async fn fixture_with_shared_author(key: &str, shared_author: bool) -> TestResult<Fixture> {
     let (db, event_bus) = setup().await?;
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let source_author_id = Uuid::new_v4();
-    let target_author_id = Uuid::new_v4();
-    for user_id in [actor_id, source_author_id, target_author_id] {
+    let target_author_id = if shared_author { source_author_id } else { Uuid::new_v4() };
+    for user_id in [actor_id, source_author_id] {
         insert_user(&db, tenant_id, user_id).await?;
+    }
+    if !shared_author {
+        insert_user(&db, tenant_id, target_author_id).await?;
     }
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let source_author = SecurityContext::new(UserRole::Customer, Some(source_author_id));
@@ -645,4 +652,51 @@ async fn scalar_i64(db: &DatabaseConnection, statement: Statement) -> TestResult
         .await?
         .ok_or("scalar row missing")?;
     Ok(row.try_get("", "value")?)
+}
+
+#[tokio::test]
+async fn competing_solutions_by_one_author_keep_exactly_one_solution_statistic() -> TestResult<()> {
+    for source_wins in [true, false] {
+        let fixture = fixture_with_shared_author(
+            if source_wins { "shared-source" } else { "shared-target" },
+            true,
+        ).await?;
+        assert_eq!(fixture.source_author_id, fixture.target_author_id);
+        assert_eq!(
+            user_solution_count(&fixture.db, fixture.tenant_id, fixture.source_author_id).await?,
+            2
+        );
+        let selected = if source_wins { fixture.source_reply_id } else { fixture.target_reply_id };
+        let expected = if source_wins { fixture.source_solution.clone() } else { fixture.target_solution.clone() };
+        let service = ForumTopicMergeService::new(fixture.db.clone(), fixture.event_bus.clone());
+        let input = MergeForumTopicInput {
+            operation_id: Uuid::new_v4(),
+            source_topic_id: fixture.source_topic_id,
+            reason: "Keep one accepted solution by the same author".into(),
+        };
+        let merged = service.merge_topic_resolving_solution(
+            fixture.tenant_id, fixture.target_topic_id, fixture.admin.clone(),
+            selected, input.clone(),
+        ).await?;
+        assert_eq!(
+            solution_snapshot(&fixture.db, fixture.tenant_id, fixture.source_topic_id).await?,
+            None
+        );
+        assert_eq!(
+            solution_snapshot(&fixture.db, fixture.tenant_id, fixture.target_topic_id).await?,
+            Some(expected)
+        );
+        assert_eq!(
+            user_solution_count(&fixture.db, fixture.tenant_id, fixture.source_author_id).await?,
+            1
+        );
+        assert_eq!(merged, service.merge_topic_resolving_solution(
+            fixture.tenant_id, fixture.target_topic_id, fixture.admin.clone(), selected, input,
+        ).await?);
+        assert_eq!(
+            user_solution_count(&fixture.db, fixture.tenant_id, fixture.source_author_id).await?,
+            1
+        );
+    }
+    Ok(())
 }

@@ -322,15 +322,6 @@ impl ForumTopicMergeService {
         if solution_plan.delete_target_solution {
             delete_solution_in_tx(&txn, tenant_id, target.id, "target").await?;
         }
-        if solution_plan.audit.is_some() {
-            UserStatsService::adjust_solution_count_in_tx(
-                &txn,
-                tenant_id,
-                solution_plan.losing_solution_author_id,
-                -1,
-            )
-            .await?;
-        }
 
         move_replies_in_tx(
             &txn,
@@ -359,6 +350,21 @@ impl ForumTopicMergeService {
                     "Forum transferred accepted solution metadata changed".to_string(),
                 ));
             }
+        }
+
+        // The user-statistics guard recomputes every counter from the current
+        // owner rows on a write. Both accepted relations may belong to the same
+        // author; do not reconcile while the winning relation is temporarily
+        // absent. Keep this before archiving the source, so a shared topic
+        // author is not reconciled ahead of the subsequent topic-count delta.
+        if solution_plan.audit.is_some() {
+            UserStatsService::adjust_solution_count_in_tx(
+                &txn,
+                tenant_id,
+                solution_plan.losing_solution_author_id,
+                -1,
+            )
+            .await?;
         }
 
         let now = Utc::now();

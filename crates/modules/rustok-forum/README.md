@@ -217,6 +217,10 @@ removes its exact source relation before reply ownership changes, then restores
 the same reply, marking actor and timestamp on the target in one transaction.
 This avoids PostgreSQL's composite foreign-key cascade followed by a duplicate
 solution insert; SQLite follows the same explicit transfer path.
+Competing-solution merge reconciles the losing author's statistic only after
+the retained solution relation exists in its final location, but before source
+archival. This keeps the canonical counter guard correct when both accepted
+replies share an author, and preserves exactly-once receipt replay.
 Regressions are authored, not executed.
 
 See the canonical settings contract in
