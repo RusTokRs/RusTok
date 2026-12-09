@@ -424,9 +424,15 @@ cargo test --locked -p rustok-taxonomy --features service --test owner_read \
 
 This covers the selected external Taxonomy adapter on an isolated profile only.
 The native Pricing collaborator reads on the Product connection; this run does
-not bound that SQL or imply a remote Pricing adapter. External Product still
-lacks the separate shadow tag/card enrichment capabilities. Production serving
-admission remains open.
+not bound that SQL or imply a remote Pricing adapter. The external Product
+boundary now exposes typed, bounded post-selection tag and card calls. Priced
+cards still require a configured Pricing owner adapter; an explicit currency
+without that adapter returns unavailable rather than an unpriced success.
+The isolated PostgreSQL 16.14 fixture also compared a selected Index page against
+Product over gRPC with native Pricing wired into the owner: channel USD (including
+compare-at), base EUR, media, and public fields matched; a category filter without
+a remote schema resolver was rejected. This is not a standalone Pricing
+deployment or serving admission.
 
 ## Product media and native Pricing SQL deadlines
 

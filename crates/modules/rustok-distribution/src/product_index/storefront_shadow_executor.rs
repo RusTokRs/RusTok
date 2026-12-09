@@ -182,14 +182,14 @@ impl ProductStorefrontIndexShadowExecutor {
         query: StorefrontProductListQuery,
     ) -> Result<ProductStorefrontIndexShadowExecution, PortError> {
         // This isolated harness receives the trusted fixture channel separately.
-        let direct_context = PortContext {
+        let context = PortContext {
             channel: public_channel_slug.clone(),
-            ..context.clone()
+            ..context
         };
         let authoritative = self
             .direct
             .list_filtered_published_products(
-                direct_context,
+                context.clone(),
                 FilteredPublishedProductsRequest {
                     brand_id: None,
                     locale: Some(context.locale.clone()),
@@ -364,29 +364,36 @@ impl ProductStorefrontIndexShadowExecutor {
         super::storefront_shadow::reject_owner_title_search(query.search.as_deref())?;
         let tenant_id = Uuid::parse_str(context.tenant_id.as_str())
             .map_err(|_| ProductStorefrontIndexShadowProjectionError::InvalidTenant)?;
-        let schema_read = self
-            .product
-            .schema_read_port()
-            .ok_or(ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)?;
-        let category_subtree = match query.category_id {
-            Some(category_id) => Some(
-                schema_read
-                    .resolve_storefront_category_subtree(context.clone(), category_id)
-                    .await
-                    .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
-            ),
-            None => None,
+        let (category_subtree, resolved) = if query.category_id.is_none()
+            && query.attribute_filters.is_empty()
+        {
+            (None, Vec::new())
+        } else {
+            let schema_read = self
+                .product
+                .schema_read_port()
+                .ok_or(ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)?;
+            let category_subtree = match query.category_id {
+                Some(category_id) => Some(
+                    schema_read
+                        .resolve_storefront_category_subtree(context.clone(), category_id)
+                        .await
+                        .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
+                ),
+                None => None,
+            };
+            let resolved = schema_read
+                .resolve_storefront_attribute_filters(
+                    context.clone(),
+                    ProductStorefrontAttributeFilterResolutionRequest {
+                        fallback_locale: fallback_locale.clone(),
+                        filters: query.attribute_filters.clone(),
+                    },
+                )
+                .await
+                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
+            (category_subtree, resolved)
         };
-        let resolved = schema_read
-            .resolve_storefront_attribute_filters(
-                context.clone(),
-                ProductStorefrontAttributeFilterResolutionRequest {
-                    fallback_locale: fallback_locale.clone(),
-                    filters: query.attribute_filters.clone(),
-                },
-            )
-            .await
-            .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
         let index_query = build_product_storefront_index_shadow_query(
             tenant_id,
             context.locale.as_str(),

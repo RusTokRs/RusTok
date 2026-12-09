@@ -248,6 +248,51 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
         .await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
+    // Compare the same priced cards through a real Product gRPC boundary. The owner
+    // has the existing native Pricing adapter; the Index consumer has no schema port.
+    use rustok_product_ports::grpc::{
+        GrpcProductCatalogReadProvider, ProductCatalogGrpcBearerInterceptor,
+        ProductCatalogGrpcService,
+        proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
+    };
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::transport::{Endpoint, Server};
+
+    let catalog = Arc::new(
+        rustok_product::CatalogService::new(database.owner.clone(), events.clone())
+            .with_pricing_port(pricing.clone()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let token = "m7-priced-storefront-fixture";
+    let service = ProductCatalogReadServiceServer::with_interceptor(
+        ProductCatalogGrpcService::new(catalog.clone()).with_storefront_tag_read_port(catalog),
+        ProductCatalogGrpcBearerInterceptor::from_bearer_token(
+            token,
+            PortActor::service("m7-evidence"),
+        )?,
+    );
+    let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(service)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                let _ = shutdown.await;
+            })
+            .await
+    });
+    let remote = Arc::new(
+        GrpcProductCatalogReadProvider::connect(Endpoint::from_shared(format!(
+            "http://{address}"
+        ))?)
+        .await?
+        .with_bearer_token(token)?,
+    );
+    let external = ProductStorefrontIndexShadowExecutor::new(
+        ProductCatalogReadRuntime::external(remote.clone()).with_storefront_tag_read_port(remote),
+        runtime.query.clone(),
+    );
+
     let owner = ProductCatalogReadRuntime::in_process_with_collaborators(
         database.owner.clone(),
         events,
@@ -290,7 +335,39 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
             details[0].price_from,
             execution.authoritative.items[0].price_from
         );
+        let external_page = external
+            .execute(
+                port_context(),
+                "en".into(),
+                Some("online".into()),
+                Some(CHANNEL_ID),
+                storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?
+                    .with_currency_code(Some(currency.into()))?,
+            )
+            .await?;
+        assert_eq!(external_page.card_parity, Some(Ok(())));
+        let external_details = external_page
+            .card_details
+            .ok_or("missing gRPC priced card details")??;
+        assert_eq!(&external_details, details);
     }
+    let mut filtered = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?;
+    filtered.category_id = Some(Uuid::from_u128(0x5923));
+    let blocked = external
+        .execute_projected(
+            port_context(),
+            "en".into(),
+            Some("online".into()),
+            Some(CHANNEL_ID),
+            filtered,
+        )
+        .await;
+    assert!(matches!(
+        blocked,
+        Err(super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)
+    ));
+    let _ = stop.send(());
+    server.await??;
 
     verify_product_card_sql_deadlines(database, &owner, executor).await?;
 

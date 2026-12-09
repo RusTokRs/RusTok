@@ -104,10 +104,13 @@ requireMarkers(budgetedPath, [
   'use tokio::time::timeout;',
 ]);
 
-requireMarkers('crates/modules/rustok-product/src/storefront_tag_read_port.rs', [
-  'pub trait ProductStorefrontTagReadPort',
+requireMarkers('crates/modules/rustok-product/ports/src/storefront_tags.rs', [
   'MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS: usize = 48',
+  'pub trait ProductStorefrontTagReadPort',
+]);
+requireMarkers('crates/modules/rustok-product/src/storefront_tag_read_port.rs', [
   '.load_product_tag_map(',
+  '.visible_published_product_ids_on(',
 ]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_projection.rs', [
   'pub(crate) fn project_product_storefront_index_page(',

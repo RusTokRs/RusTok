@@ -476,7 +476,9 @@ async fn verify_standalone_refresh(
     assert_eq!(
         embedded
             .update_attached_values(
-                write_context.clone().with_idempotency_key("embedded-second-product"),
+                write_context
+                    .clone()
+                    .with_idempotency_key("embedded-second-product"),
                 remote_product,
                 patch.clone(),
             )
@@ -669,6 +671,34 @@ impl TaggedStorefrontLists {
         available: bool,
     ) -> Result<(), PortError> {
         let context = context(tenant).with_channel("web");
+        use rustok_product_ports::{
+            ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
+        };
+        let batch = ProductStorefrontTagHydrationRequest {
+            product_ids: vec![self.product_id],
+            fallback_locale: "en".into(),
+        };
+        let hydration = provider
+            .hydrate_storefront_product_tags(context.clone(), batch.clone())
+            .await;
+        if available {
+            let item = hydration?.items.remove(0);
+            assert_eq!(item.product_id, self.product_id);
+            assert_eq!(item.tags, ["Remote tag"]);
+        } else {
+            assert_eq!(
+                hydration
+                    .expect_err("Taxonomy outage must fail the tag batch")
+                    .kind,
+                PortErrorKind::Unavailable
+            );
+        }
+        let hidden = provider
+            .hydrate_storefront_product_tags(context.clone().with_channel("retail"), batch)
+            .await
+            .expect_err("selected Product must still be visible on the trusted storefront");
+        assert_eq!(hidden.code, "product.storefront_tag_scope_changed");
+
         for response in [
             provider
                 .list_legacy_storefront_http_products(context.clone(), self.http.clone())
@@ -1080,6 +1110,67 @@ async fn verify_standalone_storefront_lists(
     }
     .insert(db)
     .await?;
+    use rustok_product::entities::{product_image, product_image_translation};
+    use rustok_product_ports::StorefrontProductCardDetailsRequest;
+    SchemaManager::new(db)
+        .create_table(
+            Schema::new(db.get_database_backend())
+                .create_table_from_entity(product_image_translation::Entity),
+        )
+        .await?;
+    let image_id = Uuid::new_v4();
+    let media_id = Uuid::new_v4();
+    product_image::ActiveModel {
+        id: Set(image_id),
+        product_id: Set(visible[0]),
+        media_id: Set(media_id),
+        position: Set(0),
+    }
+    .insert(db)
+    .await?;
+    product_image_translation::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        image_id: Set(image_id),
+        locale: Set("en".to_owned()),
+        alt_text: Set(Some("Remote owner image".to_owned())),
+    }
+    .insert(db)
+    .await?;
+    let request = StorefrontProductCardDetailsRequest {
+        product_ids: vec![visible[1], visible[0]],
+        fallback_locale: Some("en".into()),
+        public_channel_slug: "web".into(),
+        currency_code: None,
+    };
+    let cards = remote
+        .load_storefront_product_card_details(context.clone(), request.clone())
+        .await?;
+    assert_eq!(
+        cards.iter().map(|card| card.product_id).collect::<Vec<_>>(),
+        request.product_ids
+    );
+    assert!(cards[0].primary_image.is_none());
+    let card = cards[1]
+        .primary_image
+        .as_ref()
+        .expect("real owner image was loaded");
+    assert_eq!(card.media_id, media_id);
+    assert_eq!(card.alt_text.as_deref(), Some("Remote owner image"));
+    let missing_prices = remote
+        .load_storefront_product_card_details(
+            context.clone(),
+            StorefrontProductCardDetailsRequest {
+                currency_code: Some("USD".into()),
+                ..request
+            },
+        )
+        .await
+        .expect_err("standalone catalog without Pricing must not project priced cards");
+    assert_eq!(
+        missing_prices.code,
+        "product.storefront_card_pricing_unavailable"
+    );
+
     let tagged = TaggedStorefrontLists {
         product_id: visible[0],
         http: http_request,
