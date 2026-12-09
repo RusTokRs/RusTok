@@ -221,6 +221,11 @@ Competing-solution merge reconciles the losing author's statistic only after
 the retained solution relation exists in its final location, but before source
 archival. This keeps the canonical counter guard correct when both accepted
 replies share an author, and preserves exactly-once receipt replay.
+Both merge and reply-range move append above the persisted destination
+`next_reply_position` watermark, not merely the highest occupied reply position.
+Previously vacated positions must not be reused because read-state high-water
+marks and cursors refer to allocated positions. Both paths reject an inconsistent
+watermark or an allocation that cannot reserve its successor before mutating replies.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

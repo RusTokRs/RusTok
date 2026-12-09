@@ -27,6 +27,7 @@ use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
 use super::counter_lock::lock_counter_scopes_in_tx;
+use super::reply_move_position::{ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx};
 use super::projection_invalidation::{
     publish_forum_category_projection_in_tx, publish_forum_topic_projection_in_tx,
 };
@@ -326,11 +327,12 @@ impl ForumReplyRangeMoveService {
             ));
         }
 
-        let target_max_position =
-            maximum_reply_position_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
-        let target_start_position = target_max_position.checked_add(1).ok_or_else(|| {
-            ForumError::Validation("Forum reply range move target position overflow".to_string())
-        })?;
+        let target_start_position =
+            next_moved_reply_position_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+        let last_moved_position = target_start_position
+            .checked_add(i64::from(moved_reply_count) - 1)
+            .ok_or_else(|| ForumError::Validation("Forum reply range move target position overflow".into()))?;
+        ensure_moved_reply_position_has_successor(last_moved_position)?;
         let now = Utc::now();
         // PostgreSQL's composite solution/reply FK uses ON UPDATE CASCADE.
         // Remove the exact relation before changing reply ownership, as the
@@ -963,21 +965,6 @@ async fn load_valid_solution_in_tx(
         marked_by_user_id: solution.marked_by_user_id,
         marked_at: solution.marked_at,
     }))
-}
-
-async fn maximum_reply_position_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_id: Uuid,
-) -> ForumResult<i64> {
-    Ok(forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
-        .filter(forum_reply::Column::TopicId.eq(topic_id))
-        .order_by_desc(forum_reply::Column::Position)
-        .one(txn)
-        .await?
-        .map(|reply| reply.position)
-        .unwrap_or(0))
 }
 
 async fn move_replies_in_tx(

@@ -24,6 +24,7 @@ use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
 use super::counter_lock::lock_counter_scopes_in_tx;
+use super::reply_move_position::{ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx};
 use super::category_lifecycle::ensure_category_tree_target_is_active_in_tx;
 use super::category_owner::CategoryService;
 use super::projection_invalidation::{
@@ -308,13 +309,16 @@ impl ForumTopicMergeService {
                 )
             })?;
 
-        let position_offset = max_reply_position_in_tx(&txn, tenant_id, target.id).await?;
+        let position_offset = next_moved_reply_position_in_tx(&txn, tenant_id, target.id).await? - 1;
         let source_max_position = max_reply_position_in_tx(&txn, tenant_id, source.id).await?;
-        position_offset
+        let last_moved_position = position_offset
             .checked_add(source_max_position)
             .ok_or_else(|| {
                 ForumError::Validation("Forum merged reply position overflow".to_string())
             })?;
+        if source_reply_count > 0 {
+            ensure_moved_reply_position_has_successor(last_moved_position)?;
+        }
 
         if solution_plan.delete_source_solution {
             delete_solution_in_tx(&txn, tenant_id, source.id, "source").await?;
