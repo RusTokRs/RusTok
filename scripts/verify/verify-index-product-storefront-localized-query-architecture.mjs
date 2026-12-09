@@ -25,7 +25,7 @@ const ownerQuery = requireMarkers(ownerQueryPath, [
   '.order_by_desc(entities::product::Column::Id)',
   'let total = query.clone().count(&tx).await?',
   'helpers::begin_catalog_read_snapshot(&self.db)',
-  'pick_product_translation(items.as_slice(), locale, fallback_locale)',
+  'pick_public_product_translation(items.as_slice(), locale, fallback_locale)',
   'let pattern = product_title_substring_like_pattern(search);',
   "LOWER(pt.title) LIKE LOWER($2) ESCAPE '!'",
 ]);
@@ -34,6 +34,13 @@ if (titleSearchStart < 0) fail(`${ownerQueryPath} title-search helper is missing
 if (ownerQuery.slice(titleSearchStart).includes('pt.locale')) {
   fail(`${ownerQueryPath} title search became locale-scoped`);
 }
+
+// Keep the public projection restricted to the requested or site-default locale.
+requireMarkers('crates/modules/rustok-product/src/services/catalog/helpers.rs', [
+  'fn pick_public_product_translation',
+  'public_translation_rows(translations, locale, site_default, |row| &row.locale);',
+  'exact.or(default)',
+]);
 
 // The query contract lives in the owner ports package (published contracts);
 // the transport normalization stays owner-internal.

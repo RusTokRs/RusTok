@@ -115,7 +115,8 @@ if (cargo.includes('rustok-index')) {
 }
 
 requireMarkers('crates/modules/rustok-product/docs/index-locale-refresh-ledger.md', [
-  'Product publishes the ledger through its transactional outbox',
+  'Product owns the refresh ledger and publishes the committed refresh fact',
+  'through the selected Events writer.',
   '`refresh_id`, used as the typed refresh event identity',
   '`root_event_id`, the exact durable Product owner envelope',
   '`products.index_revision` remains the single Product owner input watermark',
