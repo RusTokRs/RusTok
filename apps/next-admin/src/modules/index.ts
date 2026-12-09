@@ -14,6 +14,7 @@ import '@rustok/rbac-admin';
 import '@rustok/pricing-admin';
 import '@rustok/product-admin';
 import '@rustok/brand-admin/register';
+import '@rustok/digital-key-admin/register';
 import '@rustok/product-bundles-admin/register';
 import '@rustok/product-relations-admin/register';
 import '@rustok/mcp-admin/register';

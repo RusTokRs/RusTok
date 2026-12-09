@@ -10,6 +10,7 @@ description = "Universal double-entry General Ledger, Chart of Accounts, and Pos
 workspace = true
 
 [dependencies]
+async-graphql.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true

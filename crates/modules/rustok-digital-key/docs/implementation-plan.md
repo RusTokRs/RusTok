@@ -11,7 +11,8 @@ documents through tenant posting rules.
 
 ## FFA/FBA status
 
-- FFA status: `not_started`. Headless operator API. No module-owned UI routes.
+- FFA status: `in_progress`. The Accounting workspace is mounted in Leptos
+  and Next.js. Leptos transport is in single-adapter state, GraphQL, native parity plan pending.
 - FBA status: `not_started`. The current profile is embedded. The Magento
   HTTP adapter is an external integration.
 - Owner: `digital_key`.
@@ -49,7 +50,8 @@ documents through tenant posting rules.
     infrastructure. Verify retry after mail failure without allocating
     new keys. Durable order data, events and notification queues carry
     references and status only.
-- Build equivalent Leptos and Next.js surfaces if adding an in-app operator UI.
+- Extend the Accounting workspace to post eligible receipts and issues from
+  the UI. The posting endpoints are available through the operator API.
 
 ## Verification
 
@@ -57,6 +59,9 @@ documents through tenant posting rules.
 - `cargo xtask module validate digital_key`
 - `cargo check -p rustok-digital-key`
 - `cargo test -p rustok-digital-key --lib`
+- `cargo check -p rustok-digital-key-admin --features ssr`
+- `cargo test -p rustok-digital-key-admin --lib`
+- `npm --prefix apps/next-admin run typecheck`
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<test database> cargo test -p rustok-digital-key --lib postgres_competing -- --ignored`
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> cargo test -p rustok-digital-key --lib postgres_imports_and_delivery_matrix -- --ignored`
   verifies HTTP imports for XLSX, CSV and XML, the negative import cases,

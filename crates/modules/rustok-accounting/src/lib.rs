@@ -20,6 +20,7 @@ pub mod domain;
 pub mod dto;
 pub mod error;
 pub mod events;
+pub mod graphql;
 pub mod migrations;
 pub mod module;
 pub mod ports;

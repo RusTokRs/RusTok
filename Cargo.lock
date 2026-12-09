@@ -14263,6 +14263,7 @@ dependencies = [
 name = "rustok-accounting"
 version = "0.1.0"
 dependencies = [
+ "async-graphql",
  "async-trait",
  "axum",
  "chrono",
@@ -14317,6 +14318,7 @@ dependencies = [
  "rustok-core",
  "rustok-customer-admin",
  "rustok-deal-admin",
+ "rustok-digital-key-admin",
  "rustok-email-admin",
  "rustok-events-admin",
  "rustok-finance-admin",
@@ -15963,6 +15965,19 @@ dependencies = [
  "tower",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "rustok-digital-key-admin"
+version = "0.1.0"
+dependencies = [
+ "leptos",
+ "rustok-auth-ui",
+ "rustok-graphql",
+ "rustok-ui-core",
+ "rustok-ui-i18n",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

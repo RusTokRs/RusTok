@@ -41,8 +41,10 @@ impl AccountingJournalService {
         let tenant_id = admit(&context, false)?;
         let limit = query.limit.unwrap_or(50);
         let number = query.transaction_number.as_deref().map(str::trim);
+        let document_type = query.document_type.as_deref().map(str::trim);
         if !(1..=100).contains(&limit)
             || number.is_some_and(|number| number.is_empty() || number.len() > 64)
+            || document_type.is_some_and(|kind| kind.is_empty() || kind.len() > 64)
             || query.document_id.is_some_and(|id| id.is_nil())
             || query.before_id.is_some_and(|id| id.is_nil())
         {
@@ -58,6 +60,7 @@ impl AccountingJournalService {
             let mut parameters: Vec<Value> = vec![tenant_id.into()];
             for (column, value) in [
                 ("j.transaction_number", number.map(Value::from)),
+                ("j.document_type", document_type.map(Value::from)),
                 ("j.document_id", query.document_id.map(Value::from)),
             ] {
                 if let Some(value) = value {

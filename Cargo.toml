@@ -23,6 +23,7 @@ members = [
     "crates/modules/*",
     "crates/modules/flex/ports",
     "crates/modules/rustok-forms/admin",
+    "crates/modules/rustok-digital-key/admin",
     "crates/modules/rustok-seo/admin",
     "crates/modules/rustok-seo/storefront",
     "crates/modules/rustok-seo/panel",

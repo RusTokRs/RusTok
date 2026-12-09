@@ -148,6 +148,8 @@ export type AppMessageKey =
   | 'app.nav.dashboard'
   | 'app-nav-designSystem'
   | 'app.nav.designSystem'
+  | 'app-nav-digitalKeys'
+  | 'app.nav.digitalKeys'
   | 'app-nav-email'
   | 'app.nav.email'
   | 'app-nav-events'
@@ -758,6 +760,62 @@ export type AppMessageKey =
   | 'data.table.total'
   | 'data-table-view'
   | 'data.table.view'
+  | 'digital-keys-add'
+  | 'digital.keys.add'
+  | 'digital-keys-boolean'
+  | 'digital.keys.boolean'
+  | 'digital-keys-empty'
+  | 'digital.keys.empty'
+  | 'digital-keys-error'
+  | 'digital.keys.error'
+  | 'digital-keys-fields'
+  | 'digital.keys.fields'
+  | 'digital-keys-find'
+  | 'digital.keys.find'
+  | 'digital-keys-help'
+  | 'digital.keys.help'
+  | 'digital-keys-integer'
+  | 'digital.keys.integer'
+  | 'digital-keys-invalid'
+  | 'digital.keys.invalid'
+  | 'digital-keys-journal'
+  | 'digital.keys.journal'
+  | 'digital-keys-key'
+  | 'digital.keys.key'
+  | 'digital-keys-label'
+  | 'digital.keys.label'
+  | 'digital-keys-next'
+  | 'digital.keys.next'
+  | 'digital-keys-no'
+  | 'digital.keys.no'
+  | 'digital-keys-open'
+  | 'digital.keys.open'
+  | 'digital-keys-recent'
+  | 'digital.keys.recent'
+  | 'digital-keys-required'
+  | 'digital.keys.required'
+  | 'digital-keys-reversal'
+  | 'digital.keys.reversal'
+  | 'digital-keys-save'
+  | 'digital.keys.save'
+  | 'digital-keys-saved'
+  | 'digital.keys.saved'
+  | 'digital-keys-search'
+  | 'digital.keys.search'
+  | 'digital-keys-text'
+  | 'digital.keys.text'
+  | 'digital-keys-title'
+  | 'digital.keys.title'
+  | 'digital-keys-type'
+  | 'digital.keys.type'
+  | 'digital-keys-unavailable'
+  | 'digital.keys.unavailable'
+  | 'digital-keys-unset'
+  | 'digital.keys.unset'
+  | 'digital-keys-unsupported'
+  | 'digital.keys.unsupported'
+  | 'digital-keys-yes'
+  | 'digital.keys.yes'
   | 'email-errorToast'
   | 'email.errorToast'
   | 'email-eyebrow'
@@ -862,6 +920,8 @@ export type AppMessageKey =
   | 'events.saving'
   | 'events-status-activeProfile'
   | 'events.status.activeProfile'
+  | 'events-status-activeRoute'
+  | 'events.status.activeRoute'
   | 'events-status-desiredProfile'
   | 'events.status.desiredProfile'
   | 'events-status-dlqEvents'
@@ -870,6 +930,12 @@ export type AppMessageKey =
   | 'events.status.pendingEvents'
   | 'events-status-relayInterval'
   | 'events.status.relayInterval'
+  | 'events-status-routeNotStarted'
+  | 'events.status.routeNotStarted'
+  | 'events-status-routeReady'
+  | 'events.status.routeReady'
+  | 'events-status-routeUnavailable'
+  | 'events.status.routeUnavailable'
   | 'events-status-title'
   | 'events.status.title'
   | 'events-status-transport'
@@ -3148,6 +3214,8 @@ export interface AppMessageArgs {
   'app.nav.dashboard'?: Record<string, never>;
   'app-nav-designSystem'?: Record<string, never>;
   'app.nav.designSystem'?: Record<string, never>;
+  'app-nav-digitalKeys'?: Record<string, never>;
+  'app.nav.digitalKeys'?: Record<string, never>;
   'app-nav-email'?: Record<string, never>;
   'app.nav.email'?: Record<string, never>;
   'app-nav-events'?: Record<string, never>;
@@ -3758,6 +3826,62 @@ export interface AppMessageArgs {
   'data.table.total': { 'total': string | number | Date };
   'data-table-view'?: Record<string, never>;
   'data.table.view'?: Record<string, never>;
+  'digital-keys-add'?: Record<string, never>;
+  'digital.keys.add'?: Record<string, never>;
+  'digital-keys-boolean'?: Record<string, never>;
+  'digital.keys.boolean'?: Record<string, never>;
+  'digital-keys-empty'?: Record<string, never>;
+  'digital.keys.empty'?: Record<string, never>;
+  'digital-keys-error'?: Record<string, never>;
+  'digital.keys.error'?: Record<string, never>;
+  'digital-keys-fields'?: Record<string, never>;
+  'digital.keys.fields'?: Record<string, never>;
+  'digital-keys-find'?: Record<string, never>;
+  'digital.keys.find'?: Record<string, never>;
+  'digital-keys-help'?: Record<string, never>;
+  'digital.keys.help'?: Record<string, never>;
+  'digital-keys-integer'?: Record<string, never>;
+  'digital.keys.integer'?: Record<string, never>;
+  'digital-keys-invalid'?: Record<string, never>;
+  'digital.keys.invalid'?: Record<string, never>;
+  'digital-keys-journal'?: Record<string, never>;
+  'digital.keys.journal'?: Record<string, never>;
+  'digital-keys-key'?: Record<string, never>;
+  'digital.keys.key'?: Record<string, never>;
+  'digital-keys-label'?: Record<string, never>;
+  'digital.keys.label'?: Record<string, never>;
+  'digital-keys-next'?: Record<string, never>;
+  'digital.keys.next'?: Record<string, never>;
+  'digital-keys-no'?: Record<string, never>;
+  'digital.keys.no'?: Record<string, never>;
+  'digital-keys-open'?: Record<string, never>;
+  'digital.keys.open'?: Record<string, never>;
+  'digital-keys-recent'?: Record<string, never>;
+  'digital.keys.recent'?: Record<string, never>;
+  'digital-keys-required'?: Record<string, never>;
+  'digital.keys.required'?: Record<string, never>;
+  'digital-keys-reversal'?: Record<string, never>;
+  'digital.keys.reversal'?: Record<string, never>;
+  'digital-keys-save'?: Record<string, never>;
+  'digital.keys.save'?: Record<string, never>;
+  'digital-keys-saved'?: Record<string, never>;
+  'digital.keys.saved'?: Record<string, never>;
+  'digital-keys-search'?: Record<string, never>;
+  'digital.keys.search'?: Record<string, never>;
+  'digital-keys-text'?: Record<string, never>;
+  'digital.keys.text'?: Record<string, never>;
+  'digital-keys-title'?: Record<string, never>;
+  'digital.keys.title'?: Record<string, never>;
+  'digital-keys-type'?: Record<string, never>;
+  'digital.keys.type'?: Record<string, never>;
+  'digital-keys-unavailable'?: Record<string, never>;
+  'digital.keys.unavailable'?: Record<string, never>;
+  'digital-keys-unset'?: Record<string, never>;
+  'digital.keys.unset'?: Record<string, never>;
+  'digital-keys-unsupported'?: Record<string, never>;
+  'digital.keys.unsupported'?: Record<string, never>;
+  'digital-keys-yes'?: Record<string, never>;
+  'digital.keys.yes'?: Record<string, never>;
   'email-errorToast'?: Record<string, never>;
   'email.errorToast'?: Record<string, never>;
   'email-eyebrow'?: Record<string, never>;
@@ -3862,6 +3986,8 @@ export interface AppMessageArgs {
   'events.saving'?: Record<string, never>;
   'events-status-activeProfile'?: Record<string, never>;
   'events.status.activeProfile'?: Record<string, never>;
+  'events-status-activeRoute'?: Record<string, never>;
+  'events.status.activeRoute'?: Record<string, never>;
   'events-status-desiredProfile'?: Record<string, never>;
   'events.status.desiredProfile'?: Record<string, never>;
   'events-status-dlqEvents'?: Record<string, never>;
@@ -3870,6 +3996,12 @@ export interface AppMessageArgs {
   'events.status.pendingEvents'?: Record<string, never>;
   'events-status-relayInterval'?: Record<string, never>;
   'events.status.relayInterval'?: Record<string, never>;
+  'events-status-routeNotStarted'?: Record<string, never>;
+  'events.status.routeNotStarted'?: Record<string, never>;
+  'events-status-routeReady'?: Record<string, never>;
+  'events.status.routeReady'?: Record<string, never>;
+  'events-status-routeUnavailable'?: Record<string, never>;
+  'events.status.routeUnavailable'?: Record<string, never>;
   'events-status-title'?: Record<string, never>;
   'events.status.title'?: Record<string, never>;
   'events-status-transport'?: Record<string, never>;
@@ -6149,6 +6281,8 @@ export interface AppMessages {
   'app.nav.dashboard': Record<string, never>;
   'app-nav-designSystem': Record<string, never>;
   'app.nav.designSystem': Record<string, never>;
+  'app-nav-digitalKeys': Record<string, never>;
+  'app.nav.digitalKeys': Record<string, never>;
   'app-nav-email': Record<string, never>;
   'app.nav.email': Record<string, never>;
   'app-nav-events': Record<string, never>;
@@ -6759,6 +6893,62 @@ export interface AppMessages {
   'data.table.total': { 'total': string | number | Date };
   'data-table-view': Record<string, never>;
   'data.table.view': Record<string, never>;
+  'digital-keys-add': Record<string, never>;
+  'digital.keys.add': Record<string, never>;
+  'digital-keys-boolean': Record<string, never>;
+  'digital.keys.boolean': Record<string, never>;
+  'digital-keys-empty': Record<string, never>;
+  'digital.keys.empty': Record<string, never>;
+  'digital-keys-error': Record<string, never>;
+  'digital.keys.error': Record<string, never>;
+  'digital-keys-fields': Record<string, never>;
+  'digital.keys.fields': Record<string, never>;
+  'digital-keys-find': Record<string, never>;
+  'digital.keys.find': Record<string, never>;
+  'digital-keys-help': Record<string, never>;
+  'digital.keys.help': Record<string, never>;
+  'digital-keys-integer': Record<string, never>;
+  'digital.keys.integer': Record<string, never>;
+  'digital-keys-invalid': Record<string, never>;
+  'digital.keys.invalid': Record<string, never>;
+  'digital-keys-journal': Record<string, never>;
+  'digital.keys.journal': Record<string, never>;
+  'digital-keys-key': Record<string, never>;
+  'digital.keys.key': Record<string, never>;
+  'digital-keys-label': Record<string, never>;
+  'digital.keys.label': Record<string, never>;
+  'digital-keys-next': Record<string, never>;
+  'digital.keys.next': Record<string, never>;
+  'digital-keys-no': Record<string, never>;
+  'digital.keys.no': Record<string, never>;
+  'digital-keys-open': Record<string, never>;
+  'digital.keys.open': Record<string, never>;
+  'digital-keys-recent': Record<string, never>;
+  'digital.keys.recent': Record<string, never>;
+  'digital-keys-required': Record<string, never>;
+  'digital.keys.required': Record<string, never>;
+  'digital-keys-reversal': Record<string, never>;
+  'digital.keys.reversal': Record<string, never>;
+  'digital-keys-save': Record<string, never>;
+  'digital.keys.save': Record<string, never>;
+  'digital-keys-saved': Record<string, never>;
+  'digital.keys.saved': Record<string, never>;
+  'digital-keys-search': Record<string, never>;
+  'digital.keys.search': Record<string, never>;
+  'digital-keys-text': Record<string, never>;
+  'digital.keys.text': Record<string, never>;
+  'digital-keys-title': Record<string, never>;
+  'digital.keys.title': Record<string, never>;
+  'digital-keys-type': Record<string, never>;
+  'digital.keys.type': Record<string, never>;
+  'digital-keys-unavailable': Record<string, never>;
+  'digital.keys.unavailable': Record<string, never>;
+  'digital-keys-unset': Record<string, never>;
+  'digital.keys.unset': Record<string, never>;
+  'digital-keys-unsupported': Record<string, never>;
+  'digital.keys.unsupported': Record<string, never>;
+  'digital-keys-yes': Record<string, never>;
+  'digital.keys.yes': Record<string, never>;
   'email-errorToast': Record<string, never>;
   'email.errorToast': Record<string, never>;
   'email-eyebrow': Record<string, never>;
@@ -6863,6 +7053,8 @@ export interface AppMessages {
   'events.saving': Record<string, never>;
   'events-status-activeProfile': Record<string, never>;
   'events.status.activeProfile': Record<string, never>;
+  'events-status-activeRoute': Record<string, never>;
+  'events.status.activeRoute': Record<string, never>;
   'events-status-desiredProfile': Record<string, never>;
   'events.status.desiredProfile': Record<string, never>;
   'events-status-dlqEvents': Record<string, never>;
@@ -6871,6 +7063,12 @@ export interface AppMessages {
   'events.status.pendingEvents': Record<string, never>;
   'events-status-relayInterval': Record<string, never>;
   'events.status.relayInterval': Record<string, never>;
+  'events-status-routeNotStarted': Record<string, never>;
+  'events.status.routeNotStarted': Record<string, never>;
+  'events-status-routeReady': Record<string, never>;
+  'events.status.routeReady': Record<string, never>;
+  'events-status-routeUnavailable': Record<string, never>;
+  'events.status.routeUnavailable': Record<string, never>;
   'events-status-title': Record<string, never>;
   'events.status.title': Record<string, never>;
   'events-status-transport': Record<string, never>;

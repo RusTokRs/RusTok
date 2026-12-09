@@ -1,0 +1,148 @@
+use rustok_graphql::{GraphqlRequest, execute_without_redirects_metadata, graphql_url};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::model::{Field, FieldDefinition, FieldValues, JournalPage};
+
+#[derive(Clone)]
+pub struct Scope {
+    pub token: String,
+    pub tenant: String,
+    pub locale: String,
+}
+
+impl Scope {
+    async fn execute<T: serde::de::DeserializeOwned>(
+        self,
+        query: &str,
+        variables: Value,
+    ) -> Result<T, String> {
+        execute_without_redirects_metadata(
+            &graphql_url(),
+            GraphqlRequest::new(query, Some(variables)),
+            Some(self.token),
+            Some(self.tenant),
+            Some(self.locale),
+        )
+        .await
+        .map_err(|error| error.to_string())
+    }
+}
+
+pub async fn journal(
+    scope: Scope,
+    before: Option<String>,
+    number: Option<String>,
+) -> Result<JournalPage, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        accounting_journal: JournalPage,
+    }
+    let data: Data = scope.execute(
+        "query DigitalKeyJournal($before:UUID,$number:String) {
+            accountingJournal(documentType:\"digital_key\", beforeId:$before, transactionNumber:$number, limit:25) {
+                entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+            }
+        }",
+        json!({"before":before,"number":number}),
+    ).await?;
+    Ok(data.accounting_journal)
+}
+
+pub async fn fields(scope: Scope) -> Result<Vec<Field>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        field_definitions: Vec<Field>,
+    }
+    let data: Data = scope
+        .execute(
+            "query DigitalKeyFields {
+            fieldDefinitions(entityType:\"accounting.document\", pagination:{limit:100}) {
+                fieldKey fieldType label isActive isLocalized isRequired
+            }
+        }",
+            json!({}),
+        )
+        .await?;
+    Ok(data.field_definitions)
+}
+
+pub async fn values(scope: Scope, id: &str) -> Result<FieldValues, String> {
+    #[derive(Deserialize)]
+    struct Values {
+        values: Option<FieldValues>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        attached_values: Values,
+    }
+    let vars = json!({"id":id, "locale":scope.locale});
+    let data: Data = scope.execute(
+        "query DigitalKeyValues($id:UUID!,$locale:String!) {
+            attachedValues(entityType:\"accounting.document\", entityId:$id, preferredLocale:$locale) { values }
+        }", vars,
+    ).await?;
+    Ok(data.attached_values.values.unwrap_or_default())
+}
+
+pub async fn add_field(scope: Scope, definition: FieldDefinition) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Created {
+        id: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        create_field_definition: Created,
+    }
+    let label = json!({scope.locale.clone(): definition.label});
+    let data: Data = scope
+        .execute(
+            "mutation DigitalKeyFieldCreate($input:CreateFieldDefinitionInput!) {
+            createFieldDefinition(input:$input) { id }
+        }",
+            json!({"input":{
+                "entityType":"accounting.document", "fieldKey":definition.key,
+                "fieldType":definition.kind,"label":label,"isRequired":definition.required
+            }}),
+        )
+        .await?;
+    if data.create_field_definition.id.is_empty() {
+        return Err("Missing Flex field confirmation".into());
+    }
+    Ok(())
+}
+
+pub async fn write_values(
+    scope: Scope,
+    id: &str,
+    patch: FieldValues,
+) -> Result<FieldValues, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Values {
+        entity_id: String,
+        values: Option<FieldValues>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Data {
+        update_attached_values: Values,
+    }
+    let input = json!({"entityType":"accounting.document","entityId":id,"locale":scope.locale, "values":patch});
+    let data: Data = scope
+        .execute(
+            "mutation DigitalKeyValuesUpdate($input:UpdateAttachedValuesInput!) {
+            updateAttachedValues(input:$input) { entityId values }
+        }",
+            json!({"input":input}),
+        )
+        .await?;
+    if data.update_attached_values.entity_id != id {
+        return Err("Wrong Accounting document in the Flex response".into());
+    }
+    Ok(data.update_attached_values.values.unwrap_or_default())
+}

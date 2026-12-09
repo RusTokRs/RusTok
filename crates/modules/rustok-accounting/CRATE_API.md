@@ -81,11 +81,15 @@ integrity failures. Database internals stay in the owner boundary.
 ## Journal search
 
 `GET /api/accounting/journal` requires `accounting:read`. It accepts exact
-`transaction_number` and `document_id` filters. Supply a page size with
+`transaction_number`, `document_type` and `document_id` filters. Supply a page size with
 `limit` (1–100, default 50). Reuse the same filters and pass the previous
 response's `next_before_id` as `before_id` to fetch the next page. A null
 cursor marks the end. Use an entry's `id` to read its postings from
 `GET /api/accounting/journal/{id}` or to address its Flex fields.
+
+The GraphQL query `accountingJournal` exposes the same document search to
+direct operators, with camelCase arguments and the response fields
+`entries` and `nextBeforeId`.
 
 ## Document custom fields
 

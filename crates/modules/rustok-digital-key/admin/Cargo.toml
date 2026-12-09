@@ -1,0 +1,25 @@
+[package]
+name = "rustok-digital-key-admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Digital key accounting workspace for Leptos admin"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+csr = ["leptos/csr"]
+hydrate = ["leptos/hydrate"]
+ssr = ["leptos/ssr"]
+
+[dependencies]
+leptos.workspace = true
+rustok-auth-ui = { workspace = true, default-features = false }
+rustok-graphql.workspace = true
+rustok-ui-core.workspace = true
+rustok-ui-i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true

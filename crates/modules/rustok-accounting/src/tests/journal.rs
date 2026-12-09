@@ -538,6 +538,137 @@ async fn journal_search_pages_tied_dates_and_keeps_source_identity() {
 }
 
 #[tokio::test]
+async fn graphql_workspace_lists_only_matching_tenant_documents() {
+    use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
+    use rustok_api::{
+        AuthContext, HostRuntimeContext, Permission, TenantContext,
+        context::{AuthPrincipalContext, AuthPrincipalKind},
+        graphql::GraphqlRuntimeInputs,
+        module_policy::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+            ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
+            SharedModuleEffectivePolicyReader,
+        },
+    };
+    use std::sync::Arc;
+
+    struct Enabled;
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for Enabled {
+        async fn resolve(
+            &self,
+            _tenant: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "accounting".into(),
+                    enabled: true,
+                    policy_revision: "test".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
+    let (db, tenant, other, service) = setup().await;
+    for (tenant_id, kind, number) in [
+        (tenant, "digital_key", "digital-receipt"),
+        (tenant, "physical_stock", "physical-receipt"),
+        (other, "digital_key", "other-tenant"),
+    ] {
+        provision_chart(&service, tenant_id).await;
+        let mut input = journal();
+        input.transaction_number = Some(number.into());
+        input.document_type = kind.into();
+        service
+            .post_transaction(context(tenant_id, number), input)
+            .await
+            .unwrap();
+    }
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)));
+    let schema = Schema::build(
+        crate::graphql::AccountingQuery,
+        EmptyMutation,
+        EmptySubscription,
+    )
+    .data(db)
+    .data(GraphqlRuntimeInputs::new(host))
+    .data(TenantContext {
+        id: tenant,
+        name: "Tenant".into(),
+        slug: "tenant".into(),
+        domain: None,
+        settings: serde_json::Value::Null,
+        default_locale: "en".into(),
+        is_active: true,
+    })
+    .finish();
+    let query = r#"{accountingJournal(documentType:"digital_key", limit:25) {
+        entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+    }}"#;
+    for (actor, actual_tenant, permissions, allowed) in [
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::ACCOUNTING_READ],
+            true,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::FLEX_ENTRIES_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            other,
+            vec![Permission::ACCOUNTING_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::Service,
+            tenant,
+            vec![Permission::ACCOUNTING_READ],
+            false,
+        ),
+    ] {
+        let response = schema
+            .execute(
+                Request::new(query)
+                    .data(AuthPrincipalContext { kind: actor })
+                    .data(AuthContext {
+                        user_id: Uuid::new_v4(),
+                        session_id: Uuid::new_v4(),
+                        tenant_id: actual_tenant,
+                        permissions,
+                        client_id: None,
+                        scopes: vec![],
+                        grant_type: "direct".into(),
+                    }),
+            )
+            .await;
+        if allowed {
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            let data = response.data.into_json().unwrap();
+            let entries = data["accountingJournal"]["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0]["transactionNumber"], "digital-receipt");
+        } else {
+            assert_eq!(response.errors.len(), 1);
+            assert_eq!(
+                response.errors[0]
+                    .extensions
+                    .as_ref()
+                    .and_then(|ext| ext.get("code")),
+                Some(&async_graphql::Value::from("PERMISSION_DENIED")),
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn retained_history_rejects_sqlite_replace_and_reuses_rolled_back_numbers() {
     let (db, tenant, _, service) = setup().await;
     provision_chart(&service, tenant).await;

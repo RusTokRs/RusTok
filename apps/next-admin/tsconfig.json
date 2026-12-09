@@ -22,6 +22,8 @@
       "@rustok/brand-admin": ["./packages/brand/src/index.ts"],
       "@rustok/brand-admin/api": ["./packages/brand/src/api/index.ts"],
       "@rustok/brand-admin/register": ["./packages/brand/src/register.ts"],
+      "@rustok/digital-key-admin": ["./packages/digital-key/src/index.ts"],
+      "@rustok/digital-key-admin/register": ["./packages/digital-key/src/register.ts"],
       "@rustok/product-bundles-admin": ["./packages/product-bundles/src/index.ts"],
       "@rustok/product-bundles-admin/api": ["./packages/product-bundles/src/api/index.ts"],
       "@rustok/product-bundles-admin/register": ["./packages/product-bundles/src/register.ts"],

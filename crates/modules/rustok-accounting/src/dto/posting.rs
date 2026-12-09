@@ -236,6 +236,7 @@ pub struct JournalSummary {
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct JournalListQuery {
     pub transaction_number: Option<String>,
+    pub document_type: Option<String>,
     pub document_id: Option<Uuid>,
     pub before_id: Option<Uuid>,
     pub limit: Option<u32>,

@@ -1170,6 +1170,24 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
 
+### P-OPTIONAL-UI-FEATURE-PROPAGATION — Preserve optional module selection
+
+- **Category:** Build composition. **Logic dimensions:** Preconditions and branch completeness.
+- **Failure mode:** The host wiring checker required a strong dependency feature
+  for Digital Keys even though the UI crate was selected by a dedicated optional
+  feature. The same optional pattern is used by Forms and AI. Adding a strong
+  edge to each host profile activates the UI crate in builds that omit it.
+- **Owner contract:** Keep UI selection explicit. Validate and accept Cargo's
+  weak propagation for optional dependencies.
+
+```toml
+[features]
+ui-example = ["dep:example-admin"]
+hydrate = ["example-admin?/hydrate"]
+```
+
+Find these declarations with `rg -n '\?/hydrate|\?/ssr' apps/admin/Cargo.toml`.
+
 ### P-FLEX-LOCALE-STORAGE-SCOPE — Keep authoring in the exact storage scope
 
 - **Category:** Localized owner data. **Logic dimensions:** Preconditions, state transitions and side effects.

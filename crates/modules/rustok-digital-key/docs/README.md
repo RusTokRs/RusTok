@@ -146,6 +146,27 @@ and posts the nonzero amounts by currency. Retrying the same URL returns the
 existing journal UUID. A direct operator with `digital_keys:execute` and
 `accounting:update` invokes the posting after an import or issue.
 
+## Accounting workspace
+
+Enable Digital Keys, Accounting and Flex for the tenant. Open **Digital key
+accounting** in the admin menu. The workspace lists posted Digital Keys
+movements, supports exact journal-number search and opens the selected
+document's Flex fields.
+
+Use **Add field** for shared text, whole number and yes/no fields. A definition
+applies across Accounting documents. Use **Required** when the value must be
+present when annotations are saved. Enter the values for the selected journal
+and click **Save fields**. Store supplier references and other operational
+metadata here. The posting rules for receipt and issue determine the accounts,
+and Digital Keys supplies the acquisition cost. Configurable field values
+remain separate from journal postings.
+
+The workspace requires `accounting:read` and the corresponding Flex read
+grants. Creating a field requires `accounting:manage` and
+`flex_schemas:create`. Saving values requires `accounting:update` and
+`flex_entries:update`. Post the stock movement using the existing
+operator endpoints before editing its fields.
+
 ## Historical cutover
 
 Inventory imports are for verified available units. Split legacy exports by
