@@ -1144,13 +1144,10 @@ impl MarketplaceCatalogService {
 pub fn marketplace_catalog_from_context(
     ctx: &ServerRuntimeContext,
 ) -> Arc<MarketplaceCatalogService> {
-    if let Some(shared) = ctx.shared_get::<SharedMarketplaceCatalogService>() {
-        return shared.0.clone();
-    }
-
-    let service = Arc::new(MarketplaceCatalogService::local_only());
-    ctx.shared_insert(SharedMarketplaceCatalogService(service.clone()));
-    service
+    ctx.shared_get_or_insert_with(|| {
+        SharedMarketplaceCatalogService(Arc::new(MarketplaceCatalogService::local_only()))
+    })
+    .0
 }
 
 pub fn registry_catalog_path() -> &'static str {
@@ -1398,6 +1395,36 @@ fn normalize_registry_versions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_catalog_lookup_reuses_one_runtime_provider_chain() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let barrier = std::sync::Barrier::new(8);
+        let catalogs = std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..8)
+                .map(|_| {
+                    let ctx = &ctx;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        marketplace_catalog_from_context(ctx)
+                    })
+                })
+                .collect();
+            callers
+                .into_iter()
+                .map(|caller| caller.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let published = marketplace_catalog_from_context(&ctx);
+        for catalog in catalogs {
+            assert!(Arc::ptr_eq(&catalog, &published));
+        }
+    }
+
     use crate::modules::ModulesManifest;
 
     #[test]
