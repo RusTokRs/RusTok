@@ -611,6 +611,8 @@ fn validate_locale_pair(
     Ok(())
 }
 
+pub(crate) const SHIPPING_OPTION_TRANSLATION_NAME_MAX: u32 = 120;
+
 fn normalize_name(name: &str) -> ShippingOptionTranslationExactLocaleResult<String> {
     let name = name.trim();
     if name.is_empty() {
@@ -618,7 +620,7 @@ fn normalize_name(name: &str) -> ShippingOptionTranslationExactLocaleResult<Stri
             "Shipping option name cannot be empty".to_string(),
         ));
     }
-    if name.chars().count() > 120 {
+    if name.chars().count() > SHIPPING_OPTION_TRANSLATION_NAME_MAX as usize {
         return Err(ShippingOptionTranslationExactLocaleError::Validation(
             "Shipping option name must be at most 120 characters".to_string(),
         ));

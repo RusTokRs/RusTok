@@ -11,7 +11,7 @@ use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
     TranslationDataClassification, TranslationFieldDescriptor, TranslationFieldSnapshot,
-    TranslationPatchIssue, TranslationPatchIssueSeverity, TranslationPatchRequest,
+    TranslationPatchRequest,
     TranslationPatchValidation, TranslationResourceIdentity, TranslationResourceLifecycle,
     TranslationResourcePage, TranslationResourceSnapshot, TranslationResourceSummary,
     TranslationStrategy, TranslationTargetCapability, TranslationTargetChange,
@@ -20,7 +20,7 @@ use rustok_translation_targets::{
     TranslationTargetProviderDescriptor, TranslationTargetRegistryError, TranslationValueProfile,
     provider_support::{
         contract_validation_error, field_hash, merged_patch_values, read_request_from_patch,
-        required_target_value, validate_patch_against_snapshot, validation_to_port_error,
+        required_target_value, validate_trimmed_text_patch, validation_to_port_error,
     },
     register_translation_target_provider, validate_translation_apply_context,
     validate_translation_read_context,
@@ -28,6 +28,7 @@ use rustok_translation_targets::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use crate::services::shipping_option_translation::SHIPPING_OPTION_TRANSLATION_NAME_MAX;
 use crate::{
     ShippingOptionTranslationChangeLifecycle, ShippingOptionTranslationExactLocaleApply,
     ShippingOptionTranslationExactLocaleApplyReceipt, ShippingOptionTranslationExactLocaleError,
@@ -233,11 +234,7 @@ impl TranslationTargetProvider for ShippingOptionTranslationTargetProvider {
         let snapshot = self
             .load_snapshot(tenant_id, &read_request_from_patch(&request))
             .await?;
-        let validation = validate_patch_against_snapshot(&request, &snapshot);
-        if validation.accepted {
-            return Ok(owner_patch_value_validation(&request, &snapshot));
-        }
-        Ok(validation)
+        Ok(validate_trimmed_text_patch(&request, &snapshot))
     }
 
     async fn apply_patch(
@@ -275,7 +272,7 @@ impl TranslationTargetProvider for ShippingOptionTranslationTargetProvider {
             let snapshot = self
                 .load_snapshot(tenant_id, &read_request_from_patch(&request))
                 .await?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
+            let validation = validate_trimmed_text_patch(&request, &snapshot);
             if !validation.accepted {
                 return Err(validation_to_port_error(&validation));
             }
@@ -604,7 +601,7 @@ fn translation_fields(
             classification: TranslationDataClassification::Public,
             required: true,
             ai_export_allowed: true,
-            max_characters: Some(120),
+            max_characters: Some(SHIPPING_OPTION_TRANSLATION_NAME_MAX),
             preserves_whitespace: false,
         },
         source_value: source.name.clone(),
@@ -612,44 +609,6 @@ fn translation_fields(
         source_hash: field_hash(&source.name),
         protected_tokens: Vec::new(),
     }])
-}
-
-fn owner_patch_value_validation(
-    request: &TranslationPatchRequest,
-    snapshot: &TranslationResourceSnapshot,
-) -> TranslationPatchValidation {
-    match merged_target(request, snapshot) {
-        Ok(target) if target.chars().count() <= 120 => TranslationPatchValidation {
-            accepted: true,
-            issues: Vec::new(),
-        },
-        Ok(_) => TranslationPatchValidation {
-            accepted: false,
-            issues: vec![TranslationPatchIssue {
-                field: Some(
-                    // INVARIANT: Static Fulfillment field key 'name' satisfies target contract.
-                    FieldKey::new("name")
-                        .expect("static Fulfillment field key must satisfy the target contract: invariant validated at startup"),
-                ),
-                severity: TranslationPatchIssueSeverity::Error,
-                code: "target_value_too_long".to_string(),
-                message: "name must be at most 120 characters".to_string(),
-            }],
-        },
-        Err(error) => TranslationPatchValidation {
-            accepted: false,
-            issues: vec![TranslationPatchIssue {
-                field: Some(
-                    // INVARIANT: Static Fulfillment field key 'name' satisfies target contract.
-                    FieldKey::new("name")
-                        .expect("static Fulfillment field key must satisfy the target contract: invariant validated at startup"),
-                ),
-                severity: TranslationPatchIssueSeverity::Error,
-                code: "required_target_value_missing".to_string(),
-                message: error.message,
-            }],
-        },
-    }
 }
 
 fn merged_target(
@@ -806,7 +765,7 @@ mod tests {
                 classification: TranslationDataClassification::Public,
                 required: true,
                 ai_export_allowed: true,
-                max_characters: Some(120),
+                max_characters: Some(SHIPPING_OPTION_TRANSLATION_NAME_MAX),
                 preserves_whitespace: false,
             },
             source_value: "Source".to_string(),
@@ -853,7 +812,7 @@ mod tests {
     fn owner_patch_validation_matches_apply_name_limit() {
         let snapshot = test_snapshot();
         let request = test_request(&"x".repeat(121));
-        let validation = owner_patch_value_validation(&request, &snapshot);
+        let validation = validate_trimmed_text_patch(&request, &snapshot);
         assert!(!validation.accepted);
         assert_eq!(validation.issues[0].code, "target_value_too_long");
     }
@@ -862,7 +821,7 @@ mod tests {
     fn owner_patch_validation_rejects_empty_required_name() {
         let snapshot = test_snapshot();
         let request = test_request("   ");
-        let validation = owner_patch_value_validation(&request, &snapshot);
+        let validation = validate_trimmed_text_patch(&request, &snapshot);
         assert!(!validation.accepted);
         assert_eq!(validation.issues[0].code, "required_target_value_missing");
     }

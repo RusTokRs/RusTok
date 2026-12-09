@@ -488,6 +488,9 @@ fn validate_locale_pair(
     Ok(())
 }
 
+pub(crate) const PRICE_LIST_TRANSLATION_NAME_MAX: u32 = 100;
+pub(crate) const PRICE_LIST_TRANSLATION_DESCRIPTION_MAX: u32 = 10_000;
+
 fn normalize_name(name: &str) -> PriceListTranslationExactLocaleResult<String> {
     let name = name.trim();
     if name.is_empty() {
@@ -495,7 +498,7 @@ fn normalize_name(name: &str) -> PriceListTranslationExactLocaleResult<String> {
             "Price list name cannot be empty".to_string(),
         ));
     }
-    if name.chars().count() > 100 {
+    if name.chars().count() > PRICE_LIST_TRANSLATION_NAME_MAX as usize {
         return Err(PriceListTranslationExactLocaleError::Validation(
             "Price list name must be at most 100 characters".to_string(),
         ));
@@ -510,7 +513,7 @@ fn normalize_description(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     if let Some(ref text) = description
-        && text.chars().count() > 10000
+        && text.chars().count() > PRICE_LIST_TRANSLATION_DESCRIPTION_MAX as usize
     {
         return Err(PriceListTranslationExactLocaleError::Validation(
             "Price list description must be at most 10000 characters".to_string(),

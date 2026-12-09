@@ -19,7 +19,7 @@ use rustok_translation_targets::{
     TranslationTargetProviderDescriptor, TranslationTargetRegistryError, TranslationValueProfile,
     provider_support::{
         contract_validation_error, field_hash, merged_patch_values, read_request_from_patch,
-        required_target_value, validate_patch_against_snapshot, validation_to_port_error,
+        required_target_value, validate_trimmed_text_patch, validation_to_port_error,
     },
     register_translation_target_provider, validate_translation_apply_context,
     validate_translation_read_context,
@@ -27,6 +27,7 @@ use rustok_translation_targets::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use crate::services::stock_location_translation::STOCK_LOCATION_TRANSLATION_NAME_MAX;
 use crate::{
     StockLocationTranslationChangeLifecycle, StockLocationTranslationExactLocaleApply,
     StockLocationTranslationExactLocaleApplyReceipt, StockLocationTranslationExactLocaleError,
@@ -232,7 +233,7 @@ impl TranslationTargetProvider for StockLocationTranslationTargetProvider {
         let snapshot = self
             .load_snapshot(tenant_id, &read_request_from_patch(&request))
             .await?;
-        Ok(validate_patch_against_snapshot(&request, &snapshot))
+        Ok(validate_trimmed_text_patch(&request, &snapshot))
     }
 
     async fn apply_patch(
@@ -270,7 +271,7 @@ impl TranslationTargetProvider for StockLocationTranslationTargetProvider {
             let snapshot = self
                 .load_snapshot(tenant_id, &read_request_from_patch(&request))
                 .await?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
+            let validation = validate_trimmed_text_patch(&request, &snapshot);
             if !validation.accepted {
                 return Err(validation_to_port_error(&validation));
             }
@@ -570,7 +571,7 @@ fn translation_fields(
             classification: TranslationDataClassification::Public,
             required: true,
             ai_export_allowed: true,
-            max_characters: Some(100),
+            max_characters: Some(STOCK_LOCATION_TRANSLATION_NAME_MAX),
             preserves_whitespace: false,
         },
         source_value: source.name.clone(),

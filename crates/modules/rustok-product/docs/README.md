@@ -29,8 +29,15 @@ Apply Product migrations `m20261208_000052_order_product_translation_change_comm
 `m20261208_000053_order_product_child_translation_change_commits`, and
 `m20261208_000054_order_product_schema_translation_change_commits` in order
 in a maintenance window before enabling the new readers. Drain older
-inventory readers before persisting versioned checkpoints. The Option
-journal has no active Translation provider and is not part of this cutover.
+inventory readers before persisting versioned checkpoints. The legacy Option
+journal was retired; current option labels are fields of the Attribute provider.
+
+Product translation preflight checks the merged target with the same input
+rules as the exact-locale writer. A new locale requires a reviewed handle.
+Preflight checks the saved, trimmed handle for collisions in the same tenant
+and locale; the database unique index remains authoritative during a write.
+The description is scalar text. Typed Richtext requires a separate owner
+storage and API migration; translation does not convert it to HTML.
 
 ## Scope
 

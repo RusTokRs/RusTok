@@ -26,7 +26,7 @@ use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationResourceSnapshot, TranslationTargetChangesRequest, TranslationTargetProgressRequest,
-    TranslationTargetProvider, translation_target_registry,
+    TranslationTargetProvider, TranslationValueProfile, translation_target_registry,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
@@ -146,6 +146,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     assert_eq!(field(&initial, "title").source_value, "Autumn Product");
     assert!(field(&initial, "title").exact_target_value.is_none());
     assert_eq!(
+        field(&initial, "description").descriptor.profile,
+        TranslationValueProfile::PlainText
+    );
+    assert_eq!(
         owner_change.changes[0].resource_revision,
         initial.summary.resource_revision
     );
@@ -159,11 +163,33 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         &initial,
         "Produit d'automne",
         "produit-automne",
-        "Produit saisonnier",
+        "Produit saisonnier <format>",
         "Produit d'automne meta",
         "Meta description saisonniere",
         "first",
     );
+    for (field_key, value, code) in [
+        ("handle", "   ".to_string(), "required_target_value_missing"),
+        ("handle", "é".repeat(256), "target_field_invalid"),
+        ("meta_description", "é".repeat(501), "target_field_invalid"),
+    ] {
+        let mut invalid = first_patch.clone();
+        invalid
+            .fields
+            .iter_mut()
+            .find(|field| field.key.as_str() == field_key)
+            .expect("Product field under test")
+            .value = value;
+        let validation = first_provider
+            .validate_patch(read_context(tenant_id, "invalid-product-copy"), invalid)
+            .await?;
+        assert!(!validation.accepted);
+        assert!(validation.issues.iter().any(|issue| {
+            issue.code == code
+                && issue.field.as_ref().is_some_and(|key| key.as_str() == field_key)
+        }));
+    }
+
     let revision_before_apply = owner.get_product(tenant_id, product_id).await?.revision;
     let first_receipt = first_provider
         .apply_patch(
@@ -195,6 +221,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let second_snapshot = second_provider
         .read_resource(read_context(tenant_id, "replica-two"), read_request.clone())
         .await?;
+    assert_eq!(
+        field(&first_snapshot, "description").exact_target_value.as_deref(),
+        Some("Produit saisonnier <format>")
+    );
     assert_eq!(
         first_snapshot.summary.resource_revision,
         second_snapshot.summary.resource_revision
@@ -460,12 +490,95 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     let replay_context = read_context(tenant_id, "cursor-replay");
     assert_change_cursor_replay(provider.as_ref(), replay_context).await?;
 
+    assert_handle_preflight(
+        &owner,
+        provider.as_ref(),
+        other_tenant_id,
+        tenant_id,
+        actor_id,
+    )
+    .await?;
+
     drop(provider);
     drop(first_provider);
     drop(second_provider);
     first_connection.close().await?;
     second_connection.close().await?;
     seed_connection.close().await?;
+    Ok(())
+}
+
+async fn assert_handle_preflight(
+    owner: &CatalogService,
+    provider: &dyn TranslationTargetProvider,
+    tenant_id: Uuid,
+    unrelated_tenant_id: Uuid,
+    actor_id: Uuid,
+) -> TestResult<()> {
+    let mut source = initial_product();
+    source.translations[0].handle = Some("déjà-pris".into());
+    source.variants[0].sku = Some("PRODUCT-HANDLE-SOURCE".into());
+    let product = owner.create_product(tenant_id, actor_id, source).await?;
+    let request = ReadTranslationResourceRequest {
+        identity: rustok_translation_targets::TranslationResourceIdentity {
+            owner_slug: OwnerSlug::new(OWNER_SLUG)?,
+            resource_kind: ResourceKind::new(RESOURCE_KIND)?,
+            resource_id: rustok_translation_targets::ResourceId::new(product.id.to_string())?,
+            subresource_id: None,
+        },
+        source_locale: TenantLocale::new("en")?,
+        target_locale: TenantLocale::new("fr")?,
+    };
+    let initial = provider
+        .read_resource(read_context(tenant_id, "handle-source"), request.clone())
+        .await?;
+    let patch = patch(
+        &initial,
+        "Produit",
+        "  déjà-pris  ",
+        "Description",
+        "Titre méta",
+        "Description méta",
+        "handle-conflict",
+    );
+    let mut blocker = initial_product();
+    blocker.translations[0].locale = "fr".into();
+    blocker.translations[0].handle = Some("déjà-pris".into());
+    blocker.variants[0].sku = Some("PRODUCT-HANDLE-BLOCKER".into());
+    owner
+        .create_product(unrelated_tenant_id, actor_id, blocker.clone())
+        .await?;
+    let free = provider
+        .validate_patch(read_context(tenant_id, "handle-other-scope"), patch.clone())
+        .await?;
+    assert!(
+        free.accepted,
+        "a handle in another locale or tenant must not collide"
+    );
+
+    owner.create_product(tenant_id, actor_id, blocker).await?;
+
+    let taken = provider
+        .validate_patch(read_context(tenant_id, "handle-taken"), patch.clone())
+        .await?;
+    assert!(!taken.accepted);
+    assert!(taken.issues.iter().any(|issue| {
+        issue.code == "target_handle_conflict"
+            && issue.field.as_ref().is_some_and(|key| key.as_str() == "handle")
+    }));
+
+    let conflict = provider
+        .apply_patch(
+            apply_context(tenant_id, "handle-taken-apply", "product-handle-taken"),
+            patch,
+        )
+        .await
+        .expect_err("the database must reject a duplicate normalized handle");
+    assert_eq!(conflict.kind, PortErrorKind::Conflict);
+    let unchanged = provider
+        .read_resource(read_context(tenant_id, "handle-unchanged"), request)
+        .await?;
+    assert!(unchanged.target_revision.is_none());
     Ok(())
 }
 

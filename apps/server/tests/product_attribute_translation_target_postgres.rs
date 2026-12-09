@@ -371,6 +371,63 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     assert_eq!(incomplete.exact_optional_units, 3);
     assert_eq!(incomplete.complete_resources, 0);
 
+    let option_key = format!("option:{}", second_option.id);
+    let mut incomplete_patch = full_patch(&after_late_option, "missing-option");
+    incomplete_patch
+        .fields
+        .retain(|field| field.key.as_str() != option_key.as_str());
+    let validation = provider
+        .validate_patch(
+            apply_context(
+                tenant_id,
+                "missing-option-check",
+                "attribute-missing-option-check",
+            ),
+            incomplete_patch.clone(),
+        )
+        .await?;
+    assert!(!validation.accepted);
+    assert!(validation.issues.iter().any(|issue| {
+        issue.code == "target_required_field_missing"
+            && issue
+                .field
+                .as_ref()
+                .is_some_and(|key| key.as_str() == option_key.as_str())
+    }));
+    let error = provider
+        .apply_patch(
+            apply_context(
+                tenant_id,
+                "missing-option-apply",
+                "attribute-missing-option-apply",
+            ),
+            incomplete_patch,
+        )
+        .await
+        .expect_err("applying cannot bypass the required canonical option label");
+    assert_eq!(error.kind, PortErrorKind::Validation);
+
+    let mut long_label_patch = full_patch(&after_late_option, "long-option-label");
+    long_label_patch
+        .fields
+        .iter_mut()
+        .find(|field| field.key.as_str() == option_key.as_str())
+        .expect("canonical option field")
+        .value = "é".repeat(256);
+    let too_long = provider
+        .validate_patch(
+            apply_context(tenant_id, "long-option-check", "attribute-long-option-check"),
+            long_label_patch,
+        )
+        .await?;
+    assert!(!too_long.accepted);
+    assert!(
+        too_long
+            .issues
+            .iter()
+            .any(|issue| issue.code == "target_copy_invalid")
+    );
+
     let final_receipt = provider
         .apply_patch(
             apply_context(tenant_id, "final", "attribute-final-apply"),
@@ -378,7 +435,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         )
         .await?;
     let final_snapshot = provider
-        .read_resource(read_context(tenant_id, "final-read"), read_request)
+        .read_resource(read_context(tenant_id, "final-read"), read_request.clone())
         .await?;
     assert_eq!(
         final_snapshot.summary.resource_revision,
@@ -398,6 +455,39 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     assert_eq!(final_progress.optional_units, 3);
     assert_eq!(final_progress.exact_optional_units, 3);
     assert_eq!(final_progress.complete_resources, 1);
+
+    let mut label_patch = full_patch(&final_snapshot, "option-only");
+    label_patch
+        .fields
+        .retain(|field| field.key.as_str() == option_key.as_str());
+    let option_only = apply_context(tenant_id, "option-only", "attribute-option-only");
+    assert!(
+        provider
+            .validate_patch(option_only.clone(), label_patch.clone())
+            .await?
+            .accepted
+    );
+    provider.apply_patch(option_only, label_patch).await?;
+    let updated = provider
+        .read_resource(read_context(tenant_id, "option-only-read"), read_request)
+        .await?;
+    assert_eq!(
+        field(&updated, "label").exact_target_value.as_deref(),
+        Some("Couleur final")
+    );
+    let french_options = owner
+        .list_attribute_options(tenant_id, &[attribute.id], "fr")
+        .await?;
+    assert!(
+        french_options
+            .iter()
+            .any(|option| option.id == first_option.id && option.label == "FR final Red")
+    );
+    assert!(
+        french_options
+            .iter()
+            .any(|option| option.id == second_option.id && option.label == "FR option-only Blue")
+    );
 
     let other_after = provider
         .list_resources(read_context(other_tenant_id, "other-after"), list_request)
@@ -441,6 +531,15 @@ fn registered_provider(
     )
     .expect("host composition must succeed");
     let targets = translation_target_registry(&extensions).expect("Translation registry");
+    assert!(
+        targets
+            .get(
+                &OwnerSlug::new(OWNER_SLUG).expect("owner slug"),
+                &ResourceKind::new("option").expect("legacy resource kind"),
+            )
+            .is_none(),
+        "legacy product/option must not duplicate canonical Attribute option labels"
+    );
     targets
         .get(
             &OwnerSlug::new(OWNER_SLUG).expect("owner slug"),

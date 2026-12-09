@@ -410,7 +410,9 @@ wired into this suite is not evidence that it passed or that a pilot is ready.
 - Settings `static_settings`: server integration test
   `static_settings_translation_target_postgres` with `mod-translation`; runs
   the real provider against a localized package manifest isolated to a child process.
-- Product `option` is not registered, so it is not counted as covered.
+- The legacy Product `option` target was retired. Translate canonical option
+  labels through `product/attribute` as `option:<id>` fields. The Product
+  Attribute PostgreSQL test checks that the owner reads the translated labels.
 
 ## Related Documents
 

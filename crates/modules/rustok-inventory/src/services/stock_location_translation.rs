@@ -511,6 +511,8 @@ fn validate_locale_pair(
     Ok(())
 }
 
+pub(crate) const STOCK_LOCATION_TRANSLATION_NAME_MAX: u32 = 100;
+
 fn normalize_name(name: &str) -> StockLocationTranslationExactLocaleResult<String> {
     let name = name.trim();
     if name.is_empty() {
@@ -518,7 +520,7 @@ fn normalize_name(name: &str) -> StockLocationTranslationExactLocaleResult<Strin
             "Stock location name cannot be empty".to_string(),
         ));
     }
-    if name.chars().count() > 100 {
+    if name.chars().count() > STOCK_LOCATION_TRANSLATION_NAME_MAX as usize {
         return Err(StockLocationTranslationExactLocaleError::Validation(
             "Stock location name must be at most 100 characters".to_string(),
         ));
