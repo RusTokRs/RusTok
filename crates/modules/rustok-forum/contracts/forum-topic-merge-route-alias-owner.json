@@ -46,6 +46,8 @@
       "slug"
     ],
     "conflicting_existing_alias_fails_closed": true,
+    "same_source_gone_or_self_rename_alias_preserved": true,
+    "preserved_alias_resolves_through_canonical_merge_owner": true,
     "merge_rollback_on_alias_failure": true
   },
   "replay": {

@@ -42,7 +42,8 @@ pub struct ForumTopicMergeRouteBackfillResult {
 ///
 /// New merges already write aliases in their owner transaction. This service scans the immutable
 /// historical receipt order and delegates every route write to `ForumTopicRouteService`, so exact
-/// replay verifies the existing alias payload while ownership or target drift fails closed.
+/// replay verifies the existing alias payload or preserves a same-source gone/self-rename
+/// claim. Conflicting ownership or merge destinations fail closed.
 pub struct ForumTopicMergeRouteBackfillService {
     db: DatabaseConnection,
 }

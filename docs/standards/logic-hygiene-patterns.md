@@ -107,6 +107,23 @@ automatic diagnostic or requires evidence from the owner.
   [native](../../crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs).
   Source regressions authored, not executed.
 
+### P-FORUM-DELETION-GENERATION — Keep immutable history separate from current lifecycle authority
+
+- **Category / dimensions:** lifecycle identity, authorization, branch completeness.
+- **Failure:** a once-per-topic disclosure snapshot rejected a second deletion
+  after audience changes, and could survive restoration as stale disclosure
+  evidence. Immutable gone aliases also blocked subsequent same-owner rename
+  or merge operations.
+- **Canonical correction:** append a sealed disclosure generation within each
+  locked delete transaction and authorize only the latest generation of a
+  currently deleted topic. Preserve immutable alias claims; resolve current
+  canonical identity rather than overwriting old history.
+- **Detection:** `rg -n 'deletion_generation|preserves_source_history' crates/modules/rustok-forum`.
+- **Evidence:** [snapshot owner](../../crates/modules/rustok-forum/src/services/topic_route_tombstone_visibility.rs),
+  [route owner](../../crates/modules/rustok-forum/src/services/topic_route.rs),
+  [ADR](../../DECISIONS/2026-12-09-forum-route-deletion-generations.md).
+  Source regressions authored, not executed.
+
 ### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
 
 - **Failure:** selected-topic and bulk storefront read-state paths evaluated the

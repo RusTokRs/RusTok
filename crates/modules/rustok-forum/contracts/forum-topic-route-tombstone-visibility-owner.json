@@ -13,8 +13,12 @@
     "snapshot_table": "forum_topic_route_tombstone_visibility",
     "channel_table": "forum_topic_route_tombstone_channels",
     "append_only_update_delete_guards": true,
-    "parent_primary_key": ["tenant_id", "topic_id"],
-    "channel_primary_key": ["tenant_id", "topic_id", "channel_slug"],
+    "generation_migration": "m20261209_000049_version_forum_route_delete_visibility",
+    "parent_primary_key": ["tenant_id", "topic_id", "deletion_generation"],
+    "channel_primary_key": ["tenant_id", "topic_id", "deletion_generation", "channel_slug"],
+    "existing_rows_generation": 1,
+    "maintenance_window_required": true,
+    "lossy_downgrade_refused": true,
     "route_channel_count_sealed": true,
     "route_channel_sha256_digest_sealed": true,
     "postgres_supported": true,
@@ -48,6 +52,9 @@
   "disclosure_reader": {
     "method": "can_disclose_public_gone",
     "result": "boolean_only",
+    "latest_generation_only": true,
+    "currently_deleted_topic_required": true,
+    "active_generation_rechecked_after_channels": true,
     "missing_snapshot": false,
     "private_snapshot": false,
     "restricted_without_channel": false,
@@ -58,8 +65,8 @@
     "alias_metadata_exposed": false
   },
   "replay": {
-    "existing_parent_compared": true,
-    "existing_channels_compared": true,
+    "each_successful_delete_appends_generation": true,
+    "new_generation_verified_after_insert": true,
     "existing_channels_appended": false,
     "payload_drift": "fail_closed_conflict"
   },
@@ -83,7 +90,8 @@
   },
   "historical_policy": {
     "topics_deleted_before_snapshot_migration": "hidden",
-    "same_topic_slug_alias_after_snapshotted_delete": "FORUM_24K_may_authorize",
+    "same_topic_slug_alias_after_snapshotted_delete": "FORUM_24K_may_authorize_current_generation",
+    "restored_topic": "old_snapshot_ineligible",
     "cross_topic_merge_target_disappearance": "hidden_without_separate_source_snapshot_proof"
   },
   "verification": {

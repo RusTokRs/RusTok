@@ -19,7 +19,7 @@ const contract = JSON.parse(
 );
 const test = read("crates/modules/rustok-forum/tests/topic_delete_route_tombstone_sqlite.rs");
 const mergeRegression = read("crates/modules/rustok-forum/tests/topic_merge_route_alias_sqlite.rs");
-const plan = read("crates/modules/rustok-forum/docs/implementation-plan.md");
+const docs = read("crates/modules/rustok-forum/docs/README.md");
 
 if (contract.task !== "FORUM-24C") {
   throw new Error("FORUM-24C contract task drifted");
@@ -37,16 +37,12 @@ mustContain(
   "topic delete owner delegation",
 );
 mustContain(owner, "FORUM_TOPIC_DELETED_ROUTE_REASON", "stable delete reason");
-mustContain(
-  owner,
-  "delete_attached_localized_values",
-  "existing localized cleanup",
-);
+mustContain(owner, "mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?", "thread tombstone write");
 if (
   owner.indexOf("record_delete_tombstones_in_tx") >
-  owner.lastIndexOf("delete_attached_localized_values")
+  owner.indexOf("mark_topic_thread_deleted_in_tx(&txn, tenant_id, topic_id).await?")
 ) {
-  throw new Error("route tombstones must be recorded before localized cleanup");
+  throw new Error("route tombstones must be recorded before thread soft-delete");
 }
 mustNotContain(owner, "INSERT INTO forum_topic_route_aliases", "topic delete owner");
 
@@ -73,6 +69,8 @@ mustContain(
   "ForumTopicRouteDisposition::Redirect",
   "merged-source redirect regression",
 );
-mustContain(plan, "### Delivered in FORUM-24C", "canonical plan synchronization");
+mustContain(docs, "FORUM-24C records immutable localized", "canonical documentation");
+mustContain(test, "repeated_delete_captures_current_visibility_and_keeps_old_generation", "repeated delete regression");
+mustContain(mergeRegression, "restored_topic_can_rename_and_merge_without_rewriting_delete_history", "restore and merge regression");
 
 console.log("FORUM-24C delete route tombstone source contract is present");
