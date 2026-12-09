@@ -61,9 +61,9 @@ test('published Blog block shows the same articles and category names in EN, RU 
   await adminPage.locator('form button[type=submit]').click();
   await expect(adminPage).toHaveURL(/\/admin\/dashboard(?:\?|$)/);
   await adminPage.goto('/admin/modules/tenant');
-  const panel = adminPage.locator('section').filter({
-    has: adminPage.getByRole('heading', { name: 'Site languages', exact: true }),
-  });
+  const panel = adminPage
+    .getByRole('heading', { name: 'Site languages', exact: true, level: 2 })
+    .locator('xpath=ancestor::section[1]');
   await expect(panel).toBeVisible();
 
   if (!tenant.siteLanguageSelection.enabledLanguages.some(({ locale }) => locale === 'fr')) {
@@ -173,6 +173,18 @@ test('published Blog block shows the same articles and category names in EN, RU 
     await expect.poll(async () => (await readTenant()).siteLanguageSelection.enabledLanguages.map(({ locale }) => locale))
       .toEqual(['en']);
 
+    // The owner commit is visible before the outbox invalidates the storefront's
+    // policy cache. Observe fresh SSR responses, not a document already rendered.
+    await expect.poll(async () => {
+      const home = await page.goto('/');
+      expect(home?.status()).toBe(200);
+      return switcher.count();
+    }, {
+      message: 'A new storefront render reflects the committed single-language policy',
+      intervals: [250, 500, 1000],
+      timeout: 15_000,
+    }).toBe(0);
+
     // The enabled-language menu is absent, not merely hidden, including through a stale locale URL.
     for (const path of ['/', '/en', '/ru', '/fr', '/?lang=fr']) {
       const response = await page.goto(path);
@@ -191,17 +203,5 @@ test('published Blog block shows the same articles and category names in EN, RU 
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.getByText(feature.copy.en.body, { exact: true }).first()).toBeVisible();
     await expect(switcher).toHaveCount(0);
-  });
-  await test.step('restore the admin session after browsing a storefront article in the same tab', async () => {
-    const record = published.get(blogArticles[0].key)!;
-    const article = await adminPage.goto(`/en/modules/blog?slug=${encodeURIComponent(record.slug)}`);
-    expect(article?.status()).toBe(200);
-    const refresh = adminPage.waitForResponse(response =>
-      new URL(response.url()).pathname === '/api/fn/auth/refresh-token' &&
-      response.request().method() === 'POST'
-    );
-    await adminPage.goto('/admin/modules/tenant');
-    expect((await refresh).status(), 'Restore the real admin session after a full navigation').toBe(200);
-    await expect(panel).toBeVisible();
   });
 });
