@@ -82,7 +82,9 @@ excluded from this public count.
 
 ### Input DTOs/Commands
 
-- `CreateUserCommand`, `UpdateUserCommand`
+- `CreateUserCommand`, `UpdateUserCommand`. To change an existing user's role,
+  pass an `UpdateUserRoleTarget` with both the persisted UUID and slug. The owner
+  checks their identity under the assignment lock.
 - `CreateOAuthAppCommand`, `UpdateOAuthAppCommand`
 - `LoginParams`, `RegisterParams`, `ChangePasswordParams`, `RequestResetParams`, `ConfirmResetParams`
 - `TokenRequest`, `RefreshRequest`, `RevokeRequest`

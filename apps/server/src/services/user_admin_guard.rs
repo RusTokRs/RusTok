@@ -6,7 +6,7 @@ use rustok_api::{Permission, has_effective_permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
     IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord,
+    UserMutationRecord, UserRoleChoice,
 };
 use rustok_core::UserRole;
 use uuid::Uuid;
@@ -89,7 +89,7 @@ fn self_lifecycle_change_requested(
         return false;
     }
 
-    command.role.is_some()
+    command.role_target.is_some()
         || command
             .status
             .as_deref()
@@ -98,6 +98,18 @@ fn self_lifecycle_change_requested(
 
 #[async_trait]
 impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
+    async fn list_user_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        Self::require_any(
+            context,
+            &[Permission::USERS_MANAGE],
+            "users:manage required to list role destinations",
+        )?;
+        self.inner.list_user_role_choices(context).await
+    }
+
     async fn create_user(
         &self,
         context: &AuthAdminMutationContext,
@@ -158,18 +170,18 @@ impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
             &[Permission::USERS_UPDATE, Permission::USERS_MANAGE],
             "users:update or users:manage required",
         )?;
-        if (command.role.is_some() || command.status.is_some())
+        if (command.role_target.is_some() || command.status.is_some())
             && !has_effective_permission(&authority, &Permission::USERS_MANAGE)
         {
             return Err(AuthAdminMutationError::Forbidden(
                 "users:manage required to change user role or status".to_string(),
             ));
         }
-        if let Some(role) = command.role.as_deref() {
+        if let Some(target) = command.role_target.as_ref() {
             // Custom role slugs fall through to the provider (the
             // USERS_MANAGE requirement above already covers them);
             // built-in role grants keep the hierarchy check here.
-            if let Some(role) = Self::parse_role(role)
+            if let Some(role) = Self::parse_role(&target.slug)
                 .ok()
                 .filter(|r| *r != UserRole::Customer)
             {
@@ -286,8 +298,7 @@ mod tests {
             email: None,
             password: None,
             name: None,
-            expected_role_id: None,
-            role: None,
+            role_target: None,
             status: None,
             custom_fields: None,
         }
@@ -298,7 +309,10 @@ mod tests {
         let actor_id = Uuid::new_v4();
         let context = context(actor_id);
         let mut command = command(actor_id);
-        command.role = Some("customer".to_string());
+        command.role_target = Some(rustok_auth::UpdateUserRoleTarget {
+            id: Uuid::new_v4(),
+            slug: "customer".to_string(),
+        });
 
         assert!(self_lifecycle_change_requested(&context, &command));
     }
@@ -322,7 +336,10 @@ mod tests {
         let actor_id = Uuid::new_v4();
         let context = context(actor_id);
         let mut command = command(Uuid::new_v4());
-        command.role = Some("manager".to_string());
+        command.role_target = Some(rustok_auth::UpdateUserRoleTarget {
+            id: Uuid::new_v4(),
+            slug: "manager".to_string(),
+        });
         command.status = Some("inactive".to_string());
 
         assert!(!self_lifecycle_change_requested(&context, &command));

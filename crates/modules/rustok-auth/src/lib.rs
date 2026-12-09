@@ -62,8 +62,8 @@ pub use admin_mutations::{
     CreateOAuthAppCommand, CreateUserCommand, CredentialAuthority, IssueUserInviteCommand,
     IssuedUserInviteResult, OAuthAdminCredentialEvidence, OAuthAdminPort, OAuthAdminRuntime,
     OAuthAppCreationResult, OAuthAppMutationRecord, OAuthAppSecretResult, UpdateOAuthAppCommand,
-    UpdateUserCommand, UserAdminMutationPort, UserAdminMutationRuntime, UserInviteRecord,
-    UserMutationRecord, UserRoleChoice,
+    UpdateUserCommand, UpdateUserRoleTarget, UserAdminMutationPort, UserAdminMutationRuntime,
+    UserInviteRecord, UserMutationRecord, UserRoleChoice,
 };
 pub use backfill::AuthUserBackfillDbReader;
 pub use bootstrap::{AuthUserBootstrapDbWriter, AuthUserBootstrapRecord, AuthUserBootstrapRequest};

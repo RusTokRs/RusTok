@@ -657,8 +657,12 @@ pub async fn update_user_native(
                     email: None,
                     password: None,
                     name: input.name,
-                    expected_role_id: input.role_target.as_ref().map(|role| role.id),
-                    role: input.role_target.map(|role| role.slug),
+                    role_target: input
+                        .role_target
+                        .map(|role| rustok_auth::UpdateUserRoleTarget {
+                            id: role.id,
+                            slug: role.slug,
+                        }),
                     status: input.status,
                     custom_fields: None,
                 },

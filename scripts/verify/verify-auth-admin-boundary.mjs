@@ -425,7 +425,7 @@ for (const marker of ["fn parse_user_role", "value.trim().to_ascii_lowercase()",
   assertContains(authMutationProvider, marker, `${userAdminProviderPath}: shared provider must normalize admin user role/status enums from native and GraphQL adapters (${marker})`);
 }
 assertNotContains(authMutationProvider, "UserRole::from_str)\n            .transpose()\n            .map_err(map_custom_field_error)", `${userAdminProviderPath}: user role parse errors must map to validation errors, not custom-field errors`);
-for (const marker of ["build_shared_runtime_extensions_with_host_providers", "AuthLifecycleRuntime::new", "OAuthAdminRuntime::new", "UserAdminMutationRuntime::new", "ServerAuthAdminMutationProvider::new", "ServerAuthLifecycleProvider::new"]) {
+for (const marker of ["build_shared_runtime_extensions_with_host_providers", "AuthLifecycleRuntime::new", "OAuthAdminRuntime::new", "UserAdminMutationRuntime::new", "ServerAuthAdminMutationProvider::attached", "ServerAuthLifecycleProvider::attached"]) {
   assertContains(runtimeExtensions, marker, `${runtimeExtensionsPath}: missing auth provider registration marker ${marker}`);
 }
 for (const marker of ["AuthLifecycleRuntime", "AuthQuery", "AuthMutation", "OAuthAdminRuntime"]) {

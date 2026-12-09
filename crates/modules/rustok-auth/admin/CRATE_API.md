@@ -42,7 +42,8 @@
   change supplies `roleTarget: { id, slug }` from `userRoleChoices` (GraphQL)
   or `admin/user-role-choices` (native). Both transports submit the patch
   once; the owner checks the role identity and authorization in the write
-  transaction.
+  transaction. GraphQL `updateUser(input: { role: ... })` is deprecated and
+  rejected; migrate existing role changes to `roleTarget` or `assignUserRole`.
 - `CreateOAuthAppInput`: payload defining new OAuth application parameters.
 - `UpdateOAuthAppInput`: payload updating registered OAuth client properties.
 

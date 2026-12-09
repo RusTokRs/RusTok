@@ -942,35 +942,12 @@ impl RootMutation {
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = effective_request_locale(ctx, tenant);
-        let (role, expected_role_id) = match (input.role_target, input.role) {
-            (Some(_), Some(_)) => {
-                return Err(<FieldError as GraphQLError>::bad_user_input(
-                    "Provide either roleTarget or role, not both",
-                ));
-            }
-            (Some(target), None) => (Some(target.slug), Some(target.id)),
-            (None, role) => (
-                role.map(|role| rustok_core::UserRole::from(role).to_string()),
-                None,
-            ),
-        };
+        let command = input
+            .into_command(id)
+            .map_err(<FieldError as GraphQLError>::bad_user_input)?;
         user_mutation_runtime(ctx)?
             .port()
-            .update_user(
-                &user_mutation_context(ctx, auth, tenant, locale)?,
-                UpdateUserCommand {
-                    id,
-                    email: input.email,
-                    password: input.password,
-                    name: input.name,
-                    expected_role_id,
-                    role,
-                    status: input
-                        .status
-                        .map(|status| rustok_core::UserStatus::from(status).to_string()),
-                    custom_fields: input.custom_fields,
-                },
-            )
+            .update_user(&user_mutation_context(ctx, auth, tenant, locale)?, command)
             .await
             .map(user_from_mutation_record)
             .map_err(map_user_mutation_error)
@@ -991,8 +968,7 @@ impl RootMutation {
                     email: None,
                     password: None,
                     name: None,
-                    expected_role_id: None,
-                    role: None,
+                    role_target: None,
                     status: Some(rustok_core::UserStatus::Inactive.to_string()),
                     custom_fields: None,
                 },

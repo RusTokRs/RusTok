@@ -217,12 +217,88 @@ pub struct UpdateUserInput {
     pub email: Option<String>,
     pub password: Option<String>,
     pub name: Option<String>,
+    #[graphql(deprecation = "Use roleTarget with the persisted role UUID and slug")]
     pub role: Option<GqlUserRole>,
-    /// Exact persisted destination. Mutually exclusive with legacy `role`.
+    /// Exact persisted destination. Required to change a role.
     pub role_target: Option<UserRoleTargetInput>,
     pub status: Option<GqlUserStatus>,
     /// Optional custom fields patch — merged into existing metadata.
     pub custom_fields: Option<serde_json::Value>,
+}
+
+impl UpdateUserInput {
+    pub(crate) fn into_command(
+        self,
+        id: uuid::Uuid,
+    ) -> std::result::Result<rustok_auth::UpdateUserCommand, &'static str> {
+        if self.role.is_some() {
+            return Err("Role changes require roleTarget with a persisted role UUID and slug");
+        }
+        Ok(rustok_auth::UpdateUserCommand {
+            id,
+            email: self.email,
+            password: self.password,
+            name: self.name,
+            role_target: self
+                .role_target
+                .map(|target| rustok_auth::UpdateUserRoleTarget {
+                    id: target.id,
+                    slug: target.slug,
+                }),
+            status: self
+                .status
+                .map(|status| rustok_core::UserStatus::from(status).to_string()),
+            custom_fields: self.custom_fields,
+        })
+    }
+}
+
+#[cfg(test)]
+mod update_user_input_tests {
+    use super::*;
+    use async_graphql::{InputType, value};
+
+    #[test]
+    fn legacy_role_is_rejected_without_discarding_it_silently() {
+        let input = UpdateUserInput::parse(Some(value!({
+            "name": "New name",
+            "role": "MANAGER",
+        })))
+        .expect("legacy input remains visible for migration");
+
+        assert_eq!(
+            input.into_command(uuid::Uuid::new_v4()),
+            Err("Role changes require roleTarget with a persisted role UUID and slug")
+        );
+    }
+
+    #[test]
+    fn typed_role_target_and_profile_only_updates_remain_distinct() {
+        let user_id = uuid::Uuid::new_v4();
+        let role_id = uuid::Uuid::new_v4();
+        let input = UpdateUserInput::parse(Some(value!({
+            "roleTarget": { "id": role_id.to_string(), "slug": "tenant-editor" },
+        })))
+        .expect("exact role input parses");
+        let command = input
+            .into_command(user_id)
+            .expect("exact role input is valid");
+        assert_eq!(command.id, user_id);
+        assert_eq!(
+            command.role_target,
+            Some(rustok_auth::UpdateUserRoleTarget {
+                id: role_id,
+                slug: "tenant-editor".into(),
+            })
+        );
+
+        let profile = UpdateUserInput::parse(Some(value!({ "name": "New name" })))
+            .expect("profile input parses")
+            .into_command(user_id)
+            .expect("profile input is valid");
+        assert_eq!(profile.name.as_deref(), Some("New name"));
+        assert!(profile.role_target.is_none());
+    }
 }
 
 #[ComplexObject]

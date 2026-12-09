@@ -71,27 +71,6 @@ impl ServerMarketplaceCatalog {
     }
 }
 
-pub(crate) async fn project_marketplace_catalog_entries(
-    runtime: &ServerRuntimeContext,
-    manifest: &crate::modules::ModulesManifest,
-    registry: &ModuleRegistry,
-    query: &MarketplaceCatalogQuery,
-    preferred_locale: Option<&str>,
-    fallback_locale: Option<&str>,
-) -> Result<Vec<ModuleMarketplaceEntry>, ModuleMarketplaceError> {
-    let catalog = marketplace_catalog_from_context(runtime);
-    project_entries(
-        runtime.db(),
-        &catalog,
-        manifest,
-        registry,
-        query,
-        preferred_locale,
-        fallback_locale,
-    )
-    .await
-}
-
 pub(super) async fn project_entries(
     db: &DatabaseConnection,
     catalog: &MarketplaceCatalogService,

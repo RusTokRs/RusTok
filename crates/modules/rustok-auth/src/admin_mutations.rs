@@ -137,15 +137,21 @@ impl std::fmt::Debug for CreateUserCommand {
     }
 }
 
+/// Exact persisted destination for an existing user's role change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateUserRoleTarget {
+    pub id: Uuid,
+    pub slug: String,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct UpdateUserCommand {
     pub id: Uuid,
     pub email: Option<String>,
     pub password: Option<String>,
     pub name: Option<String>,
-    pub role: Option<String>,
-    /// If supplied, the role slug must still name this persisted UUID under the write lock.
-    pub expected_role_id: Option<Uuid>,
+    /// The owner verifies the UUID and slug together under the write lock.
+    pub role_target: Option<UpdateUserRoleTarget>,
     pub status: Option<String>,
     pub custom_fields: Option<serde_json::Value>,
 }
@@ -158,8 +164,7 @@ impl std::fmt::Debug for UpdateUserCommand {
             .field("email", &self.email)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("name", &self.name)
-            .field("role", &self.role)
-            .field("expected_role_id", &self.expected_role_id)
+            .field("role_target", &self.role_target)
             .field("status", &self.status)
             .field("custom_fields", &self.custom_fields)
             .finish()
@@ -335,12 +340,8 @@ pub struct UserRoleChoice {
 pub trait UserAdminMutationPort: Send + Sync {
     async fn list_user_role_choices(
         &self,
-        _context: &AuthAdminMutationContext,
-    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
-        Err(AuthAdminMutationError::Internal(
-            "User role choices provider is unavailable".to_string(),
-        ))
-    }
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError>;
 
     async fn create_user(
         &self,
@@ -558,8 +559,7 @@ mod tests {
             email: None,
             password: Some("new-secret-password-456".to_string()),
             name: None,
-            expected_role_id: None,
-            role: None,
+            role_target: None,
             status: None,
             custom_fields: None,
         };
