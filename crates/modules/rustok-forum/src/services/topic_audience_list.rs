@@ -21,8 +21,9 @@ use super::engagement_mode::ForumSettingsProviders;
 use crate::ForumReadModelService;
 use super::rbac::enforce_scope;
 use super::topic_audience_visibility::{
-    ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
+    ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService, TopicReadAdmission,
 };
+use super::topic_visibility::ForumTopicVisibilityScope;
 use super::topic_facade::TopicService;
 
 const FORUM_TOPIC_AUDIENCE_SCAN_PAGE_SIZE: u64 = MAX_FORUM_READ_LIMIT;
@@ -31,6 +32,13 @@ const FORUM_TOPIC_AUDIENCE_SCAN_PAGE_SIZE: u64 = MAX_FORUM_READ_LIMIT;
 pub struct ForumTopicAudiencePage {
     pub items: Vec<TopicListItem>,
     pub next_cursor: Option<String>,
+}
+
+/// Private, request-local proof for a hydrated page. The final admission, when
+/// present beyond items.len(), is the visible lookahead behind its cursor.
+struct AdmittedTopicAudiencePage {
+    page: ForumTopicAudiencePage,
+    admissions: Vec<TopicReadAdmission>,
 }
 
 /// Which read contract a topic-list scan enforces.
@@ -241,17 +249,20 @@ impl ForumTopicAudienceListService {
             after: query.cursor.clone(),
             per_page: requested,
         };
+        let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
+        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
         let read_model = ForumReadModelService::new(self.db.clone())
             .with_settings_providers(self.settings.clone());
 
         if !query.unread_only {
-            let page = self
-                .list_authenticated_owner_visible_with_audience_context(
+            let AdmittedTopicAudiencePage { page, admissions } = self
+                .list_visible_admitted(
                     tenant_id,
                     security.clone(),
-                    context,
+                    viewer.clone(),
                     filter,
                     fallback_locale.as_deref(),
+                    TopicListAudience::Owner,
                 )
                 .await?;
             let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
@@ -267,6 +278,8 @@ impl ForumTopicAudienceListService {
                     fallback_locale.as_deref(),
                 )
                 .await?;
+            self.recheck_read_models(&topics, &admissions)?;
+            self.recheck_admissions(tenant_id, &viewer, None, &admissions).await?;
             return Ok(TopicUnreadCursorPage {
                 items: combine_unread_topic_models(topics, summaries)?,
                 has_more: page.next_cursor.is_some(),
@@ -280,17 +293,19 @@ impl ForumTopicAudienceListService {
             Vec::with_capacity(requested as usize);
         let mut next_cursor = None;
         let mut has_more = false;
+        let mut selected_admissions = Vec::with_capacity(requested as usize + 1);
 
         'scan: loop {
             let mut candidate_filter = filter.clone();
             candidate_filter.after = candidate_after.clone();
-            let page = self
-                .list_authenticated_owner_visible_with_audience_context(
+            let AdmittedTopicAudiencePage { page, admissions } = self
+                .list_visible_admitted(
                     tenant_id,
                     security.clone(),
-                    context.clone(),
+                    viewer.clone(),
                     candidate_filter,
                     fallback_locale.as_deref(),
+                    TopicListAudience::Owner,
                 )
                 .await?;
             if page.items.is_empty() {
@@ -306,7 +321,7 @@ impl ForumTopicAudienceListService {
                 .map(|summary| (summary.topic_id, summary))
                 .collect::<HashMap<_, _>>();
 
-            for topic in page.items {
+            for (topic, admission) in page.items.into_iter().zip(admissions) {
                 let summary = summaries_by_id.remove(&topic.id).ok_or_else(|| {
                     ForumError::Validation(
                         "Forum topic unread summary is missing for an authorized topic".to_string(),
@@ -315,6 +330,10 @@ impl ForumTopicAudienceListService {
                 if !summary.is_unread {
                     continue;
                 }
+                if selected.iter().any(|(id, _, _)| *id == topic.id) {
+                    return Err(topic_list_changed());
+                }
+                selected_admissions.push(admission);
                 if selected.len() == requested as usize {
                     next_cursor = selected.last().map(|(_, _, cursor)| cursor.clone());
                     if next_cursor.is_none() {
@@ -357,11 +376,41 @@ impl ForumTopicAudienceListService {
             )
             .await?;
 
+        self.recheck_read_models(&topics, &selected_admissions)?;
+        self.recheck_admissions(tenant_id, &viewer, None, &selected_admissions).await?;
         Ok(TopicUnreadCursorPage {
             items: combine_unread_topic_models(topics, summaries)?,
             next_cursor,
             has_more,
         })
+    }
+
+    fn recheck_read_models(
+        &self,
+        topics: &[TopicReadModel],
+        admissions: &[TopicReadAdmission],
+    ) -> ForumResult<()> {
+        if topics.len() > admissions.len()
+            || topics.iter().zip(admissions).any(|(topic, admission)| !admission.matches_read_model(topic))
+        {
+            return Err(topic_list_changed());
+        }
+        Ok(())
+    }
+
+    async fn recheck_admissions(
+        &self,
+        tenant_id: Uuid,
+        viewer: &ForumTopicAudienceViewer,
+        scope: Option<&ForumTopicVisibilityScope>,
+        admissions: &[TopicReadAdmission],
+    ) -> ForumResult<()> {
+        for admission in admissions {
+            if !self.visibility.exact_read_still_current(tenant_id, admission, scope, viewer).await? {
+                return Err(topic_list_changed());
+            }
+        }
+        Ok(())
     }
 
     async fn list_visible(
@@ -373,7 +422,22 @@ impl ForumTopicAudienceListService {
         fallback_locale: Option<&str>,
         audience: TopicListAudience<'_>,
     ) -> ForumResult<ForumTopicAudiencePage> {
+        Ok(self.list_visible_admitted(
+            tenant_id, security, viewer, filter, fallback_locale, audience,
+        ).await?.page)
+    }
+
+    async fn list_visible_admitted(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        viewer: ForumTopicAudienceViewer,
+        filter: ListTopicsFilter,
+        fallback_locale: Option<&str>,
+        audience: TopicListAudience<'_>,
+    ) -> ForumResult<AdmittedTopicAudiencePage> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
+        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
         if !(1..=MAX_FORUM_READ_LIMIT).contains(&filter.per_page) {
             return Err(ForumError::Validation(format!(
                 "Forum topic audience page size must be between 1 and {MAX_FORUM_READ_LIMIT}"
@@ -384,16 +448,23 @@ impl ForumTopicAudienceListService {
             && !viewer.is_authenticated()
             && !self.visibility.anonymous_reading_allowed(tenant_id).await?
         {
-            return Ok(ForumTopicAudiencePage {
-                items: Vec::new(),
-                next_cursor: None,
+            return Ok(AdmittedTopicAudiencePage {
+                page: ForumTopicAudiencePage { items: Vec::new(), next_cursor: None },
+                admissions: Vec::new(),
             });
         }
+        let scope = match audience {
+            TopicListAudience::Storefront { channel_slug } => Some(
+                ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, viewer.is_authenticated())?
+            ),
+            TopicListAudience::Owner => None,
+        };
 
         // Walk owner keyset batches from the cursor, keeping only topics the audience can
         // see. The cursor advances over scanned candidates; a page is closed only when one
         // more visible topic exists, so the last page never comes back empty.
         let mut items: Vec<TopicListItem> = Vec::with_capacity(per_page);
+        let mut admissions = Vec::with_capacity(per_page + 1);
         let mut candidate_after = filter.after.clone();
         let mut has_more = false;
         'scan: loop {
@@ -430,25 +501,23 @@ impl ForumTopicAudienceListService {
             }
 
             for topic in candidates.items {
-                let visible = match audience {
-                    TopicListAudience::Storefront { channel_slug } => {
-                        self.visibility
-                            .is_topic_visible(tenant_id, topic.id, channel_slug, &viewer)
-                            .await?
-                    }
-                    TopicListAudience::Owner => {
-                        self.visibility
-                            .is_topic_owner_visible(tenant_id, topic.id, &viewer)
-                            .await?
-                    }
+                let Some(admission) = self.visibility
+                    .admit_exact_read(tenant_id, topic.id, scope.as_ref(), &viewer)
+                    .await?
+                else {
+                    continue;
                 };
-                if visible {
-                    if items.len() == per_page {
-                        has_more = true;
-                        break 'scan;
-                    }
-                    items.push(topic);
+                if !admission.matches_list_item(&topic)
+                    || items.iter().any(|item| item.id == topic.id)
+                {
+                    return Err(topic_list_changed());
                 }
+                admissions.push(admission);
+                if items.len() == per_page {
+                    has_more = true;
+                    break 'scan;
+                }
+                items.push(topic);
             }
 
             match candidates.next_cursor {
@@ -466,8 +535,16 @@ impl ForumTopicAudienceListService {
             None
         };
 
-        Ok(ForumTopicAudiencePage { items, next_cursor })
+        self.recheck_admissions(tenant_id, &viewer, scope.as_ref(), &admissions).await?;
+        Ok(AdmittedTopicAudiencePage {
+            page: ForumTopicAudiencePage { items, next_cursor },
+            admissions,
+        })
     }
+}
+
+fn topic_list_changed() -> ForumError {
+    ForumError::Validation("Forum topic audience changed during list read; retry the page".into())
 }
 
 fn combine_unread_topic_models(

@@ -15,7 +15,8 @@ use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
-    ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicMergeService,
+    ForumTopicAudienceListService, ForumTopicAudiencePolicyService, ForumTopicAudienceReadService,
+    ForumTopicMergeService, ListTopicsFilter, TopicUnreadCursorQuery,
     MergeForumTopicInput, ModerationService, CreateReplyInput, ReplyService,
     ForumReadModelService, ForumReplyAudienceReadService, ListRepliesFilter, ReplyCursorQuery,
     UpdateTopicInput, UpdateReplyInput,
@@ -1124,4 +1125,79 @@ async fn reply_position_read_model_applies_parent_and_moderation_admission_befor
     assert!(denied.items.is_empty());
     assert!(!denied.has_more);
     assert!(denied.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn topic_audience_lists_reject_revocation_during_external_fact_resolution() {
+    let (db, event_bus) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let reader_id = Uuid::new_v4();
+    for user in [admin_id, reader_id] {
+        insert_user(&db, tenant_id, user).await;
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let reader = SecurityContext::new(UserRole::Customer, Some(reader_id));
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    for operation in 0..4 {
+        let slug = format!("list-race-{operation}");
+        let category = create_category(&db, tenant_id, admin.clone(), &slug, None).await;
+        let topic = topics.create(
+            tenant_id, admin.clone(),
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category,
+                title: slug.clone(),
+                slug: Some(slug),
+                body: rustok_api::RichTextDocument::single_paragraph("Audience list race"),
+                metadata: serde_json::json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        ).await.expect("topic fixture");
+        ForumTopicAudiencePolicyService::new(db.clone()).set(
+            tenant_id, topic.id, admin.clone(),
+            SetForumTopicAudiencePolicyInput {
+                constraints: ForumAudienceConstraints {
+                    minimum_trust_level: Some(5),
+                    ..Default::default()
+                },
+            },
+        ).await.expect("trust policy fixture");
+        let port = Arc::new(RacingFactsPort {
+            db: db.clone(),
+            event_bus: event_bus.clone(),
+            admin: admin.clone(),
+            topic_id: topic.id,
+            action: Mutex::new(Some(ReadRace::Revoke)),
+        });
+        let service = ForumTopicAudienceListService::with_audience_facts(
+            db.clone(), event_bus.clone(), port.clone(),
+        ).with_settings_providers(default_public_settings());
+        let context = read_context(tenant_id, reader_id, None, "topic-list-race")
+            .with_deadline(Duration::from_secs(30));
+        let filter = ListTopicsFilter {
+            category_id: Some(category), per_page: 1, ..Default::default()
+        };
+        let error = match operation {
+            0 => service.list_authenticated_owner_visible_with_audience_context(
+                tenant_id, reader.clone(), context, filter, Some("en"),
+            ).await.expect_err("revoked owner list must fail closed"),
+            1 => service.list_authenticated_storefront_visible_with_audience_context(
+                tenant_id, reader.clone(), context, filter, Some("en"),
+            ).await.expect_err("revoked storefront list must fail closed"),
+            _ => service.list_authenticated_owner_visible_with_unread_audience_context(
+                tenant_id, reader.clone(), context,
+                TopicUnreadCursorQuery {
+                    category_id: Some(category),
+                    limit: Some(1),
+                    unread_only: operation == 3,
+                    ..Default::default()
+                }, Some("en"),
+            ).await.expect_err("revoked unread list must fail closed"),
+        };
+        assert!(matches!(error, ForumError::Validation(message) if message.contains("changed during list read")));
+        assert!(port.action.lock().unwrap().is_none(), "race must actually execute");
+    }
 }

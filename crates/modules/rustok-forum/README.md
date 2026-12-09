@@ -201,6 +201,12 @@ The public exact-ID unread summary requires current topic admission for every un
 ID, including deleted/missing denial; request-bound list owners use a sibling-only
 projection for their preselected IDs. The legacy storefront unread composition
 also selects through the complete audience list with local facts only.
+Request-bound topic lists bind hydrated list identities to exact persisted
+admissions and revalidate the selected page and visible lookahead after external
+facts resolve. Owner unread projections retain those request-local admissions
+through summary/materialization and recheck the selected unread lookahead;
+changed admission rejects the page with a generic retryable validation error,
+without another external facts request or a stale continuation.
 Regressions are authored, not executed.
 
 See the canonical settings contract in
