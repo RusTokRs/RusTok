@@ -8,6 +8,19 @@
 ### Public modules
 - `module`: Module definition and RusToKModule lifecycle trait implementation.
 
+### Delivery profile ownership
+
+`EventDeliveryProfile` is defined by Events, not server settings. `parse`
+accepts only new `outbox` and `iggy` selections; `parse_persisted` also reads
+the exact legacy `outbox_iggy` value for draining historical work. Serde
+configuration continues to reject that historical choice.
+
+`registry_database_transport` admits the writer for registry-only hosts;
+`outbox_database_transport` requires the SQL writer for an explicit Outbox
+runtime. Neither starts workers or silently switches an explicit Iggy
+selection to Outbox. The host still admits the configured standalone Iggy
+journal and composes workers; full backend build isolation remains open.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

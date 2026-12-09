@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::EventDeliveryProfile;
+
 use rustok_core::{
     Error, Result,
     events::{
@@ -124,6 +126,39 @@ pub async fn database_transport(db: &DatabaseConnection) -> Result<Arc<dyn Event
     }
 }
 
+/// A registry-only host starts no delivery workers. An admitted Iggy journal
+/// is authoritative even when this host has an older Outbox default, but an
+/// explicit Iggy selection cannot use an Outbox publisher as a fallback.
+pub async fn registry_database_transport(
+    db: &DatabaseConnection,
+    desired: EventDeliveryProfile,
+) -> Result<Arc<dyn EventTransport>> {
+    let transport = database_transport(db).await?;
+    if desired == EventDeliveryProfile::Iggy
+        && transport.reliability_level() != ReliabilityLevel::Streaming
+    {
+        return Err(Error::Validation(
+            "Iggy event runtime admission failed: start the Iggy journal worker and bind its broker before starting the registry host".into(),
+        ));
+    }
+    Ok(transport)
+}
+
+/// Admit the SQL writer for an explicit Outbox (or historical drain) runtime.
+/// A bound Iggy journal must never silently become an Outbox publisher.
+#[cfg(feature = "outbox-publisher")]
+pub async fn outbox_database_transport(
+    db: &DatabaseConnection,
+) -> Result<Arc<dyn EventTransport>> {
+    let transport = database_transport(db).await?;
+    if transport.reliability_level() != ReliabilityLevel::Outbox {
+        return Err(Error::Validation(
+            "The Iggy journal is bound. An Outbox profile requires a reverse cutover.".into(),
+        ));
+    }
+    Ok(transport)
+}
+
 /// Uses the publisher already selected by a composed host when available.
 pub async fn runtime_publisher(host: &HostRuntimeContext) -> Result<TransactionalEventBus> {
     if let Some(events) = host.shared_get::<TransactionalEventBus>() {
@@ -168,6 +203,25 @@ impl TransactionalEventWriter for DatabaseEventWriter {
 mod tests {
     use super::*;
     use sea_orm::Database;
+
+    #[cfg(feature = "outbox-publisher")]
+    #[tokio::test]
+    async fn registry_iggy_selection_never_falls_back_to_outbox() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let error = registry_database_transport(&db, EventDeliveryProfile::Iggy)
+            .await
+            .err()
+            .expect("Iggy must require a bound journal");
+        assert!(error.to_string().contains("bind its broker"));
+        let transport = registry_database_transport(&db, EventDeliveryProfile::Outbox)
+            .await
+            .unwrap();
+        assert_eq!(transport.reliability_level(), ReliabilityLevel::Outbox);
+        assert_eq!(
+            outbox_database_transport(&db).await.unwrap().reliability_level(),
+            ReliabilityLevel::Outbox,
+        );
+    }
 
     #[tokio::test]
     async fn sqlite_never_selects_an_uncompiled_publisher() {

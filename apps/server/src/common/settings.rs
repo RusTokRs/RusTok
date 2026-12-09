@@ -404,38 +404,7 @@ impl Default for OutboxRetentionSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, Eq, PartialEq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum EventDeliveryProfile {
-    #[default]
-    Outbox,
-    // Read only from a persisted historical route so it can be drained.
-    #[serde(skip_deserializing)]
-    OutboxIggy,
-    Iggy,
-}
-
-impl EventDeliveryProfile {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Outbox => "outbox",
-            Self::OutboxIggy => "outbox_iggy",
-            Self::Iggy => "iggy",
-        }
-    }
-
-    pub const fn requires_iggy(self) -> bool {
-        matches!(self, Self::OutboxIggy | Self::Iggy)
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "outbox" => Some(Self::Outbox),
-            "iggy" => Some(Self::Iggy),
-            _ => None,
-        }
-    }
-}
+pub use rustok_events_module::EventDeliveryProfile;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]

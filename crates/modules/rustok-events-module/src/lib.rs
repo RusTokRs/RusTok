@@ -8,6 +8,8 @@
 //! crate preserves the dependency direction and avoids a cycle.
 
 pub mod module;
+mod profile;
+pub use profile::EventDeliveryProfile;
 
 pub use module::EventsModule;
 
@@ -22,8 +24,12 @@ pub use observation::{
 mod publisher;
 #[cfg(any(feature = "outbox-publisher", feature = "iggy-publisher"))]
 pub use publisher::{
-    DatabaseEventWriter, database_publisher, database_transport, runtime_publisher,
+    DatabaseEventWriter, database_publisher, database_transport, registry_database_transport,
+    runtime_publisher,
 };
+
+#[cfg(feature = "outbox-publisher")]
+pub use publisher::outbox_database_transport;
 
 #[cfg(test)]
 mod tests;

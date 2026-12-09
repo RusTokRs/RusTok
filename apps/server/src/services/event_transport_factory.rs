@@ -325,15 +325,7 @@ pub(crate) async fn registry_event_transport(
     let desired = EventDeliverySettingsService::desired_profile(ctx)
         .await
         .map_err(|error| Error::BadRequest(error.to_string()))?;
-    let transport = rustok_events_module::database_transport(ctx.db()).await?;
-    if desired == EventDeliveryProfile::Iggy
-        && transport.reliability_level() != ReliabilityLevel::Streaming
-    {
-        return Err(iggy_start_error(
-            "start the Iggy journal worker and bind its broker before starting the registry host",
-        ));
-    }
-    Ok(transport)
+    Ok(rustok_events_module::registry_database_transport(ctx.db(), desired).await?)
 }
 
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
@@ -464,16 +456,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
             let outbox_transport = await_worker_startup_or_stop(
                 &stop,
-                rustok_events_module::database_transport(ctx.db()),
+                rustok_events_module::outbox_database_transport(ctx.db()),
             )
             .await
             .ok_or_else(event_runtime_shutdown_error)??;
-            if outbox_transport.reliability_level() != ReliabilityLevel::Outbox {
-                return Err(Error::BadRequest(
-                    "The Iggy journal is bound. An Outbox profile requires a reverse cutover."
-                        .into(),
-                ));
-            }
             // Validate local DB-backed components before connecting/starting the external
             // Iggy transport. A bad retention policy or artifact projector must not leave
             // a broker process or connector alive after bootstrap fails.

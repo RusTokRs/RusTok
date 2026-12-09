@@ -313,10 +313,7 @@ async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result
 fn parse_persisted_profile(
     value: &str,
 ) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-    if value == EventDeliveryProfile::OutboxIggy.as_str() {
-        return Ok(EventDeliveryProfile::OutboxIggy);
-    }
-    EventDeliveryProfile::parse(value)
+    EventDeliveryProfile::parse_persisted(value)
         .ok_or_else(|| EventDeliverySettingsError::InvalidProfile(value.to_string()))
 }
 
