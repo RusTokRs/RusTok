@@ -83,7 +83,6 @@ pub async fn verify_iggy_journal(
     db: &sea_orm::DatabaseConnection,
     settings: &IggyJournalSettings,
 ) -> Result<()> {
-    use sea_orm::ConnectionTrait;
     if db.get_database_backend() != sea_orm::DbBackend::Postgres {
         return Err(Error::Validation("The Iggy event journal requires PostgreSQL".into()));
     }

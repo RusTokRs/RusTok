@@ -293,8 +293,8 @@ OAuth issuance that finished before releasing the target user lock.
   generation row lock is taken. Background/lifecycle authority is unchanged.
   This is not a substitute for the installation, policy or lease checks.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
-  the requested role in stable identity order and returns their canonical
-  revision binding. Static grants and role identity changes advance the role
+  the requested role in stable identity order and returns the locked role UUID
+  alongside the canonical revision binding. Static grants and role identity changes advance the role
   epoch transactionally; see the [role epoch ADR](../../../../DECISIONS/2026-11-27-rbac-role-grant-revision.md).
   Migration 000006 adds PostgreSQL nonblocking BEFORE relation guards for
   surviving membership/grant revision parents, followed by referenced

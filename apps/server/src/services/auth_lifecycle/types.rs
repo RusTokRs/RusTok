@@ -378,6 +378,7 @@ impl PreparedNewUser {
         user_id: uuid::Uuid,
         status: &rustok_core::UserStatus,
         role_slug: &str,
+        expected_role_id: Option<uuid::Uuid>,
     ) -> Result<users::Model, AuthLifecycleError> {
         let mismatch = || {
             AuthLifecycleError::Internal(Error::Message(
@@ -401,7 +402,7 @@ impl PreparedNewUser {
         {
             return Err(mismatch());
         }
-        verify_exact_role_settlement(tx, tenant_id, user_id, role_slug).await?;
+        verify_exact_role_settlement(tx, tenant_id, user_id, role_slug, expected_role_id).await?;
         Ok(user)
     }
 }

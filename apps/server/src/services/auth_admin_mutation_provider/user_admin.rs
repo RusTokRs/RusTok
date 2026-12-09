@@ -1193,6 +1193,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     user.id,
                     &status.clone().unwrap_or(UserStatus::Active),
                     &target_slug,
+                    None,
                 )
                 .await
                 .map_err(map_lifecycle_error)?;
@@ -1749,6 +1750,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     context.tenant_id,
                     user.id,
                     slug,
+                    role_target.map(|target| target.id),
                 )
                 .await
                 .map_err(map_lifecycle_error)?;
@@ -2126,7 +2128,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 issued_by: Some(context.actor_id),
                 issuer_recovery_revision: Some(issuer.recovery_revision),
                 issuer_membership_revision: Some(membership_revision),
-                role_grant_binding: Some(role_binding),
+                role_grant_binding: Some(role_binding.into_ledger_value()),
                 module_policy_binding: Some(module_policy_binding),
                 expires_at: expires_at.into(),
                 revoked_at: None,

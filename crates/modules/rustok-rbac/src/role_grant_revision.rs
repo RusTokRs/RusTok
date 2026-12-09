@@ -86,6 +86,27 @@ pub async fn lock_actor_role_grants_on(
     Ok(())
 }
 
+/// Exact locked destination and its canonical persisted invite authority.
+#[derive(Debug, PartialEq, Eq)]
+pub struct InviteRoleGrantBinding {
+    target_role_id: Uuid,
+    ledger_value: String,
+}
+
+impl InviteRoleGrantBinding {
+    pub fn target_role_id(&self) -> Uuid {
+        self.target_role_id
+    }
+
+    pub fn ledger_value(&self) -> &str {
+        &self.ledger_value
+    }
+
+    pub fn into_ledger_value(self) -> String {
+        self.ledger_value
+    }
+}
+
 /// Lock issuer and destination roles before any permission reads. A missing
 /// destination cannot be bound. Preserve the exact canonical ledger encoding.
 pub async fn lock_invite_role_grant_binding_on(
@@ -93,7 +114,7 @@ pub async fn lock_invite_role_grant_binding_on(
     tenant_id: Uuid,
     issuer_id: Uuid,
     target_slug: &str,
-) -> Result<Option<String>, DbErr> {
+) -> Result<Option<InviteRoleGrantBinding>, DbErr> {
     let rows = lock_role_grant_rows_on(tx, tenant_id, issuer_id, Some(target_slug)).await?;
     let mut target = None;
     let mut revisions = Vec::with_capacity(rows.len());
@@ -115,7 +136,10 @@ pub async fn lock_invite_role_grant_binding_on(
         write!(&mut binding, ";{id}:{revision}")
             .map_err(|_| DbErr::Custom("RBAC binding encoding failed".into()))?;
     }
-    Ok(Some(binding))
+    Ok(Some(InviteRoleGrantBinding {
+        target_role_id: target,
+        ledger_value: binding,
+    }))
 }
 
 /// A read-only, single-statement static RBAC observation. Membership and

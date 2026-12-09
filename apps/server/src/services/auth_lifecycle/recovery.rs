@@ -85,6 +85,7 @@ pub(crate) async fn verify_exact_role_settlement(
     tenant_id: uuid::Uuid,
     user_id: uuid::Uuid,
     role_slug: &str,
+    expected_role_id: Option<uuid::Uuid>,
 ) -> Result<(), AuthLifecycleError> {
     use crate::models::_entities::{roles, user_roles};
 
@@ -94,6 +95,7 @@ pub(crate) async fn verify_exact_role_settlement(
         .all(tx)
         .await?;
     if memberships.len() != 1
+        || expected_role_id.is_some_and(|role_id| memberships[0].role_id != role_id)
         || roles::Entity::find_by_id(memberships[0].role_id)
             .filter(roles::Column::TenantId.eq(tenant_id))
             .filter(roles::Column::Slug.eq(role_slug))

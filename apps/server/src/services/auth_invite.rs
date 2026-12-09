@@ -143,6 +143,25 @@ pub(crate) fn invite_token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.trim().as_bytes()))
 }
 
+/// Absent authority cannot become valid by retrying an old token.
+fn invite_has_authority_binding(issued: &auth_invites::Model) -> bool {
+    issued.issued_by.is_some()
+        && issued
+            .issuer_recovery_revision
+            .is_some_and(|revision| revision >= 0)
+        && issued
+            .issuer_membership_revision
+            .is_some_and(|revision| revision >= 0)
+        && issued
+            .role_grant_binding
+            .as_deref()
+            .is_some_and(|binding| !binding.is_empty())
+        && issued
+            .module_policy_binding
+            .as_deref()
+            .is_some_and(|binding| !binding.is_empty())
+}
+
 fn invite_ledger_matches_claims(
     issued: &auth_invites::Model,
     email: &str,
@@ -286,7 +305,7 @@ impl AuthLifecycleService {
             .await
             .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
             .filter(|invite| {
-                invite.issued_by.is_some()
+                invite_has_authority_binding(invite)
                     && invite.revoked_at.is_none()
                     && invite.role == ledger_role
                     && invite_ledger_matches_claims(invite, &email, expires_at, admitted_at)
@@ -429,10 +448,9 @@ impl AuthLifecycleService {
                 &ledger_role,
             )
             .await
-            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?;
-            if role_binding.is_none() || issued.role_grant_binding != role_binding {
-                return Err(InviteAcceptanceError::InvalidToken);
-            }
+            .map_err(|error| InviteAcceptanceError::Internal(error.into()))?
+            .filter(|binding| issued.role_grant_binding.as_deref() == Some(binding.ledger_value()))
+            .ok_or(InviteAcceptanceError::InvalidToken)?;
             let mut issuer_permissions =
                 RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &issuer_id)
                     .await
@@ -661,6 +679,7 @@ impl AuthLifecycleService {
                     user.id,
                     &rustok_core::UserStatus::Active,
                     &ledger_role,
+                    Some(role_binding.target_role_id()),
                 )
                 .await
                 .map_err(map_lifecycle_error)?;
@@ -1200,6 +1219,23 @@ mod tests {
             revoked_at: None,
             created_at: now.into(),
         }
+    }
+
+    #[test]
+    fn invite_preflight_requires_complete_issued_authority() {
+        let mut invite = invite_ledger("invitee@example.test", Utc::now() + Duration::hours(1));
+        invite.issued_by = Some(uuid::Uuid::new_v4());
+        assert!(!invite_has_authority_binding(&invite));
+
+        invite.issuer_recovery_revision = Some(0);
+        invite.issuer_membership_revision = Some(1);
+        invite.role_grant_binding = Some("role-binding".into());
+        assert!(!invite_has_authority_binding(&invite));
+
+        invite.module_policy_binding = Some("module-binding".into());
+        assert!(invite_has_authority_binding(&invite));
+        invite.issuer_membership_revision = Some(-1);
+        assert!(!invite_has_authority_binding(&invite));
     }
 
     #[tokio::test]
