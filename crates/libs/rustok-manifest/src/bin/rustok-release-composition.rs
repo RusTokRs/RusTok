@@ -141,6 +141,35 @@ mod tests {
     }
 
     #[test]
+    fn release_preserves_explicit_digital_key_membership_without_making_it_default() {
+        let manifest =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let server = include_str!("../../../../../apps/server/Cargo.toml");
+        let connectors = manifest.modules.iter().filter_map(|(slug, module)| {
+            (module.automatic_connector == Some(true)).then_some(slug.as_str())
+        });
+        let slug = "digital_key";
+        assert!(manifest.modules.contains_key(slug));
+        let with_keys = server_features_with_connectors(
+            server,
+            |name| manifest.modules.contains_key(name),
+            connectors.clone(),
+        )
+        .unwrap();
+        assert!(with_keys.iter().any(|name| name == "mod-digital_key"));
+
+        let without_keys = server_features_with_connectors(
+            server,
+            |name| name != slug && manifest.modules.contains_key(name),
+            connectors,
+        )
+        .unwrap();
+        assert!(!without_keys.iter().any(|name| name == "mod-digital_key"));
+        assert!(!native_build::supports_native_membership_candidate(slug));
+    }
+
+    #[test]
     fn release_selects_only_reviewed_connector_features() {
         let cargo = r#"
 [features]

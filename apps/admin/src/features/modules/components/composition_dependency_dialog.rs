@@ -92,6 +92,7 @@ pub(super) fn CompositionDependencyDialog(
                                 <DependencyList label=i18n.translate("modules.dependency.missing") slugs=plan.missing_dependencies />
                                 <DependencyList label=i18n.translate("modules.dependency.dependents") slugs=plan.blocking_dependents />
                                 <DependencyList label=i18n.translate("modules.dependency.retained") slugs=plan.retained_dependencies />
+                                <DependencyList label=i18n.translate("modules.dependency.added_connectors") slugs=plan.added_connectors />
                                 <DependencyList label=i18n.translate("modules.dependency.removed_connectors") slugs=plan.removed_connectors />
                                 {plan.blocked_reason.map(|reason| view! { <p role="alert" class="text-destructive">{reason}</p> })}
                                 <p class="text-muted-foreground">{i18n.translate("modules.dependency.no_cascade")}</p>
@@ -137,12 +138,13 @@ mod tests {
     fn install_with_missing_dependencies_can_be_confirmed_only_if_the_target_is_valid() {
         let mut pending = PendingCompositionChange {
             id: uuid::Uuid::new_v4(),
-            change: CompositionChange::Install("forum".to_owned(), "0.1.0".to_owned()),
+            change: CompositionChange::Install("blog".to_owned(), "0.1.0".to_owned()),
             result: Some(Ok(ModuleDependencyPreview {
                 revision: 23,
-                missing_dependencies: vec!["media".to_owned(), "taxonomy".to_owned()],
+                missing_dependencies: vec!["taxonomy".to_owned()],
                 blocking_dependents: Vec::new(),
                 retained_dependencies: Vec::new(),
+                added_connectors: vec!["ai_blog_connector".to_owned()],
                 removed_connectors: Vec::new(),
                 blocked_reason: None,
             })),
@@ -167,6 +169,7 @@ mod tests {
             missing_dependencies: Vec::new(),
             blocking_dependents: vec!["forum".to_owned()],
             retained_dependencies: vec!["events".to_owned()],
+            added_connectors: Vec::new(),
             removed_connectors: Vec::new(),
             blocked_reason: None,
         }));
@@ -176,6 +179,7 @@ mod tests {
             missing_dependencies: Vec::new(),
             blocking_dependents: Vec::new(),
             retained_dependencies: vec!["events".to_owned()],
+            added_connectors: Vec::new(),
             removed_connectors: Vec::new(),
             blocked_reason: None,
         }));

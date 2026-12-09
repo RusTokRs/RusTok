@@ -1594,3 +1594,25 @@ fn native_membership_controls_preview_before_mutating_and_keep_the_preview_revis
     assert!(confirm.contains("commit_uninstall.run((slug, revision))"));
     assert!(!confirm.contains("composition_revision.get"));
 }
+
+#[test]
+fn native_membership_previews_render_automatic_additions_separately() {
+    let admin = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = admin.join("../..");
+    let server = fs::read_to_string(workspace.join("apps/server/src/graphql/queries.rs")).unwrap();
+    let transport = read_transport_content();
+    let leptos = fs::read_to_string(
+        admin.join("src/features/modules/components/composition_dependency_dialog.rs"),
+    )
+    .unwrap();
+    let next = fs::read_to_string(workspace.join(
+        "apps/next-admin/src/features/modules/components/modules-list.tsx",
+    ))
+    .unwrap();
+    assert!(server.contains("added_connectors: preview.impact.added_connectors"));
+    assert!(transport.contains("retainedDependencies addedConnectors removedConnectors"));
+    assert!(leptos.contains("slugs=plan.added_connectors"));
+    assert!(next.contains("visibleCompositionPreview.plan.addedConnectors"));
+    assert!(leptos.contains("modules.dependency.added_connectors"));
+    assert!(next.contains("dependency.added_connectors"));
+}

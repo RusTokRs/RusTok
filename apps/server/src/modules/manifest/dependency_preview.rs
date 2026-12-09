@@ -19,6 +19,7 @@ pub(crate) struct ModuleDependencyImpact {
     pub missing_dependencies: Vec<String>,
     pub blocking_dependents: Vec<String>,
     pub retained_dependencies: Vec<String>,
+    pub added_connectors: Vec<String>,
     pub removed_connectors: Vec<String>,
 }
 
@@ -265,13 +266,18 @@ impl ManifestManager {
         manifest: &ModulesManifest,
         slug: &str,
     ) -> Result<ModuleDependencyImpact, ManifestError> {
-        Ok(ModuleDependencyImpact {
-            missing_dependencies: builtin_install_specs(manifest, slug)?
-                .into_keys()
-                .filter(|dependency| dependency != slug)
-                .collect(),
-            ..Default::default()
-        })
+        let mut impact = ModuleDependencyImpact::default();
+        for (name, spec) in builtin_install_specs(manifest, slug)? {
+            if name == slug {
+                continue;
+            }
+            if spec.automatic_connector == Some(true) {
+                impact.added_connectors.push(name);
+            } else {
+                impact.missing_dependencies.push(name);
+            }
+        }
+        Ok(impact)
     }
 
     pub(crate) fn preview_uninstall_dependencies(

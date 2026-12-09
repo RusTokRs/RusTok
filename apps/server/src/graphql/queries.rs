@@ -842,6 +842,7 @@ impl RootQuery {
             missing_dependencies: preview.impact.missing_dependencies,
             blocking_dependents: preview.impact.blocking_dependents,
             retained_dependencies: preview.impact.retained_dependencies,
+            added_connectors: preview.impact.added_connectors,
             removed_connectors: preview.impact.removed_connectors,
             blocked_reason: preview.blocked_error.map(|error| {
                 map_platform_composition_error(PlatformCompositionError::from(error)).message

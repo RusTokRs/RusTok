@@ -81,6 +81,8 @@ default = [
     "native-default-connectors",
 ]
 native-default-connectors = ["mod-ai_media_connector", "mod-ai_order_connector", "mod-ai_product_connector", "mod-ai_blog_connector"]
+# Explicit manifest membership selects these non-default runtime features.
+native-composition-opt-ins = ["mod-digital_key"]
 redis-cache = []
 embed-admin = ["dep:rustok-admin", "embed-admin-assets", "richtext-assets"]
 embed-admin-assets = ["dep:rust-embed"]

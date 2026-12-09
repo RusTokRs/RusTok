@@ -41,6 +41,22 @@ impl ServerFeatureGraph {
                 }
             }
         }
+        // These modules are not Cargo defaults and this list does not admit a
+        // live membership change. A reviewed target that already selects one
+        // still needs its runtime feature in both candidate and release builds.
+        const OPT_INS: &str = "native-composition-opt-ins";
+        if let Some(opt_ins) = self.features.get(OPT_INS) {
+            for feature in opt_ins {
+                let slug = feature.strip_prefix("mod-").filter(|slug| !slug.is_empty())
+                    .ok_or_else(|| format!("invalid module feature '{feature}' in {OPT_INS}"))?;
+                if !self.features.contains_key(feature) {
+                    return Err(format!("unknown module feature '{feature}' in {OPT_INS}"));
+                }
+                if installed(slug) && !selected.contains(feature) {
+                    selected.push(feature.clone());
+                }
+            }
+        }
         Ok(selected)
     }
 

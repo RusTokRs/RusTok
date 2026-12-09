@@ -1559,6 +1559,10 @@ export function ModulesList({
                     visibleCompositionPreview.plan.retainedDependencies
                   ],
                   [
+                    t('dependency.added_connectors'),
+                    visibleCompositionPreview.plan.addedConnectors
+                  ],
+                  [
                     t('dependency.removed_connectors'),
                     visibleCompositionPreview.plan.removedConnectors
                   ]

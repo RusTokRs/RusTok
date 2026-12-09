@@ -793,6 +793,7 @@ modules-dependency-no_blockers = Зависимости не блокируют 
 modules-dependency-missing = Обязательные модули, которые войдут в установку:
 modules-dependency-dependents = Эти установленные модули блокируют удаление:
 modules-dependency-retained = Эти зависимости останутся установленными:
+modules-dependency-added_connectors = Эти автоматические коннекторы будут добавлены в сборку:
 modules-dependency-removed_connectors = Эти автоматические коннекторы будут удалены:
 modules-dependency-no_cascade = Обычные модули не удаляются автоматически. План показывает отдельный список автоматических коннекторов.
 modules-dependency-close = Закрыть

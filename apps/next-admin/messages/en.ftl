@@ -792,6 +792,7 @@ modules-dependency-no_blockers = There are no dependency blockers.
 modules-dependency-missing = Required modules included in this installation:
 modules-dependency-dependents = These installed modules block removal:
 modules-dependency-retained = These dependencies will remain installed:
+modules-dependency-added_connectors = These automatic connectors will be added to the build:
 modules-dependency-removed_connectors = These automatic connectors will be removed:
 modules-dependency-no_cascade = Ordinary modules are not removed automatically. The plan lists automatic connectors separately.
 modules-dependency-close = Close
