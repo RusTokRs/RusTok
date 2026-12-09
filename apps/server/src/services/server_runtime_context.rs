@@ -48,7 +48,11 @@ impl ServerSharedValues {
     where
         T: 'static + Send + Sync,
     {
-        self.write_lock().insert(TypeId::of::<T>(), Arc::new(value));
+        // Publish the replacement atomically, but destroy the displaced
+        // service only after the registry write guard has been released.
+        // Its destructor may consult the runtime or acquire another lock.
+        let previous = self.write_lock().insert(TypeId::of::<T>(), Arc::new(value));
+        drop(previous);
     }
 
     fn insert_if_absent<T>(&self, value: T) -> bool
@@ -112,7 +116,10 @@ impl ServerSharedValues {
     where
         T: 'static + Send + Sync,
     {
-        self.write_lock().remove(&TypeId::of::<T>()).is_some()
+        // As with replacement, never execute a service destructor while
+        // holding the registry lock.
+        let removed = self.write_lock().remove(&TypeId::of::<T>());
+        removed.is_some()
     }
 
     fn contains<T>(&self) -> bool
@@ -642,6 +649,46 @@ mod tests {
         assert!(values.remove::<String>());
         assert!(!values.contains::<String>());
         assert!(!values.remove::<String>());
+    }
+
+    #[test]
+    fn shared_replacement_and_removal_drop_values_outside_the_registry_lock() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct DropProbe {
+            values: ServerSharedValues,
+            drops: Arc<AtomicUsize>,
+        }
+
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                // A nonblocking write acquisition detects the regression
+                // without deadlocking the test process.
+                assert!(
+                    self.values.values.try_write().is_ok(),
+                    "service destructor must run outside the registry lock"
+                );
+                self.drops.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let values = ServerSharedValues::default();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let probe = || DropProbe {
+            values: values.clone(),
+            drops: drops.clone(),
+        };
+        values.insert(probe());
+        values.insert(probe());
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+        assert!(values.contains::<DropProbe>());
+
+        assert!(values.remove::<DropProbe>());
+        assert_eq!(drops.load(Ordering::Relaxed), 2);
+        assert!(!values.contains::<DropProbe>());
     }
 
     #[test]
