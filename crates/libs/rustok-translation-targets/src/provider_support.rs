@@ -76,6 +76,57 @@ pub fn validate_patch_against_snapshot(
     }
 }
 
+/// Validates the merged target of an owner that trims text on write and
+/// treats blank optional fields as absent. The snapshot must describe the
+/// owner's complete writable text and its canonical length limits.
+/// Owners with other whitespace or field semantics should use their own
+/// preparation rules after `validate_patch_against_snapshot`.
+pub fn validate_trimmed_text_patch(
+    request: &TranslationPatchRequest,
+    snapshot: &TranslationResourceSnapshot,
+) -> TranslationPatchValidation {
+    let mut validation = validate_patch_against_snapshot(request, snapshot);
+    if !validation.accepted {
+        return validation;
+    }
+
+    let values = merged_patch_values(request, snapshot);
+    for field in &snapshot.fields {
+        let descriptor = &field.descriptor;
+        let value = values
+            .get(descriptor.key.as_str())
+            .and_then(|value| value.as_deref())
+            .map(str::trim)
+            .unwrap_or_default();
+        let issue = if descriptor.required && value.is_empty() {
+            Some((
+                "required_target_value_missing",
+                "the exact target locale requires a non-empty value".to_string(),
+            ))
+        } else {
+            descriptor
+                .max_characters
+                .filter(|&max| value.chars().count() > max as usize)
+                .map(|max| {
+                    (
+                        "target_value_too_long",
+                        format!("target value must be at most {max} characters"),
+                    )
+                })
+        };
+        if let Some((code, message)) = issue {
+            validation.issues.push(TranslationPatchIssue {
+                field: Some(descriptor.key.clone()),
+                severity: TranslationPatchIssueSeverity::Error,
+                code: code.to_string(),
+                message,
+            });
+        }
+    }
+    validation.accepted = validation.issues.is_empty();
+    validation
+}
+
 /// Converts structured patch validation evidence into the canonical port error.
 pub fn validation_to_port_error(validation: &TranslationPatchValidation) -> PortError {
     let conflict = validation

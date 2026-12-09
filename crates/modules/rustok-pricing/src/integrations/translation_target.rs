@@ -20,7 +20,7 @@ use rustok_translation_targets::{
     provider_support::{
         contract_validation_error, field_hash, merged_patch_values,
         normalize_optional_target_value, read_request_from_patch, required_target_value,
-        validate_patch_against_snapshot, validation_to_port_error,
+        validate_trimmed_text_patch, validation_to_port_error,
     },
     register_translation_target_provider, validate_translation_apply_context,
     validate_translation_read_context,
@@ -28,6 +28,9 @@ use rustok_translation_targets::{
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
+use crate::services::translation::{
+    PRICE_LIST_TRANSLATION_DESCRIPTION_MAX, PRICE_LIST_TRANSLATION_NAME_MAX,
+};
 use crate::{
     PriceListTranslationChangeLifecycle, PriceListTranslationExactLocaleApply,
     PriceListTranslationExactLocaleApplyReceipt, PriceListTranslationExactLocaleError,
@@ -230,7 +233,7 @@ impl TranslationTargetProvider for PriceListTranslationTargetProvider {
         let snapshot = self
             .load_snapshot(tenant_id, &read_request_from_patch(&request))
             .await?;
-        Ok(validate_patch_against_snapshot(&request, &snapshot))
+        Ok(validate_trimmed_text_patch(&request, &snapshot))
     }
 
     async fn apply_patch(
@@ -268,7 +271,7 @@ impl TranslationTargetProvider for PriceListTranslationTargetProvider {
             let snapshot = self
                 .load_snapshot(tenant_id, &read_request_from_patch(&request))
                 .await?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
+            let validation = validate_trimmed_text_patch(&request, &snapshot);
             if !validation.accepted {
                 return Err(validation_to_port_error(&validation));
             }
@@ -565,14 +568,14 @@ fn translation_fields(
             source.name.as_str(),
             target.map(|value| value.name.as_str()),
             true,
-            Some(100),
+            Some(PRICE_LIST_TRANSLATION_NAME_MAX),
         ),
         (
             "description",
             source.description.as_deref().unwrap_or_default(),
             target.and_then(|value| value.description.as_deref()),
             false,
-            None,
+            Some(PRICE_LIST_TRANSLATION_DESCRIPTION_MAX),
         ),
     ]
     .into_iter()

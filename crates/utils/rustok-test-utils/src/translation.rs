@@ -1,11 +1,12 @@
-//! Shared Translation change cursor assertions for owner integration tests.
+//! Shared Translation contract assertions for owner integration tests.
 
 use std::collections::BTreeSet;
 
-use rustok_api::{PortContext, PortError};
+use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_translation_targets::{
     MAX_TRANSLATION_RESOURCE_PAGE_SIZE, OpaqueCursor, TranslationTargetCapability,
-    TranslationTargetChange, TranslationTargetChangesRequest, TranslationTargetProvider,
+    TranslationPatchRequest, TranslationTargetChange, TranslationTargetChangesRequest,
+    TranslationTargetProvider,
 };
 
 /// Check that a quiescent, isolated fixture replays the same ordered journal
@@ -99,4 +100,66 @@ async fn drain(
         after = Some(next);
     }
     panic!("{scope}: change cursor did not drain within the fixture page bound");
+}
+
+/// Check that an owner which trims text measures Unicode characters after
+/// trimming and rejects an overlong field in both validation and apply.
+/// Supply a patch that is otherwise valid and an apply-capable test context
+/// with an idempotency key reserved for the rejected patch.
+pub async fn assert_trimmed_patch_text_bounds(
+    provider: &dyn TranslationTargetProvider,
+    context: PortContext,
+    mut patch: TranslationPatchRequest,
+    field_key: &str,
+    max_characters: usize,
+    required: bool,
+) -> Result<(), PortError> {
+    let index = patch
+        .fields
+        .iter()
+        .position(|field| field.key.as_str() == field_key)
+        .expect("patch must include the field under test");
+    patch.fields[index].value = format!("  {}  ", "é".repeat(max_characters));
+    let boundary = provider
+        .validate_patch(context.clone(), patch.clone())
+        .await?;
+    assert!(
+        boundary.accepted,
+        "{field_key}: padded value at the Unicode character limit was rejected: {boundary:?}"
+    );
+
+    patch.fields[index].value = "  ".to_string();
+    let blank = provider
+        .validate_patch(context.clone(), patch.clone())
+        .await?;
+    assert_eq!(
+        blank.accepted, !required,
+        "{field_key}: blank value was handled incorrectly: {blank:?}"
+    );
+    if required {
+        assert!(blank.issues.iter().any(|issue| {
+            issue.code == "required_target_value_missing"
+                && issue.field.as_ref().is_some_and(|key| key.as_str() == field_key)
+        }));
+    }
+
+    patch.fields[index].value = "é".repeat(max_characters + 1);
+    let too_long = provider
+        .validate_patch(context.clone(), patch.clone())
+        .await?;
+    assert!(
+        !too_long.accepted,
+        "{field_key}: overlong value passed validation"
+    );
+    assert!(too_long.issues.iter().any(|issue| {
+        issue.code == "target_value_too_long"
+            && issue.field.as_ref().is_some_and(|key| key.as_str() == field_key)
+    }));
+    let error = provider
+        .apply_patch(context, patch)
+        .await
+        .expect_err("overlong value must not be persisted");
+    assert_eq!(error.kind, PortErrorKind::Validation);
+    assert!(error.message.contains("target_value_too_long"));
+    Ok(())
 }

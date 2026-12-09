@@ -543,6 +543,8 @@ fn validate_locale_pair(
     Ok(())
 }
 
+pub(crate) const SELLER_TRANSLATION_DISPLAY_NAME_MAX: u32 = 160;
+
 fn normalize_display_name(
     display_name: &str,
 ) -> MarketplaceSellerTranslationExactLocaleResult<String> {
@@ -552,7 +554,7 @@ fn normalize_display_name(
             "marketplace seller display_name must not be empty".to_string(),
         ));
     }
-    if display_name.chars().count() > 160 {
+    if display_name.chars().count() > SELLER_TRANSLATION_DISPLAY_NAME_MAX as usize {
         return Err(MarketplaceSellerTranslationExactLocaleError::Validation(
             "marketplace seller display_name must be at most 160 characters".to_string(),
         ));

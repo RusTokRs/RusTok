@@ -19,7 +19,7 @@ use rustok_server::{
         server_runtime_context::ServerRuntimeContext,
     },
 };
-use rustok_test_utils::translation::assert_change_cursor_replay;
+use rustok_test_utils::translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds};
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -233,6 +233,15 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     }
 
     let first_patch = patch_from_snapshot(&first_snapshot, "Europe A", "replica-one");
+    assert_trimmed_patch_text_bounds(
+        first_provider.as_ref(),
+        apply_context(tenant_id, "name-bounds", "name-bounds"),
+        first_patch.clone(),
+        "name",
+        100,
+        true,
+    )
+    .await?;
     let second_patch = patch_from_snapshot(&second_snapshot, "Europe B", "replica-two");
     let first_apply = first_provider.apply_patch(
         apply_context(tenant_id, "replica-one-apply", "region-replica-one"),

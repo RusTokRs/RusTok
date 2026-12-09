@@ -496,12 +496,14 @@ fn validate_locale_pair(
     Ok(())
 }
 
+pub(crate) const REGION_TRANSLATION_NAME_MAX: u32 = 100;
+
 fn normalize_name(name: &str) -> RegionTranslationExactLocaleResult<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(RegionError::Validation("Region name cannot be empty".to_string()).into());
     }
-    if name.chars().count() > 100 {
+    if name.chars().count() > REGION_TRANSLATION_NAME_MAX as usize {
         return Err(RegionError::Validation(
             "Region name must be at most 100 characters".to_string(),
         )

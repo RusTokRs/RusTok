@@ -20,7 +20,7 @@ use rustok_server::{
         server_runtime_context::ServerRuntimeContext,
     },
 };
-use rustok_test_utils::translation::assert_change_cursor_replay;
+use rustok_test_utils::translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds};
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -154,6 +154,38 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         "Tarification saisonnière",
         "first",
     );
+    assert_trimmed_patch_text_bounds(
+        first_provider.as_ref(),
+        apply_context(tenant_id, "name-bounds", "name-bounds"),
+        first_patch.clone(),
+        "name",
+        100,
+        true,
+    )
+    .await?;
+    assert_trimmed_patch_text_bounds(
+        first_provider.as_ref(),
+        apply_context(tenant_id, "description-bounds", "description-bounds"),
+        first_patch.clone(),
+        "description",
+        10_000,
+        false,
+    )
+    .await?;
+
+    let mut description_only = first_patch.clone();
+    description_only
+        .fields
+        .retain(|field| field.key.as_str() == "description");
+    let missing_name = first_provider
+        .validate_patch(read_context(tenant_id, "missing-target-name"), description_only)
+        .await?;
+    assert!(!missing_name.accepted);
+    assert!(missing_name.issues.iter().any(|issue| {
+        issue.code == "required_target_value_missing"
+            && issue.field.as_ref().is_some_and(|key| key.as_str() == "name")
+    }));
+
     let first_receipt = first_provider
         .apply_patch(
             apply_context(tenant_id, "first-apply", "pricing-first-apply"),
