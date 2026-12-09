@@ -179,6 +179,39 @@ pub(crate) async fn abandon(
     }
 }
 
+// Use the Outbox-owned schema (including its clock and receipt guards), even
+// when a fault-injection test intentionally leaves Modules tables absent.
+#[cfg(test)]
+pub(crate) async fn sqlite_settings_receipt_fixture(tenants: &[Uuid]) -> DatabaseConnection {
+    use sea_orm::{ConnectOptions, Database, DbBackend};
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1).min_connections(1);
+    let db = Database::connect(options).await.unwrap();
+    db.execute_unprepared(
+        "PRAGMA foreign_keys = ON; \
+         CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL); \
+         CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants",
+    )
+    .await
+    .unwrap();
+    for tenant in tenants {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?1)",
+            vec![tenant.to_string().into()],
+        ))
+        .await
+        .unwrap();
+    }
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    db
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,27 +220,13 @@ mod tests {
     use sea_orm_migration::{MigrationTrait, SchemaManager};
 
     async fn fixture() -> (DatabaseConnection, Uuid) {
-        let mut options = sea_orm::ConnectOptions::new("sqlite::memory:");
-        options.max_connections(1).min_connections(1);
-        let db = Database::connect(options).await.unwrap();
-        db.execute_unprepared("CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants").await.unwrap();
-        db.execute_unprepared("CREATE TABLE module_static_tenant_lifecycle (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL, active_idempotency_key TEXT, active_claimed_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (tenant_id, module_slug))").await.unwrap();
-        let manager = SchemaManager::new(&db);
-        rustok_outbox::migration::create_owner_operation_receipts_table(&manager)
-            .await
-            .unwrap();
-        crate::migrations::m20261117_000093_settings_claim_fences::Migration
-            .up(&manager)
-            .await
-            .unwrap();
         let tenant = Uuid::new_v4();
-        db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO tenants VALUES (?1)",
-            vec![tenant.to_string().into()],
-        ))
-        .await
-        .unwrap();
+        let db = sqlite_settings_receipt_fixture(&[tenant]).await;
+        db.execute_unprepared("CREATE TABLE module_static_tenant_lifecycle (tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL, active_idempotency_key TEXT, active_claimed_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))").await.unwrap();
+        crate::migrations::m20261117_000093_settings_claim_fences::Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         (db, tenant)
     }
 
@@ -228,8 +247,20 @@ mod tests {
         }
     }
 
-    async fn age_receipts(db: &DatabaseConnection) {
-        db.execute_unprepared("UPDATE owner_operation_receipts SET updated_at = '2000-01-01T00:00:00+00:00' WHERE status = 'processing'").await.unwrap();
+    async fn reclaim_receipt(db: &DatabaseConnection, tenant: Uuid, old: Lease) -> Lease {
+        // Exercise the real receipt token rotation without mutating its
+        // timestamps. Outbox tests time-based lease expiry separately.
+        idempotency::release_retryable(
+            db,
+            old,
+            &PortError::unavailable("modules.test_interrupted", "fixture interruption"),
+        )
+        .await
+        .unwrap();
+        let current = admit(db, tenant, "settings", "same").await;
+        assert_eq!(current.operation_id, old.operation_id);
+        assert_ne!(current.token, old.token);
+        current
     }
 
     #[tokio::test]
@@ -237,10 +268,7 @@ mod tests {
         let (db, tenant) = fixture().await;
         let old = admit(&db, tenant, "settings", "same").await;
         claim(&db, tenant, "forum", 0, old).await.unwrap();
-        age_receipts(&db).await;
-        let current = admit(&db, tenant, "settings", "same").await;
-        assert_eq!(old.operation_id, current.operation_id);
-        assert_ne!(old.token, current.token);
+        let current = reclaim_receipt(&db, tenant, old).await;
         claim(&db, tenant, "forum", 0, current).await.unwrap();
         assert!(matches!(
             abandon(&db, tenant, "forum", old).await,
@@ -287,8 +315,7 @@ mod tests {
     async fn late_old_claim_cannot_take_aggregate_after_receipt_reclaim() {
         let (db, tenant) = fixture().await;
         let old = admit(&db, tenant, "settings", "same").await;
-        age_receipts(&db).await;
-        let current = admit(&db, tenant, "settings", "same").await;
+        let current = reclaim_receipt(&db, tenant, old).await;
         claim(&db, tenant, "forum", 0, current).await.unwrap();
         assert!(matches!(
             claim(&db, tenant, "forum", 0, old).await,
@@ -389,8 +416,7 @@ mod tests {
         db.execute_unprepared("UPDATE module_static_tenant_lifecycle SET claim_owner = 'journal'")
             .await
             .unwrap();
-        age_receipts(&db).await;
-        let current = admit(&db, tenant, "settings", "same").await;
+        let current = reclaim_receipt(&db, tenant, old).await;
         assert!(matches!(
             claim(&db, tenant, "forum", 0, current).await,
             Err(SettingsClaimError::Database(_))
