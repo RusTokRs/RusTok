@@ -354,6 +354,10 @@ retain their existing ownership contract. Ownership regressions are unrun.
 The static module registry reader retains the composed catalog, database and
 module registry, not the owning server context. GraphQL and native Admin
 reuse one published reader and the same marketplace projection implementation.
+GraphQL schema composition uses a dedicated per-runtime lock, rechecks the
+published schema after admission, and publishes only a successful build.
+Concurrent callers share the same schema identity; composition does not hold
+the typed registry write lock. Focused concurrency regressions are unrun.
 
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening
