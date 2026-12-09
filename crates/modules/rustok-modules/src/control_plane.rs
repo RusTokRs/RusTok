@@ -246,6 +246,19 @@ impl ModuleControlPlane {
         )
     }
 
+    /// Reads checked inputs for a native worker's preparation step. Does not
+    /// claim the build or authorize signing or activation.
+    pub fn native_candidate_source_reader<A>(
+        &self,
+        authorizer: A,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeCandidateSourceReader<A>
+    where
+        A: crate::NativeCandidateSourceAuthorizer,
+    {
+        crate::NativeCandidateSourceReader::new(self.db.clone(), authorizer, source_cas)
+    }
+
     /// Returns the separately authorized worker boundary for claiming,
     /// heartbeating, and completing immutable static distribution build intents.
     pub fn static_distribution_worker<A>(

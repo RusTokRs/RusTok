@@ -31,15 +31,21 @@ pub struct BuildCandidateReleaseInput {
     handoff: BuildCandidateHandoff,
     manifest_sha256: String,
     manifest_toml: String,
+    execution_plan: crate::BuildExecutionPlan,
 }
 
 impl BuildCandidateReleaseInput {
-    pub(crate) fn new(handoff: BuildCandidateHandoff, manifest_toml: String) -> Self {
+    pub(crate) fn new(
+        handoff: BuildCandidateHandoff,
+        manifest_toml: String,
+        execution_plan: crate::BuildExecutionPlan,
+    ) -> Self {
         use sha2::{Digest, Sha256};
         Self {
             handoff,
             manifest_sha256: hex::encode(Sha256::digest(manifest_toml.as_bytes())),
             manifest_toml,
+            execution_plan,
         }
     }
 
@@ -49,6 +55,10 @@ impl BuildCandidateReleaseInput {
 
     pub fn manifest_sha256(&self) -> &str {
         &self.manifest_sha256
+    }
+
+    pub fn execution_plan(&self) -> &crate::BuildExecutionPlan {
+        &self.execution_plan
     }
 
     pub fn manifest_bytes(&self) -> &[u8] {

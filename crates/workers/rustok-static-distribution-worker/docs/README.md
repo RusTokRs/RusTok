@@ -142,6 +142,17 @@ and protected log references remain in the attempt directory until their owner
 retention policy permits collection; they are sufficient to reproduce the
 derived workspace.
 
+## Native candidate preparation
+
+`materialize_native_candidate_workspace` is separate from the promoted-module
+launcher. Given the checked Modules owner input and the pinned job config, it
+validates the explicit native server target, materializes only the exact
+reviewed platform CAS archive, and writes the admitted manifest to a new file.
+The archive's ordinary `modules.toml` is left intact. The prep result includes
+the path and SHA-256 for the release builder; it neither runs Cargo nor sends
+anything to the signer. Native claim/expiry, the deployment host adapter,
+provenance binding, and release activation remain open.
+
 ## Verification
 
 Target verification includes crate compilation and receipt/launcher integration

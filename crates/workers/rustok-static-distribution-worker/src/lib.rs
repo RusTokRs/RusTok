@@ -11,9 +11,10 @@ pub use executor::{
     StaticDistributionJobReceipt, StaticDistributionJobRequest, StaticDistributionWorker,
 };
 pub use job::{
-    PreparedStaticDistributionWorkspace, StaticDistributionJobConfig, StaticDistributionJobError,
-    StaticDistributionJobPaths, StaticDistributionPublicationReceipt,
-    StaticDistributionPublisherRequest, StaticDistributionTestEvidence,
+    PreparedNativeCandidateWorkspace, PreparedStaticDistributionWorkspace,
+    StaticDistributionJobConfig, StaticDistributionJobError, StaticDistributionJobPaths,
+    StaticDistributionPublicationReceipt, StaticDistributionPublisherRequest,
+    StaticDistributionTestEvidence, materialize_native_candidate_workspace,
     materialize_static_distribution_workspace, run_static_distribution_job,
 };
 pub use publisher::{

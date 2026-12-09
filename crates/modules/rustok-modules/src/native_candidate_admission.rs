@@ -2,7 +2,10 @@
 //! worker claim, signed release, or permission to replace serving state.
 
 use async_trait::async_trait;
-use rustok_build::{BuildService, NativeCandidateOverlayBinding, load_native_candidate_overlay};
+use rustok_build::{
+    BuildCandidateReleaseInput, BuildService, NativeCandidateOverlayBinding,
+    load_native_candidate_overlay,
+};
 use rustok_build_source::CasArchiveStore;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement};
 use serde::{Deserialize, Serialize};
@@ -10,7 +13,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::backend::{SupportedBackend, begin_fenced_transaction, set_platform_scope};
-use crate::{ModuleCommandContext, ModuleCompositionError, SeaOrmModuleCompositionService};
+use crate::{
+    ModuleCommandContext, ModuleCompositionError, ModuleCompositionSnapshot,
+    SeaOrmModuleCompositionService,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +42,8 @@ pub enum NativeCandidateBuildAdmissionError {
     InvalidCommand,
     #[error("native candidate intake was not authorized")]
     Unauthorized,
+    #[error("this build has no admitted native candidate")]
+    NotAdmitted,
     #[error("the local build no longer has the bound candidate input")]
     CandidateUnavailable,
     #[error("the CAS overlay could not be verified against the candidate and reviewed code")]
@@ -107,16 +115,7 @@ impl<A: NativeCandidateBuildAdmissionAuthorizer> SeaOrmNativeCandidateBuildAdmis
         let serving =
             SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(&transaction)
                 .await?;
-        if serving.revision != verified.candidate.base_revision {
-            return Err(ModuleCompositionError::RevisionConflict {
-                expected: verified.candidate.base_revision,
-                current: serving.revision,
-            }
-            .into());
-        }
-        if serving.manifest_hash != verified.candidate.base_manifest_hash {
-            return Err(ModuleCompositionError::ManifestHashMismatch.into());
-        }
+        require_serving_base(&serving, &verified)?;
 
         let locked = BuildService::read_candidate_release_input_in_transaction(
             &transaction, command.build_id,
@@ -145,22 +144,170 @@ impl<A: NativeCandidateBuildAdmissionAuthorizer> SeaOrmNativeCandidateBuildAdmis
         command: &NativeCandidateBuildAdmissionCommand,
         expected: &NativeCandidateOverlayBinding,
     ) -> Result<(), NativeCandidateBuildAdmissionError> {
-        let store = self.source_cas.clone();
-        let digest = command.overlay_digest.clone();
-        let expected = expected.clone();
-        tokio::task::spawn_blocking(move || {
-            load_native_candidate_overlay(&store, &digest, &expected).map(drop)
-        })
+        read_verified_overlay(
+            self.source_cas.clone(),
+            command.overlay_digest.clone(),
+            expected.clone(),
+        )
         .await
-        .map_err(|error| {
-            tracing::warn!(%error, "native overlay verification task failed");
-            NativeCandidateBuildAdmissionError::InvalidOverlay
-        })?
-        .map_err(|error| {
-            tracing::debug!(build_id = %command.build_id, %error, "native overlay verification rejected input");
-            NativeCandidateBuildAdmissionError::InvalidOverlay
+        .map(drop)
+    }
+}
+
+/// A separately authorized worker may read inputs for preparation. The
+/// authorizer must hold the worker's authority through the fenced read.
+#[async_trait]
+pub trait NativeCandidateSourceAuthorizer: Send + Sync {
+    async fn authorize_source_read(
+        &self,
+        transaction: &DatabaseTransaction,
+        build_id: Uuid,
+    ) -> Result<(), NativeCandidateBuildAdmissionError>;
+}
+
+/// Checked source bytes and the immutable plan from the owner. This is not a
+/// claim or evidence that the worker built, signed or deployed anything.
+pub struct NativeCandidateSource {
+    admission: NativeCandidateBuildAdmission,
+    release_input: BuildCandidateReleaseInput,
+}
+
+impl NativeCandidateSource {
+    pub fn admission(&self) -> &NativeCandidateBuildAdmission {
+        &self.admission
+    }
+
+    pub fn release_input(&self) -> &BuildCandidateReleaseInput {
+        &self.release_input
+    }
+}
+
+pub struct NativeCandidateSourceReader<A> {
+    db: DatabaseConnection,
+    authorizer: A,
+    source_cas: CasArchiveStore,
+}
+
+impl<A: NativeCandidateSourceAuthorizer> NativeCandidateSourceReader<A> {
+    pub(crate) fn new(db: DatabaseConnection, authorizer: A, source_cas: CasArchiveStore) -> Self {
+        Self {
+            db,
+            authorizer,
+            source_cas,
+        }
+    }
+
+    /// Check the admitted base and immutable build under the owner fence,
+    /// then revalidate the CAS bytes without holding database locks. Freshness
+    /// is point-in-time; claim and release admission must each recheck it.
+    pub async fn read(
+        &self,
+        build_id: Uuid,
+    ) -> Result<NativeCandidateSource, NativeCandidateBuildAdmissionError> {
+        if build_id.is_nil() {
+            return Err(NativeCandidateBuildAdmissionError::InvalidCommand);
+        }
+        let transaction = begin_fenced_transaction(&self.db).await?;
+        set_platform_scope(&transaction).await?;
+        self.authorizer
+            .authorize_source_read(&transaction, build_id)
+            .await?;
+        let serving =
+            SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(&transaction)
+                .await?;
+        let admission = load_admitted_input(&transaction, build_id).await?;
+        require_serving_base(&serving, &admission.binding)?;
+        let release_input =
+            BuildService::read_candidate_release_input_in_transaction(&transaction, build_id)
+                .await
+                .map_err(|error| {
+                    tracing::debug!(%build_id, %error, "native candidate worker input unavailable");
+                    NativeCandidateBuildAdmissionError::CandidateUnavailable
+                })?;
+        if release_input.native_overlay_binding(&admission.binding.platform_source_digest)
+            != admission.binding
+        {
+            return Err(NativeCandidateBuildAdmissionError::CandidateUnavailable);
+        }
+        transaction.commit().await?;
+
+        let overlay = read_verified_overlay(
+            self.source_cas.clone(),
+            admission.overlay_digest.clone(),
+            admission.binding.clone(),
+        )
+        .await?;
+        if overlay.as_slice() != release_input.manifest_bytes() {
+            return Err(NativeCandidateBuildAdmissionError::InvalidOverlay);
+        }
+        Ok(NativeCandidateSource {
+            admission,
+            release_input,
         })
     }
+}
+
+async fn load_admitted_input(
+    transaction: &DatabaseTransaction,
+    build_id: Uuid,
+) -> Result<NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionError> {
+    let backend =
+        SupportedBackend::new(transaction.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let row = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT idempotency_key, input_json FROM module_native_candidate_build_inputs WHERE build_id = {}", backend.placeholder(1)),
+        [build_id.to_string().into()],
+    )).await?.ok_or(NativeCandidateBuildAdmissionError::NotAdmitted)?;
+    let json: String = row.try_get("", "input_json")?;
+    let key: String = row.try_get("", "idempotency_key")?;
+    let admission: NativeCandidateBuildAdmission = serde_json::from_str(&json)
+        .map_err(|_| NativeCandidateBuildAdmissionError::InvalidRecord)?;
+    if admission.binding.build_id != build_id
+        || admission.idempotency_key.to_string() != key
+        || admission.idempotency_key.is_nil()
+        || admission.requested_by.is_nil()
+        || !valid_digest(&admission.overlay_digest)
+        || !valid_digest(&admission.binding.platform_source_digest)
+    {
+        return Err(NativeCandidateBuildAdmissionError::InvalidRecord);
+    }
+    Ok(admission)
+}
+
+fn require_serving_base(
+    serving: &ModuleCompositionSnapshot,
+    binding: &NativeCandidateOverlayBinding,
+) -> Result<(), NativeCandidateBuildAdmissionError> {
+    if serving.revision != binding.candidate.base_revision {
+        return Err(ModuleCompositionError::RevisionConflict {
+            expected: binding.candidate.base_revision,
+            current: serving.revision,
+        }
+        .into());
+    }
+    if serving.manifest_hash != binding.candidate.base_manifest_hash {
+        return Err(ModuleCompositionError::ManifestHashMismatch.into());
+    }
+    Ok(())
+}
+
+async fn read_verified_overlay(
+    store: CasArchiveStore,
+    overlay_digest: String,
+    expected: NativeCandidateOverlayBinding,
+) -> Result<Vec<u8>, NativeCandidateBuildAdmissionError> {
+    tokio::task::spawn_blocking(move || {
+        load_native_candidate_overlay(&store, &overlay_digest, &expected)
+    })
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, "native overlay verification task failed");
+        NativeCandidateBuildAdmissionError::InvalidOverlay
+    })?
+    .map_err(|error| {
+        tracing::debug!(%error, "native overlay verification rejected input");
+        NativeCandidateBuildAdmissionError::InvalidOverlay
+    })
 }
 
 fn validate_command(
@@ -292,6 +439,34 @@ mod tests {
                 Err(NativeCandidateBuildAdmissionError::Unauthorized)
             }
         }
+    }
+
+    struct WorkerRead(bool);
+
+    #[async_trait]
+    impl NativeCandidateSourceAuthorizer for WorkerRead {
+        async fn authorize_source_read(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+        ) -> Result<(), NativeCandidateBuildAdmissionError> {
+            if self.0 {
+                Ok(())
+            } else {
+                Err(NativeCandidateBuildAdmissionError::Unauthorized)
+            }
+        }
+    }
+
+    fn reader(
+        db: &DatabaseConnection,
+        source_cas: &Path,
+        worker_allowed: bool,
+    ) -> NativeCandidateSourceReader<WorkerRead> {
+        ModuleControlPlane::new(db.clone()).native_candidate_source_reader(
+            WorkerRead(worker_allowed),
+            CasArchiveStore::new(source_cas.to_path_buf()).unwrap(),
+        )
     }
 
     fn digest(hex: &str) -> String {
@@ -462,6 +637,92 @@ mod tests {
             Err(NativeCandidateBuildAdmissionError::AdmissionConflict)
         ));
         assert_eq!(count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn native_candidate_worker_reads_only_the_admitted_immutable_input() {
+        let (db, base_hash) = setup().await;
+        let cas = tempfile::tempdir().unwrap();
+        let command = candidate(&db, cas.path(), &base_hash, 4).await;
+        let reader = reader(&db, cas.path(), true);
+        assert!(matches!(
+            reader.read(command.build_id).await,
+            Err(NativeCandidateBuildAdmissionError::NotAdmitted)
+        ));
+        let expected = BuildService::new(db.clone())
+            .read_candidate_release_input(command.build_id)
+            .await
+            .unwrap();
+        let admission = intake(&db, cas.path(), true)
+            .admit(command.clone())
+            .await
+            .unwrap();
+        let source = reader.read(command.build_id).await.unwrap();
+        assert_eq!(source.admission(), &admission);
+        assert_eq!(
+            source.release_input().manifest_bytes(),
+            expected.manifest_bytes()
+        );
+        assert_eq!(
+            source.release_input().execution_plan().cargo_features,
+            ["mod-blog"]
+        );
+        assert_eq!(
+            BuildService::new(db.clone())
+                .get_build(command.build_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            rustok_build::build::BuildStatus::Queued
+        );
+        assert_eq!(count(&db).await, 1);
+    }
+
+    #[tokio::test]
+    async fn native_candidate_worker_rejects_denied_stale_or_unavailable_input() {
+        let (db, base_hash) = setup().await;
+        let cas = tempfile::tempdir().unwrap();
+        let empty_cas = tempfile::tempdir().unwrap();
+        let command = candidate(&db, cas.path(), &base_hash, 4).await;
+        intake(&db, cas.path(), true)
+            .admit(command.clone())
+            .await
+            .unwrap();
+        assert!(matches!(
+            reader(&db, cas.path(), false).read(command.build_id).await,
+            Err(NativeCandidateBuildAdmissionError::Unauthorized)
+        ));
+        assert!(matches!(
+            reader(&db, empty_cas.path(), true)
+                .read(command.build_id)
+                .await,
+            Err(NativeCandidateBuildAdmissionError::InvalidOverlay)
+        ));
+        let backend = db.get_database_backend();
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "UPDATE builds SET status = 'cancelled' WHERE id = ?1",
+            [command.build_id.into()],
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            reader(&db, cas.path(), true).read(command.build_id).await,
+            Err(NativeCandidateBuildAdmissionError::CandidateUnavailable)
+        ));
+        db.execute_unprepared("UPDATE platform_state SET revision = 5 WHERE id = 'active'")
+            .await
+            .unwrap();
+        assert!(matches!(
+            reader(&db, cas.path(), true).read(command.build_id).await,
+            Err(NativeCandidateBuildAdmissionError::Composition(
+                ModuleCompositionError::RevisionConflict {
+                    expected: 4,
+                    current: 5
+                }
+            ))
+        ));
     }
 
     #[tokio::test]
