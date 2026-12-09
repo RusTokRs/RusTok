@@ -95,6 +95,9 @@ const sectionPage = read(paths.sectionPage);
 requireText(sectionPage, "resolvedSearchParams.reply", "section route reads the reply anchor");
 
 const topicPage = read(paths.topicPage);
+requireText(topicPage, "slugParts.length === 2", "topic route requires exact owner segments");
+requireText(topicPage, "slugParts.length === 1", "UUID compatibility route requires one segment");
+forbidText(topicPage, "slugParts.length >= 2", "topic route must reject extra path segments");
 requireText(topicPage, "query.reply", "topic route reads the reply anchor");
 requireText(topicPage, "initialRepliesCursor", "topic route hands the reply cursor to the view");
 requireText(topicPage, "encodeURIComponent(replyParam)", "canonical redirect preserves the anchor");
