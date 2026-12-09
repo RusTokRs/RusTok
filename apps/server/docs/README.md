@@ -351,6 +351,9 @@ runtime services resolve one strong reference before work starts and retain
 it through settlement and post-commit email dispatch. An expired runtime is
 an error, never a new service registry. Standalone adapter constructors
 retain their existing ownership contract. Ownership regressions are unrun.
+The static module registry reader retains the composed catalog, database and
+module registry, not the owning server context. GraphQL and native Admin
+reuse one published reader and the same marketplace projection implementation.
 
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening

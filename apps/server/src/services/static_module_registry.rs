@@ -7,11 +7,14 @@ use rustok_modules::{
     ModuleControlPlane, STATIC_MODULE_REGISTRY_MAX_LIMIT, SharedStaticModuleRegistryReader,
     StaticModuleRegistryQuery, StaticModuleRegistryReader, StaticModuleRegistryReaderError,
 };
+use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
 use crate::modules::ManifestManager;
-use crate::services::marketplace_catalog::MarketplaceCatalogQuery;
-use crate::services::marketplace_catalog_adapter::project_marketplace_catalog_entries;
+use crate::services::marketplace_catalog::{
+    MarketplaceCatalogQuery, MarketplaceCatalogService, marketplace_catalog_from_context,
+};
+use crate::services::marketplace_catalog_adapter::project_entries;
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
@@ -21,7 +24,8 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 /// browser-safe DTO to GraphQL or native Admin server functions.
 #[derive(Clone)]
 pub struct ServerStaticModuleRegistryReader {
-    runtime: ServerRuntimeContext,
+    db: DatabaseConnection,
+    catalog: Arc<MarketplaceCatalogService>,
     registry: ModuleRegistry,
 }
 
@@ -30,7 +34,11 @@ impl ServerStaticModuleRegistryReader {
         runtime: ServerRuntimeContext,
         registry: ModuleRegistry,
     ) -> SharedStaticModuleRegistryReader {
-        SharedStaticModuleRegistryReader(Arc::new(Self { runtime, registry }))
+        SharedStaticModuleRegistryReader(Arc::new(Self {
+            db: runtime.db_clone(),
+            catalog: marketplace_catalog_from_context(&runtime),
+            registry,
+        }))
     }
 }
 
@@ -47,13 +55,7 @@ pub fn static_module_registry_reader_from_context(
     }
 
     let candidate = ServerStaticModuleRegistryReader::shared(runtime.clone(), registry);
-    if runtime.shared_insert_if_absent(candidate.clone()) {
-        candidate
-    } else {
-        runtime
-            .shared_get::<SharedStaticModuleRegistryReader>()
-            .unwrap_or(candidate)
-    }
+    runtime.shared_get_or_insert(candidate)
 }
 
 #[async_trait]
@@ -62,7 +64,7 @@ impl StaticModuleRegistryReader for ServerStaticModuleRegistryReader {
         &self,
         query: StaticModuleRegistryQuery,
     ) -> Result<Vec<StaticModuleRegistryView>, StaticModuleRegistryReaderError> {
-        let manifest = PlatformCompositionService::active_manifest(self.runtime.db())
+        let manifest = PlatformCompositionService::active_manifest(&self.db)
             .await
             .map_err(|error| unavailable(query.tenant_id, "active composition", error))?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)
@@ -73,7 +75,7 @@ impl StaticModuleRegistryReader for ServerStaticModuleRegistryReader {
             .into_iter()
             .take(query.limit.clamp(1, STATIC_MODULE_REGISTRY_MAX_LIMIT) as usize)
             .collect::<Vec<_>>();
-        let lifecycle = ModuleControlPlane::new(self.runtime.db_clone())
+        let lifecycle = ModuleControlPlane::new(self.db.clone())
             .lifecycle(&self.registry, manifest.settings.default_enabled.clone())
             .with_corequisites(co_requisites);
         let enabled_modules = lifecycle
@@ -90,8 +92,9 @@ impl StaticModuleRegistryReader for ServerStaticModuleRegistryReader {
             )
             .await
             .map_err(|error| unavailable(query.tenant_id, "lifecycle revisions", error))?;
-        let catalog_by_slug = project_marketplace_catalog_entries(
-            &self.runtime,
+        let catalog_by_slug = project_entries(
+            &self.db,
+            &self.catalog,
             &manifest,
             &self.registry,
             &MarketplaceCatalogQuery::default(),
@@ -188,6 +191,20 @@ fn unavailable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_static_registry_reader_does_not_keep_runtime_alive() {
+        let runtime = ServerRuntimeContext::new(DatabaseConnection::default(), Default::default());
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        runtime.shared_insert(marker);
+        let reader = static_module_registry_reader_from_context(&runtime, ModuleRegistry::new());
+        let repeated = static_module_registry_reader_from_context(&runtime, ModuleRegistry::new());
+        assert!(Arc::ptr_eq(&reader.0, &repeated.0));
+
+        drop(runtime);
+        assert!(weak.upgrade().is_none());
+    }
 
     #[test]
     fn lifecycle_revision_must_fit_the_browser_safe_range() {

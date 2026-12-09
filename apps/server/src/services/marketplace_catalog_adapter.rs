@@ -92,7 +92,7 @@ pub(crate) async fn project_marketplace_catalog_entries(
     .await
 }
 
-async fn project_entries(
+pub(super) async fn project_entries(
     db: &DatabaseConnection,
     catalog: &MarketplaceCatalogService,
     manifest: &crate::modules::ModulesManifest,
