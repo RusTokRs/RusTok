@@ -155,6 +155,13 @@ fn parse_user_status(value: &str) -> Result<UserStatus, AuthAdminMutationError> 
     }
 }
 
+/// Destination evidence carried into user-administration write admission.
+struct RequestedRoleAuthority<'a> {
+    slug: &'a str,
+    builtin: Option<&'a UserRole>,
+    expected_id: Option<Uuid>,
+}
+
 /// A validated role change inside `update_user`: canonical built-in roles go
 /// through the rank-based owner plan, tenant-persisted custom roles through
 /// the permission-ceiling owner plan.
@@ -635,8 +642,7 @@ impl ServerAuthAdminMutationProvider {
         tx: &sea_orm::DatabaseTransaction,
         context: &AuthAdminMutationContext,
         target_id: Option<Uuid>,
-        requested_builtin: Option<&UserRole>,
-        requested_slug: Option<&str>,
+        requested_role: Option<RequestedRoleAuthority<'_>>,
         required: &[Permission],
     ) -> Result<
         (
@@ -702,10 +708,16 @@ impl ServerAuthAdminMutationProvider {
             )
             .await
             .map_err(super::internal_admin_error)?;
-        // A missing built-in destination must be materialized before checking
-        // its exact grants; never authorize against a seed that loses an
-        // insert race to a differently configured persisted role.
-        if let Some(role) = requested_builtin {
+        // Implicit built-in destinations need a persisted grant set before
+        // authorization. A destination selected by UUID must already exist;
+        // never bootstrap a substitute for that selection.
+        let requested_slug = requested_role.as_ref().map(|role| role.slug);
+        let expected_role_id = requested_role.as_ref().and_then(|role| role.expected_id);
+        if let Some(role) = requested_role
+            .as_ref()
+            .filter(|role| role.expected_id.is_none())
+            .and_then(|role| role.builtin)
+        {
             rustok_rbac::RbacRoleAssignmentDbWriter::ensure_builtin_role_definition_on(
                 tx,
                 context.tenant_id,
@@ -714,7 +726,7 @@ impl ServerAuthAdminMutationProvider {
             .await
             .map_err(super::internal_admin_error)?;
         }
-        let requested_role_found = rustok_rbac::lock_user_admin_role_grants_on(
+        let locked_requested_role_id = rustok_rbac::lock_user_admin_role_grants_on(
             tx,
             context.tenant_id,
             context.actor_id,
@@ -747,7 +759,14 @@ impl ServerAuthAdminMutationProvider {
         if target_id.is_some() && target.is_none() {
             return Err(AuthAdminMutationError::NotFound("user".to_string()));
         }
-        if !requested_role_found {
+        if let Some(expected_id) = expected_role_id
+            && locked_requested_role_id != Some(expected_id)
+        {
+            return Err(AuthAdminMutationError::Conflict(
+                "The selected role identity changed. Reload the role list before assigning.".to_string(),
+            ));
+        }
+        if requested_slug.is_some() && locked_requested_role_id.is_none() {
             return Err(AuthAdminMutationError::NotFound(
                 "requested role".to_string(),
             ));
@@ -1024,12 +1043,11 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     &tx,
                     context,
                     None,
-                    if custom_slug.is_none() {
-                        Some(&role)
-                    } else {
-                        None
-                    },
-                    Some(&target_slug),
+                    Some(RequestedRoleAuthority {
+                        slug: &target_slug,
+                        builtin: custom_slug.is_none().then_some(&role),
+                        expected_id: None,
+                    }),
                     required,
                 )
                 .await?;
@@ -1203,6 +1221,14 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             None => None,
         };
 
+        if command
+            .expected_role_id
+            .is_some_and(|id| id.is_nil() || command.role.is_none())
+        {
+            return Err(AuthAdminMutationError::Validation(
+                "a non-nil destination role ID requires a role slug".to_string(),
+            ));
+        }
         let requested_role = command
             .role
             .as_deref()
@@ -1275,8 +1301,11 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     &tx,
                     context,
                     Some(command.id),
-                    requested_role.as_ref(),
-                    requested_slug.as_deref(),
+                    requested_slug.as_deref().map(|slug| RequestedRoleAuthority {
+                        slug,
+                        builtin: requested_role.as_ref(),
+                        expected_id: command.expected_role_id,
+                    }),
                     required,
                 )
                 .await?;
@@ -1785,7 +1814,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     &tx,
                     context,
                     Some(user_id),
-                    None,
                     None,
                     &[Permission::USERS_MANAGE],
                 )
@@ -2550,6 +2578,32 @@ mod tests {
         );
         tx.rollback().await.unwrap();
 
+        let stale = with_rbac_request_scope(Some(scope()), async {
+            provider.update_user(
+                &context,
+                UpdateUserCommand {
+                    id: created.id,
+                    email: None,
+                    password: None,
+                    name: None,
+                    role: Some(second_role.slug.clone()),
+                    expected_role_id: Some(target_role.id),
+                    status: None,
+                    custom_fields: None,
+                },
+            ).await
+        }).await;
+        assert!(matches!(stale, Err(AuthAdminMutationError::Conflict(_))));
+        let retained = user_roles::Entity::find()
+            .filter(user_roles::Column::UserId.eq(created.id))
+            .one(&db).await.unwrap().expect("original assignment retained");
+        assert_eq!(retained.role_id, target_role.id);
+        assert_eq!(
+            sys_events::Entity::find().filter(sys_events::Column::TenantId.eq(tenant.id))
+                .count(&db).await.unwrap(),
+            1,
+        );
+
         let updated = with_rbac_request_scope(Some(scope()), async {
             provider
                 .update_user(
@@ -2559,6 +2613,7 @@ mod tests {
                         email: None,
                         password: None,
                         name: None,
+                        expected_role_id: Some(second_role.id),
                         role: Some(second_role.slug.clone()),
                         status: None,
                         custom_fields: None,
@@ -2606,6 +2661,7 @@ mod tests {
                         email: Some("editor-updated@example.test".to_string()),
                         password: None,
                         name: None,
+                        expected_role_id: None,
                         role: None,
                         status: None,
                         custom_fields: None,
@@ -2667,6 +2723,7 @@ mod tests {
                         email: None,
                         password: None,
                         name: None,
+                        expected_role_id: None,
                         role: None,
                         status: Some("active".to_string()),
                         custom_fields: None,
@@ -2822,6 +2879,7 @@ mod tests {
                         email: None,
                         password: None,
                         name: Some("Changed".to_string()),
+                        expected_role_id: None,
                         role: None,
                         status: None,
                         custom_fields: None,
@@ -3011,6 +3069,7 @@ mod tests {
                         email: None,
                         password: None,
                         name: Some("Changed".to_string()),
+                        expected_role_id: None,
                         role: None,
                         status: None,
                         custom_fields: None,
@@ -3042,6 +3101,7 @@ mod tests {
                             password: None,
                             name: None,
                             role,
+                            expected_role_id: None,
                             status: None,
                             custom_fields: None,
                         },
@@ -3677,6 +3737,7 @@ mod tests {
             email: Some("target@example.test".into()),
             name: Some(name.into()),
             password: None,
+            expected_role_id: None,
             role: None,
             status: None,
             custom_fields: None,

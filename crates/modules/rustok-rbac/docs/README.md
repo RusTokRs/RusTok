@@ -76,6 +76,18 @@ super administrator and assigned roles applies. The owner returns the
 deleted identity only after commit; the admin clients only remove that
 identity from their lists after matching the receipt.
 
+## Role assignment identity
+
+`assignUserRole` requires `userId`, `roleId` and `roleSlug` for built-in
+and custom roles. There is no slug-only or enum-only assignment through
+this operation. The host checks the UUID of the role in the ordered,
+transaction-locked role set against the caller's selection, before planning
+or applying membership changes. A missing or replaced selection is
+rejected; an explicitly bound built-in role is never bootstrapped as a
+substitute. The acknowledgement includes the user, role UUID and slug.
+The existing user-administration commands that do not supply a selected
+role identity retain their separate policy and bootstrap behavior.
+
 ## RBAC navigation admission
 
 GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,

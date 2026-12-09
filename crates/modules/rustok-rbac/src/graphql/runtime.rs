@@ -1,5 +1,4 @@
 use async_trait::async_trait;
-use rustok_core::UserRole;
 use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
@@ -18,33 +17,19 @@ pub enum RbacGraphqlRoleWriteError {
 
 #[async_trait]
 pub trait RbacGraphqlRoleWriter: Send + Sync {
-    async fn replace_user_role(
+    /// Assign the exact tenant role selected by the caller. Implementations
+    /// must check UUID and slug in the same transaction that writes membership.
+    async fn assign_user_role(
         &self,
-        tenant_id: &Uuid,
-        actor_id: &Uuid,
-        user_id: &Uuid,
-        role: UserRole,
-    ) -> Result<(), RbacGraphqlRoleWriteError>;
-
-    /// Assign any tenant-persisted role by slug (custom roles included).
-    /// Hosts without a slug-aware writer only support the canonical built-in
-    /// roles and reject custom slugs.
-    async fn replace_user_role_by_slug(
-        &self,
-        tenant_id: &Uuid,
-        actor_id: &Uuid,
-        user_id: &Uuid,
-        role_slug: &str,
+        _tenant_id: &Uuid,
+        _actor_id: &Uuid,
+        _user_id: &Uuid,
+        _role_id: Uuid,
+        _role_slug: &str,
     ) -> Result<(), RbacGraphqlRoleWriteError> {
-        match role_slug.trim().to_lowercase().parse::<UserRole>() {
-            Ok(role) => {
-                self.replace_user_role(tenant_id, actor_id, user_id, role)
-                    .await
-            }
-            Err(_) => Err(RbacGraphqlRoleWriteError::Forbidden(format!(
-                "custom role '{role_slug}' cannot be assigned by this host"
-            ))),
-        }
+        Err(RbacGraphqlRoleWriteError::Internal(
+            "RBAC host must implement identity-bound role assignment".to_string(),
+        ))
     }
 
     /// Hosts without a local authorization cache must explicitly override this
@@ -180,38 +165,17 @@ pub struct RbacMutationAuthorityHandle(pub Arc<dyn RbacMutationAuthority>);
 mod tests {
     use super::{RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacLockedMutationAuthority};
     use rustok_api::Permission;
-    use rustok_core::UserRole;
     use uuid::Uuid;
 
     struct MissingInvalidationWriter;
 
     #[async_trait::async_trait]
-    impl RbacGraphqlRoleWriter for MissingInvalidationWriter {
-        async fn replace_user_role(
-            &self,
-            _tenant_id: &Uuid,
-            _actor_id: &Uuid,
-            _user_id: &Uuid,
-            _role: UserRole,
-        ) -> Result<(), RbacGraphqlRoleWriteError> {
-            Ok(())
-        }
-    }
+    impl RbacGraphqlRoleWriter for MissingInvalidationWriter {}
 
     struct LocalOnlyInvalidationWriter;
 
     #[async_trait::async_trait]
     impl RbacGraphqlRoleWriter for LocalOnlyInvalidationWriter {
-        async fn replace_user_role(
-            &self,
-            _tenant_id: &Uuid,
-            _actor_id: &Uuid,
-            _user_id: &Uuid,
-            _role: UserRole,
-        ) -> Result<(), RbacGraphqlRoleWriteError> {
-            Ok(())
-        }
-
         async fn invalidate_role_users(
             &self,
             _tenant_id: &Uuid,

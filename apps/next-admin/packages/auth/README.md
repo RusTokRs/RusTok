@@ -22,5 +22,6 @@ manually. Invitation acceptance does not sign in or change the current session.
 
 User role editors delegate assignment to RBAC. They display the persisted
 tenant role catalog without built-in fallbacks; profile metadata can still be
-edited when the catalog is unavailable. The table action fixes the target
-user and carries the dashboard tenant and session into the assignment.
+edited when the catalog is unavailable. The table action fixes the target user and carries the dashboard tenant and
+session into the assignment. Both assignment forms hold the selected role UUID
+rather than re-resolving a slug when the operator submits.

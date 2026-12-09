@@ -59,7 +59,9 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editName, setEditName] = useState('');
-  const [editRole, setEditRole] = useState('');
+  // Empty means keep the persisted role; selecting a destination pins its UUID.
+  const [editRoleId, setEditRoleId] = useState('');
+  const assignableRoles = roles.filter((role): role is RoleInfo & { id: string } => Boolean(role.id));
 
   useEffect(() => {
     let active = true;
@@ -90,7 +92,7 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         }
         if (userData.user) {
           setEditName(userData.user.name ?? '');
-          setEditRole(userData.user.role);
+          setEditRoleId('');
         }
       } catch {
         if (active) toast.error(t('toast.detail.load.error'));
@@ -107,8 +109,8 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
     try {
       const trimmedName = editName.trim() || null;
       const currentName = user.name?.trim() || null;
-      const roleChanged = editRole !== user.role;
-      if (roleChanged && !roles.some((role) => role.slug === editRole)) {
+      const destination = assignableRoles.find((role) => role.id === editRoleId);
+      if (editRoleId && !destination) {
         throw new Error(t('toast.detail.update.error'));
       }
       let updatedUser = user;
@@ -129,14 +131,14 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         setEditName(updatedUser.name ?? '');
       }
 
-      if (roleChanged) {
-        const result = await assignUserRole({ userId, roleSlug: editRole }, opts);
+      if (destination) {
+        const result = await assignUserRole({ userId, roleId: destination.id, roleSlug: destination.slug }, opts);
         updatedUser = { ...updatedUser, role: result.role };
       }
 
       setUser(updatedUser);
       setEditName(updatedUser.name ?? '');
-      setEditRole(updatedUser.role);
+      setEditRoleId('');
       setIsEditing(false);
       toast.success(t('toast.detail.update.success'));
     } catch (err) {
@@ -205,7 +207,7 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
               disabled={isSaving}
               onClick={() => {
                 setEditName(user.name ?? '');
-                setEditRole(user.role);
+                setEditRoleId('');
                 setIsEditing(false);
               }}
             >
@@ -236,18 +238,17 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
                 <Label htmlFor='edit-role'>{t('detail.role')}</Label>
                 <select
                   id='edit-role'
-                  value={editRole}
-                  disabled={isSaving || roles.length === 0}
-                  onChange={(e) => setEditRole(e.target.value)}
+                  value={editRoleId}
+                  disabled={isSaving || assignableRoles.length === 0}
+                  onChange={(e) => setEditRoleId(e.target.value)}
                   className='border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex h-10 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
                 >
-                  {editRole && !roles.some((r) => r.slug === editRole) && (
-                    <option key={editRole} value={editRole}>
-                      {editRole}
-                    </option>
+                  <option value="">{user.role}</option>
+                  {editRoleId && !assignableRoles.some((role) => role.id === editRoleId) && (
+                    <option value={editRoleId} disabled>{t('toast.load.error')}</option>
                   )}
-                  {roles.map((r) => (
-                    <option key={r.slug} value={r.slug}>
+                  {assignableRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
                       {r.displayName} ({r.slug})
                     </option>
                   ))}

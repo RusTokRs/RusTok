@@ -36,7 +36,7 @@ import { rolePermissionSelection } from '../permission-selection';
 
 interface RolesTableProps {
   roles: RoleInfo[];
-  onAssignRole?: (roleSlug: string) => void;
+  onAssignRole?: (roleId?: string) => void;
   onEditRole?: (role: RoleInfo) => void;
   onDeleteRole?: (role: RoleInfo) => void;
   onCreateRole?: () => void;
@@ -323,7 +323,8 @@ export function RolesTable({
                           <Button
                             variant='outline'
                             size='sm'
-                            onClick={() => onAssignRole(role.slug)}
+                            onClick={() => onAssignRole(role.id ?? undefined)}
+                            disabled={!role.id}
                             className='h-8 px-2 text-xs'
                           >
                             {t('action-assign')}

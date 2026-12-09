@@ -298,7 +298,8 @@ test('deleteRole binds the requested identity and protects super_admin', async (
   }
 });
 
-test('assignUserRole validates user UUID format and role slug', async () => {
+test('assignUserRole validates the user, role UUID and role slug', async () => {
+  const roleId = '11111111-1111-4111-8111-111111111111';
   let capturedVars = null;
   const api = createApiModule(async (query, vars) => {
     capturedVars = vars;
@@ -306,6 +307,7 @@ test('assignUserRole validates user UUID format and role slug', async () => {
       assignUserRole: {
         success: true,
         userId: vars.input.userId,
+        roleId: vars.input.roleId,
         role: vars.input.roleSlug
       }
     };
@@ -347,11 +349,15 @@ test('assignUserRole validates user UUID format and role slug', async () => {
       /Role slug must be/
     );
   }
+  await assert.rejects(() => api.assignUserRole({
+    userId: '123e4567-e89b-12d3-a456-426614174000', roleSlug: 'manager'
+  }), /Role ID must be/);
   assert.equal(capturedVars, null);
 
   const validUuid = '123e4567-e89b-12d3-a456-426614174000';
   const res = await api.assignUserRole({
     userId: `  ${validUuid}  `,
+    roleId,
     roleSlug: '  MANAGER  '
   });
 
@@ -359,6 +365,7 @@ test('assignUserRole validates user UUID format and role slug', async () => {
   assert.deepEqual(capturedVars, {
     input: {
       userId: validUuid,
+      roleId,
       roleSlug: 'manager'
     }
   });
@@ -367,20 +374,22 @@ test('assignUserRole validates user UUID format and role slug', async () => {
 test('assignUserRole requires exact positive owner acknowledgement', async () => {
   const userId = '123e4567-e89b-12d3-a456-426614174000';
   const roleSlug = 'custom-editor';
-  const receipt = { success: true, userId, role: roleSlug };
+  const roleId = '11111111-1111-4111-8111-111111111111';
+  const receipt = { success: true, userId, roleId, role: roleSlug };
   for (const assignUserRole of [
     null, {}, { ...receipt, success: false }, { ...receipt, userId: undefined },
     { ...receipt, userId: '11111111-1111-4111-8111-111111111111' },
-    { ...receipt, role: 'another-role' }
+    { ...receipt, role: 'another-role' },
+    { ...receipt, roleId: '22222222-2222-4222-8222-222222222222' }
   ]) {
     const api = createApiModule(async () => ({ assignUserRole }));
     await assert.rejects(
-      () => api.assignUserRole({ userId, roleSlug }),
+      () => api.assignUserRole({ userId, roleId, roleSlug }),
       /Role assignment was not confirmed/
     );
   }
   const api = createApiModule(async () => ({ assignUserRole: receipt }));
-  assert.deepEqual(await api.assignUserRole({ userId: userId.toUpperCase(), roleSlug }), receipt);
+  assert.deepEqual(await api.assignUserRole({ userId: userId.toUpperCase(), roleId, roleSlug }), receipt);
 });
 
 // Exercise the transport-independent selection helpers without rendering React.
@@ -469,7 +478,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
       roles: [], platformPermissions: [],
       createRole: { success: true }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
       deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
-        success: true, userId: '11111111-1111-4111-8111-111111111111', role: 'editor'
+        success: true, userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', role: 'editor'
       }
     };
   });
@@ -480,7 +489,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
   await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
   await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor' }, opts);
   await api.deleteRole('editor', '11111111-1111-4111-8111-111111111111', opts);
-  await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
+  await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
   assert.equal(calls.length, 7);
   for (const call of calls) {
     assert.equal(call[2], undefined);

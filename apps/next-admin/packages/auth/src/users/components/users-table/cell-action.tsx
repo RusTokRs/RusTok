@@ -52,7 +52,6 @@ function UserRoleDialog({ data, scope, onClose, onSuccess }: {
     onOpenChange={(open) => { if (!open) onClose(); }}
     roles={roles}
     defaultUserId={data.id}
-    defaultRoleSlug={data.role}
     tenantSlug={tenantSlug}
     tenantId={tenantId}
     expectedSessionId={sessionId}

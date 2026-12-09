@@ -1,26 +1,5 @@
-use async_graphql::{Enum, InputObject, MaybeUndefined, SimpleObject};
-use rustok_core::UserRole;
+use async_graphql::{InputObject, MaybeUndefined, SimpleObject};
 use uuid::Uuid;
-
-#[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
-#[graphql(rename_items = "SCREAMING_SNAKE_CASE")]
-pub enum RbacGraphqlUserRole {
-    SuperAdmin,
-    Admin,
-    Manager,
-    Customer,
-}
-
-impl From<RbacGraphqlUserRole> for UserRole {
-    fn from(role: RbacGraphqlUserRole) -> Self {
-        match role {
-            RbacGraphqlUserRole::SuperAdmin => UserRole::SuperAdmin,
-            RbacGraphqlUserRole::Admin => UserRole::Admin,
-            RbacGraphqlUserRole::Manager => UserRole::Manager,
-            RbacGraphqlUserRole::Customer => UserRole::Customer,
-        }
-    }
-}
 
 #[derive(Debug, Clone, SimpleObject)]
 pub struct RoleInfo {
@@ -98,5 +77,6 @@ pub struct DeleteRolePayload {
 pub struct AssignUserRolePayload {
     pub success: bool,
     pub user_id: String,
+    pub role_id: Uuid,
     pub role: String,
 }

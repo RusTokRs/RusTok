@@ -210,14 +210,15 @@ pub(crate) fn decode_static_actor_authority_revision(
 
 /// Lock the union of actor and managed-user memberships, requested role and
 /// continuity role in one deterministic order. Both existing users must be
-/// locked first by the transaction owner (SQLite: write fence).
+/// locked first by the transaction owner (SQLite: write fence). Returns
+/// the identity of the locked requested slug, if it exists.
 pub async fn lock_user_admin_role_grants_on(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     actor_id: Uuid,
     target_id: Option<Uuid>,
     requested_slug: Option<&str>,
-) -> Result<bool, DbErr> {
+) -> Result<Option<Uuid>, DbErr> {
     let backend = tx.get_database_backend();
     reserve_role_write_mode_on(tx).await?;
     reserve_role_grant_read_modes_on(tx).await?;
@@ -248,17 +249,19 @@ pub async fn lock_user_admin_role_grants_on(
             ],
         ))
         .await?;
-    let mut found_requested = requested_slug.is_none();
+    let mut requested_role_id = None;
     for row in rows {
         let id: Uuid = row.try_get("", "id")?;
         let revision: i64 = row.try_get("", "grant_revision")?;
         let slug: String = row.try_get("", "slug")?;
-        found_requested |= requested_slug == Some(slug.as_str());
+        if requested_slug == Some(slug.as_str()) {
+            requested_role_id = Some(id);
+        }
         if id.is_nil() || revision < 0 {
             return Err(DbErr::Custom("invalid RBAC role grant revision".into()));
         }
     }
-    Ok(found_requested)
+    Ok(requested_role_id)
 }
 
 /// Acquire the actor's grants and the exact destination role as one UUID-
