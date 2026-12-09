@@ -85,7 +85,7 @@ selection.
   work. Both reads fail closed on inconsistent workflow evidence and enforce
   explicit queue and workload bounds.
 - Media, Taxonomy, Navigation menu, Pages metadata, Settings static fields,
-  Product `product`/`variant`/`option`/`image`/`attribute`/`attribute_schema`/
+  Product `product`/`variant`/`image`/`attribute`/`attribute_schema`/
   `category_form`, Commerce `collection_copy`, SEO `seo_copy`, Region
   `region_copy`, Inventory `stock_location_copy`, Pricing `price_list_copy`,
   Fulfillment `shipping_option_copy`, Flex schema copy, Flex attached
@@ -495,7 +495,7 @@ selection.
    PostgreSQL evidence is not green; repair and retain exact-head/post-merge
    evidence before any standalone readiness promotion.
 10. Production composition registration is current for Product `product`,
-    `variant`, `option`, `image`, `attribute`, `attribute_schema`, and
+    `variant`, `image`, `attribute`, `attribute_schema`, and
     `category_form`, plus SEO `seo_copy`, Region `region_copy`, Inventory
     `stock_location_copy`, Pricing `price_list_copy`, and Fulfillment
     `shipping_option_copy`. Retained PostgreSQL evidence sources are present for

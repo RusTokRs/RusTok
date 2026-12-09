@@ -12,7 +12,8 @@ use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
     TranslationDataClassification, TranslationFieldDescriptor, TranslationFieldPatch,
-    TranslationFieldSnapshot, TranslationPatchRequest, TranslationPatchValidation,
+    TranslationFieldSnapshot, TranslationPatchIssue, TranslationPatchIssueSeverity,
+    TranslationPatchRequest, TranslationPatchValidation,
     TranslationResourceIdentity, TranslationResourceLifecycle, TranslationResourcePage,
     TranslationResourceSnapshot, TranslationResourceSummary, TranslationStrategy,
     TranslationTargetCapability, TranslationTargetChange, TranslationTargetChangePage,
@@ -159,6 +160,24 @@ struct ExactLocaleApply {
     expected_resource_revision: String,
     expected_source_revision: String,
     expected_target_revision: Option<String>,
+}
+
+impl ExactLocaleApply {
+    fn validate_copy(&self) -> OwnerResult<BTreeSet<Uuid>> {
+        validate_target_value(&self.label, "label", Some(255))?;
+        validate_optional_target_value(self.help_text.as_deref(), "help_text", None)?;
+        validate_optional_target_value(self.facet_label.as_deref(), "facet_label", Some(255))?;
+        validate_optional_target_value(self.seo_label.as_deref(), "seo_label", Some(255))?;
+        let mut option_ids = BTreeSet::new();
+        for option in &self.options {
+            validate_uuid(option.option_id, "option_id")?;
+            validate_target_value(&option.label, "option label", Some(255))?;
+            if !option_ids.insert(option.option_id) {
+                return Err(ProductAttributeTranslationError::OptionSetMismatch);
+            }
+        }
+        Ok(option_ids)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,21 +389,10 @@ impl ProductCatalogSchemaService {
         if let Some(actor_user_id) = actor_user_id {
             validate_uuid(actor_user_id, "actor_user_id")?;
         }
-        validate_target_value(&request.label, "label", Some(255))?;
-        validate_optional_target_value(request.help_text.as_deref(), "help_text", None)?;
-        validate_optional_target_value(request.facet_label.as_deref(), "facet_label", Some(255))?;
-        validate_optional_target_value(request.seo_label.as_deref(), "seo_label", Some(255))?;
+        let requested_option_ids = request.validate_copy()?;
         let source_locale = canonical_locale(&request.source_locale)?;
         let target_locale = canonical_locale(&request.target_locale)?;
         validate_locale_pair(&source_locale, &target_locale)?;
-        let mut requested_option_ids = BTreeSet::new();
-        for option in &request.options {
-            validate_uuid(option.option_id, "option_id")?;
-            validate_target_value(&option.label, "option label", Some(255))?;
-            if !requested_option_ids.insert(option.option_id) {
-                return Err(ProductAttributeTranslationError::OptionSetMismatch);
-            }
-        }
         ensure_postgres(self.db.get_database_backend())?;
 
         let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone()).await?;
@@ -937,7 +945,13 @@ impl TranslationTargetProvider for ProductAttributeTranslationTargetProvider {
         let read_request = read_request_from_patch(&request);
         let owner = load_owner_snapshot(&self.service, tenant_id, &read_request).await?;
         let snapshot = snapshot_from_owner(&owner, &read_request)?;
-        Ok(validate_patch_against_snapshot(&request, &snapshot))
+        Ok(match prepare_attribute_patch(&request, &snapshot, &owner) {
+            Ok(_) => TranslationPatchValidation {
+                accepted: true,
+                issues: Vec::new(),
+            },
+            Err(validation) => validation,
+        })
     }
 
     async fn apply_patch(
@@ -975,11 +989,8 @@ impl TranslationTargetProvider for ProductAttributeTranslationTargetProvider {
             let read_request = read_request_from_patch(&request);
             let owner = load_owner_snapshot(&self.service, tenant_id, &read_request).await?;
             let snapshot = snapshot_from_owner(&owner, &read_request)?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
-            if !validation.accepted {
-                return Err(validation_to_port_error(&validation));
-            }
-            let target = merged_target(&request, &snapshot, &owner)?;
+            let target = prepare_attribute_patch(&request, &snapshot, &owner)
+                .map_err(|validation| validation_to_port_error(&validation))?;
             let applied = with_product_operation_receipt(
                 lease,
                 self.service.apply_attribute_translation_exact_locale(
@@ -1616,12 +1627,56 @@ fn text_field(
     })
 }
 
-fn merged_target(
+fn prepare_attribute_patch(
     request: &TranslationPatchRequest,
     snapshot: &TranslationResourceSnapshot,
     owner: &ExactLocaleSnapshot,
+) -> Result<ExactLocaleApply, TranslationPatchValidation> {
+    let mut validation = validate_patch_against_snapshot(request, snapshot);
+    if !validation.accepted {
+        return Err(validation);
+    }
+
+    let values = merged_patch_values(request, snapshot);
+    for field in &snapshot.fields {
+        let descriptor = &field.descriptor;
+        let value = values
+            .get(descriptor.key.as_str())
+            .and_then(|value| value.as_deref());
+        if descriptor.required && value.is_none_or(|value| value.trim().is_empty()) {
+            validation.issues.push(TranslationPatchIssue {
+                field: Some(descriptor.key.clone()),
+                severity: TranslationPatchIssueSeverity::Error,
+                code: "target_required_field_missing".to_string(),
+                message: "the exact target locale requires a non-empty value".to_string(),
+            });
+        }
+    }
+    if !validation.issues.is_empty() {
+        validation.accepted = false;
+        return Err(validation);
+    }
+
+    let invalid_copy = || TranslationPatchValidation {
+        accepted: false,
+        issues: vec![TranslationPatchIssue {
+            field: None,
+            severity: TranslationPatchIssueSeverity::Error,
+            code: "target_copy_invalid".to_string(),
+            message: "Product Attribute copy must satisfy the owner text and length rules"
+                .to_string(),
+        }],
+    };
+    let target = merged_target(request, values, owner).map_err(|_| invalid_copy())?;
+    target.validate_copy().map_err(|_| invalid_copy())?;
+    Ok(target)
+}
+
+fn merged_target(
+    request: &TranslationPatchRequest,
+    mut values: std::collections::BTreeMap<String, Option<String>>,
+    owner: &ExactLocaleSnapshot,
 ) -> Result<ExactLocaleApply, PortError> {
-    let mut values = merged_patch_values(request, snapshot);
     let label = required_target_value(
         values.remove(ATTRIBUTE_LABEL_FIELD).flatten(),
         "attribute label",

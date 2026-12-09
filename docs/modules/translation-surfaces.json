@@ -370,7 +370,7 @@
         "crates/modules/rustok-product/src/services/catalog_schema_service/categories.rs",
         "apps/server/src/services/module_event_dispatcher.rs"
       ],
-      "exclusion_reason": "The broad product/catalog_product row is a parity-tracking aggregate, not one canonical Translation resource. Product-owned localized copy is intentionally decomposed into product/product, product/variant, product/option, product/image, product/attribute, product/attribute_schema, product/category_form, product/category_seo, product/attribute_value, and product/variant_attribute_value. Product Category canonical name/slug/description are Taxonomy-owned, Product Category SEO remains product/category_seo, Product SEO fields remain product/product, and Flex schema/attached/standalone localized values remain Flex-owned. Registering product/catalog_product would duplicate owner storage and collapse independent revisions, lifecycle and policy boundaries."
+      "exclusion_reason": "The broad product/catalog_product row is a parity-tracking aggregate, not one canonical Translation resource. Product-owned localized copy is intentionally decomposed into product/product, product/variant, product/image, product/attribute, product/attribute_schema, product/category_form, product/category_seo, product/attribute_value, and product/variant_attribute_value. Product Category canonical name/slug/description are Taxonomy-owned, Product Category SEO remains product/category_seo, Product SEO fields remain product/product, and Flex schema/attached/standalone localized values remain Flex-owned. Registering product/catalog_product would duplicate owner storage and collapse independent revisions, lifecycle and policy boundaries."
     },
     {
       "id": "product_product_copy",
@@ -427,7 +427,7 @@
       "id": "product_option_copy",
       "owner_slug": "product",
       "resource_kind": "option",
-      "readiness": "blocked",
+      "readiness": "excluded",
       "provider_status": "not_registered",
       "field_profiles": [
         "plain_text"
@@ -436,15 +436,15 @@
         "public",
         "tenant_private"
       ],
-      "ai_export": "restricted",
+      "ai_export": "forbidden",
       "evidence_paths": [
+        "crates/modules/rustok-product/src/migrations/m20250130_000013_create_commerce_options.rs",
         "crates/modules/rustok-product/src/migrations/m20260908_000024_add_product_option_translation_change_journal.rs",
-        "apps/server/src/services/module_event_dispatcher.rs",
-        ".github/workflows/product-option-translation-target-postgres.yml"
+        "crates/modules/rustok-product/src/services/catalog_schema_service/attributes/translation.rs",
+        "apps/server/tests/product_attribute_translation_target_postgres.rs",
+        ".github/workflows/product-attribute-translation-target-postgres.yml"
       ],
-      "blockers": [
-        "The option translation target provider (option_translation_target.rs / option_translation_progress_target.rs) is absent from the codebase; only the change-journal migration, the dispatcher resource-kind guard and the CI workflow remain. Reimplement and register the provider, then re-run the focused exact-head PostgreSQL workflow green before pilot promotion."
-      ]
+      "exclusion_reason": "The legacy Product Option tables and change journal were retired by the canonical variant-axis cutover. Current option labels are Product Attribute dictionary copy exposed once as option:<id> fields of product/attribute. Variant axes reference those option IDs. Do not mount a standalone product/option provider or author into the retired tables."
     },
     {
       "id": "product_image_copy",
