@@ -110,7 +110,7 @@ impl TopicReadAdmission {
         self.topic_id
     }
 
-    pub(super) fn matches_model(&self, topic: &forum_topic::Model) -> bool {
+    pub(super) fn matches_model(&self, topic: &ForumTopicModel) -> bool {
         topic.id == self.topic_id
             && topic.category_id == self.category_id
             && topic.author_id == self.author_id

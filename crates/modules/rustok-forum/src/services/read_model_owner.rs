@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Statement, Value, sea_query::Expr,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Statement, Value, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -199,7 +199,12 @@ impl ForumReadModelService {
         let locale = normalized_locale(query.locale.as_deref())?;
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
         let selection = self.load_topic_rows(tenant_id, &security, &query, None).await?;
-        let AdmittedTopicRows { topics, admissions, next_cursor, has_more } = selection;
+        let AdmittedTopicRows {
+            topics,
+            admissions,
+            next_cursor,
+            has_more,
+        } = selection;
         let items = self
             .materialize_topic_read_models(
                 tenant_id,
@@ -237,7 +242,12 @@ impl ForumReadModelService {
         let selection = self
             .load_topic_rows(tenant_id, &security, &topic_query, unread_filter)
             .await?;
-        let AdmittedTopicRows { topics, admissions, next_cursor, has_more } = selection;
+        let AdmittedTopicRows {
+            topics,
+            admissions,
+            next_cursor,
+            has_more,
+        } = selection;
         let topic_ids = topics.iter().map(|topic| topic.id).collect::<Vec<_>>();
         let topic_models = self
             .materialize_topic_read_models(
@@ -631,7 +641,7 @@ impl ForumReadModelService {
         let limit = MAX_FORUM_READ_LIMIT;
         'scan: loop {
             let mut select = base.clone();
-            if let Some(after) = after.as_ref() {
+            if let Some(after) = after {
                 select = select.filter(topic_list_after_condition(&after));
             }
             let candidates = order_topic_list(select)
