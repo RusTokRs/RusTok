@@ -2,7 +2,11 @@
 
 `rustok-events` is the canonical shared import surface for platform event
 contracts. It owns root events, sealed module event families, typed envelope
-shapes, schema metadata, and validation rules.
+shapes, schema metadata, and validation rules. It is not a broker or queue.
+The required `rustok-events-module` capability owns delivery profile selection
+and publisher resolution; Outbox and Iggy implement the selected path.
+Business modules use the typed transactional Events contract without choosing
+a backend. See the [canonical event flow](../../../../docs/architecture/event-flow-contract.md).
 
 The canonical initial `module.artifact.secret_bound` fact identifies the exact
 installation, tenant, stable data owner, opaque secret instance, and binding

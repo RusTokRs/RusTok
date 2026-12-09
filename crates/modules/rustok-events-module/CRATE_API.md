@@ -37,8 +37,11 @@ through the read-only `rustok-api` diagnostics port after tenant authorization.
 - Core lifecycle integration with `rustok-core::module::RusToKModule`.
 
 ## Domain Collaborations
-- Registers the Events capability and delegates profile assembly to the host.
-- Binds with platform event brokers and event dispatchers.
+- Registers the required Events delivery capability and resolves the admitted publisher.
+- Delegates concrete profile assembly and lifecycle to the host.
+- Exposes alternative delivery backends through one Events boundary; business
+  owners never select a transport. Future brokers require contract-compatible
+  implementation and admission before becoming selectable.
 
 ## Minimum Contract Set
 

@@ -2055,8 +2055,10 @@ before the event forwarder. The Outbox relay supervisor directly owns and gracef
   it does not compose host providers or start cache workers.
 - `services/host_runtime.rs` owns the single provider snapshot and explicit serving-only cache
   service initialization used by GraphQL and background module work.
-- Server event runtime builds the regular and transactional event bus from `ServerRuntimeContext`; `rustok-outbox`
-  exposes no framework-specific composition adapter.
+- Events is the single platform delivery capability. `apps/server` composes the admitted
+  Events profile, injects its regular and transactional publisher from `ServerRuntimeContext`,
+  and supervises the selected route. Outbox and Iggy implement delivery behind Events;
+  domain modules never choose a backend. See [event transport](./event-transport.md).
 - GraphQL HTTP and WebSocket handlers extract `ServerRuntimeContext`/`ServerAuthRuntime` as Axum
   substate and do not pass framework context into request/connection data.
 - GraphQL WebSocket transport requires explicit subprotocol negotiation, bounds frames/messages and its incoming queue, caps active operation ids (32, 128-byte ids; duplicate 4409, overflow 4429, invalid id 4400), and admits operations as the protocol engine consumes the queue rather than when the socket receives them. Slots are released on engine `complete` before the engine consumes subsequent input. The `graphql-transport-ws` surface suppresses the engine's completion response to an active client cancellation, while legacy `graphql-ws` forwards it. Messages already in flight before cancellation can still arrive; immediate ID reuse cannot disambiguate those messages. It revalidates the connection lease on a 30-second interval and before delivery, schedules closure at signed access-token expiry, bounds outbound writes to five seconds or the remaining token lifetime, fails closed with a 10-second `connection_init` wait (close code 4408) and a separate 15-second initialization-validation limit, and never logs the raw tenant slug from the initialization payload. Operation cancellation/id-reuse behavior depends on the locked GraphQL protocol engine's completion ordering and must be exercised by the protocol regression tests when upgrading it.
@@ -2898,6 +2900,11 @@ maintenance task per namespace, and shutdown before/after registration.
 Compilation, formatting and tests were not run at the maintainer's request.
 
 ## Server follow-up — single-owner event delivery runtime (2026-11-25)
+
+Historical implementation note: this predates standalone Iggy. Read the
+[current Events contract](../../../docs/architecture/event-flow-contract.md)
+and [operator guide](./event-transport.md) for active ownership and admission.
+The historical Outbox-only assumptions below do not apply to new Iggy publication.
 
 EventRuntime initialization now serializes construction per host context and
 reuses a published runtime rather than replacing its relay/listener bus or
