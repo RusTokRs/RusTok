@@ -221,9 +221,11 @@ if (/\.delete\(&self\.db\)/.test(service)) {
 
 const createChannel = functionBody(service, "pub async fn create_channel(");
 const updateChannel = functionBody(service, "pub async fn update_channel(");
+const updateChannelWithNameEdit = functionBody(service, "pub async fn update_channel_with_name_edit(");
+requireText(updateChannel, "update_channel_with_name_edit(tenant_id, channel_id, input, None)", "ordinary Channel updates must use the same validated write path");
 requireText(createChannel, "normalize_channel_settings(", "create_channel must validate the settings shape");
 requirePattern(
-  updateChannel,
+  updateChannelWithNameEdit,
   /\.map\(normalize_channel_settings\)\s*\.transpose\(\)\?/,
   "update_channel must validate the settings shape",
 );

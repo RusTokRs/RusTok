@@ -43,6 +43,14 @@ impl From<CreateChannelInput> for CreateChannelRequest {
     }
 }
 
+/// Preconditions from the exact-language snapshot shown to an operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelNameEdit {
+    pub locale: String,
+    /// Absent means the form saw no exact row for this locale.
+    pub revision: Option<String>,
+}
+
 /// Patch payload for an existing channel.
 ///
 /// Every field is optional: omitted fields keep their stored value, and an
@@ -53,6 +61,8 @@ pub struct UpdateChannelRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub settings: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 /// Owner-validated patch for an existing channel.
@@ -175,6 +185,10 @@ pub struct ChannelAdminExactNames {
     pub locale: String,
     pub channels: std::collections::BTreeMap<String, String>,
     pub policy_sets: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub channel_revisions: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub policy_set_revisions: std::collections::BTreeMap<String, String>,
 }
 
 /// Each detail list contains its page and at most one extra, tenant-scoped
@@ -214,6 +228,8 @@ pub struct CreateResolutionPolicySetRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenameResolutionPolicySetRequest {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

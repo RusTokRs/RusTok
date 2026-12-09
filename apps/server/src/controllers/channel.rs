@@ -172,8 +172,9 @@ async fn update_channel(
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let edit = input.name_edit.clone();
     let channel = service
-        .update_channel(tenant.id, channel_id, input.into())
+        .update_channel_with_name_edit(tenant.id, channel_id, input.into(), edit.as_ref())
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -539,7 +540,12 @@ async fn rename_resolution_policy_set(
     ensure_channel_manage_access(tenant.id, &current)?;
     let policy_set = ChannelService::new(ctx.db_clone())
         .with_effective_locale(channel_write_locale(&resolved_locale)?)
-        .rename_resolution_policy_set(tenant.id, policy_set_id, &input.name)
+        .rename_resolution_policy_set_with_name_edit(
+            tenant.id,
+            policy_set_id,
+            &input.name,
+            input.name_edit.as_ref(),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -792,6 +798,11 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
             "channel_inactive",
             "Channel is not active",
         )),
+        ref error if error.is_stale_name_edit() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_name_edit_stale",
+            error.to_string(),
+        )),
         ChannelError::SlugAlreadyExists(_)
         | ChannelError::TargetAlreadyExists(_, _)
         | ChannelError::PolicySetSlugAlreadyExists(_)
@@ -991,6 +1002,12 @@ mod tests {
             "default".to_string(),
         ))
         .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn maps_stale_name_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_name_edit()).into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 

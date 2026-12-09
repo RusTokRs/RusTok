@@ -2,7 +2,7 @@ use std::{error::Error, time::Duration};
 
 use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
 use rustok_channel::{
-    ChannelBootstrapRequest, ChannelService, CreateChannelInput,
+    ChannelBootstrapRequest, ChannelNameEdit, ChannelService, CreateChannelInput,
     CreateChannelResolutionPolicySetInput, UpdateChannelInput,
     translation_target::register_channel_translation_target_provider,
 };
@@ -262,6 +262,103 @@ pub async fn round_trip(
         "Règles"
     );
 
+    // A draft bound to another locale must not create a mislabeled row.
+    let wrong_language = ChannelNameEdit {
+        locale: "fr-CA".into(),
+        revision: None,
+    };
+    let patch = |name: &str| UpdateChannelInput {
+        name: Some(name.into()),
+        settings: None,
+    };
+    assert!(matches!(
+        french
+            .update_channel_with_name_edit(
+                tenant,
+                channel.id,
+                patch("Wrong language"),
+                Some(&wrong_language)
+            )
+            .await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+    assert!(matches!(
+        french
+            .rename_resolution_policy_set_with_name_edit(
+                tenant,
+                policy.id,
+                "Wrong language",
+                Some(&wrong_language)
+            )
+            .await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+
+    // The form was opened before Translation created the exact French names.
+    let before_translation = ChannelNameEdit {
+        locale: "fr".into(),
+        revision: None,
+    };
+    assert!(matches!(
+        french
+            .update_channel_with_name_edit(
+                tenant,
+                channel.id,
+                patch("Stale draft"),
+                Some(&before_translation)
+            )
+            .await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+    assert!(matches!(
+        french
+            .rename_resolution_policy_set_with_name_edit(
+                tenant,
+                policy.id,
+                "Stale draft",
+                Some(&before_translation)
+            )
+            .await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+
+    // A refreshed form can save. An older non-empty revision is rejected, too.
+    let current = ChannelNameEdit {
+        locale: exact.exact_names.locale,
+        revision: exact
+            .exact_names
+            .channel_revisions
+            .get(&channel.id.to_string())
+            .cloned(),
+    };
+    assert!(current.revision.is_some());
+    french
+        .update_channel_with_name_edit(
+            tenant,
+            channel.id,
+            patch("Boutique en ligne"),
+            Some(&current),
+        )
+        .await?;
+    assert!(matches!(
+        french
+            .update_channel_with_name_edit(
+                tenant,
+                channel.id,
+                patch("Older exact draft"),
+                Some(&current)
+            )
+            .await,
+        Err(error) if error.is_stale_name_edit()
+    ));
+    assert_eq!(
+        french
+            .get_channel_for_tenant(tenant, channel.id)
+            .await?
+            .name,
+        "Boutique en ligne"
+    );
+
     owner
         .update_channel(
             tenant,
@@ -307,7 +404,7 @@ pub async fn round_trip(
             },
         )
         .await?;
-    assert_eq!(new_window.changes.len(), 4);
+    assert_eq!(new_window.changes.len(), 5);
     assert_eq!(
         new_window.changes.last().map(|change| change.lifecycle),
         Some(TranslationResourceLifecycle::Deleted)

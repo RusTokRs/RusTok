@@ -329,6 +329,7 @@ pub fn ChannelAdmin() -> impl IntoView {
                                             policy_sets=bootstrap.policy_sets.clone()
                                             legacy_names=bootstrap.legacy_names.policy_sets.clone()
                                             exact_names=bootstrap.exact_names.policy_sets.clone()
+                                            name_revisions=bootstrap.exact_names.policy_set_revisions.clone()
                                             edit_locale=bootstrap.exact_names.locale.clone()
                                             channels=bootstrap.channel_options.clone()
                                             oauth_apps=bootstrap.oauth_apps.clone()
@@ -355,11 +356,13 @@ pub fn ChannelAdmin() -> impl IntoView {
                                             {bootstrap.channels.into_iter().map(|channel| {
                                                 let legacy_name = bootstrap.legacy_names.channels.get(&channel.channel.id).cloned();
                                                 let exact_name = bootstrap.exact_names.channels.get(&channel.channel.id).cloned();
+                                                let name_revision = bootstrap.exact_names.channel_revisions.get(&channel.channel.id).cloned();
                                                 view! {
                                                     <ChannelCard
                                                         channel=channel
                                                         legacy_name=legacy_name
                                                         exact_name=exact_name
+                                                        name_revision=name_revision
                                                         edit_locale=bootstrap.exact_names.locale.clone()
                                                         section=section
                                                         available_modules=bootstrap.available_modules.clone()

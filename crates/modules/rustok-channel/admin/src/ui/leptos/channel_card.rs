@@ -7,6 +7,7 @@ pub(super) fn ChannelCard(
     channel: ChannelDetail,
     legacy_name: Option<String>,
     exact_name: Option<String>,
+    name_revision: Option<String>,
     edit_locale: String,
     available_modules: Vec<crate::model::AvailableModuleItem>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
@@ -503,7 +504,10 @@ pub(super) fn ChannelCard(
     let rename_name = RwSignal::new(exact_name.unwrap_or_default());
     let renaming = RwSignal::new(false);
     let legacy_name = StoredValue::new(legacy_name);
-    let edit_locale = StoredValue::new(edit_locale);
+    let name_edit = StoredValue::new(crate::model::ChannelNameEdit {
+        locale: edit_locale,
+        revision: name_revision,
+    });
     let submit_rename = Callback::new(move |ev: SubmitEvent| {
         ev.prevent_default();
         let token = lifecycle_token_rename.clone();
@@ -511,13 +515,14 @@ pub(super) fn ChannelCard(
         let channel_id = lifecycle_channel_rename.clone();
         let channel_slug = lifecycle_slug_rename.clone();
         let ui_locale = lifecycle_locale_rename.clone();
-        let command = match channel_rename_command(&rename_name.get_untracked()) {
-            Ok(command) => command,
-            Err(message) => {
-                set_error.set(Some(t(ui_locale.as_deref(), message.key, message.fallback)));
-                return;
-            }
-        };
+        let command =
+            match channel_rename_command(&rename_name.get_untracked(), name_edit.get_value()) {
+                Ok(command) => command,
+                Err(message) => {
+                    set_error.set(Some(t(ui_locale.as_deref(), message.key, message.fallback)));
+                    return;
+                }
+            };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -918,7 +923,7 @@ pub(super) fn ChannelCard(
                                     set_draft=rename_name.write_only()
                                     disabled=busy
                                 />
-                                <span class="text-sm text-muted-foreground">{edit_locale.get_value()}</span>
+                                <span class="text-sm text-muted-foreground">{name_edit.get_value().locale}</span>
                                 // `Input` spans `w-full`, so it sits in a flexible column of its
                                 // own: next to the buttons it would otherwise shrink them to the
                                 // edge of the card.

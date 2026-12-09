@@ -374,6 +374,14 @@ fn map_oauth_app_record(value: rustok_channel::ChannelOauthAppResponse) -> Chann
 }
 
 #[cfg(feature = "ssr")]
+fn owner_name_edit(edit: crate::model::ChannelNameEdit) -> rustok_channel::ChannelNameEdit {
+    rustok_channel::ChannelNameEdit {
+        locale: edit.locale,
+        revision: edit.revision,
+    }
+}
+
+#[cfg(feature = "ssr")]
 async fn channel_write_locale() -> Result<rustok_api::RuntimeLocale, ServerFnError> {
     let request = leptos_axum::extract::<rustok_api::RequestContext>()
         .await
@@ -637,6 +645,8 @@ pub(super) async fn channel_bootstrap_native(
                 locale: catalog.exact_names.locale,
                 channels: catalog.exact_names.channels,
                 policy_sets: catalog.exact_names.policy_sets,
+                channel_revisions: catalog.exact_names.channel_revisions,
+                policy_set_revisions: catalog.exact_names.policy_set_revisions,
             },
             legacy_names: crate::model::ChannelAdminLegacyNames {
                 channels: catalog.legacy_names.channels,
@@ -768,14 +778,16 @@ pub(super) async fn channel_update_native(
         let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
             .with_effective_locale(channel_write_locale().await?);
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
+        let edit = payload.name_edit.map(owner_name_edit);
         let updated = service
-            .update_channel(
+            .update_channel_with_name_edit(
                 tenant.id,
                 channel_uuid,
                 UpdateChannelInput {
                     name: payload.name,
                     settings: payload.settings,
                 },
+                edit.as_ref(),
             )
             .await
             .map_err(ServerFnError::new)?;
@@ -1271,9 +1283,15 @@ pub(super) async fn channel_rename_resolution_policy_set_native(
             .map_err(ServerFnError::new)?;
         ensure_manage_permission(&auth, tenant.id)?;
         let id = parse_uuid(&policy_set_id, "policy_set_id")?;
+        let edit = payload.name_edit.map(owner_name_edit);
         let policy_set = rustok_channel::ChannelService::new(runtime.db_clone())
             .with_effective_locale(channel_write_locale().await?)
-            .rename_resolution_policy_set(tenant.id, id, &payload.name)
+            .rename_resolution_policy_set_with_name_edit(
+                tenant.id,
+                id,
+                &payload.name,
+                edit.as_ref(),
+            )
             .await
             .map_err(ServerFnError::new)?;
         Ok(map_policy_set_record(policy_set))

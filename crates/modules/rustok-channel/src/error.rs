@@ -36,3 +36,16 @@ pub enum ChannelError {
     #[error(transparent)]
     Serialization(#[from] SerdeJsonError),
 }
+
+impl ChannelError {
+    const STALE_NAME_EDIT: &str =
+        "The name or its editing language changed. Reload the Channel editor before saving.";
+
+    pub fn stale_name_edit() -> Self {
+        Self::Conflict(Self::STALE_NAME_EDIT.into())
+    }
+
+    pub fn is_stale_name_edit(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message == Self::STALE_NAME_EDIT)
+    }
+}

@@ -77,3 +77,44 @@ pub(crate) fn statement(
     };
     Statement::from_sql_and_values(backend, sql, values)
 }
+
+/// Read the exact name and its owner revision in one statement. Before the
+/// first edit of a migrated locale row, the initial revision is 1, just as
+/// in the Translation provider.
+pub(crate) async fn exact_names(
+    db: &impl ConnectionTrait,
+    tenant: Uuid,
+    kind: NameKind,
+    ids: &[Uuid],
+    locale: &str,
+) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, table, fk) = kind.table();
+    let ids_sql = (4..4 + ids.len())
+        .map(|index| format!("${index}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT n.{fk} AS id, n.name, COALESCE((SELECT MAX(c.position) + 1
+            FROM channel_translation_changes c
+            WHERE c.tenant_id = n.tenant_id AND c.kind = $3
+              AND c.resource_id = n.{fk} AND c.locale = n.locale), 1) AS revision
+         FROM {table} n WHERE n.tenant_id = $1 AND n.locale = $2 AND n.{fk} IN ({ids_sql})"
+    );
+    let values = [tenant.into(), locale.into(), (kind as i32).into()]
+        .into_iter()
+        .chain(ids.iter().copied().map(Value::from));
+    let rows = db.query_all_raw(statement(db, &sql, values)).await?;
+    rows.into_iter()
+        .map(|row| {
+            let revision: i64 = row.try_get("", "revision")?;
+            Ok((
+                row.try_get("", "id")?,
+                row.try_get("", "name")?,
+                revision.to_string(),
+            ))
+        })
+        .collect()
+}

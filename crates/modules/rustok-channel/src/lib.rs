@@ -29,7 +29,7 @@ pub use dto::{
     AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
     BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
     ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelDetailResponse,
-    ChannelModuleBindingResponse, ChannelOauthAppResponse,
+    ChannelModuleBindingResponse, ChannelNameEdit, ChannelOauthAppResponse,
     ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
     ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
     CreateChannelRequest, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,

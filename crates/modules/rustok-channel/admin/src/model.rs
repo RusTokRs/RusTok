@@ -36,6 +36,10 @@ pub struct ChannelAdminExactNames {
     pub locale: String,
     pub channels: std::collections::BTreeMap<String, String>,
     pub policy_sets: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub channel_revisions: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub policy_set_revisions: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -196,6 +200,12 @@ pub struct CreateChannelPayload {
     pub settings: Option<Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChannelNameEdit {
+    pub locale: String,
+    pub revision: Option<String>,
+}
+
 /// Patch payload for renaming a channel or replacing its settings.
 ///
 /// The slug is intentionally absent: it is the immutable channel identity used by
@@ -204,6 +214,8 @@ pub struct CreateChannelPayload {
 pub struct UpdateChannelPayload {
     pub name: Option<String>,
     pub settings: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -237,6 +249,8 @@ pub struct CreateResolutionPolicySetPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RenameResolutionPolicySetPayload {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

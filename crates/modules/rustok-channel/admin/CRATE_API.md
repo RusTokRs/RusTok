@@ -9,7 +9,7 @@
 - `reorder_policy_rule_ids`: Calculates reordered rule ID sequences.
 
 ### Models
-- `ChannelAdminBootstrap`: Complete bootstrap payload for channel administration.
+- `ChannelAdminBootstrap`: Complete bootstrap payload for channel administration, including exact name revisions for conditional renames.
 - `ResolvedChannelContext`: Runtime resolution context for current request.
 - `ChannelDetail`: Channel representation with target, module, and OAuth associations.
 - `ChannelRecord`: Core channel entity record.

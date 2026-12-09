@@ -125,6 +125,11 @@ cards. Operators can copy it into a draft and explicitly save a translation;
 ordinary reads still exclude it. Saving a translation does not modify the source.
 The edit field displays only the exact request locale; a runtime fallback is
 never prefilled into it. The separate display name can still use fallback.
+Both admin transports submit the locale and exact name revision observed by the
+form (or its explicit absence). Under the owner write lock, either a changed
+effective locale or a changed exact row rejects a stale edit. The locale is a
+precondition, never a request override. Older programmatic patches without this
+optional precondition keep their existing behavior.
 
 The Translation provider exposes `name` for two typed identities (channel and
 resolution policy set). Exact source and target names live in the same owner
