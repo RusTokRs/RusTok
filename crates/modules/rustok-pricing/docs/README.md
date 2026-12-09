@@ -2,6 +2,18 @@
 
 `rustok-pricing` — default pricing submodule of the `ecommerce` family.
 
+## Translation journal ordering
+
+The price list change feed uses tenant-local commit positions on PostgreSQL.
+SQLite still uses its existing row sequence because writes already serialize.
+A valid legacy `v1` checkpoint replays retained changes to recover rows
+that an old reader could skip.
+
+Apply `m20261209_000008_order_price_list_translation_change_commits` before deploying the new
+reader. The PostgreSQL migration locks and backfills the journal; allow for
+blocked writes during that step. Drain old inventory workers before the new
+reader persists a checkpoint.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price
