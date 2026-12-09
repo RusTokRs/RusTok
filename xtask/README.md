@@ -87,6 +87,25 @@ The command:
     no automatic rollback approval for the unverified identity.
 - After applying the complete plan, runs `cargo xtask module lint <slug>` and then `cargo xtask module validate <slug>`, unless `--skip-validate` is explicitly supplied. A failure returns a non-zero result and starts recovery.
 
+### Native module connector
+
+```bash
+cargo xtask scaffold ai_media_connector --connector ai,media --dry-run
+```
+
+`--connector <a>,<b>` generates a normal Optional native module, with no UI,
+schema, migrations, or standalone service. Both owners must already exist as
+distinct path modules. The generator records the same owners in
+`rustok-module.toml`, `modules.toml`, and the Rust runtime dependency descriptor.
+The generated opt-in server and distribution features select the optional owner
+features; Core owners are already part of the platform. Default features and
+owner crates are unchanged.
+
+This is a scaffold, not an implemented integration. Add the typed bridge
+against both owners' public contracts and verify it before publishing an
+operational capability. Use `--dry-run` to see the source and registration plan
+without writing; omit it to apply the plan through the normal scaffold transaction.
+
 **Verification and remaining limitations:** The generator builds a complete
 source/registration plan before writing. `--dry-run` prints unified diffs for
 all planned files, including complete content for newly created files. Updates

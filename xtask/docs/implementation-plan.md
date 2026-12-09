@@ -5,6 +5,14 @@ Base `main`: `0993260f923fbe63f829bdefdc377adcc1f7b1d2`.
 
 ## Scope and source of truth
 
+The native connector profile uses the same scaffold transaction and preview as
+ordinary modules. It generates an Optional, headless module with two existing
+owners, keeps the dependency pair in the package manifest, composition and
+runtime descriptor, and binds optional owner build features without modifying
+owner packages or default selection. The scaffold matrix exercises preview,
+unknown-owner rejection, apply and generated module tests. This profile does not
+generate domain behavior or auto-select connectors in the installer.
+
 This is the single delivery plan for `cargo xtask scaffold` and
 `cargo xtask module new`. The accepted generation contract remains in the
 [backend implementation guide](../../docs/backend/module-backend-implementation.md#scaffold-profiles-and-generation-contract).

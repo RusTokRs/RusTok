@@ -94,6 +94,16 @@ The native scaffold command accepts optional `--profile native` and rejects
 `--profile support` and `--profile wasi`. The other profiles are **not**
 supported modes of the native renderer; the WASI template remains separate.
 
+A lightweight connector is a native Optional module, not a third module kind.
+`--connector <a>,<b>` requires two distinct existing path-module slugs.
+It emits one dependency pair in the package manifest, root composition and
+runtime descriptor, and binds the optional owner features in the server and
+distribution. It does not modify default selection or either owner. The
+connector profile has no storage, UI, FBA record service or standalone process.
+A generated identity does not advertise any operation: a real adapter in
+`src/integrations/` must bind the published owner contracts before the connector
+can expose a capability. Domain state and migrations remain with the owners.
+
 For a newly generated native module, only `src/lib.rs` (facade) and
 `src/module.rs` (metadata, migrations and runtime composition) are required
 runtime source files at the root. Crate-private contract tests belong in

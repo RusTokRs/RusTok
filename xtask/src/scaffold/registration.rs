@@ -239,7 +239,8 @@ fn validate_registration(
             && entry.source == "path"
             && entry.path.as_deref() == Some(format!("crates/modules/{name}").as_str())
             && !entry.required
-            && entry.runtime == "module",
+            && entry.runtime == "module"
+            && entry.depends_on.as_deref().unwrap_or_default() == opts.connector_dependencies(),
         "module identity",
     )?;
     if opts.mounts_record_admin() {
@@ -306,6 +307,8 @@ fn validate_registration(
     }
     if !opts.skip_server_wire {
         let feature = format!("mod-{slug}");
+        let connector_features =
+            registration_toml::connector_feature_dependencies(opts, &composition)?;
         for relative in [SERVER, DISTRIBUTION] {
             let manifest = read_toml(root, relative)?;
             let dependency = manifest
@@ -329,25 +332,13 @@ fn validate_registration(
                 .with_context(|| {
                     format!("Incomplete scaffold registration: {relative} feature {feature}")
                 })?;
-            let direct = format!("dep:{name}");
-            let distribution = format!("rustok-distribution/{feature}");
-            let graphql = format!("{name}/graphql");
-            let grpc_client = format!("{name}/grpc-client");
-            let mut expected = vec![direct.as_str()];
-            if relative == SERVER {
-                expected.push(distribution.as_str());
-                if opts.has_graphql() {
-                    expected.push(graphql.as_str());
-                }
-                if opts.has_publication() && opts.fba_resource.is_some() {
-                    expected.push(grpc_client.as_str());
-                }
-            }
+            let expected =
+                registration_toml::module_feature_edges(opts, relative, &connector_features);
             require(
                 features
                     .iter()
                     .map(toml::Value::as_str)
-                    .eq(expected.iter().copied().map(Some)),
+                    .eq(expected.iter().map(|edge| Some(edge.as_str()))),
                 &format!("{relative} feature {feature}"),
             )?;
             if relative == SERVER
