@@ -370,9 +370,7 @@ impl ChannelService {
 
         for attempt in 0..2 {
             let is_default = attempt == 0
-                && !self
-                    .default_channel_exists_for_tenant(input.tenant_id)
-                    .await?;
+                && !Self::default_channel_exists_for_tenant(&self.db, input.tenant_id).await?;
             let model = ChannelActiveModel {
                 id: Set(generate_id()),
                 tenant_id: Set(input.tenant_id),
@@ -508,7 +506,8 @@ impl ChannelService {
     /// channel instead of leaving a default that can never be resolved, and
     /// clears the default flag when the tenant has no active channel left. Both
     /// writes happen in one transaction so `is_default` never points at an
-    /// inactive channel.
+    /// inactive channel. Reactivation claims an empty default slot without
+    /// replacing an existing default.
     #[instrument(skip(self), fields(tenant_id = %tenant_id, channel_id = %channel_id))]
     pub async fn set_channel_active(
         &self,
@@ -531,7 +530,18 @@ impl ChannelService {
             active.is_default = Set(false);
         }
         active.updated_at = Set(now);
-        let updated = active.update(&txn).await?;
+        let mut updated = active.update(&txn).await?;
+        // Check after the first write: on PostgreSQL the invalidation trigger
+        // has locked the generation row, and SQLite already holds the write lock.
+        // Concurrent reactivations then see the winner's default before trying
+        // to claim it, and we only need to write the row we already hold.
+        if is_active && !Self::default_channel_exists_for_tenant(&txn, tenant_id).await? {
+            let mut promoted: channel::ActiveModel = updated.into();
+            promoted.is_default = Set(true);
+            updated = promoted.update(&txn).await.map_err(|error| {
+                map_unique_violation(error, "promote the tenant default channel")
+            })?;
+        }
         self.publish_index_refresh(&txn, tenant_id, channel_id, false)
             .await?;
         if !is_active && channel.is_default {
@@ -2183,12 +2193,18 @@ impl ChannelService {
             .ok_or(ChannelError::NotFound(channel_id))
     }
 
-    async fn default_channel_exists_for_tenant(&self, tenant_id: Uuid) -> ChannelResult<bool> {
+    async fn default_channel_exists_for_tenant(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> ChannelResult<bool> {
         let existing = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::IsActive.eq(true))
             .filter(channel::Column::IsDefault.eq(true))
-            .one(&self.db)
+            .select_only()
+            .column(channel::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(db)
             .await?;
         Ok(existing.is_some())
     }

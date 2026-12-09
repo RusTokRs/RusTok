@@ -168,9 +168,25 @@ const defaultPromotionPattern =
   /map_unique_violation\(\s*error,\s*"promote the tenant default channel",?\s*\)/;
 const defaultPromotion = functionBody(service, "async fn replace_default_channel(");
 const oldestPromotion = functionBody(service, "async fn promote_oldest_active_channel(");
+const activation = functionBody(service, "pub async fn set_channel_active(");
+const missingDefault = "is_active && !Self::default_channel_exists_for_tenant(&txn, tenant_id)";
+requireOrder(
+  activation,
+  "active.update(&txn).await?",
+  missingDefault,
+  "reactivation checks for a default only after the transactional write",
+);
+requireOrder(
+  activation,
+  "promoted.update(&txn)",
+  "self.publish_index_refresh(&txn, tenant_id, channel_id, false)",
+  "the published revision includes the restored default",
+);
+
 for (const [name, body] of [
   ["replace_default_channel", defaultPromotion],
   ["promote_oldest_active_channel", oldestPromotion],
+  ["set_channel_active", activation],
 ]) {
   requirePattern(body, defaultPromotionPattern, `default promotion must map conflicts in ${name}`);
 }

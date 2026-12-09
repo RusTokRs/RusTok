@@ -581,6 +581,53 @@ async fn deactivating_the_last_active_channel_clears_the_default() {
 }
 
 #[tokio::test]
+async fn reactivation_restores_only_a_missing_default() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "tenant").await;
+    let service = ChannelService::new(db.clone());
+    let first = create_channel(&db, tenant_id, "first").await;
+    let second = create_channel(&db, tenant_id, "second").await;
+
+    service
+        .set_channel_active(tenant_id, second.id, false)
+        .await
+        .unwrap();
+    service
+        .set_channel_active(tenant_id, first.id, false)
+        .await
+        .unwrap();
+    assert!(
+        service
+            .get_default_channel(tenant_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let restored = service
+        .set_channel_active(tenant_id, second.id, true)
+        .await
+        .unwrap();
+    assert!(restored.is_active && restored.is_default);
+    let additional = service
+        .set_channel_active(tenant_id, first.id, true)
+        .await
+        .unwrap();
+    assert!(additional.is_active && !additional.is_default);
+    assert_eq!(
+        service
+            .get_default_channel(tenant_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .channel
+            .id,
+        second.id,
+    );
+}
+
+#[tokio::test]
 async fn deleting_the_default_promotes_the_oldest_active_channel() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();

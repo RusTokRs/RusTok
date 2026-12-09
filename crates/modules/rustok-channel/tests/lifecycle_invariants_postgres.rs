@@ -25,7 +25,7 @@
 
 use std::{env, error::Error};
 
-use rustok_channel::ChannelService;
+use rustok_channel::{ChannelService, CreateChannelInput};
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
@@ -51,6 +51,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         let db = connect_postgres(&url).await?;
         install_owner_schema(&db).await?;
         verify_initial_channel_provisioning(&db).await?;
+        verify_concurrent_reactivation(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -115,6 +116,44 @@ async fn verify_initial_channel_provisioning(db: &DatabaseConnection) -> TestRes
     assert_eq!(channels[0].slug, "default");
     assert_eq!(channels[0].name, "Default Channel");
     assert!(channels[0].is_active && channels[0].is_default);
+    Ok(())
+}
+
+async fn verify_concurrent_reactivation(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "reactivation").await?;
+    let service = ChannelService::new(db.clone());
+    let mut ids = Vec::new();
+    for slug in ["first", "second"] {
+        let channel = service
+            .create_channel(CreateChannelInput {
+                tenant_id: tenant,
+                slug: slug.into(),
+                name: slug.into(),
+                settings: None,
+            })
+            .await?;
+        ids.push(channel.id);
+    }
+    service.set_channel_active(tenant, ids[1], false).await?;
+    service.set_channel_active(tenant, ids[0], false).await?;
+    assert!(service.get_default_channel(tenant).await?.is_none());
+
+    let (left, right) = tokio::join!(
+        service.set_channel_active(tenant, ids[0], true),
+        service.set_channel_active(tenant, ids[1], true),
+    );
+    let (left, right) = (left?, right?);
+    assert!(left.is_active && right.is_active);
+    assert_ne!(left.is_default, right.is_default);
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("default was not restored")?;
+    assert_eq!(
+        default.channel.id,
+        if left.is_default { left.id } else { right.id }
+    );
     Ok(())
 }
 
