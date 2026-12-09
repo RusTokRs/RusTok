@@ -312,6 +312,8 @@ impl NotificationCandidateService {
             return Ok(candidate_result(initial, true));
         }
 
+        let lease_owner = crate::fanout::new_lease_owner(worker_id);
+        let worker_id = lease_owner.as_str();
         let item = self.claim_candidate(item_id, worker_id).await?;
         if is_terminal_candidate(item.status) {
             return Ok(candidate_result(item, true));
@@ -528,10 +530,12 @@ impl NotificationCandidateService {
             }
             return Err(NotificationError::LeaseUnavailable);
         }
-        candidate_item::Entity::find_by_id(item_id)
+        let claimed = candidate_item::Entity::find_by_id(item_id)
             .one(&self.db)
             .await?
-            .ok_or(NotificationError::InvalidEvent)
+            .ok_or(NotificationError::InvalidEvent)?;
+        ensure_candidate_lease(&claimed, worker_id)?;
+        Ok(claimed)
     }
 
     async fn finish_candidate_skipped(

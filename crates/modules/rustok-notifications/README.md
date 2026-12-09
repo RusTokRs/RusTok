@@ -527,3 +527,5 @@ does not cover external effects, broker replay after event retention, or
 unregistered consumers. Existing late ACK/backfill semantics remain intact.
 This does not automatically make arbitrary module handlers idempotent.
 SQLite and PostgreSQL regression sources are authored, not executed.
+
+Source materialization publishes the descriptor job and completed inbox link atomically. Source, fanout and candidate lease ownership is fenced per claim, even when a worker name is reused. Existing orphan jobs from older writers require separate reconciliation. Runtime verification pending.
