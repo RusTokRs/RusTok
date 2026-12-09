@@ -8,8 +8,8 @@ use crate::ports::{product_owner_error_facts, product_port_context_facts};
 
 use crate::services::{
     AttributeLifecycleRequest, AttributeLifecycleWorkspace, AttributeValueType,
-    CatalogCategoryListRecord, EffectiveAttributeSource, ProductAttributeFilter,
-    ProductAttributeListRecord, ProductAttributeOptionListRecord, ProductAttributeSchemaListRecord,
+    CatalogCategoryListRecord, EffectiveAttributeSource, ProductAttributeListRecord,
+    ProductAttributeOptionListRecord, ProductAttributeSchemaListRecord,
     ProductAttributeValueRecord, ProductCatalogSchemaService, ProductResolvedAttributeFilter,
 };
 
@@ -68,11 +68,7 @@ pub struct ProductAttributeValuesRequest {
     pub product_id: Uuid,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct ProductStorefrontAttributeFilterResolutionRequest {
-    pub fallback_locale: String,
-    pub filters: Vec<ProductAttributeFilter>,
-}
+pub use rustok_product_ports::ProductStorefrontAttributeFilterResolutionRequest;
 
 /// Optional Product-owned read boundary for catalog schema directory, effective-form,
 /// Product/Variant attribute-value projections, and Storefront attribute-filter resolution.
@@ -406,15 +402,39 @@ impl ProductCatalogSchemaReadPort for ProductCatalogSchemaService {
         let owner_operation = RESOLVE_STOREFRONT_ATTRIBUTE_FILTERS_OPERATION;
         require_schema_read_context(&context, owner_operation)?;
         let tenant_id = parse_tenant_id(&context, owner_operation)?;
-        ProductCatalogSchemaService::resolve_storefront_attribute_filter_terms(
-            self,
+        self.resolve_storefront_attribute_filter_terms_before(
             tenant_id,
             context.locale.as_str(),
             request.fallback_locale.as_str(),
             request.filters.as_slice(),
+            context.deadline_ms,
         )
         .await
-        .map_err(|error| schema_error_to_port_error(&context, owner_operation, error))
+        .map_err(|error| {
+            if let crate::CommerceError::Database(db_error) = &error
+                && crate::services::catalog::helpers::is_catalog_read_sql_timeout(db_error)
+            {
+                return PortError::timeout(
+                    "product.storefront_attribute_filters_sql_deadline",
+                    "Product Storefront attribute filter SQL deadline elapsed",
+                );
+            }
+            schema_error_to_port_error(&context, owner_operation, error)
+        })
+    }
+}
+
+#[async_trait]
+impl rustok_product_ports::ProductStorefrontAttributeFilterReadPort
+    for ProductCatalogSchemaService
+{
+    async fn resolve_storefront_attribute_filters(
+        &self,
+        context: PortContext,
+        request: ProductStorefrontAttributeFilterResolutionRequest,
+    ) -> Result<Vec<ProductResolvedAttributeFilter>, PortError> {
+        ProductCatalogSchemaReadPort::resolve_storefront_attribute_filters(self, context, request)
+            .await
     }
 }
 

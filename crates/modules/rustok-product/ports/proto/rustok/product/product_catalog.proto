@@ -15,6 +15,7 @@ service ProductCatalogReadService {
   rpc ListFilteredPublishedProducts(JsonRequest) returns (JsonResponse);
   rpc LoadStorefrontCardDetails(StorefrontBatchRequest) returns (StorefrontCardDetailsResponse);
   rpc HydrateStorefrontTags(StorefrontBatchRequest) returns (StorefrontTagHydrationResponse);
+  rpc ResolveStorefrontAttributeFilters(StorefrontAttributeFiltersRequest) returns (StorefrontAttributeFiltersResponse);
   rpc LoadStorefrontCatalogFacets(JsonRequest) returns (JsonResponse);
   rpc ReadStorefrontProductProjection(JsonRequest) returns (JsonResponse);
   rpc ListLegacyStorefrontProducts(JsonRequest) returns (JsonResponse);
@@ -108,3 +109,39 @@ message StorefrontBatchError {
   string code = 1;
   bool retryable = 2;
 }
+
+message StorefrontAttributeFiltersRequest {
+  // Reuse the storefront request context; product IDs and currency must be absent.
+  StorefrontBatchRequest context = 1;
+  repeated StorefrontAttributeSelection filters = 2;
+}
+
+message StorefrontAttributeSelection {
+  string code = 1;
+  string value = 2;
+}
+
+message StorefrontAttributeFiltersResponse {
+  repeated StorefrontAttributePredicate filters = 1;
+}
+
+message StorefrontAttributePredicate {
+  string code = 1;
+  StorefrontPredicate expression = 2;
+}
+
+message StorefrontPredicate {
+  oneof kind {
+    string term = 1;
+    StorefrontPredicateGroup all = 2;
+    StorefrontPredicateGroup any = 3;
+    StorefrontPredicate negated = 4;
+    StorefrontNever never = 5;
+  }
+}
+
+message StorefrontPredicateGroup {
+  repeated StorefrontPredicate items = 1;
+}
+
+message StorefrontNever {}

@@ -5,6 +5,7 @@ Canonical FBA contract crate for `rustok-product`.
 Publishes:
 - `ProductCatalogReadPort`: Storefront, administrative, and checkout catalog projection reads.
 - `ProductStorefrontHttpReadPort`: Published catalog list used by Commerce REST.
+- `ProductStorefrontAttributeFilterReadPort`: Storefront attribute terms for Index comparison.
 - `ProductVariantIdentityReadPort`: Tenant-scoped variant identity lookup and enumeration.
 - `ProductVariantReplayPort`: Versioned live variants and deletion identities for Index.
 - `ProductLocaleReplayPort`: Versioned localized Product cards and deletion identities for Index.
@@ -60,6 +61,12 @@ The catalog read credential covers both storefront list RPCs.
 field with a limit of 48 rows. Each RPC preserves its existing owner projection.
 A standalone Product instance without a Taxonomy provider returns a retryable
 unavailable error if listing the requested page requires resolving tag names.
+`ResolveStorefrontAttributeFilters` uses that same read credential and a typed
+Protobuf request and response. Product alone resolves localized scalar terms,
+active option identities and the explicit never-match predicate. A provider
+that does not implement the capability is unavailable, not an empty filter.
+The RPC neither returns schema administration projections nor resolves categories.
+
 The gRPC client preserves structured owner errors. Bare `DeadlineExceeded` and
 `Cancelled` statuses are retryable timeouts because Tonic can report an expired
 transport deadline as `Cancelled`. A command whose response timed out may have
