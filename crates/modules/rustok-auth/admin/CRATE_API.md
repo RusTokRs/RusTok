@@ -49,7 +49,9 @@
 
 ### Domain Invariants
 - **Non-Swallowed Errors**: Authentication and mutation failures must yield typed UI errors and avoid silent fallback.
-- **Tenant Scope Enforcement**: User management and authentication requests strictly enforce tenant boundaries.
+- **Tenant Scope Enforcement**: User and OAuth administration on native
+  and GraphQL transports require an independently resolved, matching tenant
+  before binding credentials or invoking an admin operation.
 - **Credential Hygiene**: Passwords and secrets are never logged or exposed in client error states.
 
 ### Events / Outbox Side Effects

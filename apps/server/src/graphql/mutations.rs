@@ -228,9 +228,8 @@ pub(crate) fn user_mutation_context(
     tenant: &TenantContext,
     locale: String,
 ) -> Result<AuthAdminMutationContext> {
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::unauthenticated());
-    }
+    rustok_auth::require_auth_admin_tenant_match(auth.tenant_id, tenant.id)
+        .map_err(map_user_mutation_error)?;
     let principal = ctx
         .data::<rustok_api::AuthPrincipalContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
