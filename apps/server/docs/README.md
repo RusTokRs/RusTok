@@ -515,7 +515,10 @@ snapshotting a partially drained runtime. After a clean drain, later calls do
 not restart shutdown or re-enter startup barriers. A failed drain may still
 be retried to take remaining registered handles, without erasing its failure
 evidence. Existing per-worker deadlines and abort-on-drop guards remain in
-force. This is process-local ordering, not a crash guarantee or protection
+force. The installer task registry also serializes its own drain callers.
+Cancellation before drain ownership is acquired is harmless; cancellation of
+an actual installer drain aborts its local JoinSet and records a sticky
+failure, so a later empty drain cannot report clean shutdown. This is process-local ordering, not a crash guarantee or protection
 against runtime destruction.
 
 Regressions hold the bootstrap lock across concurrent shutdown attempts and
