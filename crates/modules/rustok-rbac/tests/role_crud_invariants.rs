@@ -131,7 +131,8 @@ async fn setup_test_db() -> DatabaseConnection {
             is_system BOOLEAN NOT NULL DEFAULT 0,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(tenant_id, slug)
+            UNIQUE(tenant_id, slug),
+            UNIQUE(tenant_id, id)
         );
         CREATE TABLE permissions (
             id TEXT PRIMARY KEY NOT NULL,
@@ -165,22 +166,24 @@ async fn setup_test_db() -> DatabaseConnection {
             id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,
             role_id TEXT NOT NULL,
-            installation_id TEXT NOT NULL,
-            permission_key TEXT NOT NULL,
+            artifact_permission_id TEXT NOT NULL,
+            permission_scope_key TEXT NOT NULL,
             granted_by_actor_id TEXT NOT NULL,
             granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE (tenant_id, role_id, installation_id, permission_key)
+            FOREIGN KEY (tenant_id, role_id) REFERENCES roles (tenant_id, id) ON DELETE RESTRICT,
+            UNIQUE (tenant_id, role_id, artifact_permission_id)
         );
         CREATE TABLE rbac_artifact_role_permission_operations (
             id TEXT PRIMARY KEY,
             tenant_id TEXT NOT NULL,
             idempotency_key TEXT NOT NULL,
             role_id TEXT NOT NULL,
-            installation_id TEXT NOT NULL,
-            permission_key TEXT NOT NULL,
+            artifact_permission_id TEXT NOT NULL,
+            permission_scope_key TEXT NOT NULL,
             actor_id TEXT NOT NULL,
             granted BOOLEAN NOT NULL,
             applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (tenant_id, role_id) REFERENCES roles (tenant_id, id) ON DELETE RESTRICT,
             UNIQUE (tenant_id, idempotency_key)
         );
         CREATE TABLE rbac_localized_presentations (
@@ -2760,6 +2763,61 @@ async fn role_grant_replacement_requires_a_paired_snapshot() {
         .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     assert_eq!(editor_state(&db).await, ("Renamed".to_string(), before.1));
+}
+
+#[tokio::test]
+async fn role_delete_preserves_artifact_grants_and_operation_history() {
+    let db = setup_test_db().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(),
+        tenant,
+        actor,
+        vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
+    );
+    create_editor(&schema).await;
+    let role = listed_role(&schema, "editor").await;
+    let role_id = role["id"].as_str().unwrap();
+    let permission = Uuid::new_v4();
+    let receipt_id = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        "INSERT INTO rbac_artifact_role_permissions
+            (id, tenant_id, role_id, artifact_permission_id, permission_scope_key, granted_by_actor_id)
+         VALUES ('{}', '{tenant}', '{role_id}', '{permission}', 'platform', '{actor}');
+         INSERT INTO rbac_artifact_role_permission_operations
+            (id, tenant_id, idempotency_key, role_id, artifact_permission_id, permission_scope_key, actor_id, granted)
+         VALUES ('{receipt_id}', '{tenant}', 'artifact-grant', '{role_id}', '{permission}', 'platform', '{actor}', TRUE);",
+        Uuid::new_v4()
+    )).await.unwrap();
+    let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await
+        .unwrap();
+
+    let blocked = schema.execute(role_deletion_request(&role)).await;
+    assert_eq!(blocked.errors.len(), 1);
+    assert!(blocked.errors[0].message.contains("active artifact permissions"));
+    let grant_count = db.query_one_raw(sea_orm::Statement::from_string(
+        sea_orm::DbBackend::Sqlite,
+        "SELECT COUNT(*) AS count FROM rbac_artifact_role_permissions",
+    )).await.unwrap().unwrap();
+    assert_eq!(grant_count.try_get::<i64>("", "count").unwrap(), 1);
+
+    // Represent the state after explicit revocation; the original receipt remains.
+    db.execute_unprepared("DELETE FROM rbac_artifact_role_permissions")
+        .await
+        .unwrap();
+    let blocked = schema.execute(role_deletion_request(&role)).await;
+    assert_eq!(blocked.errors.len(), 1);
+    assert!(blocked.errors[0].message.contains("retained artifact permission operation history"));
+    let receipt = db.query_one_raw(sea_orm::Statement::from_string(
+        sea_orm::DbBackend::Sqlite,
+        "SELECT id FROM rbac_artifact_role_permission_operations WHERE idempotency_key = 'artifact-grant'",
+    )).await.unwrap().unwrap();
+    assert_eq!(receipt.try_get::<String>("", "id").unwrap(), receipt_id.to_string());
+    assert_eq!(listed_role(&schema, "editor").await, role);
+    assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:read".to_string()]));
+    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
 }
 
 #[tokio::test]

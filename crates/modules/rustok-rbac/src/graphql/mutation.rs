@@ -1260,7 +1260,7 @@ impl RbacMutation {
     /// Delete a role.
     /// Only the super administrator role can never be deleted; every other
     /// role — including the seeded defaults `admin`/`manager`/`customer` —
-    /// can be deleted while it is not assigned to any user.
+    /// can be deleted while it is unassigned and has no artifact grants or operation history.
     /// Requires `settings:manage` or `users:manage` and the confirmed identity and snapshots.
     async fn delete_role(
         &self,
@@ -1311,10 +1311,14 @@ impl RbacMutation {
             // Repeat host admission and live credential/grant checks; no
             // authority or transaction-local facts survive rollback.
             let authority_handle = prepare_role_authority(ctx).await?;
-            let tx = db
-                .begin()
-                .await
-                .map_err(|e| internal_db_error("rbac role mutation", e))?;
+            let tx = match backend {
+                sea_orm::DbBackend::Postgres => {
+                    db.begin_with_config(Some(sea_orm::IsolationLevel::ReadCommitted), None)
+                        .await
+                }
+                _ => db.begin().await,
+            }
+            .map_err(|e| internal_db_error("rbac role mutation", e))?;
             let authority =
                 match lock_role_authority(&authority_handle, &tx, auth, tenant.id, Some(role_id))
                     .await
@@ -1384,31 +1388,48 @@ impl RbacMutation {
                     )).into());
                 }
 
+                // Artifact grants require a separate explicit revocation; operation
+                // receipts are durable history, not role-owned cascade data.
+                // The role fence excludes concurrent artifact assignment writers.
+                if backend == sea_orm::DbBackend::Postgres {
+                    tx.execute_unprepared(
+                        "LOCK TABLE rbac_artifact_role_permissions, rbac_artifact_role_permission_operations IN ACCESS SHARE MODE NOWAIT",
+                    ).await?;
+                    let visibility = tx.query_one_raw(prepare_statement(
+                        backend,
+                        "SELECT NOT row_security_active('rbac_artifact_role_permissions'::regclass) AND NOT row_security_active('rbac_artifact_role_permission_operations'::regclass) AS complete",
+                        vec![],
+                    )).await?.ok_or_else(|| {
+                        <FieldError as GraphQLError>::internal_error("Artifact role dependency visibility unavailable")
+                    })?;
+                    if !visibility.try_get::<bool>("", "complete")? {
+                        return Err(<FieldError as GraphQLError>::internal_error(
+                            "Artifact role dependency visibility incomplete",
+                        ).into());
+                    }
+                }
+                let dependencies = tx.query_one_raw(prepare_statement(
+                    backend,
+                    "SELECT EXISTS(SELECT 1 FROM rbac_artifact_role_permissions WHERE tenant_id = ? AND role_id = ?) AS has_grants, EXISTS(SELECT 1 FROM rbac_artifact_role_permission_operations WHERE tenant_id = ? AND role_id = ?) AS has_history",
+                    vec![tenant.id.into(), role_id.into(), tenant.id.into(), role_id.into()],
+                )).await?.ok_or_else(|| {
+                    <FieldError as GraphQLError>::internal_error("Artifact role dependency lookup returned no row")
+                })?;
+                if dependencies.try_get::<bool>("", "has_grants")? {
+                    return Err(<FieldError as GraphQLError>::conflict(
+                        "Cannot delete a role with active artifact permissions. Revoke them explicitly.",
+                    ).into());
+                }
+                if dependencies.try_get::<bool>("", "has_history")? {
+                    return Err(<FieldError as GraphQLError>::conflict(
+                        "Cannot delete a role with retained artifact permission operation history.",
+                    ).into());
+                }
+
                 let del_links_sql = "DELETE FROM role_permissions WHERE role_id = ?";
                 tx.execute_raw(prepare_statement(
                     backend,
                     del_links_sql,
-                    vec![role_id.into()],
-                ))
-                .await?;
-
-                // Artifact grant cleanup is part of the same transaction: if it
-                // fails, the whole delete rolls back instead of leaving orphaned
-                // artifact permissions pointing at a deleted role.
-                let del_artifact_links_sql =
-                    "DELETE FROM rbac_artifact_role_permissions WHERE role_id = ?";
-                tx.execute_raw(prepare_statement(
-                    backend,
-                    del_artifact_links_sql,
-                    vec![role_id.into()],
-                ))
-                .await?;
-
-                let del_artifact_ops_sql =
-                    "DELETE FROM rbac_artifact_role_permission_operations WHERE role_id = ?";
-                tx.execute_raw(prepare_statement(
-                    backend,
-                    del_artifact_ops_sql,
                     vec![role_id.into()],
                 ))
                 .await?;
