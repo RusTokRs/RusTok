@@ -910,3 +910,11 @@ writers before applying. No uncertain commit retry. Source tests unrun.
   successful revision/generation advancement. Compilation and runtime
   verification unrun; artifact RESTRICT and tenant-wide/cross-owner
   deletion workflows remain unchanged/open.
+
+
+- Role deletion honors artifact RESTRICT: the shared GraphQL mutation checks
+  live grants and retained operation receipts under the exact tenant-role
+  fence before static cleanup. PostgreSQL parent cascades fence canonical
+  artifact permission IDs, not legacy installation/key columns. Archiving
+  history for eventual parent deletion remains an owner-coordinated workflow.
+  SQLite GraphQL and PostgreSQL cascade regression sources are unrun.
