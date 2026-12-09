@@ -47,6 +47,16 @@ The `rustok-taxonomy-ports` package publishes the tenant-scoped name read port
 used by Product for catalog projections. The in-process provider uses the
 canonical Taxonomy locale resolution.
 
+The standalone process also exposes the optional typed
+`ProductCategoryParentsService`. Set a separate
+`RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN` to enable it.
+It uses the configured service tenant allowlist but rejects the term-name
+credential. A single bounded read returns the exact requested Product category
+memberships and parents (including validated parents outside the request).
+Missing terms, placements and wrong module scope fail closed. No translation
+lookup or write capability is granted by this RPC.
+
+
 ## Standalone term-name service
 
 Run on an externally migrated PostgreSQL database with access to the Taxonomy

@@ -254,7 +254,7 @@ async fn run() -> Result<()> {
     )?;
     let index_refresh = index_refresh::IndexRefresh::from_environment()?;
     let channel_convergence = channel_convergence::ChannelConvergence::from_environment()?;
-    let taxonomy = taxonomy::provider_from_environment()?;
+    let (taxonomy, category_parents) = taxonomy::provider_from_environment()?;
     let pricing = pricing::provider_from_environment()?;
     tracing::info!(
         bind = %config.bind,
@@ -331,6 +331,10 @@ async fn run() -> Result<()> {
     };
     let provider = match taxonomy {
         Some(taxonomy) => provider.with_taxonomy_term_names_port(Arc::new(taxonomy)),
+        None => provider,
+    };
+    let provider = match category_parents {
+        Some(parents) => provider.with_category_parents_port(Arc::new(parents)),
         None => provider,
     };
     let provider = Arc::new(if config.use_flex_schema_projection {

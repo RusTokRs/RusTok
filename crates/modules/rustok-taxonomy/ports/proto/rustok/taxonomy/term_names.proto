@@ -26,3 +26,26 @@ message TermName {
 message ReadTermNamesResponse {
   repeated TermName names = 1;
 }
+
+// Separate from term-name access: fixed to the Product module category scope.
+service ProductCategoryParentsService {
+  rpc ReadParents(ReadProductCategoryParentsRequest) returns (ReadProductCategoryParentsResponse);
+}
+
+message ReadProductCategoryParentsRequest {
+  string tenant_id = 1;
+  repeated bytes category_ids = 2;
+  string correlation_id = 3;
+  optional string traceparent = 4;
+  optional string causation_id = 5;
+  uint64 deadline_ms = 6;
+}
+
+message ReadProductCategoryParentsResponse {
+  repeated ProductCategoryParent parents = 1;
+}
+
+message ProductCategoryParent {
+  bytes category_id = 1;
+  optional bytes parent_id = 2;
+}

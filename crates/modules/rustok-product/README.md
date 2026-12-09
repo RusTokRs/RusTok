@@ -55,6 +55,16 @@ either capability. The original read selector alone keeps commands embedded. Bot
 providers use the same service endpoint and separate credentials. See the
 [deployment configuration](ports/README.md).
 
+For category filters on the standalone Product filtered list, configure the
+existing Taxonomy gRPC endpoint and also set
+`RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN` to the dedicated
+credential configured on Taxonomy. Product retains lifecycle policy and selects
+live structural descendants from the strict Taxonomy parent projection; an
+unavailable hierarchy does not become an unfiltered page. This only wires the
+standalone Product list: remote facet/category projection in Index and serving
+admission are separate.
+
+
 | Surface | Current selected remote profile |
 |---|---|
 | Product projection, variant-to-product projection, basic published list | Implemented by the three gRPC RPCs. |

@@ -17,6 +17,12 @@ pub use client::GrpcTaxonomyTermNamesProvider;
 #[cfg(feature = "grpc-server")]
 pub use server::TaxonomyTermNamesGrpcService;
 
+mod product_category_parents;
+#[cfg(feature = "grpc-client")]
+pub use product_category_parents::GrpcProductCategoryParentsProvider;
+#[cfg(feature = "grpc-server")]
+pub use product_category_parents::ProductCategoryParentsGrpcService;
+
 pub mod proto {
     tonic::include_proto!("rustok.taxonomy.v1");
 }

@@ -139,6 +139,25 @@ impl TaxonomyOwnerCategoryReader {
         module_scope: &str,
         term_ids: &[Uuid],
     ) -> TaxonomyResult<HashMap<Uuid, Option<Uuid>>> {
+        Self::load_module_category_parents_in_strict_before(
+            connection,
+            tenant_id,
+            module_scope,
+            term_ids,
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn load_module_category_parents_in_strict_before<C: ConnectionTrait>(
+        connection: &C,
+        tenant_id: Uuid,
+        module_scope: &str,
+        term_ids: &[Uuid],
+        deadline: Option<std::time::Instant>,
+        verify_product_identity: bool,
+    ) -> TaxonomyResult<HashMap<Uuid, Option<Uuid>>> {
         let scope_value = normalize_scope_value(TaxonomyScopeType::Module, Some(module_scope))?;
         if term_ids.is_empty() {
             return Ok(HashMap::new());
@@ -147,11 +166,17 @@ impl TaxonomyOwnerCategoryReader {
         if unique.len() != term_ids.len() {
             return Err(TaxonomyError::validation("Duplicate Category identities"));
         }
-        let terms = taxonomy_term::Entity::find()
-            .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
-            .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
-            .filter(taxonomy_term::Column::ScopeType.eq(TaxonomyScopeType::Module))
-            .filter(taxonomy_term::Column::ScopeValue.eq(&scope_value))
+        let term_query = || {
+            taxonomy_term::Entity::find()
+                .filter(taxonomy_term::Column::TenantId.eq(tenant_id))
+                .filter(taxonomy_term::Column::Kind.eq(TaxonomyTermKind::Category))
+                .filter(taxonomy_term::Column::ScopeType.eq(TaxonomyScopeType::Module))
+                .filter(taxonomy_term::Column::ScopeValue.eq(&scope_value))
+        };
+        if let Some(deadline) = deadline {
+            crate::term_names::set_lookup_timeout(connection, deadline).await?;
+        }
+        let terms = term_query()
             .filter(taxonomy_term::Column::Id.is_in(term_ids.to_vec()))
             .all(connection)
             .await?;
@@ -159,6 +184,18 @@ impl TaxonomyOwnerCategoryReader {
             return Err(TaxonomyError::conflict(
                 "Category membership is missing from the requested owner scope",
             ));
+        }
+        if verify_product_identity
+            && terms
+                .iter()
+                .any(|term| term.canonical_key != format!("product-category-{}", term.id))
+        {
+            return Err(TaxonomyError::conflict(
+                "Product category canonical identity is invalid",
+            ));
+        }
+        if let Some(deadline) = deadline {
+            crate::term_names::set_lookup_timeout(connection, deadline).await?;
         }
         let rows = taxonomy_category_hierarchy::Entity::find()
             .filter(taxonomy_category_hierarchy::Column::TenantId.eq(tenant_id))
@@ -169,6 +206,29 @@ impl TaxonomyOwnerCategoryReader {
             return Err(TaxonomyError::conflict(
                 "Category membership has missing hierarchy placements",
             ));
+        }
+        let additional_parents = rows
+            .iter()
+            .filter_map(|row| row.parent_term_id)
+            .filter(|id| !unique.contains(id))
+            .collect::<BTreeSet<_>>();
+        if verify_product_identity && !additional_parents.is_empty() {
+            if let Some(deadline) = deadline {
+                crate::term_names::set_lookup_timeout(connection, deadline).await?;
+            }
+            let parents = term_query()
+                .filter(taxonomy_term::Column::Id.is_in(additional_parents.iter().copied()))
+                .all(connection)
+                .await?;
+            if parents.len() != additional_parents.len()
+                || parents
+                    .iter()
+                    .any(|term| term.canonical_key != format!("product-category-{}", term.id))
+            {
+                return Err(TaxonomyError::conflict(
+                    "Taxonomy hierarchy parent is outside the owner scope",
+                ));
+            }
         }
         Ok(rows
             .into_iter()

@@ -22,6 +22,10 @@ use crate::{
 
 pub struct TaxonomyTermNamesGrpcService {
     owner: Arc<dyn TaxonomyTermNamesReadPort>,
+    scope: CredentialScope,
+}
+
+pub(super) struct CredentialScope {
     authorization_digest: [u8; SHA256_DIGEST_BYTES],
     tenants: HashSet<Uuid>,
 }
@@ -29,6 +33,24 @@ pub struct TaxonomyTermNamesGrpcService {
 impl TaxonomyTermNamesGrpcService {
     pub fn new(
         owner: Arc<dyn TaxonomyTermNamesReadPort>,
+        token: &str,
+        tenants: impl IntoIterator<Item = Uuid>,
+    ) -> Result<Self, PortError> {
+        Ok(Self {
+            owner,
+            scope: CredentialScope::new(token, tenants)?,
+        })
+    }
+
+    pub fn into_server(self) -> TermNamesServiceServer<Self> {
+        TermNamesServiceServer::new(self)
+            .max_decoding_message_size(MAX_REQUEST_BYTES)
+            .max_encoding_message_size(MAX_RESPONSE_BYTES)
+    }
+}
+
+impl CredentialScope {
+    pub(super) fn new(
         token: &str,
         tenants: impl IntoIterator<Item = Uuid>,
     ) -> Result<Self, PortError> {
@@ -43,19 +65,12 @@ impl TaxonomyTermNamesGrpcService {
             return Err(invalid_allowlist());
         }
         Ok(Self {
-            owner,
             authorization_digest: sha256_digest(&[authorization.as_encoded_bytes()]),
             tenants: allowed,
         })
     }
 
-    pub fn into_server(self) -> TermNamesServiceServer<Self> {
-        TermNamesServiceServer::new(self)
-            .max_decoding_message_size(MAX_REQUEST_BYTES)
-            .max_encoding_message_size(MAX_RESPONSE_BYTES)
-    }
-
-    fn authenticate<T>(&self, request: &Request<T>) -> Result<(), Status> {
+    pub(super) fn authenticate<T>(&self, request: &Request<T>) -> Result<(), Status> {
         let mut credentials = request.metadata().get_all(AUTHORIZATION).into_iter();
         let credential = credentials
             .next()
@@ -71,6 +86,17 @@ impl TaxonomyTermNamesGrpcService {
         }
         Ok(())
     }
+
+    pub(super) fn tenant(&self, claimed: &str) -> Result<Uuid, Status> {
+        let tenant = non_nil_uuid(claimed)
+            .ok_or_else(|| Status::invalid_argument("Taxonomy tenant is invalid"))?;
+        if !self.tenants.contains(&tenant) {
+            return Err(Status::permission_denied(
+                "Taxonomy tenant is outside the credential scope",
+            ));
+        }
+        Ok(tenant)
+    }
 }
 
 #[tonic::async_trait]
@@ -79,15 +105,9 @@ impl TermNamesService for TaxonomyTermNamesGrpcService {
         &self,
         request: Request<ReadTermNamesRequest>,
     ) -> Result<Response<ReadTermNamesResponse>, Status> {
-        self.authenticate(&request)?;
+        self.scope.authenticate(&request)?;
         let request = request.into_inner();
-        let tenant = non_nil_uuid(&request.tenant_id)
-            .ok_or_else(|| Status::invalid_argument("Taxonomy tenant is invalid"))?;
-        if !self.tenants.contains(&tenant) {
-            return Err(Status::permission_denied(
-                "Taxonomy tenant is outside the credential scope",
-            ));
-        }
+        let tenant = self.scope.tenant(&request.tenant_id)?;
         let duration = timeout(request.deadline_ms).map_err(port_status)?;
         validate_context(&request).map_err(port_status)?;
         if request.term_ids.len() > MAX_TAXONOMY_TERM_NAMES_PER_CALL {
