@@ -28,8 +28,10 @@ The `profile-control` feature owns the `event_delivery_settings` model,
 preflight and owns the private commit step. It preserves the
 relay-policy/profile/journal/Outbox transaction fences and commits journal
 retirement with the profile singleton, including the operator actor. Host
-composition still supplies connector/journal preflight, consumer-group
-requirements and the retirement proof through lazy host callbacks. Existing migration ownership is
+composition still supplies connector readiness, journal settings, the admitted
+broker and consumer-group requirements through lazy host callbacks. Events
+owns journal settings validation, checkpoint verification, reverse-cutover
+Outbox drain admission and retirement-proof construction. Existing migration ownership is
 unchanged. This feature intentionally includes both delivery implementations
 for cross-backend cutover; independent publisher features do not enable it.
 The server model path re-exports the owner entity for existing callers.

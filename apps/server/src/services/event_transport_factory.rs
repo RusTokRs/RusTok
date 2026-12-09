@@ -20,7 +20,6 @@ use rustok_events::ContractEventPayload;
 use rustok_iggy::IggyTransport;
 use rustok_iggy::postgres_journal::{
     JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
-    TlsConfig,
 };
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
@@ -180,42 +179,7 @@ fn iggy_start_error(error: impl std::fmt::Display) -> Error {
 pub(crate) fn iggy_journal_replication(
     settings: &IggyJournalSettings,
 ) -> Result<ReplicationConfig> {
-    if [&settings.host, &settings.user, &settings.database]
-        .iter()
-        .any(|value| value.trim().is_empty() || value.trim() != *value)
-        || settings.port == 0
-        || (settings.disable_tls && settings.tls_ca_file.is_some())
-    {
-        return Err(iggy_start_error(
-            "invalid PostgreSQL replication connection settings",
-        ));
-    }
-    let password = settings
-        .password_env
-        .as_ref()
-        .map(|name| {
-            std::env::var(name).map_err(|_| {
-                iggy_start_error("replication password environment variable is unavailable")
-            })
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let tls = if settings.disable_tls {
-        TlsConfig::disabled()
-    } else {
-        TlsConfig::verify_full(settings.tls_ca_file.clone())
-    };
-    let mut replication = ReplicationConfig::new(
-        &settings.host,
-        &settings.user,
-        password,
-        &settings.database,
-        &settings.slot,
-        settings.publication.clone(),
-    )
-    .with_tls(tls);
-    replication.port = settings.port;
-    Ok(replication)
+    rustok_events_module::iggy_journal_replication(settings).map_err(iggy_start_error)
 }
 
 async fn open_configured_iggy(

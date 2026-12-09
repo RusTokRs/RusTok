@@ -278,27 +278,7 @@ pub struct EventSettings {
     pub iggy_journal: Option<IggyJournalSettings>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct IggyJournalSettings {
-    pub host: String,
-    #[serde(default = "default_postgres_port")]
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    pub password_env: Option<String>,
-    pub slot: String,
-    pub publication: String,
-    pub tls_ca_file: Option<std::path::PathBuf>,
-    #[serde(default)]
-    pub disable_tls: bool,
-    /// Additional owner groups that must complete each topic before returning to Outbox.
-    #[serde(default)]
-    pub required_consumer_groups: std::collections::BTreeMap<String, Vec<String>>,
-}
-
-fn default_postgres_port() -> u16 {
-    5432
-}
+pub use rustok_events_module::IggyJournalSettings;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EventBackpressureSettings {

@@ -10,6 +10,10 @@
 pub mod module;
 mod profile;
 pub use profile::EventDeliveryProfile;
+mod journal_settings;
+pub use journal_settings::IggyJournalSettings;
+#[cfg(feature = "iggy-publisher")]
+pub use journal_settings::{iggy_journal_replication, verify_iggy_journal};
 
 #[cfg(feature = "profile-control")]
 pub mod event_delivery_settings;
@@ -18,7 +22,7 @@ mod profile_control;
 #[cfg(feature = "profile-control")]
 pub use profile_control::{
     EventDeliverySettingsError, ProfileChange, desired_profile, save_profile,
-    verify_outbox_drain_for_iggy,
+    prepare_iggy_retirement, verify_outbox_drain_for_iggy,
 };
 
 pub use module::EventsModule;

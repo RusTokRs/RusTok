@@ -1,10 +1,8 @@
 use rustok_iggy::{
     IggyTransport,
-    postgres_journal::{JournalRetirement, PostgresEventJournal, PostgresJournalTransport},
+    postgres_journal::{JournalRetirement, PostgresJournalTransport},
 };
-use rustok_outbox::IggyCutover;
 use rustok_events_module::{ProfileChange, desired_profile};
-use sea_orm::{ConnectionTrait, DbBackend};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -93,8 +91,6 @@ fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
 async fn prepare_outbox_return(
     ctx: &ServerRuntimeContext,
 ) -> crate::error::Result<(PostgresJournalTransport, JournalRetirement)> {
-    // A fresh Iggy installation must provision Outbox before attempting a return.
-    IggyCutover::verify_standalone_drain(ctx.db()).await?;
     let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("Iggy journal settings are missing".into())
     })?;
@@ -103,8 +99,6 @@ async fn prepare_outbox_return(
         .ok_or_else(|| {
             crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
         })?;
-    let transport =
-        PostgresJournalTransport::new(ctx.db_clone(), PostgresEventJournal::new(&settings.slot)?)?;
     let mut groups = settings.required_consumer_groups.clone();
     #[cfg(feature = "mod-product")]
     {
@@ -133,30 +127,14 @@ async fn prepare_outbox_return(
             .or_default()
             .push(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into());
     }
-    for topic_groups in groups.values_mut() {
-        topic_groups.sort_unstable();
-        topic_groups.dedup();
-    }
-    let proof = transport
-        .prepare_retirement(&settings.publication, &broker, &groups)
-        .await?;
-    Ok((transport, proof))
+    Ok(rustok_events_module::prepare_iggy_retirement(ctx.db(), settings, &broker, groups).await?)
 }
 
 async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result<()> {
     let journal = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("PostgreSQL event journal configuration is missing".into())
     })?;
-    if ctx.db().get_database_backend() != sea_orm::DbBackend::Postgres {
-        return Err(crate::error::Error::BadRequest(
-            "The Iggy event journal requires PostgreSQL".into(),
-        ));
-    }
-    crate::services::event_transport_factory::iggy_journal_replication(journal)?;
-    rustok_iggy::postgres_journal::PostgresEventJournal::new(&journal.slot)?
-        .verify_initialized_checkpoint(ctx.db(), &journal.publication)
-        .await?;
-    Ok(())
+    Ok(rustok_events_module::verify_iggy_journal(ctx.db(), journal).await?)
 }
 
 #[cfg(test)]

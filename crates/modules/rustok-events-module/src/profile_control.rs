@@ -1,8 +1,9 @@
 //! Host-global Events profile persistence and commit-time cutover authority.
 use std::future::Future;
 
-use rustok_iggy::postgres_journal::{
-    JournalRetirement, PostgresEventJournal, PostgresJournalTransport,
+use rustok_iggy::{
+    IggyTransport,
+    postgres_journal::{JournalRetirement, PostgresEventJournal, PostgresJournalTransport},
 };
 use rustok_outbox::{IggyCutover, RelayConfig};
 use sea_orm::{
@@ -11,7 +12,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::EventDeliveryProfile;
+use crate::{EventDeliveryProfile, IggyJournalSettings};
 use crate::event_delivery_settings::{self, Entity};
 
 const SINGLETON_ID: i32 = 1;
@@ -116,11 +117,34 @@ pub async fn save_profile(
     let retirement = if change.profile == EventDeliveryProfile::Outbox
         && iggy_journal_is_bound(db).await.map_err(reverse_error)?
     {
+        // A fresh Iggy installation must provision Outbox before attempting a return.
+        IggyCutover::verify_standalone_drain(db).await.map_err(reverse_error)?;
         Some(prepare_retirement.await?)
     } else {
         None
     };
     commit_profile_change(db, change, relay_config, retirement).await
+}
+
+/// Prepare the journal retirement proof from the host's admitted broker and
+/// composed consumer groups. The private commit step revalidates the proof
+/// under the existing transaction fences.
+pub async fn prepare_iggy_retirement(
+    db: &DatabaseConnection,
+    settings: &IggyJournalSettings,
+    broker: &IggyTransport,
+    mut groups: std::collections::BTreeMap<String, Vec<String>>,
+) -> rustok_core::Result<(PostgresJournalTransport, JournalRetirement)> {
+    let transport =
+        PostgresJournalTransport::new(db.clone(), PostgresEventJournal::new(&settings.slot)?)?;
+    for topic_groups in groups.values_mut() {
+        topic_groups.sort_unstable();
+        topic_groups.dedup();
+    }
+    let proof = transport
+        .prepare_retirement(&settings.publication, broker, &groups)
+        .await?;
+    Ok((transport, proof))
 }
 
 /// Commit the desired profile and, when needed, retire the Iggy journal in
