@@ -1576,6 +1576,11 @@ pub(super) async fn channel_reorder_resolution_rules_native(
         let service = ChannelService::new(db.clone());
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
+        let expected_rule_ids = payload
+            .expected_rule_ids
+            .iter()
+            .map(|rule_id| parse_uuid(rule_id, "expected_rule_id"))
+            .collect::<Result<Vec<_>, _>>()?;
         let rule_ids = payload
             .rule_ids
             .iter()
@@ -1585,7 +1590,10 @@ pub(super) async fn channel_reorder_resolution_rules_native(
         let rules = service
             .reorder_resolution_rules(
                 policy_set_uuid,
-                ReorderChannelResolutionRulesInput { rule_ids },
+                ReorderChannelResolutionRulesInput {
+                    expected_rule_ids,
+                    rule_ids,
+                },
             )
             .await
             .map_err(ServerFnError::new)?;

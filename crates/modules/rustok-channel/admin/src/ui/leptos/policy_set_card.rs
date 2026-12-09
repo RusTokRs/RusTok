@@ -28,6 +28,8 @@ pub(super) fn PolicySetCard(
         .iter()
         .map(|rule| rule.id.clone())
         .collect::<Vec<_>>();
+    let rule_count = rule_order.len();
+    let rule_order = StoredValue::new(rule_order);
     let create_form_state = policy_rule_create_form_state(&policy_rules, &channels);
     let policy_rules_for_selection = policy_rules.clone();
     let create_form_state_for_selection = create_form_state.clone();
@@ -486,11 +488,9 @@ pub(super) fn PolicySetCard(
                                 let rule_id = rule.id.clone();
                                 move || editing_rule_id.get().as_deref() == Some(rule_id.as_str())
                             });
-                            let rule_ids_for_reorder_up = rule_order.clone();
-                            let rule_ids_for_reorder_down = rule_order.clone();
                             let inactive_rule_badge = inactive_rule_badge.clone();
                             let can_move_up = index > 0;
-                            let can_move_down = index + 1 < rule_order.len();
+                            let can_move_down = index + 1 < rule_count;
                             let token_for_up = token.clone();
                             let tenant_for_up = tenant.clone();
                             let token_for_down = token.clone();
@@ -573,9 +573,8 @@ pub(super) fn PolicySetCard(
                                                         let policy_set_id = policy_set_id_for_up.clone();
                                                         let policy_set_slug = policy_set_slug_for_up.clone();
                                                         let ui_locale = ui_locale_for_up.clone();
-                                                        let rule_ids_for_reorder = rule_ids_for_reorder_up.clone();
                                                         async move {
-                                                            let Some(rule_ids) = reorder_policy_rule_ids(rule_ids_for_reorder.as_slice(), index, true) else {
+                                                            let Some(payload) = rule_order.with_value(|ids| policy_rule_reorder_payload(ids, index, true)) else {
                                                                 busy.set(false);
                                                                 return;
                                                             };
@@ -583,7 +582,7 @@ pub(super) fn PolicySetCard(
                                                                 token,
                                                                 tenant,
                                                                 policy_set_id.as_str(),
-                                                                &ReorderResolutionRulesPayload { rule_ids },
+                                                                &payload,
                                                             )
                                                             .await;
                                                             match result {
@@ -621,9 +620,8 @@ pub(super) fn PolicySetCard(
                                                         let policy_set_id = policy_set_id_for_down.clone();
                                                         let policy_set_slug = policy_set_slug_for_down.clone();
                                                         let ui_locale = ui_locale_for_down.clone();
-                                                        let rule_ids_for_reorder = rule_ids_for_reorder_down.clone();
                                                         async move {
-                                                            let Some(rule_ids) = reorder_policy_rule_ids(rule_ids_for_reorder.as_slice(), index, false) else {
+                                                            let Some(payload) = rule_order.with_value(|ids| policy_rule_reorder_payload(ids, index, false)) else {
                                                                 busy.set(false);
                                                                 return;
                                                             };
@@ -631,7 +629,7 @@ pub(super) fn PolicySetCard(
                                                                 token,
                                                                 tenant,
                                                                 policy_set_id.as_str(),
-                                                                &ReorderResolutionRulesPayload { rule_ids },
+                                                                &payload,
                                                             )
                                                             .await;
                                                             match result {

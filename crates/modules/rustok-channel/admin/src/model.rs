@@ -303,5 +303,6 @@ pub struct UpdateResolutionRulePayload {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReorderResolutionRulesPayload {
+    pub expected_rule_ids: Vec<String>,
     pub rule_ids: Vec<String>,
 }

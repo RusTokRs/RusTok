@@ -38,6 +38,17 @@ pub enum ChannelError {
 }
 
 impl ChannelError {
+    const STALE_RULE_ORDER: &str =
+        "The rule order changed. Reload the policy set before reordering.";
+
+    pub fn stale_rule_order() -> Self {
+        Self::Conflict(Self::STALE_RULE_ORDER.into())
+    }
+
+    pub fn is_stale_rule_order(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message == Self::STALE_RULE_ORDER)
+    }
+
     const STALE_NAME_EDIT: &str =
         "The name or its editing language changed. Reload the Channel editor before saving.";
 

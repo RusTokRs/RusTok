@@ -222,10 +222,11 @@ or publication semantics.
 
 The owner applies partial rule patches to the latest committed definition.
 Rule creation, edits, removal and reorder share transaction admission with
-channel deletion, which can remove rules through a cascade. Reorder validates
-the submitted order against the current rule IDs and returns the priorities
-it applied. If membership changed, the stale order is rejected without changing
-priorities.
+channel deletion, which can remove rules through a cascade. Reorder takes the
+observed order and proposed order. Both must list the same rules exactly once;
+if the locked order no longer matches the observed order, the command returns a
+conflict without changing priorities. This catches moves from another admin
+even when the rule IDs have not changed.
 
 ## Entry points
 

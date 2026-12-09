@@ -6,8 +6,8 @@
 use crate::model::{
     ChannelAdminBootstrap, ChannelAdminBootstrapRequest, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, ChannelResolutionPredicateRecord,
-    ChannelResolutionRuleRecord, CreateResolutionRulePayload, UpdateChannelPayload,
-    UpdateResolutionRulePayload,
+    ChannelResolutionRuleRecord, CreateResolutionRulePayload, ReorderResolutionRulesPayload,
+    UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,7 +423,10 @@ pub(crate) fn reorder_policy_rule_ids(
         if index == 0 || index >= rule_ids.len() {
             return None;
         }
-    } else if index + 1 >= rule_ids.len() {
+    } else if index
+        .checked_add(1)
+        .is_none_or(|next| next >= rule_ids.len())
+    {
         return None;
     }
 
@@ -434,6 +437,18 @@ pub(crate) fn reorder_policy_rule_ids(
         reordered.swap(index, index + 1);
     }
     Some(reordered)
+}
+
+pub(crate) fn policy_rule_reorder_payload(
+    rule_ids: &[String],
+    index: usize,
+    move_up: bool,
+) -> Option<ReorderResolutionRulesPayload> {
+    let proposed = reorder_policy_rule_ids(rule_ids, index, move_up)?;
+    Some(ReorderResolutionRulesPayload {
+        expected_rule_ids: rule_ids.to_vec(),
+        rule_ids: proposed,
+    })
 }
 
 /// Which workspace of the Channel admin the route subpath names.

@@ -42,7 +42,7 @@ impl PolicyRuleFormState {
 }
 pub(crate) fn policy_rule_create_form_state() -> PolicyRuleFormState { PolicyRuleFormState }
 pub(crate) fn policy_rule_edit_form_state() -> PolicyRuleFormState { PolicyRuleFormState }
-pub(crate) fn reorder_policy_rule_ids() -> Option<Vec<String>> { None }
+pub(crate) fn policy_rule_reorder_payload() -> Option<Vec<String>> { None }
 pub(crate) fn policy_rule_active_update_payload() {}
 pub(crate) struct ChannelLifecycleToggle { pub(crate) next_is_active: bool }
 pub(crate) fn channel_lifecycle_toggle(is_active: bool) -> ChannelLifecycleToggle {
@@ -67,14 +67,14 @@ struct ChannelRecord { id: String }
 
 function uiSource({ rawTransport = false, includeApiCall = false, inlinePolicySelection = false, inlineRuleFormMapping = false, inlineReorderPolicy = false, inlineRulePayload = false, inlineChannelPayload = false, inlineLifecycleCopy = false } = {}) {
   return `
-use crate::core::{CHANNEL_DELETE_FEEDBACK, channel_lifecycle_toggle, channel_policy_selection_cleanup, channel_rename_command, channel_selection_exists, channel_status_badge, policy_rule_active_update_payload, policy_rule_edit_form_state, reorder_policy_rule_ids, PolicyRuleFormState};
+use crate::core::{CHANNEL_DELETE_FEEDBACK, channel_lifecycle_toggle, channel_policy_selection_cleanup, channel_rename_command, channel_selection_exists, channel_status_badge, policy_rule_active_update_payload, policy_rule_edit_form_state, policy_rule_reorder_payload, PolicyRuleFormState};
 use crate::transport;
 
 pub fn ChannelAdmin() {
     let _policy = channel_selection_exists;
     let _policy_cleanup = channel_policy_selection_cleanup;
     let _rule_form = policy_rule_edit_form_state;
-    let _reorder = reorder_policy_rule_ids;
+    let _reorder = policy_rule_reorder_payload;
     let _active_payload = policy_rule_active_update_payload;
     let _toggle = channel_lifecycle_toggle(true);
     let _rename = channel_rename_command("web");

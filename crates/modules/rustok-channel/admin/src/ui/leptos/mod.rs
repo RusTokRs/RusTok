@@ -14,13 +14,13 @@ use crate::core::{
     channel_admin_section_for_subpath, channel_lifecycle_toggle, channel_policy_selection_cleanup,
     channel_rename_command, channel_selection_exists, channel_status_badge,
     policy_rule_active_update_payload, policy_rule_create_form_state, policy_rule_edit_form_state,
-    reorder_policy_rule_ids, selection_matches,
+    policy_rule_reorder_payload, selection_matches,
 };
 use crate::i18n::t;
 use crate::model::{
     BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, CreateChannelPayload, CreateChannelTargetPayload,
-    CreateResolutionPolicySetPayload, ReorderResolutionRulesPayload,
+    CreateResolutionPolicySetPayload,
 };
 use crate::transport;
 

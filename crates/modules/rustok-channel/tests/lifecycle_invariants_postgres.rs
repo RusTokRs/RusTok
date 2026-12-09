@@ -599,7 +599,8 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
             .reorder_resolution_rules(
                 set_id,
                 ReorderChannelResolutionRulesInput {
-                    rule_ids: vec![kept_rule, dropped_rule],
+                    expected_rule_ids: vec![kept_rule, dropped_rule],
+                    rule_ids: vec![dropped_rule, kept_rule],
                 },
             )
             .await
@@ -607,10 +608,7 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
     wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
     gate.commit().await?;
     delete.await??;
-    assert!(matches!(
-        reorder.await?,
-        Err(ChannelError::InvalidPolicyOperation(_))
-    ));
+    assert!(reorder.await?.unwrap_err().is_stale_rule_order());
     let rules = service.list_active_resolution_rules(tenant_id).await?;
     assert_eq!(rules.len(), 1);
     assert_eq!((rules[0].id, rules[0].priority), (kept_rule, 70));

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
@@ -2082,18 +2082,7 @@ impl ChannelService {
         if policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
-        if input.rule_ids.is_empty() {
-            return Err(ChannelError::InvalidPolicyOperation(
-                "rule_ids must not be empty".to_string(),
-            ));
-        }
-        for rule_id in &input.rule_ids {
-            if rule_id.is_nil() {
-                return Err(ChannelError::InvalidPolicyOperation(
-                    "rule_ids must not contain nil UUIDs".to_string(),
-                ));
-            }
-        }
+        validate_rule_permutation(&input.expected_rule_ids, &input.rule_ids)?;
 
         let (txn, _) = self.begin_policy_rule_write(policy_set_id).await?;
         let query = channel_resolution_policy_rule::Entity::find()
@@ -2102,13 +2091,12 @@ impl ChannelService {
         // Lock the whole permutation before the first UPDATE can take the
         // resolution-generation row. Keep validation and the response inside
         // the transaction that applies the order.
-        let rules = Self::lock_rule_selection(&txn, query).all(&txn).await?;
-        if rules.len() != input.rule_ids.len() {
-            return Err(ChannelError::InvalidPolicyOperation(format!(
-                "rule_ids length ({}) does not match policy-set rule count ({})",
-                input.rule_ids.len(),
-                rules.len()
-            )));
+        let mut rules = Self::lock_rule_selection(&txn, query).all(&txn).await?;
+        // Compare in the same order used for policy evaluation and admin
+        // reads. Row locks were taken in ID order, independently of priority.
+        rules.sort_unstable_by_key(|rule| (rule.priority, rule.created_at, rule.id));
+        if !rules.iter().map(|rule| rule.id).eq(input.expected_rule_ids) {
+            return Err(ChannelError::stale_rule_order());
         }
 
         let mut rules_by_id = rules
@@ -2119,8 +2107,8 @@ impl ChannelService {
         let mut priority = 0i32;
         for rule_id in input.rule_ids {
             let rule = rules_by_id.remove(&rule_id).ok_or_else(|| {
-                ChannelError::InvalidPolicyOperation(format!(
-                    "rule '{rule_id}' is duplicated or does not belong to policy set '{policy_set_id}'"
+                DbErr::Custom(format!(
+                    "validated policy permutation lost rule '{rule_id}'"
                 ))
             })?;
             priority = priority.checked_add(10).ok_or_else(|| {
@@ -3194,6 +3182,26 @@ fn normalize_target_value(target_type: ChannelTargetType, raw: &str) -> Option<S
         .filter(|value| value.chars().count() <= CHANNEL_TARGET_VALUE_MAX_CHARS)
 }
 
+fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResult<()> {
+    if expected.is_empty() || expected.len() != desired.len() {
+        return Err(ChannelError::InvalidPolicyOperation(
+            "expected_rule_ids and rule_ids must have the same nonzero length".into(),
+        ));
+    }
+    let ids = |values: &[Uuid]| values.iter().copied().collect::<HashSet<_>>();
+    let expected_ids = ids(expected);
+    let desired_ids = ids(desired);
+    if expected_ids.contains(&Uuid::nil())
+        || expected_ids.len() != expected.len()
+        || expected_ids != desired_ids
+    {
+        return Err(ChannelError::InvalidPolicyOperation(
+            "expected_rule_ids and rule_ids must list the same non-nil rules exactly once".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn normalize_optional_patch_text(raw: String) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -4201,6 +4209,7 @@ mod tests {
             .reorder_resolution_rules(
                 policy_set.id,
                 ReorderChannelResolutionRulesInput {
+                    expected_rule_ids: vec![first.id, second.id, third.id],
                     rule_ids: vec![third.id, first.id, second.id],
                 },
             )
@@ -4215,6 +4224,29 @@ mod tests {
 
         assert_eq!(reordered_ids, vec![third.id, first.id, second.id]);
         assert_eq!(reordered_priorities, vec![10, 20, 30]);
+
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
+        // Another editor still requesting a move from the original order
+        // has the right membership, but is no longer based on the live order.
+        let error = service
+            .reorder_resolution_rules(
+                policy_set.id,
+                ReorderChannelResolutionRulesInput {
+                    expected_rule_ids: vec![first.id, second.id, third.id],
+                    rule_ids: vec![second.id, first.id, third.id],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(error.is_stale_rule_order());
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation
+        );
     }
 
     #[tokio::test]
@@ -4255,7 +4287,10 @@ mod tests {
         let error = service
             .reorder_resolution_rules(
                 policy_set.id,
-                ReorderChannelResolutionRulesInput { rule_ids: vec![] },
+                ReorderChannelResolutionRulesInput {
+                    expected_rule_ids: vec![rule.id],
+                    rule_ids: vec![],
+                },
             )
             .await
             .expect_err("empty reorder payload should be rejected");
