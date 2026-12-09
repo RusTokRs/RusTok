@@ -621,8 +621,8 @@ pub async fn update_user_native(
                     password: None,
                     name: input.name,
                     expected_role_id: None,
-                    role: Some(input.role),
-                    status: Some(input.status),
+                    role: input.role,
+                    status: input.status,
                     custom_fields: None,
                 },
             )
