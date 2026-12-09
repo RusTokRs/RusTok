@@ -49,12 +49,14 @@ shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
 With `profile-control`, Events owns Iggy journal publisher supervision,
 per-topic module delivery (including the historical Outbox-to-Iggy route),
-Outbox retention and owner-operation receipt retention. The host supplies
+Outbox relay supervision, Outbox retention and owner-operation receipt retention. The host supplies
 concrete configuration, decorated listeners and a stop watch, then owns
 registration, joins and connector shutdown. Existing server module paths
 re-export the same owner types. Workers use the shared `rustok-runtime`
 shutdown admission/retry functions, and topic failure tests exercise the
-same join observer as production. No transport-specific worker is enabled
+same join observer as production. The relay owns admitted passes to completion,
+retains panic evidence until the next admitted pass, and exposes its existing
+restart metric. The historical service actor identity is preserved. No transport-specific worker is enabled
 by publisher-only features. The current combined host still requires both
 backends; single-backend worker and installation composition remain open.
 

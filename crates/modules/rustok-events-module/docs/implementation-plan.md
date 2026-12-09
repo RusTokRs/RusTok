@@ -25,7 +25,7 @@ evolves in its owning crates.
   construction. The host supplies the connector, runtime worker authority and
   consumer composition, and owns task/connector lifecycle. Events has no
   migrations of its own. Iggy publisher and module delivery supervisors,
-  Outbox and owner receipt retention workers now live in Events under
+  Outbox relay, Outbox and owner receipt retention workers now live in Events under
   `profile-control`. The host registers their handles, supplies the stop
   watch and joins them before connector shutdown. Shared stop admission
   remains in `rustok-runtime`. Source changes are not runtime verification.
