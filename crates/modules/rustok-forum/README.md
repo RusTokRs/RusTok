@@ -207,6 +207,10 @@ facts resolve. Owner unread projections retain those request-local admissions
 through summary/materialization and recheck the selected unread lookahead;
 changed admission rejects the page with a generic retryable validation error,
 without another external facts request or a stale continuation.
+Storefront unread composition retains the same sibling-only admissions through
+aggregate hydration, including its legacy contextless route. Sparse unread scans
+retain the selected admissions across candidate batches and recheck both the
+returned sequence and the unread lookahead, rejecting duplicate selected IDs.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

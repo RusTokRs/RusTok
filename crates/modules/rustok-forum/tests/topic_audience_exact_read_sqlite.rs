@@ -16,7 +16,7 @@ use rustok_forum::{
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
     ForumTopicAudienceListService, ForumTopicAudiencePolicyService, ForumTopicAudienceReadService,
-    ForumTopicMergeService, ListTopicsFilter, TopicUnreadCursorQuery,
+    ForumTopicMergeService, ForumStorefrontReadStateService, ListTopicsFilter, TopicUnreadCursorQuery,
     MergeForumTopicInput, ModerationService, CreateReplyInput, ReplyService,
     ForumReadModelService, ForumReplyAudienceReadService, ListRepliesFilter, ReplyCursorQuery,
     UpdateTopicInput, UpdateReplyInput,
@@ -1200,4 +1200,106 @@ async fn topic_audience_lists_reject_revocation_during_external_fact_resolution(
         assert!(matches!(error, ForumError::Validation(message) if message.contains("changed during list read")));
         assert!(port.action.lock().unwrap().is_none(), "race must actually execute");
     }
+}
+
+// The third visible topic is the first batch's lookahead. Revoke the first
+// selected topic when that lookahead is evaluated again in the second batch.
+struct SecondCallRevokes {
+    calls: std::sync::atomic::AtomicUsize,
+    race: RacingFactsPort,
+}
+
+#[async_trait]
+impl ForumAudienceFactsPort for SecondCallRevokes {
+    async fn resolve_forum_audience_facts(
+        &self,
+        context: PortContext,
+        request: ForumAudienceFactsRequest,
+    ) -> Result<ForumAudienceFacts, PortError> {
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return Ok(ForumAudienceFacts {
+                tenant_id: request.tenant_id,
+                user_id: request.user_id,
+                trust_level: request.include_trust_level.then_some(8),
+                channel_memberships: Vec::new(),
+                group_memberships: Vec::new(),
+            });
+        }
+        self.race.resolve_forum_audience_facts(context, request).await
+    }
+}
+
+#[tokio::test]
+async fn storefront_unread_scan_rechecks_topics_selected_in_earlier_batches() {
+    let (db, event_bus) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let reader_id = Uuid::new_v4();
+    for user in [admin_id, reader_id] {
+        insert_user(&db, tenant_id, user).await;
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let reader = SecurityContext::new(UserRole::Customer, Some(reader_id));
+    let category = create_category(&db, tenant_id, admin.clone(), "unread-scan-race", None).await;
+    let topics = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    for slug in ["scan-one", "scan-two", "scan-three"] {
+        topics.create(
+            tenant_id, admin.clone(),
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category,
+                title: slug.replace('-', " "),
+                slug: Some(slug.into()),
+                body: rustok_api::RichTextDocument::single_paragraph("Unread race fixture"),
+                metadata: serde_json::json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        ).await.expect("topic fixture");
+    }
+    let filter = ListTopicsFilter {
+        category_id: Some(category), locale: Some("en".into()), per_page: 1,
+        ..Default::default()
+    };
+    let ordered = topics.list(
+        tenant_id, admin.clone(),
+        ListTopicsFilter { per_page: 10, ..filter.clone() },
+    ).await.expect("ordered fixture").items;
+    assert_eq!(ordered.len(), 3);
+    ForumStorefrontReadStateService::new(db.clone(), event_bus.clone())
+        .mark_topic_read_current_visible(
+            tenant_id, ordered[1].id, reader.clone(), "en", Some("en"), None,
+        ).await.expect("middle topic is read");
+    ForumTopicAudiencePolicyService::new(db.clone()).set(
+        tenant_id, ordered[2].id, admin.clone(),
+        SetForumTopicAudiencePolicyInput {
+            constraints: ForumAudienceConstraints {
+                minimum_trust_level: Some(5),
+                ..Default::default()
+            },
+        },
+    ).await.expect("lookahead requires external facts");
+    let port = Arc::new(SecondCallRevokes {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        race: RacingFactsPort {
+            db: db.clone(),
+            event_bus: event_bus.clone(),
+            admin,
+            topic_id: ordered[0].id,
+            action: Mutex::new(Some(ReadRace::Revoke)),
+        },
+    });
+    let service = ForumStorefrontReadStateService::with_audience_facts(
+        db, event_bus, port.clone(),
+    ).with_settings_providers(default_public_settings());
+    let result = service.list_topics_with_unread_audience_visible(
+        tenant_id, reader,
+        read_context(tenant_id, reader_id, None, "storefront-unread-scan-race")
+            .with_deadline(Duration::from_secs(30)),
+        filter, Some("en"), true,
+    ).await;
+    assert!(matches!(result, Err(ForumError::Validation(message)) if message.contains("changed during list read")));
+    assert_eq!(port.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(port.race.action.lock().unwrap().is_none());
 }

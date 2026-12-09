@@ -36,9 +36,9 @@ pub struct ForumTopicAudiencePage {
 
 /// Private, request-local proof for a hydrated page. The final admission, when
 /// present beyond items.len(), is the visible lookahead behind its cursor.
-struct AdmittedTopicAudiencePage {
-    page: ForumTopicAudiencePage,
-    admissions: Vec<TopicReadAdmission>,
+pub(super) struct AdmittedTopicAudiencePage {
+    pub(super) page: ForumTopicAudiencePage,
+    pub(super) admissions: Vec<TopicReadAdmission>,
 }
 
 /// Which read contract a topic-list scan enforces.
@@ -137,9 +137,22 @@ impl ForumTopicAudienceListService {
         tenant_id: Uuid,
         security: SecurityContext,
         context: PortContext,
-        mut filter: ListTopicsFilter,
+        filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumTopicAudiencePage> {
+        Ok(self.list_authenticated_storefront_admitted(
+            tenant_id, security, context, filter, fallback_locale,
+        ).await?.page)
+    }
+
+    pub(super) async fn list_authenticated_storefront_admitted(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        context: PortContext,
+        mut filter: ListTopicsFilter,
+        fallback_locale: Option<&str>,
+    ) -> ForumResult<AdmittedTopicAudiencePage> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
         let locale = context.locale.trim().to_string();
         if locale.is_empty() {
@@ -150,7 +163,7 @@ impl ForumTopicAudienceListService {
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
         filter.locale = Some(locale);
-        self.list_visible(
+        self.list_visible_admitted(
             tenant_id,
             security,
             viewer,
@@ -165,16 +178,16 @@ impl ForumTopicAudienceListService {
 
     /// Compatibility callers without transport context still enforce the complete
     /// storefront audience using only local facts; missing owner facts deny.
-    pub(super) async fn list_contextless_storefront_visible(
+    pub(super) async fn list_contextless_storefront_admitted(
         &self,
         tenant_id: Uuid,
         security: SecurityContext,
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
         channel_slug: Option<&str>,
-    ) -> ForumResult<ForumTopicAudiencePage> {
+    ) -> ForumResult<AdmittedTopicAudiencePage> {
         let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?;
-        self.list_visible(
+        self.list_visible_admitted(
             tenant_id, security, viewer, filter, fallback_locale,
             TopicListAudience::Storefront { channel_slug },
         ).await
@@ -398,7 +411,7 @@ impl ForumTopicAudienceListService {
         Ok(())
     }
 
-    async fn recheck_admissions(
+    pub(super) async fn recheck_admissions(
         &self,
         tenant_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
@@ -543,7 +556,7 @@ impl ForumTopicAudienceListService {
     }
 }
 
-fn topic_list_changed() -> ForumError {
+pub(super) fn topic_list_changed() -> ForumError {
     ForumError::Validation("Forum topic audience changed during list read; retry the page".into())
 }
 
