@@ -175,6 +175,7 @@ flex.workspace = true
 rustok-core = { workspace = true, features = ["server"] }
 rustok-migrations.workspace = true
 rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
+rustok-taxonomy-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 rustok-test-utils.workspace = true
 sea-orm-migration.workspace = true
 tokio-stream = { version = "0.1", features = ["net"] }

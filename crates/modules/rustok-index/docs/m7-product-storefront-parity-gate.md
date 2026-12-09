@@ -34,11 +34,23 @@ absence and key4 promotion (15 PostgreSQL tests across the retained packets). Re
 checkpoint redelivery uses the attached Index source; this is not broker delivery,
 production admission or a full serving-readiness claim.
 
-The standalone Product filtered list has an opt-in read of strict Product
-category parent identities over the Taxonomy gRPC boundary. Product remains the
-owner of category lifecycle and subtree selection; Taxonomy is the owner of
-parent links. This does not yet expose category-subtree resolution on the Product
-gRPC port used by materialized Index comparison, and mounts no new route.
+The standalone Product filtered list and the separate, typed
+`ResolveStorefrontCategorySubtree` read share the same category resolver.
+Product owns lifecycle and subtree selection; Taxonomy owns parent links.
+The Index comparison calls the selected Product provider, never Taxonomy or
+the Product database directly. An empty response is an explicit no-match.
+A missing provider, malformed or oversized response, failed owner read, or
+elapsed deadline cannot remove the filter. This does not mount a new storefront
+route or grant serving admission.
+
+When both filters are set, the test-only executor resolves the category
+subtree and attribute terms through the two narrow capabilities of the same
+selected Product runtime, then intersects their predicates in Index. Both
+owner reads and the Index query share one comparison deadline. Neither a
+missing capability nor a failed owner call can fall back to an admin port,
+drop one predicate, or select an Index page. The two owner operations use
+separate read snapshots; this is not evidence of atomicity across Product,
+Taxonomy and Index while concurrent writes are in flight.
 
 ## Query Graph Direct — isolated execution evidence
 

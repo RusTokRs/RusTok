@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -72,8 +72,10 @@ pub(crate) enum ProductStorefrontIndexPageScopeDecision {
 
 #[derive(Debug, Error)]
 pub(crate) enum ProductStorefrontIndexShadowProjectionError {
-    #[error("Product Storefront shadow schema-read capability is unavailable")]
-    SchemaReadPortUnavailable,
+    #[error("Product Storefront shadow attribute-filter capability is unavailable")]
+    AttributeFilterReadPortUnavailable,
+    #[error("Product Storefront shadow category-read capability is unavailable")]
+    CategoryReadPortUnavailable,
     #[error("Product Storefront shadow request tenant identity is invalid")]
     InvalidTenant,
     #[error(
@@ -364,51 +366,62 @@ impl ProductStorefrontIndexShadowExecutor {
         super::storefront_shadow::reject_owner_title_search(query.search.as_deref())?;
         let tenant_id = Uuid::parse_str(context.tenant_id.as_str())
             .map_err(|_| ProductStorefrontIndexShadowProjectionError::InvalidTenant)?;
-        let (category_subtree, resolved) = if query.category_id.is_none()
-            && query.attribute_filters.is_empty()
-        {
-            (None, Vec::new())
-        } else if query.category_id.is_none()
-            && let Some(filters) = self.product.storefront_attribute_filter_read_port()
-        {
-            let mut filter_context = context.clone();
-            filter_context.channel = public_channel_slug.clone();
-            let resolved = filters
-                .resolve_storefront_attribute_filters(
-                    filter_context,
-                    ProductStorefrontAttributeFilterResolutionRequest {
-                        fallback_locale: fallback_locale.clone(),
-                        filters: query.attribute_filters.clone(),
-                    },
-                )
-                .await
-                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
-            (None, resolved)
-        } else {
-            let schema_read = self
+        let has_owner_predicates =
+            query.category_id.is_some() || !query.attribute_filters.is_empty();
+        let context_deadline = context.deadline_ms.and_then(|budget| {
+            Instant::now().checked_add(Duration::from_millis(budget.min(30_000)))
+        });
+        let predicate_deadline = deadline.into_iter().chain(context_deadline).min();
+        let owner_context = || {
+            let mut context = context.clone();
+            if let Some(deadline) = predicate_deadline {
+                context.deadline_ms = Some(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .try_into()
+                        .unwrap_or(u64::MAX),
+                );
+            }
+            context
+        };
+        // Require only the capabilities needed for the selected filters. Neither
+        // missing owners nor an RPC error may become an unrestricted Index query.
+        let category_subtree = if let Some(root) = query.category_id {
+            let port = self
                 .product
-                .schema_read_port()
-                .ok_or(ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)?;
-            let category_subtree = match query.category_id {
-                Some(category_id) => Some(
-                    schema_read
-                        .resolve_storefront_category_subtree(context.clone(), category_id)
-                        .await
-                        .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
-                ),
-                None => None,
-            };
-            let resolved = schema_read
-                .resolve_storefront_attribute_filters(
-                    context.clone(),
-                    ProductStorefrontAttributeFilterResolutionRequest {
-                        fallback_locale: fallback_locale.clone(),
-                        filters: query.attribute_filters.clone(),
-                    },
-                )
-                .await
+                .storefront_category_read_port()
+                .ok_or(ProductStorefrontIndexShadowProjectionError::CategoryReadPortUnavailable)?;
+            let scoped = owner_context();
+            scoped
+                .require_read_semantics()
+                .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?;
+            Some(
+                port.resolve_storefront_category_subtree(scoped, root)
+                    .await
+                    .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
+            )
+        } else {
+            None
+        };
+        let resolved = if query.attribute_filters.is_empty() {
+            Vec::new()
+        } else {
+            let mut scoped = owner_context();
+            scoped.channel = public_channel_slug.clone();
+            scoped
+                .require_read_semantics()
                 .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
-            (category_subtree, resolved)
+            let request = ProductStorefrontAttributeFilterResolutionRequest {
+                fallback_locale: fallback_locale.clone(),
+                filters: query.attribute_filters.clone(),
+            };
+            let port = self.product.storefront_attribute_filter_read_port().ok_or(
+                ProductStorefrontIndexShadowProjectionError::AttributeFilterReadPortUnavailable,
+            )?;
+            port.resolve_storefront_attribute_filters(scoped, request)
+                .await
+                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?
         };
         let index_query = build_product_storefront_index_shadow_query(
             tenant_id,
@@ -419,7 +432,12 @@ impl ProductStorefrontIndexShadowExecutor {
             category_subtree,
             resolved,
         )?;
-        let page = match deadline {
+        let index_deadline = if has_owner_predicates {
+            predicate_deadline
+        } else {
+            deadline
+        };
+        let page = match index_deadline {
             Some(deadline) => {
                 self.index
                     .execute_localized_query_before(index_query, deadline)

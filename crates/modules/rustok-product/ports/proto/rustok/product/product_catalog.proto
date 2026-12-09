@@ -4,7 +4,7 @@ package rustok.product;
 
 // Product owns canonical request/response DTOs. Protobuf owns RPC identity,
 // framing, deadlines, and status semantics. Legacy catalog operations use
-// JSON envelopes; post-page Storefront reads use typed protobuf messages.
+// JSON envelopes; newer Storefront reads use typed protobuf messages.
 service ProductCatalogReadService {
   rpc ReadProductProjection(JsonRequest) returns (JsonResponse);
   rpc ReadVariantProductProjection(JsonRequest) returns (JsonResponse);
@@ -15,6 +15,7 @@ service ProductCatalogReadService {
   rpc ListFilteredPublishedProducts(JsonRequest) returns (JsonResponse);
   rpc LoadStorefrontCardDetails(StorefrontBatchRequest) returns (StorefrontCardDetailsResponse);
   rpc HydrateStorefrontTags(StorefrontBatchRequest) returns (StorefrontTagHydrationResponse);
+  rpc ResolveStorefrontCategorySubtree(StorefrontCategorySubtreeRequest) returns (StorefrontCategorySubtreeResponse);
   rpc ResolveStorefrontAttributeFilters(StorefrontAttributeFiltersRequest) returns (StorefrontAttributeFiltersResponse);
   rpc LoadStorefrontCatalogFacets(JsonRequest) returns (JsonResponse);
   rpc ReadStorefrontProductProjection(JsonRequest) returns (JsonResponse);
@@ -110,6 +111,21 @@ message StorefrontBatchError {
   bool retryable = 2;
 }
 
+// Product category lifecycle + Taxonomy hierarchy. No claimed principal.
+message StorefrontCategorySubtreeRequest {
+  string tenant_id = 1;
+  string correlation_id = 2;
+  string locale = 3;
+  optional string traceparent = 4;
+  optional string causation_id = 5;
+  uint64 deadline_ms = 6;
+  bytes root_category_id = 7;
+}
+
+message StorefrontCategorySubtreeResponse {
+  // Root first; empty is an explicit no-match, never an omitted filter.
+  repeated bytes category_ids = 1;
+}
 message StorefrontAttributeFiltersRequest {
   // Reuse the storefront request context; product IDs and currency must be absent.
   StorefrontBatchRequest context = 1;
