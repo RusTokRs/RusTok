@@ -190,6 +190,7 @@ mod tests {
         };
 
         let result = execute_content_moderation(DirectExecutionRequest {
+            run_id: uuid::Uuid::new_v4(),
             task_slug: "content_moderation".to_string(),
             task_input_json: serde_json::to_value(input).unwrap(),
             requested_locale: Some("ru".to_string()),

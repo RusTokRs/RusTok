@@ -11,11 +11,10 @@
 ## Domain Collaborations
 - Collaborates with `rustok-ai-content`, `rustok-ai-order`, `rustok-ai-product`, and `rustok-ai-media` for vertical AI tasks.
 - Collaborates with `rustok-ai-admin` as a registered admin module package.
-- Product tasks use the Product ports. Blog drafting uses the owner writer
-  only with the distribution-selected `mod-blog` feature. When Blog is
-  absent, the draft handler is not registered, and saved Blog tasks fail
-  before provider execution instead of falling back to generic AI.
-
+- Product tasks use the Product connector. Blog drafting uses the optional AI
+  Blog draft port; the connector alone adapts it to Blog. When unavailable,
+  saved Blog tasks fail closed without generic provider fallback. Existing
+  posts must be unscheduled drafts; Blog owns version and publication checks.
 ## Public surface
 - `pub mod module`: Native module definition (`AiModule`).
 - `pub mod agent`: Agent descriptor catalog, stage statuses, and principals (`AgentCatalog`, `AgentDescriptor`, `AgentKind`, `AgentPrincipal`).

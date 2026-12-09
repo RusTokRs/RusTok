@@ -185,6 +185,7 @@ Product/search Next storefront metadata boundary update as of 2026-07-02: `apps/
 | `ai_media_connector` | none | `not_started` | `not_started` | `no_ui_boundary` | [Implementation plan](../../crates/modules/rustok-ai-media-connector/docs/implementation-plan.md); Tenant-scoped storage for AI-generated images through the Media owner |
 | `ai_order_connector` | none | `not_started` | `in_progress` | `no_ui_boundary` | [Implementation plan](../../crates/modules/rustok-ai-order-connector/docs/implementation-plan.md); Tenant-scoped read-only order status for AI through the Order owner |
 | `ai_product_connector` | none | `not_started` | `in_progress` | `no_ui_boundary` | [Implementation plan](../../crates/modules/rustok-ai-product-connector/docs/implementation-plan.md); Tenant-scoped AI catalogue enrichment and localized copy through Product |
+| `ai_blog_connector` | none | `not_started` | `in_progress` | `no_ui_boundary` | [Implementation plan](../../crates/modules/rustok-ai-blog-connector/docs/implementation-plan.md); Unpublished editorial draft generation through the Blog owner |
 
 The `modules` control-plane remains `boundary_ready`: registry validation automation evidence is one typed `ModuleGovernanceAutomatedCheck` to `RegistryAutomatedCheckLifecycle` chain. The owner rejects blank or duplicate checks, exposes only valid normalized persisted entries, orders lifecycle events deterministically by `created_at` and `id`, and GraphQL/native Admin render the newest non-empty owner event without raw JSON parsing or empty placeholder checks.
 
@@ -497,6 +498,7 @@ Synchronization with `modules.toml`: updated per manifest composition as of 2026
 | `ai_media_connector` | `rustok-ai-media-connector` | `ai`, `media` | Tenant-scoped storage for AI-generated images through the Media owner |
 | `ai_order_connector` | `rustok-ai-order-connector` | `ai`, `order` | Tenant-scoped read-only order status for AI through the Order owner |
 | `ai_product_connector` | `rustok-ai-product-connector` | `ai`, `product` | Tenant-scoped AI catalogue enrichment and localized copy through Product |
+| `ai_blog_connector` | `rustok-ai-blog-connector` | `ai`, `blog` | Unpublished editorial draft generation through the Blog owner |
 
 Native Blog, Forum, and Forms Install/Uninstall select runtime and Leptos
 contributions from the candidate snapshot without changing the serving
@@ -621,6 +623,7 @@ This board defines the canonical transition class, data ownership boundary, pred
 | `ai_media_connector` | `Stateless` | `data boundary: none` | none | `DeniedMaintenanceOnly` | Draft identity; release and rollback execution unverified; [owner plan](../../crates/modules/rustok-ai-media-connector/docs/implementation-plan.md) |
 | `ai_order_connector` | `Stateless` | `data boundary: none` | none | `DeniedMaintenanceOnly` | Embedded read binding; release and rollback execution unverified; [owner plan](../../crates/modules/rustok-ai-order-connector/docs/implementation-plan.md) |
 | `ai_product_connector` | `Stateless` | `data boundary: none` | none | `DeniedMaintenanceOnly` | Narrow runtime binding; release and rollback execution unverified; [owner plan](../../crates/modules/rustok-ai-product-connector/docs/implementation-plan.md) |
+| `ai_blog_connector` | `Stateless` | `data boundary: none` | none | `DeniedMaintenanceOnly` | Embedded draft binding; release and rollback execution unverified; [owner plan](../../crates/modules/rustok-ai-blog-connector/docs/implementation-plan.md) |
 
 ## Important Rules
 

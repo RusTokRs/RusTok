@@ -14408,7 +14408,6 @@ dependencies = [
  "rustok-ai-order",
  "rustok-ai-product",
  "rustok-api",
- "rustok-blog",
  "rustok-core",
  "rustok-mcp",
  "rustok-outbox",
@@ -14416,7 +14415,6 @@ dependencies = [
  "rustok-product-ports",
  "rustok-runtime",
  "rustok-secrets",
- "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-test-utils",
  "schemars 1.2.3",
@@ -14484,6 +14482,25 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-ai-blog-connector"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-ai",
+ "rustok-api",
+ "rustok-blog",
+ "rustok-core",
+ "rustok-outbox",
+ "rustok-rbac",
+ "rustok-taxonomy",
+ "sea-orm",
+ "sea-orm-migration",
+ "tokio",
  "uuid",
 ]
 
@@ -15938,6 +15955,7 @@ dependencies = [
  "rust_decimal",
  "rustok-accounting",
  "rustok-ai",
+ "rustok-ai-blog-connector",
  "rustok-ai-media-connector",
  "rustok-ai-order-connector",
  "rustok-ai-product-connector",
@@ -18888,6 +18906,7 @@ dependencies = [
  "rustok-accounting",
  "rustok-admin",
  "rustok-ai",
+ "rustok-ai-blog-connector",
  "rustok-ai-media-connector",
  "rustok-ai-order-connector",
  "rustok-ai-product-connector",

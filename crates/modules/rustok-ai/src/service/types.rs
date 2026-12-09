@@ -14,13 +14,14 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::blog_draft::{AiBlogDraftPort, SharedAiBlogDraftFactory};
 use crate::generated_image_sink::{GeneratedImageSink, SharedGeneratedImageSinkFactory};
-use crate::order_status_reader::{AiOrderStatusReader, SharedAiOrderStatusReaderFactory};
-use crate::product_catalog::{AiProductCopyWriter, AiProductReader, SharedAiProductCatalogFactory};
 use crate::model::{
     AiRunDecisionTrace, ChatMessageRole, ExecutionMode, ExecutionOverride, ProviderCapability,
     ProviderUsagePolicy, ToolCall, ToolTrace,
 };
+use crate::order_status_reader::{AiOrderStatusReader, SharedAiOrderStatusReaderFactory};
+use crate::product_catalog::{AiProductCopyWriter, AiProductReader, SharedAiProductCatalogFactory};
 use crate::{AiError, AiResult, AiTaskDataClassification, ProviderSlug, ProviderTargetId};
 
 type AiRunCancellationSenders = HashMap<Uuid, watch::Sender<()>>;
@@ -52,6 +53,7 @@ pub struct AiHostRuntime {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     module_registry: ModuleRegistry,
+    blog_draft_port: Option<Arc<dyn AiBlogDraftPort>>,
     generated_image_sink: Option<Arc<dyn GeneratedImageSink>>,
     alloy_runtime: Option<alloy::SharedAlloyRuntime>,
     secret_registry: SecretResolverRegistry,
@@ -125,6 +127,11 @@ pub fn ai_host_runtime_from_context(
         egress_policy,
         provider_targets,
     )
+    .with_blog_draft_port(
+        context
+            .shared_get::<SharedAiBlogDraftFactory>()
+            .and_then(|factory| (factory.0)(context)),
+    )
     .with_generated_image_sink(
         context
             .shared_get::<SharedGeneratedImageSinkFactory>()
@@ -151,6 +158,7 @@ impl AiHostRuntime {
             db,
             event_bus,
             module_registry,
+            blog_draft_port: None,
             generated_image_sink: None,
             alloy_runtime: None,
             secret_registry,
@@ -164,6 +172,15 @@ impl AiHostRuntime {
             test_inference_engine: None,
             cancellations: Arc::clone(&AI_RUN_CANCELLATIONS),
         }
+    }
+
+    pub(crate) fn with_blog_draft_port(mut self, port: Option<Arc<dyn AiBlogDraftPort>>) -> Self {
+        self.blog_draft_port = port;
+        self
+    }
+
+    pub(crate) fn blog_draft_port(&self) -> Option<Arc<dyn AiBlogDraftPort>> {
+        self.blog_draft_port.clone()
     }
 
     pub(crate) fn with_generated_image_sink(
@@ -200,9 +217,7 @@ impl AiHostRuntime {
 
     pub(crate) fn with_product_catalog_command_port(
         mut self,
-        product_catalog_command_port: Option<
-            Arc<dyn AiProductCopyWriter>,
-        >,
+        product_catalog_command_port: Option<Arc<dyn AiProductCopyWriter>>,
     ) -> Self {
         self.product_catalog_command_port = product_catalog_command_port;
         self
@@ -248,15 +263,11 @@ impl AiHostRuntime {
         self.order_status_port.clone()
     }
 
-    pub(crate) fn product_catalog_read_port(
-        &self,
-    ) -> Option<Arc<dyn AiProductReader>> {
+    pub(crate) fn product_catalog_read_port(&self) -> Option<Arc<dyn AiProductReader>> {
         self.product_catalog_read_port.clone()
     }
 
-    pub(crate) fn product_catalog_command_port(
-        &self,
-    ) -> Option<Arc<dyn AiProductCopyWriter>> {
+    pub(crate) fn product_catalog_command_port(&self) -> Option<Arc<dyn AiProductCopyWriter>> {
         self.product_catalog_command_port.clone()
     }
 

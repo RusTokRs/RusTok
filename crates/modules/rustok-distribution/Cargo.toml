@@ -42,7 +42,7 @@ mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-mark
 mod-accounting = ["dep:rustok-accounting"]
 mod-moderation = ["dep:rustok-moderation"]
 mod-content = ["dep:rustok-content", "rustok-content/graphql", "rustok-content-orchestration/mod-content"]
-mod-blog = ["rustok-ai?/mod-blog", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog"]
+mod-blog = ["dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy", "rustok-content-orchestration/mod-blog"]
 mod-tasks = ["dep:rustok-tasks"]
 mod-calendar = ["dep:rustok-calendar"]
 mod-calls = ["dep:rustok-calls"]
@@ -75,6 +75,7 @@ mod-digital_key = ["dep:rustok-digital-key"]
 mod-ai_media_connector = ["dep:rustok-ai-media-connector", "mod-ai", "mod-media"]
 mod-ai_order_connector = ["dep:rustok-ai-order-connector", "mod-ai", "mod-order"]
 mod-ai_product_connector = ["dep:rustok-ai-product-connector", "mod-ai", "mod-product"]
+mod-ai_blog_connector = ["dep:rustok-ai-blog-connector", "mod-ai", "mod-blog"]
 
 [dependencies]
 rustok-tasks = { workspace = true, optional = true }
@@ -166,6 +167,7 @@ rustok-digital-key = { workspace = true, optional = true, features = ["server"] 
 rustok-ai-media-connector = { workspace = true, optional = true }
 rustok-ai-order-connector = { workspace = true, optional = true }
 rustok-ai-product-connector = { workspace = true, optional = true }
+rustok-ai-blog-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-graphql.workspace = true

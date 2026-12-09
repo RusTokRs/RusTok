@@ -1,0 +1,36 @@
+[package]
+name = "rustok-ai-blog-connector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Unpublished editorial draft generation through the Blog owner"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+async-trait.workspace = true
+rustok-ai = { workspace = true, features = ["blog-draft-access"] }
+rustok-api.workspace = true
+rustok-blog.workspace = true
+rustok-rbac.workspace = true
+sea-orm.workspace = true
+uuid.workspace = true
+rustok-core.workspace = true
+sea-orm-migration.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+rustok-outbox.workspace = true
+rustok-taxonomy.workspace = true
+tokio.workspace = true
+
+[features]
+default = []

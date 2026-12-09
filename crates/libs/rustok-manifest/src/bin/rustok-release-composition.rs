@@ -77,6 +77,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shipped_blog_connector_follows_owner_membership_without_selecting_blog() {
+        let manifest =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let server = include_str!("../../../../../apps/server/Cargo.toml");
+        let connectors = manifest
+            .modules
+            .iter()
+            .filter(|(_, module)| module.automatic_connector == Some(true))
+            .map(|(slug, module)| {
+                (
+                    slug.clone(),
+                    module
+                        .depends_on
+                        .clone()
+                        .expect("automatic connector owners"),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut installed = manifest
+            .modules
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        let slug = "ai_blog_connector";
+        assert!(installed.remove(slug));
+        let delta = rustok_manifest::connectors::reconcile(&connectors, &installed).unwrap();
+        assert_eq!(delta.add, [slug.to_owned()].into());
+        installed.extend(delta.add);
+        assert!(
+            server_features_with_connectors(server, |name| installed.contains(name), [slug])
+                .unwrap()
+                .iter()
+                .any(|name| name == "mod-ai_blog_connector")
+        );
+
+        for owner in ["ai", "blog"] {
+            let mut selected = installed.clone();
+            assert!(selected.remove(owner));
+            let delta = rustok_manifest::connectors::reconcile(&connectors, &selected).unwrap();
+            assert!(delta.remove.contains(slug));
+            assert!(delta.add.is_empty());
+            if owner == "blog" {
+                assert_eq!(delta.remove, [slug.to_owned()].into());
+                selected.retain(|name| !delta.remove.contains(name));
+                let roots = server_features_with_connectors(
+                    server,
+                    |name| selected.contains(name),
+                    connectors
+                        .keys()
+                        .filter(|name| selected.contains(*name))
+                        .map(String::as_str),
+                )
+                .unwrap();
+                let graph = native_build::ServerFeatureGraph::from_cargo_toml(server).unwrap();
+                let modules = graph.effective_module_slugs(&roots).unwrap();
+                assert!(modules.contains("ai"));
+                assert!(!modules.contains("blog"));
+                assert!(!modules.contains(slug));
+            }
+        }
+    }
+
+    #[test]
     fn release_selects_only_reviewed_connector_features() {
         let cargo = r#"
 [features]

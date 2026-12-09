@@ -174,6 +174,11 @@ both the deployment-selected region and profile.
 - Ships a large Leptos operator/admin UI package in `crates/modules/rustok-ai/admin`.
 - Ships a large Next.js operator/admin UI package through `apps/next-admin/packages/rustok-ai`.
 
+The optional [AI Blog connector](../rustok-ai-blog-connector/README.md) exposes the
+`blog_draft` operation only when AI, Blog and the connector are operational in
+the tenant. Generation does not publish or schedule posts, and cannot edit a
+published, archived or scheduled post.
+
 ## Entry points
 
 - `ProviderSlug`, `ProviderFeature`, `provider_catalog()`

@@ -143,7 +143,7 @@ if (graphqlRateLimit.module !== 'blog' || graphqlRateLimit.surface !== 'graphql_
 if (graphqlRateLimit.status !== 'executable_no_compile' || graphqlRateLimit.compile_policy !== 'not_run_by_request') fail('GraphQL rate-limit status drift');
 if (registry.evidence.ai_richtext_boundary !== aiRichtextBoundaryPath) fail('AI richtext boundary registry path drift');
 if (aiRichtextBoundary.module !== 'blog' || aiRichtextBoundary.surface !== 'ai_blog_draft_richtext_boundary') fail('AI richtext boundary identity drift');
-if (aiRichtextBoundary.status !== 'source_verified_no_compile' || aiRichtextBoundary.compile_policy !== 'not_run_by_request') fail('AI richtext boundary status drift');
+if (aiRichtextBoundary.schema_version !== 2 || aiRichtextBoundary.status !== 'source_contract') fail('AI richtext boundary status drift');
 const dependency = registry.provider_dependencies?.[0];
 if (!dependency) fail('missing comments provider dependency');
 if (dependency.module !== 'comments' || dependency.registry !== providerPath) fail('provider dependency identity drift');

@@ -95,6 +95,7 @@ This index contains one entry for each live local plan. Local plans own the curr
 | `ai_media_connector` | [plan](../../crates/modules/rustok-ai-media-connector/docs/implementation-plan.md) | `not_started` | Specify owner operations and invariants before persistence, transports or live UI. |
 | `ai_order_connector` | [plan](../../crates/modules/rustok-ai-order-connector/docs/implementation-plan.md) | `in_progress` | Verify admitted native rollout and removal of the embedded read-only binding. |
 | `ai_product_connector` | [plan](../../crates/modules/rustok-ai-product-connector/docs/implementation-plan.md) | `in_progress` | Verify admitted rollout of the localized-copy binding. |
+| `ai_blog_connector` | [plan](../../crates/modules/rustok-ai-blog-connector/docs/implementation-plan.md) | `in_progress` | Embedded draft binding retained; no remote transport or deployment evidence. |
 
 ## Maintenance rules
 

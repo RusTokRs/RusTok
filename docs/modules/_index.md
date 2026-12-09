@@ -157,6 +157,7 @@ Module local documentation lives inside the crates themselves at
 | `rustok-ai-media-connector` | [docs](../../crates/modules/rustok-ai-media-connector/docs/README.md) | [plan](../../crates/modules/rustok-ai-media-connector/docs/implementation-plan.md) |
 | `rustok-ai-order-connector` | [docs](../../crates/modules/rustok-ai-order-connector/docs/README.md) | [plan](../../crates/modules/rustok-ai-order-connector/docs/implementation-plan.md) |
 | `rustok-ai-product-connector` | [docs](../../crates/modules/rustok-ai-product-connector/docs/README.md) | [plan](../../crates/modules/rustok-ai-product-connector/docs/implementation-plan.md) |
+| `rustok-ai-blog-connector` | [docs](../../crates/modules/rustok-ai-blog-connector/docs/README.md) | [plan](../../crates/modules/rustok-ai-blog-connector/docs/implementation-plan.md) |
 
 ## Module UI Packages
 

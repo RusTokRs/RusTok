@@ -119,7 +119,7 @@ as zero.
 
 Required remaining cross-owner work:
 
-1. Reconcile existing `blog_post.comment_count` values from authoritative
+1. Run a one-time reconciliation of existing `blog_post.comment_count` values from authoritative
    Comments state. Historical delivery deltas are not a source of truth. The
    operator-only `blog reconcile-comment-counts` command now processes
    tenant-scoped, bounded post-ID pages and can resume with `--after-post-id`.
@@ -1208,20 +1208,17 @@ backend failure is fail-closed. The retained no-compile harness is
 `graphql_rate_limit` leaf gate in the Blog FBA test chain; mounted Redis
 execution remains maintainer-owned.
 
-### AI Blog owner boundary
+### AI Blog connector boundary
 
-The AI Blog draft writer in `crates/modules/rustok-ai/src/direct.rs` reads existing
-source material through `content_plain_text`, converts generated create and
-update text with `article_document_from_plain_text`, and persists drafts with
-`publish: false` through `PostService`.
-
-The private AI Blog owner shim at `crates/modules/rustok-ai/src/rustok_blog.rs` exports
-only `CreatePostInput`, `PostResponse`, `PostService`, `UpdatePostInput`, and
-`richtext`. Owner migrations and other Blog internals are outside this boundary.
-Evidence is recorded in
-`crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json`; the
-fail-closed source gate is `scripts/verify/verify-blog-ai-richtext-boundary.mjs`
-with fixture `scripts/verify/verify-blog-ai-richtext-boundary.test.mjs`.
+The [AI Blog connector](../../rustok-ai-blog-connector/README.md) is the
+only adapter from the AI-owned draft port to Blog. It adapts generated plain
+text with Blog's `article_document_from_plain_text`. Blog creates with
+`publish: false`, and owns the revision- and state-checked update of unscheduled
+editorial drafts. AI does not depend on the Blog crate.
+Source evidence is recorded in
+`crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json`
+and verified by `scripts/verify/verify-blog-ai-richtext-boundary.mjs` with fixture
+`scripts/verify/verify-blog-ai-richtext-boundary.test.mjs`.
 
 ## 2026-07-30 source re-audit
 

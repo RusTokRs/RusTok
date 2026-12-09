@@ -14,13 +14,14 @@ workspace = true
 [features]
 default = []
 migrations = ["dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
-mod-blog = ["server", "dep:rustok-blog-owner"]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 fastembed = ["server", "dep:rig-fastembed"]
+blog-draft-access = ["rustok-api/runtime"]
 generated-image-sink = ["rustok-api/runtime"]
 order-status-reader = ["rustok-api/runtime"]
 product-catalog-access = ["rustok-api/runtime"]
 server = [
+  "blog-draft-access",
   "generated-image-sink",
   "order-status-reader",
   "product-catalog-access",
@@ -74,7 +75,6 @@ rustok-ai-product = { workspace = true, optional = true }
 rustok-ai-media = { workspace = true, optional = true }
 rustok-ai-alloy.workspace = true
 rustok-api.workspace = true
-rustok-blog-owner = { package = "rustok-blog", path = "../rustok-blog", optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-mcp = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
@@ -98,7 +98,6 @@ uuid.workspace = true
 [dev-dependencies]
 rustok-outbox.workspace = true
 rig = { workspace = true, features = ["test-utils"] }
-rustok-taxonomy.workspace = true
 rustok-test-utils.workspace = true
 rustok-product.workspace = true
 rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }

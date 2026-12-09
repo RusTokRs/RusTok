@@ -628,6 +628,8 @@ mod tests {
     }
 }
 
+#[cfg(feature = "blog-draft-access")]
+pub mod blog_draft;
 pub mod generated_image_sink;
 pub mod order_status_reader;
 pub mod product_catalog;

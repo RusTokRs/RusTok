@@ -1,57 +1,56 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "module": "blog",
   "surface": "ai_blog_draft_richtext_boundary",
-  "status": "source_verified_no_compile",
-  "compile_policy": "not_run_by_request",
-  "shim": {
-    "path": "crates/modules/rustok-ai/src/rustok_blog.rs",
-    "owner": "rustok_blog_owner",
-    "allowed_reexports": [
-      "CreatePostInput",
-      "PostResponse",
-      "PostService",
-      "UpdatePostInput",
-      "richtext"
-    ],
-    "forbidden_reexports": [
-      "migrations",
-      "entities",
-      "graphql",
-      "http",
-      "seo_targets"
-    ]
-  },
-  "writer": {
-    "path": "crates/modules/rustok-ai/src/direct.rs",
-    "required_markers": [
-      "use crate::rustok_blog::{CreatePostInput, PostService, UpdatePostInput};",
-      "impl DirectTaskHandler for BlogDraftHandler",
-      "PostService::new(runtime.db_clone(), runtime.event_bus())",
-      "crate::rustok_blog::richtext::article_document_from_plain_text(&body)",
-      "crate::rustok_blog::richtext::article_document_from_plain_text(body)",
-      "existing_post.map(|post| post.content_plain_text.clone())",
-      "blog_draft_must_remain_unpublished()",
-      "publish: false"
-    ],
-    "forbidden_markers": [
-      "crate::rustok_blog::migrations",
-      "CONTENT_FORMAT_MARKDOWN",
-      "body_format:",
-      "content_json:"
-    ]
-  },
   "guardrail": "scripts/verify/verify-blog-ai-richtext-boundary.mjs",
   "guardrail_test": "scripts/verify/verify-blog-ai-richtext-boundary.test.mjs",
-  "validation": {
-    "tests_run": false,
-    "verifier_run": false,
-    "cargo_run": false,
-    "format_run": false,
-    "workflow_checks_run": false,
-    "ci_run": false
+  "status": "source_contract",
+  "sources": {
+    "ai_handler": {
+      "path": "crates/modules/rustok-ai/src/direct.rs",
+      "required_markers": [
+        "impl DirectTaskHandler for BlogDraftHandler",
+        "runtime.blog_draft_port()",
+        ".prepare(",
+        ".save(",
+        "blog_draft_must_remain_unpublished()"
+      ],
+      "forbidden_markers": [
+        "PostService::new",
+        "rustok_blog",
+        "CreatePostInput",
+        "UpdatePostInput"
+      ]
+    },
+    "connector_writer": {
+      "path": "crates/modules/rustok-ai-blog-connector/src/integrations/mod.rs",
+      "required_markers": [
+        "article_document_from_plain_text(&copy.body)",
+        "content_plain_text",
+        "publish: false",
+        "scheduled_at: None",
+        "scheduled_at: Patch::Keep",
+        "update_editorial_draft(",
+        "version: target.version"
+      ],
+      "forbidden_markers": [
+        "publish: true",
+        ".publish_post(",
+        "CONTENT_FORMAT_MARKDOWN",
+        "body_format:",
+        "content_json:"
+      ]
+    },
+    "blog_writer": {
+      "path": "crates/modules/rustok-blog/src/services/post/commands.rs",
+      "required_markers": [
+        "pub async fn update_editorial_draft(",
+        "ensure_editorial_draft(",
+        "blog_post::Column::ScheduledAt.is_null()",
+        "blog_post::Column::Version.eq(version)"
+      ],
+      "forbidden_markers": []
+    }
   },
-  "remaining": [
-    "execute verifier, Cargo checks, AI Blog draft persistence, and browser evidence"
-  ]
+  "runtime_test": "crates/modules/rustok-ai-blog-connector/src/tests/draft.rs"
 }

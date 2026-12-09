@@ -1224,14 +1224,15 @@ impl AiManagementService {
         let db = runtime.db();
         let run_started = std::time::Instant::now();
         let provider_slug = provider_slug_from_str(&provider_profile.provider_slug)?;
-        #[cfg(not(feature = "mod-blog"))]
         if task_profile
             .as_ref()
             .is_some_and(|profile| profile.slug == rustok_ai_content::BLOG_DRAFT_TASK_SLUG)
+            && runtime.blog_draft_port().is_none()
         {
             // A saved Blog task may outlive the package that implements it.
             // Never send that task to the generic provider as a fallback.
-            let error = AiError::Validation("Blog draft requires the installed Blog module".into());
+            let error =
+                AiError::Validation("Blog draft requires the installed AI Blog connector".into());
             mark_run_failed(db, operator.tenant_id, run_id, error.to_string()).await?;
             publish_ai_run_stream_event(
                 session_id,
@@ -1303,6 +1304,7 @@ impl AiManagementService {
                     runtime,
                     operator,
                     DirectExecutionRequest {
+                        run_id,
                         task_slug: task_profile.slug.clone(),
                         task_input_json,
                         requested_locale: requested_locale.clone(),

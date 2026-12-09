@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,66 +17,24 @@ function writeFixtureFile(root, relativePath, content) {
 
 function fixture(options = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'rustok-blog-ai-richtext-'));
-  const shimExports = options.shimExports ?? (options.exposeMigrations
-    ? 'CreatePostInput, PostResponse, PostService, UpdatePostInput, migrations, richtext'
-    : 'CreatePostInput, PostResponse, PostService, UpdatePostInput, richtext');
-  writeFixtureFile(
-    root,
-    'crates/modules/rustok-ai/src/rustok_blog.rs',
-    `pub use rustok_blog_owner::{\n    ${shimExports},\n};\n${options.testOnlyMigrations ? '#[cfg(test)]\npub use rustok_blog_owner::migrations;\n' : ''}`,
-  );
-
-  const direct = [
-    'use crate::rustok_blog::{CreatePostInput, PostService, UpdatePostInput};',
-    'impl DirectTaskHandler for BlogDraftHandler {',
-    'let service = PostService::new(runtime.db_clone(), runtime.event_bus());',
-    'crate::rustok_blog::richtext::article_document_from_plain_text(&body)',
-    'crate::rustok_blog::richtext::article_document_from_plain_text(body)',
-    'existing_post.map(|post| post.content_plain_text.clone())',
-    'blog_draft_must_remain_unpublished()',
-    options.publishDraft ? 'publish: true' : 'publish: false',
-    options.markdownWriter ? 'CONTENT_FORMAT_MARKDOWN' : '',
-    '}',
-    options.testOnlyMigrations ? '#[cfg(test)]\nmod tests { fn fixture() { crate::rustok_blog::migrations::migrations(); } }' : '',
-  ].join('\n');
-  writeFixtureFile(root, 'crates/modules/rustok-ai/src/direct.rs', direct);
-
-  const evidence = {
-    schema_version: 1,
-    module: 'blog',
-    surface: 'ai_blog_draft_richtext_boundary',
-    status: 'source_verified_no_compile',
-    compile_policy: 'not_run_by_request',
-    shim: {
-      path: 'crates/modules/rustok-ai/src/rustok_blog.rs',
-      owner: 'rustok_blog_owner',
-      allowed_reexports: options.evidenceAllowsMigrations
-        ? ['CreatePostInput', 'PostResponse', 'PostService', 'UpdatePostInput', 'migrations', 'richtext']
-        : ['CreatePostInput', 'PostResponse', 'PostService', 'UpdatePostInput', 'richtext'],
-      forbidden_reexports: ['migrations', 'entities', 'graphql', 'http', 'seo_targets'],
-    },
-    writer: {
-      path: 'crates/modules/rustok-ai/src/direct.rs',
-      required_markers: [
-        'use crate::rustok_blog::{CreatePostInput, PostService, UpdatePostInput};',
-        'impl DirectTaskHandler for BlogDraftHandler',
-        'PostService::new(runtime.db_clone(), runtime.event_bus())',
-        'crate::rustok_blog::richtext::article_document_from_plain_text(&body)',
-        'crate::rustok_blog::richtext::article_document_from_plain_text(body)',
-        'existing_post.map(|post| post.content_plain_text.clone())',
-        'blog_draft_must_remain_unpublished()',
-        'publish: false',
-      ],
-      forbidden_markers: [
-        'crate::rustok_blog::migrations',
-        'CONTENT_FORMAT_MARKDOWN',
-        'body_format:',
-        'content_json:',
-      ],
-    },
-    guardrail: 'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
-    guardrail_test: 'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
-  };
+  const ai = 'crates/modules/rustok-ai';
+  const blog = 'crates/modules/rustok-blog';
+  const evidence = JSON.parse(readFileSync(path.resolve(
+    'crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json',
+  ), 'utf8'));
+  for (const [key, { path: relativePath, required_markers: markers }] of Object.entries(evidence.sources)) {
+    let source = markers.join('\n');
+    if (key === 'connector_writer' && options.publishDraft) source = source.replace('publish: false', 'publish: true');
+    if (key === 'connector_writer' && options.markdownWriter) source += '\nCONTENT_FORMAT_MARKDOWN';
+    if (key === 'blog_writer' && options.noScheduleFence) source = source.replace('blog_post::Column::ScheduledAt.is_null()', '');
+    if (key === 'ai_handler' && options.directOwner) source += '\nlet owner = PostService::new(db, events);';
+    writeFixtureFile(root, relativePath, source);
+  }
+  writeFixtureFile(root, evidence.runtime_test, '');
+  writeFixtureFile(root, `${ai}/Cargo.toml`, options.directDependency ? 'rustok-blog = {}' : '');
+  writeFixtureFile(root, `${blog}/Cargo.toml`, '');
+  writeFixtureFile(root, 'crates/modules/rustok-distribution/Cargo.toml', '');
+  if (options.obsoleteShim) writeFixtureFile(root, `${ai}/src/rustok_blog.rs`, '');
   writeFixtureFile(
     root,
     'crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json',
@@ -87,7 +45,7 @@ function fixture(options = {}) {
     'crates/modules/rustok-blog/docs/implementation-plan.md',
     [
       '# plan',
-      'AI Blog owner shim',
+      'AI Blog connector boundary',
       'crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json',
       'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
       'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
@@ -151,36 +109,24 @@ test('Blog AI richtext verifier accepts the canonical owner-only draft boundary'
   assert.match(result.stdout, /canonical owner-only richtext boundary/);
 });
 
-test('Blog AI richtext verifier treats rustfmt re-export ordering as equivalent', () => {
-  const result = run(fixture({
-    shimExports: 'richtext, CreatePostInput, PostResponse, PostService, UpdatePostInput',
-  }));
-  assert.equal(result.status, 0, result.stderr);
-});
-
-test('Blog AI richtext verifier still rejects a missing owner re-export', () => {
-  const result = run(fixture({
-    shimExports: 'richtext, CreatePostInput, PostResponse, PostService',
-  }));
+test('Blog AI richtext verifier rejects the obsolete private owner shim', () => {
+  const result = run(fixture({ obsoleteShim: true }));
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /owner re-export drift/);
+  assert.match(result.stderr, /obsolete AI Blog owner shim/);
 });
 
-test('Blog AI richtext verifier rejects migration re-exports through the AI shim', () => {
-  const result = run(fixture({ exposeMigrations: true }));
+test('Blog AI richtext verifier rejects a direct owner dependency or call', () => {
+  for (const options of [{ directDependency: true }, { directOwner: true }]) {
+    const result = run(fixture(options));
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /forbidden rustok-blog|forbidden PostService::new/);
+  }
+});
+
+test('Blog AI richtext verifier rejects removal of the owner schedule fence', () => {
+  const result = run(fixture({ noScheduleFence: true }));
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /forbidden owner re-export migrations|owner re-export drift/);
-});
-
-test('Blog AI richtext verifier permits test-only migration fixtures', () => {
-  const result = run(fixture({ testOnlyMigrations: true }));
-  assert.equal(result.status, 0, result.stderr);
-});
-
-test('Blog AI richtext verifier rejects evidence that permits migration re-exports', () => {
-  const result = run(fixture({ exposeMigrations: true, evidenceAllowsMigrations: true }));
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /forbidden owner re-export migrations/);
+  assert.match(result.stderr, /missing blog_post::Column::ScheduledAt.is_null/);
 });
 
 test('Blog AI richtext verifier rejects Markdown-shaped draft writers', () => {
