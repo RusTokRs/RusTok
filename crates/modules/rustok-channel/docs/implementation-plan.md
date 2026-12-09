@@ -30,9 +30,11 @@ evidence before it can be called verified:
 - **A broken invalidation runtime degrades, it does not fail the replica.** The
   `channel resolution durable invalidation runtime` guardrail is `Degraded`, and
   the channel middleware stops serving resolution from the process cache while
-  the durable listener is not ready (`channel_resolution_cache_bypassed`), so
-  stale routing decisions are impossible without taking the replica out of
-  rotation. See `rustok-cache/docs/operations.md`.
+  the durable listener is not ready (`channel_resolution_cache_bypassed`).
+  The database read is bounded and the cache's last verified observation
+  expires independently of worker liveness. A worker restart or lag requires
+  a fresh observation; a reconciliation already in flight cannot undo a later
+  failure. See `rustok-cache/docs/operations.md`.
 - **Uncached resolution uses one committed snapshot.** PostgreSQL uses a
   read-only repeatable-read transaction; SQLite opens a read transaction.
   Runtime selection, policy evaluation and detail hydration use that same
