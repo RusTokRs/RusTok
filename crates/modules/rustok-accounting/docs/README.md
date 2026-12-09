@@ -36,8 +36,11 @@ Authorization header. Each POST requires a stable `Idempotency-Key`.
    `amount_minor` and `currency_code`. Storno uses `POST /journal/{id}/reverse`
    with optional `reason`.
 4. With `accounting:read`, inspect a recorded entry at `GET /journal/{id}`.
-   Use `GET /trial-balance?currency_code=USD` for current debit and credit
-   turnovers. Use the same currency when comparing totals.
+   Use `GET /trial-balance?currency_code=USD` for all posted debit and credit
+   turnovers. For a monthly report, add `from=2026-11-01T00:00:00Z` and
+   `until=2026-12-01T00:00:00Z`. The report shows the opening balance, period
+   turnover and closing balance for each account. Filter by `party_id`,
+   `contract_id`, `item_id`, or `warehouse_id` for the corresponding posting lines.
 
 An embedded integration may apply a configured rule using
 `AccountingJournalService::post_document`. Each call supplies an authorized

@@ -7,7 +7,8 @@ source-document reference and exact amounts in currency minor units.
 
 The embedded journal persists each entry, its lines and its replay receipt
 atomically. Storno posts one inverse entry and retains the original journal.
-Trial-balance totals are scoped to a currency.
+Trial-balance totals are scoped to a currency, with opening and closing
+balances and turnover for the requested period.
 
 - [Operator setup](./docs/README.md)
 - [Backend and HTTP contract](./CRATE_API.md)
@@ -17,3 +18,9 @@ Flex adds configurable fields to journal documents when selected. The field
 values are Accounting-owned annotations. The document source, monetary
 dimensions and posted lines retain their ledger invariants. See
 [Document custom fields](./CRATE_API.md#document-custom-fields).
+
+## Known limitations
+
+Operators use the embedded HTTP API and the Flex GraphQL operations.
+An Accounting workspace for the admin clients and a durable Accounting
+event publisher are pending.

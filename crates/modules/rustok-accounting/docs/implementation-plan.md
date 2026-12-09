@@ -9,7 +9,8 @@
   sequences and request receipts.
 
 The embedded journal supports configurable postings, storno, exact replay and
-bounded trial-balance reads. Operator routes can provision a chart and rules,
+bounded trial-balance reads with period, opening and closing balances, and
+dimension filters. Operator routes can provision a chart and rules,
 record and inspect a journal, reverse a posting and request trial balance.
 
 ## Release and Data Rollback Readiness
@@ -25,7 +26,6 @@ record and inspect a journal, reverse a posting and request trial balance.
 
 ## Remaining delivery work
 
-- Extend financial reports with period and analytical drilldown where required.
 - Publish an Events adapter when a durable consumer is wired and verified.
 - Establish operator UI parity if a module-owned UI is introduced.
 

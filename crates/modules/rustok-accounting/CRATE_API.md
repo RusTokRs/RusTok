@@ -43,6 +43,13 @@ provided and applies the chart's dimension requirements.
   one debit and one credit line per amount using the tenant rule.
 - Storno reverses the directions of one posted journal while preserving minor
   units, currency and analytical dimensions. Read queries are tenant scoped.
+- `TrialBalanceQuery` accepts currency, party, contract, item, warehouse and
+  optional RFC 3339 `from` and `until` timestamps. The period is inclusive
+  at `from` and exclusive at `until`. Earlier entries contribute to opening
+  balances. Turnover totals cover the period. Accounts with an opening balance
+  are included even when they have no movement during the period.
+- Dimension filters apply to individual posting lines. Their totals may
+  differ when the matching debit and credit lines have different dimensions.
 
 ### Domain Invariants
 
@@ -118,7 +125,8 @@ Resolve with the preferred locale through `attachedValues`. A patch writes
 one exact locale and the shared fields. Flex applies defaults and checks
 required fields during annotation edits. Required annotation fields do not
 gate ledger posting. Read fallback never supplies values to an exact-locale
-write. Clearing annotations removes their values and retains the most recent
+write. A mutation returns shared fields and values saved for its exact locale.
+Clearing annotations removes their values and retains the most recent
 writer attribution. The definition remains available to other journals.
 An annotation is supplementary information and does not become an Accounting rule, a currency, or a
 posting dimension.

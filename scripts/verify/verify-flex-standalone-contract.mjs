@@ -372,7 +372,7 @@ expectContains(
 );
 expectContains(
   "crates/modules/flex/src/registry.rs",
-  "pub use rustok_core::field_schema::{FieldDefinitionSource, field_definition_from_source};",
+  "FieldDefinitionError, FieldDefinitionSource, field_definition_from_source,",
   "flex registry re-export of field definition source helpers",
 );
 for (const snippet of [
