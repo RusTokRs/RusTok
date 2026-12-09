@@ -19,7 +19,8 @@ use rustok_forum::{
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
-    DescribeNotificationRequest, NotificationAudienceCursor, NotificationSourceEventRef,
+    AuthorizeNotificationCandidateRequest, DescribeNotificationRequest, NotificationAudienceCursor,
+    NotificationSourceEventRef,
     ResolveNotificationAudienceRequest, materialize_notification_source_registry,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -338,6 +339,15 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         .collect::<BTreeSet<_>>();
     assert_eq!(recipients, BTreeSet::from([allowed_third, allowed_fifth]));
 
+    let candidate = AuthorizeNotificationCandidateRequest {
+        tenant_id,
+        recipient_id: allowed_third,
+        source_event_id: event_ref.event_id(),
+        source_revision: event_ref.source_revision(),
+        descriptor: descriptor.clone(),
+    };
+    assert!(provider.authorize_candidate(candidate.clone()).await.expect("current subscription"));
+
     *clear_on_resolve.lock().expect("clear schedule") = Some(allowed_third);
     let changed_page = provider.resolve_audience(ResolveNotificationAudienceRequest {
         event: event_ref,
@@ -346,6 +356,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         limit: 2,
     }).await.expect("page must recheck the committed clear");
     assert!(changed_page.recipients().is_empty());
+    assert!(!provider.authorize_candidate(candidate).await.expect("cleared subscription"));
     assert!(!changed_page.is_complete());
     assert_eq!(
         changed_page.next_cursor().map(NotificationAudienceCursor::as_str),

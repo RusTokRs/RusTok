@@ -7,7 +7,8 @@ use rustok_api::{
     Action, HostRuntimeContext, PortActor, PortContext, Resource, SharedStaticModuleSettingsReader,
 };
 use rustok_notifications::{
-    AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationAudienceCandidate,
+    AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
+    DescribeNotificationRequest, NotificationAudienceCandidate,
     NotificationAudienceCursor, NotificationAudiencePage, NotificationOpenAuthorization,
     NotificationPriority, NotificationProviderError, NotificationProviderResult,
     NotificationSemanticDescriptor, NotificationSourceEventRef, NotificationSourceProvider,
@@ -111,6 +112,7 @@ enum SubscriptionDelivery {
     TopicCreated,
     ReplyTopic,
     ReplyCategory,
+    ReplyCurrent,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -524,6 +526,13 @@ impl ForumNotificationSourceProvider {
                 "EXISTS (SELECT 1 {topic_row}
                     AND s.level <> 'muted' AND s.notify_replies
                     AND s.digest_mode = 'immediate')"
+            ),
+            SubscriptionDelivery::ReplyCurrent => format!(
+                "COALESCE(
+                    (SELECT s.level <> 'muted' AND s.notify_replies AND s.digest_mode = 'immediate' {topic_row}),
+                    (SELECT s.level <> 'muted' AND s.notify_replies AND s.digest_mode = 'immediate' {category_row}),
+                    FALSE
+                )"
             ),
             SubscriptionDelivery::ReplyCategory => format!(
                 "NOT EXISTS (SELECT 1 {topic_row})
@@ -1336,6 +1345,87 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                     None,
                 )
                 .map_err(|_| NotificationProviderError::Internal { retryable: false })
+            }
+            _ => Err(NotificationProviderError::InvalidEvent),
+        }
+    }
+
+    async fn authorize_candidate(
+        &self,
+        request: AuthorizeNotificationCandidateRequest,
+    ) -> NotificationProviderResult<bool> {
+        if request.recipient_id.is_nil() || request.descriptor.target.owner != forum_source_slug() {
+            return Err(NotificationProviderError::InvalidEvent);
+        }
+        // Forum's public source-event types match its notification types.
+        let reference = NotificationSourceEventRef::new(
+            request.tenant_id,
+            request.source_event_id,
+            forum_source_slug(),
+            request.descriptor.notification_type.clone(),
+            request.source_revision,
+        ).map_err(|_| NotificationProviderError::InvalidEvent)?;
+        let event = self.load_event(&reference).await?;
+        let recipient = request.recipient_id;
+
+        match event.event_type.as_str() {
+            USER_MENTION_ADDED_TYPE => {
+                let payload = self.parse_user_mention(&event)?;
+                self.validate_mention_descriptor(&payload, &request.descriptor)?;
+                if payload.mentioned_user_id != recipient
+                    || event.actor_id == Some(recipient)
+                    || !self.user_mention_relation_exists(event.tenant_id, &payload).await?
+                {
+                    return Ok(false);
+                }
+                match self.load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR).await? {
+                    ForumTargetAvailability::Visible(_) => Ok(true),
+                    ForumTargetAvailability::Unavailable => Ok(false),
+                    ForumTargetAvailability::Deferred => Err(NotificationProviderError::Internal { retryable: true }),
+                }
+            }
+            TOPIC_CREATED_TYPE => {
+                self.validate_topic_descriptor(&event, &request.descriptor)?;
+                let topic = if self.recipient_context_port.is_none() {
+                    self.load_public_topic(event.tenant_id, event.aggregate_id).await?
+                } else {
+                    self.load_topic_for_subscription_audience(event.tenant_id, event.aggregate_id).await?
+                };
+                let Some(topic) = topic else { return Ok(false); };
+                if event.actor_id.or(topic.author_id) == Some(recipient)
+                    || !self.topic_subscription_recipient_visible(event.tenant_id, topic.id, recipient).await?
+                {
+                    return Ok(false);
+                }
+                self.current_subscription_allows(
+                    event.tenant_id,
+                    &ForumTargetContext {
+                        source_kind: "topic".to_string(),
+                        source_id: topic.id,
+                        topic_id: topic.id,
+                        category_id: topic.category_id,
+                    },
+                    recipient,
+                    SubscriptionDelivery::TopicCreated,
+                ).await
+            }
+            REPLY_CREATED_TYPE => {
+                self.validate_reply_descriptor(&event, &request.descriptor)?;
+                match self.reply_subscription_recipient_availability(event.tenant_id, event.aggregate_id, recipient).await? {
+                    ForumTargetAvailability::Visible(target) => {
+                        let Some(reply) = self.load_approved_reply(event.tenant_id, event.aggregate_id).await? else {
+                            return Ok(false);
+                        };
+                        if event.actor_id.or(reply.author_id) == Some(recipient) {
+                            return Ok(false);
+                        }
+                        self.current_subscription_allows(
+                            event.tenant_id, &target, recipient, SubscriptionDelivery::ReplyCurrent,
+                        ).await
+                    }
+                    ForumTargetAvailability::Unavailable => Ok(false),
+                    ForumTargetAvailability::Deferred => Err(NotificationProviderError::Internal { retryable: true }),
+                }
             }
             _ => Err(NotificationProviderError::InvalidEvent),
         }

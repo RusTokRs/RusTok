@@ -174,7 +174,9 @@ Enabled work is processed in this order:
 1. claim or recover the candidate lease;
 2. resolve exact preferences before wildcards;
 3. evaluate Profiles/Social Graph recipient policy;
-4. reauthorize the target for the recipient;
+4. invoke source candidate admission (the default reauthorizes the target;
+   Forum also verifies the exact event, current mention or subscription and
+   source placement);
 5. open the final notification transaction and validate the lease;
 6. invoke `NotificationTenantCapabilityCommitGuard` with the observed policy
    revision and manifest defaults;

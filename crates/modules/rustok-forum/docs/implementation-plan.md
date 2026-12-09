@@ -256,6 +256,19 @@ row clear and forbidden identity changes. The merge regression now checks the
 automatic reconciliation receipt, not a second manual reconciliation.
 Execution pending.
 
+## Final notification candidate source admission — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** Notifications
+invokes an exact candidate admission method on the source provider rather
+than treating target-open authorization alone as delivery eligibility. Forum
+binds the persisted event identity and descriptor, excludes the actor, checks
+current mention continuity or effective subscription preferences, and checks
+recipient visibility. Other sources retain the target-open default. Existing
+inbox opening is unchanged. The source admission is not atomic with the
+subsequent cross-owner notification commit. Source regressions cover removed
+and re-added mentions, cleared category subscriptions, and candidate-level
+suppression of an otherwise openable target. Execution pending.
+
 ## Subscription fanout preference recheck — 2026-12-09
 
 **Status: in_progress (source-ready, verification pending).** The bounded

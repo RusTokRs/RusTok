@@ -22,7 +22,8 @@ use rustok_forum::{
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
-    DescribeNotificationRequest, NotificationSourceEventRef, ResolveNotificationAudienceRequest,
+    AuthorizeNotificationCandidateRequest, DescribeNotificationRequest, NotificationSourceEventRef,
+    ResolveNotificationAudienceRequest,
     materialize_notification_source_registry,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -488,6 +489,15 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         Some(topic_customer_event.created_at.timestamp_micros()),
     );
 
+    let candidate = AuthorizeNotificationCandidateRequest {
+        tenant_id,
+        recipient_id: customer_id,
+        source_event_id: topic_customer_ref.event_id(),
+        source_revision: topic_customer_ref.source_revision(),
+        descriptor: topic_descriptor.clone(),
+    };
+    assert!(provider.authorize_candidate(candidate.clone()).await.expect("retained candidate"));
+
     // A materialized empty projection represents removal of all mentions.
     append_mention_revision(&db, tenant_id, topic.id, "1".repeat(64)).await;
     assert!(
@@ -510,6 +520,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .expect("removed mention settles without delivery");
     assert!(removed.recipients().is_empty());
     assert!(removed.is_complete());
+    assert!(!provider.authorize_candidate(candidate.clone()).await.expect("removed candidate"));
     assert_eq!(
         provider
             .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
@@ -536,6 +547,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
             .expect("old mention must not revive after re-addition"),
         None,
     );
+    assert!(!provider.authorize_candidate(candidate).await.expect("old candidate must not revive"));
     let old_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
             event: topic_customer_ref,
