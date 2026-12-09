@@ -21,6 +21,8 @@ const assertOrder = (source, markers) => {
 };
 
 const resolution = read('crates/modules/rustok-channel/src/resolution.rs');
+const service = read('crates/modules/rustok-channel/src/services/channel_service.rs');
+const postgres = read('crates/modules/rustok-channel/tests/lifecycle_invariants_postgres.rs');
 const plan = read('crates/modules/rustok-channel/docs/implementation-plan.md');
 const docs = read('crates/modules/rustok-channel/docs/README.md');
 const readme = read('crates/modules/rustok-channel/README.md');
@@ -31,9 +33,25 @@ assertOrder(resolution, [
   'stage: ResolutionStage::HeaderSlug',
   'stage: ResolutionStage::Query',
   'stage: ResolutionStage::Host',
-  'self.resolve_policies(facts, &mut trace).await?',
-  'self.service.get_default_channel(facts.tenant_id).await?',
+  'self.resolve_policies(db, facts, &mut trace).await?',
+  '.get_default_channel_on(db, facts.tenant_id)',
 ]);
+
+assertOrder(resolution, [
+  'service.begin_resolution_snapshot().await?',
+  '.resolve_on(&txn, facts).await?',
+  'txn.commit().await?',
+]);
+for (const marker of [
+  'IsolationLevel::RepeatableRead',
+  'AccessMode::ReadOnly',
+  'self.build_channel_details(db, vec![channel_model])',
+]) {
+  if (!service.includes(marker)) fail(`owner snapshot is missing: ${marker}`);
+}
+if (!postgres.includes('verify_resolution_reads_one_committed_snapshot(&db).await?')) {
+  fail('PostgreSQL regression must cover a write between selection and hydration');
+}
 
 for (const marker of [
   'ChannelResolutionOrigin::Host',

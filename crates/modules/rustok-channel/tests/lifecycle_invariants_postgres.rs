@@ -26,10 +26,10 @@
 use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelError,
-    ChannelResolutionRuleDefinition, ChannelService, CreateChannelInput,
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelError, ChannelResolutionOrigin,
+    ChannelResolutionRuleDefinition, ChannelResolver, ChannelService, CreateChannelInput,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, ResolutionAction,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
     ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use rustok_test_utils::{
@@ -71,6 +71,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_policy_activation_locks_before_generation(&db, false).await?;
         verify_policy_activation_locks_before_generation(&db, true).await?;
         verify_policy_rename_takes_generation_before_translation_clock(&db).await?;
+        verify_resolution_reads_one_committed_snapshot(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -739,6 +740,76 @@ fn policy_set(
         name: slug.into(),
         is_active,
     }
+}
+
+async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "resolution-snapshot").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default channel")?
+        .channel
+        .id;
+    let binding = service
+        .bind_module(
+            default,
+            BindChannelModuleInput {
+                module_slug: "blog".into(),
+                is_enabled: true,
+                settings: None,
+            },
+        )
+        .await?;
+
+    // Pause hydration on the bindings table after selection has read the
+    // old active default. Publish both changes together while it is paused.
+    let gate = db.begin().await?;
+    gate.execute_unprepared("LOCK TABLE channel_module_bindings IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing gate backend")?
+        .try_get("", "pid")?;
+    let resolver = ChannelResolver::new(db.clone());
+    let facts = RequestFacts {
+        tenant_id: tenant,
+        ..Default::default()
+    };
+    let reader = resolver.clone();
+    let pending_facts = facts.clone();
+    let read = tokio::spawn(async move { reader.resolve(&pending_facts).await });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channels SET is_active = FALSE, is_default = FALSE WHERE id = $1",
+        [default.into()],
+    ))
+    .await?;
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channel_module_bindings SET is_enabled = FALSE WHERE id = $1",
+        [binding.id.into()],
+    ))
+    .await?;
+    gate.commit().await?;
+
+    let old = read.await??;
+    assert_eq!(old.source, Some(ChannelResolutionOrigin::Default));
+    let detail = old.detail.ok_or("in-flight decision lost its snapshot")?;
+    assert_eq!(detail.channel.id, default);
+    assert!(detail.channel.is_active);
+    assert_eq!(detail.module_bindings.len(), 1);
+    assert!(detail.module_bindings[0].is_enabled);
+    assert!(resolver.resolve(&facts).await?.detail.is_none());
+    Ok(())
 }
 
 async fn wait_for_blocked_backend(

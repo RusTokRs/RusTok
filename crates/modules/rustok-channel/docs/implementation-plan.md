@@ -33,6 +33,13 @@ evidence before it can be called verified:
   the durable listener is not ready (`channel_resolution_cache_bypassed`), so
   stale routing decisions are impossible without taking the replica out of
   rotation. See `rustok-cache/docs/operations.md`.
+- **Uncached resolution uses one committed snapshot.** PostgreSQL uses a
+  read-only repeatable-read transaction; SQLite opens a read transaction.
+  Runtime selection, policy evaluation and detail hydration use that same
+  connection. Point reads through the Channel port use the same snapshot
+  boundary. This does not change precedence or the cache invalidation
+  window. The PostgreSQL regression pauses hydration across a concurrent
+  commit; execution remains with the maintainer.
 - **Detail reads are set-based.** `build_channel_details` assembles targets,
   module bindings and OAuth apps with three `IN (...)` queries per page instead
   of three per channel. `list_channel_options(tenant_id, include_inactive)`

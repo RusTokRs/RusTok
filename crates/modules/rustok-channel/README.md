@@ -99,6 +99,12 @@ from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
 unless the read explicitly includes them.
 
+Uncached request resolution and single-channel detail lookups read one
+committed snapshot. Selector precedence, channel status, localized names
+and bindings cannot mix data from opposite sides of a concurrent commit.
+An in-flight read can finish against the old snapshot; cache generation
+checks and cross-replica reconciliation still govern cache freshness.
+
 Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite

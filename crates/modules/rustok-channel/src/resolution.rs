@@ -1,4 +1,4 @@
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -122,20 +122,27 @@ impl ChannelResolver {
             Some(locale) => service.with_name_fallback_locale(locale),
             None => service,
         };
-        Self { service }.resolve_with_names(facts).await
-    }
-
-    async fn resolve_with_names(&self, facts: &RequestFacts) -> ChannelResult<ResolutionDecision> {
-        let mut trace = Vec::new();
-
         if facts.tenant_id.is_nil() {
-            trace.push(ResolutionTraceStep {
+            let trace = vec![ResolutionTraceStep {
                 stage: ResolutionStage::Default,
                 outcome: ResolutionOutcome::Rejected,
                 detail: "RequestFacts has a nil tenant_id".to_string(),
-            });
+            }];
             return Ok(ResolutionDecision::unresolved(trace));
         }
+
+        let txn = service.begin_resolution_snapshot().await?;
+        let decision = Self { service }.resolve_on(&txn, facts).await?;
+        txn.commit().await?;
+        Ok(decision)
+    }
+
+    async fn resolve_on(
+        &self,
+        db: &impl ConnectionTrait,
+        facts: &RequestFacts,
+    ) -> ChannelResult<ResolutionDecision> {
+        let mut trace = Vec::new();
 
         if let Some(channel_id) = facts.header_channel_id {
             if channel_id.is_nil() {
@@ -151,7 +158,8 @@ impl ChannelResolver {
                 // instead of failing the whole request with a `500`.
                 match self
                     .service
-                    .lookup_channel_detail(
+                    .lookup_channel_detail_on(
+                        db,
                         facts.tenant_id,
                         ChannelLookupSelector::Id(channel_id),
                         false,
@@ -201,7 +209,8 @@ impl ChannelResolver {
             } else {
                 match self
                     .service
-                    .lookup_channel_detail(
+                    .lookup_channel_detail_on(
+                        db,
                         facts.tenant_id,
                         ChannelLookupSelector::Slug(slug),
                         false,
@@ -251,7 +260,8 @@ impl ChannelResolver {
             } else {
                 match self
                     .service
-                    .lookup_channel_detail(
+                    .lookup_channel_detail_on(
+                        db,
                         facts.tenant_id,
                         ChannelLookupSelector::Slug(slug),
                         false,
@@ -294,7 +304,7 @@ impl ChannelResolver {
             if let Some(normalized) = ChannelTargetType::WebDomain.normalize_value(host) {
                 if let Some(detail) = self
                     .service
-                    .get_channel_by_host_target_value(facts.tenant_id, normalized.as_str())
+                    .get_channel_by_canonical_host_on(db, facts.tenant_id, normalized.as_str())
                     .await?
                 {
                     trace.push(ResolutionTraceStep {
@@ -329,11 +339,15 @@ impl ChannelResolver {
             });
         }
 
-        if let Some(decision) = self.resolve_policies(facts, &mut trace).await? {
+        if let Some(decision) = self.resolve_policies(db, facts, &mut trace).await? {
             return Ok(decision);
         }
 
-        if let Some(detail) = self.service.get_default_channel(facts.tenant_id).await? {
+        if let Some(detail) = self
+            .service
+            .get_default_channel_on(db, facts.tenant_id)
+            .await?
+        {
             trace.push(ResolutionTraceStep {
                 stage: ResolutionStage::Default,
                 outcome: ResolutionOutcome::Matched,
@@ -357,12 +371,13 @@ impl ChannelResolver {
 
     async fn resolve_policies(
         &self,
+        db: &impl ConnectionTrait,
         facts: &RequestFacts,
         trace: &mut Vec<ResolutionTraceStep>,
     ) -> ChannelResult<Option<ResolutionDecision>> {
         let rules = self
             .service
-            .list_active_resolution_rules(facts.tenant_id)
+            .list_active_resolution_rules_on(db, facts.tenant_id)
             .await?;
 
         if rules.is_empty() {
@@ -391,7 +406,8 @@ impl ChannelResolver {
 
             let detail = match self
                 .service
-                .lookup_channel_detail(
+                .lookup_channel_detail_on(
+                    db,
                     facts.tenant_id,
                     ChannelLookupSelector::Id(rule.action_channel_id),
                     false,
