@@ -358,21 +358,20 @@ pub fn prepare_create_user_input(
 /// Build a patch against the values displayed when the edit started.
 pub fn prepare_update_user_input(
     original: &UserEditFormValues,
-    draft: UserEditFormValues,
+    name: String,
+    status: String,
+    role_target: Option<crate::model::UserRoleTarget>,
 ) -> Option<UpdateUserInput> {
-    let name = (draft.name.trim() != original.name.trim())
-        .then(|| optional_trimmed(draft.name))
+    let name = (name.trim() != original.name.trim())
+        .then(|| optional_trimmed(name))
         .flatten();
-    let role = (!draft.role.eq_ignore_ascii_case(&original.role))
-        .then(|| optional_trimmed(draft.role))
-        .flatten();
-    let status = (!draft.status.eq_ignore_ascii_case(&original.status))
-        .then(|| optional_trimmed(draft.status))
+    let status = (!status.eq_ignore_ascii_case(&original.status))
+        .then(|| optional_trimmed(status))
         .flatten();
 
-    (name.is_some() || role.is_some() || status.is_some()).then_some(UpdateUserInput {
+    (name.is_some() || role_target.is_some() || status.is_some()).then_some(UpdateUserInput {
         name,
-        role,
+        role_target,
         status,
     })
 }
@@ -1000,10 +999,8 @@ mod tests {
             role: "warehouse-supervisor".into(),
             status: "active".into(),
         };
-        let mut draft = original.clone();
-        draft.name = " Alicia ".into();
-        draft.status = "ACTIVE".into();
-        let patch = prepare_update_user_input(&original, draft).expect("name changed");
+        let patch = prepare_update_user_input(&original, " Alicia ".into(), "ACTIVE".into(), None)
+            .expect("name changed");
         assert_eq!(
             serde_json::to_value(patch).unwrap(),
             serde_json::json!({"name": "Alicia"})
@@ -1017,16 +1014,28 @@ mod tests {
             role: "customer".into(),
             status: "active".into(),
         };
-        let mut draft = original.clone();
-        draft.role = "CUSTOMER".into();
-        assert_eq!(prepare_update_user_input(&original, draft.clone()), None);
-
-        draft.role = "MANAGER".into();
-        draft.status = "INACTIVE".into();
-        let patch = prepare_update_user_input(&original, draft).expect("access changed");
+        assert_eq!(
+            prepare_update_user_input(&original, "Alice".into(), "ACTIVE".into(), None),
+            None
+        );
+        let role_id = uuid::Uuid::new_v4();
+        let target = crate::model::UserRoleTarget {
+            id: role_id,
+            slug: "warehouse-supervisor".into(),
+        };
+        let patch =
+            prepare_update_user_input(&original, "Alice".into(), "INACTIVE".into(), Some(target))
+                .expect("access changed");
         assert_eq!(
             serde_json::to_value(patch).unwrap(),
-            serde_json::json!({"role": "MANAGER", "status": "INACTIVE"})
+            serde_json::json!({
+                "roleTarget": { "id": role_id, "slug": "warehouse-supervisor" },
+                "status": "INACTIVE"
+            })
+        );
+        assert!(
+            serde_json::from_value::<UpdateUserInput>(serde_json::json!({"role": "MANAGER"}))
+                .is_err()
         );
     }
 

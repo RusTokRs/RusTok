@@ -599,6 +599,43 @@ pub async fn create_user_native(
     }
 }
 
+#[server(prefix = "/api/fn", endpoint = "admin/user-role-choices")]
+pub async fn user_role_choices_native() -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError>
+{
+    #[cfg(feature = "ssr")]
+    {
+        let (context, runtime) = user_mutation_context().await?;
+        runtime
+            .port()
+            .list_user_role_choices(&context)
+            .await
+            .map(|roles| {
+                roles
+                    .into_iter()
+                    .map(|role| crate::model::UserRoleChoice {
+                        id: role.id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                    .collect()
+            })
+            .map_err(|error| {
+                if matches!(error, rustok_auth::AuthAdminMutationError::Internal(_)) {
+                    tracing::error!(%error, "User role choices lookup failed");
+                    server_error("User role choices are temporarily unavailable")
+                } else {
+                    server_error(error.to_string())
+                }
+            })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        Err(ServerFnError::new(
+            "admin/user-role-choices requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/update-user")]
 pub async fn update_user_native(
     id: String,
@@ -620,8 +657,8 @@ pub async fn update_user_native(
                     email: None,
                     password: None,
                     name: input.name,
-                    expected_role_id: None,
-                    role: input.role,
+                    expected_role_id: input.role_target.as_ref().map(|role| role.id),
+                    role: input.role_target.map(|role| role.slug),
                     status: input.status,
                     custom_fields: None,
                 },

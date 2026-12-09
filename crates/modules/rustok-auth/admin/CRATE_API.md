@@ -38,9 +38,11 @@
 - `LoginRequest`: payload with tenant, email, and password.
 - `RegisterRequest`: payload with tenant, email, password, and optional full name.
 - `CreateUserInput`: operator command creating a new tenant user.
-- `UpdateUserInput`: sparse operator patch. Omit unchanged names, roles, and
-  statuses on both transports; explicit access changes retain the Auth owner
-  permission checks.
+- `UpdateUserInput`: sparse operator patch. Omit unchanged values. A role
+  change supplies `roleTarget: { id, slug }` from `userRoleChoices` (GraphQL)
+  or `admin/user-role-choices` (native). Both transports submit the patch
+  once; the owner checks the role identity and authorization in the write
+  transaction.
 - `CreateOAuthAppInput`: payload defining new OAuth application parameters.
 - `UpdateOAuthAppInput`: payload updating registered OAuth client properties.
 

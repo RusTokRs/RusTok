@@ -90,6 +90,11 @@ PEM, deployment paths or host credentials.
   They distinguish denial, rate limit, and unconfirmed session establishment.
   Verification after sign-in or registration uses the confirmed provider
   projection, not the submitted email in the URL.
+- User details offer persisted tenant roles by UUID, including custom roles.
+  Loading role choices requires `users:manage`; a denied or unavailable
+  lookup never prevents profile-only changes. Selecting “Keep current role”
+  omits the role field. The server validates the chosen ID and slug together;
+  stale selections cannot redirect the update to a replacement role.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most

@@ -4,7 +4,7 @@ use rustok_api::{AuthPrincipalKind, Permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
     IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord, lock_active_auth_tenant,
+    UserMutationRecord, UserRoleChoice, lock_active_auth_tenant,
 };
 use rustok_cache::CacheService;
 use rustok_core::{UserRole, UserStatus};
@@ -938,6 +938,39 @@ async fn publish_committed_user_invalidation(
 
 #[async_trait]
 impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
+    async fn list_user_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        self.authorize_user(
+            context,
+            &[Permission::USERS_MANAGE],
+            "users:manage required to list role destinations",
+        )
+        .await?;
+        rustok_rbac::load_tenant_roles_overview_on(
+            &self.db,
+            context.tenant_id,
+            None,
+            context.locale.as_deref(),
+        )
+        .await
+        .map(|roles| {
+            roles
+                .into_iter()
+                .filter_map(|role| {
+                    let id = role.id.filter(|id| !id.is_nil())?;
+                    Some(UserRoleChoice {
+                        id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                })
+                .collect()
+        })
+        .map_err(super::internal_admin_error)
+    }
+
     async fn create_user(
         &self,
         context: &AuthAdminMutationContext,

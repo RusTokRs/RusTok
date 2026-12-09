@@ -940,6 +940,18 @@ impl RootMutation {
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = effective_request_locale(ctx, tenant);
+        let (role, expected_role_id) = match (input.role_target, input.role) {
+            (Some(_), Some(_)) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "Provide either roleTarget or role, not both",
+                ));
+            }
+            (Some(target), None) => (Some(target.slug), Some(target.id)),
+            (None, role) => (
+                role.map(|role| rustok_core::UserRole::from(role).to_string()),
+                None,
+            ),
+        };
         user_mutation_runtime(ctx)?
             .port()
             .update_user(
@@ -949,10 +961,8 @@ impl RootMutation {
                     email: input.email,
                     password: input.password,
                     name: input.name,
-                    expected_role_id: None,
-                    role: input
-                        .role
-                        .map(|role| rustok_core::UserRole::from(role).to_string()),
+                    expected_role_id,
+                    role,
                     status: input
                         .status
                         .map(|status| rustok_core::UserStatus::from(status).to_string()),

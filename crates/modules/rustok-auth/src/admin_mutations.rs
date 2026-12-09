@@ -322,8 +322,26 @@ pub enum AuthAdminMutationError {
     Internal(String),
 }
 
+/// Persisted destination offered to a user administrator. This is a read
+/// projection, not evidence that the actor may grant the role to a target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserRoleChoice {
+    pub id: Uuid,
+    pub slug: String,
+    pub display_name: String,
+}
+
 #[async_trait]
 pub trait UserAdminMutationPort: Send + Sync {
+    async fn list_user_role_choices(
+        &self,
+        _context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        Err(AuthAdminMutationError::Internal(
+            "User role choices provider is unavailable".to_string(),
+        ))
+    }
+
     async fn create_user(
         &self,
         context: &AuthAdminMutationContext,

@@ -199,12 +199,27 @@ pub struct IssuedUserInvite {
     pub token: String,
 }
 
+#[derive(SimpleObject, Debug, Clone)]
+pub struct UserRoleChoice {
+    pub id: uuid::Uuid,
+    pub slug: String,
+    pub display_name: String,
+}
+
+#[derive(InputObject, Debug, Clone)]
+pub struct UserRoleTargetInput {
+    pub id: uuid::Uuid,
+    pub slug: String,
+}
+
 #[derive(InputObject, Debug, Clone)]
 pub struct UpdateUserInput {
     pub email: Option<String>,
     pub password: Option<String>,
     pub name: Option<String>,
     pub role: Option<GqlUserRole>,
+    /// Exact persisted destination. Mutually exclusive with legacy `role`.
+    pub role_target: Option<UserRoleTargetInput>,
     pub status: Option<GqlUserStatus>,
     /// Optional custom fields patch — merged into existing metadata.
     pub custom_fields: Option<serde_json::Value>,
