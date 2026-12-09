@@ -184,7 +184,16 @@ non-PostgreSQL cases. Run them with each owner's `service` feature and
 isolated PostgreSQL admin URL and `RUSTOK_TAXONOMY_GRPC_CANCELLATION_DATABASE_URL`
 to a separate clean database on that instance. Pass the built service binaries via
 `RUSTOK_PRODUCT_CHANNEL_TEST_CHANNEL_BINARY` and `RUSTOK_TAXONOMY_TEST_SERVICE_BIN`.
-They qualify the listed operations, not a fully materialized Storefront page. The Product gRPC contract still does not expose bounded tag and
+The separate [Distribution variant replay test](../../rustok-distribution/src/product_index/variant_replay_postgres_tests.rs)
+also passed with the fully migrated owner database and a different Index database
+with no Product variant table. Through the actual Product gRPC service it checked
+credential/tenant isolation, paged reads, versioned updates, rejection of a
+refresh while the owner was behind, and application of the retained variant
+tombstone after deleting its owner Product. This test passes on the same
+PostgreSQL profile using `RUSTOK_PRODUCT_VARIANT_REPLAY_TEST_BINARY` and
+`standalone_product_variant_replay_materializes_in_a_separate_index_database`.
+
+These tests qualify the listed operations, not a fully materialized Storefront page. The Product gRPC contract still does not expose bounded tag and
 card-detail enrichment for a page already selected by Index. In particular, do
 not synthesize values, make another root list read, or reconstruct an embedded
 provider to fill those fields. Complete parity and release admission remain open.

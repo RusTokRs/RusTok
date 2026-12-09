@@ -17,11 +17,7 @@ use rustok_index::{
     SharedIndexSchemaRegistry, materialize_index_source_registry,
     materialize_postgres_index_sources, persist_index_source_refresh,
 };
-use rustok_product::{
-    PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductModule,
-    entities::{Product, ProductVariant, product::ProductStatus, product_translation},
-    migrations::m20261116_000041_move_product_attached_localized_values::Migration as ValuesMigration,
-};
+use rustok_product::{PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductModule};
 use rustok_product_ports::grpc::{
     GrpcProductCatalogReadConnectionConfig, ProductCatalogGrpcBearerToken,
 };
@@ -29,7 +25,7 @@ use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
 };
-use sea_orm::{ConnectionTrait, DbBackend, Schema, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tokio::{net::TcpListener, process::Command};
 
@@ -160,58 +156,47 @@ async fn prepare_owner(
     tenant: Uuid,
     variants: [Uuid; 2],
 ) -> TestResult {
-    let manager = SchemaManager::new(owner);
-    let schema = Schema::new(DbBackend::Postgres);
-    manager
-        .create_type(
-            schema
-                .create_enum_from_active_enum::<ProductStatus>()
-                .ok_or("Product status enum unavailable")?,
-        )
-        .await?;
-    manager
-        .create_table(schema.create_table_from_entity(Product))
-        .await?;
-    manager
-        .create_table(schema.create_table_from_entity(ProductVariant))
-        .await?;
-    manager
-        .create_table(schema.create_table_from_entity(product_translation::Entity))
+    // Start the standalone service against its real migrated schema. Building
+    // current ORM tables and then replaying selected historical DDL can duplicate
+    // columns and miss required startup tables.
+    owner
+        .execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
         .await?;
     owner
-        .execute_unprepared("CREATE UNIQUE INDEX uq_products_tenant_id ON products (tenant_id, id)")
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant.into()],
+        ))
         .await?;
-    ValuesMigration.up(&manager).await?;
+    let manager = SchemaManager::new(owner);
     rustok_outbox::SysEventsMigration.up(&manager).await?;
-    let migrations = rustok_product::migrations::migrations();
-    for name in [
-        "m20260730_000001_add_product_index_revision",
-        "m20260730_000002_add_product_variant_index_revision",
-        "m20260731_000004_add_product_index_tombstones",
-    ] {
-        migrations
-            .iter()
-            .find(|migration| migration.name() == name)
-            .ok_or_else(|| format!("missing migration {name}"))?
-            .up(&manager)
-            .await?;
+    for migration in rustok_taxonomy::TaxonomyModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
+    for migration in ProductModule.migrations() {
+        migration.up(&manager).await?;
     }
 
-    let product_id = Uuid::new_v4();
-    owner.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO products (id, tenant_id, status, metadata, revision, created_at, updated_at)
-         VALUES ($1, $2, 'draft', '{}'::jsonb, 1, now(), now())",
-        [product_id.into(), tenant.into()],
-    )).await?;
-    for variant in variants {
+    // Each Product may have only one variant without an axis combination.
+    for (variant, sku) in variants.into_iter().zip(["before", "other"]) {
+        let product_id = Uuid::new_v4();
+        owner
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO products (id, tenant_id, status, metadata, revision, created_at, updated_at)
+                 VALUES ($1, $2, 'draft', '{}'::jsonb, 1, now(), now())",
+                [product_id.into(), tenant.into()],
+            ))
+            .await?;
         owner
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "INSERT INTO product_variants (id, product_id, tenant_id, sku, inventory_policy,
-               inventory_management, inventory_quantity, position, created_at, updated_at)
-             VALUES ($1, $2, $3, 'before', 'deny', 'native', 5, 0, now(), now())",
-                [variant.into(), product_id.into(), tenant.into()],
+                 inventory_management, inventory_quantity, position, created_at, updated_at)
+                 VALUES ($1, $2, $3, $4, 'deny', 'native', 5, 0, now(), now())",
+                [variant.into(), product_id.into(), tenant.into(), sku.into()],
             ))
             .await?;
     }
@@ -342,13 +327,18 @@ async fn verify_index(
         Some("after")
     );
     assert_eq!(row.try_get::<String>("", "revision")?, "2");
-    owner
+    // A default variant cannot be removed while its Product still exists.
+    // Use the owning Product cascade and retain the actual variant tombstone.
+    let deleted = owner
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "DELETE FROM product_variants WHERE id = $1",
-            [first.into()],
+            "DELETE FROM products WHERE tenant_id = $1 AND id = (
+                SELECT product_id FROM product_variants WHERE tenant_id = $1 AND id = $2
+            )",
+            [tenant.into(), first.into()],
         ))
         .await?;
+    assert_eq!(deleted.rows_affected(), 1);
     persist_index_source_refresh(
         &sink,
         schema_registry.registry(),
