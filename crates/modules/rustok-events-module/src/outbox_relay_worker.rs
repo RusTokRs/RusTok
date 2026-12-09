@@ -8,6 +8,7 @@ use rustok_api::{PortActor, PortContext};
 use rustok_core::events::EventTransport;
 use sea_orm::DatabaseConnection;
 use rustok_outbox::{OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest};
+pub use rustok_outbox::{RelayConfig, RelayMetricsSnapshot};
 use rustok_runtime::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 use tokio::task::JoinHandle;
 
@@ -17,6 +18,23 @@ static OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL: AtomicU64 = AtomicU64::new(0);
 pub struct RelayRuntimeConfig {
     pub interval: Duration,
     pub relay: OutboxRelay,
+}
+
+impl RelayRuntimeConfig {
+    pub fn new(interval: Duration, relay: OutboxRelay, policy: RelayConfig) -> Self {
+        Self {
+            interval,
+            relay: relay.with_config(policy),
+        }
+    }
+
+    pub async fn verify_startup_route(&self) -> rustok_core::Result<()> {
+        self.relay.verify_startup_route().await
+    }
+
+    pub fn metrics(&self) -> RelayMetricsSnapshot {
+        self.relay.metrics()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

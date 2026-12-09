@@ -11,7 +11,7 @@
   ],
   "consumer_composition": {
     "status": "static_port_invocation_checked",
-    "source": "apps/server/src/services/event_transport_factory.rs",
+    "source": "crates/modules/rustok-events-module/src/outbox_relay_worker.rs",
     "operation": "OutboxRelayPort::process_pending_once",
     "assertions": [
       "typed_port_invocation",

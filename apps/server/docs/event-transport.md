@@ -254,6 +254,7 @@ Settings and runtime locations:
   `crates/modules/rustok-iggy-connector` with the server adapter in
   `apps/server/src/services/iggy_connector_settings_service.rs`
 - transport assembly: `apps/server/src/services/event_transport_factory.rs`
+- local SQL acknowledgement target and relay supervision: `crates/modules/rustok-events-module/src/local_delivery.rs` and `outbox_relay_worker.rs`
 - GraphQL control plane: `apps/server/src/graphql/settings/`
 
 ## Retention boundary

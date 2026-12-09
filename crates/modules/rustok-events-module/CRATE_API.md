@@ -56,6 +56,18 @@ backfill and transactional acknowledgement through the canonical Outbox ledger.
 No Notifications schema or decoder is embedded in Events. Streaming delivery
 uses the existing acknowledged envelope contract rather than SQL polling.
 
+### Acknowledged local SQL delivery
+
+`LocalEventDeliveryTransport::new(listener_bus)` composes the local Outbox target
+before the host starts its dispatcher. Both root envelopes and roots carried in
+`ContractEventEnvelope` await the canonical acknowledged listener registry;
+sealed-family delivery preserves the existing matching-handler requirement.
+An absent or stopped registry and handler failures propagate to the relay.
+The ordinary memory transport remains best-effort. Events owns the existing
+`event_local_delivery_metrics_snapshot` counter and failure diagnostics.
+`RelayRuntimeConfig::new`, `verify_startup_route`, and `metrics` expose relay
+configuration, startup admission and observation through Events.
+
 ### Delivery worker supervision
 
 `iggy-worker` enables standalone Iggy journal publisher supervision and

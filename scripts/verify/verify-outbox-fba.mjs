@@ -18,7 +18,7 @@ const central = read('docs/modules/registry.md');
 const pkg = json('package.json');
 const lib = read('crates/modules/rustok-outbox/src/lib.rs');
 const ports = read('crates/modules/rustok-outbox/src/ports.rs');
-const serverRelayWorker = read('apps/server/src/services/event_transport_factory.rs');
+const relayWorker = read('crates/modules/rustok-events-module/src/outbox_relay_worker.rs');
 if (pkg.scripts?.['verify:outbox:fba'] !== 'node scripts/verify/verify-outbox-fba.mjs && npm run verify:owner:fba-runtime-order') fail('package script verify:outbox:fba drift');
 if (registry.schema_version !== 1 || registry.module !== 'outbox' || registry.role !== 'provider' || !['in_progress', 'boundary_ready'].includes(registry.status)) fail('registry identity/status drift');
 if (registry.contract_version !== 'outbox.relay_control.v1') fail('contract version drift');
@@ -39,9 +39,9 @@ for (const marker of ['trait OutboxRelayPort', 'impl OutboxRelayPort for crate::
 if (!JSON.stringify(registry).includes('relay_metrics_projection_preserved')) fail('registry missing relay metrics assertion');
 if (!ports.includes('Serialize, Deserialize')) fail('FBA DTOs must be serializable');
 const [consumer] = registry.consumers ?? [];
-if (!consumer || consumer.consumer_source !== 'apps/server/src/services/event_transport_factory.rs' || consumer.consumer_operation !== 'OutboxRelayPort::process_pending_once') fail('relay worker consumer metadata drift');
-const worker = /^pub fn spawn_outbox_relay_worker\([\s\S]*?^}/m.exec(serverRelayWorker)?.[0];
-const workerContext = /^fn outbox_relay_worker_context\([\s\S]*?^}/m.exec(serverRelayWorker)?.[0];
+if (!consumer || consumer.consumer_source !== 'crates/modules/rustok-events-module/src/outbox_relay_worker.rs' || consumer.consumer_operation !== 'OutboxRelayPort::process_pending_once') fail('relay worker consumer metadata drift');
+const worker = /^pub fn spawn_outbox_relay_worker\([\s\S]*?^}/m.exec(relayWorker)?.[0];
+const workerContext = /^fn outbox_relay_worker_context\([\s\S]*?^}/m.exec(relayWorker)?.[0];
 if (!worker || !workerContext) fail('relay worker or its PortContext builder is missing');
 for (const marker of ['OutboxRelayPort::process_pending_once(', 'outbox_relay_worker_context()', 'OutboxRelayRunOnceRequest {']) {
   if (!worker.includes(marker)) fail(`relay worker typed consumer marker missing ${marker}`);

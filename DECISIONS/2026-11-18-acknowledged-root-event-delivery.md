@@ -3,7 +3,7 @@
 - Date: 2026-11-18
 - Decision status: Accepted
 - Implementation status: In progress
-- Owners: rustok-core, apps/server, rustok-outbox
+- Owners: rustok-core, rustok-events-module, apps/server, rustok-outbox
 - Extends: [Sealed typed event families](./2026-07-17-sealed-typed-event-families.md)
 - Supersedes: None
 - Superseded by: None
@@ -44,7 +44,9 @@ handler before returning success to the relay.
   payloads in returned errors or inline panic retry. Concurrent root peers are
   joined before refusal; partial effects still require idempotent durable replay.
 - The single-node `outbox` profile acknowledges a root event only after local
-  module handlers complete.
+  module handlers complete. This applies to both the legacy root envelope and
+  a root carried in `ContractEventEnvelope`; a broadcast subscriber alone is
+  never acknowledgement evidence.
 - The `outbox_iggy` profile sends the unchanged envelope to the configured
   primary first, then awaits local module handlers. If local delivery fails,
   the Outbox row remains retryable and the same event identity may be sent to
@@ -67,6 +69,8 @@ handler before returning success to the relay.
 - `rustok-outbox` owns durable event persistence, retry, and DLQ policy.
 - `rustok-core` owns the shared local `EventHandler` registry and
   acknowledged handler invocation.
+- `rustok-events-module` owns the local SQL acknowledgement target and its
+  failure accounting, using the existing Core listener registry.
 - `apps/server` composes the selected relay target and lifecycle. It does not
   reconstruct domain facts or add a second event queue.
 

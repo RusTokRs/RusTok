@@ -1,16 +1,16 @@
+#[cfg(test)]
 use std::any::Any;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+#[cfg(test)]
 use async_trait::async_trait;
 use rustok_cache::CacheService;
 #[cfg(test)]
-use rustok_core::events::{ContractEventWriteOnceError, EventBus};
-use rustok_core::events::{
-    EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel, TransactionalEventBus,
-};
+use rustok_core::events::{ContractEventWriteOnceError, EventBus, EventEnvelope, ReliabilityLevel};
+use rustok_core::events::{EventTransport, MemoryTransport, TransactionalEventBus};
+#[cfg(test)]
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]
 use rustok_events::ContractEventPayload;
@@ -20,7 +20,9 @@ use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
     ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
-use rustok_outbox::RelayConfig;
+use rustok_events_module::outbox_relay_worker::RelayConfig;
+use rustok_events_module::LocalEventDeliveryTransport;
+pub use rustok_events_module::{EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot};
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
 #[cfg(test)]
@@ -44,8 +46,6 @@ use crate::services::tenant_cache_generation::{
 };
 use crate::services::tenant_generation_delivery_gate::TenantGenerationDeliveryGate;
 
-static EVENT_LOCAL_DELIVERY_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
-
 pub use rustok_events_module::EventRuntime;
 
 /// Resolved retention configuration: absent when retention is disabled, so the
@@ -55,18 +55,6 @@ pub type OutboxRetentionRuntimeConfig =
 
 const UNPUBLISHED_IGGY_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EventLocalDeliveryMetricsSnapshot {
-    pub failure_total: u64,
-}
-
-
-pub fn event_local_delivery_metrics_snapshot() -> EventLocalDeliveryMetricsSnapshot {
-    EventLocalDeliveryMetricsSnapshot {
-        failure_total: EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.load(Ordering::Relaxed),
-    }
-}
 
 /// Serialize initialization of the complete delivery graph per host.
 #[derive(Clone, Default)]
@@ -291,7 +279,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     ServerRuntimeContextLink::attached(ctx),
                     &cache,
                     artifact_projector,
-                    Arc::new(LocalEventDeliveryTransport { local }),
+                    Arc::new(LocalEventDeliveryTransport::new(listener_bus.clone())),
                     EventDeliveryProfile::Outbox,
                 );
                 (
@@ -326,10 +314,11 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 iggy_module_delivery = Some(delivery);
                 (relay, Some(iggy_mode))
             };
-            let relay_config = RelayRuntimeConfig {
-                interval: Duration::from_millis(settings.events.relay_interval_ms),
-                relay: relay.with_config(relay_policy_config),
-            };
+            let relay_config = RelayRuntimeConfig::new(
+                Duration::from_millis(settings.events.relay_interval_ms),
+                relay,
+                relay_policy_config,
+            );
 
             EventRuntime {
                 delivery_profile,
@@ -350,7 +339,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         .as_ref()
         .filter(|_| settings.runtime.runs_background_workers())
     {
-        let verification = await_worker_startup_or_stop(&stop, config.relay.verify_startup_route())
+        let verification = await_worker_startup_or_stop(&stop, config.verify_startup_route())
             .await
             .ok_or_else(event_runtime_shutdown_error)
             .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
@@ -513,61 +502,6 @@ fn transport_with_primary_delivery(
     (Arc::new(transport), listener_bus)
 }
 
-#[derive(Clone)]
-struct LocalEventDeliveryTransport {
-    local: MemoryTransport,
-}
-
-#[async_trait]
-impl EventTransport for LocalEventDeliveryTransport {
-    async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
-        let event_id = envelope.id;
-        let event_type = envelope.event.event_type();
-        if let Err(error) = self
-            .local
-            .event_bus()
-            .publish_root_envelope_and_wait(envelope)
-            .await
-        {
-            EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-            rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
-            tracing::error!(
-                event_id = %event_id,
-                event_type,
-                failure_code = "local_root_event_delivery_failed",
-                "Local root-event delivery failed"
-            );
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
-        let event_id = envelope.id();
-        let event_type = envelope.event_type().to_owned();
-        if let Err(error) = self.local.publish_contract(envelope).await {
-            EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-            rustok_telemetry::metrics::record_event_error(&event_type, "local_contract_delivery");
-            tracing::error!(
-                %event_id,
-                %event_type,
-                failure_code = "local_contract_delivery_failed",
-                "Local contract delivery failed"
-            );
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn reliability_level(&self) -> ReliabilityLevel {
-        ReliabilityLevel::InMemory
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
 #[cfg(test)]
 #[derive(Clone)]
 enum FanoutPrimary {
@@ -641,26 +575,12 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         let local_bus = self.local.event_bus();
         local_bus.ensure_local_listeners_running()?;
         self.primary.publish_root(envelope.clone()).await?;
-        let event_id = envelope.id;
-        let event_type = envelope.event.event_type();
-        rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
-        if let Err(error) = measure_outbox_iggy_stage(
+        rustok_core::events::check_event_dispatch(&envelope.id.to_string()).await?;
+        measure_outbox_iggy_stage(
             OutboxIggyStage::LocalDelivery,
-            local_bus.publish_root_envelope_and_wait(envelope),
+            LocalEventDeliveryTransport::new(local_bus).publish(envelope),
         )
         .await
-        {
-            EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-            rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
-            tracing::error!(
-                event_id = %event_id,
-                event_type,
-                failure_code = "remote_accepted_local_root_delivery_failed",
-                "Remote event was accepted but acknowledged local module delivery failed"
-            );
-            return Err(error);
-        }
-        Ok(())
     }
 
     async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
@@ -683,26 +603,12 @@ impl EventTransport for LocalDeliveryFanoutTransport {
             .publish_contract(envelope.clone(), deliver_locally)
             .await?;
         if deliver_locally {
-            let event_id = envelope.id();
-            let event_type = envelope.event_type().to_owned();
-            rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
-            if let Err(error) = measure_outbox_iggy_stage(
+            rustok_core::events::check_event_dispatch(&envelope.id().to_string()).await?;
+            measure_outbox_iggy_stage(
                 OutboxIggyStage::LocalDelivery,
-                local_bus.publish_contract_envelope(envelope),
+                LocalEventDeliveryTransport::new(local_bus).publish_contract(envelope),
             )
-            .await
-            {
-                EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-                rustok_telemetry::metrics::record_event_error(
-                    &event_type,
-                    "local_contract_delivery",
-                );
-                tracing::error!(
-                    %event_id, %event_type, code = "events.contract_local_delivery_failed",
-                    "Local contract delivery failed; retain the same outbox identity for retry"
-                );
-                return Err(error);
-            }
+            .await?;
         }
         Ok(())
     }
@@ -921,7 +827,7 @@ mod tests {
     async fn single_node_outbox_target_counts_local_root_projection_failures() {
         let local = MemoryTransport::with_capacity(8);
         let listener_bus = local.event_bus();
-        let target = LocalEventDeliveryTransport { local };
+        let target = LocalEventDeliveryTransport::new(listener_bus.clone());
         let handled = Arc::new(Mutex::new(vec![]));
         let running = listen_root(
             listener_bus,
@@ -950,7 +856,7 @@ mod tests {
     async fn single_node_outbox_target_waits_for_root_projection_completion() {
         let local = MemoryTransport::with_capacity(8);
         let listener_bus = local.event_bus();
-        let target = LocalEventDeliveryTransport { local };
+        let target = LocalEventDeliveryTransport::new(listener_bus.clone());
         let handled = Arc::new(Mutex::new(vec![]));
         let running = listen_root(
             listener_bus,
@@ -967,6 +873,44 @@ mod tests {
 
         target.publish(envelope.clone()).await.unwrap();
         assert_root_delivery(&handled.lock().unwrap(), &[&envelope]);
+        running.stop().await.expect("root dispatcher stop");
+    }
+
+    #[tokio::test]
+    async fn single_node_contract_wrapped_root_requires_acknowledged_handlers() {
+        let local = MemoryTransport::with_capacity(8);
+        let listener_bus = local.event_bus();
+        let target = LocalEventDeliveryTransport::new(listener_bus.clone());
+        let tenant_id = Uuid::from_u128(12);
+        let root = EventEnvelope::new(
+            tenant_id,
+            None,
+            DomainEvent::TenantUpdated { tenant_id },
+        );
+        let envelope = ContractEventEnvelope::from_root_envelope(root.clone()).unwrap();
+
+        // A broadcast subscriber must never substitute for the acknowledged
+        // registry, even for the root family of a sealed envelope.
+        let mut observer = local.subscribe();
+        assert!(target.publish_contract(envelope.clone()).await.is_err());
+        assert!(matches!(
+            observer.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+
+        let handled = Arc::new(Mutex::new(vec![]));
+        let fail = Arc::new(AtomicBool::new(true));
+        let running = listen_root(listener_bus, handled.clone(), fail.clone());
+        assert!(target.publish_contract(envelope.clone()).await.is_err());
+        assert_root_delivery(&handled.lock().unwrap(), &[&root]);
+
+        fail.store(false, Ordering::SeqCst);
+        target.publish_contract(envelope).await.unwrap();
+        assert_root_delivery(&handled.lock().unwrap(), &[&root, &root]);
+        assert!(matches!(
+            observer.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         running.stop().await.expect("root dispatcher stop");
     }
 

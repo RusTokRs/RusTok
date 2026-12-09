@@ -73,7 +73,7 @@ incident runbooks remain separate release work.
 - `npm run verify:outbox:admin-boundary` and `npm run verify:outbox:fba` lock
   the UI boundary, provider metadata, owner-service invocation order, and
   tenant/RBAC invariants for DLQ administration.
-- The server relay worker consumes `OutboxRelayPort::process_pending_once` with
+- The Events relay supervisor consumes `OutboxRelayPort::process_pending_once` with
   a service actor, deadline, and per-tick idempotency key; it does not invoke
   the relay service method directly.
 - Transactional outbox integration tests live in this owner crate; the
@@ -1276,9 +1276,10 @@ extended; compilation, migration execution and tests remain unrun.
 
 ## Acknowledged local module delivery boundary (2026-12-01; source only)
 
-The server's `LocalEventDeliveryTransport` and
-`LocalDeliveryFanoutTransport` use the acknowledged root/sealed delivery
-methods on the `EventRuntime.listener_bus`. The `rustok-core`
+Events' `LocalEventDeliveryTransport` uses the acknowledged root/sealed delivery
+methods on the `EventRuntime.listener_bus`, including contract-wrapped root
+envelopes. The server's test-only `LocalDeliveryFanoutTransport` reuses that
+same target rather than maintaining a second local acknowledgement path. The `rustok-core`
 `ContractListenerSet` awaits matching module handlers and propagates handler
 errors to the transport. Outbox local delivery therefore does not depend on
 the lossy broadcast receive queue. A missing/stopped registry fails closed;
@@ -1295,6 +1296,7 @@ not per-handler exactly-once. Handler-owned effects must be idempotent.
 Source regressions in
 `apps/server/src/services/event_transport_factory.rs` include
 `single_node_outbox_target_waits_for_root_projection_completion`,
+`single_node_contract_wrapped_root_requires_acknowledged_handlers`,
 `fanout_transport_waits_for_local_root_handler_after_primary_acceptance`,
 `durable_fanout_retries_local_projection_without_republishing_confirmed_primary`,
 `local_root_projection_failure_is_returned_to_the_outbox_relay`,

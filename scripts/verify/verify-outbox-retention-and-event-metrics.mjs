@@ -123,49 +123,53 @@ requireText(
 
 // --- server: retention is configured, supervised and observable -------------
 const settings = readRepo("apps/server/src/common/settings.rs");
+const eventsSettings = readRepo("crates/modules/rustok-events-module/src/outbox_settings.rs");
+const eventRuntime = readRepo("crates/modules/rustok-events-module/src/event_runtime.rs");
+const localDelivery = readRepo("crates/modules/rustok-events-module/src/local_delivery.rs");
+const relayWorker = readRepo("crates/modules/rustok-events-module/src/outbox_relay_worker.rs");
 requireText(
   settings,
   "pub outbox_retention: OutboxRetentionSettings,",
   "events settings must expose the retention policy",
 );
 requireText(
-  settings,
+  eventsSettings,
   "pub struct OutboxRetentionSettings {",
   "retention settings type",
 );
-requireText(settings, "fn default_outbox_retention_enabled() -> bool {", "retention default switch");
+requireText(eventsSettings, "fn default_outbox_retention_enabled() -> bool {", "retention default switch");
 requireText(
-  settings,
-  "fn default_outbox_retention_batch_size() -> u64 {\n    rustok_outbox::DEFAULT_OUTBOX_RETENTION_BATCH_SIZE",
+  eventsSettings,
+  "fn default_outbox_retention_batch_size() -> u64 {\n    rustok_outbox_storage::DEFAULT_RETENTION_BATCH_SIZE",
   "retention batch default must come from the owner bound",
 );
 
 const factory = readRepo("apps/server/src/services/event_transport_factory.rs");
 requireText(
   factory,
-  /let outbox_retention =\s+resolve_outbox_retention\(ctx, &settings\.events\.outbox_retention\)\?;/,
+  /let outbox_retention =\s+rustok_events_module::resolve_outbox_retention\(ctx\.db\(\), &settings\.events\.outbox_retention\)\?;/,
   "event runtime must resolve the retention policy from settings",
 );
 requireText(
-  factory,
+  eventRuntime,
   "pub outbox_retention: Option<OutboxRetentionRuntimeConfig>,",
   "event runtime must carry the resolved retention policy",
 );
 requireText(
-  factory,
+  eventsSettings,
   "const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;",
   "retention window must be bounded at boot",
 );
 requireText(
-  factory,
-  "rustok_outbox::OutboxRetention::new(ctx.db_clone()).with_config(retention)",
+  eventsSettings,
+  "rustok_outbox::OutboxRetention::new(receipts.db).with_config(retention)",
   "resolved retention must be built by the owner",
 );
 
 const retentionMigration = readRepo("crates/utils/rustok-migrations/src/m20261118_000001_add_sys_event_consumer_retention.rs");
 requireText(retentionMigration, "create_sys_event_consumer_tables", "consumer retention schema migration");
 
-const worker = readRepo("apps/server/src/services/outbox_retention_worker.rs");
+const worker = readRepo("crates/modules/rustok-events-module/src/outbox_retention_worker.rs");
 requireText(
   worker,
   "pub fn spawn_outbox_retention_worker(",
@@ -173,12 +177,12 @@ requireText(
 );
 requireText(
   worker,
-  "match config.retention.prune_once().await {",
+  "match target.prune_once().await {",
   "retention worker must call the owner prune",
 );
 requireText(
   worker,
-  "OUTBOX_RETENTION_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);",
+  "failures.fetch_add(1, Ordering::Relaxed);",
   "a failed prune run must be counted",
 );
 requireText(
@@ -187,8 +191,8 @@ requireText(
   "retention supervisor metrics snapshot",
 );
 const workerLoop = worker.slice(
-  worker.indexOf("async fn supervise_outbox_retention"),
-  worker.indexOf("#[cfg(test)]"),
+  worker.indexOf("async fn supervise_retention"),
+  worker.indexOf('#[cfg(all(test, feature = "outbox-worker"))]'),
 );
 requireText(
   workerLoop,
@@ -196,7 +200,7 @@ requireText(
   "retention worker must observe the shutdown signal before a run",
 );
 const stopAdmission = workerLoop.indexOf("may_admit_next_worker_operation(&stop_rx)");
-const pruneAdmission = workerLoop.indexOf("match config.retention.prune_once().await");
+const pruneAdmission = workerLoop.indexOf("match target.prune_once().await");
 if (stopAdmission < 0 || pruneAdmission < 0 || stopAdmission > pruneAdmission) {
   failures.push("retention worker must check shutdown admission before starting a prune run");
 }
@@ -261,7 +265,7 @@ requireText(
 );
 requireText(
   serverMetrics,
-  '"rustok_runtime_worker_failures_total{{worker=\\"outbox_retention\\"}} {failure_total}\\n"',
+  /format_retention_failure_metrics\(\s*"outbox_retention",\s*outbox_retention_supervisor_metrics_snapshot\(\)\.failure_total,/,
   "retention failures must be exported",
 );
 requireText(
@@ -274,6 +278,18 @@ requireText(
   "format_runtime_worker_state(\n            worker.name,\n            worker.required,\n            worker.finished,",
   "retention worker state must be exported from its required/finished snapshot",
 );
+
+// --- local SQL acknowledgement belongs to Events, not broadcast delivery ---
+requireText(factory, "LocalEventDeliveryTransport::new(listener_bus.clone())", "host must compose the Events acknowledgement target");
+requireText(localDelivery, ".publish_root_envelope_and_wait(envelope)", "root envelopes must await local handlers");
+requireText(localDelivery, ".listeners.publish_contract_envelope(envelope).await", "contract-wrapped roots and sealed events must await local handlers");
+requireText(localDelivery, "EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed)", "local failure must remain observable");
+requireText(factory, "single_node_contract_wrapped_root_requires_acknowledged_handlers", "wrapped root regression must remain present");
+requireText(relayWorker, "pub async fn verify_startup_route(&self)", "Events must expose relay startup admission");
+requireText(serverMetrics, ".map(|relay_config| relay_config.metrics())", "host must consume Events relay metrics");
+if (/struct LocalEventDeliveryTransport\s*\{/.test(factory) || /self\.local\.publish_contract\(/.test(localDelivery)) {
+  failures.push("local SQL delivery must not bypass the Events acknowledged target");
+}
 
 // --- runtime: the event-bus metric family is produced by production code ----
 const eventBus = readRepo("crates/libs/rustok-core/src/events/bus.rs");

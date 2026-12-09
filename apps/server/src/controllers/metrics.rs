@@ -18,7 +18,7 @@ use crate::services::outbox_retention_worker::{
 };
 use chrono::Utc;
 use rustok_api::HostAuthorityContext;
-use rustok_outbox::RelayMetricsSnapshot;
+use rustok_events_module::outbox_relay_worker::RelayMetricsSnapshot;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -398,7 +398,7 @@ async fn collect_outbox_metrics(ctx: &ServerRuntimeContext) -> OutboxMetricsScra
     let relay_metrics = runtime
         .relay_config
         .as_ref()
-        .map(|relay_config| relay_config.relay.metrics())
+        .map(|relay_config| relay_config.metrics())
         .unwrap_or_default();
     payload.push_str(&format_outbox_relay_runtime_metrics(relay_metrics));
     OutboxMetricsScrape {
@@ -865,7 +865,7 @@ mod tests {
         response::IntoResponse,
     };
     use rustok_cache::CacheService;
-    use rustok_outbox::RelayMetricsSnapshot;
+    use rustok_events_module::outbox_relay_worker::RelayMetricsSnapshot;
 
     #[tokio::test]
     async fn scrape_refreshes_the_search_rate_limiter_when_it_is_the_only_one_installed() {
