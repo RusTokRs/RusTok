@@ -2,8 +2,12 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_product_ports::MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS;
+pub use rustok_product_ports::{
+    ProductStorefrontTagHydration, ProductStorefrontTagHydrationItem,
+    ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
+};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ports::{product_owner_error_facts, product_port_context_facts};
@@ -11,38 +15,6 @@ use crate::ports::{product_owner_error_facts, product_port_context_facts};
 use crate::{CatalogService, CommerceError, entities};
 
 const HYDRATE_STOREFRONT_PRODUCT_TAGS_OPERATION: &str = "hydrate_storefront_product_tags";
-const MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS: usize = 48;
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ProductStorefrontTagHydrationRequest {
-    pub product_ids: Vec<Uuid>,
-    pub fallback_locale: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ProductStorefrontTagHydration {
-    pub items: Vec<ProductStorefrontTagHydrationItem>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ProductStorefrontTagHydrationItem {
-    pub product_id: Uuid,
-    pub tags: Vec<String>,
-}
-
-/// Product-owned post-page tag projection.
-///
-/// Consumers provide only Product identities that were already selected by an authoritative page. Product
-/// remains responsible for tenant-scoped product-tag relation ordering and Taxonomy requested/fallback name
-/// resolution. `product_tags` is the only Product tag attachment source.
-#[async_trait]
-pub trait ProductStorefrontTagReadPort: Send + Sync {
-    async fn hydrate_storefront_product_tags(
-        &self,
-        context: PortContext,
-        request: ProductStorefrontTagHydrationRequest,
-    ) -> Result<ProductStorefrontTagHydration, PortError>;
-}
 
 #[async_trait]
 impl ProductStorefrontTagReadPort for CatalogService {
@@ -59,33 +31,127 @@ impl ProductStorefrontTagReadPort for CatalogService {
             return Ok(ProductStorefrontTagHydration { items: Vec::new() });
         }
 
-        let products = entities::product::Entity::find()
-            .filter(entities::product::Column::TenantId.eq(tenant_id))
-            .filter(entities::product::Column::Id.is_in(request.product_ids.clone()))
-            .all(self.database())
+        let mut tags_by_product = if let Some(channel) = context.channel.as_deref() {
+            let channel = crate::index_channel_visibility::canonical_channel_slug(channel)
+                .map_err(|_| {
+                    tag_validation_error(
+                        &context,
+                        owner_operation,
+                        "product.storefront_tag_channel_invalid",
+                        "A valid storefront channel is required",
+                    )
+                })?;
+            use crate::services::catalog::helpers::{
+                begin_catalog_read_snapshot, catalog_sql_deadline, configure_catalog_read_sql,
+                is_catalog_read_sql_timeout,
+            };
+            let started = std::time::Instant::now();
+            let sql_deadline = catalog_sql_deadline(started, context.deadline_ms);
+            let timeout = || {
+                PortError::timeout(
+                    "product.storefront_tag_deadline",
+                    "Product storefront tag deadline elapsed",
+                )
+            };
+            let map_read_error = |error| match &error {
+                CommerceError::Database(error) if is_catalog_read_sql_timeout(error) => timeout(),
+                _ => tag_error_to_port_error(&context, owner_operation, error),
+            };
+            let tx = begin_catalog_read_snapshot(self.database())
+                .await
+                .map_err(|error| map_read_error(error.into()))?;
+            let result = async {
+                configure_catalog_read_sql(&tx, sql_deadline)
+                    .await
+                    .map_err(|error| map_read_error(error.into()))?;
+                let visible = self
+                    .visible_published_product_ids_on(
+                        &tx,
+                        tenant_id,
+                        &request.product_ids,
+                        Some(channel.as_str()),
+                    )
+                    .await
+                    .map_err(&map_read_error)?;
+                if visible.len() != request.product_ids.len() {
+                    return Err(PortError::not_found(
+                        "product.storefront_tag_scope_changed",
+                        "one or more cards are not visible in this storefront",
+                    ));
+                }
+                configure_catalog_read_sql(&tx, sql_deadline)
+                    .await
+                    .map_err(|error| map_read_error(error.into()))?;
+                self.load_product_tag_attachments(&tx, tenant_id, &request.product_ids)
+                    .await
+                    .map_err(&map_read_error)
+            }
+            .await;
+            let relations = match result {
+                Ok(relations) => {
+                    tx.commit()
+                        .await
+                        .map_err(|error| map_read_error(error.into()))?;
+                    relations
+                }
+                Err(error) => {
+                    tx.rollback()
+                        .await
+                        .map_err(|error| map_read_error(error.into()))?;
+                    return Err(error);
+                }
+            };
+            // The owner snapshot is closed before the separate Taxonomy call.
+            let mut taxonomy_context = context.clone();
+            let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let remaining = context
+                .deadline_ms
+                .unwrap_or_default()
+                .saturating_sub(elapsed);
+            if remaining == 0 {
+                return Err(timeout());
+            }
+            taxonomy_context.deadline_ms = Some(remaining);
+            self.resolve_product_tag_attachments(
+                tenant_id,
+                relations,
+                context.locale.as_str(),
+                Some(request.fallback_locale.as_str()),
+                Some(&taxonomy_context),
+            )
             .await
-            .map_err(|error| {
-                tag_error_to_port_error(&context, owner_operation, CommerceError::Database(error))
-            })?;
-        if products.len() != request.product_ids.len() {
-            let context_facts = product_port_context_facts(&context);
-            tracing::error!(
-                requested = request.product_ids.len(),
-                found = products.len(),
-                correlation_id_length = context_facts.correlation_id_length,
-                tenant_id_length = context_facts.tenant_id_length,
-                operation = owner_operation,
-                code = "product.storefront_tag_product_missing",
-                "Storefront tag hydration Product page contains an owner-missing identity"
-            );
-            return Err(PortError::invariant_violation(
-                "product.storefront_tag_product_missing",
-                "product tag projection could not be completed safely",
-            ));
-        }
+            .map_err(&map_read_error)?
+        } else {
+            let products = entities::product::Entity::find()
+                .filter(entities::product::Column::TenantId.eq(tenant_id))
+                .filter(entities::product::Column::Id.is_in(request.product_ids.clone()))
+                .all(self.database())
+                .await
+                .map_err(|error| {
+                    tag_error_to_port_error(
+                        &context,
+                        owner_operation,
+                        CommerceError::Database(error),
+                    )
+                })?;
+            if products.len() != request.product_ids.len() {
+                let context_facts = product_port_context_facts(&context);
+                tracing::error!(
+                    requested = request.product_ids.len(),
+                    found = products.len(),
+                    correlation_id_length = context_facts.correlation_id_length,
+                    tenant_id_length = context_facts.tenant_id_length,
+                    operation = owner_operation,
+                    code = "product.storefront_tag_product_missing",
+                    "Storefront tag hydration Product page contains an owner-missing identity"
+                );
+                return Err(PortError::invariant_violation(
+                    "product.storefront_tag_product_missing",
+                    "product tag projection could not be completed safely",
+                ));
+            }
 
-        let mut tags_by_product = self
-            .load_product_tag_map(
+            self.load_product_tag_map(
                 tenant_id,
                 &products,
                 context.locale.as_str(),
@@ -93,7 +159,8 @@ impl ProductStorefrontTagReadPort for CatalogService {
                 Some(&context),
             )
             .await
-            .map_err(|error| tag_error_to_port_error(&context, owner_operation, error))?;
+            .map_err(|error| tag_error_to_port_error(&context, owner_operation, error))?
+        };
         let items = request
             .product_ids
             .into_iter()

@@ -424,9 +424,11 @@ cargo test --locked -p rustok-taxonomy --features service --test owner_read \
 
 This covers the selected external Taxonomy adapter on an isolated profile only.
 The native Pricing collaborator reads on the Product connection; this run does
-not bound that SQL or imply a remote Pricing adapter. External Product still
-lacks the separate shadow tag/card enrichment capabilities. Production serving
-admission remains open.
+not bound that SQL or imply a remote Pricing adapter. The external Product
+boundary now exposes typed, bounded post-selection tag and card calls. Priced
+cards still require a configured Pricing owner adapter; an explicit currency
+without that adapter returns unavailable rather than an unpriced success.
+Standalone enriched parity and production serving admission remain open.
 
 ## Product media and native Pricing SQL deadlines
 

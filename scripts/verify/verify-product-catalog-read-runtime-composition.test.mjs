@@ -103,6 +103,8 @@ fn hydrate(&self) {
 }
 `,
   );
+  write(root, "crates/modules/rustok-product/ports/src/storefront_tags.rs",
+    "pub trait ProductStorefrontTagReadPort {}\nconst MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS: usize = 48;");
   write(
     root,
     "crates/modules/rustok-product/ports/src/ports.rs",

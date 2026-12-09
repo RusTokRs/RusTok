@@ -3,7 +3,8 @@ syntax = "proto3";
 package rustok.product;
 
 // Product owns canonical request/response DTOs. Protobuf owns RPC identity,
-// framing, deadlines, and status semantics; JSON preserves the owner contract.
+// framing, deadlines, and status semantics. Legacy catalog operations use
+// JSON envelopes; post-page Storefront reads use typed protobuf messages.
 service ProductCatalogReadService {
   rpc ReadProductProjection(JsonRequest) returns (JsonResponse);
   rpc ReadVariantProductProjection(JsonRequest) returns (JsonResponse);
@@ -12,6 +13,8 @@ service ProductCatalogReadService {
   rpc ListProductVariantIdentities(JsonRequest) returns (JsonResponse);
   rpc ReadStorefrontVariantProductProjection(JsonRequest) returns (JsonResponse);
   rpc ListFilteredPublishedProducts(JsonRequest) returns (JsonResponse);
+  rpc LoadStorefrontCardDetails(StorefrontBatchRequest) returns (StorefrontCardDetailsResponse);
+  rpc HydrateStorefrontTags(StorefrontBatchRequest) returns (StorefrontTagHydrationResponse);
   rpc LoadStorefrontCatalogFacets(JsonRequest) returns (JsonResponse);
   rpc ReadStorefrontProductProjection(JsonRequest) returns (JsonResponse);
   rpc ListLegacyStorefrontProducts(JsonRequest) returns (JsonResponse);
@@ -51,4 +54,57 @@ message JsonRequest {
 
 message JsonResponse {
   bytes output_json = 1;
+}
+
+// Only transport context. The interceptor supplies the trusted tenant and actor.
+message StorefrontBatchRequest {
+  string tenant_id = 1;
+  string correlation_id = 2;
+  string locale = 3;
+  string channel = 4;
+  optional string fallback_locale = 5;
+  optional string currency_code = 6;
+  optional string traceparent = 7;
+  optional string causation_id = 8;
+  uint64 deadline_ms = 9;
+  repeated bytes product_ids = 10;
+}
+
+message StorefrontCardDetailsResponse {
+  repeated StorefrontCardDetails cards = 1;
+}
+
+message StorefrontCardDetails {
+  bytes product_id = 1;
+  StorefrontCardImage primary_image = 2;
+  StorefrontCardPrice price_from = 3;
+}
+
+message StorefrontCardImage {
+  bytes media_id = 1;
+  string url = 2;
+  optional string alt_text = 3;
+  int32 position = 4;
+}
+
+message StorefrontCardPrice {
+  string currency_code = 1;
+  // Exact decimal strings; no binary floating point on the wire.
+  string amount = 2;
+  optional string compare_at_amount = 3;
+  bool on_sale = 4;
+}
+
+message StorefrontTagHydrationResponse {
+  repeated StorefrontTags items = 1;
+}
+
+message StorefrontTags {
+  bytes product_id = 1;
+  repeated string tags = 2;
+}
+
+message StorefrontBatchError {
+  string code = 1;
+  bool retryable = 2;
 }

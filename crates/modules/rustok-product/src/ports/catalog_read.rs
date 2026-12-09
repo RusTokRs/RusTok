@@ -192,6 +192,12 @@ impl ProductCatalogReadPort for crate::CatalogService {
         if request.product_ids.is_empty() {
             return Ok(Vec::new());
         }
+        if currency.currency_code.is_some() && self.pricing_port.is_none() {
+            return Err(PortError::unavailable(
+                "product.storefront_card_pricing_unavailable",
+                "Product card pricing is unavailable for this storefront",
+            ));
+        }
         use crate::{
             error::CommerceError,
             services::catalog::helpers::{

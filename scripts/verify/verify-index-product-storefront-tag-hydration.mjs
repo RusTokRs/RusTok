@@ -18,8 +18,8 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const portPath = 'crates/modules/rustok-product/src/storefront_tag_read_port.rs';
-const port = requireMarkers(portPath, [
+const publishedTagPath = 'crates/modules/rustok-product/ports/src/storefront_tags.rs';
+requireMarkers(publishedTagPath, [
   'const MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS: usize = 48;',
   'pub struct ProductStorefrontTagHydrationRequest',
   'pub product_ids: Vec<Uuid>',
@@ -27,18 +27,32 @@ const port = requireMarkers(portPath, [
   'pub struct ProductStorefrontTagHydration',
   'pub struct ProductStorefrontTagHydrationItem',
   'pub trait ProductStorefrontTagReadPort',
+  '`product_tags` is the only Product tag attachment source',
+]);
+
+const portPath = 'crates/modules/rustok-product/src/storefront_tag_read_port.rs';
+const port = requireMarkers(portPath, [
   'async fn hydrate_storefront_product_tags(',
   'impl ProductStorefrontTagReadPort for CatalogService',
   'entities::product::Column::TenantId.eq(tenant_id)',
   'entities::product::Column::Id.is_in(request.product_ids.clone())',
   'products.len() != request.product_ids.len()',
   '.load_product_tag_map(',
+  '.visible_published_product_ids_on(',
+  '.load_product_tag_attachments(&tx, tenant_id, &request.product_ids)',
+  'product.storefront_tag_scope_changed',
   'context.locale.as_str()',
   'Some(request.fallback_locale.as_str())',
   'request.product_ids',
   'tags: tags_by_product.remove(&product_id).unwrap_or_default()',
   'product.storefront_tag_product_missing',
-  '`product_tags` is the only Product tag attachment source',
+]);
+requireMarkers('crates/modules/rustok-product/ports/proto/rustok/product/product_catalog.proto', [
+  'rpc HydrateStorefrontTags(StorefrontBatchRequest) returns (StorefrontTagHydrationResponse);',
+  'rpc LoadStorefrontCardDetails(StorefrontBatchRequest) returns (StorefrontCardDetailsResponse);',
+]);
+requireMarkers('apps/server/src/services/product_catalog_deployment.rs', [
+  '.with_storefront_tag_read_port(provider.clone())',
 ]);
 for (const forbidden of [
   'rustok_index',
