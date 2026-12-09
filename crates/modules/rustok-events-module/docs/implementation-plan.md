@@ -25,8 +25,10 @@ evolves in its owning crates.
   construction. The host supplies the connector, runtime worker authority and
   consumer composition, and owns task/connector lifecycle. Events has no
   migrations of its own. Iggy publisher and module delivery supervisors,
-  Outbox relay, Outbox and owner receipt retention workers now live in Events under
-  `profile-control`. The host registers their handles, supplies the stop
+  Outbox relay, Outbox and owner receipt retention workers now live in Events.
+  `outbox-worker` and `iggy-worker` expose the independent worker implementations;
+  `profile-control` enables both plus historical cross-backend cutover.
+  `profile-read` exposes persisted profile lookup without either backend. The host registers their handles, supplies the stop
   watch and joins them before connector shutdown. Shared stop admission
   remains in `rustok-runtime`. Events also owns the retry/DLQ/retention
   policy types and resolves their execution configuration, while the host
@@ -62,8 +64,9 @@ transitive dependencies and the native installation path as well.
 
 Runtime selection already separates the two active paths, and Outbox admin
 queries require an admitted Outbox writer. The Events database adapter now
-offers independent `outbox-publisher` and `iggy-publisher` build features.
-Current server and shared-owner builds explicitly enable both. Full server
+offers independent `outbox-publisher` and `iggy-publisher` build features,
+independent worker features, and a backend-free profile reader. Current server
+still enables the combined `profile-control` feature. Full server
 separation remains open: the shipped manifest still requires the Outbox
 module. Remove that requirement together with the native installer and
 migration closure, rather than only hiding a module in the UI. Verify both single-transport builds and their clean

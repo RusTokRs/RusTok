@@ -11,6 +11,7 @@ use rustok_iggy::IggyTransport;
 use rustok_iggy::module_consumer::IggyModuleConsumer;
 use rustok_iggy::postgres_journal::{PostgresJournalTransport, ReplicationConfig};
 use rustok_iggy::producer::event_topic;
+#[cfg(feature = "profile-control")]
 use rustok_outbox::{IggyBrokerDelivery, IggyCutover, IggyModuleDelivery};
 use sea_orm::DatabaseConnection;
 use tokio::sync::watch;
@@ -21,6 +22,7 @@ use rustok_runtime::{
     may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
 };
 
+#[cfg(feature = "profile-control")]
 const POLL_TIMEOUT: Duration = Duration::from_secs(1);
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -28,6 +30,7 @@ type DeliveryDecorator = dyn Fn(Arc<dyn EventTransport>) -> Arc<dyn EventTranspo
 
 #[derive(Clone)]
 pub enum IggyModuleDeliveryRoute {
+    #[cfg(feature = "profile-control")]
     Outbox {
         target: Arc<IggyBrokerDelivery>,
         legacy_route: String,
@@ -39,6 +42,7 @@ pub enum IggyModuleDeliveryRoute {
 }
 
 enum TopicDelivery {
+    #[cfg(feature = "profile-control")]
     Outbox(IggyModuleDelivery),
     Journal(IggyModuleConsumer),
 }
@@ -46,6 +50,7 @@ enum TopicDelivery {
 impl TopicDelivery {
     async fn shutdown(&self) -> rustok_core::Result<()> {
         match self {
+            #[cfg(feature = "profile-control")]
             Self::Outbox(delivery) => delivery.shutdown().await,
             Self::Journal(delivery) => delivery.shutdown().await,
         }
@@ -199,6 +204,7 @@ impl IggyJournalPublisherConfig {
 impl IggyModuleDeliveryConfig {
     async fn group(&self) -> rustok_core::Result<Arc<str>> {
         match &self.route {
+            #[cfg(feature = "profile-control")]
             IggyModuleDeliveryRoute::Outbox { target, .. } => {
                 Ok(IggyCutover::module_group(&self.db, target).await?.into())
             }
@@ -207,14 +213,17 @@ impl IggyModuleDeliveryConfig {
     }
 
     async fn initialize_route(&self, group: &str) -> rustok_core::Result<()> {
-        if let IggyModuleDeliveryRoute::Outbox {
-            target,
-            legacy_route,
-        } = &self.route
-        {
-            IggyCutover::new(&self.db, legacy_route, target, group)?
-                .ensure_initialized()
-                .await?;
+        match &self.route {
+            #[cfg(feature = "profile-control")]
+            IggyModuleDeliveryRoute::Outbox { target, legacy_route } => {
+                IggyCutover::new(&self.db, legacy_route, target, group)?
+                    .ensure_initialized()
+                    .await?;
+            }
+            IggyModuleDeliveryRoute::Journal { .. } => {
+                // Journal admission is owned by the publisher.
+                let _ = group;
+            }
         }
         Ok(())
     }
@@ -225,7 +234,10 @@ impl IggyModuleDeliveryConfig {
         topic: &str,
         event_types: &[String],
     ) -> rustok_core::Result<TopicDelivery> {
+        #[cfg(not(feature = "profile-control"))]
+        let _ = event_types;
         match &self.route {
+            #[cfg(feature = "profile-control")]
             IggyModuleDeliveryRoute::Outbox { target, .. } => Ok(TopicDelivery::Outbox(
                 IggyModuleDelivery::open_with_delivery(
                     self.db.clone(),
@@ -385,6 +397,7 @@ async fn run_topic(
 ) -> rustok_core::Result<()> {
     loop {
         let result = match &mut delivery {
+            #[cfg(feature = "profile-control")]
             TopicDelivery::Outbox(delivery) => {
                 consume_outbox_topic(delivery, &ready, &mut stop).await
             }
@@ -453,6 +466,7 @@ async fn reopen_topic(
     config.open(group, topic, event_types).await
 }
 
+#[cfg(feature = "profile-control")]
 async fn consume_outbox_topic(
     delivery: &mut IggyModuleDelivery,
     ready: &AtomicBool,

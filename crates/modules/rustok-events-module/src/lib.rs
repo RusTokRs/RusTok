@@ -18,31 +18,34 @@ pub use journal_settings::{
     verify_iggy_journal,
 };
 
-#[cfg(feature = "profile-control")]
+#[cfg(feature = "profile-read")]
 pub mod event_delivery_settings;
+#[cfg(feature = "profile-read")]
+mod profile_read;
+#[cfg(feature = "profile-read")]
+pub use profile_read::{EventDeliverySettingsError, desired_profile};
 #[cfg(feature = "profile-control")]
 mod profile_control;
 #[cfg(feature = "profile-control")]
 pub use profile_control::{
-    EventDeliverySettingsError, ProfileChange, desired_profile, save_profile,
-    prepare_iggy_retirement, verify_outbox_drain_for_iggy,
+    ProfileChange, save_profile, prepare_iggy_retirement, verify_outbox_drain_for_iggy,
 };
 
 pub use module::EventsModule;
 
-#[cfg(feature = "profile-control")]
+#[cfg(feature = "iggy-worker")]
 pub mod iggy_module_delivery_worker;
-#[cfg(feature = "profile-control")]
+#[cfg(feature = "outbox-worker")]
 pub mod outbox_relay_worker;
-#[cfg(feature = "profile-control")]
+#[cfg(feature = "outbox-worker")]
 pub mod outbox_retention_worker;
 #[cfg(feature = "profile-control")]
 mod event_runtime;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::{EventRuntime, journal_transport, journal_module_delivery, legacy_iggy_relay, local_outbox_relay};
-#[cfg(feature = "profile-control")]
+#[cfg(feature = "outbox-worker")]
 mod outbox_settings;
-#[cfg(feature = "profile-control")]
+#[cfg(feature = "outbox-worker")]
 pub use outbox_settings::{
     DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_outbox_relay_config,
     resolve_outbox_retention, resolve_owner_receipt_retention,

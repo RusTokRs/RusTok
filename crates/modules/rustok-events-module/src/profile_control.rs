@@ -15,70 +15,7 @@ use uuid::Uuid;
 use crate::{EventDeliveryProfile, IggyJournalSettings};
 use crate::event_delivery_settings::{self, Entity};
 
-const SINGLETON_ID: i32 = 1;
-
-#[derive(Debug)]
-pub enum EventDeliverySettingsError {
-    InvalidProfile(String),
-    IggyNotConfigured(String),
-    JournalUnavailable,
-    OutboxDrainRequired,
-    ReverseCutoverRequired,
-    Database(sea_orm::DbErr),
-}
-
-impl std::fmt::Display for EventDeliverySettingsError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidProfile(value) => write!(
-                formatter,
-                "invalid event delivery profile `{value}`; select outbox or iggy"
-            ),
-            Self::IggyNotConfigured(reason) => write!(
-                formatter,
-                "Configure the Iggy connector before selecting this profile: {reason}"
-            ),
-            Self::JournalUnavailable => write!(
-                formatter,
-                "Configure the PostgreSQL journal and initialize its checkpoint before selecting Iggy"
-            ),
-            Self::OutboxDrainRequired => {
-                write!(
-                    formatter,
-                    "Finish processing pending Outbox deliveries before selecting Iggy"
-                )
-            }
-            Self::ReverseCutoverRequired => {
-                write!(
-                    formatter,
-                    "Returning from Iggy to Outbox requires a reverse cutover"
-                )
-            }
-            Self::Database(error) => {
-                write!(formatter, "event delivery settings database error: {error}")
-            }
-        }
-    }
-}
-
-impl From<sea_orm::DbErr> for EventDeliverySettingsError {
-    fn from(value: sea_orm::DbErr) -> Self {
-        Self::Database(value)
-    }
-}
-
-/// Read the deployment's persisted profile, using the bootstrap default only
-/// if the singleton has not yet been initialized.
-pub async fn desired_profile(
-    db: &impl ConnectionTrait,
-    default_profile: EventDeliveryProfile,
-) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-    match Entity::find_by_id(SINGLETON_ID).one(db).await? {
-        Some(row) => EventDeliveryProfile::parse_persisted(&row.profile)
-            .ok_or(EventDeliverySettingsError::InvalidProfile(row.profile)),
-        None => Ok(default_profile),
-    }
-}
+use crate::profile_read::{SINGLETON_ID, EventDeliverySettingsError, desired_profile};
 
 /// Host-provided values for one requested profile change.
 pub struct ProfileChange {
