@@ -27,6 +27,7 @@ pub mod fixtures;
 pub mod helpers;
 #[cfg(feature = "jwt")]
 pub mod jwt;
+pub mod translation;
 
 pub use db::{
     assert_postgres_column_contract, assert_postgres_column_missing, assert_postgres_table_missing,

@@ -7,6 +7,7 @@ use rustok_media::{
 };
 use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
+use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_translation_targets::{
     OpaqueCursor, ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
@@ -194,6 +195,7 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
             .iter()
             .any(|change| change.resource_revision.as_str() == "late-commit")
     );
+    assert_change_cursor_replay(&provider, read_context(tenant_id, "cursor-replay")).await?;
     observer.close().await?;
     delayed_writer.close().await?;
     fast_writer.close().await?;

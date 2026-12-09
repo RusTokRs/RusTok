@@ -32,6 +32,9 @@
   - `JwtKeyringFixture::generate()` / `document(generation)` / `document_with_access(generation, kid, pair, history)`
   - `RsaKeyPairFixture::generate()` / `ring(kid)` / `public_pem()` / `private_pem()` (test material only)
   - No embedded private keys, global signer cache, production wiring or external executable.
+- `translation`: Shared change-feed conformance assertions for seeded, quiescent provider fixtures.
+  - `assert_change_cursor_replay(provider, context)` checks page bounds, provider identity, ordered replay, and durable terminal checkpoints.
+  - Owner-specific tests still stage real concurrent transactions and check that late commits are delivered.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`
   - `unique_test_id()`, `unique_email()`, `unique_slug()`
