@@ -16,7 +16,10 @@ or host runtime readiness. The optional `outbox-publisher` and
 feature provides the resolver for CLI and independent writers; the server
 still builds both transports and assembles their workers. Events is the single
 required delivery capability, with Outbox and Iggy as alternative backends.
-Domain modules do not select a backend. Events also owns the optional physical DLQ
+Domain modules do not select a backend. The `outbox-publisher` feature exposes
+`OutboxIntakeSource`, implementing the shared `SqlEventIntakeSource` port.
+Notifications supplies its terminal-ID exclusions and owns settlement; Events
+owns SQL source selection, row locking, consumer registration and ACK delegation. Events also owns the optional physical DLQ
 observer, enabled only for the historical `outbox_iggy` route; standalone
 Iggy is intentionally inactive and Outbox is not applicable. The host supplies
 the admitted connector lazily, registers the handle and joins it on shutdown. Full single-backend host/installer

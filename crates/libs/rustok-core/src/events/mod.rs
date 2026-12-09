@@ -3,6 +3,7 @@ mod bus;
 mod consumer;
 mod contract_delivery;
 mod handler;
+mod intake;
 mod memory;
 mod schema;
 mod transactional;
@@ -20,6 +21,10 @@ pub use contract_delivery::AcknowledgedModuleDelivery;
 pub use handler::{
     DispatcherConfig, EventDispatcher, EventHandler, HandlerBuilder, HandlerResult,
     RunningDispatcher,
+};
+pub use intake::{
+    MAX_SQL_EVENT_INTAKE_BATCH_SIZE, SqlEventIntakeCursor, SqlEventIntakePage,
+    SqlEventIntakeRecord, SqlEventIntakeSource,
 };
 pub use memory::MemoryTransport;
 pub use schema::{EVENT_SCHEMAS, EventSchema, FieldSchema, event_schema};

@@ -61,6 +61,11 @@ pub use outbox_settings::{DlqSettings, OutboxRetentionSettings, RelayRetryPolicy
 pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention};
 
 #[cfg(feature = "outbox-publisher")]
+mod outbox_intake;
+#[cfg(feature = "outbox-publisher")]
+pub use outbox_intake::OutboxIntakeSource;
+
+#[cfg(feature = "outbox-publisher")]
 mod observation;
 #[cfg(feature = "outbox-publisher")]
 pub use observation::{

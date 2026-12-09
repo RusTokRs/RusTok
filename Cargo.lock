@@ -17546,6 +17546,7 @@ dependencies = [
  "rustok-auth",
  "rustok-core",
  "rustok-email",
+ "rustok-events-module",
  "sea-orm",
  "sea-orm-migration",
  "serde",
