@@ -193,8 +193,9 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
 
     // A request snapshot can outlive a site-default change. Admin display must
     // use that snapshot, not reread a different default from the database.
-    let admission = rustok_api::SiteLocaleAdmission::new(["de", "fr-CA"], "fr-CA".into());
-    let snapshot = german.clone().with_site_locale_admission(Some(&admission));
+    let snapshot = german.clone().with_name_fallback_locale(
+        rustok_api::TenantLocale::new("fr-CA").expect("host fallback locale"),
+    );
     let catalog = snapshot
         .read_admin_catalog(tenant, Default::default())
         .await

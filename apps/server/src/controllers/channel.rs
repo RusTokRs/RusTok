@@ -45,8 +45,8 @@ async fn bootstrap(
 
     ensure_channel_manage_access(tenant.id, &current)?;
 
-    let service =
-        ChannelService::new(ctx.db_clone()).with_site_locale_admission(site_locales.as_deref());
+    let service = ChannelService::new(ctx.db_clone())
+        .with_name_fallback_locale(channel_site_default(&site_locales));
     let service = match &resolved_locale {
         Some(Extension(resolved)) => service.with_effective_locale(channel_write_locale(resolved)?),
         None => service,
@@ -114,6 +114,14 @@ async fn bootstrap(
     }))
 }
 
+fn channel_site_default(
+    site_locales: &Option<Extension<rustok_api::SiteLocaleAdmission>>,
+) -> Option<rustok_api::TenantLocale> {
+    site_locales
+        .as_deref()
+        .and_then(rustok_api::SiteLocaleAdmission::default_tenant_locale)
+}
+
 fn channel_write_locale(
     resolved: &rustok_api::ResolvedRequestLocale,
 ) -> Result<rustok_api::RuntimeLocale> {
@@ -147,7 +155,7 @@ async fn create_channel(
     }
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let expected_locale = input.expected_name_locale.take();
     let channel = service
@@ -186,7 +194,7 @@ async fn update_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let edit = input.name_edit.clone();
     let channel = service
@@ -223,7 +231,7 @@ async fn set_channel_active(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
         .set_channel_active(tenant.id, channel_id, input.is_active)
@@ -258,7 +266,7 @@ async fn delete_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
         .delete_channel(tenant.id, channel_id)
@@ -324,7 +332,7 @@ async fn set_default_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
         .set_default_channel_for_tenant(tenant.id, channel_id)
@@ -542,7 +550,7 @@ async fn create_resolution_policy_set(
     }
 
     let service = ChannelService::new(ctx.db_clone())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let expected_locale = input.expected_name_locale.take();
     let policy_set = service
@@ -568,7 +576,7 @@ async fn rename_resolution_policy_set(
 ) -> Result<Response> {
     ensure_channel_manage_access(tenant.id, &current)?;
     let policy_set = ChannelService::new(ctx.db_clone())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?)
         .rename_resolution_policy_set_with_name_edit(
             tenant.id,
@@ -711,7 +719,7 @@ async fn activate_resolution_policy_set(
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
 
     let service = ChannelService::new(ctx.db_clone())
-        .with_site_locale_admission(site_locales.as_deref())
+        .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let policy_set = service
         .set_active_resolution_policy_set(policy_set_id)

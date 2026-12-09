@@ -424,7 +424,11 @@ async fn with_channel_request_locale(
     let locale = rustok_api::RuntimeLocale::new(&request.locale).map_err(ServerFnError::new)?;
     Ok(service
         .with_effective_locale(locale)
-        .with_site_locale_admission(policy.as_ref()))
+        .with_name_fallback_locale(
+            policy
+                .as_ref()
+                .and_then(rustok_api::SiteLocaleAdmission::default_tenant_locale),
+        ))
 }
 
 #[cfg(feature = "ssr")]
@@ -477,7 +481,11 @@ pub(super) async fn channel_bootstrap_native(
             rustok_api::RuntimeLocale::new(&request_context.locale).map_err(ServerFnError::new)?;
         let service = ChannelService::new(db.clone())
             .with_effective_locale(locale)
-            .with_site_locale_admission(site_locales.as_ref());
+            .with_name_fallback_locale(
+                site_locales
+                    .as_ref()
+                    .and_then(rustok_api::SiteLocaleAdmission::default_tenant_locale),
+            );
         let catalog = service
             .read_admin_catalog(
                 tenant.id,

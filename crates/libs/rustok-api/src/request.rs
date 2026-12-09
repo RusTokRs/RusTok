@@ -55,6 +55,11 @@ impl SiteLocaleAdmission {
         &self.default_locale
     }
 
+    /// Validated default for owners without a dependency on server request types.
+    pub fn default_tenant_locale(&self) -> Option<crate::TenantLocale> {
+        crate::TenantLocale::new(&self.default_locale).ok()
+    }
+
     /// Transport payload preferences cannot override a disabled site locale.
     /// Without admission data, use the already-negotiated locale, not raw input.
     pub fn resolve(

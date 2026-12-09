@@ -93,6 +93,26 @@ pub struct ChannelIdentity {
 #[derive(Clone)]
 pub struct SalesChannelIndexEventWriter(pub TransactionalEventBus);
 
+pub(crate) enum ChannelLookupSelector<'a> {
+    Id(Uuid),
+    Slug(&'a str),
+}
+
+pub(crate) enum ChannelLookup {
+    Found(Box<ChannelDetailResponse>),
+    Inactive,
+    Missing,
+}
+
+impl ChannelLookup {
+    pub(crate) fn into_detail(self) -> Option<ChannelDetailResponse> {
+        match self {
+            Self::Found(detail) => Some(*detail),
+            Self::Inactive | Self::Missing => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ChannelService {
     pub(crate) db: DatabaseConnection,
@@ -136,21 +156,13 @@ impl ChannelService {
         self
     }
 
-    pub(crate) fn with_name_fallback_locale(mut self, locale: TenantLocale) -> Self {
-        self.name_fallback_locale = Some(locale);
-        self
-    }
-
-    /// Reuse the host's default for display fallback without changing the
-    /// effective write locale.
-    pub fn with_site_locale_admission(
-        self,
-        admission: Option<&rustok_api::SiteLocaleAdmission>,
-    ) -> Self {
-        match admission.and_then(|policy| TenantLocale::new(policy.default_locale()).ok()) {
-            Some(default) => self.with_name_fallback_locale(default),
-            None => self,
+    /// Reuse a tenant's display fallback without changing the write locale.
+    /// The owner consumes only locale data, not a server transport extractor.
+    pub fn with_name_fallback_locale(mut self, locale: impl Into<Option<TenantLocale>>) -> Self {
+        if let Some(locale) = locale.into() {
+            self.name_fallback_locale = Some(locale);
         }
+        self
     }
 
     async fn write_locale(
@@ -583,19 +595,7 @@ impl ChannelService {
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<ChannelResponse>> {
-        if tenant_id.is_nil() {
-            return Ok(None);
-        }
-        let slug = slug.trim().to_ascii_lowercase();
-        if slug.is_empty() {
-            return Ok(None);
-        }
-        let model = channel::Entity::find()
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .filter(channel::Column::Slug.eq(&slug))
-            .one(&self.db)
-            .await?;
-        match model {
+        match self.find_channel_by_slug(tenant_id, slug).await? {
             Some(model) => Ok(Some(self.project_channel(&self.db, model).await?)),
             None => Ok(None),
         }
@@ -606,22 +606,52 @@ impl ChannelService {
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<ChannelDetailResponse>> {
-        if tenant_id.is_nil() {
-            return Ok(None);
-        }
+        Ok(self
+            .lookup_channel_detail(tenant_id, ChannelLookupSelector::Slug(slug), true)
+            .await?
+            .into_detail())
+    }
+
+    async fn find_channel_by_slug(
+        &self,
+        tenant_id: Uuid,
+        slug: &str,
+    ) -> ChannelResult<Option<channel::Model>> {
         let slug = slug.trim().to_ascii_lowercase();
-        if slug.is_empty() {
+        if tenant_id.is_nil() || slug.is_empty() {
             return Ok(None);
         }
-        let model = channel::Entity::find()
+        Ok(channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::Slug.eq(&slug))
             .one(&self.db)
-            .await?;
+            .await?)
+    }
 
+    /// Check tenancy and activity before loading names, targets, or bindings.
+    /// A foreign id is indistinguishable from an absent id in request routing.
+    pub(crate) async fn lookup_channel_detail(
+        &self,
+        tenant_id: Uuid,
+        selector: ChannelLookupSelector<'_>,
+        include_inactive: bool,
+    ) -> ChannelResult<ChannelLookup> {
+        let model = match selector {
+            ChannelLookupSelector::Id(id) => {
+                match self.ensure_channel_for_tenant(tenant_id, id).await {
+                    Ok(model) => Some(model),
+                    Err(ChannelError::NotFound(_)) => None,
+                    Err(error) => return Err(error),
+                }
+            }
+            ChannelLookupSelector::Slug(slug) => self.find_channel_by_slug(tenant_id, slug).await?,
+        };
         match model {
-            Some(model) => Ok(Some(self.build_channel_detail(model).await?)),
-            None => Ok(None),
+            Some(model) if !include_inactive && !model.is_active => Ok(ChannelLookup::Inactive),
+            Some(model) => Ok(ChannelLookup::Found(Box::new(
+                self.build_channel_detail(model).await?,
+            ))),
+            None => Ok(ChannelLookup::Missing),
         }
     }
 

@@ -59,6 +59,8 @@ This crate intentionally ships a minimal v0 model:
 Current v0 wiring also includes:
 
 - server-side channel resolution middleware now delegates to the domain-owned pipeline `explicit selectors -> built-in host slice -> typed policies -> explicit default -> unresolved`, where `explicit default` means the tenant's explicit default channel and the built-in host fast-path intentionally remains a compatibility/performance layer before policy-only evaluation; runtime keeps active-only resolution semantics across all selectors plus typed `resolution_source + resolution_trace` diagnostics,
+
+
 - the first typed domain resolution seam for the final architecture: `RequestFacts`, `ResolutionDecision`, `ResolutionTraceStep`, and a `ChannelResolver` that keeps precedence inside `rustok-channel`,
 - persisted tenant-scoped typed resolution policies via `channel_resolution_policy_sets` and `channel_resolution_policy_rules`, with versioned JSON definitions, action-channel foreign keys, and deterministic rule order by `priority`,
 - a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery,
@@ -90,6 +92,12 @@ It does not yet provide:
 - channel-owned access token issuance,
 - storefront UI,
 - GraphQL transport adapters.
+
+ID and slug lookups scope the base row to the request tenant before reading
+localized names, targets, or bindings. An out-of-tenant ID is indistinguishable
+from a missing ID; unavailable explicit selections and policy targets continue
+through the original resolution order. Inactive candidates are not hydrated
+unless the read explicitly includes them.
 
 ## Interactions
 

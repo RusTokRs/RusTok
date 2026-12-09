@@ -2,6 +2,7 @@ use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::services::channel_service::{ChannelLookup, ChannelLookupSelector};
 use crate::{ChannelDetailResponse, ChannelResult, ChannelService, ChannelTargetType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -148,42 +149,37 @@ impl ChannelResolver {
                 // server failure: it must fall through to the remaining stages (and
                 // ultimately to the tenant default) exactly like an unknown slug,
                 // instead of failing the whole request with a `500`.
-                match self.service.get_channel_detail(channel_id).await {
-                    Ok(detail) if detail.channel.tenant_id != facts.tenant_id => {
-                        trace.push(ResolutionTraceStep {
-                            stage: ResolutionStage::HeaderId,
-                            outcome: ResolutionOutcome::Rejected,
-                            detail: format!(
-                                "Channel '{channel_id}' does not belong to tenant '{}'",
-                                facts.tenant_id
-                            ),
-                        });
-                    }
-                    Ok(detail) if !detail.channel.is_active => {
-                        trace.push(ResolutionTraceStep {
-                            stage: ResolutionStage::HeaderId,
-                            outcome: ResolutionOutcome::Rejected,
-                            detail: format!("Channel '{channel_id}' is inactive"),
-                        });
-                    }
-                    Ok(detail) => {
+                match self
+                    .service
+                    .lookup_channel_detail(
+                        facts.tenant_id,
+                        ChannelLookupSelector::Id(channel_id),
+                        false,
+                    )
+                    .await?
+                {
+                    ChannelLookup::Inactive => trace.push(ResolutionTraceStep {
+                        stage: ResolutionStage::HeaderId,
+                        outcome: ResolutionOutcome::Rejected,
+                        detail: format!("Channel '{channel_id}' is inactive"),
+                    }),
+                    ChannelLookup::Found(detail) => {
                         trace.push(ResolutionTraceStep {
                             stage: ResolutionStage::HeaderId,
                             outcome: ResolutionOutcome::Matched,
                             detail: format!("Matched channel '{}'", detail.channel.slug),
                         });
                         return Ok(ResolutionDecision::matched(
-                            detail,
+                            *detail,
                             ChannelResolutionOrigin::HeaderId,
                             trace,
                         ));
                     }
-                    Err(crate::ChannelError::NotFound(_)) => trace.push(ResolutionTraceStep {
+                    ChannelLookup::Missing => trace.push(ResolutionTraceStep {
                         stage: ResolutionStage::HeaderId,
                         outcome: ResolutionOutcome::Miss,
                         detail: format!("No channel found for id '{channel_id}'"),
                     }),
-                    Err(error) => return Err(error),
                 }
             }
         } else {
@@ -205,27 +201,31 @@ impl ChannelResolver {
             } else {
                 match self
                     .service
-                    .get_channel_detail_by_slug(facts.tenant_id, slug)
+                    .lookup_channel_detail(
+                        facts.tenant_id,
+                        ChannelLookupSelector::Slug(slug),
+                        false,
+                    )
                     .await?
                 {
-                    Some(detail) if detail.channel.is_active => {
+                    ChannelLookup::Found(detail) => {
                         trace.push(ResolutionTraceStep {
                             stage: ResolutionStage::HeaderSlug,
                             outcome: ResolutionOutcome::Matched,
                             detail: format!("Matched channel '{slug}'"),
                         });
                         return Ok(ResolutionDecision::matched(
-                            detail,
+                            *detail,
                             ChannelResolutionOrigin::HeaderSlug,
                             trace,
                         ));
                     }
-                    Some(_) => trace.push(ResolutionTraceStep {
+                    ChannelLookup::Inactive => trace.push(ResolutionTraceStep {
                         stage: ResolutionStage::HeaderSlug,
                         outcome: ResolutionOutcome::Rejected,
                         detail: format!("Channel '{slug}' is inactive"),
                     }),
-                    None => trace.push(ResolutionTraceStep {
+                    ChannelLookup::Missing => trace.push(ResolutionTraceStep {
                         stage: ResolutionStage::HeaderSlug,
                         outcome: ResolutionOutcome::Miss,
                         detail: format!("No channel found for slug '{slug}'"),
@@ -251,27 +251,31 @@ impl ChannelResolver {
             } else {
                 match self
                     .service
-                    .get_channel_detail_by_slug(facts.tenant_id, slug)
+                    .lookup_channel_detail(
+                        facts.tenant_id,
+                        ChannelLookupSelector::Slug(slug),
+                        false,
+                    )
                     .await?
                 {
-                    Some(detail) if detail.channel.is_active => {
+                    ChannelLookup::Found(detail) => {
                         trace.push(ResolutionTraceStep {
                             stage: ResolutionStage::Query,
                             outcome: ResolutionOutcome::Matched,
                             detail: format!("Matched channel '{slug}'"),
                         });
                         return Ok(ResolutionDecision::matched(
-                            detail,
+                            *detail,
                             ChannelResolutionOrigin::Query,
                             trace,
                         ));
                     }
-                    Some(_) => trace.push(ResolutionTraceStep {
+                    ChannelLookup::Inactive => trace.push(ResolutionTraceStep {
                         stage: ResolutionStage::Query,
                         outcome: ResolutionOutcome::Rejected,
                         detail: format!("Channel '{slug}' is inactive"),
                     }),
-                    None => trace.push(ResolutionTraceStep {
+                    ChannelLookup::Missing => trace.push(ResolutionTraceStep {
                         stage: ResolutionStage::Query,
                         outcome: ResolutionOutcome::Miss,
                         detail: format!("No channel found for slug '{slug}'"),
@@ -387,47 +391,37 @@ impl ChannelResolver {
 
             let detail = match self
                 .service
-                .get_channel_detail(rule.action_channel_id)
-                .await
+                .lookup_channel_detail(
+                    facts.tenant_id,
+                    ChannelLookupSelector::Id(rule.action_channel_id),
+                    false,
+                )
+                .await?
             {
-                Ok(detail) => detail,
-                Err(crate::ChannelError::NotFound(_)) => {
+                ChannelLookup::Found(detail) => *detail,
+                ChannelLookup::Missing => {
                     trace.push(ResolutionTraceStep {
                         stage: ResolutionStage::Policy,
                         outcome: ResolutionOutcome::Rejected,
                         detail: format!(
-                            "Policy rule '{}' in set '{}' resolved to non-existent channel '{}'",
-                            rule.id, rule.policy_set_slug, rule.action_channel_id
+                            "Policy rule '{}' in set '{}' resolved to an unavailable channel",
+                            rule.id, rule.policy_set_slug
                         ),
                     });
                     continue;
                 }
-                Err(err) => return Err(err),
+                ChannelLookup::Inactive => {
+                    trace.push(ResolutionTraceStep {
+                        stage: ResolutionStage::Policy,
+                        outcome: ResolutionOutcome::Rejected,
+                        detail: format!(
+                            "Policy rule '{}' in set '{}' resolved to an inactive channel",
+                            rule.id, rule.policy_set_slug
+                        ),
+                    });
+                    continue;
+                }
             };
-
-            if detail.channel.tenant_id != facts.tenant_id {
-                trace.push(ResolutionTraceStep {
-                    stage: ResolutionStage::Policy,
-                    outcome: ResolutionOutcome::Rejected,
-                    detail: format!(
-                        "Policy rule '{}' in set '{}' resolved to channel '{}' in different tenant",
-                        rule.id, rule.policy_set_slug, detail.channel.slug
-                    ),
-                });
-                continue;
-            }
-
-            if !detail.channel.is_active {
-                trace.push(ResolutionTraceStep {
-                    stage: ResolutionStage::Policy,
-                    outcome: ResolutionOutcome::Rejected,
-                    detail: format!(
-                        "Policy rule '{}' in set '{}' resolved to inactive channel '{}'",
-                        rule.id, rule.policy_set_slug, detail.channel.slug
-                    ),
-                });
-                continue;
-            }
 
             trace.push(ResolutionTraceStep {
                 stage: ResolutionStage::Policy,
@@ -450,7 +444,9 @@ impl ChannelResolver {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChannelResolutionOrigin, ChannelResolver, RequestFacts, ResolutionOutcome};
+    use super::{
+        ChannelResolutionOrigin, ChannelResolver, RequestFacts, ResolutionOutcome, ResolutionStage,
+    };
     use crate::{
         ChannelResolutionRuleDefinition, CreateChannelInput, CreateChannelResolutionPolicySetInput,
         CreateChannelResolutionRuleInput, CreateChannelTargetInput, ResolutionAction,
@@ -583,6 +579,116 @@ mod tests {
             )
             .await
             .expect("policy rule should be created");
+    }
+
+    #[tokio::test]
+    async fn foreign_header_id_is_a_miss_before_hydrating_names() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "local").await;
+        seed_tenant(&db, other_tenant, "foreign").await;
+        let foreign = create_channel(&db, other_tenant, "foreign").await;
+        let target = create_channel(&db, tenant_id, "local").await;
+
+        // A corrupt foreign locale must not be loaded by this tenant's route.
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE tenants SET default_locale = ? WHERE id = ?",
+            ["und".into(), other_tenant.into()],
+        ))
+        .await
+        .expect("isolation fixture");
+        let resolver = ChannelResolver::new(db);
+        for selector in [foreign, Uuid::new_v4()] {
+            let decision = resolver
+                .resolve(&RequestFacts {
+                    tenant_id,
+                    header_channel_id: Some(selector),
+                    header_channel_slug: Some("local".into()),
+                    ..Default::default()
+                })
+                .await
+                .expect("foreign and unknown ids must both fall through");
+            assert_eq!(decision.source, Some(ChannelResolutionOrigin::HeaderSlug));
+            assert_eq!(
+                decision.detail.expect("resolved local channel").channel.id,
+                target
+            );
+            assert_eq!(decision.trace[0].stage, ResolutionStage::HeaderId);
+            assert_eq!(decision.trace[0].outcome, ResolutionOutcome::Miss);
+        }
+    }
+
+    #[tokio::test]
+    async fn unavailable_explicit_channel_and_inactive_rule_do_not_stop_resolution() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        let _default = create_channel(&db, tenant_id, "default").await;
+        let inactive_id = create_channel(&db, tenant_id, "inactive").await;
+        let active_id = create_channel(&db, tenant_id, "policy-active").await;
+        let service = crate::ChannelService::new(db.clone());
+        let set = service
+            .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+                tenant_id,
+                slug: "policy".into(),
+                name: "Policy".into(),
+                is_active: true,
+            })
+            .await
+            .expect("active set");
+        for (priority, channel_id) in [(10, inactive_id), (20, active_id)] {
+            service
+                .create_resolution_rule(
+                    set.id,
+                    CreateChannelResolutionRuleInput {
+                        priority,
+                        is_active: true,
+                        definition: ChannelResolutionRuleDefinition {
+                            predicates: vec![ResolutionPredicate::SurfaceIs(
+                                super::TargetSurface::Http,
+                            )],
+                            action: ResolutionAction::ResolveToChannel { channel_id },
+                        },
+                    },
+                )
+                .await
+                .expect("local policy rule");
+        }
+        service
+            .set_channel_active(tenant_id, inactive_id, false)
+            .await
+            .expect("make first target unavailable");
+
+        let decision = ChannelResolver::new(db)
+            .resolve(&RequestFacts {
+                tenant_id,
+                header_channel_id: Some(inactive_id),
+                header_channel_slug: Some("inactive".into()),
+                query_channel_slug: Some("inactive".into()),
+                ..Default::default()
+            })
+            .await
+            .expect("continue past unavailable selectors");
+        assert_eq!(decision.source, Some(ChannelResolutionOrigin::Policy));
+        assert_eq!(
+            decision.detail.expect("active policy target").channel.id,
+            active_id
+        );
+        for stage in [
+            ResolutionStage::HeaderId,
+            ResolutionStage::HeaderSlug,
+            ResolutionStage::Query,
+            ResolutionStage::Policy,
+        ] {
+            assert!(
+                decision
+                    .trace
+                    .iter()
+                    .any(|step| step.stage == stage && step.outcome == ResolutionOutcome::Rejected)
+            );
+        }
     }
 
     #[tokio::test]
