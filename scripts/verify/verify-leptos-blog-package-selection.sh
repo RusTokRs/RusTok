@@ -36,17 +36,35 @@ repo_root=$PWD
 source "$repo_root/scripts/build/release-composition-input.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-# Remove only Blog from the actual deployment composition; shared consumers
-# and the AI module stay installed throughout the round trip.
-awk '/^blog = / { removed++; next } { print } END { if (removed != 1) exit 1 }' \
-  modules.toml > "$scratch/without-blog.toml"
+# The installer prunes the derived connector with Blog and does not
+# restore tenant defaults when it puts the native packages back.
+write_snapshot() {
+  awk -v remove_blog="$1" '
+    /^blog = / { blog++; if (remove_blog) next }
+    /^ai_blog_connector = / { connector++; if (remove_blog) next }
+    /^default_enabled = / {
+      for (i = 1; i <= 2; i++) {
+        value = sprintf("%c%s%c", 34, (i == 1 ? "blog" : "ai_blog_connector"), 34)
+        sub(value "[[:space:]]*,[[:space:]]*", "") ||
+          sub(",[[:space:]]*" value, "") ||
+          sub(value, "")
+      }
+    }
+    { print }
+    END { if (blog != 1 || connector != 1) exit 1 }
+  ' modules.toml
+}
+write_snapshot 1 > "$scratch/without-blog.toml"
+write_snapshot 0 > "$scratch/restored.toml"
+diff -u <(grep '^default_enabled = ' "$scratch/without-blog.toml") \
+  <(grep '^default_enabled = ' "$scratch/restored.toml")
+if grep -Eq '"(blog|ai_blog_connector)"' <(grep '^default_enabled = ' "$scratch/restored.toml"); then
+  echo "Restoring the connector must not create tenant default intent" >&2
+  exit 1
+fi
 
-for variant in without-blog with-blog; do
-  if [[ "$variant" == with-blog ]]; then
-    export RUSTOK_MODULES_MANIFEST="$repo_root/modules.toml"
-  else
-    export RUSTOK_MODULES_MANIFEST="$scratch/without-blog.toml"
-  fi
+for variant in without-blog restored; do
+  export RUSTOK_MODULES_MANIFEST="$scratch/$variant.toml"
   resolve_release_composition_input
   browser_features=$(release_composition_features admin)
   server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
@@ -54,14 +72,15 @@ for variant in without-blog with-blog; do
     --no-default-features --features "$browser_features,pages-inline-edit-launch" --edges normal,build --prefix none)
   server_graph=$(cargo tree --locked -p rustok-server \
     --no-default-features --features "$server_features,pages-inline-edit-assets" --edges normal,build --prefix none)
-  if [[ "$variant" == with-blog ]]; then
+  if [[ "$variant" == restored ]]; then
     grep -q '^rustok-blog-admin v' <<< "$browser_graph"
     grep -q '^rustok-blog-admin v' <<< "$server_graph"
     grep -q '^rustok-blog-storefront v' <<< "$server_graph"
+    grep -q '^rustok-ai-blog-connector v' <<< "$server_graph"
   else
     if grep -q '^rustok-blog-admin v' <<< "$browser_graph" ||
-      grep -Eq '^rustok-blog-(admin|storefront) v' <<< "$server_graph"; then
-      echo "Release resolver retained Blog runtime or UI after uninstall" >&2
+      grep -Eq '^rustok-(blog-(admin|storefront)|ai-blog-connector) v' <<< "$server_graph"; then
+      echo "Release resolver retained Blog UI or its AI connector after uninstall" >&2
       exit 1
     fi
   fi
@@ -73,14 +92,21 @@ for variant in without-blog with-blog; do
     --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-blog)
   grep -Fq 'rustok-blog feature "migrations"' <<< "$blog_features"
   if grep -Fq 'rustok-blog feature "server"' <<< "$blog_features"; then
-    [[ "$variant" == with-blog ]]
+    [[ "$variant" == restored ]]
   else
     [[ "$variant" == without-blog ]]
   fi
   ai_features=$(cargo tree --locked -p rustok-server --no-default-features \
     --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-ai)
   if grep -Fq 'rustok-ai feature "mod-blog"' <<< "$ai_features"; then
-    [[ "$variant" == with-blog ]]
+    echo "The AI owner must not select Blog directly" >&2
+    exit 1
+  fi
+  distribution_features=$(cargo tree --locked -p rustok-server --no-default-features \
+    --features "$server_features,pages-inline-edit-assets" --edges normal,features -i rustok-distribution)
+  grep -Fq 'rustok-distribution feature "mod-ai"' <<< "$distribution_features"
+  if grep -Fq 'rustok-distribution feature "mod-ai_blog_connector"' <<< "$distribution_features"; then
+    [[ "$variant" == restored ]]
   else
     [[ "$variant" == without-blog ]]
   fi
@@ -88,7 +114,7 @@ for variant in without-blog with-blog; do
     --no-default-features --features "$browser_features,pages-inline-edit-launch" \
     --edges normal,features -i rustok-ai-admin)
   if grep -Fq 'rustok-ai-admin feature "blog-drafts"' <<< "$ai_ui_features"; then
-    [[ "$variant" == with-blog ]]
+    [[ "$variant" == restored ]]
   else
     [[ "$variant" == without-blog ]]
   fi
