@@ -18,8 +18,10 @@ mod-blog = ["server", "dep:rustok-blog-owner"]
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 fastembed = ["server", "dep:rig-fastembed"]
 generated-image-sink = ["rustok-api/runtime"]
+order-status-reader = ["rustok-api/runtime"]
 server = [
   "generated-image-sink",
+  "order-status-reader",
   "dep:aes-gcm",
   "dep:alloy",
   "dep:jsonschema",
@@ -31,7 +33,6 @@ server = [
   "dep:rustok-ai-product",
   "dep:rustok-ai-media",
   "dep:rustok-mcp",
-  "dep:rustok-order",
   "dep:rustok-product-ports",
   "dep:rustok-runtime",
   "dep:rustok-telemetry",
@@ -75,10 +76,10 @@ rustok-api.workspace = true
 rustok-blog-owner = { package = "rustok-blog", path = "../rustok-blog", optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-mcp = { workspace = true, optional = true }
-rustok-order = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 rustok-secrets.workspace = true
+rust_decimal.workspace = true
 rustok-telemetry = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 secrecy = { workspace = true, optional = true }
@@ -97,7 +98,6 @@ uuid.workspace = true
 [dev-dependencies]
 rustok-outbox.workspace = true
 rig = { workspace = true, features = ["test-utils"] }
-rust_decimal.workspace = true
 rustok-taxonomy.workspace = true
 rustok-test-utils.workspace = true
 rustok-product.workspace = true

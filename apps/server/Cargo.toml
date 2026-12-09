@@ -80,7 +80,7 @@ default = [
     "ai-translation",
     "native-default-connectors",
 ]
-native-default-connectors = ["mod-ai_media_connector"]
+native-default-connectors = ["mod-ai_media_connector", "mod-ai_order_connector"]
 redis-cache = []
 embed-admin = ["dep:rustok-admin", "embed-admin-assets", "richtext-assets"]
 embed-admin-assets = ["dep:rust-embed"]
@@ -164,6 +164,7 @@ mod-ai        = ["dep:rustok-ai", "rustok-distribution/mod-ai", "rustok-admin?/u
 ai-translation = ["mod-ai", "mod-translation", "rustok-distribution/ai-translation"]
 mod-digital_key = ["dep:rustok-digital-key", "rustok-distribution/mod-digital_key"]
 mod-ai_media_connector = ["dep:rustok-ai-media-connector", "mod-ai", "mod-media", "rustok-distribution/mod-ai_media_connector"]
+mod-ai_order_connector = ["dep:rustok-ai-order-connector", "mod-ai", "mod-order", "rustok-distribution/mod-ai_order_connector"]
 
 [dependencies]
 libc.workspace = true
@@ -323,6 +324,7 @@ rustok-migrations = { path = "../../crates/utils/rustok-migrations" }
 sea-orm-migration.workspace = true
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 rustok-ai-media-connector = { workspace = true, optional = true }
+rustok-ai-order-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
 hyper = { workspace = true, features = ["client"] }
@@ -344,5 +346,5 @@ rustok-manifest = { workspace = true, default-features = false }
 
 [package.metadata.cargo-udeps.ignore]
 development = ["serial_test"]
-normal = ["rustok-rbac", "rustok-tenant", "rustok-docs", "rustok-party", "rustok-deal", "rustok-billing", "rustok-finance", "rustok-calls", "rustok-calendar", "rustok-tasks", "rustok-digital-key", "rustok-ai-media-connector"]
+normal = ["rustok-rbac", "rustok-tenant", "rustok-docs", "rustok-party", "rustok-deal", "rustok-billing", "rustok-finance", "rustok-calls", "rustok-calendar", "rustok-tasks", "rustok-digital-key", "rustok-ai-media-connector", "rustok-ai-order-connector"]
 

@@ -14411,7 +14411,6 @@ dependencies = [
  "rustok-blog",
  "rustok-core",
  "rustok-mcp",
- "rustok-order",
  "rustok-outbox",
  "rustok-product",
  "rustok-product-ports",
@@ -14532,6 +14531,24 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustok-ai-order-connector"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rust_decimal",
+ "rustok-ai",
+ "rustok-api",
+ "rustok-core",
+ "rustok-order",
+ "rustok-rbac",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -15905,6 +15922,7 @@ dependencies = [
  "rustok-accounting",
  "rustok-ai",
  "rustok-ai-media-connector",
+ "rustok-ai-order-connector",
  "rustok-ai-translation",
  "rustok-api",
  "rustok-auth",
@@ -18853,6 +18871,7 @@ dependencies = [
  "rustok-admin",
  "rustok-ai",
  "rustok-ai-media-connector",
+ "rustok-ai-order-connector",
  "rustok-api",
  "rustok-auth",
  "rustok-billing",

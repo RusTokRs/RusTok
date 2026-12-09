@@ -1702,6 +1702,7 @@ mod tests {
             ProviderImageRequest, ProviderImageResponse, ProviderStructuredRequest,
             ProviderTestResult,
         },
+        order_status_reader::{AiOrderStatusReader, AiOrderStatusSnapshot},
     };
     use async_trait::async_trait;
     use base64::Engine as _;
@@ -1714,10 +1715,6 @@ mod tests {
     #[cfg(feature = "mod-blog")]
     use rustok_core::MigrationSource;
     use rustok_core::{Rbac, UserRole, registry::ModuleRegistry};
-    use rustok_order::{
-        CheckoutCompletionPort, CheckoutCompletionSnapshot, CheckoutResultRequest,
-        CompleteCheckoutPortRequest, OrderStatusRequest, OrderStatusSnapshot,
-    };
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_product::{CatalogService, ProductCatalogReadPort, ProductProjectionRequest};
     use rustok_secrets::SecretResolverRegistry;
@@ -1743,9 +1740,11 @@ mod tests {
 
     struct OrderOpsAssistantEngine;
 
+    type RecordedOrderStatusCall = (PortContext, Vec<rustok_api::Permission>, Uuid);
+
     struct RecordingOrderStatusPort {
-        calls: Arc<Mutex<Vec<(PortContext, OrderStatusRequest)>>>,
-        response: Result<OrderStatusSnapshot, PortError>,
+        calls: Arc<Mutex<Vec<RecordedOrderStatusCall>>>,
+        response: Result<AiOrderStatusSnapshot, PortError>,
         delay: Option<std::time::Duration>,
     }
 
@@ -1790,40 +1789,17 @@ mod tests {
     }
 
     #[async_trait]
-    impl CheckoutCompletionPort for RecordingOrderStatusPort {
-        async fn complete_checkout(
-            &self,
-            _context: PortContext,
-            _request: CompleteCheckoutPortRequest,
-        ) -> Result<CheckoutCompletionSnapshot, PortError> {
-            unreachable!("AI order enrichment performs only read_order_status")
-        }
-
-        async fn read_checkout_result(
-            &self,
-            _context: PortContext,
-            _request: CheckoutResultRequest,
-        ) -> Result<CheckoutCompletionSnapshot, PortError> {
-            unreachable!("AI order enrichment performs only read_order_status")
-        }
-
-        async fn read_checkout_result_by_operation(
-            &self,
-            _context: PortContext,
-            _request: rustok_order::CheckoutResultByOperationRequest,
-        ) -> Result<CheckoutCompletionSnapshot, PortError> {
-            unreachable!("AI order enrichment performs only read_order_status")
-        }
-
+    impl AiOrderStatusReader for RecordingOrderStatusPort {
         async fn read_order_status(
             &self,
             context: PortContext,
-            request: OrderStatusRequest,
-        ) -> Result<OrderStatusSnapshot, PortError> {
+            permissions: &[rustok_api::Permission],
+            order_id: Uuid,
+        ) -> Result<AiOrderStatusSnapshot, PortError> {
             self.calls
                 .lock()
                 .expect("order status calls lock")
-                .push((context, request));
+                .push((context, permissions.to_vec(), order_id));
             if let Some(delay) = self.delay {
                 tokio::time::sleep(delay).await;
             }
@@ -3055,7 +3031,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
             calls: Arc::clone(&calls),
-            response: Ok(OrderStatusSnapshot {
+            response: Ok(AiOrderStatusSnapshot {
                 order_id,
                 status: "pending".to_string(),
                 paid: false,
@@ -3108,7 +3084,8 @@ mod tests {
         );
         let calls = calls.lock().expect("order status calls lock");
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].1.order_id, order_id);
+        assert_eq!(calls[0].1, operator.permissions);
+        assert_eq!(calls[0].2, order_id);
         assert_eq!(calls[0].0.deadline_ms, Some(3_000));
         assert_eq!(calls[0].0.tenant_id, operator.tenant_id.to_string());
     }
@@ -3180,7 +3157,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
             calls: Arc::clone(&calls),
-            response: Ok(OrderStatusSnapshot {
+            response: Ok(AiOrderStatusSnapshot {
                 order_id,
                 status: "pending".to_string(),
                 paid: false,

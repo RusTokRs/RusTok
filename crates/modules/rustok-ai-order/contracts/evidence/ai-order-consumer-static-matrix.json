@@ -5,11 +5,10 @@
   "consumer_profile": "ai_order_operator_context",
   "cases": [
     {
-      "provider": "order",
+      "provider": "ai_order_connector",
       "operation": "read_order_status",
       "profiles": [
-        "in_process",
-        "remote_adapter_placeholder"
+        "in_process"
       ],
       "assertions": [
         "typed_port_error_mapping",

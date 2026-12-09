@@ -100,6 +100,41 @@ mod tests {
     }
 
     #[test]
+    fn connectors_sharing_ai_follow_their_own_owner_pair() {
+        let rules = BTreeMap::from([
+            (
+                "ai_media_connector".into(),
+                vec!["ai".into(), "media".into()],
+            ),
+            (
+                "ai_order_connector".into(),
+                vec!["ai".into(), "order".into()],
+            ),
+        ]);
+        let both = reconcile(&rules, &set(&["ai", "media", "order"])).unwrap();
+        assert_eq!(both.add, set(&["ai_media_connector", "ai_order_connector"]));
+
+        let order_removed = reconcile(
+            &rules,
+            &set(&["ai", "media", "ai_media_connector", "ai_order_connector"]),
+        )
+        .unwrap();
+        assert!(order_removed.add.is_empty());
+        assert_eq!(order_removed.remove, set(&["ai_order_connector"]));
+
+        let ai_removed = reconcile(
+            &rules,
+            &set(&["media", "order", "ai_media_connector", "ai_order_connector"]),
+        )
+        .unwrap();
+        assert!(ai_removed.add.is_empty());
+        assert_eq!(
+            ai_removed.remove,
+            set(&["ai_media_connector", "ai_order_connector"])
+        );
+    }
+
+    #[test]
     fn invalid_pair_and_connector_chains_fail_closed() {
         let selected = set(&["ai", "media"]);
         for owners in [

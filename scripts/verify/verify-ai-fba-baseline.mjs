@@ -86,12 +86,20 @@ const aiOrder = verifySupportAdapter({
   ],
   bindingMarkers: ['register_order_ai_vertical_handlers', 'ORDER_ANALYTICS_TASK_SLUG', 'ORDER_OPS_ASSISTANT_TASK_SLUG'],
   forbiddenBindingMarkers: ['"order_analytics"', '"order_ops_assistant"'],
-  planMarkers: ['CheckoutCompletionPort', 'generate_summary_without_live_status']
+  planMarkers: ['AiOrderStatusReader', 'generate_summary_without_live_status']
 });
-const orderProvider = json('crates/modules/rustok-order/contracts/order-fba-registry.json');
 const orderDependency = aiOrder.provider_dependencies?.[0];
-if (orderDependency?.contract_version !== orderProvider.contract_version || orderDependency?.port !== 'CheckoutCompletionPort') fail('ai-order provider dependency drift');
-if (!(orderProvider.ports?.[0]?.operations ?? []).includes('read_order_status')) fail('order provider lacks read_order_status operation');
+if (orderDependency?.module !== 'ai_order_connector'
+  || orderDependency?.contract_version !== 'ai.order_status_reader.v1'
+  || orderDependency?.port !== 'AiOrderStatusReader') fail('ai-order connector dependency drift');
+sameSet(orderDependency.operations ?? [], ['read_order_status'], 'ai-order exposed operations');
+sameSet(orderDependency.required_profiles ?? [], ['in_process'], 'ai-order connector profiles');
+const orderStatusReader = read(orderDependency.source);
+hasAll(orderStatusReader, ['trait AiOrderStatusReader', 'async fn read_order_status'], 'AI order status contract');
+hasNone(orderStatusReader, ['CheckoutCompletionPort', 'complete_checkout', 'rustok_order::'], 'AI order status contract');
+const orderConnector = read(orderDependency.adapter_source);
+hasAll(orderConnector, ['InProcessOrderStatusReader', 'resolve_persisted_role_slug_on',
+  'PermissionScope::All', 'Permission::ORDERS_READ', 'SharedModuleEffectivePolicyReader'], 'Order connector owner admission');
 
 const authRegistryPath = 'crates/modules/rustok-auth/contracts/auth-fba-registry.json';
 const authRegistry = json(authRegistryPath);

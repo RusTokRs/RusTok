@@ -85,6 +85,7 @@ flex = { crate = "flex", source = "path", path = "crates/modules/flex" }
 docs = { crate = "rustok-docs", source = "path", path = "crates/modules/rustok-docs", depends_on = ["flex"] }
 messenger = { crate = "rustok-messenger", source = "path", path = "crates/modules/rustok-messenger" }
 ai_media_connector = { crate = "rustok-ai-media-connector", source = "path", path = "crates/modules/rustok-ai-media-connector", depends_on = ["ai", "media"], automatic_connector = true }
+ai_order_connector = { crate = "rustok-ai-order-connector", source = "path", path = "crates/modules/rustok-ai-order-connector", depends_on = ["ai", "order"], automatic_connector = true }
 # Capability extensions are deployment-scoped `RusToKModule` entries. They are
 # globally active when compiled and never tenant-toggled; the generic
 # runtime-extension host seam composes their handles and workers.
@@ -92,4 +93,4 @@ ai = { crate = "rustok-ai", source = "path", path = "crates/modules/rustok-ai", 
 iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", runtime = "extension" }
 
 [settings]
-default_enabled = ["content", "tax", "cart", "customer", "product", "product_relations", "brand", "product_bundles", "taxonomy", "region", "pricing", "inventory", "order", "payment", "fulfillment", "commerce", "pages", "navigation", "page_builder", "forms", "messenger"]
+default_enabled = ["content", "tax", "cart", "customer", "product", "product_relations", "brand", "product_bundles", "taxonomy", "region", "pricing", "inventory", "order", "ai_order_connector", "payment", "fulfillment", "commerce", "pages", "navigation", "page_builder", "forms", "messenger"]

@@ -135,6 +135,10 @@ both the deployment-selected region and profile.
   adapter; without a sink or admission, no image generation request is sent.
   The connector requires Media create/update permissions and active module
   policy, and Media owns asset and localized metadata persistence.
+- Enrich advisory order tasks through the AI-owned `AiOrderStatusReader`.
+  The selected `ai_order_connector` gates tenant status reads by Order
+  permission and module policy; AI has no checkout or order mutation port.
+  Unavailable enrichment supplies no protected Order facts.
 - Support direct localized product-copy jobs that persist translations through `rustok-commerce` /
   `CatalogService`.
 - Support direct blog-draft jobs that create or update localized drafts through `rustok-blog` /

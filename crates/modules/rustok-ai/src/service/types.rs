@@ -15,6 +15,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::generated_image_sink::{GeneratedImageSink, SharedGeneratedImageSinkFactory};
+use crate::order_status_reader::{AiOrderStatusReader, SharedAiOrderStatusReaderFactory};
 use crate::model::{
     AiRunDecisionTrace, ChatMessageRole, ExecutionMode, ExecutionOverride, ProviderCapability,
     ProviderUsagePolicy, ToolCall, ToolTrace,
@@ -41,9 +42,6 @@ pub struct SharedAiStructuredResultKeyringConfig(pub crate::AiStructuredResultKe
 
 /// Deployment-composed owner port for read-only order status enrichment.
 /// The AI runtime never constructs the owner service or mutates orders.
-#[derive(Clone)]
-pub struct SharedAiOrderStatusPort(pub Arc<dyn rustok_order::CheckoutCompletionPort>);
-
 /// Host-composed Product read port for advisory enrichment and copy generation.
 #[derive(Clone)]
 pub struct SharedAiProductCatalogReadPort(
@@ -70,7 +68,7 @@ pub struct AiHostRuntime {
     secret_registry: SecretResolverRegistry,
     egress_policy: crate::ProviderEgressPolicy,
     provider_targets: crate::AiProviderTargetCatalog,
-    order_status_port: Option<Arc<dyn rustok_order::CheckoutCompletionPort>>,
+    order_status_port: Option<Arc<dyn AiOrderStatusReader>>,
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
     product_catalog_command_port: Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>,
     rag_retrieval_port: Option<Arc<dyn crate::RagRetrievalPort>>,
@@ -120,8 +118,8 @@ pub fn ai_host_runtime_from_context(
         })?
         .0;
     let order_status_port = context
-        .shared_get::<SharedAiOrderStatusPort>()
-        .map(|shared| shared.0);
+        .shared_get::<SharedAiOrderStatusReaderFactory>()
+        .and_then(|factory| (factory.0)(context));
     let product_catalog_read_port = context
         .shared_get::<SharedAiProductCatalogReadPort>()
         .map(|shared| shared.0);
@@ -199,7 +197,7 @@ impl AiHostRuntime {
 
     pub(crate) fn with_order_status_port(
         mut self,
-        order_status_port: Option<Arc<dyn rustok_order::CheckoutCompletionPort>>,
+        order_status_port: Option<Arc<dyn AiOrderStatusReader>>,
     ) -> Self {
         self.order_status_port = order_status_port;
         self
@@ -259,7 +257,7 @@ impl AiHostRuntime {
         &self.provider_targets
     }
 
-    pub fn order_status_port(&self) -> Option<Arc<dyn rustok_order::CheckoutCompletionPort>> {
+    pub(crate) fn order_status_port(&self) -> Option<Arc<dyn AiOrderStatusReader>> {
         self.order_status_port.clone()
     }
 

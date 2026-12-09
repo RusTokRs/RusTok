@@ -73,6 +73,7 @@ mod-ai = ["dep:rustok-ai", "rustok-ai/server"]
 ai-translation = ["mod-ai", "mod-translation", "dep:rustok-ai-translation"]
 mod-digital_key = ["dep:rustok-digital-key"]
 mod-ai_media_connector = ["dep:rustok-ai-media-connector", "mod-ai", "mod-media"]
+mod-ai_order_connector = ["dep:rustok-ai-order-connector", "mod-ai", "mod-order"]
 
 [dependencies]
 rustok-tasks = { workspace = true, optional = true }
@@ -162,6 +163,7 @@ tracing.workspace = true
 uuid.workspace = true
 rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 rustok-ai-media-connector = { workspace = true, optional = true }
+rustok-ai-order-connector = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-graphql.workspace = true

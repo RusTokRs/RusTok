@@ -7,9 +7,9 @@
   "degraded_mode": "generate_summary_without_live_status",
   "cases": [
     {
-      "provider": "order",
+      "provider": "ai_order_connector",
       "operation": "read_order_status",
-      "expected_behavior": "the host-composed CheckoutCompletionPort receives and enforces a three-second read deadline; typed unavailable and deadline-exceeded errors become degraded context while analytics and operations output remain review-only and never persist order data"
+      "expected_behavior": "the connector-provided AiOrderStatusReader receives and enforces a three-second read deadline; typed unavailable and deadline-exceeded errors become degraded context while analytics and operations output remain review-only and never persist order data"
     }
   ]
 }

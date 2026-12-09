@@ -307,6 +307,11 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   upload, in-flight work during owner removal, and real admitted rollout are
   separate gates. Installer apply still requires an admitted immutable
   distribution; MP-05 and the deployment controller remain open.
+- AI ↔ Order uses the same automatic membership rule. It replaces the host's
+  direct AI-to-checkout wiring with a factory for a read-only status reader.
+  Shipped profiles default to enabling the connector with Order; the reader still
+  requires effective owner and connector policy and Order read permission.
+  Order projects only saved status fields, not the full order or buyer data.
 
 ## 7. Existing blockers to carry forward
 

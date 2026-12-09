@@ -14,6 +14,8 @@ const serverCargo = read('apps/server/Cargo.toml');
 const distributionCargo = read('crates/modules/rustok-distribution/Cargo.toml');
 const distributionSource = read('crates/modules/rustok-distribution/src/lib.rs');
 const commerceCargo = read('crates/modules/rustok-commerce/Cargo.toml');
+const aiCargo = read('crates/modules/rustok-ai/Cargo.toml');
+const orderConnectorSource = read('crates/modules/rustok-ai-order-connector/src/module.rs');
 const providerRuntime = read('apps/server/src/services/commerce_provider_runtime.rs');
 const evidence = JSON.parse(
   read('crates/modules/rustok-commerce/contracts/evidence/server-ai-optional-dependency-source.json'),
@@ -61,9 +63,21 @@ if (commerceAiDependency) {
   failures.push(`Commerce crate must not depend on AI: ${commerceAiDependency.trim()}`);
 }
 
+const serverOrderConnector = lineStartingWith(serverCargo, 'mod-ai_order_connector =', 'server connector feature');
+const distributionOrderConnector = lineStartingWith(distributionCargo, 'mod-ai_order_connector =', 'distribution connector feature');
+for (const feature of ['"mod-ai"', '"mod-order"']) {
+  requireText(serverOrderConnector, feature, 'server Order connector owners');
+  requireText(distributionOrderConnector, feature, 'distribution Order connector owners');
+}
+requireText(serverOrderConnector, 'rustok-distribution/mod-ai_order_connector', 'server connector delegation');
+requireText(distributionSource, '#[cfg(feature = "mod-ai_order_connector")]', 'distribution Order connector registration gate');
+requireText(distributionSource, 'registry.register(rustok_ai_order_connector::AiOrderConnectorModule)', 'distribution Order connector registration');
+requireText(orderConnectorSource, 'SharedAiOrderStatusReaderFactory', 'Order connector installs read-only factory');
+forbidText(providerRuntime, 'SharedAiOrderStatusPort', 'removed server Order checkout binding');
+forbidText(aiCargo, 'rustok-order =', 'AI directly depending on Order');
+forbidText(aiCargo, 'dep:rustok-order', 'AI directly selecting Order');
+
 for (const required of [
-  '#[cfg(all(feature = "mod-ai", feature = "mod-order"))]',
-  'host.with_shared_value(rustok_ai::SharedAiOrderStatusPort(port))',
   '#[cfg(all(feature = "mod-ai", feature = "mod-product"))]',
   'host.with_shared_value(rustok_ai::SharedAiProductCatalogReadPort(',
 ]) {
@@ -82,7 +96,15 @@ const collectRustFiles = (directory) => {
 const runtimePath = path.join(rootPath, 'apps/server/src/services/commerce_provider_runtime.rs');
 for (const file of collectRustFiles(path.join(rootPath, 'apps/server/src'))) {
   if (path.resolve(file) === path.resolve(runtimePath)) continue;
-  const source = readFileSync(file, 'utf8');
+  let source = readFileSync(file, 'utf8');
+  // This one manifest fixture uses the actual optional AI entrypoint. It
+  // is compiled only in tests and is individually gated behind mod-ai.
+  if (path.resolve(file) === path.join(rootPath, 'apps/server/src/modules/manifest/tests.rs')) {
+    const gatedFixture = /#\[cfg\(feature = "mod-ai"\)\][\r\n]+#\[test\][\r\n]+#\[serial\][\r\n]+fn selected_optional_ai_extension_keeps_runtime_toggle_protection\(\) \{[\s\S]*?[\r\n]\}/;
+    source = source.replace(gatedFixture, (fixture) =>
+      fixture.replace('.register(rustok_ai::AiModule)', ''),
+    );
+  }
   if (source.includes('rustok_ai::')) {
     failures.push(`server AI reference outside the guarded runtime file: ${path.relative(rootPath, file)}`);
   }

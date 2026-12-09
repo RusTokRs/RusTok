@@ -5,5 +5,5 @@ descriptor and generated-payload contracts. It does not own provider execution
 or order persistence.
 
 `rustok-ai` composes the handlers, while `rustok-order` provides order-status
-data through `CheckoutCompletionPort`. The live integration priorities are in
+data through the connector-provided `AiOrderStatusReader`. The live integration priorities are in
 the [implementation plan](./implementation-plan.md).

@@ -629,3 +629,4 @@ mod tests {
 }
 
 pub mod generated_image_sink;
+pub mod order_status_reader;

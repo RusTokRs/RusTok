@@ -97,8 +97,9 @@ pub use ports::{
     BindCheckoutOrderIdentityRequest, CheckoutCompletionPort, CheckoutCompletionSnapshot,
     CheckoutOrderIdentityPort, CheckoutOrderIdentitySnapshot, CheckoutResultByOperationRequest,
     CheckoutResultRequest, CompleteCheckoutPortRequest, InProcessCheckoutCompletionPort,
-    InProcessCheckoutOrderIdentityPort, OrderStatusRequest, OrderStatusSnapshot,
-    ReadCheckoutOrderIdentityByCartRequest, ReadCheckoutOrderIdentityByOperationRequest,
+    InProcessCheckoutOrderIdentityPort, InProcessOrderStatusReader, OrderStatusRequest,
+    OrderStatusSnapshot, ReadCheckoutOrderIdentityByCartRequest,
+    ReadCheckoutOrderIdentityByOperationRequest,
     in_process_checkout_completion_port, in_process_checkout_order_identity_port,
 };
 pub use post_order_command::{

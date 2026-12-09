@@ -10,6 +10,9 @@
 - `migrations`: SeaORM migration definitions for order schemas.
 - `module`: Core `OrderModule` definition and platform registration.
 - `ports`: Order identity, completion, and status ports.
+  `InProcessOrderStatusReader` is a tenant-scoped read-only projection of
+  order ID, saved status, payment/shipping/delivery flags and total. It does
+  not need the checkout authority, an event bus, or the full order response.
 - `services`: Order domain services and checkout identity recording.
 - `status`: Typed order, change, and return status state machines.
 
