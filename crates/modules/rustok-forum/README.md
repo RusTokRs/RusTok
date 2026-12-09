@@ -70,6 +70,11 @@
   historical alias must also bind its short identity to its source UUID.
   Ambiguous or inconsistent ownership fails closed instead of silently routing
   an old URL to another topic. Existing history is not rewritten.
+- Delete/restore and rename-back do not reserve a second incompatible alias
+  for the same topic and route key. A prior gone or self-rename alias remains
+  immutable; a restored or subsequently merged topic resolves through current
+  canonical identity, including historical gone routes. Different owners or
+  conflicting merge destinations remain conflicts.
 - `mergeForumTopicResolvingSolution` composes the same owner transaction for two
   valid competing accepted solutions. The manager selects one exact accepted
   reply ID; the winning marker metadata is preserved, the losing author receives

@@ -3675,3 +3675,7 @@ The runner `apps/next-admin/tests/forum-category-taxonomy/browser-evidence.spec.
 - forum.topic.merged / schema version 1
 - FORUM_TOPIC_MERGE_OPERATION_CONFLICT
 - [FORUM-21L competing solution resolution]
+
+## Restored topic route history — 2026-12-09
+
+A historical gone or self-rename alias can be reused by its original topic when a later rename or merge needs the same route key. The stored alias is never rewritten; current canonical resolution governs restored and merged topics. Different owner or merge target claims fail closed. Regression source covers delete/restore, rename-back and merge; execution pending. The separate per-deletion disclosure snapshot lifecycle remains to be corrected.
