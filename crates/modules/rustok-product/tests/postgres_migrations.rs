@@ -9,6 +9,7 @@ use rustok_product::{
     index_channel_visibility::decode_product_visibility,
     services::catalog::helpers::product_channel_visibility_condition,
 };
+use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
     assert_postgres_column_contract as assert_column_contract,
     assert_postgres_column_missing as assert_column_missing,
@@ -350,6 +351,7 @@ async fn product_schema_translation_cursors_preserve_late_commits_in_every_strea
                 .collect();
             assert_eq!(revisions, ["early-commit", "late-commit"]);
             assert_eq!(replay.next_cursor, page.next_cursor);
+            assert_change_cursor_replay(provider, context()).await?;
         }
         Ok(())
     })

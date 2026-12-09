@@ -134,6 +134,7 @@
       ],
       "ai_export": "restricted",
       "evidence_paths": [
+        "crates/modules/rustok-taxonomy/tests/translation_target_postgres.rs",
         "crates/modules/rustok-taxonomy/README.md",
         "crates/modules/rustok-taxonomy/src/translation_target.rs",
         "crates/modules/rustok-taxonomy/src/translation_target_tests.rs",
@@ -559,6 +560,7 @@
       ],
       "ai_export": "allowed",
       "evidence_paths": [
+        "crates/modules/rustok-product/tests/postgres_migrations.rs",
         "crates/modules/rustok-product/src/services/catalog_schema_service/categories/seo_translation.rs",
         "crates/modules/rustok-product/src/migrations/m20260913_000031_add_product_category_seo_translation_target.rs",
         "crates/modules/rustok-product/src/services/write_transaction.rs",
@@ -606,6 +608,7 @@
       ],
       "ai_export": "forbidden",
       "evidence_paths": [
+        "crates/modules/rustok-product/tests/postgres_migrations.rs",
         "crates/modules/rustok-product/src/services/catalog_schema_service/values/variant_translation.rs",
         "crates/modules/rustok-product/src/migrations/m20260913_000030_add_product_variant_attribute_value_translation_target.rs",
         "crates/modules/rustok-product/src/services/write_transaction.rs",
