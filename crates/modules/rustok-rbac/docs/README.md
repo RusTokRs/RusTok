@@ -91,15 +91,18 @@ The transaction carries that same observed revision into the copy write;
 it never silently adopts a newer revision. Grant-only changes remain
 independently guarded.
 
-## Role deletion identity
+## Role deletion confirmation
 
-`deleteRole` requires the confirmed role's `roleId` and `slug`. The owner
-rejects a stale UUID before taking mutation authority, then locks and
-rechecks that same tenant/UUID/slug on each transaction attempt. It never
-substitutes a newer role at the same slug. Existing protection for the
-super administrator and assigned roles applies. The owner returns the
-deleted identity only after commit; the admin clients only remove that
-identity from their lists after matching the receipt.
+`deleteRole` requires the confirmed role's `roleId`, `slug`,
+`expectedGrantSnapshot`, and `expectedMetadataSnapshot`. Both admin clients
+capture these from the role shown when the confirmation opens. The owner
+rechecks the exact tenant/UUID/slug and both snapshots under the role lock
+before any cleanup. A changed role requires a new confirmation. The owner
+does not auto-refresh a retry, substitute a role at the same slug, or relax
+the existing protection for the super administrator and assigned roles.
+The grant snapshot covers the role's static permission set; it is not an
+artifact-permission snapshot. The receipt is returned only after commit
+and both clients match its identity before removing the role locally.
 
 ## Role assignment identity
 

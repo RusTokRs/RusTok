@@ -406,6 +406,24 @@ struct VerifiedRoleDefinition {
     display_name: String,
 }
 
+fn role_definition_snapshots(
+    row: &sea_orm::QueryResult,
+    role_id: Uuid,
+    localized_locale: Option<&StoredLocale>,
+) -> std::result::Result<(String, String), sea_orm::DbErr> {
+    let name: String = row.try_get("", "name")?;
+    let description: Option<String> = row.try_get("", "description")?;
+    let base = role_metadata_snapshot(role_id, &name, description.as_deref());
+    let metadata = match localized_locale {
+        Some(locale) => RoleCopyObservation::from_row(row)?.bind_metadata_snapshot(&base, locale),
+        None => base,
+    };
+    Ok((
+        crate::control_plane::role_grant_snapshot(role_id, row.try_get("", "grant_revision")?)?,
+        metadata,
+    ))
+}
+
 async fn verify_role_definition_in_tx(
     tx: &sea_orm::DatabaseTransaction,
     backend: sea_orm::DbBackend,
@@ -432,17 +450,12 @@ async fn verify_role_definition_in_tx(
         )
         .into());
     }
-    let grant_snapshot = crate::control_plane::role_grant_snapshot(
-        role_id,
-        row.try_get("", "grant_revision")?,
-    )?;
-    let base_snapshot = role_metadata_snapshot(role_id, &name, description.as_deref());
-    let (metadata_snapshot, display_name) = match localized_locale {
-        Some(locale) => (
-            RoleCopyObservation::from_row(&row)?.bind_metadata_snapshot(&base_snapshot, locale),
-            project_role_display_name(&row, &slug, &name, is_system)?,
-        ),
-        None => (base_snapshot, name),
+    let (grant_snapshot, metadata_snapshot) =
+        role_definition_snapshots(&row, role_id, localized_locale)?;
+    let display_name = if localized_locale.is_some() {
+        project_role_display_name(&row, &slug, &name, is_system)?
+    } else {
+        name
     };
     Ok(VerifiedRoleDefinition {
         grant_snapshot,
@@ -1248,12 +1261,14 @@ impl RbacMutation {
     /// Only the super administrator role can never be deleted; every other
     /// role — including the seeded defaults `admin`/`manager`/`customer` —
     /// can be deleted while it is not assigned to any user.
-    /// Requires `settings:manage` or `users:manage` and the confirmed role UUID.
+    /// Requires `settings:manage` or `users:manage` and the confirmed identity and snapshots.
     async fn delete_role(
         &self,
         ctx: &Context<'_>,
         slug: String,
         role_id: Uuid,
+        expected_grant_snapshot: String,
+        expected_metadata_snapshot: String,
     ) -> Result<DeleteRolePayload> {
         let auth = ctx
             .data::<AuthContext>()
@@ -1289,6 +1304,8 @@ impl RbacMutation {
             ));
         }
 
+        let requested_locale = requested_role_locale(ctx)
+            .map_err(|error| internal_db_error("resolve role presentation locale", error))?;
         let mut attempt = 1;
         loop {
             // Repeat host admission and live credential/grant checks; no
@@ -1312,10 +1329,10 @@ impl RbacMutation {
             let tx_outcome: std::result::Result<(), RoleAttemptError> = async {
                 let lock_role_sql = match backend {
                     sea_orm::DbBackend::Sqlite => {
-                        "UPDATE roles SET updated_at = updated_at WHERE tenant_id = ? AND id = ? AND slug = ? RETURNING id"
+                        "UPDATE roles SET updated_at = updated_at WHERE tenant_id = ? AND id = ? AND slug = ? RETURNING is_system"
                     }
                     sea_orm::DbBackend::Postgres | sea_orm::DbBackend::MySql | _ => {
-                        "SELECT id FROM roles WHERE tenant_id = ? AND id = ? AND slug = ? LIMIT 1 FOR UPDATE"
+                        "SELECT is_system FROM roles WHERE tenant_id = ? AND id = ? AND slug = ? LIMIT 1 FOR UPDATE"
                     }
                 };
                 let tx_role = tx
@@ -1325,10 +1342,26 @@ impl RbacMutation {
                         vec![tenant.id.into(), role_id.into(), slug.clone().into()],
                     ))
                     .await?;
-                if tx_role.is_none() {
-                    return Err(<FieldError as GraphQLError>::not_found(&format!(
-                        "Role '{slug}' not found"
-                    )).into());
+                let tx_role = tx_role.ok_or_else(|| {
+                    <FieldError as GraphQLError>::not_found(&format!("Role '{slug}' not found"))
+                })?;
+
+                // The confirmed state is checked after the role lock and before any cleanup.
+                // Keep it fixed across transaction retries; never confirm a newer version.
+                let is_system: bool = tx_role.try_get("", "is_system")?;
+                let localized_locale =
+                    (is_system && slug.parse::<UserRole>().is_ok()).then_some(&requested_locale);
+                let definition = read_role_definition_in_tx(
+                    &tx, backend, tenant.id, role_id, localized_locale,
+                ).await?;
+                let (grant_snapshot, metadata_snapshot) =
+                    role_definition_snapshots(&definition, role_id, localized_locale)?;
+                if grant_snapshot != expected_grant_snapshot
+                    || metadata_snapshot != expected_metadata_snapshot
+                {
+                    return Err(<FieldError as GraphQLError>::conflict(
+                        "Role changed. Reload the role list and confirm deletion again.",
+                    ).into());
                 }
 
                 // Integrity invariant, checked inside the deleting transaction so a

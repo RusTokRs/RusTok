@@ -7,7 +7,7 @@ use rustok_ui_transport::{
     UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
 };
 
-use crate::model::{RbacAdminBootstrap, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
+use crate::model::{RbacAdminBootstrap, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate};
 
 pub use native_server_adapter::{
     create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
@@ -107,7 +107,7 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleTarget,
+    target: RbacRoleDeletion,
 ) -> UiTransportResult<()> {
     let native_target = target.clone();
     execute_transport_policy(

@@ -143,8 +143,9 @@ mutation UpdateRole($input: UpdateRoleInput!) {
 `;
 
 export const DELETE_ROLE_MUTATION = `
-mutation DeleteRole($slug: String!, $roleId: UUID!) {
-  deleteRole(slug: $slug, roleId: $roleId) {
+mutation DeleteRole($slug: String!, $roleId: UUID!, $expectedGrantSnapshot: String!, $expectedMetadataSnapshot: String!) {
+  deleteRole(slug: $slug, roleId: $roleId,
+    expectedGrantSnapshot: $expectedGrantSnapshot, expectedMetadataSnapshot: $expectedMetadataSnapshot) {
     success
     roleId
     slug
@@ -322,22 +323,32 @@ export async function updateRole(
   return receipt;
 }
 
+export interface DeleteRoleConfirmation {
+  slug: string;
+  roleId: string;
+  expectedGrantSnapshot: string;
+  expectedMetadataSnapshot: string;
+}
+
 export async function deleteRole(
-  slug: string,
-  roleId: string,
+  confirmation: DeleteRoleConfirmation,
   opts: GqlOpts = {}
 ): Promise<DeleteRolePayload> {
-  const cleanSlug = slug?.trim().toLowerCase();
+  const cleanSlug = confirmation.slug?.trim().toLowerCase();
   if (!cleanSlug) {
     throw new Error('Role slug is required');
   }
   if (cleanSlug === 'super_admin') {
     throw new Error("Cannot delete protected system role 'super_admin'");
   }
-  const cleanId = requireRoleId(roleId);
-  const data = await graphqlRequest<{ slug: string; roleId: string }, DeleteRoleResponse>(
+  const cleanId = requireRoleId(confirmation.roleId);
+  const { expectedGrantSnapshot, expectedMetadataSnapshot } = confirmation;
+  if (!expectedGrantSnapshot || !expectedMetadataSnapshot) {
+    throw new Error('Reload the role list and confirm deletion again');
+  }
+  const data = await graphqlRequest<DeleteRoleConfirmation, DeleteRoleResponse>(
     DELETE_ROLE_MUTATION,
-    { slug: cleanSlug, roleId: cleanId },
+    { slug: cleanSlug, roleId: cleanId, expectedGrantSnapshot, expectedMetadataSnapshot },
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }

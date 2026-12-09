@@ -54,9 +54,15 @@ export function DeleteRoleDialog({
 
     setSubmitting(true);
     try {
-      const result = await deleteRole(role.slug, role.id, {
-        token, tenantSlug, tenantId, expectedSessionId
-      });
+      const result = await deleteRole(
+        {
+          slug: role.slug,
+          roleId: role.id,
+          expectedGrantSnapshot: role.grantSnapshot,
+          expectedMetadataSnapshot: role.metadataSnapshot
+        },
+        { token, tenantSlug, tenantId, expectedSessionId }
+      );
       toast.success(t('toast-delete-success'));
       onDeleted?.(result.roleId);
       onOpenChange(false);
