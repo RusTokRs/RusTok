@@ -203,7 +203,6 @@ async fn execute_owner_mutation(
     use rustok_api::{
         AuthContext, AuthPrincipalContext, HostRuntimeContext, RequestContext, TenantContext,
     };
-    use rustok_core::i18n::Locale;
     use rustok_rbac::graphql::{
         RbacGraphqlRoleWriterHandle, RbacModuleAvailabilityHandle, RbacMutation,
         RbacMutationAuthorityHandle, RbacQuery,
@@ -228,11 +227,7 @@ async fn execute_owner_mutation(
         .map_err(|error| {
             rbac_admin_context_error(error, "tenant", "RBAC tenant context is unavailable")
         })?;
-    let locale = leptos_axum::extract::<RequestContext>()
-        .await
-        .ok()
-        .and_then(|context| Locale::parse(&context.locale))
-        .unwrap_or_default();
+    let request_context = leptos_axum::extract::<RequestContext>().await.ok();
 
     let runtime = expect_context::<HostRuntimeContext>();
     let authority = runtime
@@ -252,8 +247,11 @@ async fn execute_owner_mutation(
         .data(runtime.db().clone())
         .data(authority)
         .data(role_writer)
-        .data(module_availability)
-        .data(locale);
+        .data(module_availability);
+    let builder = match request_context {
+        Some(context) => builder.data(context),
+        None => builder,
+    };
 
     let response = builder
         .finish()

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 use rustok_api::{AuthPrincipalKind, Permission, StoredLocale, has_any_effective_permission};
 use rustok_core::UserRole;
-use sea_orm::{ConnectionTrait, DbBackend, Statement, Value};
+use sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, Value};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -105,6 +105,57 @@ fn builtin_seed_display_name(role: &UserRole) -> &'static str {
         UserRole::Admin => "Admin",
         UserRole::Manager => "Manager",
         UserRole::Customer => "Customer",
+    }
+}
+
+pub(crate) const ROLE_DISPLAY_NAME_COLUMNS: &str =
+    "exact_copy.name AS exact_name, source_copy.name AS source_name";
+pub(crate) const ROLE_DISPLAY_NAME_JOINS: &str = "LEFT JOIN rbac_localized_presentations exact_copy \
+       ON exact_copy.tenant_id = r.tenant_id AND exact_copy.resource_kind = 'role' \
+       AND exact_copy.resource_key = r.slug AND exact_copy.locale = ? \
+     LEFT JOIN rbac_localized_presentations source_copy \
+       ON source_copy.tenant_id = r.tenant_id AND source_copy.resource_kind = 'role' \
+       AND source_copy.resource_key = r.slug AND source_copy.locale = 'en'";
+
+pub(crate) fn builtin_role_display_name(
+    builtin: &UserRole,
+    persisted_name: &str,
+    exact_name: Option<String>,
+    source_name: Option<String>,
+) -> String {
+    exact_name.unwrap_or_else(|| {
+        let seed_name = builtin_seed_display_name(builtin);
+        if !persisted_name.trim().is_empty() && persisted_name != seed_name {
+            persisted_name.to_owned()
+        } else {
+            source_name.unwrap_or_else(|| seed_name.to_owned())
+        }
+    })
+}
+
+pub(crate) fn project_role_display_name(
+    row: &QueryResult,
+    slug: &str,
+    persisted_name: &str,
+    is_system: bool,
+) -> Result<String, sea_orm::DbErr> {
+    if is_system && let Ok(builtin) = slug.parse::<UserRole>() {
+        return Ok(builtin_role_display_name(
+            &builtin,
+            persisted_name,
+            row.try_get("", "exact_name")?,
+            row.try_get("", "source_name")?,
+        ));
+    }
+    Ok(persisted_name.to_owned())
+}
+
+pub(crate) fn role_presentation_locale(
+    locale: Option<&str>,
+) -> Result<StoredLocale, sea_orm::DbErr> {
+    match locale.and_then(|tag| StoredLocale::new(tag).ok()) {
+        Some(locale) => Ok(locale),
+        None => StoredLocale::new("en").map_err(|error| sea_orm::DbErr::Custom(error.to_string())),
     }
 }
 
@@ -233,31 +284,21 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
         ));
     }
 
-    let requested_locale = match locale.and_then(|tag| StoredLocale::new(tag).ok()) {
-        Some(locale) => locale,
-        None => {
-            StoredLocale::new("en").map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?
-        }
-    };
+    let requested_locale = role_presentation_locale(locale)?;
     let backend = db.get_database_backend();
     // One statement observes role identity, grants and display names together.
     // Keep roles with zero grants; exclude foreign-tenant permission links.
     let rows = db
         .query_all_raw(prepare_control_plane_statement(
             backend,
-            "SELECT r.id, r.slug, r.name, r.description, r.is_system, r.grant_revision, \
-                    p.id AS permission_id, p.resource, p.action, \
-                    exact_copy.name AS exact_name, source_copy.name AS source_name \
-             FROM roles r \
-             LEFT JOIN (role_permissions rp JOIN permissions p ON p.id = rp.permission_id) \
-               ON rp.role_id = r.id AND p.tenant_id = r.tenant_id \
-             LEFT JOIN rbac_localized_presentations exact_copy \
-               ON exact_copy.tenant_id = r.tenant_id AND exact_copy.resource_kind = 'role' \
-               AND exact_copy.resource_key = r.slug AND exact_copy.locale = ? \
-             LEFT JOIN rbac_localized_presentations source_copy \
-               ON source_copy.tenant_id = r.tenant_id AND source_copy.resource_kind = 'role' \
-               AND source_copy.resource_key = r.slug AND source_copy.locale = 'en' \
-             WHERE r.tenant_id = ?",
+            &format!(
+                "SELECT r.id, r.slug, r.name, r.description, r.is_system, r.grant_revision, \
+                        p.id AS permission_id, p.resource, p.action, {ROLE_DISPLAY_NAME_COLUMNS} \
+                 FROM roles r \
+                 LEFT JOIN (role_permissions rp JOIN permissions p ON p.id = rp.permission_id) \
+                   ON rp.role_id = r.id AND p.tenant_id = r.tenant_id \
+                 {ROLE_DISPLAY_NAME_JOINS} WHERE r.tenant_id = ?"
+            ),
             vec![requested_locale.as_str().into(), tenant_id.into()],
         ))
         .await?;
@@ -274,24 +315,8 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
                 let description: Option<String> = row.try_get("", "description")?;
                 let metadata_snapshot =
                     role_metadata_snapshot(id, &persisted_name, description.as_deref());
-                let display_name = if is_system {
-                    if let Ok(builtin) = slug.parse::<UserRole>() {
-                        let exact_name: Option<String> = row.try_get("", "exact_name")?;
-                        let source_name: Option<String> = row.try_get("", "source_name")?;
-                        let seed_name = builtin_seed_display_name(&builtin);
-                        if let Some(name) = exact_name {
-                            name
-                        } else if !persisted_name.trim().is_empty() && persisted_name != seed_name {
-                            persisted_name
-                        } else {
-                            source_name.unwrap_or_else(|| seed_name.to_string())
-                        }
-                    } else {
-                        persisted_name
-                    }
-                } else {
-                    persisted_name
-                };
+                let display_name =
+                    project_role_display_name(&row, &slug, &persisted_name, is_system)?;
                 entry.insert(TenantRoleOverviewRecord {
                     id: Some(id),
                     grant_snapshot: role_grant_snapshot(id, row.try_get("", "grant_revision")?)?,

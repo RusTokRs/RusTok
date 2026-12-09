@@ -942,8 +942,12 @@ read-only parent locks and rollback. PostgreSQL execution pending.
 GraphQL built-in role metadata updates delegate to the same transaction-local
 copy insertion, checked-revision CAS and exact readback primitives as the
 presentation store. Omitted fields preserve the exact locale copy, including
-an explicitly absent description; fallback metadata is used only when no copy
-exists. Exact copy replays do not advance the revision. Concurrent copy
+an explicitly absent description. When writing a description creates a locale
+copy, the omitted name is initialized from the same fallback name as the
+directory, without altering the source copy. Grant-only updates never write
+presentation copies. Mutation responses and the directory project the same
+display name from the routed locale, including region and script tags, before
+the mutation commits. Exact copy replays do not advance the revision. Concurrent copy
 changes, exhausted revisions, suppressed or rewritten DML reject the enclosing
 role transaction. Creation also verifies persisted copy rather than trusting
 an INSERT result. The existing base role metadata contract is unchanged.

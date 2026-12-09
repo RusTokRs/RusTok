@@ -350,24 +350,40 @@ impl SeaOrmRbacPresentationStore {
         connection: &DatabaseTransaction,
         tenant_id: Uuid,
         resource_key: &str,
+        builtin: &rustok_core::UserRole,
         locale: &StoredLocale,
         patch: RoleCopyPatch<'_>,
-    ) -> Result<String, DbErr> {
+    ) -> Result<(), DbErr> {
         let kind = RbacPresentationResourceKind::Role;
         let current =
             Self::load_model_on(connection, tenant_id, kind, resource_key, locale).await?;
-        let name = patch.name.unwrap_or_else(|| {
-            current
-                .as_ref()
-                .map_or(patch.fallback_name, |copy| copy.name.as_str())
-        });
+        let name = match (patch.name, &current) {
+            (Some(name), _) => name.to_owned(),
+            (None, Some(copy)) => copy.name.clone(),
+            (None, None) => {
+                let source_locale = crate::control_plane::role_presentation_locale(None)?;
+                let source = if *locale == source_locale {
+                    None
+                } else {
+                    Self::load_model_on(connection, tenant_id, kind, resource_key, &source_locale)
+                        .await?
+                        .map(|copy| copy.name)
+                };
+                crate::control_plane::builtin_role_display_name(
+                    builtin,
+                    patch.fallback_name,
+                    None,
+                    source,
+                )
+            }
+        };
         let description = patch.description.unwrap_or_else(|| {
             current.as_ref().map_or(patch.fallback_description, |copy| {
                 copy.description.as_deref()
             })
         });
 
-        let persisted = match current.as_ref() {
+        match current.as_ref() {
             None => {
                 Self::insert_copy_on(
                     connection,
@@ -375,10 +391,10 @@ impl SeaOrmRbacPresentationStore {
                     kind,
                     resource_key,
                     locale,
-                    name.to_owned(),
+                    name,
                     description.map(str::to_owned),
                 )
-                .await?
+                .await?;
             }
             Some(copy) => {
                 if copy.copy_revision < 1 {
@@ -387,10 +403,11 @@ impl SeaOrmRbacPresentationStore {
                     ));
                 }
                 if copy.name == name && copy.description.as_deref() == description {
-                    return Ok(copy.name.clone());
+                    return Ok(());
                 }
                 let revision = next_copy_revision(copy.copy_revision)?;
-                if Self::update_copy_on(connection, copy, revision, name, description).await? != 1 {
+                if Self::update_copy_on(connection, copy, revision, &name, description).await? != 1
+                {
                     return Err(DbErr::Custom(
                         "RBAC presentation copy changed during role update".into(),
                     ));
@@ -402,13 +419,13 @@ impl SeaOrmRbacPresentationStore {
                     resource_key,
                     locale,
                     revision,
-                    name,
+                    &name,
                     description,
                 )
-                .await?
+                .await?;
             }
-        };
-        Ok(persisted.name)
+        }
+        Ok(())
     }
 
     async fn compare_and_set_source_on(

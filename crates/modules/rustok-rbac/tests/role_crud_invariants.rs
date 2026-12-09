@@ -1865,6 +1865,103 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
 }
 
 #[tokio::test]
+async fn role_update_receipts_share_the_directory_locale_and_preserve_unedited_copy() {
+    use rustok_api::{RequestContext, StoredLocale};
+    use sea_orm::{DbBackend, Statement};
+
+    let db = setup_test_db().await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let role_id = Uuid::new_v4();
+    let schema = test_schema(
+        db.clone(),
+        tenant_id,
+        user_id,
+        vec![Permission::SETTINGS_MANAGE, Permission::USERS_READ],
+    );
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO roles (id, tenant_id, name, slug, is_system) VALUES (?, ?, 'Manager', 'manager', 1)",
+        vec![role_id.into(), tenant_id.into()],
+    )).await.unwrap();
+    for (locale, name) in [("en", "Team Lead"), ("pt-BR", "Gerente de equipe")] {
+        let locale = StoredLocale::new(locale).unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO rbac_localized_presentations (tenant_id, resource_kind, resource_key, locale, name, copy_revision) VALUES (?, 'role', 'manager', ?, ?, 7)",
+            vec![tenant_id.into(), locale.as_str().into(), name.into()],
+        )).await.unwrap();
+    }
+    let request = |document: String, locale: &str| {
+        async_graphql::Request::new(document)
+            .data(rustok_core::i18n::Locale::En)
+            .data(RequestContext {
+                tenant_id,
+                user_id: Some(user_id),
+                channel_id: None,
+                channel_slug: None,
+                channel_resolution_source: None,
+                locale: locale.to_owned(),
+                correlation_id: "rbac-role-receipt".to_string(),
+            })
+    };
+    let lookup = || "{ roles { displayName grantSnapshot metadataSnapshot } }".to_string();
+    let listed = schema.execute(request(lookup(), "pt-BR")).await;
+    assert!(listed.errors.is_empty(), "{:?}", listed.errors);
+    let listed = listed.data.into_json().unwrap();
+    let grant_snapshot = listed["roles"][0]["grantSnapshot"].as_str().unwrap();
+    assert_eq!(listed["roles"][0]["displayName"], "Gerente de equipe");
+    let grant_only = format!(
+        r#"mutation {{
+            updateRole(input: {{slug: "manager", roleId: "{role_id}", permissions: ["users:read"],
+                expectedGrantSnapshot: "{grant_snapshot}"}}) {{ role {{ displayName grants: permissions }} }}
+        }}"#
+    );
+    let response = schema.execute(request(grant_only, "pt-BR")).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let response = response.data.into_json().unwrap();
+    assert_eq!(response["updateRole"]["role"]["displayName"], "Gerente de equipe");
+    assert_eq!(response["updateRole"]["role"]["grants"], serde_json::json!(["users:read"]));
+
+    let fallback = schema.execute(request(lookup(), "es-MX")).await;
+    assert!(fallback.errors.is_empty(), "{:?}", fallback.errors);
+    let fallback = fallback.data.into_json().unwrap();
+    assert_eq!(fallback["roles"][0]["displayName"], "Team Lead");
+    let metadata_snapshot = fallback["roles"][0]["metadataSnapshot"].as_str().unwrap();
+    let description_only = format!(
+        r#"mutation {{
+            updateRole(input: {{slug: "manager", roleId: "{role_id}", description: "Operaciones",
+                expectedMetadataSnapshot: "{metadata_snapshot}"}}) {{ role {{ displayName description }} }}
+        }}"#
+    );
+    let response = schema.execute(request(description_only, "es-MX")).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let response = response.data.into_json().unwrap();
+    assert_eq!(response["updateRole"]["role"]["displayName"], "Team Lead");
+    assert_eq!(response["updateRole"]["role"]["description"], "Operaciones");
+    let listed_after = schema.execute(request(lookup(), "es-MX")).await;
+    assert!(listed_after.errors.is_empty(), "{:?}", listed_after.errors);
+    assert_eq!(listed_after.data.into_json().unwrap()["roles"][0]["displayName"], "Team Lead");
+
+    let copies = db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "SELECT locale, name, copy_revision FROM rbac_localized_presentations WHERE tenant_id = ? AND resource_key = 'manager'",
+        vec![tenant_id.into()],
+    )).await.unwrap();
+    assert_eq!(copies.len(), 3);
+    for (locale, name, revision) in [
+        ("en", "Team Lead", 7_i64),
+        ("pt-BR", "Gerente de equipe", 7),
+        ("es-MX", "Team Lead", 1),
+    ] {
+        let locale = StoredLocale::new(locale).unwrap();
+        let copy = copies.iter().find(|row| row.try_get::<String>("", "locale").unwrap() == locale.as_str()).unwrap();
+        assert_eq!(copy.try_get::<String>("", "name").unwrap(), name);
+        assert_eq!(copy.try_get::<i64>("", "copy_revision").unwrap(), revision);
+    }
+}
+
+#[tokio::test]
 async fn load_tenant_roles_overview_on_resolves_custom_roles_inactive_perms_and_locales() {
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();
