@@ -62,8 +62,13 @@ evolves in its owning crates.
   readiness for unsupported profiles. Only historical routes and cross-backend
   profile changes require `profile-control`. The existing server still uses
   the combined feature; independent server composition is not complete.
-  The host orchestrates
-  preparation and fenced publication. Source changes are not runtime verification.
+  Events opens the configured Iggy connector and compensates unpublished
+  startup failures under a bounded cleanup grace. It checks stop before
+  connection and after setup settles; cancellation is not a fallback. The host
+  resolves configuration, checks stop again after journal admission, publishes
+  the graph under its registration fence and drains the registered connector.
+  Source regressions cover stopped/closed admission and invalid configuration;
+  runtime verification remains pending.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and

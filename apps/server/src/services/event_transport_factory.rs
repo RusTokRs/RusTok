@@ -21,7 +21,7 @@ use rustok_modules::{
     ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
 use rustok_events_module::outbox_relay_worker::RelayConfig;
-use rustok_events_module::LocalEventDeliveryTransport;
+use rustok_events_module::{LocalEventDeliveryTransport, shutdown_unpublished_iggy};
 pub use rustok_events_module::{EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot};
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
@@ -52,9 +52,6 @@ pub use rustok_events_module::EventRuntime;
 /// readiness layer can distinguish "worker not required" from "worker stopped".
 pub type OutboxRetentionRuntimeConfig =
     crate::services::outbox_retention_worker::OutboxRetentionRuntimeConfig;
-
-const UNPUBLISHED_IGGY_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-
 
 /// Serialize initialization of the complete delivery graph per host.
 #[derive(Clone, Default)]
@@ -95,12 +92,10 @@ async fn open_configured_iggy(
     .await
     .ok_or_else(event_runtime_shutdown_error)?
     .map_err(iggy_start_error)?;
-    let broker = Arc::new(IggyTransport::new(config).await.map_err(iggy_start_error)?);
-    if stop.is_stopping() {
-        shutdown_unpublished_iggy(Some(&broker)).await;
-        return Err(event_runtime_shutdown_error());
-    }
-    Ok(broker)
+    rustok_events_module::open_iggy_transport(config, &stop.subscribe())
+        .await
+        .map_err(iggy_start_error)?
+        .ok_or_else(event_runtime_shutdown_error)
 }
 
 pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
@@ -189,6 +184,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             if let Err(error) = admission {
                 shutdown_unpublished_iggy(Some(&broker)).await;
                 return Err(iggy_start_error(error));
+            }
+            if stop.is_stopping() {
+                shutdown_unpublished_iggy(Some(&broker)).await;
+                return Err(event_runtime_shutdown_error());
             }
             let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();
             let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
@@ -349,6 +348,11 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         }
     }
 
+    if stop.is_stopping() {
+        shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+        return Err(event_runtime_shutdown_error());
+    }
+
     // All fallible transport/projector/configuration work has completed. Start the
     // generation listeners before returning the runtime, so no relay can publish into
     // an unobserved cache-generation channel.
@@ -426,23 +430,6 @@ fn publish_event_runtime(
     // Publish the graph last so its consumers also see its prerequisites.
     ctx.shared_insert(Arc::new(runtime.clone()));
     true
-}
-
-async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
-    let Some(transport) = transport else {
-        return;
-    };
-    match tokio::time::timeout(UNPUBLISHED_IGGY_SHUTDOWN_GRACE, transport.shutdown()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => tracing::warn!(
-            failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
-            "Failed to shut down unpublished Iggy transport"
-        ),
-        Err(_) => tracing::warn!(
-            failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
-            "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
-        ),
-    }
 }
 
 fn with_delivery_effects(
