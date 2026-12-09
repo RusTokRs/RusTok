@@ -1,0 +1,377 @@
+use chrono::Utc;
+use sea_orm::{ConnectionTrait, QueryResult, TransactionTrait};
+use uuid::Uuid;
+
+use crate::{
+    dto::{Allocation, DisclosedKey, Invoice, InvoiceLine, InvoiceView, Receipt},
+    error::DigitalKeyError,
+};
+
+use super::{Vault, crypto::Sealed, statement};
+
+impl Vault {
+    pub async fn submit(
+        &self,
+        tenant: Uuid,
+        client: Uuid,
+        mut invoice: Invoice,
+    ) -> Result<Receipt, DigitalKeyError> {
+        invoice.normalize()?;
+        let tx = self.db.begin().await?;
+        let id = Uuid::new_v4();
+        let created = tx
+            .execute_raw(statement(
+                &tx,
+                "INSERT INTO digital_key_invoices
+                (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (tenant_id,client_id,invoice_id) DO NOTHING",
+                [
+                    tenant.into(),
+                    id.into(),
+                    client.into(),
+                    invoice.invoice_id.clone().into(),
+                    invoice.invoice_number.clone().into(),
+                    invoice.order_id.clone().into(),
+                    invoice.store_id.clone().into(),
+                    Utc::now().timestamp_millis().into(),
+                ],
+            ))
+            .await?;
+        let id = if created.rows_affected() == 1 {
+            for line in invoice.lines {
+                tx.execute_raw(statement(&tx,
+                    "INSERT INTO digital_key_lines (tenant_id,invoice_id,line_id,pool,quantity) VALUES ($1,$2,$3,$4,$5)",
+                    [tenant.into(), id.into(), line.line_id.into(), line.pool.into(), line.quantity.into()],
+                )).await?;
+            }
+            id
+        } else {
+            let row = tx.query_one_raw(statement(&tx,
+                "SELECT * FROM digital_key_invoices WHERE tenant_id=$1 AND client_id=$2 AND invoice_id=$3",
+                [tenant.into(), client.into(), invoice.invoice_id.into()],
+            )).await?.ok_or(DigitalKeyError::Storage)?;
+            let id = row.try_get_by("id")?;
+            if row.try_get_by::<String, _>("invoice_number")? != invoice.invoice_number
+                || row.try_get_by::<String, _>("order_id")? != invoice.order_id
+                || row.try_get_by::<String, _>("store_id")? != invoice.store_id
+                || lines(&tx, tenant, id).await? != invoice.lines
+            {
+                return Err(DigitalKeyError::Conflict);
+            }
+            id
+        };
+        tx.commit().await?;
+        Ok(Receipt { id })
+    }
+
+    pub async fn approve(
+        &self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+    ) -> Result<Receipt, DigitalKeyError> {
+        let tx = self.db.begin().await?;
+        let admitted = tx
+            .query_one_raw(statement(
+                &tx,
+                "UPDATE digital_key_invoices
+             SET approved_at=CASE WHEN received_at>$1 THEN received_at ELSE $1 END, approved_by=$2
+             WHERE tenant_id=$3 AND id=$4 AND approved_at IS NULL AND rejected_at IS NULL RETURNING approved_at",
+                [
+                    Utc::now().timestamp_millis().into(),
+                    actor.into(),
+                    tenant.into(),
+                    id.into(),
+                ],
+            ))
+            .await?;
+        if let Some(record) = admitted {
+            let when: i64 = record.try_get_by("approved_at")?;
+            for line in lines(&tx, tenant, id).await? {
+                let assigned = tx.execute_raw(statement(&tx,
+                    "UPDATE digital_key_units
+                     SET invoice_id=$1,line_id=$2,issued_at=$3
+                     WHERE tenant_id=$4 AND invoice_id IS NULL AND id IN (
+                        SELECT u.id FROM digital_key_units u
+                        JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
+                        WHERE u.tenant_id=$4 AND u.pool=$5 AND b.received_at<=$3 AND u.invoice_id IS NULL
+                        ORDER BY b.received_at,b.id,u.id LIMIT $6
+                     )",
+                    [id.into(), line.line_id.into(), when.into(), tenant.into(), line.pool.into(),
+                        i64::from(line.quantity).into()],
+                )).await?;
+                if assigned.rows_affected() != line.quantity as u64 {
+                    return Err(DigitalKeyError::InsufficientStock);
+                }
+            }
+        } else {
+            let invoice = invoice_row(&tx, tenant, id).await?;
+            if invoice
+                .try_get_by::<Option<i64>, _>("approved_at")?
+                .is_none()
+            {
+                return Err(DigitalKeyError::Conflict);
+            }
+        }
+        tx.commit().await?;
+        Ok(Receipt { id })
+    }
+
+    pub async fn reject(
+        &self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+    ) -> Result<Receipt, DigitalKeyError> {
+        let tx = self.db.begin().await?;
+        let updated = tx
+            .execute_raw(statement(
+                &tx,
+                "UPDATE digital_key_invoices
+             SET rejected_at=CASE WHEN received_at>$1 THEN received_at ELSE $1 END,rejected_by=$2
+             WHERE tenant_id=$3 AND id=$4 AND approved_at IS NULL AND rejected_at IS NULL",
+                [
+                    Utc::now().timestamp_millis().into(),
+                    actor.into(),
+                    tenant.into(),
+                    id.into(),
+                ],
+            ))
+            .await?;
+        if updated.rows_affected() == 0
+            && invoice_row(&tx, tenant, id)
+                .await?
+                .try_get_by::<Option<i64>, _>("rejected_at")?
+                .is_none()
+        {
+            return Err(DigitalKeyError::Conflict);
+        }
+        tx.commit().await?;
+        Ok(Receipt { id })
+    }
+
+    pub async fn invoices(
+        &self,
+        tenant: Uuid,
+        offset: u32,
+    ) -> Result<Vec<InvoiceView>, DigitalKeyError> {
+        if offset > 100_000 {
+            return Err(DigitalKeyError::Invalid("invalid invoice offset"));
+        }
+        let rows = self
+            .db
+            .query_all_raw(statement(
+                &self.db,
+                "SELECT * FROM digital_key_invoices WHERE tenant_id=$1
+             ORDER BY received_at DESC,id DESC LIMIT 100 OFFSET $2",
+                [tenant.into(), i64::from(offset).into()],
+            ))
+            .await?;
+        rows.iter()
+            .map(|row| view(row, Vec::new(), Vec::new()))
+            .collect()
+    }
+
+    pub async fn invoice(&self, tenant: Uuid, id: Uuid) -> Result<InvoiceView, DigitalKeyError> {
+        let row = invoice_row(&self.db, tenant, id).await?;
+        let lines = lines(&self.db, tenant, id).await?;
+        let allocations = if row.try_get_by::<Option<i64>, _>("approved_at")?.is_some() {
+            self.db.query_all_raw(statement(&self.db,
+                "SELECT u.line_id,b.id AS batch_id,u.issued_at,COUNT(*) AS quantity,b.currency,b.unit_cost
+                 FROM digital_key_units u
+                 JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
+                 WHERE u.tenant_id=$1 AND u.invoice_id=$2
+                 GROUP BY u.line_id,b.id,u.issued_at,b.currency,b.unit_cost
+                 ORDER BY u.line_id,b.id",
+                [tenant.into(), id.into()],
+            )).await?.into_iter().map(|row| Ok(Allocation {
+                line_id: row.try_get_by("line_id")?,
+                batch_id: row.try_get_by("batch_id")?,
+                issued_at: row.try_get_by("issued_at")?,
+                quantity: row.try_get_by("quantity")?,
+                currency: row.try_get_by("currency")?,
+                unit_cost_minor: row.try_get_by("unit_cost")?,
+            })).collect::<Result<Vec<_>, DigitalKeyError>>()?
+        } else {
+            Vec::new()
+        };
+        view(&row, lines, allocations)
+    }
+
+    pub async fn prepare_delivery(
+        &self,
+        tenant: Uuid,
+        client: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<DisclosedKey>, DigitalKeyError> {
+        self.crypto.as_ref().ok_or(DigitalKeyError::Crypto)?;
+        owned_invoice(&self.db, tenant, client, id).await?;
+        self.approve(tenant, client, id).await?;
+        self.disclose_to(tenant, client, id, true).await
+    }
+
+    pub async fn acknowledge_delivery(
+        &self,
+        tenant: Uuid,
+        client: Uuid,
+        id: Uuid,
+    ) -> Result<Receipt, DigitalKeyError> {
+        let updated = self.db.execute_raw(statement(&self.db,
+            "UPDATE digital_key_invoices SET delivered_at=CASE WHEN approved_at>$1 THEN approved_at ELSE $1 END
+             WHERE tenant_id=$2 AND client_id=$3 AND id=$4 AND approved_at IS NOT NULL AND delivered_at IS NULL",
+            [Utc::now().timestamp_millis().into(), tenant.into(), client.into(), id.into()],
+        )).await?;
+        if updated.rows_affected() == 0
+            && owned_invoice(&self.db, tenant, client, id)
+                .await?
+                .try_get_by::<Option<i64>, _>("delivered_at")?
+                .is_none()
+        {
+            return Err(DigitalKeyError::Pending);
+        }
+        Ok(Receipt { id })
+    }
+
+    pub async fn disclose(
+        &self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<DisclosedKey>, DigitalKeyError> {
+        self.disclose_to(tenant, actor, id, false).await
+    }
+
+    async fn disclose_to(
+        &self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+        service: bool,
+    ) -> Result<Vec<DisclosedKey>, DigitalKeyError> {
+        let crypto = self.crypto.as_ref().ok_or(DigitalKeyError::Crypto)?;
+        let tx = self.db.begin().await?;
+        let invoice = if service {
+            // Acknowledgement and service disclosure share this invoice-row write lock.
+            let lock = tx
+                .execute_raw(statement(
+                    &tx,
+                    "UPDATE digital_key_invoices SET delivered_at=delivered_at
+                 WHERE tenant_id=$1 AND client_id=$2 AND id=$3 AND delivered_at IS NULL",
+                    [tenant.into(), actor.into(), id.into()],
+                ))
+                .await?;
+            let invoice = owned_invoice(&tx, tenant, actor, id).await?;
+            if lock.rows_affected() != 1 {
+                return Err(DigitalKeyError::Conflict);
+            }
+            invoice
+        } else {
+            invoice_row(&tx, tenant, id).await?
+        };
+        if invoice
+            .try_get_by::<Option<i64>, _>("approved_at")?
+            .is_none()
+        {
+            return Err(DigitalKeyError::Pending);
+        }
+        let rows = tx
+            .query_all_raw(statement(
+                &tx,
+                "SELECT id,batch_id,pool,line_id,key_id,nonce,ciphertext FROM digital_key_units
+             WHERE tenant_id=$1 AND invoice_id=$2 ORDER BY line_id,id",
+                [tenant.into(), id.into()],
+            ))
+            .await?;
+        if rows.is_empty() {
+            return Err(DigitalKeyError::Storage);
+        }
+        let mut keys = Vec::with_capacity(rows.len());
+        for row in rows {
+            keys.push(DisclosedKey {
+                line_id: row.try_get_by("line_id")?,
+                pool: row.try_get_by("pool")?,
+                product_key: crypto
+                    .open(
+                        tenant,
+                        row.try_get_by("id")?,
+                        row.try_get_by("batch_id")?,
+                        Sealed {
+                            key_id: row.try_get_by("key_id")?,
+                            nonce: row.try_get_by("nonce")?,
+                            ciphertext: row.try_get_by("ciphertext")?,
+                        },
+                    )
+                    .await?,
+            });
+        }
+        tx.execute_raw(statement(&tx,
+            "INSERT INTO digital_key_disclosures (tenant_id,id,invoice_id,disclosed_by,disclosed_at)
+             VALUES ($1,$2,$3,$4,$5)",
+            [tenant.into(), Uuid::new_v4().into(), id.into(), actor.into(), Utc::now().timestamp_millis().into()],
+        )).await?;
+        tx.commit().await?;
+        Ok(keys)
+    }
+}
+
+async fn owned_invoice(
+    db: &impl ConnectionTrait,
+    tenant: Uuid,
+    client: Uuid,
+    id: Uuid,
+) -> Result<QueryResult, DigitalKeyError> {
+    db.query_one_raw(statement(db,
+        "SELECT approved_at,delivered_at FROM digital_key_invoices WHERE tenant_id=$1 AND client_id=$2 AND id=$3",
+        [tenant.into(), client.into(), id.into()],
+    )).await?.ok_or(DigitalKeyError::NotFound)
+}
+
+async fn invoice_row(
+    db: &impl ConnectionTrait,
+    tenant: Uuid,
+    id: Uuid,
+) -> Result<QueryResult, DigitalKeyError> {
+    db.query_one_raw(statement(
+        db,
+        "SELECT * FROM digital_key_invoices WHERE tenant_id=$1 AND id=$2",
+        [tenant.into(), id.into()],
+    ))
+    .await?
+    .ok_or(DigitalKeyError::NotFound)
+}
+
+async fn lines(
+    db: &impl ConnectionTrait,
+    tenant: Uuid,
+    id: Uuid,
+) -> Result<Vec<InvoiceLine>, DigitalKeyError> {
+    db.query_all_raw(statement(db,
+        "SELECT line_id,pool,quantity FROM digital_key_lines WHERE tenant_id=$1 AND invoice_id=$2 ORDER BY line_id",
+        [tenant.into(), id.into()],
+    )).await?.into_iter().map(|row| Ok(InvoiceLine {
+        line_id: row.try_get_by("line_id")?,
+        pool: row.try_get_by("pool")?,
+        quantity: row.try_get_by("quantity")?,
+    })).collect()
+}
+
+fn view(
+    row: &QueryResult,
+    lines: Vec<InvoiceLine>,
+    allocations: Vec<Allocation>,
+) -> Result<InvoiceView, DigitalKeyError> {
+    Ok(InvoiceView {
+        id: row.try_get_by("id")?,
+        invoice_id: row.try_get_by("invoice_id")?,
+        invoice_number: row.try_get_by("invoice_number")?,
+        order_id: row.try_get_by("order_id")?,
+        store_id: row.try_get_by("store_id")?,
+        received_at: row.try_get_by("received_at")?,
+        approved_at: row.try_get_by("approved_at")?,
+        rejected_at: row.try_get_by("rejected_at")?,
+        delivered_at: row.try_get_by("delivered_at")?,
+        lines,
+        allocations,
+    })
+}

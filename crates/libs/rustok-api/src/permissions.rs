@@ -96,6 +96,7 @@ pub enum Resource {
     Conversations,
     Messages,
     Newsletter,
+    DigitalKeys,
 }
 
 impl fmt::Display for Resource {
@@ -160,6 +161,7 @@ impl fmt::Display for Resource {
             Self::Conversations => "conversations",
             Self::Messages => "messages",
             Self::Newsletter => "newsletter",
+            Self::DigitalKeys => "digital_keys",
         };
         write!(f, "{value}")
     }
@@ -229,6 +231,7 @@ impl FromStr for Resource {
             "conversations" => Ok(Self::Conversations),
             "messages" => Ok(Self::Messages),
             "newsletter" => Ok(Self::Newsletter),
+            "digital_keys" => Ok(Self::DigitalKeys),
             _ => Err(ResourceParseError(value.to_string())),
         }
     }
@@ -670,6 +673,12 @@ impl Permission {
         NEWSLETTER_DELETE => (Newsletter, Delete),
         NEWSLETTER_LIST => (Newsletter, List),
         NEWSLETTER_MANAGE => (Newsletter, Manage),
+        DIGITAL_KEYS_CREATE => (DigitalKeys, Create),
+        DIGITAL_KEYS_READ => (DigitalKeys, Read),
+        DIGITAL_KEYS_UPDATE => (DigitalKeys, Update),
+        DIGITAL_KEYS_EXECUTE => (DigitalKeys, Execute),
+        DIGITAL_KEYS_RESOLVE => (DigitalKeys, Resolve),
+        DIGITAL_KEYS_MANAGE => (DigitalKeys, Manage),
     }
 }
 

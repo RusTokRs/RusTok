@@ -63,6 +63,7 @@ composition = [
     "dep:rustok-moderation",
     "dep:rustok-content",
     "dep:rustok-blog",
+    "dep:rustok-digital-key",
     "dep:rustok-comments",
     "dep:rustok-pages",
     "dep:rustok-seo",
@@ -128,6 +129,7 @@ rustok-marketplace-balance = { workspace = true, optional = true }
 rustok-marketplace-payout = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }
 rustok-content = { workspace = true, optional = true }
+rustok-digital-key = { workspace = true, optional = true, default-features = false }
 rustok-blog = { path = "../../modules/rustok-blog", optional = true, default-features = false, features = ["migrations"] }
 rustok-comments = { workspace = true, optional = true, features = ["server"] }
 rustok-pages = { workspace = true, optional = true }

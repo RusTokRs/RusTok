@@ -274,6 +274,8 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(rustok_calendar::CalendarModule);
     #[cfg(feature = "mod-tasks")]
     let registry = registry.register(rustok_tasks::TasksModule);
+    #[cfg(feature = "mod-digital_key")]
+    let registry = registry.register(rustok_digital_key::DigitalKeyModule);
     generated_promotions::register_promoted_modules(registry)
 }
 

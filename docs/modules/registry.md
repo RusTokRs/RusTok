@@ -181,6 +181,7 @@ Product/search Next storefront metadata boundary update as of 2026-07-02: `apps/
 | `ai-order` | AI owner admin + Next admin | `not_started` | `boundary_ready` | `no_ui_boundary` | [Live plan](../../crates/modules/rustok-ai-order/docs/implementation-plan.md); adapter controls are composed by `rustok-ai`, not mounted as an order-owned route. |
 | `ai-product` | AI owner admin + Next admin | `not_started` | `boundary_ready` | `no_ui_boundary` | [Live plan](../../crates/modules/rustok-ai-product/docs/implementation-plan.md); adapter controls are composed by `rustok-ai`, not mounted as a product-owned route. |
 | `auth` | admin | `phase_b_ready` | `boundary_ready` | `core_transport_ui` | [Live plan](../../crates/modules/rustok-auth/docs/implementation-plan.md); `scripts/verify/verify-auth-admin-boundary.mjs` locks the module-owned admin boundary. Native/SSR and direct CSR proof-bound refresh and shared Leptos browser epoch fencing are source-wired; expected-lineage admission and Next Admin confirmed logout are source-wired; Storefront document SSR snapshot admission is source-wired; mounted verification, late delivery and standalone Storefront runtime/tenant-policy composition remain open. |
+| `digital_key` | none | `not_started` | `not_started` | `no_ui_boundary` | [Implementation plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md); Encrypted stock and acquisition cost, CSV/XLSX/XML imports, invoice intake, and audited issue through embedded HTTP |
 
 The `modules` control-plane remains `boundary_ready`: registry validation automation evidence is one typed `ModuleGovernanceAutomatedCheck` to `RegistryAutomatedCheckLifecycle` chain. The owner rejects blank or duplicate checks, exposes only valid normalized persisted entries, orders lifecycle events deterministically by `created_at` and `id`, and GraphQL/native Admin render the newest non-empty owner event without raw JSON parsing or empty placeholder checks.
 
@@ -482,6 +483,7 @@ Synchronization with `modules.toml`: updated per manifest composition as of 2026
 | `calls` | `rustok-calls` | — | WebRTC Calls & Conferencing capability module for RusToK |
 | `calendar` | `rustok-calendar` | — | Calendar & Appointment Scheduling capability module for RusToK |
 | `tasks` | `rustok-tasks` | — | Team Issues & Tasks capability module for RusToK |
+| `digital_key` | `rustok-digital-key` | none | Encrypted stock and acquisition cost, CSV/XLSX/XML imports, invoice intake, and audited issue through embedded HTTP |
 
 Native Blog, Forum, and Forms Install/Uninstall select runtime and Leptos
 contributions from the candidate snapshot without changing the serving
@@ -602,6 +604,7 @@ This board defines the canonical transition class, data ownership boundary, pred
 | `translation`            | `StatefulSchema` | `translation_jobs`, `translation_memories`, `glossaries`                                                                     | Standby DB + Slot      | `AutomaticSingleAttempt` | CAS-guarded inventory, approved-only translation memory                                                                                  |
 | `workflow`               | `StatefulSchema` | `workflows`, `workflow_executions`, `webhook_endpoints`                                                                      | Standby DB + Slot      | `AutomaticSingleAttempt` | Execution idempotency, webhook signature verification                                                                                    |
 | `messenger`              | `StatefulSchema` | `messenger_conversations`, `messenger_messages`, `messenger_members`, `messenger_channels_translations`, `messenger_cursors` | Standby DB + Slot      | `AutomaticSingleAttempt` | Append-only message log, Snowflake monotonic sequence, multilinguality translations                                                      |
+| `digital_key` | `AdditiveOnly` | `digital_key_batches`, `digital_key_units`, `digital_key_invoices`, `digital_key_lines`, `digital_key_disclosures` | none | `DeniedMaintenanceOnly` | Keep custody secrets and reconcile issues after restoring a database; [owner plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md) |
 
 ## Important Rules
 

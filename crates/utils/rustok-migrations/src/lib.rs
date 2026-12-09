@@ -581,6 +581,10 @@ mod composition {
                 rustok_blog::migrations::MODULE_SLUG,
                 &rustok_blog::migrations::BlogMigrationSource,
             ),
+            super::ModuleMigrationSource::from_source(
+                "digital_key",
+                &rustok_digital_key::migrations::DigitalKeyMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_comments::CommentsModule),
             super::ModuleMigrationSource::new(&rustok_pages::PagesModule),
             super::ModuleMigrationSource::new(&rustok_seo::SeoModule),

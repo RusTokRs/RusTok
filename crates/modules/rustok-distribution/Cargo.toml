@@ -71,6 +71,7 @@ mod-workflow = ["dep:rustok-workflow"]
 mod-security = ["dep:rustok-security"]
 mod-ai = ["dep:rustok-ai", "rustok-ai/server"]
 ai-translation = ["mod-ai", "mod-translation", "dep:rustok-ai-translation"]
+mod-digital_key = ["dep:rustok-digital-key"]
 
 [dependencies]
 rustok-tasks = { workspace = true, optional = true }
@@ -158,6 +159,7 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+rustok-digital-key = { workspace = true, optional = true, features = ["server"] }
 
 [dev-dependencies]
 async-graphql.workspace = true

@@ -51,6 +51,7 @@ static SUPER_ADMIN_PERMISSIONS: Lazy<HashSet<Permission>> = Lazy::new(|| {
         Resource::Orders,
         Resource::Customers,
         Resource::Inventory,
+        Resource::DigitalKeys,
         Resource::Discounts,
         Resource::Posts,
         Resource::Pages,

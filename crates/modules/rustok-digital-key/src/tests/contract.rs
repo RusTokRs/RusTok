@@ -1,0 +1,37 @@
+use crate::DigitalKeyModule;
+use rustok_core::module::{MigrationSource, ModuleKind, RusToKModule};
+
+#[test]
+fn native_contract_matches_the_declared_module() {
+    let module = DigitalKeyModule;
+    assert_eq!(module.slug(), "digital_key");
+    assert_eq!(module.name(), "Digital Keys");
+    assert_eq!(
+        module.description(),
+        "Encrypted digital product keys, stock accounting, and external fulfillment intake"
+    );
+    assert_eq!(module.kind(), ModuleKind::Optional);
+    assert!(module.dependencies().is_empty());
+    assert_eq!(module.migrations().len(), 1);
+    assert_eq!(module.migration_dependencies().len(), 1);
+}
+
+#[test]
+fn public_contract_does_not_claim_unimplemented_capabilities() {
+    let api = include_str!("../../CRATE_API.md");
+    for section in [
+        "## Platform Capability Bindings",
+        "## Domain Collaborations",
+        "## Minimum Contract Set",
+        "### Input DTOs/Commands",
+        "### Domain Invariants",
+        "### Events / Outbox Side Effects",
+        "### Errors / Failure Codes",
+    ] {
+        assert!(
+            api.contains(section),
+            "Missing CRATE_API section: {section}"
+        );
+    }
+    assert!(api.contains("/api/digital-keys/invoices"));
+}

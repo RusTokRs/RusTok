@@ -225,6 +225,9 @@ syn = { version = "3.0.10", features = ["full", "visit"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 rmp-serde = "1.3"
 csv = "1.3"
+calamine = { version = "0.39", default-features = false }
+quick-xml = "0.41"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 # CRDT
 loro = "1.16.2"
@@ -326,6 +329,7 @@ jsonwebtoken = { version = "11.1.0", features = ["aws_lc_rs"] }
 rand = "0.10.1"
 password-hash = "0.6"
 sha2 = "0.11"
+hmac = "0.13"
 siphasher = "=1.0.4"
 wasmparser = "0.263"
 wit-parser = "0.263"
@@ -500,6 +504,7 @@ flex-ports = { path = "crates/modules/flex/ports" }
 alloy = { path = "crates/modules/alloy" }
 rustok-workflow = { path = "crates/modules/rustok-workflow" }
 schemars = "1.2"
+rustok-digital-key = { path = "crates/modules/rustok-digital-key", default-features = false }
 
 [profile.dev]
 debug = 0

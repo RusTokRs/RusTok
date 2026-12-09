@@ -1,0 +1,65 @@
+[package]
+name = "rustok-digital-key"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Encrypted digital product keys, stock accounting, and external fulfillment intake"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+aes-gcm = { workspace = true, optional = true }
+async-trait.workspace = true
+axum = { workspace = true, optional = true }
+calamine = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+csv = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
+quick-xml = { workspace = true, optional = true }
+rust_decimal = { workspace = true, optional = true }
+rustok-api.workspace = true
+rustok-core.workspace = true
+rustok-secrets = { workspace = true, optional = true }
+rustok-web = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
+
+[features]
+default = ["server"]
+server = ["rustok-api/server", "rustok-api/runtime",
+    "dep:aes-gcm",
+    "dep:axum",
+    "dep:calamine",
+    "dep:chrono",
+    "dep:csv",
+    "dep:hex",
+    "dep:hmac",
+    "dep:quick-xml",
+    "dep:rust_decimal",
+    "dep:rustok-secrets",
+    "dep:rustok-web",
+    "dep:sea-orm",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:uuid",
+    "dep:zip",
+]

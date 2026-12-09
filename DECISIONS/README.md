@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-09](./2026-12-09-digital-key-custody.md) | Digital key custody and external invoice intake | Accepted | In progress | Extends [Owner-Local Operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |
 | [2026-12-08](./2026-12-08-module-presets.md) | Module presets and installation defaults | Accepted | In progress | Partially supersedes deployment-extension exception in [Core and Optional](./2026-02-19-module-kind-core-vs-optional.md); extends [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md) |
 | [2026-12-08](./2026-12-08-module-physical-object-identity.md) | Modules physical object identity | Accepted | In progress | Extends [Direct object-store runtime and owner-local lifecycle](./2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md) |
 | [2026-12-08](./2026-12-08-leptos-module-package-selection.md) | Select Leptos module packages at build time | Accepted | In progress | Extends [Module composition is the manifest](./2026-11-12-module-composition-is-the-manifest.md) |

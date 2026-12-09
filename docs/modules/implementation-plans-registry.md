@@ -91,6 +91,7 @@ This index contains one entry for each live local plan. Local plans own the curr
 | `ui-i18n` | [plan](../../crates/ui/rustok-ui-i18n/docs/implementation-plan.md) | `in_progress` | Lock shared Leptos catalog adoption; add further adapters or parity APIs only for concrete consumers. |
 | `web` | [plan](../../crates/libs/rustok-web/docs/implementation-plan.md) | `not_started` | Consolidate repeated controller helpers through the shared Axum boundary. |
 | `workflow` | [plan](../../crates/modules/rustok-workflow/docs/implementation-plan.md) | `not_started` | Verify PostgreSQL cron recovery and live native/GraphQL parity, then define durable wait and resumption semantics. |
+| `digital_key` | [plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md) | `not_started` | Specify owner operations and invariants before persistence, transports or live UI. |
 
 ## Maintenance rules
 
