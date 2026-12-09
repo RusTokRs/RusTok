@@ -154,6 +154,7 @@ Module local documentation lives inside the crates themselves at
 | `rustok-calendar` | [docs](../../crates/modules/rustok-calendar/docs/README.md) | [plan](../../crates/modules/rustok-calendar/docs/implementation-plan.md) |
 | `rustok-tasks` | [docs](../../crates/modules/rustok-tasks/docs/README.md) | [plan](../../crates/modules/rustok-tasks/docs/implementation-plan.md) |
 | `rustok-digital-key` | [docs](../../crates/modules/rustok-digital-key/docs/README.md) | [plan](../../crates/modules/rustok-digital-key/docs/implementation-plan.md) |
+| `rustok-ai-media-connector` | [docs](../../crates/modules/rustok-ai-media-connector/docs/README.md) | [plan](../../crates/modules/rustok-ai-media-connector/docs/implementation-plan.md) |
 
 ## Module UI Packages
 

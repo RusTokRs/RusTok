@@ -15,6 +15,7 @@ pub mod agent;
 mod agent_safety;
 #[cfg(feature = "server")]
 pub mod direct;
+pub use ports::generated_image_sink;
 pub mod engine;
 #[cfg(feature = "server")]
 pub mod entities;

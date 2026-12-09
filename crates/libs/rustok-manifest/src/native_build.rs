@@ -18,7 +18,30 @@ impl ServerFeatureGraph {
     pub fn select(&self, installed: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
         let defaults = self.features.get("default")
             .ok_or_else(|| "server Cargo.toml must declare default features".to_owned())?;
-        server_features(defaults, installed)
+        let roots = server_features(defaults, &installed)?;
+        let mut selected = Vec::new();
+        for feature in roots {
+            if feature != "native-default-connectors" {
+                selected.push(feature);
+                continue;
+            }
+
+            // Plain Cargo defaults match the shipped full manifest. Candidate
+            // builds expand only the connectors that survive reviewed selection.
+            let connectors = self.features.get(&feature)
+                .ok_or_else(|| format!("server Cargo.toml must declare {feature}"))?;
+            for connector in connectors {
+                let slug = connector.strip_prefix("mod-").filter(|slug| !slug.is_empty())
+                    .ok_or_else(|| format!("invalid connector feature '{connector}' in {feature}"))?;
+                if !self.features.contains_key(connector) {
+                    return Err(format!("unknown connector feature '{connector}' in {feature}"));
+                }
+                if installed(slug) && !selected.contains(connector) {
+                    selected.push(connector.clone());
+                }
+            }
+        }
+        Ok(selected)
     }
 
     /// Follow declared package-local aliases, including cycles. External
@@ -173,6 +196,30 @@ pub fn server_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_connector_group_does_not_restore_removed_connector() {
+        let graph = ServerFeatureGraph::from_cargo_toml(r#"
+[features]
+default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax", "native-default-connectors"]
+native-default-connectors = ["mod-ai_media_connector"]
+mod-blog = []
+mod-forum = []
+mod-forms = []
+mod-tax = []
+mod-ai_media_connector = ["mod-ai", "mod-media"]
+mod-ai = []
+mod-media = []
+"#).unwrap();
+        let omitted = graph.select(|slug| slug == "media").unwrap();
+        assert!(omitted.is_empty());
+        let present = graph.select(|slug| slug == "ai_media_connector").unwrap();
+        assert_eq!(present, ["mod-ai_media_connector"]);
+        assert_eq!(
+            graph.effective_module_slugs(&present).unwrap(),
+            BTreeSet::from(["ai_media_connector".into(), "ai".into(), "media".into()])
+        );
+    }
 
     #[test]
     fn tax_is_backend_only_and_cannot_be_hidden_by_a_feature_alias() {

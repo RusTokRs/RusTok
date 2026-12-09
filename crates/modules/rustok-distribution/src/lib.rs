@@ -284,6 +284,8 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(rustok_tasks::TasksModule);
     #[cfg(feature = "mod-digital_key")]
     let registry = registry.register(rustok_digital_key::DigitalKeyModule);
+    #[cfg(feature = "mod-ai_media_connector")]
+    let registry = registry.register(rustok_ai_media_connector::AiMediaConnectorModule);
     generated_promotions::register_promoted_modules(registry)
 }
 

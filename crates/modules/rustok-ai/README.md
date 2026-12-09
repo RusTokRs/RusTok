@@ -130,7 +130,11 @@ both the deployment-selected region and profile.
   effective request locale first, then tenant default locale, then platform fallback.
 - Support direct Alloy Script Assist jobs (`list_scripts`, `get_script`, `validate_script`, `run_script`)
   against the canonical multi-file Alloy workspace contract.
-- Support direct media image generation jobs that persist assets through `rustok-media`.
+- Support direct image generation through the AI-owned `GeneratedImageSink`
+  contract. The selected `ai_media_connector` registers the embedded Media
+  adapter; without a sink or admission, no image generation request is sent.
+  The connector requires Media create/update permissions and active module
+  policy, and Media owns asset and localized metadata persistence.
 - Support direct localized product-copy jobs that persist translations through `rustok-commerce` /
   `CatalogService`.
 - Support direct blog-draft jobs that create or update localized drafts through `rustok-blog` /

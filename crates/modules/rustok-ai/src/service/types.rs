@@ -4,7 +4,6 @@ use rustok_api::Permission;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::registry::ModuleRegistry;
 use rustok_secrets::{SecretRef, SecretResolverRegistry};
-use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,6 +14,7 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::generated_image_sink::{GeneratedImageSink, SharedGeneratedImageSinkFactory};
 use crate::model::{
     AiRunDecisionTrace, ChatMessageRole, ExecutionMode, ExecutionOverride, ProviderCapability,
     ProviderUsagePolicy, ToolCall, ToolTrace,
@@ -65,7 +65,7 @@ pub struct AiHostRuntime {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     module_registry: ModuleRegistry,
-    storage: Option<StorageRuntime>,
+    generated_image_sink: Option<Arc<dyn GeneratedImageSink>>,
     alloy_runtime: Option<alloy::SharedAlloyRuntime>,
     secret_registry: SecretResolverRegistry,
     egress_policy: crate::ProviderEgressPolicy,
@@ -140,7 +140,11 @@ pub fn ai_host_runtime_from_context(
         egress_policy,
         provider_targets,
     )
-    .with_storage(context.shared_get::<StorageRuntime>())
+    .with_generated_image_sink(
+        context
+            .shared_get::<SharedGeneratedImageSinkFactory>()
+            .and_then(|factory| (factory.0)(context)),
+    )
     .with_alloy_runtime(context.shared_get::<alloy::SharedAlloyRuntime>())
     .with_order_status_port(order_status_port)
     .with_product_catalog_read_port(product_catalog_read_port)
@@ -162,7 +166,7 @@ impl AiHostRuntime {
             db,
             event_bus,
             module_registry,
-            storage: None,
+            generated_image_sink: None,
             alloy_runtime: None,
             secret_registry,
             egress_policy,
@@ -177,8 +181,11 @@ impl AiHostRuntime {
         }
     }
 
-    pub(crate) fn with_storage(mut self, storage: Option<StorageRuntime>) -> Self {
-        self.storage = storage;
+    pub(crate) fn with_generated_image_sink(
+        mut self,
+        sink: Option<Arc<dyn GeneratedImageSink>>,
+    ) -> Self {
+        self.generated_image_sink = sink;
         self
     }
 
@@ -316,8 +323,8 @@ impl AiHostRuntime {
         self.module_registry.clone()
     }
 
-    pub fn storage(&self) -> Option<StorageRuntime> {
-        self.storage.clone()
+    pub(crate) fn generated_image_sink(&self) -> Option<&dyn GeneratedImageSink> {
+        self.generated_image_sink.as_deref()
     }
 
     pub fn scoped_alloy_runtime(&self, tenant_id: Uuid) -> Option<alloy::ScopedAlloyRuntime> {

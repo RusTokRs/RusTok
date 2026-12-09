@@ -92,6 +92,7 @@ finance = { crate = "rustok-finance", source = "path", path = "crates/modules/ru
 calls = { crate = "rustok-calls", source = "path", path = "crates/modules/rustok-calls" }
 calendar = { crate = "rustok-calendar", source = "path", path = "crates/modules/rustok-calendar" }
 tasks = { crate = "rustok-tasks", source = "path", path = "crates/modules/rustok-tasks" }
+ai_media_connector = { crate = "rustok-ai-media-connector", source = "path", path = "crates/modules/rustok-ai-media-connector", depends_on = ["ai", "media"], automatic_connector = true }
 # Capability extensions are deployment-scoped `RusToKModule` entries. They are
 # globally active when compiled and never tenant-toggled; the generic
 # runtime-extension host seam composes their handles and workers.

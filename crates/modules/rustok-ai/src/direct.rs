@@ -9,7 +9,6 @@ use crate::rustok_blog::{CreatePostInput, PostService, UpdatePostInput};
 use alloy::ScriptRegistry;
 use alloy::utils::{dynamic_to_json, json_to_dynamic};
 use async_trait::async_trait;
-use bytes::Bytes;
 use chrono::Utc;
 use rustok_ai_alloy::AlloyOperation;
 #[cfg(feature = "mod-blog")]
@@ -25,14 +24,13 @@ use rustok_ai_product::{
 use rustok_api::{Patch, PortActor, PortContext};
 #[cfg(feature = "mod-blog")]
 use rustok_core::infer_user_role_from_permissions;
-use rustok_media::{MediaService, UploadInput, UpsertTranslationInput};
 use rustok_product_ports::dto::{ProductTranslationInput, UpdateProductInput};
-use rustok_storage::StorageRuntime;
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::engine::InferenceEngine;
+use crate::generated_image_sink::{GeneratedImage, GeneratedImageActor, GeneratedImageReceipt};
 #[cfg(feature = "mod-blog")]
 use crate::model::AiBlogDraftTaskInput;
 use crate::model::{
@@ -418,6 +416,18 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             .clone()
             .unwrap_or_else(|| "1024x1024".to_string());
 
+        let sink = runtime.generated_image_sink().ok_or_else(|| {
+            AiError::Runtime("AI Media connector is unavailable".to_string())
+        })?;
+        let actor = GeneratedImageActor {
+            tenant_id: operator.tenant_id,
+            user_id: operator.user_id,
+            permissions: &operator.permissions,
+        };
+        sink.check_admission(&actor)
+            .await
+            .map_err(|error| AiError::Runtime(error.message))?;
+
         let started = std::time::Instant::now();
         let provider_image = request
             .provider
@@ -429,54 +439,24 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             input.title.as_deref(),
             &provider_image.mime_type,
         );
-        let media_service = MediaService::new(runtime.db_clone(), storage_from_runtime(runtime)?);
-        let media_item = media_service
-            .upload(UploadInput {
-                tenant_id: operator.tenant_id,
-                uploaded_by: Some(operator.user_id),
-                original_name: file_name.clone(),
-                content_type: provider_image.mime_type.clone(),
-                data: Bytes::from(provider_image.bytes),
-                owner_module: Some("ai".to_string()),
+        let GeneratedImageReceipt { media_item, translation } = sink
+            .save(&actor, GeneratedImage {
+                file_name,
+                mime_type: provider_image.mime_type,
+                bytes: provider_image.bytes,
+                locale: request.resolved_locale.clone(),
+                title: normalize_optional_text(input.title)
+                    .or_else(|| Some(default_image_title(&request.resolved_locale))),
+                alt_text: normalize_optional_text(input.alt_text)
+                    .or_else(|| Some(prompt.clone())),
+                caption: normalize_optional_text(input.caption),
             })
             .await
-            .map_err(|err| AiError::Runtime(err.to_string()))?;
-
-        let translation = media_service
-            .upsert_translation(
-                operator.tenant_id,
-                media_item.id,
-                UpsertTranslationInput {
-                    locale: request.resolved_locale.clone(),
-                    title: normalize_optional_text(input.title)
-                        .or_else(|| Some(default_image_title(&request.resolved_locale))),
-                    alt_text: normalize_optional_text(input.alt_text)
-                        .or_else(|| Some(prompt.clone())),
-                    caption: normalize_optional_text(input.caption),
-                },
-            )
-            .await
-            .map_err(|err| AiError::Runtime(err.to_string()))?;
+            .map_err(|error| AiError::Runtime(error.message))?;
 
         let operation_payload = json!({
-            "media_item": {
-                "id": media_item.id,
-                "filename": media_item.filename,
-                "original_name": media_item.original_name,
-                "mime_type": media_item.mime_type,
-                "public_url": media_item.public_url,
-                "size": media_item.size,
-                "width": media_item.width,
-                "height": media_item.height,
-                "metadata": media_item.metadata,
-            },
-            "translation": {
-                "id": translation.id,
-                "locale": translation.locale,
-                "title": translation.title,
-                "alt_text": translation.alt_text,
-                "caption": translation.caption,
-            },
+            "media_item": &media_item,
+            "translation": &translation,
             "image_generation": {
                 "provider_slug": request.provider_config.provider_slug.as_str(),
                 "model": request.provider_config.model,
@@ -1487,12 +1467,6 @@ fn build_image_provider_request(
     })
 }
 
-fn storage_from_runtime(runtime: &AiHostRuntime) -> AiResult<StorageRuntime> {
-    runtime.storage().ok_or_else(|| {
-        AiError::Runtime("StorageRuntime is not registered in AI runtime".to_string())
-    })
-}
-
 fn build_generated_file_name(
     explicit_file_name: Option<&str>,
     title: Option<&str>,
@@ -1746,7 +1720,6 @@ mod tests {
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_product::{CatalogService, ProductCatalogReadPort, ProductProjectionRequest};
     use rustok_secrets::SecretResolverRegistry;
-    use rustok_storage::{LocalStorageConfig, StorageRuntime};
     #[cfg(feature = "mod-blog")]
     use rustok_taxonomy::TaxonomyModule;
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
@@ -2256,48 +2229,52 @@ mod tests {
         (runtime, admin_operator())
     }
 
-    async fn media_runtime(storage: StorageRuntime) -> (AiHostRuntime, AiOperatorContext) {
-        let database = Database::connect("sqlite::memory:")
-            .await
-            .expect("media image database");
-        database
-            .execute_unprepared(
-                "PRAGMA foreign_keys = ON; \
-                 CREATE TABLE tenants (id UUID PRIMARY KEY); \
-                 CREATE TABLE users (id UUID PRIMARY KEY)",
-            )
-            .await
-            .expect("media owner fixture schema");
-        let manager = SchemaManager::new(&database);
-        SysEventsMigration
-            .up(&manager)
-            .await
-            .expect("outbox migration");
-        for migration in rustok_media::migrations::migrations() {
-            migration.up(&manager).await.expect("media migration");
-        }
-        let operator = admin_operator();
-        for (table, id) in [("tenants", operator.tenant_id), ("users", operator.user_id)] {
-            database
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    format!("INSERT INTO {table} (id) VALUES (?)"),
-                    vec![id.into()],
-                ))
-                .await
-                .expect("media owner fixture");
+    struct RecordingImageSink {
+        admitted: bool,
+        saved: Mutex<Option<crate::generated_image_sink::GeneratedImage>>,
+    }
+
+    #[async_trait]
+    impl crate::generated_image_sink::GeneratedImageSink for RecordingImageSink {
+        async fn check_admission(&self, _: &GeneratedImageActor<'_>) -> Result<(), rustok_api::PortError> {
+            if self.admitted {
+                Ok(())
+            } else {
+                Err(rustok_api::PortError::forbidden("media_disabled", "Media is disabled"))
+            }
         }
 
-        let runtime = AiHostRuntime::new(
-            database.clone(),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database))),
-            ModuleRegistry::new(),
-            SecretResolverRegistry::builder().build(),
-            ProviderEgressPolicy::default(),
-            AiProviderTargetCatalog::default(),
-        )
-        .with_storage(Some(storage));
-        (runtime, operator)
+        async fn save(
+            &self,
+            _: &GeneratedImageActor<'_>,
+            image: crate::generated_image_sink::GeneratedImage,
+        ) -> Result<crate::generated_image_sink::GeneratedImageReceipt, rustok_api::PortError> {
+            use crate::generated_image_sink::{
+                GeneratedImageReceipt, StoredImage, StoredImageTranslation,
+            };
+            let receipt = GeneratedImageReceipt {
+                media_item: StoredImage {
+                    id: Uuid::new_v4(),
+                    filename: image.file_name.clone(),
+                    original_name: image.file_name.clone(),
+                    mime_type: image.mime_type.clone(),
+                    public_url: "https://assets.example.test/media/image.png".into(),
+                    size: image.bytes.len() as i64,
+                    width: None,
+                    height: None,
+                    metadata: json!({}),
+                },
+                translation: StoredImageTranslation {
+                    id: Uuid::new_v4(),
+                    locale: image.locale.clone(),
+                    title: image.title.clone(),
+                    alt_text: image.alt_text.clone(),
+                    caption: image.caption.clone(),
+                },
+            };
+            *self.saved.lock().unwrap() = Some(image);
+            Ok(receipt)
+        }
     }
 
     async fn product_runtime() -> (AiHostRuntime, AiOperatorContext, Uuid) {
@@ -2646,18 +2623,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_image_asset_persists_media_and_localized_owner_translation() {
-        let storage_dir =
-            std::env::temp_dir().join(format!("rustok-ai-image-test-{}", Uuid::new_v4()));
-        let storage = StorageRuntime::local(&LocalStorageConfig {
-            base_dir: storage_dir.to_string_lossy().into_owned(),
-            base_url: "https://assets.example.test/media".to_string(),
-            fsync: false,
-        })
-        .expect("media fixture storage");
-        let (runtime, operator) = media_runtime(storage).await;
+    async fn direct_image_asset_requires_admission_before_provider_and_preserves_receipt() {
+        let (runtime, operator) = order_test_runtime().await;
         let captured_request = Arc::new(Mutex::new(None));
-        let request = DirectExecutionRequest {
+        let rejection = Arc::new(RecordingImageSink { admitted: false, saved: Mutex::new(None) });
+        let sink = Arc::new(RecordingImageSink { admitted: true, saved: Mutex::new(None) });
+        let request = || DirectExecutionRequest {
             task_slug: rustok_ai_media::IMAGE_ASSET_TASK_SLUG.to_string(),
             task_input_json: json!(AiImageAssetTaskInput {
                 prompt: "  editorial hero image  ".to_string(),
@@ -2679,8 +2650,15 @@ mod tests {
             stream_emitter: None,
         };
 
+        for denied in [runtime.clone(), runtime.clone().with_generated_image_sink(Some(rejection.clone()))] {
+            let result = MediaImageAssetHandler.execute(&denied, &operator, request()).await;
+            assert!(matches!(result, Err(AiError::Runtime(_))));
+            assert!(captured_request.lock().unwrap().is_none());
+        }
+        assert!(rejection.saved.lock().unwrap().is_none());
+        let runtime = runtime.with_generated_image_sink(Some(sink.clone()));
         let result = MediaImageAssetHandler
-            .execute(&runtime, &operator, request)
+            .execute(&runtime, &operator, request())
             .await
             .unwrap();
 
@@ -2714,7 +2692,12 @@ mod tests {
         assert_eq!(provider_request.size.as_deref(), Some("1024x768"));
         assert_eq!(provider_request.locale.as_deref(), Some("ru"));
 
-        std::fs::remove_dir_all(&storage_dir).expect("media fixture storage cleanup");
+        let saved = sink.saved.lock().unwrap();
+        let image = saved.as_ref().unwrap();
+        assert_eq!(image.file_name, "editorial-hero.png");
+        assert_eq!(image.locale, "ru");
+        assert_eq!(image.alt_text.as_deref(), Some("A localized editorial hero"));
+        assert!(!image.bytes.is_empty());
     }
 
     #[tokio::test]

@@ -299,11 +299,14 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   dependents still block. Both server and release build planning select marked
   connector features from the target.
 - Connector fixtures exercise AI + Media, either owner absent, and ordinary
-  dependents blocking removal. No live AI ↔ Media module is marked automatic
-  until the typed Media adapter replaces the AI runtime's direct coupling,
-  accepted work can drain, and the existing owner admits the target artifacts.
-  Installer apply still requires an admitted immutable distribution; MP-05 and
-  the deployment controller remain open.
+  dependents blocking removal. The embedded AI ↔ Media connector declares
+  automatic build membership in the shipped catalog. It registers a typed
+  sink instead of linking Media from AI; before provider egress it requires
+  a configured sink, owner availability and Media create/update permissions.
+  Media owns atomic localized persistence. Tenant activation, remote Media
+  upload, in-flight work during owner removal, and real admitted rollout are
+  separate gates. Installer apply still requires an admitted immutable
+  distribution; MP-05 and the deployment controller remain open.
 
 ## 7. Existing blockers to carry forward
 

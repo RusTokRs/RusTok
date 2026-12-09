@@ -627,3 +627,5 @@ mod tests {
         assert_ne!(binding, changed.binding().unwrap());
     }
 }
+
+pub mod generated_image_sink;

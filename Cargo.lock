@@ -14389,7 +14389,6 @@ dependencies = [
  "async-graphql",
  "async-trait",
  "base64 0.23.1",
- "bytes",
  "chrono",
  "futures-util",
  "hex",
@@ -14412,14 +14411,12 @@ dependencies = [
  "rustok-blog",
  "rustok-core",
  "rustok-mcp",
- "rustok-media",
  "rustok-order",
  "rustok-outbox",
  "rustok-product",
  "rustok-product-ports",
  "rustok-runtime",
  "rustok-secrets",
- "rustok-storage",
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-test-utils",
@@ -14505,6 +14502,26 @@ name = "rustok-ai-media"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustok-ai-media-connector"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "rustok-ai",
+ "rustok-api",
+ "rustok-core",
+ "rustok-media",
+ "rustok-outbox-storage",
+ "rustok-storage",
+ "sea-orm",
+ "sea-orm-migration",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -15887,6 +15904,7 @@ dependencies = [
  "rust_decimal",
  "rustok-accounting",
  "rustok-ai",
+ "rustok-ai-media-connector",
  "rustok-ai-translation",
  "rustok-api",
  "rustok-auth",
@@ -18830,6 +18848,7 @@ dependencies = [
  "rustok-accounting",
  "rustok-admin",
  "rustok-ai",
+ "rustok-ai-media-connector",
  "rustok-api",
  "rustok-auth",
  "rustok-billing",
