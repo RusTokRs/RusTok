@@ -505,6 +505,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic's `reply_count`, never a position inside posts that were not fetched. A failed page is
   named in the list that failed. Guarded by
   `scripts/verify/verify-forum-storefront-cursor-paging.mjs`.
+  Reply-list cursors are bounded to 512 raw bytes (including surrounding whitespace)
+  before Base64 decoding. The widget catalog and validation use the same owner bound;
+  valid existing cursor tokens retain their encoding.
 - Topic title and post body length limits are enforced on topic create, topic update (title or body
   supplied), topic translation upsert, reply create, and reply update (content supplied). Imports and exact
   translation apply are not limited. The check counts characters of the trimmed title and of the plain text of

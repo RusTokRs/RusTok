@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::dto::{
     ForumWidgetCapabilityRequirements, ForumWidgetCatalogItem, ForumWidgetCatalogResponse,
     ForumWidgetCompatibilityEntry, ForumWidgetErrorMapping, ForumWidgetPropsValidationResponse,
-    ForumWidgetValidationIssue, ValidateForumWidgetPropsInput,
+    ForumWidgetValidationIssue, ReplyCursor, ValidateForumWidgetPropsInput,
 };
 
 pub const FORUM_WIDGET_CATALOG_VERSION: &str = "v1";
@@ -187,11 +187,19 @@ fn validate_reply_cursor(
     match object.get("after") {
         None | Some(Value::Null) => {}
         Some(Value::String(raw)) => {
+            if raw.len() > ReplyCursor::MAX_TOKEN_LEN {
+                issues.push(validation_issue(
+                    "after",
+                    "invalid_cursor",
+                    "Field exceeds the maximum reply list cursor length",
+                ));
+                return;
+            }
             let trimmed = raw.trim();
             if trimmed.is_empty() {
                 return;
             }
-            if crate::dto::ReplyCursor::decode(trimmed).is_err() {
+            if ReplyCursor::decode(raw).is_err() {
                 issues.push(validation_issue(
                     "after",
                     "invalid_cursor",
@@ -595,7 +603,7 @@ fn reply_stream_catalog_item() -> ForumWidgetCatalogItem {
             "required": ["topic_id"],
             "properties": {
                 "topic_id": { "type": "string", "format": "uuid" },
-                "after": { "type": "string", "maxLength": 512 },
+                "after": { "type": "string", "maxLength": ReplyCursor::MAX_TOKEN_LEN },
                 "per_page": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
                 "approved_only": { "type": "boolean", "default": true }
             },
@@ -737,6 +745,42 @@ mod tests {
                 response.issues
             );
         }
+    }
+
+    #[test]
+    fn validate_reply_stream_rejects_oversized_cursor_before_trimming() {
+        let cursor = ReplyCursor {
+            created_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00+00:00")
+                .unwrap(),
+            id: Uuid::new_v4(),
+        };
+        let encoded = cursor.encode();
+        for raw in [
+            " ".repeat(ReplyCursor::MAX_TOKEN_LEN + 1),
+            format!("{}{}", " ".repeat(ReplyCursor::MAX_TOKEN_LEN), encoded),
+        ] {
+            let response = ForumWidgetContractService::validate_props(ValidateForumWidgetPropsInput {
+                widget_type: FORUM_WIDGET_TYPE_REPLY_STREAM.to_string(),
+                props: json!({
+                    "topic_id": Uuid::new_v4().to_string(),
+                    "after": raw,
+                }),
+            });
+            assert!(!response.valid);
+            assert!(response.normalized_props.get("after").is_none());
+            assert!(response.issues.iter().any(|issue| {
+                issue.path.as_deref() == Some("after") && issue.code.ends_with("invalid_cursor")
+            }));
+        }
+        let response = ForumWidgetContractService::validate_props(ValidateForumWidgetPropsInput {
+            widget_type: FORUM_WIDGET_TYPE_REPLY_STREAM.to_string(),
+            props: json!({
+                "topic_id": Uuid::new_v4().to_string(),
+                "after": format!(" {encoded} "),
+            }),
+        });
+        assert!(response.valid);
+        assert_eq!(response.normalized_props["after"], json!(encoded));
     }
 
     #[test]
