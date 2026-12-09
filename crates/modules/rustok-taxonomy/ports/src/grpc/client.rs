@@ -37,35 +37,7 @@ impl GrpcTaxonomyTermNamesProvider {
         allow_insecure_loopback: bool,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, PortError> {
-        let url = Url::parse(endpoint).map_err(|_| invalid_endpoint())?;
-        if url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err(invalid_endpoint());
-        }
-        let loopback = match url.host() {
-            Some(Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
-        };
-        let endpoint = Endpoint::from_shared(url.to_string())
-            .map_err(|_| invalid_endpoint())?
-            .connect_timeout(Duration::from_secs(5));
-        let endpoint = match url.scheme() {
-            "https" => {
-                let mut tls = ClientTlsConfig::new().with_webpki_roots();
-                if let Some(ca) = ca_pem {
-                    tls = tls.ca_certificate(Certificate::from_pem(ca));
-                }
-                endpoint.tls_config(tls).map_err(|_| invalid_endpoint())?
-            }
-            "http" if allow_insecure_loopback && loopback && ca_pem.is_none() => endpoint,
-            _ => return Err(invalid_endpoint()),
-        };
+        let endpoint = connection_endpoint(endpoint, allow_insecure_loopback, ca_pem)?;
         let authorization = authorization(token)?;
         let client = TermNamesServiceClient::new(endpoint.connect_lazy())
             .max_decoding_message_size(MAX_RESPONSE_BYTES)
@@ -129,6 +101,43 @@ impl TaxonomyTermNamesReadPort for GrpcTaxonomyTermNamesProvider {
         }
         Ok(names)
     }
+}
+
+pub(super) fn connection_endpoint(
+    endpoint: &str,
+    allow_insecure_loopback: bool,
+    ca_pem: Option<&[u8]>,
+) -> Result<Endpoint, PortError> {
+    let url = Url::parse(endpoint).map_err(|_| invalid_endpoint())?;
+    if url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err(invalid_endpoint());
+    }
+    let loopback = match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    let endpoint = Endpoint::from_shared(url.to_string())
+        .map_err(|_| invalid_endpoint())?
+        .connect_timeout(Duration::from_secs(5));
+    let endpoint = match url.scheme() {
+        "https" => {
+            let mut tls = ClientTlsConfig::new().with_webpki_roots();
+            if let Some(ca) = ca_pem {
+                tls = tls.ca_certificate(Certificate::from_pem(ca));
+            }
+            endpoint.tls_config(tls).map_err(|_| invalid_endpoint())?
+        }
+        "http" if allow_insecure_loopback && loopback && ca_pem.is_none() => endpoint,
+        _ => return Err(invalid_endpoint()),
+    };
+    Ok(endpoint)
 }
 
 fn invalid_endpoint() -> PortError {

@@ -5,7 +5,9 @@ use rustok_taxonomy::{
     TaxonomyService,
     entities::{taxonomy_term, taxonomy_term_translation},
 };
-use rustok_taxonomy_ports::grpc::TaxonomyTermNamesGrpcService;
+use rustok_taxonomy_ports::grpc::{
+    ProductCategoryParentsGrpcService, TaxonomyTermNamesGrpcService,
+};
 use sea_orm::{ConnectOptions, Database, EntityTrait, QuerySelect};
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
@@ -84,15 +86,38 @@ async fn main() -> Result<()> {
         .map_err(|_| {
             anyhow!("Taxonomy term translations are unreadable. Apply the owner migrations.")
         })?;
-    let service =
-        TaxonomyTermNamesGrpcService::new(Arc::new(TaxonomyService::new(db)), &token, tenants)?
-            .into_server();
+    let parents_token = match env::var("RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN")
+    {
+        Ok(value) if value != token => Some(value),
+        Ok(_) => bail!("Taxonomy Product hierarchy requires a dedicated credential"),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error).context("Invalid Taxonomy Product hierarchy credential"),
+    };
+    if parents_token.is_some() {
+        rustok_taxonomy::entities::taxonomy_category_hierarchy::Entity::find()
+            .limit(0)
+            .all(&db)
+            .await
+            .map_err(|_| {
+                anyhow!("Taxonomy hierarchy is unreadable. Apply the owner migrations.")
+            })?;
+    }
+    let owner = Arc::new(TaxonomyService::new(db));
+    let parents = parents_token
+        .as_deref()
+        .map(|token| {
+            ProductCategoryParentsGrpcService::new(owner.clone(), token, tenants.iter().copied())
+                .map(ProductCategoryParentsGrpcService::into_server)
+        })
+        .transpose()?;
+    let service = TaxonomyTermNamesGrpcService::new(owner, &token, tenants)?.into_server();
     let listener = TcpListener::bind(bind)
         .await
         .context("Unable to bind Taxonomy service")?;
     tracing::info!(bind = %listener.local_addr()?, "Taxonomy term name service ready");
     server
         .add_service(service)
+        .add_optional_service(parents)
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown())
         .await
         .context("Taxonomy gRPC service failed")

@@ -307,7 +307,8 @@ pub fn variant_display_title(
 /// Bound for one category filter's subtree resolution: lists and facets refuse a
 /// filter whose live subtree exceeds this size instead of silently truncating it.
 pub const MAX_CATEGORY_FILTER_SUBTREE: usize = 1024;
-const MAX_CATEGORY_FILTER_OWNER_ROWS: usize = 10_000;
+const MAX_CATEGORY_FILTER_OWNER_ROWS: usize =
+    rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
 
 #[derive(Debug, sea_orm::FromQueryResult)]
 struct CategoryFilterSubtreeRow {
@@ -330,6 +331,30 @@ pub async fn load_category_filter_subtree<C>(
 where
     C: ConnectionTrait + AsTaxonomyConnection,
 {
+    let rows = load_category_filter_rows(conn, tenant_id, category_id).await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let category_ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    let parent_map = load_taxonomy_category_parent_map(
+        conn,
+        taxonomy_port,
+        tenant_id,
+        &category_ids,
+        PLATFORM_FALLBACK_LOCALE,
+        Some(PLATFORM_FALLBACK_LOCALE),
+    )
+    .await?;
+
+    category_filter_subtree_from_taxonomy(category_id, rows, &parent_map)
+}
+
+async fn load_category_filter_rows(
+    conn: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> CommerceResult<Vec<CategoryFilterSubtreeRow>> {
     let backend = conn.get_database_backend();
     let rows = CategoryFilterSubtreeRow::find_by_statement(Statement::from_sql_and_values(
         backend,
@@ -355,18 +380,62 @@ where
         return Ok(Vec::new());
     }
 
-    let category_ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
-    let parent_map = load_taxonomy_category_parent_map(
-        conn,
-        taxonomy_port,
-        tenant_id,
-        &category_ids,
-        PLATFORM_FALLBACK_LOCALE,
-        Some(PLATFORM_FALLBACK_LOCALE),
-    )
-    .await?;
+    Ok(rows)
+}
 
-    category_filter_subtree_from_taxonomy(category_id, rows, &parent_map)
+/// Product keeps its category lifecycle on the caller's snapshot. Only the
+/// bounded membership identities cross the Taxonomy read boundary.
+pub(super) async fn load_remote_category_filter_subtree(
+    conn: &impl ConnectionTrait,
+    port: &dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort,
+    context: &rustok_api::PortContext,
+    tenant_id: Uuid,
+    category_id: Uuid,
+    deadline: Option<std::time::Instant>,
+) -> CommerceResult<Vec<Uuid>> {
+    use rustok_api::{PortActor, PortErrorKind};
+    use rustok_core::error::Error as CoreError;
+
+    let rows = load_category_filter_rows(conn, tenant_id, category_id).await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let remaining = deadline.map_or(0, |deadline| {
+        deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis()
+            .min(30_000) as u64
+    });
+    if remaining == 0 {
+        return Err(DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()).into());
+    }
+    let mut hierarchy_context = context.clone();
+    hierarchy_context.actor = PortActor::service("product.catalog.category_read");
+    hierarchy_context.claims =
+        vec![rustok_taxonomy_ports::TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM.to_string()];
+    hierarchy_context.roles.clear();
+    hierarchy_context.deadline_ms = Some(remaining);
+    let ids = rows.iter().map(|row| row.id).collect();
+    let parents = port
+        .read_product_category_parents(hierarchy_context, ids)
+        .await
+        .map_err(|error| match error.kind {
+            PortErrorKind::Timeout => {
+                CommerceError::Database(DbErr::Custom(CATALOG_READ_SQL_DEADLINE.into()))
+            }
+            PortErrorKind::Forbidden => {
+                CoreError::Forbidden("Taxonomy category hierarchy access denied".into()).into()
+            }
+            PortErrorKind::Unavailable => {
+                CoreError::External("Taxonomy category hierarchy unavailable".into()).into()
+            }
+            PortErrorKind::Conflict => {
+                CommerceError::Conflict("Taxonomy category hierarchy is inconsistent".into())
+            }
+            _ => CoreError::Internal("Taxonomy category hierarchy could not be read safely".into())
+                .into(),
+        })?;
+    category_filter_subtree_from_taxonomy(category_id, rows, &parents.into_iter().collect())
 }
 
 /// Applies the storefront/admin subtree policy after the strict Taxonomy owner read.
@@ -1459,6 +1528,131 @@ mod category_filter_subtree_tests {
             kind: kind.to_string(),
             is_active,
         }
+    }
+
+    #[tokio::test]
+    async fn remote_category_hierarchy_keeps_product_lifecycle_and_does_not_fallback() {
+        use rustok_api::{PortActor, PortContext, PortError};
+        use rustok_taxonomy_ports::{
+            ProductCategoryParentsReadPort, TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM,
+        };
+        use sea_orm::Database;
+        use std::{
+            collections::BTreeMap,
+            time::{Duration, Instant},
+        };
+
+        struct Hierarchy {
+            tenant: Uuid,
+            parents: BTreeMap<Uuid, Option<Uuid>>,
+            unavailable: bool,
+        }
+
+        #[async_trait::async_trait]
+        impl ProductCategoryParentsReadPort for Hierarchy {
+            async fn read_product_category_parents(
+                &self,
+                context: PortContext,
+                ids: Vec<Uuid>,
+            ) -> Result<BTreeMap<Uuid, Option<Uuid>>, PortError> {
+                assert_eq!(context.tenant_id, self.tenant.to_string());
+                assert_eq!(
+                    context.claims,
+                    [TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM]
+                );
+                assert_eq!(context.correlation_id, "category-proof");
+                assert_eq!(ids.len(), self.parents.len());
+                assert!(ids.iter().all(|id| self.parents.contains_key(id)));
+                if self.unavailable {
+                    return Err(PortError::unavailable(
+                        "taxonomy.unavailable",
+                        "Taxonomy unavailable",
+                    ));
+                }
+                Ok(self.parents.clone())
+            }
+        }
+
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let root = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let deleted = Uuid::new_v4();
+        let grandchild = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE catalog_categories (id UUID NOT NULL, tenant_id UUID NOT NULL, kind TEXT NOT NULL, deleted_at TEXT)").await.unwrap();
+        for (tenant_id, id, deleted_at) in [
+            (tenant, root, None),
+            (tenant, child, None),
+            (tenant, deleted, Some("deleted")),
+            (tenant, grandchild, None),
+            (other_tenant, foreign, None),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO catalog_categories VALUES (?, ?, 'structural', ?)",
+                [id.into(), tenant_id.into(), deleted_at.into()],
+            ))
+            .await
+            .unwrap();
+        }
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("owner-fixture"),
+            "en",
+            "category-proof",
+        );
+        let mut hierarchy = Hierarchy {
+            tenant,
+            parents: [
+                (root, None),
+                (child, Some(root)),
+                (deleted, Some(root)),
+                (grandchild, Some(deleted)),
+            ]
+            .into_iter()
+            .collect(),
+            unavailable: false,
+        };
+        let deadline = || Some(Instant::now() + Duration::from_secs(2));
+        let result = load_remote_category_filter_subtree(
+            &db,
+            &hierarchy,
+            &context,
+            tenant,
+            root,
+            deadline(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, [root, child]);
+        hierarchy.unavailable = true;
+        let failure = load_remote_category_filter_subtree(
+            &db,
+            &hierarchy,
+            &context,
+            tenant,
+            root,
+            deadline(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            failure,
+            CommerceError::Core(rustok_core::error::Error::External(_))
+        ));
+        let unknown = load_remote_category_filter_subtree(
+            &db,
+            &hierarchy,
+            &context,
+            tenant,
+            foreign,
+            deadline(),
+        )
+        .await
+        .unwrap();
+        assert!(unknown.is_empty());
     }
 
     #[test]

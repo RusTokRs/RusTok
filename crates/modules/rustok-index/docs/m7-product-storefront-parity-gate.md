@@ -34,6 +34,12 @@ absence and key4 promotion (15 PostgreSQL tests across the retained packets). Re
 checkpoint redelivery uses the attached Index source; this is not broker delivery,
 production admission or a full serving-readiness claim.
 
+The standalone Product filtered list has an opt-in read of strict Product
+category parent identities over the Taxonomy gRPC boundary. Product remains the
+owner of category lifecycle and subtree selection; Taxonomy is the owner of
+parent links. This does not yet expose category-subtree resolution on the Product
+gRPC port used by materialized Index comparison, and mounts no new route.
+
 ## Query Graph Direct — isolated execution evidence
 
 The authoritative read in the isolated parity harness now uses the same
