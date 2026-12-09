@@ -243,12 +243,36 @@ pub(crate) async fn lock_invite_module_policy(
 
 /// GraphQL provider registered with the RBAC owner queries/mutations.
 pub struct ServerRbacModuleAvailabilityProvider {
-    ctx: ServerRuntimeContext,
+    db: sea_orm::DatabaseConnection,
+    registry: Option<ModuleRegistry>,
+    policy_cache: rustok_modules::ModuleEffectivePolicyCache,
+    ownership: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl ServerRbacModuleAvailabilityProvider {
     pub fn new(ctx: ServerRuntimeContext) -> Self {
-        Self { ctx }
+        // The host publishes this provider inside its own capability snapshot.
+        // Capture the immutable registry and its permission owners, not the
+        // parent runtime. Keep using the same revision-bound policy cache.
+        let registry = ctx.shared_get::<ModuleRegistry>();
+        let ownership = registry.as_ref().and_then(|registry| {
+            match permission_ownership(&ctx, registry) {
+                Ok(ownership) => Some(ownership),
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        "RBAC permission ownership is unavailable; denying all permissions"
+                    );
+                    None
+                }
+            }
+        });
+        Self {
+            db: ctx.db_clone(),
+            registry,
+            policy_cache: ctx.effective_policy_cache(),
+            ownership,
+        }
     }
 }
 
@@ -258,30 +282,29 @@ impl rustok_rbac::graphql::RbacModuleAvailabilityProvider for ServerRbacModuleAv
         &self,
         tenant_id: &uuid::Uuid,
     ) -> Option<PermissionAvailability> {
-        match permission_availability_for(&self.ctx, *tenant_id).await {
-            Ok(snapshot) => snapshot,
+        let registry = self.registry.as_ref()?;
+        let Some(ownership) = self.ownership.as_ref() else {
+            // An uncomposed host and a failed ownership catalog are different
+            // states. Never return None for the latter.
+            return Some(PermissionAvailability::all_disabled());
+        };
+        match resolve_permission_availability(
+            &self.db,
+            registry,
+            &self.policy_cache,
+            ownership,
+            *tenant_id,
+        )
+        .await
+        {
+            Ok(snapshot) => Some(snapshot),
             Err(error) => {
                 tracing::error!(
                     %error,
                     tenant_id = %tenant_id,
                     "RBAC module availability resolution failed; failing closed for module-owned permissions"
                 );
-                // The owner trait uses `None` for hosts with no module registry.
-                // A resolution failure is different: keep ownership known and
-                // mark every module-owned permission dormant instead of
-                // silently presenting disabled-module grants as active.
-                let registry = self.ctx.shared_get::<ModuleRegistry>()?;
-                match permission_ownership(&self.ctx, &registry) {
-                    Ok(ownership) => Some(fail_closed_availability(&ownership)),
-                    Err(ownership_error) => {
-                        tracing::error!(
-                            %ownership_error,
-                            tenant_id = %tenant_id,
-                            "RBAC permission ownership is unavailable; denying all permissions"
-                        );
-                        Some(PermissionAvailability::all_disabled())
-                    }
-                }
+                Some(fail_closed_availability(ownership))
             }
         }
     }
@@ -304,6 +327,40 @@ pub fn rbac_module_availability_handle(
 mod tests {
     use super::*;
     use rustok_api::Permission;
+
+    #[test]
+    fn published_availability_provider_does_not_keep_runtime_alive() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        ctx.shared_insert(ModuleRegistry::new());
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        ctx.shared_insert(marker);
+        ctx.shared_insert(rbac_module_availability_handle(&ctx).unwrap());
+
+        drop(ctx);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[tokio::test]
+    async fn missing_composed_ownership_denies_even_core_permissions() {
+        use rustok_rbac::graphql::RbacModuleAvailabilityProvider;
+
+        let provider = ServerRbacModuleAvailabilityProvider {
+            db: sea_orm::DatabaseConnection::default(),
+            registry: Some(ModuleRegistry::new()),
+            policy_cache: rustok_modules::ModuleEffectivePolicyCache::new(),
+            ownership: None,
+        };
+        let snapshot = provider
+            .permission_availability(&uuid::Uuid::new_v4())
+            .await
+            .expect("composed registry must not be treated as absent");
+        assert!(!snapshot.is_active(&Permission::USERS_MANAGE));
+        assert!(!snapshot.is_active(&Permission::POSTS_MANAGE));
+    }
 
     #[test]
     fn failed_availability_snapshot_keeps_module_permissions_dormant() {
