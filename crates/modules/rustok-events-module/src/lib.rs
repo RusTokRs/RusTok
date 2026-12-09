@@ -43,10 +43,12 @@ pub mod outbox_relay_worker;
 pub use outbox_relay_worker::local_outbox_relay;
 #[cfg(feature = "receipt-retention")]
 pub mod outbox_retention_worker;
-#[cfg(feature = "profile-control")]
+#[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 mod event_runtime;
+#[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
+pub use event_runtime::EventRuntime;
 #[cfg(feature = "profile-control")]
-pub use event_runtime::{EventRuntime, legacy_iggy_relay};
+pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "receipt-retention")]
 mod outbox_settings;
 #[cfg(feature = "receipt-retention")]

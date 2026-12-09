@@ -25,6 +25,16 @@ impl EventDeliveryProfile {
         matches!(self, Self::OutboxIggy | Self::Iggy)
     }
 
+    /// Worker availability in this binary, not a claim about configured or
+    /// running infrastructure. Historical drains require explicit cutover support.
+    pub const fn worker_is_compiled(self) -> bool {
+        match self {
+            Self::Outbox => cfg!(feature = "outbox-worker"),
+            Self::Iggy => cfg!(feature = "iggy-worker"),
+            Self::OutboxIggy => cfg!(feature = "profile-control"),
+        }
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "outbox" => Some(Self::Outbox),

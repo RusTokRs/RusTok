@@ -80,8 +80,13 @@ fences; this does not install or prune `sys_events` on an Iggy-only database.
 
 ### Delivery runtime composition
 
-`EventRuntime` is the Events-owned runtime value. Its readiness check uses
-an explicit optional journal publisher, never the server context. Events
+`EventRuntime` is the Events-owned runtime value, available with either
+worker feature. Only compiled backend fields are present. Its readiness
+check takes an explicit optional journal publisher with `iggy-worker` and
+no publisher argument otherwise, never the server context.
+`EventDeliveryProfile::worker_is_compiled` reports compile-time availability;
+readiness fails closed for unsupported profiles and historical drains
+without `profile-control`. Availability does not imply runtime admission. Events
 constructs journal publishers and canonical journal module routes, local
 SQL relays and historical broker-only relays with their matching module
 consumer routes. The host supplies the database, admitted broker and effect
@@ -89,8 +94,9 @@ decorators; stable route identities remain unchanged. The host still
 orchestrates preparation, shutdown fencing and publication of the runtime.
 `journal_transport` is available with `iggy-publisher`, the canonical
 `journal_module_delivery` constructor with `iggy-worker`, and
-`local_outbox_relay` with `outbox-worker`. Only the combined `EventRuntime`
-value and historical `legacy_iggy_relay` currently require `profile-control`.
+`local_outbox_relay` with `outbox-worker`. Historical `legacy_iggy_relay`
+requires `profile-control`, which also provides profile switching. The
+current server still uses that combined feature.
 
 ### Optional publisher composition
 

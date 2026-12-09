@@ -39,7 +39,10 @@ evolves in its owning crates.
   runtime value, journal transport and module-route construction, and local
   and historical broker-only relay construction. The standalone route
   constructors are exposed under their respective publisher/worker features;
-  only the combined runtime value and historical route require both backends.
+  `EventRuntime` is available with either worker feature and rejects
+  readiness for unsupported profiles. Only historical routes and cross-backend
+  profile changes require `profile-control`. The existing server still uses
+  the combined feature; independent server composition is not complete.
   The host orchestrates
   preparation and fenced publication. Source changes are not runtime verification.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
