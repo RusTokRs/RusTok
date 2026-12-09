@@ -138,17 +138,26 @@ struct ChannelResolutionCache {
     max_tenant_versions: usize,
 }
 
+type ChannelCacheDigest = [u8; 32];
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum ChannelCacheHost {
+    Canonical(ChannelCacheDigest),
+    Rejected(ChannelCacheDigest),
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ChannelCacheKey {
     tenant_id: Uuid,
     version: u64,
+    surface: TargetSurface,
     header_channel_id: Option<Uuid>,
-    header_channel_slug: Option<String>,
-    query_channel_slug: Option<String>,
-    host: Option<String>,
+    header_channel_slug: Option<ChannelCacheDigest>,
+    query_channel_slug: Option<ChannelCacheDigest>,
+    host: Option<ChannelCacheHost>,
     oauth_app_id: Option<Uuid>,
-    locale: Option<String>,
-    name_fallback_locale: Option<String>,
+    locale: Option<ChannelCacheDigest>,
+    name_fallback_locale: Option<ChannelCacheDigest>,
 }
 
 #[derive(Clone)]
@@ -292,18 +301,8 @@ impl ChannelResolutionCache {
     }
 }
 
-fn channel_cache_entry_weight(key: &ChannelCacheKey, value: &CachedChannelResolution) -> u32 {
-    let key_strings = [
-        key.header_channel_slug.as_ref(),
-        key.query_channel_slug.as_ref(),
-        key.host.as_ref(),
-        key.locale.as_ref(),
-        key.name_fallback_locale.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(String::len)
-    .sum::<usize>();
+fn channel_cache_entry_weight(_key: &ChannelCacheKey, value: &CachedChannelResolution) -> u32 {
+    // All key fields, including digests, are stored inline.
     let value_weight = match value {
         CachedChannelResolution::Found(context) => serde_json::to_vec(context)
             .map(|encoded| encoded.len())
@@ -311,7 +310,6 @@ fn channel_cache_entry_weight(key: &ChannelCacheKey, value: &CachedChannelResolu
         CachedChannelResolution::Missing => 1,
     };
     std::mem::size_of::<ChannelCacheKey>()
-        .saturating_add(key_strings)
         .saturating_add(value_weight)
         .clamp(1, u32::MAX as usize) as u32
 }
@@ -637,37 +635,43 @@ fn channel_resolution_cache_usable(ctx: &ServerRuntimeContext) -> bool {
 }
 
 fn channel_cache_key_from_facts(facts: &RequestFacts, version: u64) -> ChannelCacheKey {
+    // Keep this exhaustive so each new request fact triggers a key review.
+    let RequestFacts {
+        tenant_id,
+        surface,
+        header_channel_id,
+        header_channel_slug,
+        query_channel_slug,
+        host,
+        oauth_app_id,
+        locale,
+        name_fallback_locale,
+    } = facts;
     ChannelCacheKey {
-        tenant_id: facts.tenant_id,
+        tenant_id: *tenant_id,
         version,
-        header_channel_id: facts.header_channel_id,
-        header_channel_slug: facts
-            .header_channel_slug
-            .as_deref()
-            .map(bounded_cache_component),
-        query_channel_slug: facts
-            .query_channel_slug
-            .as_deref()
-            .map(bounded_cache_component),
-        host: facts.host.as_deref().map(cache_host_component),
-        oauth_app_id: facts.oauth_app_id,
-        locale: facts.locale.as_deref().map(bounded_cache_component),
-        name_fallback_locale: facts
-            .name_fallback_locale
-            .as_deref()
-            .map(bounded_cache_component),
+        surface: *surface,
+        header_channel_id: *header_channel_id,
+        header_channel_slug: header_channel_slug.as_deref().map(bounded_cache_component),
+        query_channel_slug: query_channel_slug.as_deref().map(bounded_cache_component),
+        host: host.as_deref().map(cache_host_component),
+        oauth_app_id: *oauth_app_id,
+        locale: locale.as_deref().map(bounded_cache_component),
+        name_fallback_locale: name_fallback_locale.as_deref().map(bounded_cache_component),
     }
 }
 
-fn bounded_cache_component(value: &str) -> String {
-    format!("sha256-{}", hex::encode(Sha256::digest(value.as_bytes())))
+fn bounded_cache_component(value: &str) -> ChannelCacheDigest {
+    Sha256::digest(value.as_bytes()).into()
 }
 
-fn cache_host_component(value: &str) -> String {
-    let canonical = ChannelTargetType::WebDomain
-        .normalize_value(value)
-        .unwrap_or_else(|| value.trim().to_owned());
-    bounded_cache_component(&canonical)
+fn cache_host_component(value: &str) -> ChannelCacheHost {
+    match ChannelTargetType::WebDomain.normalize_value(value) {
+        Some(host) => ChannelCacheHost::Canonical(bounded_cache_component(&host)),
+        // A rejected host is echoed verbatim in the decision trace. Trimming
+        // it in the key would let another request inherit that trace.
+        None => ChannelCacheHost::Rejected(bounded_cache_component(value)),
+    }
 }
 
 fn bounded_channel_selector(value: &str) -> Option<String> {

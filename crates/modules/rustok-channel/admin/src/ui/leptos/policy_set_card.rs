@@ -22,12 +22,17 @@ pub(super) fn PolicySetCard(
     let query_writer = use_route_query_writer();
     let has_channels = !channels.is_empty();
     let busy = RwSignal::new(false);
-    let editing_rule_id = RwSignal::new(Option::<String>::None);
+    let rule_edit = RwSignal::new(Option::<(String, PolicyRuleFormState)>::None);
+    let editing_rule_id = Signal::derive(move || {
+        rule_edit.with(|edit| edit.as_ref().map(|(rule_id, _)| rule_id.clone()))
+    });
     let policy_rules = policy_set.rules.clone();
     let rule_order = policy_rules
         .iter()
         .map(|rule| rule.id.clone())
         .collect::<Vec<_>>();
+    let rule_count = rule_order.len();
+    let rule_order = StoredValue::new(rule_order);
     let create_form_state = policy_rule_create_form_state(&policy_rules, &channels);
     let policy_rules_for_selection = policy_rules.clone();
     let create_form_state_for_selection = create_form_state.clone();
@@ -199,7 +204,7 @@ pub(super) fn PolicySetCard(
             .as_deref()
             .is_some_and(|id| selection_matches(&policy_set_id, id))
         {
-            editing_rule_id.set(None);
+            rule_edit.set(None);
             form_signals.apply(&create_form_state_for_selection);
             return;
         }
@@ -210,25 +215,44 @@ pub(super) fn PolicySetCard(
                     .iter()
                     .find(|rule| selection_matches(&rule.id, &rule_id))
                 {
-                    editing_rule_id.set(Some(rule.id.clone()));
                     let edit_form_state = policy_rule_edit_form_state(rule);
                     form_signals.apply(&edit_form_state);
+                    rule_edit.set(Some((rule.id.clone(), edit_form_state)));
                 } else {
-                    editing_rule_id.set(None);
+                    rule_edit.set(None);
                     form_signals.apply(&create_form_state_for_selection);
                 }
             }
             None => {
-                editing_rule_id.set(None);
+                rule_edit.set(None);
                 form_signals.apply(&create_form_state_for_selection);
             }
         }
     });
 
+    let can_submit_rule = Memo::new(move |_| {
+        rule_edit.with(|edit| {
+            edit.as_ref()
+                .is_none_or(|(_, before)| form_signals.snapshot().update_payload(before).is_some())
+        })
+    });
     let submit_query_writer = query_writer.clone();
     let submit_create_form_state = create_form_state.clone();
     let on_submit_rule = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if busy.get_untracked() || !has_channels {
+            return;
+        }
+        let submitted = untrack(|| form_signals.snapshot());
+        let update = match rule_edit.get_untracked() {
+            Some((rule_id, before)) => {
+                let Some(payload) = submitted.update_payload(&before) else {
+                    return;
+                };
+                Some((rule_id, payload))
+            }
+            None => None,
+        };
         busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
@@ -236,23 +260,11 @@ pub(super) fn PolicySetCard(
         spawn_local({
             let (token, tenant, policy_set_id, policy_set_slug, ui_locale) =
                 submit_rule_ctx.get_value();
-            let editing_rule_id_value = editing_rule_id.get_untracked();
             let query_writer = submit_query_writer.clone();
             let create_form_state = submit_create_form_state.clone();
             async move {
-                match editing_rule_id_value {
-                    Some(rule_id) => {
-                        let payload = PolicyRuleFormState {
-                            priority: priority.get_untracked(),
-                            is_active: is_active.get_untracked(),
-                            action_channel_id: action_channel_id.get_untracked(),
-                            host_equals: host_equals.get_untracked(),
-                            host_suffix: host_suffix.get_untracked(),
-                            oauth_app_id: oauth_app_id.get_untracked(),
-                            surface: surface.get_untracked(),
-                            locale: locale.get_untracked(),
-                        }
-                        .update_payload();
+                match update {
+                    Some((rule_id, payload)) => {
                         let result = transport::update_resolution_rule(
                             token,
                             tenant,
@@ -272,26 +284,20 @@ pub(super) fn PolicySetCard(
                                         "Rule `{rule}` updated in policy set `{slug}`.",
                                     ),
                                 ));
-                                query_writer.clear_key(AdminQueryKey::PolicyRuleId.as_str());
-                                editing_rule_id.set(None);
-                                form_signals.apply(&create_form_state);
+                                if editing_rule_id.get_untracked().as_deref()
+                                    == Some(rule_id.as_str())
+                                {
+                                    query_writer.clear_key(AdminQueryKey::PolicyRuleId.as_str());
+                                    rule_edit.set(None);
+                                    form_signals.apply(&create_form_state);
+                                }
                                 set_refresh_nonce.update(|value| *value += 1);
                             }
                             Err(err) => set_error.set(Some(err.to_string())),
                         }
                     }
                     None => {
-                        let payload = PolicyRuleFormState {
-                            priority: priority.get_untracked(),
-                            is_active: is_active.get_untracked(),
-                            action_channel_id: action_channel_id.get_untracked(),
-                            host_equals: host_equals.get_untracked(),
-                            host_suffix: host_suffix.get_untracked(),
-                            oauth_app_id: oauth_app_id.get_untracked(),
-                            surface: surface.get_untracked(),
-                            locale: locale.get_untracked(),
-                        }
-                        .create_payload();
+                        let payload = submitted.create_payload();
                         let result = transport::create_resolution_rule(
                             token,
                             tenant,
@@ -486,11 +492,9 @@ pub(super) fn PolicySetCard(
                                 let rule_id = rule.id.clone();
                                 move || editing_rule_id.get().as_deref() == Some(rule_id.as_str())
                             });
-                            let rule_ids_for_reorder_up = rule_order.clone();
-                            let rule_ids_for_reorder_down = rule_order.clone();
                             let inactive_rule_badge = inactive_rule_badge.clone();
                             let can_move_up = index > 0;
-                            let can_move_down = index + 1 < rule_order.len();
+                            let can_move_down = index + 1 < rule_count;
                             let token_for_up = token.clone();
                             let tenant_for_up = tenant.clone();
                             let token_for_down = token.clone();
@@ -573,9 +577,8 @@ pub(super) fn PolicySetCard(
                                                         let policy_set_id = policy_set_id_for_up.clone();
                                                         let policy_set_slug = policy_set_slug_for_up.clone();
                                                         let ui_locale = ui_locale_for_up.clone();
-                                                        let rule_ids_for_reorder = rule_ids_for_reorder_up.clone();
                                                         async move {
-                                                            let Some(rule_ids) = reorder_policy_rule_ids(rule_ids_for_reorder.as_slice(), index, true) else {
+                                                            let Some(payload) = rule_order.with_value(|ids| policy_rule_reorder_payload(ids, index, true)) else {
                                                                 busy.set(false);
                                                                 return;
                                                             };
@@ -583,7 +586,7 @@ pub(super) fn PolicySetCard(
                                                                 token,
                                                                 tenant,
                                                                 policy_set_id.as_str(),
-                                                                &ReorderResolutionRulesPayload { rule_ids },
+                                                                &payload,
                                                             )
                                                             .await;
                                                             match result {
@@ -621,9 +624,8 @@ pub(super) fn PolicySetCard(
                                                         let policy_set_id = policy_set_id_for_down.clone();
                                                         let policy_set_slug = policy_set_slug_for_down.clone();
                                                         let ui_locale = ui_locale_for_down.clone();
-                                                        let rule_ids_for_reorder = rule_ids_for_reorder_down.clone();
                                                         async move {
-                                                            let Some(rule_ids) = reorder_policy_rule_ids(rule_ids_for_reorder.as_slice(), index, false) else {
+                                                            let Some(payload) = rule_order.with_value(|ids| policy_rule_reorder_payload(ids, index, false)) else {
                                                                 busy.set(false);
                                                                 return;
                                                             };
@@ -631,7 +633,7 @@ pub(super) fn PolicySetCard(
                                                                 token,
                                                                 tenant,
                                                                 policy_set_id.as_str(),
-                                                                &ReorderResolutionRulesPayload { rule_ids },
+                                                                &payload,
                                                             )
                                                             .await;
                                                             match result {
@@ -796,7 +798,7 @@ pub(super) fn PolicySetCard(
                                 let create_form_state = create_form_state.clone();
                                 move || {
                                     query_writer.clear_key(AdminQueryKey::PolicyRuleId.as_str());
-                                    editing_rule_id.set(None);
+                                    rule_edit.set(None);
                                     form_signals.apply(&create_form_state);
                                 }
                             })
@@ -859,7 +861,7 @@ pub(super) fn PolicySetCard(
                 <Button
                     r#type="submit"
                     class="lg:col-span-2"
-                    disabled=move || busy.get() || !has_channels
+                    disabled=move || busy.get() || !has_channels || !can_submit_rule.get()
                 >
                     {move || if editing_rule_id.get().is_some() {
                         save_rule_label.clone()

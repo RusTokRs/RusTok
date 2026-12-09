@@ -46,6 +46,13 @@ separate `check_iggy_publisher_readiness` requires a bound route and never
 initializes it. Neither API starts delivery workers or owns connector
 shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
+### Outbox operator boundary
+
+The `outbox_dlq` facade under `outbox-worker` exposes only the owner DTOs,
+listing and audited replay command, with the trusted `DlqReplayAuthority` seam.
+The host admits the active route and supplies credential authority; it never
+updates Outbox rows or settles replay receipts directly.
+
 ### SQL intake boundary
 
 `OutboxIntakeSource` is available under `outbox-publisher`. It implements
@@ -55,6 +62,18 @@ the caller's transaction. It also exposes registration, historical receipt
 backfill and transactional acknowledgement through the canonical Outbox ledger.
 No Notifications schema or decoder is embedded in Events. Streaming delivery
 uses the existing acknowledged envelope contract rather than SQL polling.
+
+### Acknowledged local SQL delivery
+
+`LocalEventDeliveryTransport::new(listener_bus)` composes the local Outbox target
+before the host starts its dispatcher. Both root envelopes and roots carried in
+`ContractEventEnvelope` await the canonical acknowledged listener registry;
+sealed-family delivery preserves the existing matching-handler requirement.
+An absent or stopped registry and handler failures propagate to the relay.
+The ordinary memory transport remains best-effort. Events owns the existing
+`event_local_delivery_metrics_snapshot` counter and failure diagnostics.
+`RelayRuntimeConfig::new`, `verify_startup_route`, and `metrics` expose relay
+configuration, startup admission and observation through Events.
 
 ### Delivery worker supervision
 
@@ -144,6 +163,10 @@ full snapshot, the admin status reads only pending and failed counts, and
 readiness reads only the oldest pending timestamp. The tenant operator view
 uses `tenant_counters(tenant_id)`; the server exposes it to the native admin
 through the read-only `rustok-api` diagnostics port after tenant authorization.
+With `outbox-worker`, `EventRuntime::scrape_outbox_metrics` projects the
+existing queue and relay Prometheus series without exposing the relay to the
+host's metrics endpoint. An inactive transport contributes no series; an
+unavailable admitted queue reports an unknown (`NaN`) backlog, not zero.
 
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.

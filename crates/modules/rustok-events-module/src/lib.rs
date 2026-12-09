@@ -42,6 +42,13 @@ pub use iggy_module_delivery_worker::journal_module_delivery;
 #[cfg(feature = "iggy-worker")]
 pub use journal_settings::verify_outbox_drain_for_iggy;
 #[cfg(feature = "outbox-worker")]
+mod local_delivery;
+#[cfg(feature = "outbox-worker")]
+pub use local_delivery::{
+    EventLocalDeliveryMetricsSnapshot, LocalEventDeliveryTransport,
+    event_local_delivery_metrics_snapshot,
+};
+#[cfg(feature = "outbox-worker")]
 pub mod outbox_relay_worker;
 #[cfg(feature = "outbox-worker")]
 pub use outbox_relay_worker::{local_outbox_relay, verify_local_outbox_resume};
@@ -51,6 +58,8 @@ pub mod outbox_retention_worker;
 mod event_runtime;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 pub use event_runtime::EventRuntime;
+#[cfg(feature = "iggy-worker")]
+pub use event_runtime::{open_iggy_transport, shutdown_unpublished_iggy};
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "receipt-retention")]
@@ -64,6 +73,21 @@ pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention}
 mod outbox_intake;
 #[cfg(feature = "outbox-publisher")]
 pub use outbox_intake::OutboxIntakeSource;
+
+/// Operator API for the Outbox backend; callers admit the active Events
+/// route and provide trusted request authority. No Outbox entity is exposed.
+#[cfg(feature = "outbox-worker")]
+pub mod outbox_dlq {
+    pub use rustok_outbox::dlq::{
+        DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest,
+        list_failed_events, replay_dlq,
+    };
+}
+
+#[cfg(feature = "outbox-worker")]
+mod outbox_metrics;
+#[cfg(feature = "outbox-worker")]
+pub use outbox_metrics::OutboxMetricsScrape;
 
 #[cfg(feature = "outbox-publisher")]
 mod observation;

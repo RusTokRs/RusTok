@@ -63,11 +63,16 @@ function assertChannelRequestFacts() {
   const factsBody = functionBody(source, "build_request_facts");
   const resolvedFactsBody = functionBody(source, "resolve_request_facts");
   const keyBody = functionBody(source, "channel_cache_key_from_facts");
+  const hostKeyBody = functionBody(source, "cache_host_component");
+  assertContains(keyBody, /let RequestFacts\s*\{[^.}]+\}\s*=\s*facts;/,
+    `${relativePath}: the cache key must exhaustively account for request facts`);
+  assertContains(hostKeyBody, "ChannelCacheHost::Rejected(bounded_cache_component(value))",
+    `${relativePath}: a rejected host key must preserve verbatim trace identity`);
 
   assertContains(
     source,
-    /struct\s+ChannelCacheKey[\s\S]*oauth_app_id:\s*Option<Uuid>[\s\S]*locale:\s*Option<String>/,
-    `${relativePath}: ChannelCacheKey must keep OAuth/client and locale dimensions`,
+    /struct\s+ChannelCacheKey\s*\{[^}]*surface:\s*TargetSurface[^}]*oauth_app_id:\s*Option<Uuid>[^}]*locale:\s*Option<ChannelCacheDigest>[^}]*name_fallback_locale:\s*Option<ChannelCacheDigest>/,
+    `${relativePath}: ChannelCacheKey must keep surface, OAuth and both locale dimensions`,
   );
   assertContains(
     factsBody,
@@ -101,12 +106,12 @@ function assertChannelRequestFacts() {
   );
   assertContains(
     keyBody,
-    /oauth_app_id:\s*facts\.oauth_app_id/,
+    /oauth_app_id:\s*\*oauth_app_id/,
     `${relativePath}: channel cache key must include RequestFacts.oauth_app_id`,
   );
   assertContains(
     keyBody,
-    /locale:\s*facts\.locale\.as_deref\(\)\.map\(bounded_cache_component\)/,
+    /locale:\s*locale\.as_deref\(\)\.map\(bounded_cache_component\)/,
     `${relativePath}: channel cache key must include RequestFacts.locale`,
   );
 }

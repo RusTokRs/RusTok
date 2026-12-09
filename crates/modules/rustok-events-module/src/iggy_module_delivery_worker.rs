@@ -499,7 +499,7 @@ async fn consume_outbox_topic(
         if !may_admit_next_worker_operation(stop) {
             break;
         }
-        let processed = delivery.poll_next(POLL_TIMEOUT).await?;
+        let processed = delivery.poll_next_until_stop(POLL_TIMEOUT, stop).await?;
         ready.store(true, Ordering::Release);
         if !processed && wait_for_worker_retry_or_stop(Duration::from_millis(100), stop).await {
             break;

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    AuthorizeNotificationTargetRequest, NotificationOpenAuthorization, NotificationPriority,
+    AuthorizeNotificationCandidateRequest, NotificationPriority,
     NotificationSemanticDescriptor, NotificationSourceRegistry, NotificationSourceSlug,
     NotificationTargetRef,
 };
@@ -312,6 +312,8 @@ impl NotificationCandidateService {
             return Ok(candidate_result(initial, true));
         }
 
+        let lease_owner = crate::fanout::new_lease_owner(worker_id);
+        let worker_id = lease_owner.as_str();
         let item = self.claim_candidate(item_id, worker_id).await?;
         if is_terminal_candidate(item.status) {
             return Ok(candidate_result(item, true));
@@ -346,7 +348,9 @@ impl NotificationCandidateService {
             notification_type: job.notification_type.clone(),
             target: descriptor.target.clone(),
         };
-        policy_request.validate()?;
+        if let Err(error) = policy_request.validate() {
+            return self.fail_candidate(&item, worker_id, error).await;
+        }
         match self.policy.evaluate(policy_request).await {
             Ok(NotificationRecipientPolicyDecision::Allow) => {}
             Ok(NotificationRecipientPolicyDecision::Suppress { reason }) => {
@@ -383,11 +387,17 @@ impl NotificationCandidateService {
                     .await;
             }
         };
+        let source_revision = match u64::try_from(job.source_revision) {
+            Ok(revision) if revision > 0 => revision,
+            _ => return self.fail_candidate(&item, worker_id, NotificationError::InvalidEvent).await,
+        };
         let authorization = match provider
-            .authorize_target_open(AuthorizeNotificationTargetRequest {
+            .authorize_candidate(AuthorizeNotificationCandidateRequest {
                 tenant_id: item.tenant_id,
                 recipient_id: item.recipient_id,
-                target: descriptor.target.clone(),
+                source_event_id: job.source_event_id,
+                source_revision,
+                descriptor: descriptor.clone(),
             })
             .await
         {
@@ -398,7 +408,7 @@ impl NotificationCandidateService {
                     .await;
             }
         };
-        if authorization == NotificationOpenAuthorization::Unavailable {
+        if !authorization {
             return self
                 .finish_candidate_skipped(&item, worker_id, SOURCE_TARGET_UNAVAILABLE_CODE)
                 .await;
@@ -528,10 +538,12 @@ impl NotificationCandidateService {
             }
             return Err(NotificationError::LeaseUnavailable);
         }
-        candidate_item::Entity::find_by_id(item_id)
+        let claimed = candidate_item::Entity::find_by_id(item_id)
             .one(&self.db)
             .await?
-            .ok_or(NotificationError::InvalidEvent)
+            .ok_or(NotificationError::InvalidEvent)?;
+        ensure_candidate_lease(&claimed, worker_id)?;
+        Ok(claimed)
     }
 
     async fn finish_candidate_skipped(

@@ -3,14 +3,18 @@ use rustok_api::{
     AuthContext, AuthPrincipalContext, Permission, StoredLocale, TenantContext,
     graphql::GraphQLError, has_effective_permission,
 };
-use rustok_core::{UserRole, i18n::Locale};
+use rustok_core::UserRole;
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
+use crate::control_plane::{
+    ROLE_DISPLAY_NAME_COLUMNS, ROLE_DISPLAY_NAME_JOINS, project_role_display_name,
+    role_metadata_snapshot,
+};
 use crate::presentation::{RoleCopyPatch, SeaOrmRbacPresentationStore};
 use crate::services::relation_permission_resolver::decode_permission;
 
-use super::control_plane::{prepare_statement, require_direct_control_plane_user};
+use super::control_plane::{prepare_statement, requested_role_locale, require_direct_control_plane_user};
 use super::types::{
     AssignUserRolePayload, CreateRoleInput, DeleteRolePayload, RoleInfo, RoleMutationPayload,
     UpdateRoleInput,
@@ -378,13 +382,23 @@ async fn verify_role_definition_in_tx(
     tenant_id: Uuid,
     role_id: Uuid,
     expected: ExpectedRoleDefinition<'_>,
-) -> std::result::Result<String, RoleAttemptError> {
-    let row = tx
-        .query_one_raw(prepare_statement(
-            backend,
-            "SELECT slug, name, description, is_system, grant_revision FROM roles WHERE tenant_id = ? AND id = ?",
+    localized_locale: Option<&StoredLocale>,
+) -> std::result::Result<(String, String), RoleAttemptError> {
+    let base_columns = "r.slug, r.name, r.description, r.is_system, r.grant_revision";
+    let filter = "WHERE r.tenant_id = ? AND r.id = ?";
+    let localizes = expected.is_system && expected.slug.parse::<UserRole>().is_ok();
+    let (sql, values) = match localized_locale.filter(|_| localizes) {
+        Some(locale) => (
+            format!("SELECT {base_columns}, {ROLE_DISPLAY_NAME_COLUMNS} FROM roles r {ROLE_DISPLAY_NAME_JOINS} {filter}"),
+            vec![locale.as_str().into(), tenant_id.into(), role_id.into()],
+        ),
+        None => (
+            format!("SELECT {base_columns} FROM roles r {filter}"),
             vec![tenant_id.into(), role_id.into()],
-        ))
+        ),
+    };
+    let row = tx
+        .query_one_raw(prepare_statement(backend, &sql, values))
         .await?
         .ok_or_else(|| internal_db_error("rbac role readback", "role is missing"))?;
     let slug: String = row.try_get("", "slug")?;
@@ -402,10 +416,16 @@ async fn verify_role_definition_in_tx(
         )
         .into());
     }
-    Ok(crate::control_plane::role_grant_snapshot(
+    let grant_snapshot = crate::control_plane::role_grant_snapshot(
         role_id,
         row.try_get("", "grant_revision")?,
-    )?)
+    )?;
+    let display_name = if localized_locale.is_some() && localizes {
+        project_role_display_name(&row, &slug, &name, is_system)?
+    } else {
+        name
+    };
+    Ok((grant_snapshot, display_name))
 }
 
 async fn grant_role_permissions_in_tx(
@@ -659,7 +679,7 @@ impl RbacMutation {
                 let grants =
                     grant_role_permissions_in_tx(&tx, backend, tenant.id, role_id, &validated_permissions)
                         .await?;
-                let grant_snapshot = verify_role_definition_in_tx(
+                let (grant_snapshot, _) = verify_role_definition_in_tx(
                     &tx, backend, tenant.id, role_id,
                     ExpectedRoleDefinition {
                         slug: &slug,
@@ -667,6 +687,7 @@ impl RbacMutation {
                         description: normalized_description.as_deref(),
                         is_system: false,
                     },
+                    None,
                 ).await?;
                 Ok((grants, grant_snapshot))
             }
@@ -697,6 +718,7 @@ impl RbacMutation {
                 role: Some(RoleInfo {
                     id: Some(role_id.to_string()),
                     grant_snapshot,
+                    metadata_snapshot: role_metadata_snapshot(role_id, name, normalized_description.as_deref()),
                     slug,
                     display_name: name.to_string(),
                     description: normalized_description,
@@ -765,9 +787,7 @@ impl RbacMutation {
         }
         let db = ctx.data::<DatabaseConnection>()?;
         let backend = db.get_database_backend();
-        let locale = ctx.data_opt::<Locale>().copied().unwrap_or_default();
-        let requested_locale = StoredLocale::new(locale.as_str())
-            .or_else(|_| StoredLocale::new("en"))
+        let requested_locale = requested_role_locale(ctx)
             .map_err(|e| internal_db_error("rbac role presentation locale", e))?;
 
         let role_id = input.role_id;
@@ -813,6 +833,31 @@ impl RbacMutation {
                     ));
                 }
                 Some((parse_role_permissions(raw)?, snapshot))
+            }
+        };
+
+        let edits_metadata = input.name.is_some() || !input.description.is_undefined();
+        let metadata_snapshot = match (edits_metadata, input.expected_metadata_snapshot.as_deref()) {
+            (false, None) => None,
+            (true, Some(snapshot)) if snapshot.len() == 64
+                && snapshot.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+            {
+                Some(snapshot)
+            }
+            (true, Some(_)) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedMetadataSnapshot is not a valid RBAC metadata snapshot",
+                ));
+            }
+            (true, None) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedMetadataSnapshot is required when editing role metadata",
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedMetadataSnapshot can only accompany a role metadata edit",
+                ));
             }
         };
 
@@ -876,6 +921,7 @@ impl RbacMutation {
                 Option<String>,
                 bool,
                 Vec<String>,
+                String,
                 String,
                 Option<u64>,
             ), RoleAttemptError> = async {
@@ -953,6 +999,13 @@ impl RbacMutation {
                         unchanged_grants = Some(current_grants);
                     }
                 }
+                if let Some(expected) = metadata_snapshot
+                    && role_metadata_snapshot(role_id, &current_name, current_desc.as_deref()) != expected
+                {
+                    return Err(<FieldError as GraphQLError>::conflict(
+                        "Role metadata changed. Reload the page and reconcile your draft before saving again.",
+                    ).into());
+                }
                 let permissions_updated = grant_replacement.is_some() && unchanged_grants.is_none();
 
                 let name_updated = requested_name.is_some();
@@ -981,24 +1034,23 @@ impl RbacMutation {
                     )).into());
                 }
 
-                let response_display_name =
-                    if is_system && (name_updated || desc_updated) && slug.parse::<UserRole>().is_ok()
-                    {
-                        SeaOrmRbacPresentationStore::sync_builtin_role_copy_on(
-                            &tx,
-                            tenant.id,
-                            &slug,
-                            &requested_locale,
-                            RoleCopyPatch {
-                                name: name_updated.then_some(new_name.as_str()),
-                                description: desc_updated.then_some(new_desc.as_deref()),
-                                fallback_name: &new_name,
-                                fallback_description: new_desc.as_deref(),
-                            },
-                        ).await?
-                    } else {
-                        new_name.clone()
-                    };
+                if is_system && (name_updated || desc_updated)
+                    && let Ok(builtin) = slug.parse::<UserRole>()
+                {
+                    SeaOrmRbacPresentationStore::sync_builtin_role_copy_on(
+                        &tx,
+                        tenant.id,
+                        &slug,
+                        &builtin,
+                        &requested_locale,
+                        RoleCopyPatch {
+                            name: name_updated.then_some(new_name.as_str()),
+                            description: desc_updated.then_some(new_desc.as_deref()),
+                            fallback_name: &new_name,
+                            fallback_description: new_desc.as_deref(),
+                        },
+                    ).await?;
+                }
 
                 let final_permissions = if let Some(grants) = unchanged_grants {
                     verify_role_grants_in_tx(&tx, backend, tenant.id, role_id, &grants).await?
@@ -1033,7 +1085,7 @@ impl RbacMutation {
                     existing_permissions
                 };
 
-                let grant_snapshot = verify_role_definition_in_tx(
+                let (grant_snapshot, response_display_name) = verify_role_definition_in_tx(
                     &tx, backend, tenant.id, role_id,
                     ExpectedRoleDefinition {
                         slug: &slug,
@@ -1041,6 +1093,7 @@ impl RbacMutation {
                         description: new_desc.as_deref(),
                         is_system,
                     },
+                    Some(&requested_locale),
                 ).await?;
 
                 // The relation triggers own actual grant changes. Finish their
@@ -1054,12 +1107,15 @@ impl RbacMutation {
                     None
                 };
 
+                let metadata_snapshot =
+                    role_metadata_snapshot(role_id, &new_name, new_desc.as_deref());
                 Ok((
                     response_display_name,
                     new_desc,
                     is_system,
                     final_permissions,
                     grant_snapshot,
+                    metadata_snapshot,
                     committed_generation,
                 ))
             }
@@ -1071,6 +1127,7 @@ impl RbacMutation {
                 is_system,
                 mut final_permissions,
                 grant_snapshot,
+                metadata_snapshot,
                 committed_generation,
             ) = match tx_outcome {
                 Ok(values) => values,
@@ -1136,6 +1193,7 @@ impl RbacMutation {
                 role: Some(RoleInfo {
                     id: Some(role_id.to_string()),
                     grant_snapshot,
+                    metadata_snapshot,
                     slug,
                     display_name: response_display_name,
                     description: new_desc,

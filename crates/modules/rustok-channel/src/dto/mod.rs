@@ -149,6 +149,8 @@ pub struct UpdateChannelResolutionRuleInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReorderChannelResolutionRulesInput {
+    /// Rule IDs in the order observed before the proposed move.
+    pub expected_rule_ids: Vec<Uuid>,
     pub rule_ids: Vec<Uuid>,
 }
 
@@ -265,6 +267,8 @@ pub struct UpdateResolutionRuleRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReorderResolutionRulesRequest {
+    /// Rule IDs in the order observed before the proposed move.
+    pub expected_rule_ids: Vec<Uuid>,
     pub rule_ids: Vec<Uuid>,
 }
 

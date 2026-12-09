@@ -31,3 +31,7 @@ Connects AI draft generation to the Blog owner. Neither owner imports the other.
 - [Owner contract](./CRATE_API.md)
 - [Architecture](./docs/README.md)
 - [Implementation plan](./docs/implementation-plan.md)
+- `bash scripts/verify/verify-leptos-blog-package-selection.sh` checks the
+  locked release graphs for removal and restoration, including the connector,
+  the retained AI runtime and Blog migration history, and unchanged tenant
+  defaults between the two candidate snapshots. It does not activate a release.

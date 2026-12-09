@@ -943,13 +943,14 @@ async fn removing_a_resolution_rule_twice_answers_not_found() {
         .reorder_resolution_rules(
             policy_set.id,
             ReorderChannelResolutionRulesInput {
+                expected_rule_ids: vec![rule.id],
                 rule_ids: vec![rule.id],
             },
         )
         .await;
     assert!(
-        matches!(stale_reorder, Err(ChannelError::InvalidPolicyOperation(_))),
-        "a stale permutation is invalid even when the policy set has no rules left"
+        stale_reorder.unwrap_err().is_stale_rule_order(),
+        "a stale permutation conflicts even when the policy set has no rules left"
     );
 }
 

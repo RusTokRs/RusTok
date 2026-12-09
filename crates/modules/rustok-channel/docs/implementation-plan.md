@@ -84,9 +84,12 @@ evidence before it can be called verified:
   runtime execution remains with the maintainer.
 - **Rule mutations read and write under shared lifecycle admission.** Create,
   patch, reorder and remove reuse the tenant fence taken by channel deletion.
-  Partial patches merge into the live definition. Reorder locks all participating
-  rows before the first generation-advancing write, rejects stale membership
-  and builds the response before commit. Remove locks and deletes within the
+  Partial patches merge into the live definition. The admin now submits only
+  fields changed since opening the editor, so a stale form does not restore an
+  old priority or overwrite another editor's changes to untouched fields. Reorder locks all participating
+  rows before the first generation-advancing write and compares the observed
+  permutation against the locked order, rejecting both membership and priority
+  changes that affect the order. The response is built before commit. Remove locks and deletes within the
   same policy set and still answers `NotFound` if the rule is gone. PostgreSQL
   regression scenarios cover concurrent partial patches and reorder after a
   channel cascade; SQLite covers a stale order after the last rule is removed.
@@ -187,8 +190,11 @@ policy-only fallback.
 
 The built-in host fast-path is retained: explicit selectors -> built-in host slice -> typed policies -> explicit default -> unresolved.
 
-Server middleware supplies locale and OAuth-app request facts, and the cache key
-includes both. The admin package keeps a Leptos-free core, owner transport
+The cache key exhaustively covers server-admitted request facts, including the
+surface, OAuth app, effective locale and name fallback locale. Unbounded text
+is represented by fixed-size digests. Canonical host aliases share a key,
+but rejected hosts retain exact diagnostic identity. Target fallback order
+is primary first, then creation timestamp and UUID. The admin package keeps a Leptos-free core, owner transport
 facade, native server adapter, and REST secondary adapter; it is host-neutral.
 
 Channel Admin binds authenticated authority to the middleware-resolved tenant

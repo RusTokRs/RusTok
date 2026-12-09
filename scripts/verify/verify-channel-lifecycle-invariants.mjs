@@ -309,8 +309,12 @@ for (const [command, readOrWrite] of [
   );
 }
 const reorderRules = functionBody(service, "pub async fn reorder_resolution_rules(");
-requireOrder(reorderRules, "rules.len() != input.rule_ids.len()", "active.update(&txn)", "reorder validates the live membership before modifying priorities");
+requireOrder(reorderRules, "validate_rule_permutation(&input.expected_rule_ids, &input.rule_ids)", "self.begin_policy_rule_write(policy_set_id)", "reorder validates both submitted sequences");
+requireOrder(reorderRules, "Self::lock_rule_selection", ".eq(input.expected_rule_ids)", "reorder compares the observed order against the locked rules");
+requireOrder(reorderRules, "ChannelError::stale_rule_order()", "active.update(&txn)", "reorder rejects a stale read before modifying priorities");
 requireOrder(reorderRules, "response.push(", "txn.commit()", "reorder returns the permutation applied by its own transaction");
+requireText(read("apps/server/src/controllers/channel.rs"), "expected_rule_ids: input.expected_rule_ids", "REST forwards the observed rule order to the owner");
+requireText(read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs"), '.map(|rule_id| parse_uuid(rule_id, "expected_rule_id"))', "native admin parses the observed rule order before sending it to the owner");
 const removeRule = functionBody(service, "pub async fn remove_resolution_rule(");
 requireText(removeRule, "delete_many()", "remove_resolution_rule deletes by filter, not by model");
 requireText(removeRule, "Column::PolicySetId.eq(policy_set_id)", "remove_resolution_rule is policy-set scoped");

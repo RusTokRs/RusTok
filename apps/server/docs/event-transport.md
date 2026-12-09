@@ -23,7 +23,11 @@ The profile is persisted in `event_delivery_settings` and takes effect only at
 the next controlled server restart. This deliberately prevents a live swap of
 the event transport while an outbox relay is processing records. Repeated
 or concurrent initialization reuses the already published delivery graph,
-including its listener bus and selected transactional transport.
+including its listener bus and selected transactional transport. Events owns
+connector setup and unpublished cleanup; the host resolves settings and retains
+the registration fence and ordered shutdown of the active connector. A stop
+before connection prevents setup, and a stop during setup or journal admission
+prevents the host from starting delivery listeners on that unpublished graph.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
 Independent database writer selection uses the Events resolver, which checks
@@ -254,6 +258,9 @@ Settings and runtime locations:
   `crates/modules/rustok-iggy-connector` with the server adapter in
   `apps/server/src/services/iggy_connector_settings_service.rs`
 - transport assembly: `apps/server/src/services/event_transport_factory.rs`
+- REST DLQ route/authority adapter: `apps/server/src/controllers/admin_events.rs`;
+  owner listing and audited replay: `crates/modules/rustok-outbox/src/dlq.rs` through Events.
+- local SQL acknowledgement target and relay supervision: `crates/modules/rustok-events-module/src/local_delivery.rs` and `outbox_relay_worker.rs`
 - GraphQL control plane: `apps/server/src/graphql/settings/`
 
 ## Retention boundary

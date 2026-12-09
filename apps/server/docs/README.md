@@ -1835,8 +1835,10 @@ tests for long chains and context-sensitive cycles are present but unrun.
   through the durable generation record.
 - The event runtime composes the cache-generation, local cache gate, and
   artifact projection chain in `with_delivery_effects`. Local `outbox`
-  runs that chain inside the relay target. Server `outbox_iggy` runs it
-  inside the independent module consumer. The relay starts after the saved
+  runs that chain inside the relay target. Both `iggy` and `outbox_iggy`
+  run it inside their acknowledged module consumer, not in the broker publisher.
+  The source guards check that all three routes retain the shared chain and that
+  SQL appends remain separate from delivery. The relay starts after the saved
   Iggy transition and all topic cursors are admitted. The
   `iggy_module_delivery` worker appears separately in runtime readiness.
   The Iggy connection account must be able to publish, read each delivery

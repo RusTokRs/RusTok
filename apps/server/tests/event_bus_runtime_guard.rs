@@ -1331,7 +1331,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     assert!(publish_call < factory_return);
 
     let (publication, _) = publication
-        .split_once("\nasync fn shutdown_unpublished_iggy(")
+        .split_once("\nfn with_delivery_effects(")
         .expect("event runtime publication path");
     let gate = publication
         .find("DirectWorkerRegistrationLock::ensure(ctx)")
@@ -1351,6 +1351,21 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     assert!(shutdown.contains(
         "take_direct_worker_for_shutdown::<std::sync::Arc<rustok_iggy::IggyTransport>>(runtime_ctx)"
     ));
+    assert!(build.contains("rustok_events_module::open_iggy_transport("));
+    assert!(!build.contains("IggyTransport::new("));
+    let events = include_str!(
+        "../../../crates/modules/rustok-events-module/src/event_runtime.rs"
+    );
+    let open = events
+        .split_once("pub async fn open_iggy_transport(")
+        .and_then(|(_, tail)| tail.split_once("pub async fn shutdown_unpublished_iggy("))
+        .expect("Events owns connector admission and unpublished cleanup")
+        .0;
+    let precheck = open.find("may_admit_next_worker_operation(stop)").unwrap();
+    let connect = open.find("IggyTransport::new(config)").unwrap();
+    let postcheck = open.rfind("may_admit_next_worker_operation(stop)").unwrap();
+    let cleanup = open.find("shutdown_unpublished_iggy(Some(&broker))").unwrap();
+    assert!(precheck < connect && connect < postcheck && postcheck < cleanup);
 
     let build = bootstrap
         .find("build_event_runtime(&runtime_ctx).await?")

@@ -2,8 +2,8 @@
 use std::sync::Arc;
 
 use rustok_core::events::{EventBus, EventTransport};
-#[cfg(feature = "profile-control")]
-use rustok_iggy::IggyTransport;
+#[cfg(feature = "iggy-worker")]
+use rustok_iggy::{IggyConfig, IggyTransport};
 #[cfg(feature = "profile-control")]
 use rustok_outbox::{IggyBrokerDelivery, OutboxRelay};
 #[cfg(feature = "profile-control")]
@@ -79,6 +79,47 @@ impl EventRuntime {
     }
 }
 
+/// Open one admitted connector for the delivery graph. A stop before
+/// admission prevents connecting; once started, connector setup must settle
+/// instead of being cancelled midway through broker or topology creation.
+/// `None` denotes shutdown, not a transport failure or permission to fall back.
+#[cfg(feature = "iggy-worker")]
+pub async fn open_iggy_transport(
+    config: IggyConfig,
+    stop: &tokio::sync::watch::Receiver<bool>,
+) -> rustok_core::Result<Option<Arc<IggyTransport>>> {
+    if !rustok_runtime::may_admit_next_worker_operation(stop) {
+        return Ok(None);
+    }
+    let broker = Arc::new(IggyTransport::new(config).await?);
+    if !rustok_runtime::may_admit_next_worker_operation(stop) {
+        shutdown_unpublished_iggy(Some(&broker)).await;
+        return Ok(None);
+    }
+    Ok(Some(broker))
+}
+
+/// Compensate an unsuccessful bootstrap before publishing the connector.
+/// The host still owns normal shutdown of an already registered graph.
+#[cfg(feature = "iggy-worker")]
+pub async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
+    let Some(transport) = transport else {
+        return;
+    };
+    const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+    match tokio::time::timeout(GRACE, transport.shutdown()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => tracing::warn!(
+            failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
+            "Failed to shut down unpublished Iggy transport"
+        ),
+        Err(_) => tracing::warn!(
+            failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
+            "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
+        ),
+    }
+}
+
 /// Compose the historical broker-only drain and its matching consumer from
 /// the same target. This does not open a second connector or select a new
 /// steady-state delivery profile.
@@ -122,6 +163,36 @@ mod tests {
             channel_capacity: 8,
             relay_fallback_active: false,
         }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn stopped_iggy_bootstrap_does_not_attempt_connector_setup() {
+        let (_signal, stop) = tokio::sync::watch::channel(true);
+        let mut config = IggyConfig::default();
+        config.topology.stream_name.clear();
+        // Invalid configuration would fail if setup were actually attempted.
+        assert!(open_iggy_transport(config, &stop).await.unwrap().is_none());
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn closed_stop_channel_does_not_admit_connector_setup() {
+        let (signal, stop) = tokio::sync::watch::channel(false);
+        drop(signal);
+        let mut config = IggyConfig::default();
+        config.topology.stream_name.clear();
+        assert!(open_iggy_transport(config, &stop).await.unwrap().is_none());
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn active_iggy_bootstrap_propagates_configuration_failure() {
+        let (_signal, stop) = tokio::sync::watch::channel(false);
+        let mut config = IggyConfig::default();
+        config.topology.stream_name.clear();
+        let error = open_iggy_transport(config, &stop).await.unwrap_err();
+        assert!(error.to_string().contains("Iggy stream name must not be empty"));
     }
 
     #[cfg(feature = "iggy-worker")]

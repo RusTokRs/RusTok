@@ -29,6 +29,18 @@ evolves in its owning crates.
   The physical DLQ observer also lives in Events under `iggy-worker`; the host
   retains registration, stop and join ownership and the health projection.
   The historical `outbox_iggy` route alone admits physical scans.
+  Events owns the local SQL delivery target, its error accounting and relay
+  runtime configuration/readiness/metrics access. Root events carried in a
+  contract envelope use acknowledged delivery, not the memory broadcast path.
+  Outbox operator listing and audited replay now delegate to the Outbox owner
+  through Events; the server retains route admission, authentication, and HTTP
+  projection. Events supervises Iggy module cursors for both the standalone
+  journal and historical Outbox drain routes; the owner consumers retain
+  durable completion and exact cursor ACK. Both routes stop admission during
+  idle receive, recheck stop before starting effects, and finish admitted
+  effects before cursor close. Source regressions for historical-route receive
+  admission are authored, not executed. Other broker-specific consumers and
+  the remaining host transport dependencies still require boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake
@@ -50,8 +62,13 @@ evolves in its owning crates.
   readiness for unsupported profiles. Only historical routes and cross-backend
   profile changes require `profile-control`. The existing server still uses
   the combined feature; independent server composition is not complete.
-  The host orchestrates
-  preparation and fenced publication. Source changes are not runtime verification.
+  Events opens the configured Iggy connector and compensates unpublished
+  startup failures under a bounded cleanup grace. It checks stop before
+  connection and after setup settles; cancellation is not a fallback. The host
+  resolves configuration, checks stop again after journal admission, publishes
+  the graph under its registration fence and drains the registered connector.
+  Source regressions cover stopped/closed admission and invalid configuration;
+  runtime verification remains pending.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and

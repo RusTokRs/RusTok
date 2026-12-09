@@ -442,13 +442,35 @@ console.log('Verifying tenant_cache_architecture_guard invariants...');
   assert(backend_generation.includes('AliasAlreadyBound'), 'must handle AliasAlreadyBound');
 }
 
-// Tenant Guard 10: outbox_keeps_transactional_transport_and_rotates_relay_target
+// Tenant Guard 10: transactional appends and acknowledged delivery remain separate.
 {
   const factory = source('apps/server/src/services/event_transport_factory.rs');
-  assert(factory.includes('transport: outbox_transport'), 'outbox must keep transactional transport');
-  assert(factory.includes('TenantCacheGenerationTransport::new(gated, cache.clone())'), 'must rotate relay target');
-  const listener = factory.indexOf('start_tenant_cache_generation_listener(ctx, cache.clone())');
-  const publish = factory.indexOf('if !publish_event_runtime(');
+  const effectsStart = factory.indexOf('\nfn with_delivery_effects(');
+  assert(effectsStart !== -1, 'must have a shared acknowledged-delivery chain');
+  const initializer = factory.slice(0, effectsStart);
+  const effects = factory.slice(effectsStart).split('\n#[cfg(test)]')[0];
+  const journalStart = initializer.indexOf('let runtime = match delivery_profile');
+  const outboxStart = initializer.indexOf('EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {', journalStart);
+  const localStart = initializer.indexOf('let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {', outboxStart);
+  const brokerStart = initializer.indexOf('let iggy_transport = open_configured_iggy', localStart);
+  const runtimeStart = initializer.indexOf('let relay_config = RelayRuntimeConfig::new', brokerStart);
+  assert(journalStart >= 0 && outboxStart > journalStart && localStart > outboxStart && brokerStart > localStart && runtimeStart > brokerStart, 'must compose distinct journal, local, and legacy broker routes');
+
+  const journal = initializer.slice(journalStart, outboxStart);
+  assert(/rustok_events_module::journal_module_delivery\([\s\S]*move \|downstream\| \{\s*let downstream = with_delivery_effects\([\s\S]*?downstream,\s*EventDeliveryProfile::Iggy,/.test(journal),
+    'Iggy journal consumer must apply the shared delivery effects to its downstream');
+  const local = initializer.slice(localStart, brokerStart);
+  assert(/let target = with_delivery_effects\([\s\S]*?LocalEventDeliveryTransport::new\(listener_bus.clone\(\)\)[\s\S]*?rustok_events_module::local_outbox_relay\(ctx.db\(\), target\)/.test(local),
+    'local SQL relay must send to the acknowledged listener through the shared delivery effects');
+  const legacy = initializer.slice(brokerStart, runtimeStart);
+  assert(/rustok_events_module::legacy_iggy_relay\([\s\S]*move \|downstream\| \{\s*with_delivery_effects\([\s\S]*?downstream,\s*EventDeliveryProfile::OutboxIggy,/.test(legacy),
+    'legacy Iggy drain must apply the shared effects in its consumer');
+  assert(initializer.slice(runtimeStart).includes('transport: outbox_transport'), 'outbox must keep transactional appends on the SQL transport');
+
+  assert(/let projected = Arc::new\(ArtifactEventProjectionTransport::new\(projector, downstream\)\);[\s\S]*let gate = TenantGenerationDeliveryGate::with_runtime_link\(projected, runtime, cache.clone\(\)\);[\s\S]*TenantCacheGenerationTransport::new\(\s*Arc::new\(gate\),\s*cache.clone\(\),?\s*\)/.test(effects),
+    'delivery must rotate tenant generation, gate on listener readiness, and project artifacts before downstream');
+  const listener = initializer.indexOf('start_tenant_cache_generation_listener(ctx, cache.clone())');
+  const publish = initializer.indexOf('if !publish_event_runtime(');
   assert(listener !== -1 && publish !== -1 && listener < publish, 'must initialize the tenant generation listener before publishing Events');
 }
 

@@ -77,15 +77,20 @@ pub trait RbacGraphqlRoleWriter: Send + Sync {
 #[derive(Clone)]
 pub struct RbacGraphqlRoleWriterHandle(pub Arc<dyn RbacGraphqlRoleWriter>);
 
-/// Host-provided snapshot of permission ownership and tenant module
-/// enablement. When no provider is registered, every permission is treated
-/// as platform-core (always active) and role grants are never dormant.
+/// A composed host could not resolve the tenant's module policy or permission ownership.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("RBAC module policy is temporarily unavailable")]
+pub struct RbacModuleAvailabilityError;
+
+/// Host-provided snapshot of permission ownership and tenant module enablement.
+/// An uncomposed host omits the provider. A registered provider must return
+/// either a real tenant snapshot or an error, never a stand-in module state.
 #[async_trait]
 pub trait RbacModuleAvailabilityProvider: Send + Sync {
     async fn permission_availability(
         &self,
         tenant_id: &Uuid,
-    ) -> Option<crate::PermissionAvailability>;
+    ) -> Result<crate::PermissionAvailability, RbacModuleAvailabilityError>;
 }
 
 #[derive(Clone)]

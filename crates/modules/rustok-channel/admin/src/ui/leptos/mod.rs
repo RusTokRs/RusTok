@@ -14,13 +14,13 @@ use crate::core::{
     channel_admin_section_for_subpath, channel_lifecycle_toggle, channel_policy_selection_cleanup,
     channel_rename_command, channel_selection_exists, channel_status_badge,
     policy_rule_active_update_payload, policy_rule_create_form_state, policy_rule_edit_form_state,
-    reorder_policy_rule_ids, selection_matches,
+    policy_rule_reorder_payload, selection_matches,
 };
 use crate::i18n::t;
 use crate::model::{
     BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, CreateChannelPayload, CreateChannelTargetPayload,
-    CreateResolutionPolicySetPayload, ReorderResolutionRulesPayload,
+    CreateResolutionPolicySetPayload,
 };
 use crate::transport;
 
@@ -629,6 +629,19 @@ pub(crate) struct PolicyRuleFormSignals {
 }
 
 impl PolicyRuleFormSignals {
+    pub fn snapshot(&self) -> PolicyRuleFormState {
+        PolicyRuleFormState {
+            priority: self.priority.get(),
+            is_active: self.is_active.get(),
+            action_channel_id: self.action_channel_id.get(),
+            host_equals: self.host_equals.get(),
+            host_suffix: self.host_suffix.get(),
+            locale: self.locale.get(),
+            surface: self.surface.get(),
+            oauth_app_id: self.oauth_app_id.get(),
+        }
+    }
+
     pub fn apply(&self, state: &PolicyRuleFormState) {
         self.priority.set(state.priority);
         self.is_active.set(state.is_active);

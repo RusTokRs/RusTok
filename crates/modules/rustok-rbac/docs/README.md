@@ -23,6 +23,10 @@ documentation for this module must live inside the crate, not spread across
 GraphQL and native admin delegate to `load_tenant_roles_overview_on`. One
 statement reads roles, tenant-matching grants and localized display names;
 roles with no grants remain visible and empty tenants return an empty list.
+Both transports resolve permission ownership and the routed tenant's module
+policy through the same uncached host adapter. A policy lookup failure is a read error,
+not evidence that any module is enabled or disabled. A standalone GraphQL host
+without module composition can still omit that adapter.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
 slug-ordered results. Static role grants are decoded through the same typed
@@ -62,9 +66,27 @@ continue to apply.
 `updateRole` requires `roleId` and `slug` even for name and description
 edits. The owner verifies the selection in the routed tenant and uses that
 same identity through live authority re-admission, locking, and retries.
+Both admin implementations compare metadata to the opened role. They omit
+unchanged names and descriptions, including on grant-only edits; explicitly
+clearing a description is encoded as null. The two Leptos paths use the same
+GraphQL patch encoder.
 A replacement role cannot receive the earlier draft. An update containing
 `permissions` still also requires `expectedGrantSnapshot`. Admin clients
 apply the update receipt only to the same UUID in their local lists.
+
+## Optimistic role metadata editing
+
+`roles`, `createRole`, and `updateRole` return `metadataSnapshot`, an
+opaque witness to the persisted role UUID, name, and description. Both
+editors retain it when opening the form and send `expectedMetadataSnapshot`
+only with name or description edits (including explicit description clearing).
+The owner compares the witness while holding the same tenant role lock used
+for the update. A stale witness rejects the entire mutation before changing
+metadata or permissions. Editing both fields still uses a single metadata
+snapshot: reload and reconcile even if the other editor changed a different
+metadata field. Grant-only changes remain independently guarded. The witness
+compares persisted values, not the history of edits or separate localization
+copy revisions; localization has its own compare-and-set contract.
 
 ## Role deletion identity
 
@@ -920,8 +942,12 @@ read-only parent locks and rollback. PostgreSQL execution pending.
 GraphQL built-in role metadata updates delegate to the same transaction-local
 copy insertion, checked-revision CAS and exact readback primitives as the
 presentation store. Omitted fields preserve the exact locale copy, including
-an explicitly absent description; fallback metadata is used only when no copy
-exists. Exact copy replays do not advance the revision. Concurrent copy
+an explicitly absent description. When writing a description creates a locale
+copy, the omitted name is initialized from the same fallback name as the
+directory, without altering the source copy. Grant-only updates never write
+presentation copies. Mutation responses and the directory project the same
+display name from the routed locale, including region and script tags, before
+the mutation commits. Exact copy replays do not advance the revision. Concurrent copy
 changes, exhausted revisions, suppressed or rewritten DML reject the enclosing
 role transaction. Creation also verifies persisted copy rather than trusting
 an INSERT result. The existing base role metadata contract is unchanged.

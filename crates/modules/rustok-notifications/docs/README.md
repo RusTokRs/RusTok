@@ -147,6 +147,13 @@ count, set `next_attempt_at`, clear lease fields, and persist stable error metad
 before any producer call. The loop is default-off behind
 `RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED` and creates only pending candidates.
 
+Every source, fanout and candidate claim stores a fresh UUID-suffixed lease
+owner fence (bounded worker prefix plus unique claim identity). Reusing a worker
+name after expiry does not let the old invocation finish a new claim. Source
+materialization inserts/validates the descriptor job and commits its completed
+inbox link in the same transaction; an unlinked new job cannot become runnable.
+Previously stranded jobs from older writers are not repaired by this change.
+
 A bounded producer scan may return zero recipients with a next cursor. The cursor
 must differ from the claimed cursor; the owner persists it under the same lease CAS,
 creates no candidates, and keeps the job pending. Oversized pages and stalled
@@ -167,7 +174,9 @@ Enabled work is processed in this order:
 1. claim or recover the candidate lease;
 2. resolve exact preferences before wildcards;
 3. evaluate Profiles/Social Graph recipient policy;
-4. reauthorize the target for the recipient;
+4. invoke source candidate admission (the default reauthorizes the target;
+   Forum also verifies the exact event, current mention or subscription and
+   source placement);
 5. open the final notification transaction and validate the lease;
 6. invoke `NotificationTenantCapabilityCommitGuard` with the observed policy
    revision and manifest defaults;

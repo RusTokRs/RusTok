@@ -22,7 +22,6 @@ ssr = [
   "rustok-api/server",
   "dep:leptos_axum",
   "dep:rustok-core",
-  "dep:rustok-modules",
   "rustok-rbac/graphql",
   "dep:async-graphql",
   "rustok-grid-leptos/ssr",
@@ -44,7 +43,6 @@ async-graphql = { workspace = true, optional = true }
 
 rustok-ui-i18n.workspace = true
 rustok-core = { workspace = true, optional = true }
-rustok-modules = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

@@ -689,6 +689,7 @@ async fn reorder_resolution_rules(
         .reorder_resolution_rules(
             policy_set_id,
             ReorderChannelResolutionRulesInput {
+                expected_rule_ids: input.expected_rule_ids,
                 rule_ids: input.rule_ids,
             },
         )
@@ -840,6 +841,11 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
         ref error if error.is_stale_name_edit() => http_error(rustok_web::HttpError::new(
             StatusCode::CONFLICT,
             "channel_name_edit_stale",
+            error.to_string(),
+        )),
+        ref error if error.is_stale_rule_order() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_policy_rule_order_stale",
             error.to_string(),
         )),
         ChannelError::SlugAlreadyExists(_)

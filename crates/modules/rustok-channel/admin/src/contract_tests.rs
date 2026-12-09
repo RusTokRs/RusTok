@@ -1,7 +1,7 @@
 use leptos::prelude::ServerFnError;
 use serde_json::json;
 
-use crate::core::reorder_policy_rule_ids;
+use crate::core::{policy_rule_reorder_payload, reorder_policy_rule_ids};
 use crate::model::{
     AvailableModuleItem, AvailableOauthAppItem, BindChannelModulePayload,
     BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminOption, ChannelAdminPage,
@@ -280,13 +280,27 @@ fn payload_dto_serde_roundtrips() {
     let s = serde_json::to_string(&update_rule_payload).unwrap();
     let d: UpdateResolutionRulePayload = serde_json::from_str(&s).unwrap();
     assert_eq!(update_rule_payload, d);
+    assert_eq!(
+        serde_json::to_value(UpdateResolutionRulePayload {
+            host_equals: Some(String::new()),
+            ..Default::default()
+        })
+        .unwrap(),
+        serde_json::json!({"host_equals": ""})
+    );
 
-    let reorder_payload = ReorderResolutionRulesPayload {
-        rule_ids: vec!["r-1".to_string(), "r-2".to_string(), "r-3".to_string()],
-    };
+    let observed = vec!["r-1".to_string(), "r-2".to_string(), "r-3".to_string()];
+    let reorder_payload = policy_rule_reorder_payload(&observed, 0, false).unwrap();
     let s = serde_json::to_string(&reorder_payload).unwrap();
     let d: ReorderResolutionRulesPayload = serde_json::from_str(&s).unwrap();
-    assert_eq!(reorder_payload, d);
+    assert_eq!(d.expected_rule_ids, observed);
+    assert_eq!(d.rule_ids, ["r-2", "r-1", "r-3"]);
+    assert!(
+        serde_json::from_str::<ReorderResolutionRulesPayload>(
+            r#"{"rule_ids":["r-2","r-1","r-3"]}"#
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -300,6 +314,10 @@ fn reorder_policy_rule_ids_bounds_and_extremes() {
     assert_eq!(reorder_policy_rule_ids(&single, 0, false), None);
     assert_eq!(reorder_policy_rule_ids(&single, 5, true), None);
     assert_eq!(reorder_policy_rule_ids(&single, 5, false), None);
+    assert_eq!(
+        policy_rule_reorder_payload(&single, usize::MAX, false),
+        None
+    );
 
     let double = vec!["rule-1".to_string(), "rule-2".to_string()];
     assert_eq!(

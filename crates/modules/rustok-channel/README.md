@@ -105,6 +105,11 @@ and bindings cannot mix data from opposite sides of a concurrent commit.
 An in-flight read can finish against the old snapshot; cache generation
 checks and cross-replica reconciliation still govern cache freshness.
 
+The host cache partitions decisions by all admitted request facts. Valid host
+aliases share a canonical key; rejected hosts are keyed separately by their
+exact input because the resolution trace reports it. When a non-host route
+has no primary target, ties in target creation time are resolved by ID.
+
 Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
@@ -217,10 +222,11 @@ or publication semantics.
 
 The owner applies partial rule patches to the latest committed definition.
 Rule creation, edits, removal and reorder share transaction admission with
-channel deletion, which can remove rules through a cascade. Reorder validates
-the submitted order against the current rule IDs and returns the priorities
-it applied. If membership changed, the stale order is rejected without changing
-priorities.
+channel deletion, which can remove rules through a cascade. Reorder takes the
+observed order and proposed order. Both must list the same rules exactly once;
+if the locked order no longer matches the observed order, the command returns a
+conflict without changing priorities. This catches moves from another admin
+even when the rule IDs have not changed.
 
 ## Entry points
 

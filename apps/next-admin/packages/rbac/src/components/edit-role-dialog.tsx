@@ -103,7 +103,8 @@ export function EditRoleDialog({
             ? undefined
             : (description.trim() || null),
           permissions: permissionPatch,
-          expectedGrantSnapshot: role.grantSnapshot
+          expectedGrantSnapshot: role.grantSnapshot,
+          expectedMetadataSnapshot: role.metadataSnapshot
         },
         { token, tenantSlug, tenantId, expectedSessionId }
       );

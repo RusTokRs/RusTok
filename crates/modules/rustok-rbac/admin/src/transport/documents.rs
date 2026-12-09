@@ -3,6 +3,7 @@ query RbacAdminBootstrap {
   roles {
     id
     grantSnapshot
+    metadataSnapshot
     slug
     displayName
     description
@@ -28,6 +29,7 @@ mutation RbacAdminCreateRole($input: CreateRoleInput!) {
     role {
       id
       grantSnapshot
+      metadataSnapshot
       slug
       displayName
       description
@@ -46,6 +48,7 @@ mutation RbacAdminUpdateRole($input: UpdateRoleInput!) {
     role {
       id
       grantSnapshot
+      metadataSnapshot
       slug
       displayName
       description
@@ -56,6 +59,40 @@ mutation RbacAdminUpdateRole($input: UpdateRoleInput!) {
   }
 }
 "#;
+
+/// Build the same GraphQL patch for direct GraphQL and native Leptos calls.
+pub(super) fn role_update_variables(update: &crate::model::RbacRoleUpdate) -> serde_json::Value {
+    use crate::model::RbacRoleDescriptionPatch;
+    use serde_json::{Value, json};
+
+    let mut input = serde_json::Map::from_iter([
+        ("slug".into(), json!(update.target.slug)),
+        ("roleId".into(), json!(update.target.role_id)),
+    ]);
+    if let Some(name) = &update.name {
+        input.insert("name".into(), json!(name));
+    }
+    match &update.description {
+        RbacRoleDescriptionPatch::Keep => {}
+        RbacRoleDescriptionPatch::Clear => {
+            input.insert("description".into(), Value::Null);
+        }
+        RbacRoleDescriptionPatch::Set(description) => {
+            input.insert("description".into(), json!(description));
+        }
+    }
+    if let Some(snapshot) = &update.expected_metadata_snapshot {
+        input.insert("expectedMetadataSnapshot".into(), json!(snapshot));
+    }
+    if let Some(grants) = &update.grants {
+        input.insert("permissions".into(), json!(grants.permissions));
+        input.insert(
+            "expectedGrantSnapshot".into(),
+            json!(grants.expected_snapshot),
+        );
+    }
+    json!({ "input": input })
+}
 
 pub(super) const DELETE_ROLE_MUTATION: &str = r#"
 mutation RbacAdminDeleteRole($slug: String!, $roleId: UUID!) {
@@ -94,9 +131,62 @@ impl DeleteRoleData {
 
 #[cfg(test)]
 mod tests {
-    use super::DeleteRoleData;
-    use crate::model::RbacRoleTarget;
+    use super::{DeleteRoleData, role_update_variables};
+    use crate::core::build_role_update;
+    use crate::model::{RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
     use serde_json::json;
+
+    #[test]
+    fn role_update_preserves_patch_presence_through_native_command_and_graphql() {
+        let role = RbacRoleInfo {
+            id: Some("11111111-1111-4111-8111-111111111111".to_string()),
+            slug: "manager".to_string(),
+            grant_snapshot: "11111111-1111-4111-8111-111111111111:7".to_string(),
+            metadata_snapshot: "opened-metadata".to_string(),
+            display_name: "Менеджер".to_string(),
+            description: Some("Operations".to_string()),
+            is_system: true,
+            permissions: vec!["users:read".to_string()],
+            inactive_permissions: Vec::new(),
+        };
+        let build = |name: &str, description: Option<&str>, grants: &[String]| {
+            build_role_update(&role, name, description, grants).expect("persisted role")
+        };
+        let no_edit = build("Менеджер", Some("Operations"), &role.permissions);
+        assert!(!no_edit.has_changes());
+
+        for (command, patch) in [
+            (
+                build("Менеджер", Some("Operations"), &[]),
+                json!({"permissions": [], "expectedGrantSnapshot": role.grant_snapshot}),
+            ),
+            (
+                build("Операции", Some("Operations"), &role.permissions),
+                json!({"name": "Операции", "expectedMetadataSnapshot": "opened-metadata"}),
+            ),
+            (
+                build("Менеджер", None, &role.permissions),
+                json!({"description": null, "expectedMetadataSnapshot": "opened-metadata"}),
+            ),
+            (
+                build("Менеджер", Some("New copy"), &role.permissions),
+                json!({"description": "New copy", "expectedMetadataSnapshot": "opened-metadata"}),
+            ),
+        ] {
+            assert!(command.has_changes());
+            let mut expected = json!({"slug": role.slug, "roleId": role.id});
+            for (key, value) in patch.as_object().expect("patch") {
+                expected[key] = value.clone();
+            }
+
+            let native: RbacRoleUpdate = serde_json::from_value(
+                serde_json::to_value(&command).expect("serialize native command"),
+            )
+            .expect("deserialize native command");
+            assert_eq!(role_update_variables(&command), json!({"input": expected}));
+            assert_eq!(role_update_variables(&native), json!({"input": expected}));
+        }
+    }
 
     #[test]
     fn deletion_receipt_must_match_the_confirmed_role() {

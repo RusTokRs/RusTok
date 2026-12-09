@@ -1091,3 +1091,5 @@ new reply identities, copy the current localized relation projection without
 notifications, and retain original quote targets and historical source revisions.
 Split and merge retain reply identities and their quote history. This is initial-schema work: no
 deployed project database exists, and no historical data backfill is performed.
+
+Final in-app candidate admission revalidates the exact Forum event and current recipient eligibility. Removed mentions and disabled effective subscriptions suppress queued candidates even if the target remains readable. Opening an existing inbox item is a separate access decision. Cross-owner atomicity after source admission is not claimed.

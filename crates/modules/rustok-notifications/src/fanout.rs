@@ -9,7 +9,7 @@ use crate::{
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use rustok_core::ModuleRuntimeExtensions;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     QueryFilter, TransactionTrait, sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
@@ -133,6 +133,8 @@ impl NotificationFanoutService {
             return Ok(receipt(initial, true));
         }
 
+        let lease_owner = new_lease_owner(worker_id);
+        let worker_id = lease_owner.as_str();
         let inbox = self.claim_inbox(inbox_id, worker_id).await?;
         if is_terminal_inbox(inbox.status) {
             return Ok(receipt(inbox, true));
@@ -163,6 +165,7 @@ impl NotificationFanoutService {
         let Some(descriptor) = descriptor else {
             let completed = self
                 .finish_inbox_terminal(
+                    &self.db,
                     &inbox,
                     worker_id,
                     NotificationSourceInboxStatus::Suppressed,
@@ -196,8 +199,11 @@ impl NotificationFanoutService {
             }
         }
 
+        // Publish the job and its completed inbox link together, or neither.
+        let txn = self.db.begin().await?;
         let job = match self
             .find_or_create_job(
+                &txn,
                 &event,
                 descriptor.notification_type.as_str(),
                 descriptor_json,
@@ -205,16 +211,28 @@ impl NotificationFanoutService {
             .await
         {
             Ok(job) => job,
-            Err(error) => return self.fail_inbox(&inbox, worker_id, error).await,
+            Err(error) => {
+                txn.rollback().await?;
+                return self.fail_inbox(&inbox, worker_id, error).await;
+            }
         };
-        let completed = self
+        let completed = match self
             .finish_inbox_terminal(
+                &txn,
                 &inbox,
                 worker_id,
                 NotificationSourceInboxStatus::Completed,
                 Some(job.id),
             )
-            .await?;
+            .await
+        {
+            Ok(completed) => completed,
+            Err(error) => {
+                txn.rollback().await?;
+                return Err(error);
+            }
+        };
+        txn.commit().await?;
         Ok(receipt(completed, false))
     }
 
@@ -241,6 +259,8 @@ impl NotificationFanoutService {
             )));
         }
 
+        let lease_owner = new_lease_owner(worker_id);
+        let worker_id = lease_owner.as_str();
         let claimed = self.claim_job(job_id, worker_id).await?;
         if claimed.status == NotificationJobStatus::Completed {
             return Ok(NotificationFanoutPageResult {
@@ -424,10 +444,16 @@ impl NotificationFanoutService {
             }
             return Err(NotificationError::LeaseUnavailable);
         }
-        source_inbox::Entity::find_by_id(inbox_id)
+        let claimed = source_inbox::Entity::find_by_id(inbox_id)
             .one(&self.db)
             .await?
-            .ok_or(NotificationError::InvalidEvent)
+            .ok_or(NotificationError::InvalidEvent)?;
+        if claimed.status != NotificationSourceInboxStatus::Processing
+            || claimed.lease_owner.as_deref() != Some(worker_id)
+        {
+            return Err(NotificationError::LeaseUnavailable);
+        }
+        Ok(claimed)
     }
 
     async fn fail_inbox<T>(
@@ -440,8 +466,9 @@ impl NotificationFanoutService {
         Err(error)
     }
 
-    async fn finish_inbox_terminal(
+    async fn finish_inbox_terminal<C: ConnectionTrait>(
         &self,
+        db: &C,
         inbox: &source_inbox::Model,
         worker_id: &str,
         status: NotificationSourceInboxStatus,
@@ -465,13 +492,13 @@ impl NotificationFanoutService {
             .filter(source_inbox::Column::Status.eq(NotificationSourceInboxStatus::Processing))
             .filter(source_inbox::Column::LeaseOwner.eq(worker_id))
             .filter(source_inbox::Column::LeaseExpiresAt.gt(timestamp))
-            .exec(&self.db)
+            .exec(db)
             .await?;
         if result.rows_affected != 1 {
             return Err(NotificationError::LeaseUnavailable);
         }
         source_inbox::Entity::find_by_id(inbox.id)
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(NotificationError::InvalidEvent)
     }
@@ -518,13 +545,14 @@ impl NotificationFanoutService {
         Ok(())
     }
 
-    async fn find_or_create_job(
+    async fn find_or_create_job<C: ConnectionTrait>(
         &self,
+        db: &C,
         event: &NotificationSourceEventRef,
         notification_type: &str,
         descriptor_json: serde_json::Value,
     ) -> NotificationResult<fanout_job::Model> {
-        if let Some(existing) = self.find_job(event).await? {
+        if let Some(existing) = self.find_job(db, event).await? {
             ensure_job_identity(&existing, event, notification_type, &descriptor_json)?;
             return Ok(existing);
         }
@@ -549,28 +577,33 @@ impl NotificationFanoutService {
             created_at: Set(timestamp),
             updated_at: Set(timestamp),
         };
-        match candidate.insert(&self.db).await {
-            Ok(inserted) => Ok(inserted),
-            Err(insert_error) => {
-                if let Some(existing) = self.find_job(event).await? {
-                    ensure_job_identity(&existing, event, notification_type, &descriptor_json)?;
-                    Ok(existing)
-                } else {
-                    Err(insert_error.into())
-                }
-            }
-        }
+        // A conflicting insert must not abort the PostgreSQL transaction.
+        fanout_job::Entity::insert(candidate)
+            .on_conflict(
+                OnConflict::columns([
+                    fanout_job::Column::TenantId,
+                    fanout_job::Column::SourceSlug,
+                    fanout_job::Column::SourceEventId,
+                ]).do_nothing().to_owned(),
+            )
+            .exec_without_returning(db)
+            .await?;
+        let job = self.find_job(db, event).await?
+            .ok_or(NotificationError::SourceIdentityConflict)?;
+        ensure_job_identity(&job, event, notification_type, &descriptor_json)?;
+        Ok(job)
     }
 
-    async fn find_job(
+    async fn find_job<C: ConnectionTrait>(
         &self,
+        db: &C,
         event: &NotificationSourceEventRef,
     ) -> NotificationResult<Option<fanout_job::Model>> {
         Ok(fanout_job::Entity::find()
             .filter(fanout_job::Column::TenantId.eq(event.tenant_id()))
             .filter(fanout_job::Column::SourceSlug.eq(event.source().as_str()))
             .filter(fanout_job::Column::SourceEventId.eq(event.event_id()))
-            .one(&self.db)
+            .one(db)
             .await?)
     }
 
@@ -631,10 +664,12 @@ impl NotificationFanoutService {
             }
             return Err(NotificationError::LeaseUnavailable);
         }
-        fanout_job::Entity::find_by_id(job_id)
+        let claimed = fanout_job::Entity::find_by_id(job_id)
             .one(&self.db)
             .await?
-            .ok_or(NotificationError::InvalidEvent)
+            .ok_or(NotificationError::InvalidEvent)?;
+        ensure_job_lease(&claimed, worker_id)?;
+        Ok(claimed)
     }
 
     async fn load_event_for_job(
@@ -792,6 +827,12 @@ fn validate_source_event(event: &NotificationSourceEventRef) -> NotificationResu
     }
     let _ = source_revision_i64(event)?;
     Ok(())
+}
+
+/// Lease owner is a per-claim fence, not a reusable worker identity. Retain
+/// the worker prefix for diagnostics within the existing column width.
+pub(crate) fn new_lease_owner(worker_id: &str) -> String {
+    format!("{}:{}", truncate(worker_id, MAX_WORKER_ID_BYTES - 37), Uuid::new_v4())
 }
 
 fn validate_worker_id(worker_id: &str) -> NotificationResult<()> {

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::services::channel_service::{ChannelLookup, ChannelLookupSelector};
 use crate::{ChannelDetailResponse, ChannelResult, ChannelService, ChannelTargetType};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetSurface {
     #[default]

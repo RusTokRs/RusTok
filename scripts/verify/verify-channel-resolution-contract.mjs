@@ -42,6 +42,12 @@ assertOrder(resolution, [
   '.resolve_on(&txn, facts).await?',
   'txn.commit().await?',
 ]);
+assertOrder(service, [
+  '.order_by_desc(channel_target::Column::IsPrimary)',
+  '.order_by_asc(channel_target::Column::CreatedAt)',
+  '.order_by_asc(channel_target::Column::Id)',
+]);
+
 for (const marker of [
   'IsolationLevel::RepeatableRead',
   'AccessMode::ReadOnly',
