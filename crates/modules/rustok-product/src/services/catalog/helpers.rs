@@ -14,6 +14,7 @@ use rustok_api::{PLATFORM_FALLBACK_LOCALE, locale_tags_match};
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldDefinition, attached_values as field_values,
 };
+use rustok_product_ports::MAX_CATEGORY_FILTER_SUBTREE;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::attached_localized_storage;
@@ -304,9 +305,6 @@ pub fn variant_display_title(
     generate_variant_title_from_axis_values(references.as_slice())
 }
 
-/// Bound for one category filter's subtree resolution: lists and facets refuse a
-/// filter whose live subtree exceeds this size instead of silently truncating it.
-pub const MAX_CATEGORY_FILTER_SUBTREE: usize = 1024;
 const MAX_CATEGORY_FILTER_OWNER_ROWS: usize =
     rustok_taxonomy_ports::MAX_PRODUCT_CATEGORY_PARENT_IDS;
 

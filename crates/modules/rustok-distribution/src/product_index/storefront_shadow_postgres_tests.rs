@@ -364,7 +364,7 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
         .await;
     assert!(matches!(
         blocked,
-        Err(super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)
+        Err(super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::CategoryReadPortUnavailable)
     ));
     let _ = stop.send(());
     server.await??;
@@ -856,6 +856,236 @@ async fn query_storefront_category_subtree(database: &TestDatabase) -> TestResul
                 .is_some_and(|comparison| comparison.is_match())
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn product_storefront_remote_category_subtree_matches_direct_and_fails_closed()
+-> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let outcome = run_remote_category_subtree(&database).await;
+    let cleanup = database.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn run_remote_category_subtree(database: &TestDatabase) -> TestResult<()> {
+    use rustok_api::PortErrorKind;
+    use rustok_product_ports::ProductStorefrontCategoryReadPort;
+    use rustok_product_ports::grpc::{
+        GrpcProductCatalogReadProvider, ProductCatalogGrpcBearerInterceptor,
+        ProductCatalogGrpcService,
+        proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
+    };
+    use rustok_taxonomy_ports::grpc::{
+        GrpcProductCategoryParentsProvider, ProductCategoryParentsGrpcService,
+    };
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::transport::{Endpoint, Server};
+
+    seed_category_fixture(database).await?;
+    database
+        .source
+        .execute_unprepared(&format!(
+            r#"
+INSERT INTO taxonomy_category_hierarchy (term_id, tenant_id, parent_term_id, position) VALUES
+    ('{CATEGORY_ROOT}', '{TENANT_ID}', NULL, 0),
+    ('{CATEGORY_CHILD}', '{TENANT_ID}', '{CATEGORY_ROOT}', 0),
+    ('{CATEGORY_SIBLING}', '{TENANT_ID}', NULL, 0),
+    ('{CATEGORY_DELETED}', '{TENANT_ID}', '{CATEGORY_ROOT}', 1)
+"#,
+        ))
+        .await?;
+    let runtime = index_runtime(database).await?;
+    materialize_products(&runtime).await?;
+
+    let taxonomy_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let taxonomy_endpoint = format!("http://{}", taxonomy_listener.local_addr()?);
+    let taxonomy_token = "storefront-category-taxonomy-test";
+    let taxonomy = ProductCategoryParentsGrpcService::new(
+        Arc::new(rustok_taxonomy::TaxonomyService::new(
+            database.source.clone(),
+        )),
+        taxonomy_token,
+        [TENANT_ID],
+    )?
+    .into_server();
+    let (stop_taxonomy, taxonomy_shutdown) = tokio::sync::oneshot::channel::<()>();
+    let taxonomy_task = tokio::spawn(async move {
+        Server::builder()
+            .add_service(taxonomy)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(taxonomy_listener), async {
+                let _ = taxonomy_shutdown.await;
+            })
+            .await
+    });
+    let taxonomy_provider =
+        GrpcProductCategoryParentsProvider::new(&taxonomy_endpoint, taxonomy_token, true, None)?;
+
+    let event_bus =
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
+    let catalog = Arc::new(
+        rustok_product::CatalogService::new(database.owner.clone(), event_bus)
+            .with_category_parents_port(Arc::new(taxonomy_provider)),
+    );
+    let product_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let product_endpoint =
+        Endpoint::from_shared(format!("http://{}", product_listener.local_addr()?))?;
+    let product_token = "storefront-category-product-test";
+    let product = ProductCatalogReadServiceServer::with_interceptor(
+        ProductCatalogGrpcService::new(catalog.clone()).with_storefront_category_read_port(catalog),
+        ProductCatalogGrpcBearerInterceptor::from_bearer_token(
+            product_token,
+            PortActor::service("m7-category-evidence"),
+        )?,
+    );
+    let (stop_product, product_shutdown) = tokio::sync::oneshot::channel::<()>();
+    let product_task = tokio::spawn(async move {
+        Server::builder()
+            .add_service(product)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(product_listener), async {
+                let _ = product_shutdown.await;
+            })
+            .await
+    });
+    let remote = Arc::new(
+        GrpcProductCatalogReadProvider::connect(product_endpoint.clone())
+            .await?
+            .with_bearer_token(product_token)?,
+    );
+    let denied = GrpcProductCatalogReadProvider::connect(product_endpoint)
+        .await?
+        .with_bearer_token(taxonomy_token)?;
+    let error = denied
+        .resolve_storefront_category_subtree(port_context(), CATEGORY_ROOT)
+        .await
+        .expect_err("the Taxonomy credential is not a Product credential");
+    assert_eq!(error.kind, PortErrorKind::Forbidden);
+    let mut foreign_context = port_context();
+    foreign_context.tenant_id = Uuid::new_v4().to_string();
+    assert!(
+        remote
+            .resolve_storefront_category_subtree(foreign_context, CATEGORY_ROOT)
+            .await?
+            .is_empty()
+    );
+
+    let executor = ProductStorefrontIndexShadowExecutor::new(
+        ProductCatalogReadRuntime::external(remote.clone())
+            .with_storefront_category_read_port(remote.clone()),
+        runtime.query,
+    );
+    let query_root = |category| {
+        let mut query = storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?;
+        query.category_id = Some(category);
+        Ok::<_, Box<dyn Error + Send + Sync>>(query)
+    };
+
+    for (moved, root, expected) in [
+        (false, CATEGORY_ROOT, vec![PRODUCT_A]),
+        (false, CATEGORY_DELETED, vec![]),
+        (false, CATEGORY_UNKNOWN, vec![]),
+        (true, CATEGORY_ROOT, vec![]),
+        (true, CATEGORY_SIBLING, vec![PRODUCT_B, PRODUCT_A]),
+    ] {
+        if moved {
+            database.source.execute_unprepared(&format!(
+                "UPDATE taxonomy_category_hierarchy SET parent_term_id = '{CATEGORY_SIBLING}' WHERE term_id = '{CATEGORY_CHILD}' AND tenant_id = '{TENANT_ID}'",
+            )).await?;
+        }
+        let execution = executor
+            .execute(
+                port_context(),
+                "en".into(),
+                Some("online".into()),
+                Some(CHANNEL_ID),
+                query_root(root)?,
+            )
+            .await?;
+        assert!(
+            execution
+                .comparison
+                .is_some_and(|comparison| comparison.is_match()),
+            "Direct and Index differ for root {root}: {:?}",
+            execution.projected
+        );
+        assert_eq!(
+            execution
+                .authoritative
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    use sea_orm::TransactionTrait;
+    let blocker = database.source.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE catalog_categories IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let qualified = format!("{}.catalog_categories", database.schema_name);
+    let waiting = || async {
+        let row = database.control.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = to_regclass($1) AND NOT granted) AS waiting",
+            [qualified.clone().into()],
+        )).await?.ok_or("missing Product category lock observation")?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<bool>("", "waiting")?)
+    };
+    let observed = async {
+        while !waiting().await? {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    };
+    let (_, error) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::try_join!(observed, async {
+            Ok::<_, Box<dyn Error + Send + Sync>>(
+                remote
+                    .resolve_storefront_category_subtree(
+                        port_context().with_deadline(Duration::from_millis(500)),
+                        CATEGORY_SIBLING,
+                    )
+                    .await
+                    .expect_err("blocked Product category lookup unexpectedly succeeded"),
+            )
+        })
+    })
+    .await??;
+    assert_eq!(error.kind, PortErrorKind::Timeout);
+    assert!(
+        !waiting().await?,
+        "Product SQL must exit while the lock is still held"
+    );
+    blocker.rollback().await?;
+    assert_eq!(
+        remote
+            .resolve_storefront_category_subtree(port_context(), CATEGORY_SIBLING)
+            .await?,
+        vec![CATEGORY_SIBLING, CATEGORY_CHILD],
+    );
+
+    let _ = stop_taxonomy.send(());
+    taxonomy_task.await??;
+    let error = executor
+        .execute_projected(
+            port_context(),
+            "en".into(),
+            Some("online".into()),
+            Some(CHANNEL_ID),
+            query_root(CATEGORY_ROOT)?,
+        )
+        .await
+        .expect_err("Taxonomy outage must not remove the Index filter");
+    assert!(matches!(error,
+        super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::CategoryResolution(error)
+            if error.kind == PortErrorKind::Unavailable || error.kind == PortErrorKind::Timeout
+    ));
+    let _ = stop_product.send(());
+    product_task.await??;
     Ok(())
 }
 

@@ -49,7 +49,7 @@ use super::proto::JsonRequest;
 use super::proto::product_catalog_command_service_client::ProductCatalogCommandServiceClient;
 use super::proto::product_catalog_read_service_client::ProductCatalogReadServiceClient;
 use super::{ProductCatalogGrpcAuthenticationError, ProductCatalogGrpcBearerToken};
-use super::{proto::StorefrontBatchError, storefront_batch};
+use super::{proto::StorefrontBatchError, storefront_batch, storefront_category};
 use crate::{
     ProductStorefrontTagHydration, ProductStorefrontTagHydrationItem,
     ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
@@ -138,6 +138,40 @@ impl GrpcProductCatalogReadProvider {
             input_json: encode(input)?,
         };
         grpc_request(payload, context, self.authentication.as_ref())
+    }
+}
+
+#[async_trait]
+impl crate::ProductStorefrontCategoryReadPort for GrpcProductCatalogReadProvider {
+    async fn resolve_storefront_category_subtree(
+        &self,
+        mut context: PortContext,
+        root: Uuid,
+    ) -> Result<Vec<Uuid>, PortError> {
+        storefront_batch::clamp_deadline(&mut context);
+        context.require_read_semantics()?;
+        storefront_category::root_id(root.as_bytes())?;
+        let wire = super::proto::StorefrontCategorySubtreeRequest {
+            tenant_id: context.tenant_id.clone(),
+            correlation_id: context.correlation_id.clone(),
+            locale: context.locale.clone(),
+            traceparent: context.traceparent.clone(),
+            causation_id: context.causation_id.clone(),
+            deadline_ms: context.deadline_ms.unwrap_or_default(),
+            root_category_id: root.as_bytes().to_vec(),
+        };
+        let response = self
+            .client
+            .clone()
+            .resolve_storefront_category_subtree(grpc_request(
+                wire,
+                &context,
+                self.authentication.as_ref(),
+            )?)
+            .await
+            .map_err(storefront_batch_status)?
+            .into_inner();
+        storefront_category::decode_subtree(root, response.category_ids)
     }
 }
 

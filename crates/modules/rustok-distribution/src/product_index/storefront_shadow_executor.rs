@@ -1,4 +1,7 @@
-use std::time::Instant;
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -74,6 +77,8 @@ pub(crate) enum ProductStorefrontIndexPageScopeDecision {
 pub(crate) enum ProductStorefrontIndexShadowProjectionError {
     #[error("Product Storefront shadow schema-read capability is unavailable")]
     SchemaReadPortUnavailable,
+    #[error("Product Storefront shadow category-read capability is unavailable")]
+    CategoryReadPortUnavailable,
     #[error("Product Storefront shadow request tenant identity is invalid")]
     InvalidTenant,
     #[error(
@@ -364,35 +369,70 @@ impl ProductStorefrontIndexShadowExecutor {
         super::storefront_shadow::reject_owner_title_search(query.search.as_deref())?;
         let tenant_id = Uuid::parse_str(context.tenant_id.as_str())
             .map_err(|_| ProductStorefrontIndexShadowProjectionError::InvalidTenant)?;
-        let (category_subtree, resolved) = if query.category_id.is_none()
-            && query.attribute_filters.is_empty()
-        {
-            (None, Vec::new())
+        let has_owner_predicates =
+            query.category_id.is_some() || !query.attribute_filters.is_empty();
+        let context_deadline = context.deadline_ms.and_then(|budget| {
+            Instant::now().checked_add(Duration::from_millis(budget.min(30_000)))
+        });
+        let predicate_deadline = deadline.into_iter().chain(context_deadline).min();
+        let owner_context = || {
+            let mut context = context.clone();
+            if let Some(deadline) = predicate_deadline {
+                context.deadline_ms = Some(
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .try_into()
+                        .unwrap_or(u64::MAX),
+                );
+            }
+            context
+        };
+        // Require only the capabilities needed for the selected filters. Neither
+        // missing owners nor an RPC error may become an unrestricted Index query.
+        let category_subtree = if let Some(root) = query.category_id {
+            let port = self
+                .product
+                .storefront_category_read_port()
+                .ok_or(ProductStorefrontIndexShadowProjectionError::CategoryReadPortUnavailable)?;
+            let scoped = owner_context();
+            scoped
+                .require_read_semantics()
+                .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?;
+            Some(
+                resolve_owner_predicate_before(
+                    predicate_deadline,
+                    port.resolve_storefront_category_subtree(scoped, root),
+                )
+                .await
+                .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
+            )
+        } else {
+            None
+        };
+        let resolved = if query.attribute_filters.is_empty() {
+            Vec::new()
         } else {
             let schema_read = self
                 .product
                 .schema_read_port()
                 .ok_or(ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)?;
-            let category_subtree = match query.category_id {
-                Some(category_id) => Some(
-                    schema_read
-                        .resolve_storefront_category_subtree(context.clone(), category_id)
-                        .await
-                        .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
-                ),
-                None => None,
-            };
-            let resolved = schema_read
-                .resolve_storefront_attribute_filters(
-                    context.clone(),
+            let scoped = owner_context();
+            scoped
+                .require_read_semantics()
+                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
+            resolve_owner_predicate_before(
+                predicate_deadline,
+                schema_read.resolve_storefront_attribute_filters(
+                    scoped,
                     ProductStorefrontAttributeFilterResolutionRequest {
                         fallback_locale: fallback_locale.clone(),
                         filters: query.attribute_filters.clone(),
                     },
-                )
-                .await
-                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
-            (category_subtree, resolved)
+                ),
+            )
+            .await
+            .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?
         };
         let index_query = build_product_storefront_index_shadow_query(
             tenant_id,
@@ -403,7 +443,12 @@ impl ProductStorefrontIndexShadowExecutor {
             category_subtree,
             resolved,
         )?;
-        let page = match deadline {
+        let index_deadline = if has_owner_predicates {
+            predicate_deadline
+        } else {
+            deadline
+        };
+        let page = match index_deadline {
             Some(deadline) => {
                 self.index
                     .execute_localized_query_before(index_query, deadline)
@@ -412,6 +457,23 @@ impl ProductStorefrontIndexShadowExecutor {
             None => self.index.execute_localized_query(index_query).await,
         };
         page.map_err(ProductStorefrontIndexShadowProjectionError::Index)
+    }
+}
+
+async fn resolve_owner_predicate_before<T>(
+    deadline: Option<Instant>,
+    call: impl Future<Output = Result<T, PortError>>,
+) -> Result<T, PortError> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline.into(), call)
+            .await
+            .map_err(|_| {
+                PortError::timeout(
+                    "product.storefront_index_predicate_deadline",
+                    "Product did not resolve the Storefront predicate before the Index deadline",
+                )
+            })?,
+        None => call.await,
     }
 }
 

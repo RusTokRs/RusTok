@@ -42,7 +42,7 @@ use super::{
         StorefrontBatchError, StorefrontBatchRequest, StorefrontCardDetailsResponse,
         StorefrontTagHydrationResponse, StorefrontTags,
     },
-    storefront_batch,
+    storefront_batch, storefront_category,
 };
 use crate::{
     ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
@@ -54,6 +54,7 @@ use prost::Message;
 pub struct ProductCatalogGrpcService<P> {
     provider: Arc<P>,
     storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>,
+    storefront_category_read_port: Option<Arc<dyn crate::ProductStorefrontCategoryReadPort>>,
     storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     attached_values_read_port: Option<Arc<dyn ProductAttachedValuesReadPort>>,
@@ -86,6 +87,7 @@ pub enum ProductCatalogGrpcOperation {
     ListFilteredPublishedProducts,
     LoadStorefrontCardDetails,
     HydrateStorefrontTags,
+    ResolveStorefrontCategorySubtree,
     LoadStorefrontCatalogFacets,
     ReadStorefrontProductProjection,
     ListLegacyStorefrontProducts,
@@ -119,7 +121,7 @@ impl ProductCatalogGrpcOperation {
 
     pub const VARIANT_REPLAY: [Self; 2] = [Self::ScanVariantReplay, Self::LoadVariantReplay];
 
-    pub const READ: [Self; 13] = [
+    pub const READ: [Self; 14] = [
         Self::ReadProductProjection,
         Self::ReadVariantProductProjection,
         Self::ListPublishedProducts,
@@ -129,6 +131,7 @@ impl ProductCatalogGrpcOperation {
         Self::ListFilteredPublishedProducts,
         Self::LoadStorefrontCardDetails,
         Self::HydrateStorefrontTags,
+        Self::ResolveStorefrontCategorySubtree,
         Self::LoadStorefrontCatalogFacets,
         Self::ReadStorefrontProductProjection,
         Self::ListLegacyStorefrontProducts,
@@ -345,12 +348,21 @@ impl<P> ProductCatalogGrpcService<P> {
         Self {
             provider,
             storefront_tag_read_port: None,
+            storefront_category_read_port: None,
             storefront_http_read_port: None,
             variant_identity_read_port: None,
             attached_values_read_port: None,
             variant_replay_port: None,
             locale_replay_port: None,
         }
+    }
+
+    pub fn with_storefront_category_read_port(
+        mut self,
+        provider: Arc<dyn crate::ProductStorefrontCategoryReadPort>,
+    ) -> Self {
+        self.storefront_category_read_port = Some(provider);
+        self
     }
 
     pub fn with_storefront_tag_read_port(
@@ -656,6 +668,46 @@ where
                 .map(storefront_batch::card_to_wire)
                 .collect(),
         }))
+    }
+
+    async fn resolve_storefront_category_subtree(
+        &self,
+        request: Request<super::proto::StorefrontCategorySubtreeRequest>,
+    ) -> Result<Response<super::proto::StorefrontCategorySubtreeResponse>, Status> {
+        let wire = request.get_ref();
+        let mut claimed = PortContext::new(
+            wire.tenant_id.clone(),
+            PortActor::system(),
+            wire.locale.clone(),
+            wire.correlation_id.clone(),
+        );
+        claimed.traceparent.clone_from(&wire.traceparent);
+        claimed.causation_id.clone_from(&wire.causation_id);
+        claimed.deadline_ms = Some(wire.deadline_ms);
+        storefront_batch::clamp_deadline(&mut claimed);
+        let context = trusted_context(
+            &request,
+            claimed,
+            ProductCatalogGrpcOperation::ResolveStorefrontCategorySubtree,
+        )?;
+        context
+            .require_read_semantics()
+            .map_err(storefront_batch_error)?;
+        let root =
+            storefront_category::root_id(&wire.root_category_id).map_err(storefront_batch_error)?;
+        let provider = self.storefront_category_read_port.as_ref().ok_or_else(|| {
+            Status::unimplemented("Product Storefront category read is not configured")
+        })?;
+        let ids = provider
+            .resolve_storefront_category_subtree(context, root)
+            .await
+            .map_err(storefront_batch_error)?;
+        storefront_category::validate_subtree(root, &ids).map_err(storefront_batch_error)?;
+        Ok(Response::new(
+            super::proto::StorefrontCategorySubtreeResponse {
+                category_ids: ids.into_iter().map(|id| id.as_bytes().to_vec()).collect(),
+            },
+        ))
     }
 
     async fn hydrate_storefront_tags(

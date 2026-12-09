@@ -40,6 +40,59 @@ const LIST_LEGACY_ADMIN_PRODUCTS_OPERATION: &str = "list_legacy_admin_products";
 
 pub use rustok_product_ports::ProductCatalogReadPort;
 
+#[async_trait]
+impl rustok_product_ports::ProductStorefrontCategoryReadPort for crate::CatalogService {
+    async fn resolve_storefront_category_subtree(
+        &self,
+        context: PortContext,
+        root: Uuid,
+    ) -> Result<Vec<Uuid>, PortError> {
+        use crate::error::CommerceError;
+        use crate::services::catalog::helpers::{
+            begin_catalog_read_snapshot, catalog_sql_deadline, is_catalog_read_sql_timeout,
+        };
+
+        const OPERATION: &str = "resolve_storefront_category_subtree";
+        let started = std::time::Instant::now();
+        context.require_policy(PortCallPolicy::read())?;
+        let tenant_id = parse_port_tenant_id(&context, OPERATION)?;
+        if root.is_nil() {
+            return Err(PortError::validation(
+                "product.storefront_category_invalid",
+                "A non-nil Product category identity is required",
+            ));
+        }
+
+        let sql_deadline = catalog_sql_deadline(started, context.deadline_ms);
+        let map_read_error = |error| match &error {
+            CommerceError::Database(error) if is_catalog_read_sql_timeout(error) => {
+                PortError::timeout(
+                    "product.storefront_category_deadline",
+                    "Product category subtree deadline elapsed",
+                )
+            }
+            _ => product_error_to_port_error(&context, OPERATION, error),
+        };
+        let tx = begin_catalog_read_snapshot(self.database())
+            .await
+            .map_err(|error| map_read_error(error.into()))?;
+        let result = self
+            .storefront_category_subtree_on(&tx, tenant_id, root, Some(&context), sql_deadline)
+            .await;
+        tx.rollback()
+            .await
+            .map_err(|error| map_read_error(error.into()))?;
+        let ids = result.map_err(map_read_error)?;
+        if sql_deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+            return Err(PortError::timeout(
+                "product.storefront_category_deadline",
+                "Product category subtree deadline elapsed",
+            ));
+        }
+        Ok(ids)
+    }
+}
+
 // ── CatalogService adapter ──────────────────────────────────────────
 
 #[async_trait]
