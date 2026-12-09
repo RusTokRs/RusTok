@@ -7,8 +7,8 @@ use rustok_events::DomainEvent;
 use rustok_product_ports::attached_values::validate_attached_values_patch;
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
 use sea_orm::{
-    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait,
-    DatabaseConnection, DatabaseTransaction, IsolationLevel, QueryFilter, Set, TransactionTrait,
+    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, Set, TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;

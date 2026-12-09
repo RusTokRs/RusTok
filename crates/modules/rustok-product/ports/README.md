@@ -12,7 +12,7 @@ Publishes:
 - `ProductAttachedValuesReadPort`: Locale-aware Product attached fields in the
   embedded and authenticated gRPC profiles.
 - `ProductAttachedValuesWritePort`: Update and delete Product attached fields
-  with a deadline and a stable key. Embedded and gRPC commands share the owner receipt.
+  with a deadline and a stable key. Writes require owner-transaction lifecycle admission.
 - Canonical DTOs, requests, and domain models.
 - Optional `grpc-client` and `grpc-server` tonic adapters.
 
@@ -28,7 +28,9 @@ Publishes:
 - `RUSTOK_PRODUCT_ATTACHED_VALUES_WRITE_GRPC_BEARER_TOKEN`: Optional credential
   for `UpdateAttachedValues` and `DeleteAttachedValues`. Set it on the Product
   service and the host selecting gRPC commands. It must differ from the catalog
-  credentials and the attached-value read credential.
+  credentials and the attached-value read credential. This grants access to the
+  RPC, not permission to write: the standalone owner currently returns unavailable
+  because it cannot hold the authoritative Modules fences through commit.
 - `RUSTOK_PRODUCT_CATALOG_GRPC_ALLOW_INSECURE_LOOPBACK=true`: Allow plaintext HTTP only on loopback interfaces (`127.0.0.1`, `::1`).
 
 Invalid configuration or connection failure stops startup immediately.

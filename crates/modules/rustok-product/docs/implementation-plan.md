@@ -595,8 +595,8 @@ Product list RPCs resolved the tag through the Taxonomy process on a separate
 PostgreSQL database. Both returned retryable `Unavailable` with the provider
 absent and after its shutdown. The fixture calls the Product ports directly.
 
-Flex GraphQL reads and writes Product attached fields through the selected
-embedded or authenticated gRPC ports. The read credential grants
+Historically, Flex GraphQL read and wrote Product attached fields through the
+selected embedded or authenticated gRPC ports. The read credential grants
 `ReadAttachedValues`. The write credential grants `UpdateAttachedValues` and
 `DeleteAttachedValues`. Both profiles commit the exact command result with the
 field values, revision and Product event in one transaction. GraphQL requires a
@@ -607,7 +607,11 @@ against the standalone Product process and disposable PostgreSQL verified a
 localized read, the original update snapshot after a subsequent edit, conflict
 on a changed payload, and delete replay after fields were restored. Replays did
 not add Product revisions, outbox events or Index refresh records.
-Separate-process GraphQL parity remains an end-to-end verification gate.
+Attached update/delete now require transaction-bound Modules admission. The
+embedded host supplies it; the standalone daemon returns unavailable even with
+a projected Flex schema because it cannot hold the lifecycle fences. Prior
+remote write evidence is historical; remote owner admission and separate-process
+GraphQL parity remain open.
 The [storage cutover](../README.md#attached-value-storage-cutover) moves localized
 Product values to `product_attached_localized_values`. Create, update, reads and
 donor deletion all use the owner storage. Flex owns the field schema and policy
@@ -641,10 +645,10 @@ Product-only schema, and keep the existing installation upgrade path verifiable.
   with separate source and target databases. It checks the historical Product cache
   trigger on commit and rollback. SQLite also checks that deletes stop bumping the
   cache after trigger removal. The PostgreSQL fixture starts the standalone Product
-  binary, verifies Flex schema refresh over gRPC, and writes attached values through
-  the embedded and remote Product ports. Replaying the remote command after restart
-  returns the saved result with one Product revision and one root event per command.
-  Reusing the receipt key with a different value returns a conflict. The filtered
+  binary and verifies Flex schema refresh over gRPC. The current unrun fixture
+  rejects remote attached update and delete without admission (including after a
+  restart) and uses explicit test admission for embedded writes and receipt replay.
+  The filtered
   catalog gRPC read returns the two published products for the requested tenant and
   channel, and returns an empty page for a query with no matches.
   Starting the Product binary with Index refresh publishing enabled drains the
