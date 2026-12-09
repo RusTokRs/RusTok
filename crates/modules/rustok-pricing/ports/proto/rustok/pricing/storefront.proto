@@ -1,0 +1,33 @@
+syntax = "proto3";
+package rustok.pricing.v1;
+
+service StorefrontCardPriceService {
+  rpc ReadStorefrontCardPrices(ReadStorefrontCardPricesRequest) returns (ReadStorefrontCardPricesResponse);
+}
+message ReadStorefrontCardPricesRequest {
+  string tenant_id = 1;
+  string channel = 2;
+  string locale = 3;
+  string correlation_id = 4;
+  optional string traceparent = 5;
+  uint64 deadline_ms = 6;
+  repeated string product_ids = 7;
+  optional string currency_code = 8;
+}
+message ReadStorefrontCardPricesResponse {
+  repeated CardPriceItem items = 1;
+}
+message CardPriceItem {
+  string product_id = 1;
+  CardPrice price = 2;
+}
+message CardPrice {
+  string currency_code = 1;
+  string amount = 2;  // An exact base-ten decimal string.
+  optional string compare_at_amount = 3;
+  bool on_sale = 4;
+}
+
+message CardPriceError {
+  optional bool retryable = 1;
+}
