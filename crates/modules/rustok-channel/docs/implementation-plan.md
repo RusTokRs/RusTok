@@ -187,8 +187,11 @@ policy-only fallback.
 
 The built-in host fast-path is retained: explicit selectors -> built-in host slice -> typed policies -> explicit default -> unresolved.
 
-Server middleware supplies locale and OAuth-app request facts, and the cache key
-includes both. The admin package keeps a Leptos-free core, owner transport
+The cache key exhaustively covers server-admitted request facts, including the
+surface, OAuth app, effective locale and name fallback locale. Unbounded text
+is represented by fixed-size digests. Canonical host aliases share a key,
+but rejected hosts retain exact diagnostic identity. Target fallback order
+is primary first, then creation timestamp and UUID. The admin package keeps a Leptos-free core, owner transport
 facade, native server adapter, and REST secondary adapter; it is host-neutral.
 
 Channel Admin binds authenticated authority to the middleware-resolved tenant

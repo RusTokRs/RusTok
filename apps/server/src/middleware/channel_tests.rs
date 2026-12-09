@@ -233,9 +233,9 @@ fn sample_context(extra_bytes: usize) -> ChannelContext {
 fn channel_cache_key_hashes_dynamic_request_values() {
     let value = "private-selector";
     let component = bounded_cache_component(value);
-    assert_ne!(component, value);
-    assert!(component.starts_with("sha256-"));
-    assert_eq!(component.len(), "sha256-".len() + 64);
+    assert_eq!(component.len(), 32);
+    assert_ne!(component.as_slice(), value.as_bytes());
+    assert_ne!(component, bounded_cache_component("another-selector"));
 }
 
 #[test]
@@ -516,6 +516,91 @@ fn cache_key_canonicalizes_equivalent_hosts() {
         channel_cache_key_from_facts(&with_port_and_dot, 1),
         canonical_key
     );
+}
+
+#[tokio::test]
+async fn cached_default_does_not_reuse_another_requests_rejected_host_trace() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "tenant").await;
+    let service = ChannelService::new(db.clone());
+    let channel_id = create_channel(&service, tenant_id, "fallback").await;
+    let ctx = ServerRuntimeContext::new(db, test_settings());
+    let first = RequestFacts {
+        tenant_id,
+        host: Some(" bad host ".into()),
+        ..Default::default()
+    };
+    let second = RequestFacts {
+        host: Some("bad host".into()),
+        ..first.clone()
+    };
+    assert_ne!(
+        channel_cache_key_from_facts(&first, 1),
+        channel_cache_key_from_facts(&second, 1)
+    );
+
+    for facts in [first, second] {
+        let expected = format!(
+            "Host value '{}' is not a valid canonical web_domain",
+            facts.host.as_deref().unwrap()
+        );
+        let resolved = resolve_channel_context_for_facts(&ctx, facts)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved.id, channel_id);
+        let host_step = resolved
+            .resolution_trace
+            .iter()
+            .find(|step| step.stage == ChannelResolutionStage::Host)
+            .unwrap();
+        assert_eq!(host_step.outcome, ChannelResolutionOutcome::Rejected);
+        assert_eq!(host_step.detail, expected);
+    }
+}
+
+#[tokio::test]
+async fn fallback_target_breaks_equal_creation_times_by_id() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "tenant").await;
+    let service = ChannelService::new(db.clone());
+    let channel_id = create_channel(&service, tenant_id, "fallback").await;
+    for (target_type, value, id) in [
+        ("mobile_app", "later-id", 2),
+        ("api_client", "earlier-id", 1),
+    ] {
+        let target = service
+            .add_target(
+                channel_id,
+                CreateChannelTargetInput {
+                    target_type: target_type.into(),
+                    value: value.into(),
+                    is_primary: false,
+                    settings: None,
+                },
+            )
+            .await
+            .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE channel_targets SET id = ?, created_at = '2026-01-01 00:00:00+00:00' WHERE id = ?",
+            [Uuid::from_u128(id).into(), target.id.into()],
+        )).await.unwrap();
+    }
+
+    let ctx = ServerRuntimeContext::new(db, test_settings());
+    let facts = RequestFacts {
+        tenant_id,
+        ..Default::default()
+    };
+    let resolved = resolve_channel_context_for_facts(&ctx, facts)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.target_type.as_deref(), Some("api_client"));
+    assert_eq!(resolved.target_value.as_deref(), Some("earlier-id"));
 }
 
 #[test]

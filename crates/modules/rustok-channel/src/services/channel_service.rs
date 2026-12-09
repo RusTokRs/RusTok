@@ -2544,6 +2544,7 @@ impl ChannelService {
             .filter(channel_target::Column::ChannelId.is_in(channel_ids.clone()))
             .order_by_desc(channel_target::Column::IsPrimary)
             .order_by_asc(channel_target::Column::CreatedAt)
+            .order_by_asc(channel_target::Column::Id)
             .all(db)
             .await?;
         let module_bindings = channel_module_binding::Entity::find()

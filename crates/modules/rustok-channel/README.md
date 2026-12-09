@@ -105,6 +105,11 @@ and bindings cannot mix data from opposite sides of a concurrent commit.
 An in-flight read can finish against the old snapshot; cache generation
 checks and cross-replica reconciliation still govern cache freshness.
 
+The host cache partitions decisions by all admitted request facts. Valid host
+aliases share a canonical key; rejected hosts are keyed separately by their
+exact input because the resolution trace reports it. When a non-host route
+has no primary target, ties in target creation time are resolved by ID.
+
 Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
