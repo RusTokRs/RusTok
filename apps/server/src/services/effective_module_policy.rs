@@ -199,6 +199,21 @@ pub(super) async fn lock_static_module_policy_in_transaction(
     registry: &ModuleRegistry,
     tenant_id: uuid::Uuid,
 ) -> crate::error::Result<(i64, ModuleEffectivePolicy, ModulePolicyRevisionCursorState)> {
+    let (snapshot, policy, state) =
+        lock_static_module_policy_snapshot_in_transaction(db, tx, registry, tenant_id).await?;
+    Ok((snapshot.revision, policy, state))
+}
+
+async fn lock_static_module_policy_snapshot_in_transaction(
+    db: &DatabaseConnection,
+    tx: &sea_orm::DatabaseTransaction,
+    registry: &ModuleRegistry,
+    tenant_id: uuid::Uuid,
+) -> crate::error::Result<(
+    super::platform_composition::PlatformCompositionSnapshot,
+    ModuleEffectivePolicy,
+    ModulePolicyRevisionCursorState,
+)> {
     use crate::error::Error;
 
     let owner_snapshot =
@@ -231,12 +246,12 @@ pub(super) async fn lock_static_module_policy_in_transaction(
             tenant_id,
             "module.lifecycle",
             registry,
-            snapshot.manifest.settings.default_enabled,
+            snapshot.manifest.settings.default_enabled.iter().cloned(),
             corequisites,
         )
         .await
         .map_err(|error| Error::Message(format!("module policy lock failed: {error}")))?;
-    Ok((snapshot.revision, policy, state))
+    Ok((snapshot, policy, state))
 }
 
 /// Begin a Flex owner transaction with the tenant-parent fence only.
@@ -338,7 +353,16 @@ pub(super) async fn begin_governed_flex_write(
 
 /// Product executes this adapter on its own receipt-bound mutation transaction.
 #[cfg(feature = "mod-product")]
-pub(crate) struct ProductFlexWriteAdmission(pub(crate) Arc<ModuleRegistry>);
+pub(crate) struct ProductFlexWriteAdmission(ModuleRegistry);
+
+#[cfg(feature = "mod-product")]
+impl ProductFlexWriteAdmission {
+    pub(crate) fn shared(
+        registry: ModuleRegistry,
+    ) -> Arc<dyn rustok_product::services::catalog::ProductAttachedValuesWriteAdmission> {
+        Arc::new(Self(registry))
+    }
+}
 
 #[cfg(feature = "mod-product")]
 #[async_trait]
@@ -372,15 +396,106 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
         {
             return Err(denied());
         }
-        let (_, policy, _) =
-            lock_static_module_policy_in_transaction(db, transaction, &self.0, tenant_id)
+        let (snapshot, policy, _) =
+            lock_static_module_policy_snapshot_in_transaction(db, transaction, &self.0, tenant_id)
                 .await
                 .map_err(|error| unavailable(&error))?;
-        if !policy.decision("flex").enabled || !policy.decision("product").enabled {
+        // A retained override and a stale process registry do not confer deployment membership.
+        if ["flex", "product"].into_iter().any(|slug| {
+            !snapshot.manifest.modules.contains_key(slug) || !policy.decision(slug).enabled
+        }) {
             return Err(denied());
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, feature = "mod-product"))]
+#[tokio::test]
+async fn product_flex_write_admission_checks_both_live_module_decisions() {
+    use crate::models::{_entities::tenant_modules, tenants};
+    use rustok_api::PortErrorKind;
+    use rustok_migrations::SqliteTestMigrator;
+    use rustok_test_utils::db::setup_test_db_with_migrations;
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set, TransactionTrait};
+
+    let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+    let tenant = tenants::ActiveModel::new("Product Flex", "product-flex")
+        .insert(&db)
+        .await
+        .unwrap();
+    let registry = ModuleRegistry::new()
+        .register(flex::FlexModule)
+        .register(rustok_events_module::EventsModule)
+        .register(rustok_taxonomy::TaxonomyModule)
+        .register(rustok_product::ProductModule);
+    let admission = ProductFlexWriteAdmission::shared(registry);
+
+    let txn = db.begin().await.unwrap();
+    assert_eq!(
+        admission
+            .admit_in_transaction(&db, &txn, tenant.id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    txn.rollback().await.unwrap();
+
+    let mut manifest: crate::modules::ModulesManifest =
+        toml::from_str(include_str!("../../../../modules.toml")).unwrap();
+    manifest
+        .modules
+        .retain(|slug, _| matches!(slug.as_str(), "flex" | "taxonomy" | "events" | "product"));
+    manifest.settings.default_enabled = vec!["flex".into(), "taxonomy".into(), "product".into()];
+    let snapshot = PlatformCompositionService::manifest_snapshot_json(&manifest).unwrap();
+    ModuleControlPlane::new(db.clone())
+        .composition()
+        .ensure_active_snapshot(&snapshot, "product-flex-test")
+        .await
+        .unwrap();
+
+    for slug in ["flex", "product"] {
+        let txn = db.begin().await.unwrap();
+        admission
+            .admit_in_transaction(&db, &txn, tenant.id)
+            .await
+            .unwrap();
+        txn.rollback().await.unwrap();
+        let now = chrono::Utc::now();
+        let disabled = tenant_modules::ActiveModel {
+            id: Set(uuid::Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            module_slug: Set(slug.into()),
+            enabled: Set(Some(false)),
+            settings: Set(serde_json::json!({})),
+            created_at: Set(now.into()),
+            updated_at: Set(now.into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let txn = db.begin().await.unwrap();
+        assert_eq!(
+            admission
+                .admit_in_transaction(&db, &txn, tenant.id)
+                .await
+                .unwrap_err()
+                .code,
+            "product.attached_values_module_disabled"
+        );
+        txn.rollback().await.unwrap();
+        tenant_modules::Entity::delete_by_id(disabled.id)
+            .exec(&db)
+            .await
+            .unwrap();
+    }
+    let txn = db.begin().await.unwrap();
+    admission
+        .admit_in_transaction(&db, &txn, tenant.id)
+        .await
+        .unwrap();
+    txn.rollback().await.unwrap();
 }
 
 impl EffectiveModulePolicyService {

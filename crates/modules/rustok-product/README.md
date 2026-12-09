@@ -50,7 +50,7 @@ providers use the same service endpoint and separate credentials. See the
 | Storefront lists and detail | gRPC serves filtered lists, facets, detail by Product ID or handle, and the existing REST and GraphQL list projections. Tagged list results require Taxonomy term names. The standalone owner returns a retryable unavailable error when it needs Taxonomy. |
 | SKU identity lookup and enumeration | Both Product identity-port operations use the same remote Product owner. |
 | Index replay and serving | Product and ProductVariant replay support gRPC to the owner. Channel convergence can run with separate databases. Absence watermarks and query admission still require the shared PostgreSQL profile. |
-| Flex attached values | Locale-aware reads and receipted update/delete use dedicated credentials on the selected read and command providers. |
+| Flex attached values | Locale-aware gRPC reads use a dedicated credential. Embedded update/delete require transaction-bound Modules policy; the standalone daemon rejects writes until that authority is wired. |
 | Flex schema reads | The host injects the embedded Flex schema-read port for Product and variant catalog projections. The standalone service can instead use a local, versioned projection of Flex definitions for catalog reads, commands and attached values. |
 | Schema reads and Index tag hydration | Consumers requiring these capabilities still receive typed unavailable in the default external runtime. |
 | Native admin list/facets and schema operations | Some paths still construct embedded owner services. |
@@ -206,10 +206,15 @@ and on the host selecting the gRPC read provider to enable `ReadAttachedValues`.
 This credential must differ from both catalog credentials and is authorized only
 for this RPC. The host authorizes Flex callers before delegation. The Product
 service uses its configured service actor and validates the delegated tenant.
-For `UpdateAttachedValues` and `DeleteAttachedValues`, enable catalog commands
-and set `RUSTOK_PRODUCT_ATTACHED_VALUES_WRITE_GRPC_BEARER_TOKEN` on both processes.
-Use a credential distinct from the configured catalog and attached-value read
-credentials. Retrying a command uses the original key and payload. See the
+`UpdateAttachedValues` and `DeleteAttachedValues` require a trusted
+transaction-bound admission provider. Embedded Product locks the active tenant,
+composition and Modules lifecycle cursor before the Product row and checks both
+Flex and Product on that transaction. Successful retries on a configured owner
+replay the committed receipt without a new write. The standalone daemon currently
+has no commit-time Modules authority: authenticated mutation RPCs return
+`product.attached_values_policy_unavailable` before receipt admission. A write
+credential or a Flex schema projection is not a lifecycle authority. Attached
+reads and other catalog commands are unchanged. See the
 [caller contract](ports/README.md#deployment-configuration).
 
 ### Schema preflight

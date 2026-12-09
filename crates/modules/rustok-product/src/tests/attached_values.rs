@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use rustok_api::{PortActor, PortErrorKind};
 use rustok_outbox_storage::{
@@ -19,6 +25,24 @@ fn read_context(tenant: Uuid, locale: &str) -> PortContext {
         "test-attached-values",
     )
     .with_deadline(Duration::from_secs(5))
+}
+
+struct TestWriteAdmission(AtomicBool);
+
+#[async_trait::async_trait]
+impl ProductAttachedValuesWriteAdmission for TestWriteAdmission {
+    async fn admit_in_transaction(
+        &self,
+        _db: &DatabaseConnection,
+        _transaction: &DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> Result<(), PortError> {
+        if self.0.load(Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err(PortError::forbidden("test.module_disabled", "Module disabled"))
+        }
+    }
 }
 
 #[tokio::test]
@@ -100,6 +124,49 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
         db.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
     );
+    assert_eq!(
+        catalog
+            .update_attached_values(write(tenant, "en", "no-authority"), id, None)
+            .await
+            .unwrap_err()
+            .code,
+        "product.attached_values_policy_unavailable"
+    );
+    assert_eq!(
+        catalog
+            .delete_attached_values(write(tenant, "en", "no-authority-delete"), id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    let admission = Arc::new(TestWriteAdmission(AtomicBool::new(false)));
+    let catalog = catalog.with_attached_values_write_admission(admission.clone());
+    assert_eq!(
+        catalog
+            .update_attached_values(
+                write(tenant, "en", "denied"),
+                id,
+                Some(json!({"badge": "must not persist"})),
+            )
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    assert_eq!(
+        catalog
+            .delete_attached_values(write(tenant, "en", "denied-delete"), id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let unchanged = product::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+    assert_eq!(unchanged.revision, 1);
+    assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
+    admission.0.store(true, Ordering::SeqCst);
+
     let mut no_deadline = read_context(tenant, "en");
     no_deadline.deadline_ms = None;
     assert_eq!(

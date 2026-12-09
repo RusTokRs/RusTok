@@ -250,6 +250,22 @@ async fn cache_generation(db: &DatabaseConnection) -> Result<i64, sea_orm::DbErr
     row.try_get("", "generation")
 }
 
+struct FixtureProductFlexAdmission;
+
+#[async_trait::async_trait]
+impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
+    for FixtureProductFlexAdmission
+{
+    async fn admit_in_transaction(
+        &self,
+        _db: &DatabaseConnection,
+        _transaction: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> Result<(), PortError> {
+        Ok(())
+    }
+}
+
 async fn verify_standalone_refresh(
     binary: &str,
     (source_url, target_url): (&str, &str),
@@ -411,7 +427,8 @@ async fn verify_standalone_refresh(
         target.clone(),
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(target.clone()))),
     )
-    .with_projected_flex_schema();
+    .with_projected_flex_schema()
+    .with_attached_values_write_admission(Arc::new(FixtureProductFlexAdmission));
     let embedded_context = write_context.clone().with_idempotency_key("embedded-write");
     assert_eq!(
         embedded
@@ -450,6 +467,19 @@ async fn verify_standalone_refresh(
     assert_eq!(
         remote
             .update_attached_values(write_context.clone(), remote_product, patch.clone())
+            .await
+            .expect_err("A schema projection is not a module lifecycle authority")
+            .kind,
+        PortErrorKind::Unavailable
+    );
+    // Seed a second admitted owner write to retain the worker backlog/dispatch proof.
+    assert_eq!(
+        embedded
+            .update_attached_values(
+                write_context.clone().with_idempotency_key("embedded-second-product"),
+                remote_product,
+                patch.clone(),
+            )
             .await?,
         patch
     );
@@ -484,19 +514,12 @@ async fn verify_standalone_refresh(
     .with_attached_values_authentication(auth);
     assert_eq!(
         reopened
-            .update_attached_values(write_context.clone(), remote_product, patch.clone())
-            .await?,
-        patch
+            .delete_attached_values(write_context, remote_product)
+            .await
+            .expect_err("Standalone restart must not bypass owner admission")
+            .kind,
+        PortErrorKind::Unavailable
     );
-    let changed_retry = reopened
-        .update_attached_values(
-            write_context,
-            remote_product,
-            Some(serde_json::json!({"badge": "silver"})),
-        )
-        .await
-        .expect_err("A receipt key cannot be reused for a different attached value");
-    assert_eq!(changed_retry.kind, PortErrorKind::Conflict);
     if let Some(mut taxonomy) = taxonomy {
         let provider = GrpcProductCatalogReadProvider::connect(catalog_endpoint)
             .await?
