@@ -195,6 +195,12 @@ non-moderator selection while explicit statuses are exact. Anonymous requests
 require the tenant public settings capability and no-channel storefront visibility.
 The bounded admitted sequence (including lookahead) is revalidated after hydration;
 contextless reads cannot grant access using absent trust or membership facts.
+The category cursor applies inherited base and richer audience constraints before
+its page/lookahead and rechecks admission and localized projections after hydration.
+The public exact-ID unread summary requires current topic admission for every unique
+ID, including deleted/missing denial; request-bound list owners use a sibling-only
+projection for their preselected IDs. The legacy storefront unread composition
+also selects through the complete audience list with local facts only.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

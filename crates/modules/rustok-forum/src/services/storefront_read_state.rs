@@ -20,7 +20,6 @@ use crate::services::read_tracking::{
     ForumTopicReadState, ForumTopicReadStateService, ForumVisibilityScopedReadStateService,
 };
 use crate::services::topic_audience_list::ForumTopicAudienceListService;
-use crate::services::topic_facade::TopicService;
 
 pub type ForumTopicUnreadSummary = TopicUnreadSummaryReadModel;
 
@@ -228,10 +227,10 @@ impl ForumStorefrontReadStateService {
                 "Forum storefront unread page size must be between 1 and {MAX_FORUM_READ_LIMIT}"
             )));
         }
-        let page = TopicService::new(self.db.clone(), self.event_bus.clone())
+        let page = ForumTopicAudienceListService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings.clone())
-            .list_storefront_visible_with_locale_fallback(
+            .list_contextless_storefront_visible(
                 tenant_id,
                 security.clone(),
                 filter,
@@ -252,7 +251,7 @@ impl ForumStorefrontReadStateService {
     ) -> ForumResult<ForumStorefrontUnreadTopicPage> {
         let summaries = ForumReadModelService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .summarize_topic_ids(
+            .summarize_admitted_topic_ids(
                 tenant_id,
                 security,
                 topics.iter().map(|topic| topic.id).collect(),

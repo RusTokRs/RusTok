@@ -29,6 +29,9 @@ use crate::ports::taxonomy::{
     ForumTaxonomyCategorySnapshot, ForumTaxonomyPort, NoopForumTaxonomyPort,
 };
 use crate::richtext::project_stored_discussion;
+use crate::services::category_audience_visibility::{
+    ForumCategoryAudienceViewer, ForumCategoryAudienceVisibilityService,
+};
 use crate::services::engagement_mode::ForumSettingsProviders;
 use crate::services::pending_visibility::{reply_owner_read_condition, topic_owner_read_condition};
 use crate::services::rbac::enforce_scope;
@@ -85,6 +88,17 @@ impl ForumReadModelService {
             .as_deref()
             .map(decode_category_cursor)
             .transpose()?;
+        let viewer = ForumCategoryAudienceViewer::for_contextless_read(security.clone())?;
+        let visibility = ForumCategoryAudienceVisibilityService::without_facts_provider(self.db.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_settings_providers(self.settings.clone());
+        if !viewer.is_authenticated() && !visibility.anonymous_reading_allowed(tenant_id).await? {
+            return Ok(CategoryCursorPage {
+                items: Vec::new(),
+                next_cursor: None,
+                has_more: false,
+            });
+        }
 
         let categories = forum_category::Entity::find()
             .filter(forum_category::Column::TenantId.eq(tenant_id))
@@ -148,7 +162,20 @@ impl ForumReadModelService {
             });
         }
 
-        let has_more = rows.len() > limit;
+        // Authorization precedes the output window, including its lookahead.
+        // Keep only the bounded visible sequence, not a cursor into hidden rows.
+        let mut admitted = Vec::with_capacity(limit + 1);
+        for row in rows {
+            if visibility.is_category_visible(tenant_id, row.owner.id, &viewer).await? {
+                admitted.push(row);
+                if admitted.len() > limit {
+                    break;
+                }
+            }
+        }
+        let has_more = admitted.len() > limit;
+        let admitted_ids = admitted.iter().map(|row| row.owner.id).collect::<Vec<_>>();
+        let mut rows = admitted;
         rows.truncate(limit);
         let page_ids = rows.iter().map(|row| row.owner.id).collect::<Vec<_>>();
         let subscriptions = SubscriptionService::new(self.db.clone())
@@ -160,6 +187,31 @@ impl ForumReadModelService {
         } else {
             None
         };
+
+        // A category move can change its inherited policy and parent metadata.
+        // Re-read the exact projected identities, including the lookahead.
+        if !admitted_ids.is_empty() {
+            let current = self.taxonomy_port.load_scoped_categories(
+                (&self.db).into(), tenant_id, Some(&admitted_ids),
+                &requested_locale, fallback_locale.as_deref(),
+            ).await?;
+            let current_by_id = current.into_iter()
+                .map(|projection| (projection.id, projection))
+                .collect::<HashMap<_, _>>();
+            for id in &admitted_ids {
+                if !visibility.is_category_visible(tenant_id, *id, &viewer).await? {
+                    // Do not identify a category that is no longer visible.
+                    return Ok(CategoryCursorPage {
+                        items: Vec::new(), next_cursor: None, has_more: false,
+                    });
+                }
+            }
+            if current_by_id.len() != admitted_ids.len()
+                || rows.iter().any(|row| current_by_id.get(&row.owner.id) != Some(&row.canonical))
+            {
+                return Err(ForumError::Validation("Forum category projection changed during read".into()));
+            }
+        }
 
         let items = rows
             .into_iter()
@@ -287,11 +339,8 @@ impl ForumReadModelService {
         })
     }
 
-    /// Returns canonical unread summaries for a caller-supplied bounded topic ID set.
-    ///
-    /// Visibility remains the caller's responsibility. Storefront transports use
-    /// this only after the owner storefront-visible topic query has selected the
-    /// exact IDs that may be presented to the current channel.
+    /// Contextless exact owner read: every supplied topic must be admitted,
+    /// even when only aggregate metadata rather than a body is requested.
     pub async fn summarize_topic_ids(
         &self,
         tenant_id: Uuid,
@@ -299,16 +348,35 @@ impl ForumReadModelService {
         topic_ids: Vec<Uuid>,
     ) -> ForumResult<Vec<TopicUnreadSummaryReadModel>> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
-        let user_id = security.user_id.ok_or_else(|| {
-            ForumError::forbidden(
-                "Authenticated user context is required for topic unread summaries",
-            )
-        })?;
-        if topic_ids.len() > MAX_FORUM_READ_LIMIT as usize {
-            return Err(ForumError::Validation(format!(
-                "Forum topic unread summaries are limited to {MAX_FORUM_READ_LIMIT} topic IDs"
-            )));
+        require_unread_user(&security)?;
+        validate_summary_limit(topic_ids.len())?;
+        let (viewer, scope) = topic_read_model_viewer(&security)?;
+        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_settings_providers(self.settings.clone());
+        let mut seen = HashSet::with_capacity(topic_ids.len());
+        let mut admissions = Vec::with_capacity(topic_ids.len());
+        for id in topic_ids.iter().copied().filter(|id| seen.insert(*id)) {
+            let admission = visibility.admit_exact_read(tenant_id, id, scope.as_ref(), &viewer)
+                .await?.ok_or(ForumError::TopicNotFound(id))?;
+            admissions.push(admission);
         }
+        let summaries = self.summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids).await?;
+        self.recheck_topic_admissions(tenant_id, &security, &admissions).await?;
+        Ok(summaries)
+    }
+
+    /// Internal projection for exact IDs selected by the request-bound audience
+    /// list owner. Never expose this as an arbitrary-ID transport endpoint.
+    pub(super) async fn summarize_admitted_topic_ids(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        topic_ids: Vec<Uuid>,
+    ) -> ForumResult<Vec<TopicUnreadSummaryReadModel>> {
+        enforce_scope(&security, Resource::ForumTopics, Action::List)?;
+        let user_id = require_unread_user(&security)?;
+        validate_summary_limit(topic_ids.len())?;
 
         let mut seen = HashSet::with_capacity(topic_ids.len());
         let topic_ids = topic_ids
@@ -319,12 +387,7 @@ impl ForumReadModelService {
         topic_ids
             .into_iter()
             .map(|topic_id| {
-                summaries.get(&topic_id).copied().ok_or_else(|| {
-                    ForumError::Validation(
-                        "Forum topic unread summary is unavailable for the bounded topic set"
-                            .to_string(),
-                    )
-                })
+                summaries.get(&topic_id).copied().ok_or(ForumError::TopicNotFound(topic_id))
             })
             .collect()
     }
@@ -770,6 +833,24 @@ struct AdmittedTopicRows {
     has_more: bool,
 }
 
+fn require_unread_user(security: &SecurityContext) -> ForumResult<Uuid> {
+    if security.actor_kind != SecurityActorKind::User {
+        return Err(ForumError::forbidden("Authenticated user context is required for topic unread summaries"));
+    }
+    security.user_id.filter(|id| !id.is_nil()).ok_or_else(|| {
+        ForumError::forbidden("Authenticated user context is required for topic unread summaries")
+    })
+}
+
+fn validate_summary_limit(count: usize) -> ForumResult<()> {
+    if count > MAX_FORUM_READ_LIMIT as usize {
+        return Err(ForumError::Validation(format!(
+            "Forum topic unread summaries are limited to {MAX_FORUM_READ_LIMIT} topic IDs"
+        )));
+    }
+    Ok(())
+}
+
 fn topic_read_model_viewer(
     security: &SecurityContext,
 ) -> ForumResult<(ForumTopicAudienceViewer, Option<ForumTopicVisibilityScope>)> {
@@ -967,6 +1048,7 @@ LEFT JOIN forum_topic_revisions unread_revision
  AND unread_revision.topic_id = topic.id
  AND unread_revision.id > COALESCE(state.last_read_revision, 0)
 WHERE topic.tenant_id = ?
+  AND topic.deleted_at IS NULL
   AND topic.id IN ({placeholders})
 GROUP BY
     topic.id,

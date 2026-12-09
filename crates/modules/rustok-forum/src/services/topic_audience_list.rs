@@ -155,6 +155,23 @@ impl ForumTopicAudienceListService {
         .await
     }
 
+    /// Compatibility callers without transport context still enforce the complete
+    /// storefront audience using only local facts; missing owner facts deny.
+    pub(super) async fn list_contextless_storefront_visible(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        filter: ListTopicsFilter,
+        fallback_locale: Option<&str>,
+        channel_slug: Option<&str>,
+    ) -> ForumResult<ForumTopicAudiencePage> {
+        let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?;
+        self.list_visible(
+            tenant_id, security, viewer, filter, fallback_locale,
+            TopicListAudience::Storefront { channel_slug },
+        ).await
+    }
+
     /// Exact authenticated owner/admin topic list. The effective locale comes from the
     /// validated caller context and overrides any locale in the filter so the page and the
     /// audience facts always describe the same request.
@@ -239,7 +256,7 @@ impl ForumTopicAudienceListService {
                 .await?;
             let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
             let summaries = read_model
-                .summarize_topic_ids(tenant_id, security.clone(), topic_ids.clone())
+                .summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids.clone())
                 .await?;
             let topics = read_model
                 .materialize_topic_ids_for_audience(
@@ -282,7 +299,7 @@ impl ForumTopicAudienceListService {
 
             let topic_ids = page.items.iter().map(|topic| topic.id).collect::<Vec<_>>();
             let summaries = read_model
-                .summarize_topic_ids(tenant_id, security.clone(), topic_ids)
+                .summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids)
                 .await?;
             let mut summaries_by_id = summaries
                 .into_iter()
