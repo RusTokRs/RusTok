@@ -180,6 +180,14 @@ cursor read models preserve the configured engagement settings. Vote summaries
 suppress internal votes only for Reactions mode or its specific missing capability;
 other settings capability failures remain typed errors. The topic cursor read
 model also retains the selected Taxonomy provider for inherited base visibility.
+The position-based reply cursor projection now requires parent-topic read authority
+and the exact current topic audience before selecting rows. It uses the configured
+Taxonomy and settings providers, filters non-public replies by author/moderation
+before lookahead, and rechecks parent admission and bounded reply identities before
+returning content or a cursor. Anonymous requests use the public storefront gate
+without a channel; denied pages are empty, and missing external audience facts
+never grant contextless owner access. Reply previews use the canonical RichText
+plain-text projection rather than raw stored JSON.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

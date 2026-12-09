@@ -17,7 +17,8 @@ use rustok_forum::{
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
     ForumTopicAudiencePolicyService, ForumTopicAudienceReadService, ForumTopicMergeService,
     MergeForumTopicInput, ModerationService, CreateReplyInput, ReplyService,
-    ForumReplyAudienceReadService, ListRepliesFilter, UpdateTopicInput, UpdateReplyInput,
+    ForumReadModelService, ForumReplyAudienceReadService, ListRepliesFilter, ReplyCursorQuery,
+    UpdateTopicInput, UpdateReplyInput,
     SetForumCategoryAudiencePolicyInput, SetForumTopicAudiencePolicyInput, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -1024,4 +1025,103 @@ async fn author_edits_require_current_parent_audience_even_without_new_content()
         .await.expect("admitted author reply edit");
     replies.update(tenant_id, reply.id, admin, reply_edit())
         .await.expect("operator Update:All remains available");
+}
+
+#[tokio::test]
+async fn reply_position_read_model_applies_parent_and_moderation_admission_before_paging() {
+    let (db, event_bus) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let reader_id = Uuid::new_v4();
+    for user in [admin_id, reader_id] {
+        insert_user(&db, tenant_id, user).await;
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let reader = SecurityContext::new(UserRole::Customer, Some(reader_id));
+    let category = create_category(&db, tenant_id, admin.clone(), "reply-projection", None).await;
+    let topic = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+        .create(
+            tenant_id, admin.clone(),
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category,
+                title: "Reply projection fixture".into(),
+                slug: Some("reply-projection-fixture".into()),
+                body: rustok_api::RichTextDocument::single_paragraph("Parent body"),
+                metadata: serde_json::json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        ).await.expect("topic fixture");
+    let replies = ReplyService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let mut reply_ids = Vec::new();
+    for index in 0..3 {
+        reply_ids.push(replies.create(
+            tenant_id, admin.clone(), topic.id,
+            CreateReplyInput {
+                locale: "en".into(),
+                content: rustok_api::RichTextDocument::single_paragraph(format!("Reply {index}")),
+                parent_reply_id: None,
+            },
+        ).await.expect("reply fixture").id);
+    }
+    ModerationService::new(db.clone(), event_bus.clone())
+        .hide_reply(tenant_id, reply_ids[1], topic.id, admin.clone())
+        .await.expect("hide middle reply");
+
+    let service = ForumReadModelService::new(db.clone())
+        .with_settings_providers(default_public_settings());
+    let query = ReplyCursorQuery { limit: Some(1), ..Default::default() };
+    let first = service.list_replies(tenant_id, reader.clone(), topic.id, query.clone())
+        .await.expect("first visible page");
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].id, reply_ids[0]);
+    assert_eq!(first.items[0].content_preview, "Reply 0");
+    assert!(first.has_more);
+    let next_query = ReplyCursorQuery { cursor: first.next_cursor.clone(), ..query.clone() };
+    let second = service.list_replies(tenant_id, reader.clone(), topic.id, next_query.clone())
+        .await.expect("second visible page");
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.items[0].id, reply_ids[2]);
+    assert!(!second.has_more);
+    assert!(second.next_cursor.is_none());
+
+    let public = service.list_replies(tenant_id, SecurityContext::public_read(), topic.id,
+        ReplyCursorQuery::default()).await.expect("public page");
+    assert_eq!(public.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![reply_ids[0], reply_ids[2]]);
+    let staff = service.list_replies(tenant_id, admin.clone(), topic.id,
+        ReplyCursorQuery::default()).await.expect("moderator page");
+    assert_eq!(staff.items.len(), 3);
+    assert_eq!(staff.items[1].id, reply_ids[1]);
+    assert_eq!(staff.items[1].status, "hidden");
+
+    let policies = ForumTopicAudiencePolicyService::new(db.clone());
+    policies.set(tenant_id, topic.id, admin.clone(), SetForumTopicAudiencePolicyInput {
+        constraints: ForumAudienceConstraints {
+            deny_user_ids: vec![reader_id],
+            ..Default::default()
+        },
+    }).await.expect("revoke reader");
+    assert!(matches!(
+        service.list_replies(tenant_id, reader.clone(), topic.id, next_query).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic.id
+    ));
+    policies.set(tenant_id, topic.id, admin, SetForumTopicAudiencePolicyInput {
+        constraints: ForumAudienceConstraints {
+            minimum_trust_level: Some(5),
+            ..Default::default()
+        },
+    }).await.expect("require external facts");
+    assert!(matches!(
+        service.list_replies(tenant_id, reader, topic.id, query.clone()).await,
+        Err(ForumError::TopicNotFound(id)) if id == topic.id
+    ));
+    let denied = service.list_replies(tenant_id, SecurityContext::public_read(), topic.id, query)
+        .await.expect("public denial is an empty page");
+    assert!(denied.items.is_empty());
+    assert!(!denied.has_more);
+    assert!(denied.next_cursor.is_none());
 }

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Statement, Value, sea_query::Expr,
 };
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_content::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
-use rustok_core::SecurityContext;
+use rustok_core::{SecurityActorKind, SecurityContext};
 
 use crate::dto::{
     CategoryCursorPage, CategoryCursorQuery, CategoryReadModel, MAX_FORUM_CATEGORY_TREE_NODES,
@@ -28,10 +28,16 @@ use crate::error::{ForumError, ForumResult};
 use crate::ports::taxonomy::{
     ForumTaxonomyCategorySnapshot, ForumTaxonomyPort, NoopForumTaxonomyPort,
 };
+use crate::richtext::project_stored_discussion;
 use crate::services::engagement_mode::ForumSettingsProviders;
+use crate::services::pending_visibility::reply_owner_read_condition;
 use crate::services::rbac::enforce_scope;
 use crate::services::subscription::SubscriptionService;
 use crate::services::topic::{order_topic_list, topic_list_after_condition, topic_list_cursor};
+use crate::services::topic_audience_visibility::{
+    ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
+};
+use crate::services::topic_visibility::ForumTopicVisibilityScope;
 use crate::services::vote::VoteService;
 use crate::state_machine::TopicStatus;
 
@@ -372,6 +378,9 @@ impl ForumReadModelService {
         .await
     }
 
+    /// Position-ordered owner projection. This contextless API can evaluate local
+    /// selectors only; transport callers needing external facts must use the
+    /// audience-aware reply services instead of assuming missing facts grant access.
     pub async fn list_replies(
         &self,
         tenant_id: Uuid,
@@ -380,13 +389,52 @@ impl ForumReadModelService {
         query: ReplyCursorQuery,
     ) -> ForumResult<ReplyCursorPage> {
         enforce_scope(&security, Resource::ForumReplies, Action::List)?;
+        enforce_scope(&security, Resource::ForumTopics, Action::Read)?;
+        if security.actor_kind == SecurityActorKind::User
+            && security.user_id.is_none_or(|id| id.is_nil())
+        {
+            return Err(ForumError::forbidden("Forum reply read requires an authenticated user"));
+        }
         let locale = normalized_locale(query.locale.as_deref())?;
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
         let limit = bounded_forum_read_limit(query.limit);
+        let denied = || {
+            if security.is_public_read() {
+                Ok(ReplyCursorPage {
+                    items: Vec::new(),
+                    next_cursor: None,
+                    has_more: false,
+                })
+            } else {
+                Err(ForumError::TopicNotFound(topic_id))
+            }
+        };
+        let viewer = if security.is_public_read() {
+            ForumTopicAudienceViewer::public()
+        } else {
+            ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?
+        };
+        // This projection carries no route channel. Anonymous reads must not
+        // bypass the storefront channel or tenant-wide public-reading gate.
+        let scope = if security.is_public_read() {
+            Some(ForumTopicVisibilityScope::storefront(None)?)
+        } else {
+            None
+        };
+        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_settings_providers(self.settings.clone());
+        let Some(admission) = visibility
+            .admit_exact_read(tenant_id, topic_id, scope.as_ref(), &viewer)
+            .await?
+        else {
+            return denied();
+        };
 
         let mut select = forum_reply::Entity::find()
             .filter(forum_reply::Column::TenantId.eq(tenant_id))
-            .filter(forum_reply::Column::TopicId.eq(topic_id));
+            .filter(forum_reply::Column::TopicId.eq(topic_id))
+            .filter(reply_owner_read_condition(&security));
         if let Some(cursor) = query.cursor.as_deref() {
             let cursor = decode_reply_cursor(cursor)?;
             select = select.filter(
@@ -400,20 +448,25 @@ impl ForumReadModelService {
             );
         }
 
-        let mut replies = select
+        // Capture selected reply identities and their localized bodies in the
+        // same database snapshot. Do not retain it across settings/engagement reads.
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let replies = select
             .order_by_asc(forum_reply::Column::Position)
             .order_by_asc(forum_reply::Column::Id)
             .limit(limit + 1)
-            .all(&self.db)
+            .all(&txn)
             .await?;
         let has_more = replies.len() > limit as usize;
-        replies.truncate(limit as usize);
-        let next_cursor = has_more
-            .then(|| replies.last().map(encode_reply_cursor))
-            .flatten();
+        let next_cursor = if has_more {
+            replies.get(limit as usize - 1).map(encode_reply_cursor)
+        } else {
+            None
+        };
 
-        let ids = replies.iter().map(|item| item.id).collect::<Vec<_>>();
-        let bodies = reply_bodies_by_id(&self.db, tenant_id, &ids).await?;
+        let ids = replies.iter().take(limit as usize).map(|item| item.id).collect::<Vec<_>>();
+        let bodies = reply_bodies_by_id(&txn, tenant_id, &ids).await?;
+        txn.commit().await?;
         let votes = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
             .reply_vote_summaries(tenant_id, &ids, security.user_id)
@@ -426,7 +479,8 @@ impl ForumReadModelService {
             .map(|solution| solution.reply_id);
 
         let items = replies
-            .into_iter()
+            .iter()
+            .take(limit as usize)
             .map(|reply| {
                 let localized = bodies.get(&reply.id).cloned().unwrap_or_default();
                 let resolved = resolve_by_locale_with_fallback(
@@ -435,12 +489,16 @@ impl ForumReadModelService {
                     fallback_locale.as_deref(),
                     |body| body.locale.as_str(),
                 );
-                let content = resolved
-                    .item
-                    .map(|body| body.body.clone())
-                    .unwrap_or_default();
+                let body = resolved.item.ok_or_else(|| {
+                    ForumError::Validation("Forum reply body is unavailable".to_string())
+                })?;
+                let content_preview = project_stored_discussion(&body.body)?
+                    .plain_text
+                    .chars()
+                    .take(200)
+                    .collect();
                 let vote = votes.get(&reply.id).copied().unwrap_or_default();
-                ReplyReadModel {
+                Ok(ReplyReadModel {
                     id: reply.id,
                     topic_id: reply.topic_id,
                     author_id: reply.author_id,
@@ -451,16 +509,41 @@ impl ForumReadModelService {
                     available_locales: available_locales_from(&localized, |body| {
                         body.locale.as_str()
                     }),
-                    content_preview: content.chars().take(200).collect(),
+                    content_preview,
                     status: reply.status.to_string(),
                     vote_score: vote.score,
                     current_user_vote: vote.current_user_vote,
                     is_solution: Some(reply.id) == solution_reply_id,
                     created_at: reply.created_at.to_rfc3339(),
                     updated_at: reply.updated_at.to_rfc3339(),
-                }
+                })
             })
-            .collect();
+            .collect::<ForumResult<Vec<_>>>()?;
+
+        // Recheck the bounded selected identities, including the lookahead that
+        // justifies a next cursor. A concurrent moderation or move must not
+        // release content or paging metadata from the previous admission.
+        if !replies.is_empty() {
+            let current = forum_reply::Entity::find()
+                .filter(forum_reply::Column::TenantId.eq(tenant_id))
+                .filter(forum_reply::Column::TopicId.eq(topic_id))
+                .filter(forum_reply::Column::Id.is_in(
+                    replies.iter().map(|reply| reply.id).collect::<Vec<_>>(),
+                ))
+                .order_by_asc(forum_reply::Column::Position)
+                .order_by_asc(forum_reply::Column::Id)
+                .all(&self.db)
+                .await?;
+            if current != replies {
+                return denied();
+            }
+        }
+        if !visibility
+            .exact_read_still_current(tenant_id, &admission, scope.as_ref(), &viewer)
+            .await?
+        {
+            return denied();
+        }
 
         Ok(ReplyCursorPage {
             items,
@@ -877,7 +960,7 @@ async fn topic_translations_by_id(
 }
 
 async fn reply_bodies_by_id(
-    db: &DatabaseConnection,
+    txn: &DatabaseTransaction,
     tenant_id: Uuid,
     ids: &[Uuid],
 ) -> ForumResult<HashMap<Uuid, Vec<forum_reply_body::Model>>> {
@@ -887,7 +970,7 @@ async fn reply_bodies_by_id(
     let rows = forum_reply_body::Entity::find()
         .filter(forum_reply_body::Column::TenantId.eq(tenant_id))
         .filter(forum_reply_body::Column::ReplyId.is_in(ids.to_vec()))
-        .all(db)
+        .all(txn)
         .await?;
     Ok(group_by(rows, |row| row.reply_id))
 }
