@@ -169,6 +169,14 @@ pub struct ChannelAdminLegacyNames {
     pub policy_sets: std::collections::BTreeMap<String, String>,
 }
 
+/// Exact editable values only, never the projected display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAdminExactNames {
+    pub locale: String,
+    pub channels: std::collections::BTreeMap<String, String>,
+    pub policy_sets: std::collections::BTreeMap<String, String>,
+}
+
 /// Each detail list contains its page and at most one extra, tenant-scoped
 /// selection from the URL. The totals count catalog entries, not pinned rows.
 pub struct ChannelAdminCatalog {
@@ -177,6 +185,7 @@ pub struct ChannelAdminCatalog {
     pub policy_sets: Vec<ChannelResolutionPolicySetDetailResponse>,
     pub policy_page: ChannelAdminPage,
     pub legacy_names: ChannelAdminLegacyNames,
+    pub exact_names: ChannelAdminExactNames,
     pub channel_options: Vec<ChannelAdminOption>,
 }
 
@@ -188,6 +197,8 @@ pub struct ChannelBootstrapResponse<C> {
     pub policy_sets: Vec<ChannelResolutionPolicySetDetailResponse>,
     pub policy_page: ChannelAdminPage,
     pub legacy_names: ChannelAdminLegacyNames,
+    #[serde(default)]
+    pub exact_names: ChannelAdminExactNames,
     pub channel_options: Vec<ChannelAdminOption>,
     pub available_modules: Vec<AvailableChannelModuleItem>,
     pub oauth_apps: Vec<AvailableChannelOauthAppItem>,

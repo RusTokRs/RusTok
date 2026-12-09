@@ -1160,7 +1160,7 @@
       "owner_slug": "channel",
       "resource_kind": "control_plane_copy",
       "readiness": "blocked",
-      "provider_status": "not_registered",
+      "provider_status": "registered",
       "field_profiles": [
         "plain_text"
       ],
@@ -1169,10 +1169,13 @@
       ],
       "ai_export": "restricted",
       "evidence_paths": [
-        "crates/modules/rustok-channel/README.md"
+        "crates/modules/rustok-channel/README.md",
+        "crates/modules/rustok-channel/src/translation_target.rs",
+        "crates/modules/rustok-channel/tests/lifecycle_invariants_sqlite.rs",
+        "crates/modules/rustok-channel/tests/lifecycle_invariants_postgres.rs"
       ],
       "blockers": [
-        "Separate technical channel identity from localizable operator display copy."
+        "Run the focused PostgreSQL and SQLite Channel translation regressions and retain reviewed workflow evidence before promoting readiness."
       ]
     },
     {

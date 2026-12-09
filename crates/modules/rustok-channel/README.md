@@ -14,7 +14,8 @@
   This does not certify the pre-existing cache/routing flows or promote their readiness.
 
 - Channel names can be authored in the admin's effective locale. The Translation
-  control-plane target is not available yet.
+  workbench exposes these names through the Channel-owned target
+  `channel/control_plane_copy`; runtime verification is still pending.
 
 
 ## Purpose
@@ -122,6 +123,20 @@ The migration refuses a rollback that would discard authored translations.
 The authenticated admin bootstrap exposes legacy text separately for the loaded
 cards. Operators can copy it into a draft and explicitly save a translation;
 ordinary reads still exclude it. Saving a translation does not modify the source.
+The edit field displays only the exact request locale; a runtime fallback is
+never prefilled into it. The separate display name can still use fallback.
+
+The Translation provider exposes `name` for two typed identities (channel and
+resolution policy set). Exact source and target names live in the same owner
+tables used by Channel admin. Missing exact sources, including legacy names
+stored as `und`, cannot start work. The workflow requires tenant-wide
+`settings:manage` on top of Translation permissions. Names are tenant-private
+and manual-only; slugs, settings, predicates and routing bindings are excluded.
+The owner checks resource and locale revisions under the normal write lock,
+commits the locale, change cursor, index event (when enabled), and owner
+operation receipt atomically, and uses the same durable cache invalidation as
+an ordinary edit. Existing names are baselined by migration. The content-free
+journal orders changes by commit within each tenant.
 
 
 ## Catalog and policy ordering

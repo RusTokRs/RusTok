@@ -170,6 +170,7 @@ fn model_dto_serde_roundtrips() {
             slug: "default".to_string(),
             name: "Default Channel".to_string(),
         }],
+        exact_names: Default::default(),
         legacy_names: crate::model::ChannelAdminLegacyNames {
             channels: [("chan-1".to_string(), "Imported channel title".to_string())].into(),
             policy_sets: [("set-1".to_string(), "Imported policy title".to_string())].into(),

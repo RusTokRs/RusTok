@@ -35,6 +35,8 @@ rustok-api.workspace = true
 rustok-channel-ports.workspace = true
 rustok-core = { workspace = true }
 rustok-events.workspace = true
+rustok-outbox-storage.workspace = true
+rustok-translation-targets.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 sea-orm.workspace = true

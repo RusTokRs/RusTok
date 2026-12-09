@@ -749,6 +749,18 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             })?;
     }
 
+    if registry.contains("channel") {
+        rustok_channel::translation_target::register_channel_translation_target_provider(
+            &mut extensions,
+            rustok_channel::ChannelService::for_mutation(db.clone(), runtime_ctx.shared_get()),
+        )
+        .map_err(|error| {
+            Error::Message(format!(
+                "Channel translation target provider registration failed: {error}"
+            ))
+        })?;
+    }
+
     #[cfg(feature = "mod-region")]
     rustok_region::register_region_translation_target_provider(&mut extensions, db.clone())
         .map_err(|error| {

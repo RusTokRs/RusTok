@@ -5,6 +5,8 @@ use rustok_ui_leptos::{Button, Checkbox, Input};
 pub(super) fn PolicyWorkbench(
     policy_sets: Vec<ChannelResolutionPolicySetDetail>,
     legacy_names: std::collections::BTreeMap<String, String>,
+    exact_names: std::collections::BTreeMap<String, String>,
+    edit_locale: String,
     channels: Vec<ChannelAdminOption>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
@@ -112,10 +114,13 @@ pub(super) fn PolicyWorkbench(
                         <div class="space-y-4">
                             {policy_sets.into_iter().map(|policy_set| {
                                 let legacy_name = legacy_names.get(&policy_set.policy_set.id).cloned();
+                                let exact_name = exact_names.get(&policy_set.policy_set.id).cloned();
                                 view! {
                                     <PolicySetCard
                                         policy_set=policy_set
                                         legacy_name=legacy_name
+                                        exact_name=exact_name
+                                        edit_locale=edit_locale.clone()
                                         channels=channels.clone()
                                         oauth_apps=oauth_apps.clone()
                                         token=token.clone()

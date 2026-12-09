@@ -268,7 +268,8 @@ contracts documented and source-locked.
    Index replay, and mounted admin checks before calling this runtime-verified.
    REST and native admin expose the legacy text only on the authorized cards
    being edited; copying it only pre-fills the draft. The Translation control-plane
-   integration remains follow-up work.
+   provider is registered for Channel names and policy set names. Run the exact-locale
+   workflow, replay, cursor, progress, and mounted admin regressions before promotion.
 
 2. **Verify the current tenant/concurrency invariants.** The lifecycle
    implementation in [#4826](https://github.com/RusTokRs/RusTok/pull/4826)

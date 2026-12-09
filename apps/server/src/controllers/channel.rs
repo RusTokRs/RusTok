@@ -100,6 +100,7 @@ async fn bootstrap(
         policy_page: catalog.policy_page,
         channel_options: catalog.channel_options,
         legacy_names: catalog.legacy_names,
+        exact_names: catalog.exact_names,
         available_modules,
         oauth_apps,
     }))

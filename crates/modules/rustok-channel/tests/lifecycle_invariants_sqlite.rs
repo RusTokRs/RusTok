@@ -201,7 +201,15 @@ async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks
         .into_iter()
         .find(|migration| migration.name() == "m20261208_000014_localize_channel_names")
         .expect("localization migration");
+    let journal = migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261209_000015_channel_translation_journal")
+        .expect("Translation journal migration");
     let schema = SchemaManager::new(&db);
+    journal
+        .down(&schema)
+        .await
+        .expect("roll back journal first");
     migration
         .down(&schema)
         .await
@@ -223,6 +231,41 @@ async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks
         [policy.into(), tenant.into()],
     )).await.expect("legacy policy");
     migration.up(&schema).await.expect("migrate legacy names");
+    journal
+        .up(&schema)
+        .await
+        .expect("baseline legacy resources");
+    let baseline = db.query_all_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "SELECT resource_id, locale, deleted FROM channel_translation_changes WHERE tenant_id = ? ORDER BY position",
+        [tenant.into()],
+    )).await.expect("baseline changes");
+    assert_eq!(baseline.len(), 2);
+    assert_eq!(
+        baseline[0]
+            .try_get::<Uuid>("", "resource_id")
+            .expect("channel id"),
+        channel
+    );
+    assert_eq!(
+        baseline[1]
+            .try_get::<Uuid>("", "resource_id")
+            .expect("policy id"),
+        policy
+    );
+    for change in baseline {
+        assert_eq!(
+            change
+                .try_get::<Option<String>>("", "locale")
+                .expect("no source attribution"),
+            None
+        );
+        assert!(
+            !change
+                .try_get::<bool>("", "deleted")
+                .expect("live resource")
+        );
+    }
 
     for (table, owner, id, expected) in [
         ("channel_translations", "channel_id", channel, "Legacy shop"),
@@ -683,4 +726,18 @@ async fn removing_a_resolution_rule_twice_answers_not_found() {
         matches!(second, Err(ChannelError::NotFound(id)) if id == rule.id),
         "a rule that is already gone must answer NotFound, not a storage error"
     );
+}
+
+#[path = "support/translation.rs"]
+mod translation;
+
+#[tokio::test]
+async fn channel_translation_provider_round_trip_on_sqlite()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = setup_channel_db().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&db, tenant, "translation-owner").await;
+    seed_tenant(&db, other, "translation-other").await;
+    translation::round_trip(&db, tenant, other).await
 }

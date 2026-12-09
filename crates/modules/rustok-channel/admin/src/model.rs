@@ -30,6 +30,14 @@ pub struct ChannelAdminLegacyNames {
     pub policy_sets: std::collections::BTreeMap<String, String>,
 }
 
+/// Exact editable values only, never the projected display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAdminExactNames {
+    pub locale: String,
+    pub channels: std::collections::BTreeMap<String, String>,
+    pub policy_sets: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ChannelAdminBootstrap {
     pub current_channel: Option<ResolvedChannelContext>,
@@ -39,6 +47,8 @@ pub struct ChannelAdminBootstrap {
     pub policy_page: ChannelAdminPage,
     pub channel_options: Vec<ChannelAdminOption>,
     pub legacy_names: ChannelAdminLegacyNames,
+    #[serde(default)]
+    pub exact_names: ChannelAdminExactNames,
     pub available_modules: Vec<AvailableModuleItem>,
     pub oauth_apps: Vec<AvailableOauthAppItem>,
 }

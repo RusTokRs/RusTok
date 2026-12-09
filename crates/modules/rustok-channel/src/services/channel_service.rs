@@ -14,9 +14,9 @@ use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminLegacyNames,
-    ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest, ChannelDetailResponse,
-    ChannelModuleBindingResponse, ChannelOauthAppResponse,
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminExactNames,
+    ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
+    ChannelDetailResponse, ChannelModuleBindingResponse, ChannelOauthAppResponse,
     ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
     ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
@@ -45,6 +45,7 @@ use crate::policy::{
 };
 use crate::resolution::TargetSurface;
 use crate::target_type::ChannelTargetType;
+use crate::translation_journal::{self, NameKind};
 
 mod public_module;
 pub use public_module::in_process_public_module_read_port;
@@ -56,7 +57,7 @@ pub use public_module::in_process_public_module_read_port;
 /// rejected valid multi-byte names and, worse, let ASCII values longer than the
 /// column through to fail later as a database error.
 const CHANNEL_SLUG_MAX_CHARS: usize = 100;
-const CHANNEL_NAME_MAX_CHARS: usize = 255;
+pub(crate) const CHANNEL_NAME_MAX_CHARS: usize = 255;
 const CHANNEL_MODULE_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_POLICY_SET_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_TARGET_VALUE_MAX_CHARS: usize = 500;
@@ -94,7 +95,7 @@ pub struct SalesChannelIndexEventWriter(pub TransactionalEventBus);
 
 #[derive(Clone)]
 pub struct ChannelService {
-    db: DatabaseConnection,
+    pub(crate) db: DatabaseConnection,
     index_events: Option<TransactionalEventBus>,
     locale: Option<RuntimeLocale>,
     name_fallback_locale: Option<TenantLocale>,
@@ -191,7 +192,7 @@ impl ChannelService {
         self
     }
 
-    async fn publish_index_refresh(
+    pub(crate) async fn publish_index_refresh(
         &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -236,7 +237,7 @@ impl ChannelService {
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
     }
 
-    async fn load_channel_for_write(
+    pub(crate) async fn load_channel_for_write(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         channel_id: Uuid,
@@ -456,6 +457,7 @@ impl ChannelService {
             return Err(ChannelError::NotFound(id));
         }
 
+        translation_journal::record(&txn, tenant_id, NameKind::Channel, id, None).await?;
         self.publish_index_refresh(&txn, tenant_id, id, true)
             .await?;
         if was_default {
@@ -789,8 +791,22 @@ impl ChannelService {
         }
         let policy_ids: Vec<_> = policy_models.iter().map(|policy| policy.id).collect();
         let legacy_names = self
-            .admin_legacy_names(tenant_id, &channel_ids, &policy_ids)
+            .admin_names_at(
+                tenant_id,
+                &channel_ids,
+                &policy_ids,
+                rustok_api::UNKNOWN_PROVENANCE_LOCALE,
+            )
             .await?;
+        let locale = self.write_locale(&self.db, tenant_id).await?;
+        let exact = self
+            .admin_names_at(tenant_id, &channel_ids, &policy_ids, locale.as_str())
+            .await?;
+        let exact_names = ChannelAdminExactNames {
+            locale: locale.as_str().to_string(),
+            channels: exact.channels,
+            policy_sets: exact.policy_sets,
+        };
         let policy_sets = self.build_policy_set_details(policy_models).await?;
         let option_rows = channel_query
             .select_only()
@@ -824,17 +840,17 @@ impl ChannelService {
             policy_page,
             channel_options,
             legacy_names,
+            exact_names,
         })
     }
 
-    async fn admin_legacy_names(
+    async fn admin_names_at(
         &self,
         tenant_id: Uuid,
         channel_ids: &[Uuid],
         policy_ids: &[Uuid],
+        locale: &str,
     ) -> ChannelResult<ChannelAdminLegacyNames> {
-        use rustok_api::UNKNOWN_PROVENANCE_LOCALE;
-
         let mut names = ChannelAdminLegacyNames::default();
         if !channel_ids.is_empty() {
             use channel_translation::Column;
@@ -842,7 +858,7 @@ impl ChannelService {
                 .select_only()
                 .columns([Column::ChannelId, Column::Name])
                 .filter(Column::TenantId.eq(tenant_id))
-                .filter(Column::Locale.eq(UNKNOWN_PROVENANCE_LOCALE))
+                .filter(Column::Locale.eq(locale))
                 .filter(Column::ChannelId.is_in(channel_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
                 .all(&self.db)
@@ -857,7 +873,7 @@ impl ChannelService {
                 .select_only()
                 .columns([Column::PolicySetId, Column::Name])
                 .filter(Column::TenantId.eq(tenant_id))
-                .filter(Column::Locale.eq(UNKNOWN_PROVENANCE_LOCALE))
+                .filter(Column::Locale.eq(locale))
                 .filter(Column::PolicySetId.is_in(policy_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
                 .all(&self.db)
@@ -2398,8 +2414,8 @@ async fn policy_names(
     localized_names(db, tenant_id, requested, fallback, translations).await
 }
 
-async fn set_channel_name(
-    db: &impl ConnectionTrait,
+pub(crate) async fn set_channel_name(
+    db: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Uuid,
     locale: &RuntimeLocale,
@@ -2419,11 +2435,19 @@ async fn set_channel_name(
     )
     .exec_without_returning(db)
     .await?;
+    translation_journal::record(
+        db,
+        tenant_id,
+        NameKind::Channel,
+        channel_id,
+        Some(locale.as_str()),
+    )
+    .await?;
     Ok(())
 }
 
-async fn set_policy_name(
-    db: &impl ConnectionTrait,
+pub(crate) async fn set_policy_name(
+    db: &DatabaseTransaction,
     tenant_id: Uuid,
     policy_set_id: Uuid,
     locale: &RuntimeLocale,
@@ -2442,6 +2466,14 @@ async fn set_policy_name(
             .to_owned(),
     )
     .exec_without_returning(db)
+    .await?;
+    translation_journal::record(
+        db,
+        tenant_id,
+        NameKind::Policy,
+        policy_set_id,
+        Some(locale.as_str()),
+    )
     .await?;
     Ok(())
 }
@@ -2594,7 +2626,7 @@ fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serd
     Ok(settings)
 }
 
-fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err(ChannelError::Validation(
@@ -2609,7 +2641,7 @@ fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
     Ok(name)
 }
 
-fn normalize_channel_name(raw: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_channel_name(raw: &str) -> ChannelResult<String> {
     let name = raw.trim().to_string();
     if name.is_empty() {
         return Err(ChannelError::Validation(

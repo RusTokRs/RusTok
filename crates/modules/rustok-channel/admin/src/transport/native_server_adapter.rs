@@ -633,6 +633,11 @@ pub(super) async fn channel_bootstrap_native(
                     name: option.name,
                 })
                 .collect(),
+            exact_names: crate::model::ChannelAdminExactNames {
+                locale: catalog.exact_names.locale,
+                channels: catalog.exact_names.channels,
+                policy_sets: catalog.exact_names.policy_sets,
+            },
             legacy_names: crate::model::ChannelAdminLegacyNames {
                 channels: catalog.legacy_names.channels,
                 policy_sets: catalog.legacy_names.policy_sets,

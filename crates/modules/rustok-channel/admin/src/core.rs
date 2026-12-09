@@ -492,6 +492,7 @@ mod tests {
                 total: 0,
             },
             channel_options: vec![],
+            exact_names: Default::default(),
             legacy_names: Default::default(),
             available_modules: vec![],
             oauth_apps: vec![],

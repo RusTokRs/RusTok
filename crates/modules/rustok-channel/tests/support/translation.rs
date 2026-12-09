@@ -1,0 +1,329 @@
+use std::{error::Error, time::Duration};
+
+use rustok_api::{PortActor, PortContext, PortErrorKind, TenantLocale};
+use rustok_channel::{
+    ChannelBootstrapRequest, ChannelService, CreateChannelInput,
+    CreateChannelResolutionPolicySetInput, UpdateChannelInput,
+    translation_target::register_channel_translation_target_provider,
+};
+use rustok_core::ModuleRuntimeExtensions;
+use rustok_translation_targets::{
+    ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
+    TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
+    TranslationTargetChangesRequest, TranslationTargetProgressRequest, translation_target_registry,
+};
+use sea_orm::DatabaseConnection;
+use sea_orm_migration::SchemaManager;
+use uuid::Uuid;
+
+pub async fn round_trip(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    other_tenant: Uuid,
+) -> Result<(), Box<dyn Error>> {
+    rustok_outbox_storage::migration::create_owner_operation_receipts_table(&SchemaManager::new(
+        db,
+    ))
+    .await?;
+    let owner = ChannelService::new(db.clone());
+    let channel = owner
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "translated-channel".into(),
+            name: "Online shop".into(),
+            settings: None,
+        })
+        .await?;
+    let policy = owner
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id: tenant,
+            slug: "translated-policy".into(),
+            name: "Default policy".into(),
+            is_active: false,
+        })
+        .await?;
+    let mut extensions = ModuleRuntimeExtensions::default();
+    register_channel_translation_target_provider(&mut extensions, owner.clone())?;
+    let registry = translation_target_registry(&extensions).expect("Translation target registry");
+    let provider = registry
+        .get(
+            &OwnerSlug::new("channel")?,
+            &ResourceKind::new("control_plane_copy")?,
+        )
+        .expect("registered Channel provider");
+    let context = |tenant: Uuid, key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::system(),
+            "en",
+            Uuid::new_v4().to_string(),
+        )
+        .with_deadline(Duration::from_secs(30))
+        .with_idempotency_key(key)
+    };
+    let en = TenantLocale::new("en")?;
+    let fr = TenantLocale::new("fr")?;
+    let fr_ca = TenantLocale::new("fr-CA")?;
+    assert!(TenantLocale::new("und").is_err());
+    let list = ListTranslationResourcesRequest {
+        source_locale: en.clone(),
+        target_locale: fr.clone(),
+        cursor: None,
+        limit: 1,
+    };
+
+    let first = provider
+        .list_resources(context(tenant, "listing"), list.clone())
+        .await?;
+    assert_eq!(first.resources.len(), 1);
+    let second = provider
+        .list_resources(
+            context(tenant, "listing"),
+            ListTranslationResourcesRequest {
+                cursor: first.next_cursor.clone(),
+                ..list.clone()
+            },
+        )
+        .await?;
+    assert_eq!(second.resources.len(), 1);
+    assert!(second.next_cursor.is_none());
+
+    let fr_listing = ListTranslationResourcesRequest {
+        source_locale: fr.clone(),
+        target_locale: en.clone(),
+        ..list.clone()
+    };
+    assert!(
+        provider
+            .list_resources(context(tenant, "listing"), fr_listing.clone())
+            .await?
+            .resources
+            .is_empty()
+    );
+    assert_eq!(
+        provider
+            .list_inventory_resources(context(tenant, "listing"), fr_listing)
+            .await?
+            .changes
+            .len(),
+        1
+    );
+
+    let french = owner.clone().with_effective_locale(fr.clone().into());
+    let fallback = french
+        .read_admin_catalog(tenant, ChannelBootstrapRequest::default())
+        .await?;
+    assert_eq!(fallback.channels[0].channel.name, "Online shop");
+    assert_eq!(fallback.policy_sets[0].policy_set.name, "Default policy");
+    assert_eq!(fallback.exact_names.locale, "fr");
+    assert!(fallback.exact_names.channels.is_empty());
+    assert!(fallback.exact_names.policy_sets.is_empty());
+
+    let progress_request = TranslationTargetProgressRequest {
+        source_locale: en.clone(),
+        target_locale: fr.clone(),
+    };
+    let before = provider
+        .read_progress(context(tenant, "progress"), progress_request.clone())
+        .await?;
+    assert_eq!((before.resources, before.complete_resources), (2, 0));
+    let checkpoint = provider
+        .read_changes(
+            context(tenant, "changes"),
+            TranslationTargetChangesRequest {
+                after: None,
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(checkpoint.changes.len(), 1);
+
+    let mut channel_patch = None;
+    for (resource, name) in [
+        (first.resources[0].clone(), "Boutique"),
+        (second.resources[0].clone(), "Règles"),
+    ] {
+        let read = ReadTranslationResourceRequest {
+            identity: resource.identity,
+            source_locale: en.clone(),
+            target_locale: fr.clone(),
+        };
+        let snapshot = provider
+            .read_resource(context(tenant, "read"), read.clone())
+            .await?;
+        assert_eq!(snapshot.fields.len(), 1);
+        assert!(snapshot.fields[0].exact_target_value.is_none());
+        assert!(!snapshot.fields[0].descriptor.ai_export_allowed);
+        assert!(
+            provider
+                .read_resource(context(other_tenant, "read"), read.clone())
+                .await
+                .is_err_and(|error| error.kind == PortErrorKind::NotFound)
+        );
+        let applied = TranslationPatchRequest {
+            identity: read.identity.clone(),
+            source_locale: en.clone(),
+            target_locale: fr.clone(),
+            expected_resource_revision: snapshot.summary.resource_revision,
+            expected_source_revision: snapshot.source_revision,
+            expected_target_revision: None,
+            fields: vec![TranslationFieldPatch {
+                key: snapshot.fields[0].descriptor.key.clone(),
+                value: name.into(),
+                expected_source_hash: snapshot.fields[0].source_hash.clone(),
+            }],
+            proposal_id: Uuid::new_v4().to_string(),
+            approval_receipt_id: Uuid::new_v4().to_string(),
+        };
+        let operation = format!("apply-{}", read.identity.resource_id.as_str());
+        let validation = provider
+            .validate_patch(context(tenant, "validate"), applied.clone())
+            .await?;
+        assert!(validation.accepted);
+        let receipt = provider
+            .apply_patch(context(tenant, &operation), applied.clone())
+            .await?;
+        assert_eq!(
+            provider
+                .apply_patch(context(tenant, &operation), applied.clone())
+                .await?,
+            receipt
+        );
+        assert!(
+            provider
+                .apply_patch(
+                    context(tenant, &format!("{operation}-stale")),
+                    applied.clone()
+                )
+                .await
+                .is_err_and(|error| error.kind == PortErrorKind::Conflict)
+        );
+        let mut changed_request = applied.clone();
+        changed_request.fields[0].value = "Mismatched replay".into();
+        assert!(
+            provider
+                .apply_patch(context(tenant, &operation), changed_request)
+                .await
+                .is_err_and(|error| error.kind == PortErrorKind::Conflict)
+        );
+        let denied = PortContext::new(
+            tenant.to_string(),
+            PortActor::user(Uuid::new_v4().to_string()),
+            "en",
+            "denied",
+        )
+        .with_role("customer")
+        .with_claim("settings:read")
+        .with_deadline(Duration::from_secs(30))
+        .with_idempotency_key(&operation);
+        assert!(provider.apply_patch(denied, applied.clone()).await.is_err());
+        let exact = provider
+            .read_resource(context(tenant, "read"), read.clone())
+            .await?;
+        assert_eq!(exact.fields[0].exact_target_value.as_deref(), Some(name));
+        assert!(
+            provider
+                .read_resource(
+                    context(tenant, "read"),
+                    ReadTranslationResourceRequest {
+                        source_locale: fr_ca.clone(),
+                        target_locale: en.clone(),
+                        ..read
+                    }
+                )
+                .await
+                .is_err_and(|error| error.kind == PortErrorKind::NotFound)
+        );
+        if name == "Boutique" {
+            channel_patch = Some(applied);
+        }
+    }
+
+    assert_eq!(
+        french
+            .get_channel_for_tenant(tenant, channel.id)
+            .await?
+            .name,
+        "Boutique"
+    );
+    assert_eq!(
+        french.get_resolution_policy_set(policy.id).await?.name,
+        "Règles"
+    );
+    let exact = french
+        .read_admin_catalog(tenant, ChannelBootstrapRequest::default())
+        .await?;
+    assert_eq!(
+        exact.exact_names.channels[&channel.id.to_string()],
+        "Boutique"
+    );
+    assert_eq!(
+        exact.exact_names.policy_sets[&policy.id.to_string()],
+        "Règles"
+    );
+
+    owner
+        .update_channel(
+            tenant,
+            channel.id,
+            UpdateChannelInput {
+                name: Some("Changed source".into()),
+                settings: None,
+            },
+        )
+        .await?;
+    let mut stale = channel_patch.expect("channel patch");
+    stale.fields[0].value = "Must not overwrite".into();
+    assert!(
+        provider
+            .apply_patch(context(tenant, "edited-source"), stale)
+            .await
+            .is_err_and(|error| error.kind == PortErrorKind::Conflict)
+    );
+    let after = provider
+        .read_progress(context(tenant, "progress"), progress_request)
+        .await?;
+    assert_eq!((after.resources, after.complete_resources), (2, 2));
+    assert_ne!(before.owner_change_cursor, after.owner_change_cursor);
+
+    // The old window is frozen even though two translations and a rename committed.
+    let old_window = provider
+        .read_changes(
+            context(tenant, "changes"),
+            TranslationTargetChangesRequest {
+                after: checkpoint.next_cursor,
+                limit: 20,
+            },
+        )
+        .await?;
+    assert_eq!(old_window.changes.len(), 1);
+    owner.delete_channel(tenant, channel.id).await?;
+    let new_window = provider
+        .read_changes(
+            context(tenant, "changes"),
+            TranslationTargetChangesRequest {
+                after: old_window.next_cursor,
+                limit: 20,
+            },
+        )
+        .await?;
+    assert_eq!(new_window.changes.len(), 4);
+    assert_eq!(
+        new_window.changes.last().map(|change| change.lifecycle),
+        Some(TranslationResourceLifecycle::Deleted)
+    );
+    assert!(
+        provider
+            .read_changes(
+                context(other_tenant, "changes"),
+                TranslationTargetChangesRequest {
+                    after: None,
+                    limit: 20
+                }
+            )
+            .await?
+            .changes
+            .is_empty()
+    );
+    Ok(())
+}
