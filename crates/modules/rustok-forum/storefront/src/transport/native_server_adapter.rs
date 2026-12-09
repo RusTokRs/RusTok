@@ -1523,15 +1523,6 @@ pub async fn fetch_storefront_reply_current_revision_server(
         .map_err(|error| ApiError::ServerFn(error.to_string()))
 }
 
-pub async fn fetch_storefront_reply_quote_revision_server(
-    reply_id: String,
-    locale: Option<String>,
-) -> Result<Option<String>, ApiError> {
-    storefront_reply_quote_revision_native(reply_id, locale)
-        .await
-        .map_err(|error| ApiError::ServerFn(error.to_string()))
-}
-
 pub async fn fetch_storefront_quote_content_server(
     target_kind: StorefrontForumQuoteTargetKind,
     target_id: String,

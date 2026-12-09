@@ -264,8 +264,8 @@ pub(super) async fn begin_flex_write_tenant(
 ) -> Result<sea_orm::DatabaseTransaction, rustok_core::field_schema::FlexError> {
     use rustok_core::field_schema::FlexError;
     use sea_orm::{
-        ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter,
-        QuerySelect, TransactionTrait,
+        ColumnTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QuerySelect,
+        TransactionTrait,
     };
 
     // A waiter must see a committed disable after acquiring the lifecycle

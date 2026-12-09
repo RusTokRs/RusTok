@@ -550,7 +550,7 @@ impl TranslationExchangeService {
         let reservation = exchange_job::Entity::update_many()
             .col_expr(
                 exchange_job::Column::UpdatedAt,
-                Expr::col(exchange_job::Column::UpdatedAt).into(),
+                Expr::col(exchange_job::Column::UpdatedAt),
             )
             .filter(exchange_job::Column::TenantId.eq(tenant_id))
             .filter(exchange_job::Column::Id.eq(artifact_id))

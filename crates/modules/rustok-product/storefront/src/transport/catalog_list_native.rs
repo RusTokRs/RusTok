@@ -7,7 +7,9 @@ use crate::model::{ProductImage, ProductListItem, ProductListPrice};
 #[cfg(feature = "ssr")]
 use rustok_product::StorefrontProductListQueryExt;
 
-use super::native_server_adapter::{self, ApiError};
+#[cfg(feature = "ssr")]
+use super::native_server_adapter;
+use super::native_server_adapter::ApiError;
 
 #[cfg(feature = "ssr")]
 const PRODUCT_STOREFRONT_CATALOG_OPERATION: &str = "storefront_catalog_list";

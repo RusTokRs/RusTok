@@ -140,12 +140,14 @@ impl ManifestManager {
             let raw = resolved.version.as_deref().ok_or_else(|| {
                 NativePresetPreviewError::MissingPackageVersion(slug.clone())
             })?;
-            if retained {
-                if let Some(installed) = spec.version.as_deref().filter(|installed| *installed != raw) {
-                    return Err(NativePresetPreviewError::RetainedVersionMismatch {
-                        slug: slug.clone(), installed: installed.to_owned(), available: raw.to_owned(),
-                    });
-                }
+            if retained
+                && let Some(installed) = spec.version.as_deref().filter(|installed| *installed != raw)
+            {
+                return Err(NativePresetPreviewError::RetainedVersionMismatch {
+                    slug: slug.clone(),
+                    installed: installed.to_owned(),
+                    available: raw.to_owned(),
+                });
             }
             let version = semver::Version::parse(raw).map_err(|_| {
                 NativePresetPreviewError::InvalidPackageVersion {

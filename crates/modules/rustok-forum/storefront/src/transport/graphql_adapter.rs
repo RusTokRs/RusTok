@@ -872,7 +872,6 @@ pub async fn fetch_storefront_quote_content_owner_graphql(
 
 const STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY: &str = "query StorefrontForumTopicCurrentRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontTopicCurrentRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
 const STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY: &str = "query StorefrontForumReplyCurrentRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontReplyCurrentRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
-const STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY: &str = "query StorefrontForumReplyQuoteRevision($tenantId: UUID, $id: UUID!, $locale: String) { forumStorefrontReplyQuoteRevision(tenantId: $tenantId, id: $id, locale: $locale) }";
 const REPORT_STOREFRONT_FORUM_TOPIC_MUTATION: &str = "mutation ReportStorefrontForumTopic($tenantId: UUID, $topicId: UUID!, $reasonCode: String!, $locale: String) { reportForumTopic(tenantId: $tenantId, topicId: $topicId, reasonCode: $reasonCode, locale: $locale) }";
 const REPORT_STOREFRONT_FORUM_REPLY_MUTATION: &str = "mutation ReportStorefrontForumReply($tenantId: UUID, $replyId: UUID!, $reasonCode: String!, $locale: String) { reportForumReply(tenantId: $tenantId, replyId: $replyId, reasonCode: $reasonCode, locale: $locale) }";
 
@@ -918,28 +917,6 @@ pub async fn fetch_storefront_reply_current_revision_graphql(
 ) -> Result<Option<String>, ApiError> {
     let response: StorefrontForumReplyCurrentRevisionResponse = request(
         STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY,
-        StorefrontForumRevisionVariables {
-            tenant_id: None,
-            id: reply_id,
-            locale,
-        },
-    )
-    .await?;
-    Ok(response.revision)
-}
-
-#[derive(Debug, Deserialize)]
-struct StorefrontForumReplyQuoteRevisionResponse {
-    #[serde(rename = "forumStorefrontReplyQuoteRevision")]
-    revision: Option<String>,
-}
-
-pub async fn fetch_storefront_reply_quote_revision_graphql(
-    reply_id: String,
-    locale: Option<String>,
-) -> Result<Option<String>, ApiError> {
-    let response: StorefrontForumReplyQuoteRevisionResponse = request(
-        STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY,
         StorefrontForumRevisionVariables {
             tenant_id: None,
             id: reply_id,
@@ -1023,7 +1000,7 @@ pub async fn report_storefront_reply_graphql(
 #[cfg(test)]
 mod revision_tests {
     use super::{
-        STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY, STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY,
+        STOREFRONT_FORUM_REPLIES_QUERY, STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY,
         STOREFRONT_FORUM_TOPIC_CURRENT_REVISION_QUERY,
     };
 
@@ -1041,13 +1018,10 @@ mod revision_tests {
 
     #[test]
     fn quote_revision_query_is_distinct_from_content_revision() {
-        assert!(STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY.contains("QuoteRevision"));
-        assert!(!STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY.contains("CurrentRevision"));
-        assert!(
-            !STOREFRONT_FORUM_REPLY_QUOTE_REVISION_QUERY
-                .to_lowercase()
-                .contains("reaction")
-        );
+        assert!(STOREFRONT_FORUM_REPLIES_QUERY.contains("quoteRevisionId"));
+        assert!(!STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY.contains("QuoteRevision"));
+        assert!(!STOREFRONT_FORUM_REPLIES_QUERY.contains("CurrentRevision"));
+        assert!(!STOREFRONT_FORUM_REPLIES_QUERY.to_lowercase().contains("reaction"));
     }
 }
 

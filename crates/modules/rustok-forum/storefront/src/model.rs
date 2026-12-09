@@ -8,6 +8,7 @@ pub const MAX_FORUM_READ_LIMIT: u64 = 100;
 /// Must stay aligned with rustok_forum::MAX_FORUM_CATEGORY_TREE_NODES.
 pub const MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES: usize = 2048;
 /// Must stay aligned with rustok_forum::MAX_FORUM_CATEGORY_TREE_DEPTH.
+#[cfg(any(feature = "ssr", test))]
 pub const MAX_STOREFRONT_FORUM_CATEGORY_TREE_DEPTH: usize = 16;
 
 pub fn bounded_forum_read_limit(requested: Option<u64>) -> u64 {

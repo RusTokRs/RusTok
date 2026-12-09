@@ -1,3 +1,4 @@
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 pub mod comment;
 pub mod comments_list;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]

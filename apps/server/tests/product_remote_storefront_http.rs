@@ -555,7 +555,8 @@ mod query_graph_direct_http {
             run_mounted_catalog_fixture(tenant_id, &product, runtime).await
         }
         .await;
-        let _ = stop.send(());
+        // If the receiver already closed, the join below still reports its result.
+        stop.send(()).unwrap_or(());
         tokio::time::timeout(Duration::from_secs(5), grpc).await???;
         result
     }
@@ -607,7 +608,8 @@ mod query_graph_direct_http {
             .build()?;
         let result = exercise(&client, &base, tenant_id, product).await;
         drop(client);
-        let _ = stop.send(());
+        // If the receiver already closed, the join below still reports its result.
+        stop.send(()).unwrap_or(());
         tokio::time::timeout(Duration::from_secs(5), server).await???;
         result
     }

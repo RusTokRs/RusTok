@@ -133,15 +133,16 @@ async fn access_signing_review_native(
             .await
             .map_err(|_| unavailable())?;
         let mut can_activate = false;
-        if ready && authority.allows(HostAuthority::Manage) {
-            if let Some(control) = runtime.shared_get::<rustok_auth::SharedAccessActivation>() {
-                let selection = rustok_auth::AccessActivationSelection::parse(
-                    &selection.generation,
-                    selection.kid,
-                )
-                .ok_or_else(unavailable)?;
-                can_activate = control.0.prepared_for(&selection).await;
-            }
+        if ready
+            && authority.allows(HostAuthority::Manage)
+            && let Some(control) = runtime.shared_get::<rustok_auth::SharedAccessActivation>()
+        {
+            let selection = rustok_auth::AccessActivationSelection::parse(
+                &selection.generation,
+                selection.kid,
+            )
+            .ok_or_else(unavailable)?;
+            can_activate = control.0.prepared_for(&selection).await;
         }
         (ready, can_activate)
     } else {

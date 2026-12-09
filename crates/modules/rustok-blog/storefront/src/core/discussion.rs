@@ -1,10 +1,14 @@
 //! Framework-independent discussion ordering and exact producer identity.
-use crate::model::{
-    BlogCommentList, BlogCommentListItem, BlogCommentsAvailability, BlogDiscussionProps,
-};
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
+use crate::model::BlogDiscussionProps;
+use crate::model::{BlogCommentList, BlogCommentListItem, BlogCommentsAvailability};
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 use rustok_reactions_storefront::ReactionSubjectUiRef;
-use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
+use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet};
 
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 pub fn reaction_subject(props: &BlogDiscussionProps) -> Result<ReactionSubjectUiRef, String> {
     ReactionSubjectUiRef::new(
         "blog",
@@ -62,6 +66,7 @@ pub fn order_comments(items: Vec<BlogCommentListItem>) -> Vec<(BlogCommentListIt
     result
 }
 
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 const MAX_RETAINED_COMMENT_SUBMISSIONS: usize = 32;
 
 /// Keeps one idempotency identity per exact Blog comment command payload.
@@ -69,11 +74,13 @@ const MAX_RETAINED_COMMENT_SUBMISSIONS: usize = 32;
 /// A timeout is ambiguous: Comments may have committed before Blog's caller
 /// deadline expired. Re-submitting the same payload must therefore reuse the
 /// same command id, even if the user edits and then restores the draft.
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommentSubmissionIdentity {
     attempts: VecDeque<(String, String)>,
 }
 
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 impl CommentSubmissionIdentity {
     pub fn command_id_for(
         &mut self,
@@ -177,6 +184,7 @@ mod tests {
     }
 }
 
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 pub fn prepare_comment(
     post_id: &str,
     locale: &str,
