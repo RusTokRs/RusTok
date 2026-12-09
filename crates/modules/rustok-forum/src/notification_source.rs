@@ -105,6 +105,14 @@ enum ForumTargetAvailability {
     Unavailable,
 }
 
+#[derive(Clone, Copy)]
+enum SubscriptionDelivery {
+    Mention,
+    TopicCreated,
+    ReplyTopic,
+    ReplyCategory,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReplyAudienceStage {
     Topic,
@@ -442,45 +450,107 @@ impl ForumNotificationSourceProvider {
             .await?
         };
         if let ForumTargetAvailability::Visible(target) = &availability
-            && !self
-                .mention_subscription_allows(event.tenant_id, target, payload.mentioned_user_id)
+            && (!self
+                .current_subscription_allows(
+                    event.tenant_id, target, payload.mentioned_user_id,
+                    SubscriptionDelivery::Mention,
+                )
                 .await?
+                || !self.mention_remains_current(event.tenant_id, payload).await?)
         {
             return Ok(ForumTargetAvailability::Unavailable);
         }
         Ok(availability)
     }
 
-    /// A topic override wins over the category default, as for reply delivery.
-    /// Mentions are direct notifications: a disabled reply digest does not mute them.
-    async fn mention_subscription_allows(
+    /// Recheck the selected recipient after potentially asynchronous audience
+    /// resolution. Topic/category preferences and the current source placement
+    /// are observed in one statement, not in independently timed reads.
+    /// Reply fanout must remain in its selected stage: a new topic override
+    /// cannot authorize a candidate selected from the category stage.
+    async fn current_subscription_allows(
         &self,
         tenant_id: Uuid,
         target: &ForumTargetContext,
         recipient_id: Uuid,
+        delivery: SubscriptionDelivery,
     ) -> NotificationProviderResult<bool> {
-        let topic = forum_topic_subscription::Entity::find()
-            .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
-            .filter(forum_topic_subscription::Column::TopicId.eq(target.topic_id))
-            .filter(forum_topic_subscription::Column::UserId.eq(recipient_id))
-            .one(&self.db)
-            .await
-            .map_err(retryable_database_error)?;
-        if let Some(topic) = topic {
-            return Ok(topic.level != ForumSubscriptionLevel::Muted && topic.notify_mentions);
-        }
-
-        let category = forum_category_subscription::Entity::find()
-            .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
-            .filter(forum_category_subscription::Column::CategoryId.eq(target.category_id))
-            .filter(forum_category_subscription::Column::UserId.eq(recipient_id))
-            .one(&self.db)
-            .await
-            .map_err(retryable_database_error)?;
-        Ok(category.map_or(
-            ForumSubscriptionLevel::Normal.default_preferences().notify_mentions,
-            |category| category.level != ForumSubscriptionLevel::Muted && category.notify_mentions,
-        ))
+        let backend = self.db.get_database_backend();
+        let [tenant, topic, category, recipient, source] = match backend {
+            DatabaseBackend::Postgres => ["$1", "$2", "$3", "$4", "$5"],
+            DatabaseBackend::Sqlite => ["?1", "?2", "?3", "?4", "?5"],
+            _ => return Err(NotificationProviderError::InvalidEvent),
+        };
+        let source_matches = match target.source_kind.as_str() {
+            "topic" => format!("t.id = {source}"),
+            "reply" => format!(
+                "EXISTS (SELECT 1 FROM forum_replies r
+                         WHERE r.tenant_id = t.tenant_id AND r.topic_id = t.id
+                           AND r.id = {source} AND r.deleted_at IS NULL
+                           AND r.status = 'approved')"
+            ),
+            _ => return Err(NotificationProviderError::InvalidEvent),
+        };
+        let topic_row = format!(
+            "FROM forum_topic_subscriptions s
+             WHERE s.tenant_id = {tenant} AND s.topic_id = {topic}
+               AND s.user_id = {recipient}"
+        );
+        let category_row = format!(
+            "FROM forum_category_subscriptions s
+             WHERE s.tenant_id = {tenant} AND s.category_id = {category}
+               AND s.user_id = {recipient}"
+        );
+        let eligible = match delivery {
+            SubscriptionDelivery::Mention => {
+                let default = if ForumSubscriptionLevel::Normal
+                    .default_preferences().notify_mentions { "TRUE" } else { "FALSE" };
+                // Any explicit topic row overrides the category, including
+                // Normal or Muted. Direct mentions ignore reply digest mode.
+                format!(
+                    "COALESCE(
+                        (SELECT s.level <> 'muted' AND s.notify_mentions {topic_row}),
+                        (SELECT s.level <> 'muted' AND s.notify_mentions {category_row}),
+                        {default}
+                    )"
+                )
+            }
+            SubscriptionDelivery::TopicCreated => format!(
+                "EXISTS (SELECT 1 {category_row}
+                    AND s.level <> 'muted' AND s.notify_new_topics
+                    AND s.digest_mode = 'immediate')"
+            ),
+            SubscriptionDelivery::ReplyTopic => format!(
+                "EXISTS (SELECT 1 {topic_row}
+                    AND s.level <> 'muted' AND s.notify_replies
+                    AND s.digest_mode = 'immediate')"
+            ),
+            SubscriptionDelivery::ReplyCategory => format!(
+                "NOT EXISTS (SELECT 1 {topic_row})
+                 AND EXISTS (SELECT 1 {category_row}
+                    AND s.level <> 'muted' AND s.notify_replies
+                    AND s.digest_mode = 'immediate')"
+            ),
+        };
+        let statement = Statement::from_sql_and_values(
+            backend,
+            format!(
+                "SELECT 1 AS eligible FROM forum_topics t
+                 WHERE t.tenant_id = {tenant} AND t.id = {topic}
+                   AND t.category_id = {category} AND t.deleted_at IS NULL
+                   AND t.status = 'open' AND ({source_matches}) AND ({eligible})"
+            ),
+            vec![
+                tenant_id.into(),
+                target.topic_id.into(),
+                target.category_id.into(),
+                recipient_id.into(),
+                target.source_id.into(),
+            ],
+        );
+        self.db.query_one_raw(statement).await
+            .map(|row| row.is_some())
+            .map_err(retryable_database_error)
     }
 
     async fn topic_subscription_recipient_visible(
@@ -1109,6 +1179,17 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                             subscription.user_id,
                         )
                         .await?
+                        && self.current_subscription_allows(
+                            event.tenant_id,
+                            &ForumTargetContext {
+                                source_kind: "topic".to_string(),
+                                source_id: topic.id,
+                                topic_id: topic.id,
+                                category_id: topic.category_id,
+                            },
+                            subscription.user_id,
+                            SubscriptionDelivery::TopicCreated,
+                        ).await?
                     {
                         recipients.push(NotificationAudienceCandidate {
                             recipient_id: subscription.user_id,
@@ -1177,8 +1258,21 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                         )
                         .await?
                     {
-                        ForumTargetAvailability::Visible(_) => {
-                            recipients.push(NotificationAudienceCandidate { recipient_id })
+                        ForumTargetAvailability::Visible(target) => {
+                            // A move/merge may have changed the parent while
+                            // the recipient's context was being resolved.
+                            if target.topic_id == topic.id
+                                && target.category_id == topic.category_id
+                                && self.current_subscription_allows(
+                                    event.tenant_id, &target, recipient_id,
+                                    match stage {
+                                        ReplyAudienceStage::Topic => SubscriptionDelivery::ReplyTopic,
+                                        ReplyAudienceStage::Category => SubscriptionDelivery::ReplyCategory,
+                                    },
+                                ).await?
+                            {
+                                recipients.push(NotificationAudienceCandidate { recipient_id });
+                            }
                         }
                         ForumTargetAvailability::Deferred => {
                             return Err(NotificationProviderError::Internal { retryable: true });

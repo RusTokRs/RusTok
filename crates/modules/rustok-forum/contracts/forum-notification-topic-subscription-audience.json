@@ -43,7 +43,8 @@
     "authenticated_visibility": "re-evaluate exact base and normalized category/topic audience visibility for every resolved recipient",
     "local_selectors": "role and explicit-user allow or deny constraints resolve without host facts adapters",
     "fact_dependent_selectors": "missing or failing host facts capability preserves typed retryability",
-    "failure_atomicity": "a retryable recipient or facts failure returns a provider error before the page cursor is persisted"
+    "failure_atomicity": "a retryable recipient or facts failure returns a provider error before the page cursor is persisted",
+    "current_preference_recheck": "after exact recipient admission, a single statement checks active source placement and current category new-topic preference before returning the candidate"
   },
   "composition": {
     "notification_sparse_page_prerequisite": true,

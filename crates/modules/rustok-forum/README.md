@@ -672,6 +672,12 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is
   authored but has not been executed.
+- Subscription fanout rechecks current source placement and the selected delivery
+  preference after asynchronous recipient authorization, in one database
+  statement. A category-stage reply candidate cannot bypass a newly inserted
+  topic override, and a moved reply cannot use a stale parent subscription.
+  Raw cursor progress remains unchanged. This is a final Forum fanout check,
+  not a cross-owner delivery reservation.
 - Direct mention delivery honors the current recipient's explicit topic subscription, then
   category subscription, then the Normal default. Muted or `notify_mentions = false`
   suppresses description, audience and delivery eligibility; a disabled reply digest alone

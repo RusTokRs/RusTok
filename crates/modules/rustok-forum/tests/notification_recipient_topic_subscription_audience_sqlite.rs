@@ -36,6 +36,9 @@ struct RecordingRecipientContextPort {
     roles: BTreeMap<Uuid, &'static str>,
     revoked_topic_read: Uuid,
     calls: Arc<Mutex<Vec<Uuid>>>,
+    db: DatabaseConnection,
+    category_id: Uuid,
+    clear_on_resolve: Arc<Mutex<Option<Uuid>>>,
 }
 
 #[async_trait]
@@ -56,6 +59,31 @@ impl ForumNotificationRecipientContextPort for RecordingRecipientContextPort {
             .lock()
             .expect("recipient call recorder should stay available")
             .push(request.recipient_id);
+        // Simulate an unsubscribe committed while the external recipient
+        // capability is running, after the raw subscription page was read.
+        let clear = {
+            let mut scheduled = self.clear_on_resolve.lock().expect("clear schedule");
+            if *scheduled == Some(request.recipient_id) {
+                scheduled.take();
+                true
+            } else {
+                false
+            }
+        };
+        if clear {
+            SubscriptionService::new(self.db.clone())
+                .clear_category_subscription(
+                    request.tenant_id, self.category_id,
+                    SecurityContext::new(UserRole::Customer, Some(request.recipient_id)),
+                    PortContext::new(
+                        request.tenant_id.to_string(),
+                        PortActor::user(request.recipient_id.to_string()),
+                        "en", "test-concurrent-clear",
+                    ),
+                )
+                .await
+                .expect("concurrent clear should commit");
+        }
         let Some(role) = self.roles.get(&request.recipient_id) else {
             return Err(PortError::not_found(
                 "forum.notification_recipient_context.test_recipient_unavailable",
@@ -171,6 +199,7 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
     let event_ref = source_event_ref(&event);
 
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let clear_on_resolve = Arc::new(Mutex::new(None));
     let recipient_port: SharedForumNotificationRecipientContextPort =
         Arc::new(RecordingRecipientContextPort {
             roles: BTreeMap::from([
@@ -181,6 +210,9 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
             ]),
             revoked_topic_read: denied_first,
             calls: calls.clone(),
+            db: db.clone(),
+            category_id: category.id,
+            clear_on_resolve: clear_on_resolve.clone(),
         });
     let registry = ModuleRegistry::new()
         .register(NotificationsModule)
@@ -277,8 +309,8 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
 
     let third_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
-            event: event_ref,
-            descriptor,
+            event: event_ref.clone(),
+            descriptor: descriptor.clone(),
             cursor: second_page.next_cursor().cloned(),
             limit: 2,
         })
@@ -305,6 +337,20 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         .map(|candidate| candidate.recipient_id)
         .collect::<BTreeSet<_>>();
     assert_eq!(recipients, BTreeSet::from([allowed_third, allowed_fifth]));
+
+    *clear_on_resolve.lock().expect("clear schedule") = Some(allowed_third);
+    let changed_page = provider.resolve_audience(ResolveNotificationAudienceRequest {
+        event: event_ref,
+        descriptor,
+        cursor: first_page.next_cursor().cloned(),
+        limit: 2,
+    }).await.expect("page must recheck the committed clear");
+    assert!(changed_page.recipients().is_empty());
+    assert!(!changed_page.is_complete());
+    assert_eq!(
+        changed_page.next_cursor().map(NotificationAudienceCursor::as_str),
+        Some(denied_cursor.as_str()),
+    );
 }
 
 fn recorded_calls(calls: &Arc<Mutex<Vec<Uuid>>>) -> Vec<Uuid> {

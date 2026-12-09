@@ -241,6 +241,20 @@ is pending, and external authorization is not a distributed serializable snapsho
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 
+## Subscription fanout preference recheck — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The bounded
+candidate scan is not current subscription authority after a recipient/facts
+capability await. Forum now rechecks active topic, exact category, approved
+reply placement, and selected preference in one SQL statement before returning
+a recipient. Topic and category reply stages retain their own membership rules;
+a new explicit topic override suppresses a category candidate. Mention
+precedence uses the same statement and retains the post-authorization relation
+recheck. Raw cursor progress is unchanged. The SQLite recipient fixture commits
+a clear from inside the recipient capability and asserts an empty advancing
+page. Cross-page snapshot completeness and atomicity with Notifications-owned
+external delivery are not claimed. Source regression authored, not executed.
+
 ## Mention subscription delivery admission — 2026-12-09
 
 **Status: in_progress (source-ready, verification pending).** The Forum provider
