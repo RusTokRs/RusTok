@@ -464,7 +464,11 @@ The server composes `SharedStaticModuleLifecycleReader` from the same active
 manifest normalization and co-requisites used by GraphQL; native Admin reads
 owner-issued tenant views and checked browser-safe revisions through that port,
 fails closed on a missing revision, and never decodes manifest defaults.
-The Admin `TenantModule` and mutation result are aliases of that shared type.
+The Admin `TenantModule` and mutation result are aliases of that shared type. Tenant
+override list reads constrain the owner query to native members of the serving
+composition before applying the row limit. Rows and lifecycle revisions for
+absent modules are retained and can be projected again after reinstall;
+GraphQL and the native Admin cannot read the absent module's settings directly.
 
 The complete static module registry now uses the browser-safe
 `rustok_api::StaticModuleRegistryView`. The server composes

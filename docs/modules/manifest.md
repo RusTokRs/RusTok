@@ -226,6 +226,13 @@ The shared native build selector also retains explicitly selected opt-in
 modules such as Digital Keys. Those features are not Cargo defaults; selecting
 one for the reviewed build does not grant live install or tenant activation.
 
+The tenant admin list projects only native modules selected by the serving
+composition and present in the compiled registry, before applying its row
+limit. Retained overrides for absent modules are dormant: the list does not
+expose them, a direct settings lookup returns not found, and neither read
+deletes or rewrites their settings or lifecycle revision. After a later
+composition restores the module, its retained override is visible again.
+
 ## Mandatory Minimum for a Path Module
 
 Every path module from `modules.toml` must have:

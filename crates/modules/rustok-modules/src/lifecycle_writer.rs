@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, OnceLock},
 };
 use thiserror::Error;
@@ -89,6 +89,12 @@ pub struct TenantModuleOverrideSnapshot {
     /// settings without intent (the platform default applies).
     pub enabled: Option<bool>,
     pub settings: serde_json::Value,
+}
+
+enum TenantOverrideSelection<'a> {
+    All,
+    Exact(&'a str),
+    StaticSlugs(&'a [&'a str]),
 }
 
 /// Host-composed read boundary for static tenant lifecycle projections.
@@ -1170,7 +1176,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         tenant_id: Uuid,
         limit: u32,
     ) -> Result<Vec<TenantModuleOverrideSnapshot>, ModuleLifecycleDbWriterError> {
-        self.tenant_override_snapshots_on(&self.db, tenant_id, limit, None)
+        self.tenant_override_snapshots_on(&self.db, tenant_id, limit, TenantOverrideSelection::All)
             .await
     }
 
@@ -1179,17 +1185,41 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         db: &impl ConnectionTrait,
         tenant_id: Uuid,
         limit: u32,
-        module_slug: Option<&str>,
+        selection: TenantOverrideSelection<'_>,
     ) -> Result<Vec<TenantModuleOverrideSnapshot>, ModuleLifecycleDbWriterError> {
         if tenant_id.is_nil() || limit == 0 || limit > MAX_TENANT_MODULE_OVERRIDES {
             return Err(ModuleLifecycleDbWriterError::InvalidTenantOverrideQuery);
         }
         let backend = SupportedBackend::new(db.get_database_backend()).map_err(database_error)?;
         let tenant_keys = crate::backend::sqlite_uuid_keys("?3", "?1");
-        let slug_filter = match (backend, module_slug) {
-            (SupportedBackend::Postgres, Some(_)) => " AND module_slug = $3",
-            (SupportedBackend::Sqlite, Some(_)) => " AND t.module_slug = ?4",
-            (_, None) => "",
+        let mut values = vec![tenant_id.into(), i64::from(limit).into()];
+        let slug_column = match backend {
+            SupportedBackend::Postgres => "module_slug",
+            SupportedBackend::Sqlite => {
+                values.push(backend.uuid_value(tenant_id));
+                "t.module_slug"
+            }
+        };
+        let slug_filter = match selection {
+            TenantOverrideSelection::All => String::new(),
+            TenantOverrideSelection::Exact(slug) => {
+                values.push(slug.to_owned().into());
+                format!(" AND {slug_column} = {}", backend.placeholder(values.len()))
+            }
+            // Keep SQLite's independent tenant identity checks even when
+            // there are no selected static modules to project.
+            TenantOverrideSelection::StaticSlugs([]) => " AND 1 = 0".into(),
+            TenantOverrideSelection::StaticSlugs(slugs) => {
+                let placeholders = slugs
+                    .iter()
+                    .map(|slug| {
+                        values.push((*slug).to_owned().into());
+                        backend.placeholder(values.len())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(" AND {slug_column} IN ({placeholders})")
+            }
         };
         let sql = match backend {
             SupportedBackend::Postgres => format!(
@@ -1211,13 +1241,6 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
                 )
             }
         };
-        let mut values = vec![tenant_id.into(), i64::from(limit).into()];
-        if matches!(backend, SupportedBackend::Sqlite) {
-            values.push(backend.uuid_value(tenant_id));
-        }
-        if let Some(module_slug) = module_slug {
-            values.push(module_slug.to_owned().into());
-        }
         let snapshots = db
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
@@ -1252,15 +1275,34 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         Ok(snapshots.into_iter().flatten().collect())
     }
 
-    /// Returns bounded browser-safe static lifecycle projections. The owner
-    /// reads override values and concurrency revisions from one database snapshot.
+    /// Returns browser-safe projections for overrides in the serving native
+    /// composition. Dormant settings remain stored but do not consume the limit.
+    /// Override values and lifecycle revisions share one database snapshot.
     pub async fn static_tenant_module_views(
         &self,
         tenant_id: Uuid,
         limit: u32,
+        installed_module_slugs: &BTreeSet<String>,
     ) -> Result<Vec<StaticTenantModuleView>, ModuleLifecycleDbWriterError> {
-        self.static_tenant_module_projections(tenant_id, limit, None)
-            .await
+        let catalog = self.definition_catalog()?;
+        let slugs = catalog
+            .definitions()
+            .filter(|definition| {
+                installed_module_slugs.contains(&definition.slug)
+                    && matches!(
+                        &definition.source,
+                        ModuleDefinitionSource::PlatformNative { .. }
+                            | ModuleDefinitionSource::PromotedNative { .. }
+                    )
+            })
+            .map(|definition| definition.slug.as_str())
+            .collect::<Vec<_>>();
+        self.static_tenant_module_projections(
+            tenant_id,
+            limit,
+            TenantOverrideSelection::StaticSlugs(&slugs),
+        )
+        .await
     }
 
     /// Reads the exact static module in a tenant, including inherited state
@@ -1271,30 +1313,38 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         tenant_id: Uuid,
         module_slug: &str,
     ) -> Result<StaticTenantModuleView, ModuleLifecycleDbWriterError> {
-        self.static_tenant_module_projections(tenant_id, 1, Some(module_slug))
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| {
-                ModuleLifecycleDbWriterError::Configuration(
-                    "missing scoped static module projection".to_owned(),
-                )
-            })
+        self.static_tenant_module_projections(
+            tenant_id,
+            1,
+            TenantOverrideSelection::Exact(module_slug),
+        )
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            ModuleLifecycleDbWriterError::Configuration(
+                "missing scoped static module projection".to_owned(),
+            )
+        })
     }
 
     async fn static_tenant_module_projections(
         &self,
         tenant_id: Uuid,
         limit: u32,
-        module_slug: Option<&str>,
+        selection: TenantOverrideSelection<'_>,
     ) -> Result<Vec<StaticTenantModuleView>, ModuleLifecycleDbWriterError> {
+        let exact_slug = match &selection {
+            TenantOverrideSelection::Exact(slug) => Some(*slug),
+            _ => None,
+        };
         let tx = crate::backend::begin_snapshot_transaction(&self.db)
             .await
             .map_err(database_error)?;
         let mut overrides = self
-            .tenant_override_snapshots_on(&tx, tenant_id, limit, module_slug)
+            .tenant_override_snapshots_on(&tx, tenant_id, limit, selection)
             .await?;
-        if let Some(module_slug) = module_slug
+        if let Some(module_slug) = exact_slug
             && overrides.is_empty()
         {
             overrides.push(TenantModuleOverrideSnapshot {
@@ -1851,10 +1901,9 @@ fn project_static_tenant_module_views(
                     ))
                 })?
                 .revision;
-            // The browser projection presents effective enablement:
-            // recorded intent wins; without intent the platform default
-            // applies. An unknown slug has no resolvable default and must
-            // fail loudly instead of presenting fabricated state.
+            // The browser projection presents tenant intent, falling back
+            // to the platform default for a selected static definition.
+            // Effective availability is resolved separately.
             let enabled = match module.enabled {
                 Some(enabled) => enabled,
                 None => platform_default_enabled(&module.module_slug).ok_or_else(|| {
@@ -2201,6 +2250,169 @@ mod tests {
         fn version(&self) -> &'static str {
             "0.1.0"
         }
+    }
+
+    struct ConnectorProjectionFixture;
+
+    impl rustok_core::MigrationSource for ConnectorProjectionFixture {
+        fn migrations(&self) -> Vec<Box<dyn sea_orm_migration::MigrationTrait>> {
+            vec![]
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl rustok_core::RusToKModule for ConnectorProjectionFixture {
+        fn slug(&self) -> &'static str {
+            "ai_blog_connector"
+        }
+        fn name(&self) -> &'static str {
+            "AI Blog Connector"
+        }
+        fn description(&self) -> &'static str {
+            "Dormant settings fixture"
+        }
+        fn version(&self) -> &'static str {
+            "0.1.0"
+        }
+    }
+
+    #[tokio::test]
+    async fn static_projection_skips_dormant_settings_before_limit_and_restores_them() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL);
+             CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
+             CREATE TABLE tenant_modules (tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL,
+                enabled BOOLEAN, settings TEXT NOT NULL, PRIMARY KEY (tenant_id, module_slug));
+             CREATE TABLE module_static_tenant_lifecycle (
+                tenant_id BLOB NOT NULL, module_slug TEXT NOT NULL, revision INTEGER NOT NULL,
+                active_idempotency_key BLOB, active_claimed_at TEXT,
+                PRIMARY KEY (tenant_id, module_slug))",
+        )
+        .await
+        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let sqlite = sea_orm::DbBackend::Sqlite;
+        for id in [tenant_id, other_tenant] {
+            db.execute_raw(Statement::from_sql_and_values(
+                sqlite,
+                "INSERT INTO tenants (id) VALUES (?1)",
+                [id.into()],
+            ))
+            .await
+            .unwrap();
+        }
+        let connector = "ai_blog_connector";
+        let intent = serde_json::json!({"editorial_policy": "keep"});
+        for (tenant, slug, enabled, settings) in [
+            (tenant_id, connector, Some(false), intent.clone()),
+            (
+                tenant_id,
+                "archive_unknown",
+                None,
+                serde_json::json!({"saved": true}),
+            ),
+            (
+                tenant_id,
+                "forum",
+                Some(true),
+                serde_json::json!({"limit": 16}),
+            ),
+            (
+                other_tenant,
+                "forum",
+                Some(false),
+                serde_json::json!({"limit": 99}),
+            ),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                sqlite,
+                "INSERT INTO tenant_modules (tenant_id, module_slug, enabled, settings)
+                 VALUES (?1, ?2, ?3, ?4)",
+                [
+                    tenant.into(),
+                    slug.into(),
+                    enabled.into(),
+                    settings.to_string().into(),
+                ],
+            ))
+            .await
+            .unwrap();
+        }
+        db.execute_raw(Statement::from_sql_and_values(
+            sqlite,
+            "INSERT INTO module_static_tenant_lifecycle (tenant_id, module_slug, revision)
+             VALUES (?1, ?2, 7)",
+            [tenant_id.into(), connector.into()],
+        ))
+        .await
+        .unwrap();
+
+        // The serving manifest can be smaller than the compiled registry.
+        let registry = ModuleRegistry::new()
+            .register(SettingsTestModule)
+            .register(ConnectorProjectionFixture);
+        let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![connector.into()]);
+        let absent = ["forum".to_owned()].into();
+        let before = writer
+            .tenant_override_snapshots(tenant_id, 10)
+            .await
+            .unwrap();
+        assert!(
+            writer
+                .static_tenant_module_views(tenant_id, 1, &BTreeSet::new())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let visible = writer
+            .static_tenant_module_views(tenant_id, 1, &absent)
+            .await
+            .unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].module_slug, "forum");
+        assert!(visible[0].enabled);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&visible[0].settings).unwrap(),
+            serde_json::json!({"limit": 16})
+        );
+
+        // The uncompiled connector and unknown settings row do not make
+        // the retained module unavailable or consume the one-row budget.
+        let smaller_registry = ModuleRegistry::new().register(SettingsTestModule);
+        let missing_code = ModuleLifecycleDbWriter::new(db.clone(), &smaller_registry, vec![]);
+        let restored = [connector.to_owned(), "forum".to_owned()].into();
+        let remaining = missing_code
+            .static_tenant_module_views(tenant_id, 1, &restored)
+            .await
+            .unwrap();
+        assert_eq!(remaining[0].module_slug, "forum");
+
+        let visible = writer
+            .static_tenant_module_views(tenant_id, 1, &restored)
+            .await
+            .unwrap();
+        assert_eq!(visible[0].module_slug, connector);
+        assert!(!visible[0].enabled);
+        assert_eq!(visible[0].revision, 7);
+        let exact = writer
+            .static_tenant_module_view(tenant_id, connector)
+            .await
+            .unwrap();
+        assert_eq!(exact.revision, visible[0].revision);
+        assert_eq!(exact.settings, visible[0].settings);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&visible[0].settings).unwrap(),
+            intent
+        );
+        assert_eq!(
+            writer
+                .tenant_override_snapshots(tenant_id, 10)
+                .await
+                .unwrap(),
+            before
+        );
     }
 
     #[tokio::test]

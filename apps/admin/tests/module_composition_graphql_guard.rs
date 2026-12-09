@@ -1616,3 +1616,29 @@ fn native_membership_previews_render_automatic_additions_separately() {
     assert!(leptos.contains("modules.dependency.added_connectors"));
     assert!(next.contains("dependency.added_connectors"));
 }
+
+#[test]
+fn tenant_settings_projection_uses_serving_membership_for_both_admin_transports() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let policy = fs::read_to_string(
+        workspace.join("apps/server/src/services/effective_module_policy.rs"),
+    )
+    .unwrap();
+    let settings = fs::read_to_string(
+        workspace.join("apps/server/src/services/static_module_settings_admin.rs"),
+    )
+    .unwrap();
+    let gql = fs::read_to_string(workspace.join("apps/server/src/graphql/queries.rs")).unwrap();
+    let native = fs::read_to_string(
+        workspace.join("apps/admin/src/features/modules/transport/native_server_adapter.rs"),
+    )
+    .unwrap();
+    assert!(gql.contains("EffectiveModulePolicyService::static_tenant_module_views("));
+    assert!(native.contains(".static_tenant_module_views(tenant_id, limit)"));
+    assert!(policy.contains("let installed_module_slugs = manifest.modules.into_keys().collect();"));
+    assert!(policy.contains(".static_tenant_module_views(tenant_id, limit, &installed_module_slugs)"));
+    assert!(
+        settings.find("!manifest.modules.contains_key(module_slug)").unwrap()
+            < settings.find(".static_tenant_module_view(tenant.id, module_slug)").unwrap()
+    );
+}
